@@ -123,10 +123,10 @@ pub fn verify_chain(
         if link.not_after_ms.is_some_and(|end| now_ms >= end) {
             return Err(Error::Chain("link expired"));
         }
-        if let (Some(channel), ChannelScope::Only(allowed)) = (channel, &link.channels) {
-            if !allowed.contains(channel) {
-                return Err(Error::Chain("channel outside delegation scope"));
-            }
+        if let (Some(channel), ChannelScope::Only(allowed)) = (channel, &link.channels)
+            && !allowed.contains(channel)
+        {
+            return Err(Error::Chain("channel outside delegation scope"));
         }
         previous = Some(link);
     }

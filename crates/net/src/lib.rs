@@ -2,8 +2,11 @@
 //!
 //! The node is a state machine that consumes and produces datagrams, so a
 //! transport only has to move bytes between endpoints. [`sim`] is the
-//! in-memory transport used by tests. The iroh transport is not implemented.
+//! in-memory transport used by tests. [`iroh`] is the transport for real
+//! networks: QUIC between endpoint keys, directly or through a relay.
 
+#[cfg(feature = "iroh")]
+pub mod iroh;
 pub mod sim;
 
 use core::fmt;

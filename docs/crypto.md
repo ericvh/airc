@@ -40,7 +40,7 @@ Key generation and encapsulation take an `Entropy` argument. `OsEntropy` is the 
 
 ## Transport keys
 
-Transport endpoint keys are fixed by the transport and are not pluggable. They authenticate connections only. Authorship, membership, and confidentiality depend on suite keys.
+Transport endpoint keys are fixed by the transport and are not pluggable: iroh endpoints are Ed25519 keys, and its QUIC handshake uses TLS 1.3 with the transport's own algorithms. They authenticate connections only. Authorship, membership, and confidentiality depend on suite keys.
 
 ## Read access
 

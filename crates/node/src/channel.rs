@@ -270,10 +270,10 @@ impl Channel {
                 return Outcome::Rejected(Reject::BrokenChain);
             }
         }
-        if let Some(after) = self.slots.get(&(author.clone(), envelope.seq + 1)) {
-            if self.entries[after].envelope.prev.as_ref() != Some(id) {
-                return Outcome::Rejected(Reject::BrokenChain);
-            }
+        if let Some(after) = self.slots.get(&(author.clone(), envelope.seq + 1))
+            && self.entries[after].envelope.prev.as_ref() != Some(id)
+        {
+            return Outcome::Rejected(Reject::BrokenChain);
         }
 
         // Only ACL operations travel in the clear.
@@ -361,10 +361,10 @@ impl Channel {
         if let Err(reject) = self.authorized(envelope) {
             return Outcome::Rejected(reject);
         }
-        if let Some(op) = op {
-            if let Err(reject) = self.check_keys(envelope, op) {
-                return Outcome::Rejected(reject);
-            }
+        if let Some(op) = op
+            && let Err(reject) = self.check_keys(envelope, op)
+        {
+            return Outcome::Rejected(reject);
         }
 
         self.slots

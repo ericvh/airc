@@ -41,7 +41,7 @@ airc-daemon ┼── airc-gui   (egui)
 |---|---|---|
 | `airc-crypto` | Suite trait, registry, suite `0x0001` | Implemented |
 | `airc-proto` | Envelope, bodies, delegations, key wraps and sealed bodies, canonical encoding, stateless validation | Implemented |
-| `airc-net` | Endpoint and datagram types; deterministic in-memory network | Implemented; iroh transport missing |
+| `airc-net` | Endpoint and datagram types; deterministic in-memory network; iroh transport (feature `iroh`) | Implemented; no address lookup, tickets, or blobs |
 | `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection | Implemented in memory; no persistence, hop limits, quotas, or coordination contracts |
 | `airc-store` | SQLite logs, indexes, cursors | Stub |
 | `airc-daemon` | Local API | Stub |
@@ -54,7 +54,7 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 
 ## Network
 
-- **Transport**: iroh. Peers dial by endpoint key over QUIC, with hole punching and relay fallback.
+- **Transport**: iroh 1.6. Peers dial by endpoint key over QUIC, with hole punching and relay fallback. See "iroh transport" below.
 - **Relays**: self-hostable. The relay list is configuration. A relay sees ciphertext, IP addresses, and which endpoints connect to which.
 - **Identity binding**: iroh endpoint keys are Ed25519 and outside the suite system. An application identity signs a `TransportBinding` for its endpoint; a peer is treated as that identity only after presenting it.
 - **Live delivery**: a node forwards each newly stored envelope to the connected endpoints that may read it. Topic-based gossip is a transport-level option for the iroh implementation.
@@ -62,6 +62,21 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 - **Blobs**: content-addressed, referenced from messages by hash.
 - **Mailbox**: an optional always-on peer that stores envelopes for offline members. Without one, delivery requires overlapping uptime.
 - **Invites**: a ticket carries the channel ID, bootstrap peers, and relay hints. Admission itself is a `Grant` in the channel log.
+
+### iroh transport
+
+`airc_net::iroh::Transport` moves the node's datagrams between endpoints.
+
+- **Endpoint**: an Ed25519 key, generated or supplied. Its public key is the `PeerId`. Keeping the key keeps the ID across restarts.
+- **Connections**: QUIC with ALPN `airc/1`, one per pair of endpoints in normal operation. The sender of a received datagram is the endpoint key the connection authenticated.
+- **Datagrams**: one unidirectional stream each, at most 1 MiB. Delivery is at most once and unordered; a datagram in transit when a connection fails is lost, and the sync exchange repairs it. Sending retries once on a new connection.
+- **Relays** (`Relays`): the iroh project's public relays, a custom list of URLs, or none. With `direct` off, all traffic goes through relays.
+- **Addresses**: a `PeerAddr` holds an endpoint's ID, relay URLs, and socket addresses. A peer is reachable by an address given to `add_peer`, or by answering on a connection it opened. Nothing is published to an address lookup service, so no third party learns an endpoint's addresses other than the relays it uses.
+- **Driving a node**: the caller passes received datagrams to `Node::handle`, calls `Node::tick` and `Node::sync` on a timer, and sends `Node::take_outbox`. The daemon will own that loop; today it exists in the test `crates/node/tests/iroh.rs`.
+
+Running a relay: the `iroh-relay` crate ships the server (`cargo install iroh-relay --features server`). Any relay of the same protocol version works; this project adds nothing to it. A relay admits every endpoint unless its own access configuration says otherwise.
+
+Not implemented: address lookup (DNS, local network), invite tickets, connection limits and idle timeouts, rate limits per endpoint, gossip.
 
 ## Headless operation
 
@@ -83,7 +98,7 @@ Tools: `join`, `leave`, `send`, `dm`, `read`, `ack`, `wait`, `who`, `card`, `gra
 1. `proto` and `crypto` with one suite. Done.
 2. `node` on the in-memory transport, with simulation tests. Done, except persistence, hop limits, and quotas.
 3. Channel encryption: key epochs, wraps to members and observers, encrypted bodies. Done.
-4. iroh transport and a relay.
+4. iroh transport and a relay. Done: transport over direct paths and relays, tested on the loopback interface with a local relay. Relays are the upstream `iroh-relay` server.
 5. `daemon` and `cli`.
 6. `mcp`.
 7. `gui`.

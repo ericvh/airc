@@ -1,0 +1,384 @@
+//! Transport over iroh.
+//!
+//! An endpoint is an Ed25519 key. Two endpoints reach each other over QUIC:
+//! directly where a path exists, including one opened by hole punching, and
+//! through a relay otherwise. The relay forwards packets that are encrypted
+//! between the two endpoints.
+//!
+//! A [`Datagram`] is sent as one unidirectional stream. The sender of a
+//! received datagram is the endpoint key the connection authenticated.
+//! Delivery is at most once and unordered: a datagram is lost if the
+//! connection fails while it is in transit, which the node's sync exchange
+//! repairs.
+//!
+//! The endpoint key is outside the suite system (see `docs/crypto.md`).
+//! Nothing is published to an address lookup service: a peer is reachable
+//! only by an address handed to [`Transport::add_peer`], or by replying on a
+//! connection the peer opened.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use ::iroh::endpoint::{Connection, presets};
+use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey};
+use tokio::sync::mpsc;
+
+use crate::{Datagram, PeerId};
+
+/// Protocol identifier of the QUIC connections.
+pub const ALPN: &[u8] = b"airc/1";
+
+/// Largest datagram accepted from a peer.
+pub const MAX_DATAGRAM_BYTES: usize = 1 << 20;
+
+/// Received datagrams buffered before the receiving side stops reading from
+/// its connections.
+const INBOX: usize = 256;
+
+/// Transport failure.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The endpoint could not be created.
+    #[error("bind: {0}")]
+    Bind(String),
+    /// A relay URL or socket address in the configuration is malformed.
+    #[error("invalid address: {0}")]
+    Address(String),
+    /// The peer ID is not an endpoint key.
+    #[error("peer ID is not an endpoint key")]
+    PeerId,
+    /// The datagram exceeds [`MAX_DATAGRAM_BYTES`].
+    #[error("datagram too large")]
+    TooLarge,
+    /// The peer could not be reached.
+    #[error("connect: {0}")]
+    Connect(String),
+    /// The connection failed while sending.
+    #[error("send: {0}")]
+    Send(String),
+}
+
+/// Which relays an endpoint uses.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub enum Relays {
+    /// No relay. The endpoint is reachable at its socket addresses only.
+    Disabled,
+    /// The public relays operated by the iroh project.
+    #[default]
+    Public,
+    /// These relays, by URL.
+    Custom(Vec<String>),
+}
+
+/// Endpoint configuration.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Endpoint secret key. A fresh one is generated when absent, which
+    /// gives the endpoint a new [`PeerId`].
+    pub secret: Option<[u8; 32]>,
+    /// Relays to be reachable through.
+    pub relays: Relays,
+    /// Whether to use IP paths. When false, all traffic goes through relays.
+    pub direct: bool,
+    /// Accept any TLS certificate from a relay. For tests against a relay
+    /// with a self-signed certificate.
+    #[cfg(feature = "test-utils")]
+    pub insecure_relay_certificates: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            secret: None,
+            relays: Relays::default(),
+            direct: true,
+            #[cfg(feature = "test-utils")]
+            insecure_relay_certificates: false,
+        }
+    }
+}
+
+/// How to reach an endpoint.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PeerAddr {
+    /// The endpoint.
+    pub peer: PeerId,
+    /// Relays the endpoint listens on, by URL.
+    pub relays: Vec<String>,
+    /// Socket addresses the endpoint may be reachable at.
+    pub direct: Vec<SocketAddr>,
+}
+
+impl PeerAddr {
+    fn to_iroh(&self) -> Result<EndpointAddr, Error> {
+        let mut addr = EndpointAddr::new(endpoint_id(&self.peer)?);
+        for relay in &self.relays {
+            addr = addr.with_relay_url(relay_url(relay)?);
+        }
+        for socket in &self.direct {
+            addr = addr.with_ip_addr(*socket);
+        }
+        Ok(addr)
+    }
+
+    fn from_iroh(addr: &EndpointAddr) -> Self {
+        Self {
+            peer: peer_id(&addr.id),
+            relays: addr.relay_urls().map(ToString::to_string).collect(),
+            direct: addr.ip_addrs().copied().collect(),
+        }
+    }
+}
+
+fn relay_url(url: &str) -> Result<RelayUrl, Error> {
+    url.parse().map_err(|_| Error::Address(url.to_owned()))
+}
+
+fn peer_id(id: &EndpointId) -> PeerId {
+    PeerId(id.as_bytes().to_vec())
+}
+
+fn endpoint_id(peer: &PeerId) -> Result<EndpointId, Error> {
+    let bytes: &[u8; 32] = peer.0.as_slice().try_into().map_err(|_| Error::PeerId)?;
+    EndpointId::from_bytes(bytes).map_err(|_| Error::PeerId)
+}
+
+struct Shared {
+    endpoint: Endpoint,
+    /// One connection per peer, used for sending. Datagrams are received on
+    /// every connection, including ones not listed here.
+    connections: Mutex<HashMap<EndpointId, Connection>>,
+    /// Addresses given by the application.
+    addresses: Mutex<HashMap<EndpointId, EndpointAddr>>,
+    inbox: mpsc::Sender<Datagram>,
+}
+
+impl Shared {
+    /// Makes `connection` the one used for sending unless one exists, and
+    /// reads datagrams from it until it closes.
+    fn adopt(self: &Arc<Self>, connection: Connection) {
+        let remote = connection.remote_id();
+        self.connections
+            .lock()
+            .expect("lock")
+            .entry(remote)
+            .or_insert_with(|| connection.clone());
+        let shared = Arc::clone(self);
+        tokio::spawn(async move {
+            let from = peer_id(&remote);
+            let to = peer_id(&shared.endpoint.id());
+            while let Ok(mut stream) = connection.accept_uni().await {
+                // An oversized or interrupted stream is dropped.
+                let Ok(bytes) = stream.read_to_end(MAX_DATAGRAM_BYTES).await else {
+                    continue;
+                };
+                let datagram = Datagram {
+                    from: from.clone(),
+                    to: to.clone(),
+                    bytes,
+                };
+                if shared.inbox.send(datagram).await.is_err() {
+                    break;
+                }
+            }
+            let mut connections = shared.connections.lock().expect("lock");
+            if connections
+                .get(&remote)
+                .is_some_and(|held| held.stable_id() == connection.stable_id())
+            {
+                connections.remove(&remote);
+            }
+        });
+    }
+
+    async fn connection(self: &Arc<Self>, remote: EndpointId) -> Result<Connection, Error> {
+        if let Some(connection) = self.connections.lock().expect("lock").get(&remote) {
+            return Ok(connection.clone());
+        }
+        let addr = self
+            .addresses
+            .lock()
+            .expect("lock")
+            .get(&remote)
+            .cloned()
+            .unwrap_or_else(|| EndpointAddr::new(remote));
+        let connection = self
+            .endpoint
+            .connect(addr, ALPN)
+            .await
+            .map_err(|e| Error::Connect(e.to_string()))?;
+        self.adopt(connection.clone());
+        Ok(connection)
+    }
+
+    async fn send_on(connection: &Connection, bytes: &[u8]) -> Result<(), Error> {
+        let failed = |e: &dyn std::fmt::Display| Error::Send(e.to_string());
+        let mut stream = connection.open_uni().await.map_err(|e| failed(&e))?;
+        stream.write_all(bytes).await.map_err(|e| failed(&e))?;
+        stream.finish().map_err(|e| failed(&e))
+    }
+}
+
+/// An iroh endpoint that sends and receives [`Datagram`]s.
+pub struct Transport {
+    shared: Arc<Shared>,
+    inbox: tokio::sync::Mutex<mpsc::Receiver<Datagram>>,
+    relayed: bool,
+}
+
+impl Transport {
+    /// Creates the endpoint and starts accepting connections. Must be called
+    /// inside a Tokio runtime.
+    pub async fn bind(config: Config) -> Result<Self, Error> {
+        let relay_mode = match &config.relays {
+            Relays::Disabled => RelayMode::Disabled,
+            Relays::Public => RelayMode::Default,
+            Relays::Custom(urls) => RelayMode::custom(
+                urls.iter()
+                    .map(|url| relay_url(url))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+        };
+        let mut builder = Endpoint::builder(presets::Minimal)
+            .alpns(vec![ALPN.to_vec()])
+            .relay_mode(relay_mode);
+        if let Some(secret) = &config.secret {
+            builder = builder.secret_key(SecretKey::from_bytes(secret));
+        }
+        if !config.direct {
+            builder = builder.clear_ip_transports();
+        }
+        #[cfg(feature = "test-utils")]
+        if config.insecure_relay_certificates {
+            builder = builder.ca_tls_config(::iroh::tls::CaTlsConfig::insecure_skip_verify());
+        }
+        let endpoint = builder
+            .bind()
+            .await
+            .map_err(|e| Error::Bind(e.to_string()))?;
+
+        let (sender, receiver) = mpsc::channel(INBOX);
+        let shared = Arc::new(Shared {
+            endpoint: endpoint.clone(),
+            connections: Mutex::default(),
+            addresses: Mutex::default(),
+            inbox: sender,
+        });
+        tokio::spawn({
+            let shared = Arc::clone(&shared);
+            async move {
+                while let Some(incoming) = endpoint.accept().await {
+                    let shared = Arc::clone(&shared);
+                    tokio::spawn(async move {
+                        if let Ok(connection) = incoming.await {
+                            shared.adopt(connection);
+                        }
+                    });
+                }
+            }
+        });
+        Ok(Self {
+            shared,
+            inbox: tokio::sync::Mutex::new(receiver),
+            relayed: config.relays != Relays::Disabled,
+        })
+    }
+
+    /// This endpoint's ID: its public key.
+    pub fn peer_id(&self) -> PeerId {
+        peer_id(&self.shared.endpoint.id())
+    }
+
+    /// Waits until the endpoint is connected to a relay, after which
+    /// [`Transport::addr`] names that relay. Returns at once when relays are
+    /// disabled. Does not return while no configured relay is reachable.
+    pub async fn online(&self) {
+        if self.relayed {
+            self.shared.endpoint.online().await;
+        }
+    }
+
+    /// How other endpoints can reach this one, as currently known.
+    pub fn addr(&self) -> PeerAddr {
+        PeerAddr::from_iroh(&self.shared.endpoint.addr())
+    }
+
+    /// Records how to reach a peer. Replaces an earlier address for it.
+    pub fn add_peer(&self, addr: &PeerAddr) -> Result<(), Error> {
+        let addr = addr.to_iroh()?;
+        self.shared
+            .addresses
+            .lock()
+            .expect("lock")
+            .insert(addr.id, addr);
+        Ok(())
+    }
+
+    /// Endpoints with an open connection.
+    pub fn connected(&self) -> Vec<PeerId> {
+        let connections = self.shared.connections.lock().expect("lock");
+        connections.keys().map(peer_id).collect()
+    }
+
+    /// Sends `bytes` to `to`, connecting first if needed. One further
+    /// attempt is made on a new connection if the held one has failed.
+    pub async fn send(&self, to: &PeerId, bytes: &[u8]) -> Result<(), Error> {
+        if bytes.len() > MAX_DATAGRAM_BYTES {
+            return Err(Error::TooLarge);
+        }
+        let remote = endpoint_id(to)?;
+        let connection = self.shared.connection(remote).await?;
+        if Shared::send_on(&connection, bytes).await.is_ok() {
+            return Ok(());
+        }
+        {
+            let mut connections = self.shared.connections.lock().expect("lock");
+            if connections
+                .get(&remote)
+                .is_some_and(|held| held.stable_id() == connection.stable_id())
+            {
+                connections.remove(&remote);
+            }
+        }
+        let connection = self.shared.connection(remote).await?;
+        Shared::send_on(&connection, bytes).await
+    }
+
+    /// The next received datagram. `None` after [`Transport::close`].
+    pub async fn recv(&self) -> Option<Datagram> {
+        self.inbox.lock().await.recv().await
+    }
+
+    /// Closes every connection and the endpoint, after flushing what was
+    /// sent.
+    pub async fn close(&self) {
+        self.shared.endpoint.close().await;
+        self.inbox.lock().await.close();
+    }
+}
+
+/// A relay for tests.
+#[cfg(feature = "test-utils")]
+pub mod testing {
+    /// A relay on the loopback interface with a self-signed certificate. It
+    /// stops when dropped.
+    pub struct Relay {
+        /// URL for [`super::Relays::Custom`].
+        pub url: String,
+        _server: Box<dyn std::any::Any + Send>,
+    }
+
+    impl Relay {
+        /// Starts the relay.
+        pub async fn spawn() -> Self {
+            let (_, url, server) = ::iroh::test_utils::run_relay_server()
+                .await
+                .expect("relay starts");
+            Self {
+                url: url.to_string(),
+                _server: Box::new(server),
+            }
+        }
+    }
+}

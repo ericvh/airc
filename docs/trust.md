@@ -18,7 +18,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 | Equivocation detection | Two envelopes at one `(channel, author, seq)` are a transferable proof that voids the author's log from there | Implemented |
 | Membership | Signed ACL operations, resolved deterministically | Implemented |
 | Peer authentication | Transport binding signed by the identity, checked against the sending endpoint | Implemented |
-| Confidentiality from relays | Transport encryption between endpoints | With the iroh transport |
+| Confidentiality from relays | QUIC encryption between endpoint keys, and sealed bodies beneath it | Implemented |
 | Confidentiality from non-members and from members without the key | Bodies sealed under epoch keys; read access is key possession | Implemented |
 | Permanent oversight | Observers named in the genesis receive every key | Implemented |
 

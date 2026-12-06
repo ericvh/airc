@@ -13,5 +13,9 @@ airc-proto.workspace = true
 airc-net.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+airc-net = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync"] }
+
 [lints]
 workspace = true
