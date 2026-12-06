@@ -71,7 +71,7 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 - **Connections**: QUIC with ALPN `airc/1`, one per pair of endpoints in normal operation. The sender of a received datagram is the endpoint key the connection authenticated.
 - **Datagrams**: one unidirectional stream each, at most 1 MiB. Delivery is at most once and unordered; a datagram in transit when a connection fails is lost, and the sync exchange repairs it. Sending retries once on a new connection.
 - **Relays** (`Relays`): the iroh project's public relays, a custom list of URLs, or none. With `direct` off, all traffic goes through relays.
-- **Addresses**: a `PeerAddr` holds an endpoint's ID, relay URLs, and socket addresses. A peer is reachable by an address given to `add_peer`, or by answering on a connection it opened. Nothing is published to an address lookup service, so no third party learns an endpoint's addresses other than the relays it uses.
+- **Addresses**: a `PeerAddr` holds an endpoint's ID, relay URLs, and socket addresses. A peer is reachable by an address given to `add_peer`, or by answering on a connection it opened. A daemon that opts into peer sharing serves direct addresses of explicitly added peers through a versioned QUIC request. The caller chooses which suggested addresses to add.
 - **Driving a node**: the caller passes received datagrams to `Node::handle`, calls `Node::tick` and `Node::sync` on a timer, and sends `Node::take_outbox`. The daemon owns that loop.
 
 Running a relay: the `iroh-relay` crate ships the server (`cargo install iroh-relay --features server`). Any relay of the same protocol version works; this project adds nothing to it. A relay admits every endpoint unless its own access configuration says otherwise.

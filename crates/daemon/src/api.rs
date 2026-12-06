@@ -101,6 +101,12 @@ pub enum Request {
     },
     /// Lists known peers. Result: `{"peers":[Peer]}`.
     PeerList,
+    /// Requests direct peer addresses from a bootstrap endpoint.
+    /// Result: `{"peers":[PeerHint]}`.
+    PeerDiscover {
+        /// Address token of the bootstrap endpoint.
+        addr: String,
+    },
     /// Creates a group channel. Result: [`Channel`].
     ChannelCreate {
         /// Display name.
@@ -726,6 +732,15 @@ pub struct Peer {
     pub connected: bool,
 }
 
+/// A direct address supplied by an endpoint that shares its known peers.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PeerHint {
+    /// Endpoint ID of the suggested peer.
+    pub peer: String,
+    /// Address token containing direct socket addresses.
+    pub addr: String,
+}
+
 /// A tracked channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Channel {
@@ -1126,6 +1141,7 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("identity_reload", "Status"),
     ("peer_add", "Peer"),
     ("peer_list", "{peers: [Peer]}"),
+    ("peer_discover", "{peers: [PeerHint]}"),
     ("channel_create", "Channel"),
     ("channel_join", "Channel"),
     ("channel_invite", "Invite"),
@@ -1189,6 +1205,7 @@ pub fn schema() -> serde_json::Value {
         "results": {
             "Status": schema_for!(Status),
             "Peer": schema_for!(Peer),
+            "PeerHint": schema_for!(PeerHint),
             "Channel": schema_for!(Channel),
             "Invite": schema_for!(Invite),
             "Member": schema_for!(Member),

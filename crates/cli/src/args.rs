@@ -484,11 +484,20 @@ pub(crate) enum DaemonCommand {
     /// Run the daemon in the foreground until it is stopped.
     ///
     /// Without relay options the public iroh relays are used.
-    Run(RunArgs),
+    Run(DaemonRunArgs),
     /// Show the daemon's identity, address, and connections.
     Status,
     /// Stop the daemon.
     Stop,
+}
+
+#[derive(Args)]
+pub(crate) struct DaemonRunArgs {
+    #[command(flatten)]
+    pub(crate) transport: RunArgs,
+    /// Share direct addresses of added peers when another endpoint asks.
+    #[arg(long)]
+    pub(crate) share_known_peers: bool,
 }
 
 #[derive(Subcommand)]
@@ -594,6 +603,11 @@ pub(crate) enum PeerCommand {
     },
     /// List known peers.
     List,
+    /// Ask a bootstrap peer for direct addresses it can share.
+    Discover {
+        /// Address token of the bootstrap peer.
+        addr: String,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]

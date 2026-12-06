@@ -155,6 +155,7 @@ name = "airc-net"
 version = "0.1.0"
 dependencies = [
  "iroh",
+ "postcard",
  "thiserror 2.0.21",
  "tokio",
 ]

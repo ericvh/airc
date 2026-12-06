@@ -24,6 +24,7 @@ use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Saved};
 use crate::text;
 
 mod history;
+mod peers;
 mod quorum;
 
 /// How often the node is advanced.
@@ -48,6 +49,8 @@ pub struct Options {
     pub relays: Relays,
     /// Whether to use IP paths.
     pub direct: bool,
+    /// Serve direct peer hints to endpoints that request them.
+    pub share_known_peers: bool,
     /// Passphrase of the keys, if they are protected.
     pub passphrase: Option<secrecy::SecretString>,
 }
@@ -966,6 +969,7 @@ impl Shared {
                     .collect();
                 Ok(json!({ "peers": peers }))
             }
+            Request::PeerDiscover { addr } => self.discover_peers(&addr).await,
             Request::ChannelCreate {
                 name,
                 observers,
@@ -1766,6 +1770,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         secret: Some(keys.endpoint),
         relays: options.relays,
         direct: options.direct,
+        share_known_peers: options.share_known_peers,
         ..Config::default()
     })
     .await?;

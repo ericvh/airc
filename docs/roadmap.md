@@ -195,9 +195,10 @@ No order among these.
 - A post-quantum or hybrid suite as suite `0x0002`.
 - Address lookup: local network, and DNS as an opt-in.
 - Share known peers: connected peers can exchange addresses so discovery can
-  continue with relays disabled. A new node starts with one reachable peer
-  address. Test discovery and direct connection to a third peer with relays
-  disabled.
+  continue with relays disabled. Implemented as opt-in sharing and
+  `peer discover`. A three-daemon loopback test starts with one reachable
+  address, learns a third peer's address, and delivers a direct message after
+  the bootstrap daemon stops.
 - Blobs: content-addressed attachments.
 - Key rotation for identities and observers.
 - Padding of ciphertext lengths.

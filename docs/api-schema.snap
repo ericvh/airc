@@ -31,6 +31,7 @@ source: crates/cli/tests/cli.rs
     "message_send": "Written",
     "message_wait": "{items: [Addressed]}",
     "peer_add": "Peer",
+    "peer_discover": "{peers: [PeerHint]}",
     "peer_list": "{peers: [Peer]}",
     "quorum_ack": "Written",
     "quorum_acquire": "Written",
@@ -224,6 +225,24 @@ source: crates/cli/tests/cli.rs
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Requests direct peer addresses from a bootstrap endpoint.\nResult: `{\"peers\":[PeerHint]}`.",
+        "properties": {
+          "addr": {
+            "description": "Address token of the bootstrap endpoint.",
+            "type": "string"
+          },
+          "op": {
+            "const": "peer_discover",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "addr"
         ],
         "type": "object"
       },
@@ -2773,6 +2792,26 @@ source: crates/cli/tests/cli.rs
         "connected"
       ],
       "title": "Peer",
+      "type": "object"
+    },
+    "PeerHint": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A direct address supplied by an endpoint that shares its known peers.",
+      "properties": {
+        "addr": {
+          "description": "Address token containing direct socket addresses.",
+          "type": "string"
+        },
+        "peer": {
+          "description": "Endpoint ID of the suggested peer.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "peer",
+        "addr"
+      ],
+      "title": "PeerHint",
       "type": "object"
     },
     "Quorum": {

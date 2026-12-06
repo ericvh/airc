@@ -117,7 +117,7 @@ fn terms_end(expires_days: Option<u64>, now: u64) -> Option<u64> {
 
 fn run_daemon(
     paths: Paths,
-    args: RunArgs,
+    args: DaemonRunArgs,
     passphrase: Option<SecretString>,
 ) -> Result<Output, Failure> {
     // Diagnostics of the daemon and the transport go to stderr, from the
@@ -131,11 +131,12 @@ fn run_daemon(
         .with_writer(std::io::stderr)
         .with_max_level(level)
         .try_init();
-    let (relays, direct) = transport_options(args);
+    let (relays, direct) = transport_options(args.transport);
     let options = Options {
         paths: paths.clone(),
         relays,
         direct,
+        share_known_peers: args.share_known_peers,
         passphrase,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -574,6 +575,28 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 } else {
                     lines.join("\n")
                 },
+                value,
+            })
+        }
+        Command::Peer(PeerCommand::Discover { addr }) => {
+            let value = call(Request::PeerDiscover { addr })?;
+            let peers: Vec<api::PeerHint> = list(&value, "peers")?;
+            let text = if peers.is_empty() {
+                "No direct peer addresses shared.".to_owned()
+            } else {
+                peers
+                    .iter()
+                    .map(|peer| format!("{}  {}", peer.peer, peer.addr))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            Ok(Output {
+                plain: records(
+                    peers
+                        .iter()
+                        .map(|peer| vec![peer.peer.clone(), peer.addr.clone()]),
+                ),
+                text,
                 value,
             })
         }

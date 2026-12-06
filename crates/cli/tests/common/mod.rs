@@ -81,8 +81,14 @@ impl Party {
     }
 
     pub fn start(&mut self) {
+        self.start_with(&[]);
+    }
+
+    pub fn start_with(&mut self, options: &[&str]) {
+        let mut args = vec!["daemon", "run", "--no-relay"];
+        args.extend_from_slice(options);
         let child = self
-            .command(&["daemon", "run", "--no-relay"])
+            .command(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

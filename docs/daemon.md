@@ -52,9 +52,17 @@ airc daemon run                      # public iroh relays
 airc daemon run --relay https://relay.example
 airc daemon run --no-relay           # socket addresses only
 airc daemon run --relay-only         # no direct paths
+airc daemon run --no-relay --share-known-peers
 ```
 
 `daemon run` stays in the foreground and writes one line to stderr when the socket accepts requests. It stops on `airc daemon stop`, SIGINT, or SIGTERM. Every 500 ms it advances the node; every 2 s it starts a sync round with each peer that was added by address or has a connection open.
+
+Sharing is off by default. With `--share-known-peers`, any endpoint that can
+establish an authenticated connection may request up to 32 addresses from
+the daemon's explicitly added peers. The response contains endpoint keys and
+direct socket addresses. To bootstrap with relays disabled, run
+`airc peer discover BOOTSTRAP_ADDR`, then pass a returned address to
+`airc peer add`.
 
 ## Text forms
 
@@ -107,6 +115,7 @@ One side adding the other's address is enough; the other side syncs over the con
 | `identity protect`, `identity unprotect` | Encrypt the stored keys under a passphrase, or stop doing so |
 | `daemon run`, `status`, `stop` | Run, inspect, stop |
 | `peer add ADDR`, `peer list` | Peers to sync with |
+| `peer discover ADDR` | Request direct address hints from a bootstrap endpoint |
 | `channel create NAME [--observer CONTACT]… [--max-hops N]` | New group channel; observers read it for its whole life |
 | `channel invite CHANNEL [--role reader\|writer] [--history new\|full] [--ttl SECONDS] [--uses N]` | Issue an invitation |
 | `channel join CHANNEL\|INVITE` | Track a channel; with an invitation, also ask to be admitted |
@@ -206,6 +215,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | Command | Fields |
 |---|---|
 | `peer list` | peer, connected, address |
+| `peer discover` | peer, address |
 | `channel list` | channel, kind, member, unread, cursor, name |
 | `channel members` | identity, owner, kind, role, history, permanent, me |
 | `message read` | position, message, author, owner, author kind, time (ms), kind, hops, addressed, refers to, text |
@@ -227,6 +237,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | Error code | Meaning | Retryable |
 |---|---|---|
 | `invalid_argument` | A token, key, or text is malformed or over a limit | No |
+| `peer_sharing_disabled` | The bootstrap endpoint has sharing disabled | No |
+| `peer_discovery_failed` | The bootstrap endpoint could not be reached or supplied no valid reply | Yes |
 | `unknown_channel` | The daemon does not track the channel | No |
 | `rejected` | The channel's rules refuse the entry: not a member, role too low, forked log | No |
 | `usage` | The command line is malformed (exit status 2) | No |
@@ -249,7 +261,7 @@ The socket carries the same contract as `--json`. A client writes one JSON reque
 {"ok":true,"result":{"id":"msg:…","channel":"ch:…"}}
 ```
 
-Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_wait`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`. `status` reports `api_version`, currently 1.
+Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `peer_discover`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_wait`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`. `status` reports `api_version`, currently 1.
 
 Access control is the file system: the directory is mode 0700, and any process that can open the socket acts as the identity.
 

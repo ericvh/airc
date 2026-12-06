@@ -9,7 +9,7 @@ publish.workspace = true
 
 [features]
 # The transport for real networks.
-iroh = ["dep:iroh", "dep:tokio", "dep:thiserror"]
+iroh = ["dep:iroh", "dep:postcard", "dep:tokio", "dep:thiserror"]
 # A relay on the loopback interface and acceptance of its self-signed
 # certificate. For tests only.
 test-utils = ["iroh", "iroh/test-utils"]
@@ -20,6 +20,7 @@ required-features = ["test-utils"]
 
 [dependencies]
 iroh = { version = "1.6", optional = true }
+postcard = { version = "1", default-features = false, features = ["alloc"], optional = true }
 thiserror = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["sync", "rt", "macros", "time"] }
 
