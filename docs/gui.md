@@ -182,6 +182,9 @@ that asked for them most. With `AIRC_GUI_FRAMES=verbose` it also prints each
 frame with its causes. An idle window draws no frames; a window hidden behind
 others draws none.
 
+On macOS the client draws through Metal (wgpu) with a frame latency of one;
+elsewhere through OpenGL.
+
 The client does not poll from its frames. Worker threads keep one
 connection to the daemon each and re-read the views the window shows: the
 workspace every 4 s, the open page and thread every 1.2 s, members every

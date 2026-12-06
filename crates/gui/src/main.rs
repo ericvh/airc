@@ -39,6 +39,17 @@ fn main() -> eframe::Result {
         .with_titlebar_shown(false);
     let options = eframe::NativeOptions {
         viewport,
+        // Metal on macOS; OpenGL, which needs no Vulkan or Direct3D 12,
+        // elsewhere.
+        #[cfg(target_os = "macos")]
+        renderer: eframe::Renderer::Wgpu,
+        #[cfg(not(target_os = "macos"))]
+        renderer: eframe::Renderer::Glow,
+        #[cfg(target_os = "macos")]
+        wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
+            surface: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
+            ..Default::default()
+        },
         ..Default::default()
     };
     eframe::run_native(
@@ -129,6 +140,26 @@ impl FrameCount {
     }
 }
 
+impl Native {
+    /// Writes the window size to `gui.yaml` when it changed.
+    fn save(&mut self) {
+        if Settings::newer(&self.paths).is_some() {
+            return;
+        }
+        // The profile window may have changed the preferences since start.
+        let current = Settings::load(&self.paths).unwrap_or(self.saved);
+        let settings = Settings {
+            window: self.window,
+            ..current
+        };
+        if settings != current
+            && let Err(error) = settings.save(&self.paths)
+        {
+            eprintln!("airc-gui: {error}");
+        }
+    }
+}
+
 impl eframe::App for Native {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let size = ui.input(|input| {
@@ -148,20 +179,13 @@ impl eframe::App for Native {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        if Settings::newer(&self.paths).is_some() {
-            return;
-        }
-        // The profile window may have changed the preferences since start.
-        let current = Settings::load(&self.paths).unwrap_or(self.saved);
-        let settings = Settings {
-            window: self.window,
-            ..current
-        };
-        if settings != current
-            && let Err(error) = settings.save(&self.paths)
-        {
-            eprintln!("airc-gui: {error}");
-        }
+        self.save();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn on_exit(&mut self) {
+        self.save();
     }
 }
