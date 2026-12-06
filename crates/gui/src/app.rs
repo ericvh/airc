@@ -5,7 +5,7 @@ use airc_daemon::{
     api::{self, Request, Role},
     state::Paths,
 };
-use egui::{Align, Context, Id, Layout, RichText, TopBottomPanel};
+use egui::{Align, Context, Id, Layout, Panel, RichText, Ui};
 
 use crate::attachment::{self, Destination};
 use crate::composer;
@@ -29,6 +29,8 @@ use crate::theme::{
 use crate::thread::{self, Thread};
 use crate::timeline::Timeline;
 
+/// Width the macOS window controls take at the toolbar's left edge.
+const WINDOW_CONTROLS_GUTTER: f32 = 76.0;
 const PAGE_REFRESH: Duration = Duration::from_millis(1200);
 const WORKSPACE_REFRESH: Duration = Duration::from_secs(4);
 const GROUP_REFRESH: Duration = Duration::from_secs(5);
@@ -173,33 +175,34 @@ impl Chat {
     }
 
     /// Draws the workspace and applies completed daemon requests.
-    pub fn show(&mut self, ctx: &Context) {
+    pub fn show(&mut self, ui: &mut Ui) {
+        let ctx = &ui.ctx().clone();
         self.now = Instant::now();
         while let Some(event) = self.worker.as_ref().and_then(|w| w.events.try_recv().ok()) {
             self.handle(event);
         }
         let mut actions = Vec::new();
-        self.top_bar(ctx, &mut actions);
+        self.top_bar(ui, &mut actions);
         let width = ctx.content_rect().width();
-        self.left_navigation(ctx, width, &mut actions);
+        self.left_navigation(ui, width, &mut actions);
         let wide_inspector = width >= 1020.0;
         if self.app.thread.is_some() && width >= 900.0 {
-            egui::SidePanel::right("conversation-thread")
-                .default_width((width * 0.32).clamp(320.0, 410.0))
-                .width_range(300.0..=width * 0.5)
+            Panel::right("conversation-thread")
+                .default_size((width * 0.32).clamp(320.0, 410.0))
+                .size_range(300.0..=width * 0.5)
                 .frame(theme::panel(BACKGROUND, 10, 8))
-                .show(ctx, |ui| self.thread_panel(ui, &mut actions));
+                .show(ui, |ui| self.thread_panel(ui, &mut actions));
         }
         if self.app.thread.is_none() && self.app.details_open && wide_inspector {
-            egui::SidePanel::right("details")
-                .exact_width(275.0)
+            Panel::right("details")
+                .exact_size(275.0)
                 .resizable(false)
                 .frame(theme::panel(SIDEBAR, 13, 12))
-                .show(ctx, |ui| self.inspector(ui, &mut actions));
+                .show(ui, |ui| self.inspector(ui, &mut actions));
         }
         egui::CentralPanel::default()
             .frame(theme::panel(BACKGROUND, 0, 0))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 self.conversation(ui, &mut actions);
             });
         if self.app.thread.is_some() && width < 900.0 {
@@ -253,12 +256,12 @@ impl Chat {
         self.poll(ctx);
     }
 
-    fn left_navigation(&mut self, ctx: &Context, width: f32, actions: &mut Vec<Action>) {
-        egui::SidePanel::left("workspace-rail")
-            .exact_width(panels::RAIL_WIDTH)
+    fn left_navigation(&mut self, ui: &mut Ui, width: f32, actions: &mut Vec<Action>) {
+        Panel::left("workspace-rail")
+            .exact_size(panels::RAIL_WIDTH)
             .resizable(false)
             .frame(theme::panel(RAIL, 6, 9))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 if let Some(action) = panels::rail(
                     ui,
                     self.app.scope,
@@ -282,11 +285,11 @@ impl Chat {
                     actions.push(Action::Rail(action));
                 }
             });
-        egui::SidePanel::left("channels")
-            .exact_width(if width < 860.0 { 186.0 } else { 237.0 })
+        Panel::left("channels")
+            .exact_size(if width < 860.0 { 186.0 } else { 237.0 })
             .resizable(false)
             .frame(theme::panel(SIDEBAR, 10, 13))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 panels::sidebar_title(ui, self.app.scope);
                 if panels::filter_field(
                     ui,
@@ -1288,16 +1291,40 @@ impl Chat {
         }
     }
 
-    fn top_bar(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
-        TopBottomPanel::top("toolbar")
-            .frame(theme::panel(TOOLBAR, 14, 7))
-            .show(ctx, |ui| {
+    fn top_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        // On macOS the window has no title bar: its controls sit at the
+        // toolbar's left edge.
+        let (gutter, margin) = if cfg!(target_os = "macos") {
+            (WINDOW_CONTROLS_GUTTER, 4)
+        } else {
+            (0.0, 7)
+        };
+        Panel::top("toolbar")
+            .frame(theme::panel(TOOLBAR, 14, margin))
+            .show(ui, |ui| {
+                let bar = ui.max_rect().expand2(egui::vec2(14.0, f32::from(margin)));
                 let (rect, _) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), 26.0),
                     egui::Sense::hover(),
                 );
+                // Empty toolbar moves and zooms the window, as a title bar
+                // would. Controls added after it take their own clicks.
+                let sense = if cfg!(target_os = "macos") {
+                    egui::Sense::click_and_drag()
+                } else {
+                    egui::Sense::hover()
+                };
+                let handle = ui.interact(bar, Id::new("toolbar-drag"), sense);
+                if handle.drag_started_by(egui::PointerButton::Primary) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                if handle.double_clicked() {
+                    let zoomed = ui.input(|input| input.viewport().maximized == Some(true));
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Maximized(!zoomed));
+                }
                 ui.painter().text(
-                    rect.left_center(),
+                    rect.left_center() + egui::vec2(gutter, 0.0),
                     egui::Align2::LEFT_CENTER,
                     "airc",
                     egui::FontId::proportional(16.0),
@@ -1394,10 +1421,10 @@ impl Chat {
         };
         self.header(ui, &stream, &heading, role, actions);
 
-        TopBottomPanel::bottom("compose")
+        Panel::bottom("compose")
             .show_separator_line(false)
             .frame(theme::panel(BACKGROUND, 19, 12))
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 if self.app.anchor == Anchor::Latest && !self.app.timeline.at_end {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("Jump to latest").clicked() {

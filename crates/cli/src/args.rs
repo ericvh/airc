@@ -686,6 +686,10 @@ pub(crate) struct DaemonRunArgs {
     /// Look up endpoint TXT records in this DNS zone.
     #[arg(long, value_name = "ZONE")]
     pub(crate) dns_discovery: Option<String>,
+    /// Listen for direct paths on 127.0.0.1 only, for daemons that talk to
+    /// each other on one machine. Opens no port on other interfaces.
+    #[arg(long, conflicts_with = "relay_only")]
+    pub(crate) loopback: bool,
 }
 
 #[derive(Subcommand)]

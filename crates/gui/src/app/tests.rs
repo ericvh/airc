@@ -35,6 +35,7 @@ fn start(runtime: &tokio::runtime::Runtime, paths: &Paths) -> Client {
         discover_lan: false,
         dns_discovery: None,
         passphrase: None,
+        loopback: true,
     };
     let (ready, wait) = mpsc::channel();
     runtime.spawn(airc_daemon::run(options, move || {
@@ -72,15 +73,16 @@ impl Screen {
 
     fn paint(&mut self, events: Vec<Event>) {
         self.frame += 1;
-        let out = self.ctx.run(
+        let mut out = self.ctx.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 780.0))),
                 time: Some(self.frame as f64 / 60.0),
                 events,
                 ..Default::default()
             },
-            |ctx| self.chat.show(ctx),
+            |ui| self.chat.show(ui),
         );
+        out.textures_delta.clear();
         self.labels = labels(out);
     }
 
@@ -993,8 +995,8 @@ fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
     assert_eq!(listed.statuses[0].status.text, "Focusing");
 
     screen.click("Preferences");
-    screen.click("12-hour  (2:05 PM)");
-    screen.until("Show pictures other members publish");
+    screen.click("12-hour · 2:05 PM");
+    screen.until("Send messages with");
     let saved = std::fs::read_to_string(paths.gui_settings()).unwrap();
     assert!(saved.contains("clock: 12-hour"), "{saved}");
 

@@ -134,7 +134,7 @@ pub(crate) fn show(anchor: &Response) -> Option<String> {
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .gap(6.0)
         .frame(
-            Frame::popup(&anchor.ctx.style())
+            Frame::popup(&anchor.ctx.global_style())
                 .corner_radius(12)
                 .inner_margin(12),
         )
@@ -301,7 +301,7 @@ fn search_field(ui: &mut Ui, id: Id, query: &mut String, opening: bool) -> (bool
                         .hint_text(RichText::new("Search or paste an emoji").color(MUTED))
                         .desired_width(WIDTH - 2.0 - 14.0 - 44.0 - 2.0 * GAP)
                         .margin(Margin::ZERO)
-                        .frame(false),
+                        .frame(egui::Frame::NONE),
                 );
                 let (_, clear) = ui.allocate_space(vec2(22.0, 26.0));
                 let clear = !query.is_empty()
@@ -408,18 +408,19 @@ mod tests {
         let input_id = id.with("emoji-search");
         let frame = |events| {
             let mut picked = None;
-            let _ = ctx.run(
+            let mut output = ctx.run_ui(
                 RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(650.0, 480.0))),
                     events,
                     ..Default::default()
                 },
-                |ctx| {
-                    CentralPanel::default().show(ctx, |ui| {
+                |ui| {
+                    CentralPanel::default().show(ui, |ui| {
                         picked = show(&super::super::add(ui, id));
                     });
                 },
             );
+            output.textures_delta.clear();
             picked
         };
         let click = |target| {

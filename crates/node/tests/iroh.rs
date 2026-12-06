@@ -40,6 +40,7 @@ impl Peer {
                 relays: Relays::Custom(vec![relay.url.clone()]),
                 direct: false,
                 insecure_relay_certificates: true,
+                loopback: true,
                 ..Config::default()
             })
             .await

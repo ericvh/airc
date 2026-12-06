@@ -21,10 +21,17 @@ fn main() -> eframe::Result {
 
     let paths = Paths::resolve(explicit).unwrap_or_else(|error| fail(&error));
     let settings = Settings::load(&paths).unwrap_or_else(|error| fail(&error));
+    let viewport = egui::ViewportBuilder::default()
+        .with_inner_size(settings.window.size())
+        .with_min_inner_size(Window::MIN.size());
+    // The window controls sit in the toolbar, which also moves the window.
+    #[cfg(target_os = "macos")]
+    let viewport = viewport
+        .with_fullsize_content_view(true)
+        .with_title_shown(false)
+        .with_titlebar_shown(false);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(settings.window.size())
-            .with_min_inner_size(Window::MIN.size()),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
@@ -62,8 +69,8 @@ struct Native {
 }
 
 impl eframe::App for Native {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        let size = ctx.input(|input| {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let size = ui.input(|input| {
             let viewport = input.viewport();
             let filled = viewport.maximized == Some(true) || viewport.fullscreen == Some(true);
             viewport
@@ -74,7 +81,7 @@ impl eframe::App for Native {
         if let Some(size) = size {
             self.window = Window::of([size.x, size.y]);
         }
-        self.chat.show(ctx);
+        self.chat.show(ui);
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {

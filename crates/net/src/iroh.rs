@@ -143,6 +143,10 @@ pub struct Config {
     pub discover_lan: bool,
     /// Use this DNS zone for iroh endpoint TXT lookups.
     pub dns_discovery: Option<String>,
+    /// Bind IP sockets on `127.0.0.1` only. Endpoints on other machines
+    /// reach this one through relays alone, and no socket listens on
+    /// another interface.
+    pub loopback: bool,
     /// Bounds on connections and inbound traffic.
     pub limits: Limits,
     /// Accept any TLS certificate from a relay. For tests against a relay
@@ -160,6 +164,7 @@ impl Default for Config {
             share_known_peers: false,
             discover_lan: false,
             dns_discovery: None,
+            loopback: false,
             limits: Limits::default(),
             #[cfg(feature = "test-utils")]
             insecure_relay_certificates: false,
@@ -406,6 +411,11 @@ impl Transport {
         }
         if !config.direct {
             builder = builder.clear_ip_transports();
+        } else if config.loopback {
+            builder = builder
+                .clear_ip_transports()
+                .bind_addr("127.0.0.1:0")
+                .map_err(|e| Error::Bind(e.to_string()))?;
         }
         #[cfg(feature = "test-utils")]
         if config.insecure_relay_certificates {

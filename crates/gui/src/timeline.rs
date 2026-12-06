@@ -335,7 +335,9 @@ impl Timeline {
                 };
                 let remaining = target.unwrap_or(viewport.top()) - viewport.top();
                 let wheel = ui.rect_contains_pointer(ui.clip_rect())
-                    && ui.input(|input| input.raw_scroll_delta.y != 0.0);
+                    && ui.input(|input| {
+                        input.smooth_scroll_delta().y != 0.0 || input.is_scrolling()
+                    });
                 if remaining.abs() < 1.0 || wheel {
                     if self.page.is_some() {
                         self.jump = None;

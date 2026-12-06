@@ -101,7 +101,7 @@ mod tests {
             .sections
             .iter()
             .filter(|section| section.format.font_id.family == FontFamily::Monospace)
-            .map(|section| &job.text[section.byte_range.clone()])
+            .map(|section| &job.text[section.byte_range.start.0..section.byte_range.end.0])
             .collect();
         assert_eq!(mono, ["0001:89abcdef", "3ab4c5d"]);
     }

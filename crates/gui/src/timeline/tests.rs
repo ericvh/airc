@@ -52,23 +52,25 @@ fn frame(ctx: &Context, timeline: &mut Timeline, index: usize, wheel: f32) {
             Event::MouseWheel {
                 unit: MouseWheelUnit::Point,
                 delta: vec2(0.0, wheel),
+                phase: egui::TouchPhase::Move,
                 modifiers: Modifiers::NONE,
             },
         ]
     };
-    let output = ctx.run(
+    let mut output = ctx.run_ui(
         RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(780.0, 525.0))),
             time: Some(index as f64 / 60.0),
             events,
             ..Default::default()
         },
-        |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 timeline.show(ui, &HashMap::new(), true, None);
             });
         },
     );
+    output.textures_delta.clear();
     std::hint::black_box(ctx.tessellate(output.shapes, output.pixels_per_point));
 }
 
@@ -131,14 +133,14 @@ fn grouped_row_actions_reveal_for_pointer_and_keyboard_without_reflow() {
     let mut actions_revealed = false;
     let mut height = None;
     let mut paint = |events: Vec<Event>| {
-        let _ = ctx.run(
+        let mut output = ctx.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(680.0, 240.0))),
                 events,
                 ..Default::default()
             },
-            |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     let row =
                         Row::layout(ui, message, Some("Reviewer"), 660.0, true, &TimeZone::UTC);
                     assert_eq!(*height.get_or_insert(row.height), row.height);
@@ -149,6 +151,7 @@ fn grouped_row_actions_reveal_for_pointer_and_keyboard_without_reflow() {
                 });
             },
         );
+        output.textures_delta.clear();
         (last_id, actions_revealed)
     };
 

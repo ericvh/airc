@@ -488,6 +488,7 @@ fn run_arguments(args: DaemonRunArgs) -> Vec<String> {
         share_known_peers,
         discover_lan,
         dns_discovery,
+        loopback,
     } = args;
     let mut arguments = Vec::new();
     for url in relay {
@@ -498,6 +499,7 @@ fn run_arguments(args: DaemonRunArgs) -> Vec<String> {
         (relay_only, "--relay-only"),
         (share_known_peers, "--share-known-peers"),
         (discover_lan, "--discover-lan"),
+        (loopback, "--loopback"),
     ] {
         if set {
             arguments.push(flag.to_owned());
@@ -648,6 +650,7 @@ mod tests {
             share_known_peers: true,
             discover_lan: false,
             dns_discovery: Some("zone.example".to_owned()),
+            loopback: true,
         };
         assert_eq!(
             run_arguments(args),
@@ -658,6 +661,7 @@ mod tests {
                 "https://b.example",
                 "--relay-only",
                 "--share-known-peers",
+                "--loopback",
                 "--dns-discovery",
                 "zone.example",
             ]

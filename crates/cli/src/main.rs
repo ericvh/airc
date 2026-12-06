@@ -154,6 +154,7 @@ fn run_daemon(
         .with_writer(std::io::stderr)
         .with_max_level(level)
         .try_init();
+    let loopback = args.loopback;
     let settings::Daemon {
         version: _,
         relays,
@@ -170,6 +171,7 @@ fn run_daemon(
         discover_lan,
         dns_discovery,
         passphrase,
+        loopback,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -212,6 +214,7 @@ fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemo
         share_known_peers,
         discover_lan,
         dns_discovery,
+        loopback: _,
     } = args;
     if no_relay {
         // Without a relay only direct paths remain.

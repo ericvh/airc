@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use airc_daemon::api::{HistoryPage, ThreadPage};
-use egui::{Align, Id, Layout, RichText, TopBottomPanel, Ui};
+use egui::{Align, Id, Layout, Panel, RichText, Ui};
 
 use crate::app::Draft;
 use crate::daemon::{Stream, ThreadKey};
@@ -96,9 +96,9 @@ impl Thread {
         }
         if let Some(draft) = draft {
             let mut action = None;
-            TopBottomPanel::bottom("thread-composer")
+            Panel::bottom("thread-composer")
                 .frame(theme::panel(theme::BACKGROUND, 0, 5))
-                .show_inside(ui, |ui| {
+                .show(ui, |ui| {
                     let focus = self.focus && can_write && !pending;
                     if focus {
                         self.focus = false;

@@ -64,6 +64,8 @@ pub struct Options {
     pub dns_discovery: Option<String>,
     /// Passphrase of the keys, if they are protected.
     pub passphrase: Option<secrecy::SecretString>,
+    /// Listen for direct paths on `127.0.0.1` only.
+    pub loopback: bool,
 }
 
 /// Why the daemon could not start or had to stop.
@@ -2155,6 +2157,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         share_known_peers: options.share_known_peers,
         discover_lan: options.discover_lan,
         dns_discovery: options.dns_discovery,
+        loopback: options.loopback,
         ..Config::default()
     })
     .await?;

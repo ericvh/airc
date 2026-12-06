@@ -167,7 +167,7 @@ pub(crate) fn filter_field(ui: &mut Ui, filter: &mut String, shortcuts: bool) ->
                 let field = ui.add(
                     TextEdit::singleline(filter)
                         .id(Id::new(FILTER_ID))
-                        .frame(false)
+                        .frame(egui::Frame::NONE)
                         .desired_width((ui.available_width() - remaining).max(20.0))
                         .hint_text("Find a conversation…"),
                 );

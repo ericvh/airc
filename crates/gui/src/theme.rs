@@ -52,7 +52,7 @@ fn install_message_font(ctx: &Context) {
 pub(crate) fn install(ctx: &Context) {
     install_message_font(ctx);
     ctx.set_theme(egui::Theme::Dark);
-    let mut style = (*ctx.style()).clone();
+    let mut style = (*ctx.global_style()).clone();
     let mut visuals = egui::Visuals::dark();
     visuals.override_text_color = Some(TEXT);
     visuals.weak_text_color = Some(MUTED);
@@ -97,7 +97,7 @@ pub(crate) fn install(ctx: &Context) {
     style.spacing.interact_size.y = 27.0;
     style.spacing.button_padding = vec2(9.0, 4.0);
     style.spacing.scroll = egui::style::ScrollStyle::floating();
-    ctx.set_style(style);
+    ctx.set_global_style(style);
 }
 
 pub(crate) fn panel(color: Color, horizontal: i8, vertical: i8) -> Frame {

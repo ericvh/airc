@@ -13,6 +13,7 @@ async fn endpoint(relays: Relays, direct: bool) -> Transport {
         relays,
         direct,
         insecure_relay_certificates: true,
+        loopback: true,
         ..Config::default()
     })
     .await
@@ -105,6 +106,7 @@ async fn an_endpoint_keeps_its_id_with_its_key_and_reconnects_after_a_restart() 
         Transport::bind(Config {
             secret: Some(secret),
             relays: Relays::Disabled,
+            loopback: true,
             ..Config::default()
         })
     };
@@ -144,6 +146,7 @@ async fn limited(limits: Limits) -> Transport {
     Transport::bind(Config {
         relays: Relays::Disabled,
         limits,
+        loopback: true,
         ..Config::default()
     })
     .await

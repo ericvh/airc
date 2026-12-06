@@ -4,6 +4,9 @@ Run `cargo run -p airc-gui -- --state-dir DIR` with an initialized, running
 daemon built from the same revision. Without `--state-dir`, the GUI uses the daemon's
 [normal state directory](daemon.md). It retries the local socket automatically.
 Click **Daemon offline** in the toolbar to retry immediately.
+On macOS the window has no title bar: its controls sit at the toolbar's left
+edge, and dragging or double-clicking the empty toolbar moves or zooms the
+window.
 
 The client keeps its settings in `gui.yaml` in the
 [settings directory](daemon.md#settings). It writes the file when the window

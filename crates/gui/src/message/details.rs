@@ -248,18 +248,19 @@ mod tests {
         let value = format!("msg:01{}", "abc123".repeat(11));
         let mut frame = |events| {
             let mut id = Id::NULL;
-            let output = ctx.run(
+            let mut output = ctx.run_ui(
                 RawInput {
                     events,
                     ..Default::default()
                 },
-                |ctx| {
-                    CentralPanel::default().show(ctx, |ui| {
+                |ui| {
+                    CentralPanel::default().show(ui, |ui| {
                         id = ui.make_persistent_id("Copy message ID");
                         details.copy(ui, "Copy message ID", &value);
                     });
                 },
             );
+            output.textures_delta.clear();
             (id, output.platform_output.commands)
         };
         let (id, _) = frame(Vec::new());

@@ -79,7 +79,7 @@ pub(crate) fn show(
                                 Key::Enter,
                             ))
                             .hint_text(if can_write { hint } else { reason })
-                            .frame(false),
+                            .frame(egui::Frame::NONE),
                     )
                 })
                 .inner;
@@ -279,7 +279,7 @@ fn apply(ui: &Ui, id: Id, text: &mut String, format: Format) {
         .cursor
         .char_range()
         .map_or([end; 2], |range| range.sorted_cursors());
-    let (from, to) = (from.index.min(len), to.index.min(len));
+    let (from, to) = (from.index.0.min(len), to.index.0.min(len));
     let byte = |index| {
         text.char_indices()
             .nth(index)

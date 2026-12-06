@@ -133,7 +133,7 @@ impl Dialog {
         let mut modal = Modal::new(Id::new(("modal", self.content.title())));
         if message_details {
             modal = modal.frame(
-                Frame::popup(&ctx.style())
+                Frame::popup(&ctx.global_style())
                     .inner_margin(18)
                     .corner_radius(14),
             );

@@ -122,7 +122,10 @@ airc daemon run --relay-only         # no direct paths
 airc daemon run --no-relay --share-known-peers
 airc daemon run --no-relay --discover-lan
 airc daemon run --dns-discovery discovery.example.org
+airc daemon run --no-relay --loopback # 127.0.0.1 only: daemons on one machine
 ```
+
+`--loopback` binds direct paths to `127.0.0.1` only. No port opens on another interface, so the system firewall does not ask about it; peers on other machines reach the daemon through relays alone. The process tests run their daemons this way.
 
 `daemon run` stays in the foreground and writes one line to stderr when the socket accepts requests. It stops on `airc daemon stop`, SIGINT, or SIGTERM. Every 500 ms it advances the node; every 2 s it starts a sync round with each peer that was added by address or has a connection open.
 

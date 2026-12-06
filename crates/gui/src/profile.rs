@@ -194,7 +194,7 @@ impl ProfilePane {
     ) -> Option<ProfileAction> {
         let mut action = None;
         let modal = Modal::new(Id::new("profile-window")).frame(
-            Frame::popup(&ctx.style())
+            Frame::popup(&ctx.global_style())
                 .inner_margin(Margin::same(0))
                 .corner_radius(14),
         );
@@ -365,28 +365,28 @@ impl ProfilePane {
         Frame::new()
             .fill(theme::TOOLBAR)
             .inner_margin(Margin {
-                left: 16,
-                right: 16,
-                top: 0,
-                bottom: 0,
+                left: 22,
+                right: 22,
+                top: 2,
+                bottom: 12,
             })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    for (tab, label) in [
-                        (Tab::Profile, "Profile"),
-                        (Tab::Status, "Status"),
-                        (Tab::Preferences, "Preferences"),
-                        (Tab::Identity, "Identity"),
-                    ] {
-                        if tab_button(ui, label, self.tab == tab).clicked() && self.tab != tab {
-                            self.tab = tab;
-                            self.notice = None;
-                            self.error = None;
-                        }
-                    }
-                });
+                let before = self.tab;
+                logicraft_ui::segments(
+                    ui,
+                    &mut self.tab,
+                    &[
+                        (Tab::Profile, "Profile", ""),
+                        (Tab::Status, "Status", ""),
+                        (Tab::Preferences, "Preferences", ""),
+                        (Tab::Identity, "Identity", ""),
+                    ],
+                );
+                if self.tab != before {
+                    self.notice = None;
+                    self.error = None;
+                }
             });
         let rect = ui.min_rect();
         ui.painter().hline(
@@ -476,16 +476,11 @@ impl ProfilePane {
             );
         });
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Clear after").color(MUTED));
-            egui::ComboBox::from_id_salt("status-clear-after")
-                .selected_text(self.clear_after.label())
-                .show_ui(ui, |ui| {
-                    for choice in ClearAfter::ALL {
-                        ui.selectable_value(&mut self.clear_after, choice, choice.label());
-                    }
-                });
-        });
+        logicraft_ui::Property::settings("Clear after").choice(
+            ui,
+            &mut self.clear_after,
+            ClearAfter::ALL.map(|choice| (choice, choice.label())),
+        );
         ui.add_space(10.0);
         ui.label(RichText::new("Suggestions").small().color(MUTED));
         ui.add_space(2.0);
@@ -587,63 +582,47 @@ fn label(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).strong());
 }
 
-fn tab_button(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), egui::FontId::proportional(13.5), TEXT);
-    let size = vec2(galley.size().x + 22.0, 36.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let color = if selected || response.hovered() {
-        TEXT
-    } else {
-        MUTED
-    };
-    ui.painter()
-        .galley(rect.center() - galley.size() / 2.0, galley, color);
-    if selected {
-        let line = egui::Rect::from_min_max(
-            pos2(rect.left() + 8.0, rect.bottom() - 2.5),
-            pos2(rect.right() - 8.0, rect.bottom()),
-        );
-        ui.painter().rect_filled(line, 1.5, ACCENT);
-    }
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, text));
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 fn preferences_section(ui: &mut Ui, current: Preferences) -> Option<ProfileAction> {
     let mut next = current;
-    label(ui, "Time of day");
-    ui.horizontal(|ui| {
-        ui.radio_value(&mut next.clock, Clock::TwentyFour, "24-hour  (14:05)");
-        ui.radio_value(&mut next.clock, Clock::Twelve, "12-hour  (2:05 PM)");
+    logicraft_ui::settings_group(ui, "Display", |ui| {
+        logicraft_ui::Property::settings("Time of day").segments(
+            ui,
+            &mut next.clock,
+            &[
+                (Clock::TwentyFour, "24-hour · 14:05", ""),
+                (Clock::Twelve, "12-hour · 2:05 PM", ""),
+            ],
+        );
+        logicraft_ui::Property::settings("Pictures")
+            .hover("When off, initials are shown and no pictures are downloaded.")
+            .toggle(ui, &mut next.pictures);
     });
-    ui.add_space(10.0);
-    label(ui, "Send messages with");
+    ui.add_space(8.0);
     let command = if cfg!(target_os = "macos") {
         "⌘"
     } else {
         "Ctrl"
     };
-    ui.radio_value(
-        &mut next.send,
-        SendKey::Enter,
-        "Enter   ·   Shift+Enter starts a new line",
-    );
-    ui.radio_value(
-        &mut next.send,
-        SendKey::CommandEnter,
-        format!("{command}+Enter   ·   Enter starts a new line"),
-    );
-    ui.add_space(10.0);
-    label(ui, "Pictures");
-    ui.checkbox(&mut next.pictures, "Show pictures other members publish");
+    let enter = format!("{command}+Enter sends · Enter starts a new line");
+    logicraft_ui::settings_group(ui, "Send messages with", |ui| {
+        logicraft_ui::vertical_segments(
+            ui,
+            &mut next.send,
+            &[
+                (
+                    SendKey::Enter,
+                    "Enter sends · Shift+Enter starts a new line",
+                    "",
+                ),
+                (SendKey::CommandEnter, &enter, ""),
+            ],
+        );
+    });
+    ui.add_space(6.0);
     ui.label(caption(
-        "When off, initials are shown and no pictures are downloaded.",
+        "Preferences apply to this device only. With pictures off, initials are shown and \
+         no pictures are downloaded.",
     ));
-    ui.add_space(8.0);
-    ui.label(caption("Preferences apply to this device only."));
     (next != current).then_some(ProfileAction::Preferences(next))
 }
 
