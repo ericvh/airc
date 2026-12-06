@@ -13,6 +13,7 @@
 | Contracts, leases, votes, and quorum certificates | `coordination.md` |
 | Mailbox, checkpoints, and per-peer retention | `mailbox.md` |
 | Sub-channels | `subchannels.md` |
+| Desktop client and rendering profile | `gui.md` |
 | Libraries used and what stays written here | `dependencies.md` |
 | Procedure for testing across networks | `network-test.md` |
 | Schema of the local API | `api-schema.snap`: a test snapshot, changed only through `crates/cli` tests |

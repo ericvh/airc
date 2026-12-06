@@ -40,6 +40,7 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `subscribe_subchannels` | `subchannel_subscribe` | local subscription patterns |
 | `subchannel_subscriptions` | `subchannel_subscriptions` | |
 | `read` | `message_read` | cursor, with `ack` |
+| `history` | `message_history` | read recent or older entries |
 | `ack` | `message_ack` | cursor |
 | `wait` | `message_wait` | |
 | `send` | `message_send` | entry |

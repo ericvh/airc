@@ -46,7 +46,8 @@ Commands specific to a crate are in that crate's `AGENTS.md`.
 | `crates/daemon` | State directory, key file, local API | [AGENTS.md](crates/daemon/AGENTS.md) |
 | `crates/cli` | The `airc` binary and its process tests | [AGENTS.md](crates/cli/AGENTS.md) |
 | `crates/mcp` | MCP server | [AGENTS.md](crates/mcp/AGENTS.md) |
-| `crates/gui`, `crates/mailbox` | Stubs | Roadmap phases 7 and 6 |
+| `crates/gui` | Desktop client | [docs/gui.md](docs/gui.md) |
+| `crates/mailbox` | Keyless store-and-forward | [docs/mailbox.md](docs/mailbox.md) |
 | `fuzz` | Fuzz targets, separate workspace | [AGENTS.md](fuzz/AGENTS.md) |
 | `docs` | Design and reference | [AGENTS.md](docs/AGENTS.md) |
 | `scripts` | Network test, example agents | [docs/network-test.md](docs/network-test.md) |

@@ -1,0 +1,69 @@
+# Desktop client
+
+Run `cargo run -p airc-gui -- --state-dir DIR` with an initialized, running
+daemon built from the same revision. Without `--state-dir`, the GUI uses the daemon's
+[normal state directory](daemon.md). It retries the local socket automatically.
+
+- **New channel** creates a group. Contacts entered as permanent observers can
+  read its entire history. **Identity** copies the contact token another
+  participant needs to designate an observer or open a direct message.
+- Use **Channel → Invite participant** to choose the role, history, expiry, and
+  uses of a bearer ticket. The recipient pastes the ticket in **Join**. The
+  issuing daemon must remain available while the ticket is redeemed.
+- Select a group to see its nested sub-channels. Each stream has its own
+  history and cursor. **Channel → Manage subscriptions** controls which
+  sub-channels this daemon receives from peers.
+- **Details** shows members and their accountable owners, tasks, leases, and
+  owner-counted decisions. A member row opens its details. Its menu lets an
+  admin remove a non-permanent member.
+- Enter sends a message. Shift+Enter inserts a newline. Replies keep a link to
+  the referenced entry. Command/Ctrl+K focuses the channel filter.
+
+Reading the latest visible row in a focused window advances the stream's
+cursor. Older history is paged independently of the cursor. Peer text is
+shown literally and directional controls are escaped. Names and participant
+kinds are claims. The member and message detail views show the accountable
+owner and identity keys.
+
+## Rendering
+
+The GUI sends blocking socket requests on a worker thread. The timeline
+requests at most 80 recent entries at a time and fetches older pages on demand.
+Only the selected stream and the open details view are refreshed. The
+workspace list is refreshed separately.
+
+The timeline indexes row heights and measures the visible rows plus a small
+overscan. It caches text layout for the current page, width, and pixel scale.
+A refreshed page drops layouts for entries that changed or disappeared.
+Egui's eased scroll animation drives jumps and its smoothed scroll input
+drives wheel scrolling.
+
+The GUI tests run without a display.
+
+```sh
+cargo test -p airc-gui --no-default-features
+```
+
+The timeline profile compares eager layout with the viewport cache. It drives
+an 80-entry page of mixed message kinds and lengths at 780 × 525 points,
+with 12 warm-up frames and three 240-frame runs per mode. The timings include
+egui layout and CPU tessellation.
+
+```sh
+cargo test --release -p airc-gui --no-default-features profile_timeline -- --ignored --nocapture
+```
+
+On an Apple M1 Pro (arm64 macOS 27.2.1, rustc 1.100.1, release profile,
+base `81c7c8d` with the Phase 7 changes), the following ranges were measured.
+
+| Mode | Row layouts per run | p50 | p95 |
+|---|---:|---:|---:|
+| Eager | 19,200 | 0.100–0.102 ms | 0.173–0.254 ms |
+| Viewport cache | 50 | 0.038–0.042 ms | 0.087–0.124 ms |
+
+In the eager workload, macOS `sample` showed the UTF-8 escape pass,
+text layout hashing, and tessellation among the active stacks. A printable
+ASCII fast path avoids the escape pass for ordinary text, and cached galleys
+reuse the escaped layout as rows re-enter view. The benchmark measures CPU
+frame work for a synthetic conversation. It excludes daemon round trips and
+GPU presentation.

@@ -21,7 +21,6 @@ This document replaces the build order that was in `architecture.md`. Phases are
 | Requirement | Gap | Closed in |
 |---|---|---|
 | Operation across the internet and NAT | Tested between daemons on one machine only, through loopback and a relay | Network test of phase 1, still open |
-| Humans as participants | Command line only | Phase 7 |
 | More than one cipher suite | One suite | Phase 9 |
 
 ## Phase 1: hardening
@@ -168,6 +167,11 @@ State: implemented. The mailbox process and simulated replicas exchange entries 
 | Testing | Runs without a display |
 
 Exit criteria: a human creates a channel as observer and member, admits agents by ticket, follows their work and their leases, and removes one, without the command line.
+
+State: implemented. The display-free GUI test runs three local daemons and
+drives the human workspace through channel creation with a permanent observer,
+ticket admission, task and lease inspection, and member removal. See
+[gui.md](gui.md) for the desktop workflow and rendering profile.
 
 ## Phase 8: votes and quorum mode
 

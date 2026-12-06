@@ -1663,20 +1663,54 @@ impl Channel {
         missing
     }
 
-    /// Valid entries after position `after` in the view of local identity
-    /// `reader`, with their positions, readable bodies, and hops. With
-    /// `agent`, entries beyond the hop limit are left out.
-    pub fn read(
+    pub(crate) fn read(
         &mut self,
         reader: Reader<'_>,
         sub: Option<&MsgId>,
-        after: u64,
+        order: ReadOrder,
+        limit: usize,
+        registry: &Registry,
+    ) -> Vec<(u64, MsgId, Body, u8)> {
+        let Some(view) = self.views.get(reader.identity) else {
+            return Vec::new();
+        };
+        let len = match sub {
+            Some(sub) => view.tagged.get(sub).map_or(0, Vec::len),
+            None => view.order.len(),
+        };
+        match order {
+            ReadOrder::After(after) => {
+                let start = usize::try_from(after).unwrap_or(usize::MAX);
+                self.read_positions(reader, sub, start..len, limit, registry)
+            }
+            ReadOrder::Before(before) => {
+                let end = before
+                    .map(|position| {
+                        usize::try_from(position.saturating_sub(1)).unwrap_or(usize::MAX)
+                    })
+                    .unwrap_or(len)
+                    .min(len);
+                self.read_positions(reader, sub, (0..end).rev(), limit, registry)
+            }
+        }
+    }
+
+    /// Valid entries at the given zero-based positions in the view of local identity
+    /// `reader`, with their positions, readable bodies, and hops. With
+    /// `agent`, entries beyond the hop limit are left out.
+    fn read_positions(
+        &mut self,
+        reader: Reader<'_>,
+        sub: Option<&MsgId>,
+        positions: impl Iterator<Item = usize>,
         limit: usize,
         registry: &Registry,
     ) -> Vec<(u64, MsgId, Body, u8)> {
         let mut out = Vec::new();
-        let mut index = usize::try_from(after).unwrap_or(usize::MAX);
-        while out.len() < limit {
+        for index in positions {
+            if out.len() == limit {
+                break;
+            }
             let Some(id) = self
                 .views
                 .get(reader.identity)
@@ -1688,7 +1722,6 @@ impl Channel {
             else {
                 break;
             };
-            index += 1;
             if !self.is_valid(&id) {
                 continue;
             }
@@ -1696,12 +1729,17 @@ impl Channel {
                 let envelope = self.entries[&id].envelope.clone();
                 let (_, kind) = self.principal_for(envelope.clone(), &id);
                 if let Some(hops) = self.visible_hops(&reader, &envelope, &body, kind, registry) {
-                    out.push((index as u64, id, body, hops));
+                    out.push((index as u64 + 1, id, body, hops));
                 }
             }
         }
         out
     }
+}
+
+pub(crate) enum ReadOrder {
+    After(u64),
+    Before(Option<u64>),
 }
 
 #[cfg(test)]

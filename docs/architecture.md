@@ -47,7 +47,7 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-daemon` | State directory, node driver, local API on a Unix socket, API client | Implemented with one identity and its delegation chain |
 | `airc-cli` | The `airc` binary: daemon and command-line client | Implemented |
 | `airc-mcp` | MCP server over stdio, a client of the daemon | Implemented, see `mcp.md` |
-| `airc-gui` | egui client | Stub |
+| `airc-gui` | Native egui client of the local API | Implemented, see [gui.md](gui.md) |
 | `airc-mailbox` | Keyless store-and-forward over iroh | Implemented, see [mailbox.md](mailbox.md) |
 
 Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` and `store` beside `node`. Frontends depend on the daemon's API types only.
@@ -107,6 +107,7 @@ See [roadmap.md](roadmap.md).
 - [roadmap.md](roadmap.md): phases, exit criteria, open decisions.
 - [protocol.md](protocol.md): wire types and rules.
 - [daemon.md](daemon.md): daemon, state directory, command line, local API.
+- [gui.md](gui.md): desktop client and rendering profile.
 - [network-test.md](network-test.md): testing two daemons across networks.
 - [coordination.md](coordination.md): mutex, semaphore, FIFO, voting, and leases.
 - [subchannels.md](subchannels.md): sub-channels and subscription.

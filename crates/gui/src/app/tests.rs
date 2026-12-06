@@ -1,0 +1,432 @@
+use std::path::Path;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use airc_daemon::{
+    Options,
+    api::{Invite, Status, Written},
+    client::Client,
+    identity::{self, Terms},
+    state::Keys,
+};
+use airc_net::iroh::Relays;
+use airc_proto::ParticipantKind;
+use egui::{Event, FullOutput, PointerButton, Pos2, RawInput, Rect, Shape, pos2, vec2};
+
+use super::*;
+
+fn state(base: &Path, name: &str) -> Paths {
+    let paths = Paths::resolve(Some(base.join(name)));
+    Keys::create(&paths, None).unwrap();
+    paths
+}
+
+fn start(runtime: &tokio::runtime::Runtime, paths: &Paths) -> Client {
+    let options = Options {
+        paths: paths.clone(),
+        relays: Relays::Disabled,
+        direct: true,
+        passphrase: None,
+    };
+    let (ready, wait) = mpsc::channel();
+    runtime.spawn(airc_daemon::run(options, move || {
+        let _ = ready.send(());
+    }));
+    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+    let client = Client::connect(paths).unwrap();
+    client
+        .handle()
+        .unwrap()
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    client
+}
+
+struct Screen {
+    ctx: Context,
+    chat: Chat,
+    frame: u64,
+    labels: Vec<(String, Pos2)>,
+}
+
+impl Screen {
+    fn new(paths: &Paths) -> Self {
+        let ctx = Context::default();
+        let chat = Chat::connect(&ctx, paths.clone());
+        Self {
+            ctx,
+            chat,
+            frame: 0,
+            labels: Vec::new(),
+        }
+    }
+
+    fn paint(&mut self, events: Vec<Event>) {
+        self.frame += 1;
+        let out = self.ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 780.0))),
+                time: Some(self.frame as f64 / 60.0),
+                events,
+                ..Default::default()
+            },
+            |ctx| self.chat.show(ctx),
+        );
+        self.labels = labels(out);
+    }
+
+    fn until(&mut self, text: &str) {
+        let timeout = Instant::now() + Duration::from_secs(20);
+        loop {
+            self.paint(Vec::new());
+            if self.labels.iter().any(|(label, _)| label.contains(text)) {
+                return;
+            }
+            assert!(
+                Instant::now() < timeout,
+                "expected {text:?}; seen {:?}",
+                self.labels
+            );
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    fn click(&mut self, text: &str) {
+        self.until(text);
+        let (label, pos) = self
+            .labels
+            .iter()
+            .rev()
+            .find(|(label, _)| label == text)
+            .unwrap_or_else(|| panic!("expected exact label {text:?}; seen {:?}", self.labels));
+        assert_eq!(label, text);
+        self.click_at(*pos);
+    }
+
+    fn click_at(&mut self, pos: Pos2) {
+        let pointer = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.paint(vec![Event::PointerMoved(pos), pointer(true)]);
+        self.paint(vec![pointer(false)]);
+        self.paint(Vec::new());
+    }
+
+    fn input(&mut self, text: &str) {
+        self.paint(vec![Event::Text(text.to_owned())]);
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers) {
+        self.paint(vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }]);
+    }
+
+    fn create_subchannel(&mut self, name: &str, heading: &str) -> String {
+        self.click("Channel");
+        self.click("Create sub-channel here…");
+        self.until("Create a sub-channel");
+        self.input(name);
+        self.click("Create sub-channel");
+        self.until(heading);
+        self.chat
+            .app
+            .stream
+            .as_ref()
+            .and_then(|s| s.sub.clone())
+            .unwrap()
+    }
+
+    fn invite(&mut self, observer: bool) -> Invite {
+        self.click("Channel");
+        self.click("Invite participant…");
+        if observer {
+            self.click("Read only");
+        }
+        self.click("Generate invitation");
+        self.until("Invitation ready");
+        let Some(Dialog {
+            content: Content::Invitation(invite),
+            ..
+        }) = &self.chat.app.modal
+        else {
+            panic!("the invite dialog should contain the generated token");
+        };
+        let result = invite.clone();
+        self.click("Done");
+        result
+    }
+}
+
+fn labels(output: FullOutput) -> Vec<(String, Pos2)> {
+    fn gather(shape: &Shape, clip: Rect, labels: &mut Vec<(String, Pos2)>) {
+        match shape {
+            Shape::Text(shape) => {
+                let at = shape.pos + shape.galley.size() * 0.5;
+                if clip.contains(at) {
+                    labels.push((shape.galley.job.text.clone(), pos2(at.x, at.y)));
+                }
+            }
+            Shape::Vec(children) => {
+                for shape in children {
+                    gather(shape, clip, labels);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut labels = Vec::new();
+    for shape in output.shapes {
+        gather(&shape.shape, shape.clip_rect, &mut labels);
+    }
+    labels
+}
+
+fn wait_api(client: &mut Client, request: Request, field: &str) {
+    let timeout = Instant::now() + Duration::from_secs(15);
+    loop {
+        let result = client.call(&request);
+        if result.is_ok_and(|value| {
+            value[field]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+        }) {
+            return;
+        }
+        assert!(Instant::now() < timeout, "{field} did not sync");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+#[test]
+fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
+    let root = tempfile::Builder::new()
+        .prefix("airc-gui-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let owner = state(root.path(), "owner");
+    let observer = state(root.path(), "observer");
+    let agent = state(root.path(), "agent");
+    let agent_key = Keys::public(&agent).unwrap().identity;
+    let delegation = identity::delegate(
+        &owner,
+        None,
+        &agent_key,
+        Terms {
+            kind: ParticipantKind::Agent,
+            may_delegate: false,
+            channels: Vec::new(),
+            not_after_ms: None,
+        },
+        0,
+    )
+    .unwrap();
+    identity::adopt(&agent, &delegation, 0).unwrap();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(3)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut owner_api = start(&runtime, &owner);
+    let mut observer_api = start(&runtime, &observer);
+    let mut agent_api = start(&runtime, &agent);
+    let observer_status: Status = observer_api.call_as(&Request::Status).unwrap();
+
+    let mut screen = Screen::new(&owner);
+    screen.until("Daemon connected");
+    screen.click("New channel");
+    screen.until("Create a channel");
+    screen.input("Release workflow");
+    screen.click("One contact token per line");
+    screen.input(&observer_status.contact);
+    screen.click("Create channel");
+    screen.until("#  Release workflow");
+
+    // The owner uses the graphical invitation form. The agent consumes the
+    // ticket through its normal local API.
+    let agent_invite = screen.invite(false);
+    let channel = agent_invite.channel.clone();
+    agent_api
+        .call(&Request::ChannelJoin {
+            channel: agent_invite.invite,
+        })
+        .unwrap();
+    let observer_invite = screen.invite(true);
+    let mut reader = Screen::new(&observer);
+    reader.until("Daemon connected");
+    reader.click("Join");
+    reader.until("Join a channel");
+    reader.input(&observer_invite.invite);
+    reader.click("Join channel");
+    reader.until("You have read-only access.");
+
+    screen.click("Write a message…");
+    screen.input("First line");
+    screen.key(Key::Enter, Modifiers::SHIFT);
+    screen.input("Second line");
+    screen.click("Send");
+    screen.until("Second line");
+    reader.until("Second line");
+    let sent: api::HistoryPage = owner_api
+        .call_as(&Request::MessageHistory {
+            channel: channel.clone(),
+            sub: None,
+            before: None,
+            limit: Some(1),
+        })
+        .unwrap();
+    assert_eq!(sent.items[0].text, "First line\nSecond line");
+
+    screen.create_subchannel("release", "#  Release workflow  /  release");
+    let sub = screen.create_subchannel("build", "#  Release workflow  /  release  /  build");
+    screen.click("Write a message…");
+    screen.input("Smoke tests passed");
+    screen.key(Key::Enter, Modifiers::NONE);
+    wait_api(
+        &mut owner_api,
+        Request::MessageHistory {
+            channel: channel.clone(),
+            sub: Some(sub.clone()),
+            before: None,
+            limit: Some(1),
+        },
+        "items",
+    );
+    let nested: api::HistoryPage = owner_api
+        .call_as(&Request::MessageHistory {
+            channel: channel.clone(),
+            sub: Some(sub),
+            before: None,
+            limit: Some(1),
+        })
+        .unwrap();
+    assert_eq!(nested.items[0].text, "Smoke tests passed");
+    screen.paint(Vec::new());
+    let main = screen
+        .labels
+        .iter()
+        .find(|(label, pos)| pos.x < 230.0 && label.starts_with("#  Release workflow"))
+        .unwrap()
+        .1;
+    screen.click_at(main);
+    assert!(
+        screen
+            .chat
+            .app
+            .stream
+            .as_ref()
+            .is_some_and(|stream| stream.sub.is_none())
+    );
+
+    let task: Written = owner_api
+        .call_as(&Request::TaskRequest {
+            channel: channel.clone(),
+            text: "Review the release fixture".to_owned(),
+            mentions: Vec::new(),
+            deadline_ms: None,
+            idem: None,
+        })
+        .unwrap();
+    wait_api(
+        &mut agent_api,
+        Request::TaskList {
+            channel: channel.clone(),
+            state: None,
+        },
+        "tasks",
+    );
+    agent_api
+        .call(&Request::TaskProgress {
+            channel: channel.clone(),
+            task: task.id,
+            text: "Verification running".to_owned(),
+            mentions: Vec::new(),
+            idem: None,
+        })
+        .unwrap();
+    let owner_status: Status = owner_api.call_as(&Request::Status).unwrap();
+    let contract: Written = owner_api
+        .call_as(&Request::ContractDeclare {
+            channel: channel.clone(),
+            name: "Release gate".to_owned(),
+            arbiter: owner_status.identity,
+            lease_ms: 120_000,
+            slots: 1,
+            margin_ms: 0,
+            idem: None,
+        })
+        .unwrap();
+    wait_api(
+        &mut agent_api,
+        Request::ContractList {
+            channel: channel.clone(),
+        },
+        "contracts",
+    );
+    agent_api
+        .call(&Request::LeaseRequest {
+            channel: channel.clone(),
+            contract: contract.id,
+            token: "smoke-suite".to_owned(),
+            auto_renew: false,
+            idem: None,
+        })
+        .unwrap();
+
+    screen.click("Details");
+    screen.click("Tasks");
+    screen.until("Review the release fixture");
+    screen.click("Leases");
+    screen.until("smoke-suite");
+    screen.click("Members");
+    screen.until("Permanent observer");
+    let agent = agent_key.to_string();
+    screen.until(short(&agent));
+    let y = screen
+        .labels
+        .iter()
+        .find(|(label, _)| label == short(&agent))
+        .unwrap()
+        .1
+        .y;
+    let menu = screen
+        .labels
+        .iter()
+        .filter(|(label, _)| label == "···")
+        .min_by(|a, b| (a.1.y - y).abs().total_cmp(&(b.1.y - y).abs()))
+        .unwrap()
+        .1;
+    screen.click_at(menu);
+    screen.click("Remove member…");
+    screen.until("Remove a member");
+    screen.click("Remove member");
+    let timeout = Instant::now() + Duration::from_secs(10);
+    loop {
+        screen.paint(Vec::new());
+        if screen
+            .chat
+            .app
+            .group
+            .as_ref()
+            .is_some_and(|group| !group.members.iter().any(|m| m.identity == agent))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < timeout,
+            "the GUI member list did not reflect the revoke"
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    for api in [&mut observer_api, &mut agent_api, &mut owner_api] {
+        api.call(&Request::Stop).unwrap();
+    }
+}

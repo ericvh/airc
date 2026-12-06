@@ -10,6 +10,8 @@ Rule: code that implements a published standard, a platform convention, or a com
 
 | Library | Used in | For | Replaced |
 |---|---|---|---|
+| `egui` and `eframe` 0.33 (Glow, AccessKit) | `airc-gui` | Layout, drawing, input, and the native window | New client |
+| `getrandom` 0.4 | `airc-gui` | Retry keys for GUI writes | New client |
 | `clap` 4 (derive) | `airc-cli` | Argument parsing, help | — (used from the start) |
 | `clap_complete` 4 | `airc-cli` | `airc completions <shell>` | Nothing; new command |
 | `clap_mangen` 0.3 | `airc-cli` | `airc man` | Nothing; new command |
@@ -21,9 +23,9 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `secrecy` 0.10 | `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
 | `keyring` 4 | `airc-cli` | `identity protect --keyring`: the passphrase in the macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; new option |
 | `hex` 0.4 | `airc-daemon` | Hex in tokens | A hand-written encoder and decoder |
-| `jiff` 1 | `airc-cli` | UTC timestamps in text output | Hand-written civil-date arithmetic |
+| `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and conversation views | Hand-written civil-date arithmetic |
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-daemon`, `airc-cli` | Daemon diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
-| `tokio` | `airc-net`, `airc-daemon`, `airc-mcp` | Runtime for iroh and for `rmcp` | — |
+| `tokio` | `airc-net`, `airc-daemon`, `airc-mcp`, `airc-gui` tests | Runtime for iroh, `rmcp`, and in-process test daemons | — |
 | `iroh` | `airc-net` | Transport: QUIC, hole punching, relays | — |
 | `serde`, `serde_json`, `postcard`, `thiserror` | several | Encoding, errors | — |
 
@@ -35,7 +37,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `chacha20poly1305`, `
 |---|---|---|---|
 | `assert_cmd` 2 | `airc-cli` tests | Locating and running the built binary, asserting on status and output | Hand-written `Command` plumbing |
 | `predicates` 3 | `airc-cli` tests | Output assertions | Substring checks |
-| `tempfile` 3 | `airc-cli`, `airc-store` tests | State directories removed after the test | Hand-written scratch directories |
+| `tempfile` 3 | `airc-cli`, `airc-store`, `airc-gui` tests | State directories removed after the test | Hand-written scratch directories |
 | `insta` 1 | `airc-cli` tests | Snapshot of the API schema, `docs/api-schema.snap` | A comparison against `docs/api-schema.json` with a hand-written update switch |
 | `proptest` 1 | `airc-node`, `airc-cli` | Properties of the lease resolver (slot limit, independence of arrival order) and of output escaping (inert and reversible) | Nothing; new tests |
 | `cargo-fuzz`, `libfuzzer-sys` 0.4 | `fuzz/` | Targets `wire`, `envelope`, `tokens`: decoders of peer input and of pasted tokens | Nothing; new tests |

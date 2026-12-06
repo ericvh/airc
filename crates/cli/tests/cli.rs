@@ -11,6 +11,61 @@ mod common;
 use common::*;
 
 #[test]
+fn history_pages_backwards_without_acknowledging_either_stream() {
+    let mut party = Party::new("history");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "work"]), "channel");
+    let sub = text(
+        &party.json(&["subchannel", "create", &channel, "build"]),
+        "id",
+    );
+    for body in ["first", "second", "third"] {
+        party.json(&["message", "send", &channel, "--sub", &sub, body]);
+    }
+    let recent = [
+        "message", "history", &channel, "--sub", &sub, "--limit", "2",
+    ];
+    let page = party.json(&recent);
+    assert_eq!(page["cursor"], 0);
+    assert_eq!(page["older"], true);
+    assert_eq!(page["items"][0]["text"], "second");
+    assert_eq!(page["items"][1]["text"], "third");
+    let position = page["items"][0]["position"].to_string();
+    let mut older = recent.to_vec();
+    older.extend(["--before", &position]);
+    let old = party.json(&older);
+    assert_eq!(old["items"].as_array().unwrap().len(), 1);
+    assert_eq!(old["items"][0]["text"], "first");
+    assert_eq!(old["older"], false);
+    assert_eq!(old["cursor"], 0);
+    let (out, stderr, status) = party.plain(&recent, None);
+    assert_eq!((stderr, status), (String::new(), 0));
+    assert!(out.contains("second") && out.contains("third"));
+    assert!(!out.contains("first"));
+    let (out, stderr, status) = party.plain(
+        &[
+            "--plain", "message", "history", &channel, "--sub", &sub, "--before", "1",
+        ],
+        None,
+    );
+    assert_eq!((out, stderr, status), (String::new(), String::new(), 0));
+    assert_eq!(
+        party.error(&["message", "history", &channel, "--limit", "101"]),
+        ("invalid_argument".to_owned(), 1)
+    );
+    let main = party.json(&["message", "history", &channel]);
+    assert_eq!(main["cursor"], 0);
+    assert!(
+        main["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["kind"] != "chat")
+    );
+    party.stop();
+}
+
+#[test]
 fn subchannel_commands_preserve_subscriptions_and_independent_cursors() {
     let (mut alice, mut bob, channel) = pair(("sub-alice", "sub-bob"));
     let bob_key = text(&bob.json(&["identity", "show"]), "identity");

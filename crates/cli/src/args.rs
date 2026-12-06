@@ -870,6 +870,20 @@ pub(crate) enum MessageCommand {
         #[arg(long, value_name = "BYTES", conflicts_with = "follow")]
         max_bytes: Option<u64>,
     },
+    /// Read a channel's latest entries without moving the cursor.
+    History {
+        /// Channel token.
+        channel: String,
+        /// Sub-channel announcement token.
+        #[arg(long, value_name = "SUBCHANNEL")]
+        sub: Option<String>,
+        /// Read strictly before this position instead of from the end.
+        #[arg(long, value_name = "POSITION")]
+        before: Option<u64>,
+        /// Largest number of entries, from 1 to 100.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
     /// Print the unread entries that address you in any channel: mentions
     /// and direct messages. The read cursors do not move.
     Wait {

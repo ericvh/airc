@@ -348,6 +348,21 @@ pub enum Request {
         #[serde(default)]
         max_bytes: Option<u64>,
     },
+    /// Reads the newest entries before a position without moving the read cursor.
+    /// Result: [`HistoryPage`].
+    MessageHistory {
+        /// Channel token.
+        channel: String,
+        /// Sub-channel announcement token. Absent for the main channel.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        /// Exclusive upper position. Absent to read from the end.
+        #[serde(default)]
+        before: Option<u64>,
+        /// Number of entries to return, from 1 through 100. Defaults to 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
     /// Returns the unread entries that address this identity, in every
     /// channel: mentions of it, of its owner, or of everyone, and direct
     /// messages. Result: `{"items":[Addressed]}`.
@@ -787,6 +802,17 @@ pub struct Messages {
     pub more: bool,
 }
 
+/// A page of recent entries in a single stream.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct HistoryPage {
+    /// Entries in increasing read-position order.
+    pub items: Vec<Message>,
+    /// The current read cursor.
+    pub cursor: u64,
+    /// Whether valid entries precede the first returned entry.
+    pub older: bool,
+}
+
 /// An entry that addresses this identity.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Addressed {
@@ -1149,6 +1175,7 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("message_dm", "Written"),
     ("message_fetch", "Message"),
     ("message_read", "Messages"),
+    ("message_history", "HistoryPage"),
     ("message_wait", "{items: [Addressed]}"),
     ("message_ack", "{cursor: integer}"),
     ("task_request", "Written"),
@@ -1196,6 +1223,7 @@ pub fn schema() -> serde_json::Value {
             "Subscriptions": schema_for!(Subscriptions),
             "Written": schema_for!(Written),
             "Messages": schema_for!(Messages),
+            "HistoryPage": schema_for!(HistoryPage),
             "Message": schema_for!(Message),
             "Retention": schema_for!(Retention),
             "Addressed": schema_for!(Addressed),
