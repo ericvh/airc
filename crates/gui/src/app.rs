@@ -1094,13 +1094,8 @@ impl Chat {
                 ) {
                     actions.push(Action::OpenSearch);
                 }
-                panels::status(ui, rect, self.app.online);
-                if !self.app.online {
-                    let center = rect.right_center() - egui::vec2(158.0, 0.0);
-                    let button = egui::Rect::from_center_size(center, egui::vec2(49.0, 24.0));
-                    if ui.place(button, egui::Button::new("Retry")).clicked() {
-                        actions.push(Action::Reconnect);
-                    }
+                if panels::status(ui, rect, self.app.online) {
+                    actions.push(Action::Reconnect);
                 }
             });
     }

@@ -849,3 +849,37 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
 
     api.call(&Request::Stop).unwrap();
 }
+
+#[test]
+fn clicking_offline_status_retries_before_the_next_poll() {
+    let mut temporary = tempfile::Builder::new();
+    temporary.prefix("airc-gui-");
+    #[cfg(unix)]
+    let temporary = temporary.tempdir_in("/tmp").unwrap();
+    #[cfg(not(unix))]
+    let temporary = temporary.tempdir().unwrap();
+    let paths = state(temporary.path(), "owner");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut screen = Screen::new(&paths);
+    screen.until("Daemon offline");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while screen.chat.workspace_poll.busy {
+        assert!(
+            Instant::now() < deadline,
+            "the initial offline poll should finish"
+        );
+        screen.paint(Vec::new());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    screen.chat.workspace_poll.due = Some(Instant::now() + Duration::from_secs(60));
+    let mut api = start(&runtime, &paths);
+    assert!(!screen.chat.app.online);
+    screen.click_control(Id::new(panels::DAEMON_STATUS));
+    screen.until("Daemon connected");
+    assert!(screen.chat.app.online);
+    api.call(&Request::Stop).unwrap();
+}

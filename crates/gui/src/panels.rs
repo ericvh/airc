@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use airc_daemon::api::{self, Contract, Member, Subchannel, Task, TaskState};
 use egui::{
-    Align, Align2, Button, FontId, Id, Layout, Rect, RichText, ScrollArea, Sense, TextEdit, Ui,
-    WidgetInfo, WidgetType, pos2, vec2,
+    Align, Align2, Button, CursorIcon, FontId, Id, Layout, Rect, RichText, ScrollArea, Sense,
+    TextEdit, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::daemon::{Detail, Details, Group, Stream};
@@ -13,6 +13,7 @@ use crate::theme::{self, ACCENT, HOVER, MUTED, SELECTED, TEXT, WARNING, caption,
 
 pub(crate) const FILTER_ID: &str = "channel-filter";
 pub(crate) const CREATE_MENU: &str = "new-conversation";
+pub(crate) const DAEMON_STATUS: &str = "daemon-status";
 pub(crate) const RAIL_WIDTH: f32 = 65.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -832,19 +833,37 @@ pub(crate) fn empty(ui: &mut Ui, heading: &str, description: &str) {
     });
 }
 
-pub(crate) fn status(ui: &Ui, rect: Rect, online: bool) {
+pub(crate) fn status(ui: &Ui, rect: Rect, online: bool) -> bool {
     let (color, label) = if online {
         (ACCENT, "Daemon connected")
     } else {
         (WARNING, "Daemon offline")
     };
-    let status = rect.right_center() - vec2(4.0, 0.0);
-    ui.painter().circle_filled(status, 3.0, color);
-    ui.painter().text(
-        status - vec2(10.0, 0.0),
-        Align2::RIGHT_CENTER,
-        label,
-        FontId::proportional(11.5),
-        MUTED,
-    );
+    let painter = ui.painter();
+    let dot = rect.right_center() - vec2(4.0, 0.0);
+    let text = painter.layout_no_wrap(label.into(), FontId::proportional(11.5), MUTED);
+    let origin = dot - vec2(text.size().x + 10.0, text.size().y / 2.0);
+    let mut foreground = MUTED;
+    let mut retry = false;
+    if !online {
+        let hit = Rect::from_min_max(
+            pos2(origin.x - 7.0, rect.center().y - 11.0),
+            pos2(rect.right() + 3.0, rect.center().y + 11.0),
+        );
+        let response = ui.interact(hit, Id::new(DAEMON_STATUS), Sense::click());
+        response.widget_info(|| {
+            WidgetInfo::labeled(WidgetType::Button, true, "Daemon offline. Retry connection")
+        });
+        if response.hovered() || response.has_focus() {
+            painter.rect_filled(hit, 5.0, HOVER);
+            foreground = TEXT;
+        }
+        retry = response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Retry daemon connection")
+            .clicked();
+    }
+    painter.circle_filled(dot, 3.0, color);
+    painter.galley_with_override_text_color(origin, text, foreground);
+    retry
 }
