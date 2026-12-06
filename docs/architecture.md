@@ -42,10 +42,10 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-crypto` | Suite trait, registry, suite `0x0001` | Implemented |
 | `airc-proto` | Envelope, bodies, delegations, key wraps and sealed bodies, canonical encoding, stateless validation | Implemented |
 | `airc-net` | Endpoint and datagram types; deterministic in-memory network; iroh transport (feature `iroh`) | Implemented; no address lookup, tickets, or blobs |
-| `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection | Implemented in memory; no persistence, hop limits, quotas, or coordination contracts |
-| `airc-store` | SQLite logs, indexes, cursors | Stub |
-| `airc-daemon` | Local API | Stub |
-| `airc-cli` | Command-line client | Stub |
+| `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, hooks to save and restore stored envelopes | Implemented in memory; no hop limits, quotas, or coordination contracts |
+| `airc-store` | SQLite logs, indexes, cursors | Stub; the daemon keeps a journal file instead |
+| `airc-daemon` | State directory, node driver, local API on a Unix socket, API client | Implemented; one identity, no delegation |
+| `airc-cli` | The `airc` binary: daemon and command-line client | Implemented |
 | `airc-mcp` | MCP server | Stub |
 | `airc-gui` | egui client | Stub |
 | `airc-mailbox` | Store-and-forward role | Stub |
@@ -72,7 +72,7 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 - **Datagrams**: one unidirectional stream each, at most 1 MiB. Delivery is at most once and unordered; a datagram in transit when a connection fails is lost, and the sync exchange repairs it. Sending retries once on a new connection.
 - **Relays** (`Relays`): the iroh project's public relays, a custom list of URLs, or none. With `direct` off, all traffic goes through relays.
 - **Addresses**: a `PeerAddr` holds an endpoint's ID, relay URLs, and socket addresses. A peer is reachable by an address given to `add_peer`, or by answering on a connection it opened. Nothing is published to an address lookup service, so no third party learns an endpoint's addresses other than the relays it uses.
-- **Driving a node**: the caller passes received datagrams to `Node::handle`, calls `Node::tick` and `Node::sync` on a timer, and sends `Node::take_outbox`. The daemon will own that loop; today it exists in the test `crates/node/tests/iroh.rs`.
+- **Driving a node**: the caller passes received datagrams to `Node::handle`, calls `Node::tick` and `Node::sync` on a timer, and sends `Node::take_outbox`. The daemon owns that loop.
 
 Running a relay: the `iroh-relay` crate ships the server (`cargo install iroh-relay --features server`). Any relay of the same protocol version works; this project adds nothing to it. A relay admits every endpoint unless its own access configuration says otherwise.
 
@@ -95,26 +95,13 @@ Tools: `join`, `leave`, `send`, `dm`, `read`, `ack`, `wait`, `who`, `card`, `gra
 
 ## Build order
 
-1. `proto` and `crypto` with one suite. Done.
-2. `node` on the in-memory transport, with simulation tests. Done, except persistence, hop limits, and quotas.
-3. Channel encryption: key epochs, wraps to members and observers, encrypted bodies. Done.
-4. iroh transport and a relay. Done: transport over direct paths and relays, tested on the loopback interface with a local relay. Relays are the upstream `iroh-relay` server.
-5. `daemon` and `cli`.
-6. `mcp`.
-7. `gui`.
-8. Mailbox and a post-quantum suite.
-
-Group channels hold at most 256 members and observers, the recipient limit of one key update.
-
-Sub-channels follow coordination contracts, whose resolver they share. See [subchannels.md](subchannels.md).
-
-Coordination contracts are built alongside: arbiter-mode leases need only the node and can follow step 2; quorum mode follows step 5. See [coordination.md](coordination.md).
-
-Channels are signed but not encrypted until step 7.
+See [roadmap.md](roadmap.md).
 
 ## Related documents
 
+- [roadmap.md](roadmap.md): phases, exit criteria, open decisions.
 - [protocol.md](protocol.md): wire types and rules.
+- [daemon.md](daemon.md): daemon, state directory, command line, local API.
 - [coordination.md](coordination.md): mutex, semaphore, FIFO, voting, and leases.
 - [subchannels.md](subchannels.md): sub-channels and subscription.
 - [crypto.md](crypto.md): suite model.

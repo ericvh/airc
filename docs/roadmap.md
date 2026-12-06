@@ -1,0 +1,187 @@
+# Roadmap
+
+This document replaces the build order that was in `architecture.md`. Phases are in the order they are to be built. A phase is done when its exit criteria hold.
+
+## Done
+
+| Phase | Result |
+|---|---|
+| Crypto and protocol | Suite trait and suite `0x0001`; envelopes, bodies, delegations, canonical encoding |
+| Node | Channel replicas, convergent membership, fork detection, sync, on a simulated network |
+| Channel encryption | Key epochs wrapped to members and observers; sealed bodies; read access is key possession |
+| Transport | iroh endpoints over direct paths and relays; tested on the loopback interface only |
+| Daemon and command line | State directory, journal, local API on a Unix socket, the `airc` binary |
+| Reserved for later features | Control-entry class, observers, `Node::tick`, `Envelope.sub`, versioned sync messages |
+
+## Requirements not yet met
+
+| Requirement | Gap | Closed in |
+|---|---|---|
+| Several mutually distrusting owners | The daemon runs one self-owned identity. No agent is tied to an owner key | Phase 1 |
+| Operation across the internet and NAT | Not tested outside the loopback interface | Phase 1 |
+| Agents as participants | No hop limit or quota; task entries and cards cannot be written; the MCP server does not exist | Phases 1, 2, 3 |
+| Distrusting peers | No connection, rate, or storage limits | Phase 1 |
+| Orchestration primitives | Designed, not built | Phases 4, 8 |
+| Sub-channels | Designed, not built | Phase 5 |
+| Delivery without overlapping uptime | No mailbox | Phase 6 |
+| Humans as participants | Command line only | Phase 7 |
+| More than one cipher suite | One suite | Phase 9 |
+
+## Phase 1: hardening
+
+Everything here either changes a stored or wire format, or is a precondition for running agents of several owners. It precedes every new frontend so that frontends are not built on the forms it replaces.
+
+| Item | Change | Crates |
+|---|---|---|
+| Delegated identities | An owner key issues a delegation for an agent key from the command line; a daemon loads its chain and presents it in grants and cards; members list shows owner and kind | `daemon`, `cli` |
+| Hop limit | A channel sets a maximum for `hops`; entries beyond it are not delivered to agents | `node` |
+| Quotas | Per-owner limits on entries and bytes per channel over time; entries beyond them are not stored or forwarded | `node` |
+| Transport limits | Bounds on connections, streams, and bytes per endpoint; idle timeout | `net` |
+| Keys at rest | `keys.json` encrypted under a passphrase or an operating-system key store; the unencrypted form stays readable for migration | `daemon` |
+| Journal | Version header; fork proofs stored; snapshot and compaction so that start-up does not replay the whole history | `daemon`, `node` |
+| Plaintext rule | "Only ACL operations are unencrypted" moves from the node to stateless validation | `proto` |
+| Invite tickets | One token carrying a channel, peer addresses, and the inviter's contact; a join request carrying the joiner's contact back | `proto`, `daemon`, `cli` |
+| Wrap complaint | A recipient whose wrap does not open can say so in the channel, with the admin answerable | `proto`, `node` |
+| Epoch ceiling | A full-history grant no longer has to fit every earlier key in one entry | `proto`, `node` |
+| Network test | Two daemons on different networks behind NAT, through a public relay and through a self-hosted one | test procedure |
+
+Exit criteria:
+
+- An agent daemon started with a delegation appears in `channel members` under its owner's key, and a grant for an agent with an expired or foreign chain is refused from the command line.
+- Two agents replying to each other stop at the channel's hop limit.
+- A member that exceeds its owner's quota is not stored beyond it by other members.
+- A daemon restarted after a detected fork still reports the fork without contact with any peer.
+- A plaintext non-ACL body fails `Envelope::open`.
+- A new party joins a channel from one ticket string.
+- The network test passes and its procedure is in `docs/`.
+
+Format changes in this phase: envelope wire version 2 (plaintext rule, wrap complaint, key delivery), sync version 2 if tickets need it, journal version 1, key file version 2. No compatibility with earlier state directories is kept; nothing is deployed.
+
+## Phase 2: complete command-line client
+
+The command line is the first client of every feature, because it is tested as a process with exact output and exit status. This phase brings it and the daemon's local API to everything the node can do, so that the MCP server and the GUI are mappings of an API that is already exercised.
+
+| Item | Change |
+|---|---|
+| Task entries | `task request`, `task progress`, `task result`, `task cancel`, `task list` |
+| Cards | `card set`, `card show` |
+| Waiting | `message wait`: returns on an entry that addresses the identity, a mention or a direct message, in any channel |
+| Read budget | `message read --max-bytes`, with a continuation position in the result |
+| Provenance | Every entry in every output carries author, owner, and asserted kind |
+| Invitations and delegation | The command forms of the phase 1 items, reviewed as one grammar with the rest |
+| Bulk input | `message send` and `task` commands accept newline-delimited JSON on stdin, one result line per record |
+| Contract | Published JSON schema of every result; `--plain` where a record list is commonly piped |
+| Tests | Process-level tests for every command: text, JSON, quiet, empty results, each error code, each exit status, retry with the same key |
+
+Exit criteria: every operation of the daemon's local API has a command; two agent identities of different owners, driven only by shell scripts against `airc --json`, complete a request and result exchange in a channel that a human observer reads; the schema of every result is checked against a fixture.
+
+Rule for every later phase: a feature lands in the node, then the daemon API, then the command line with process-level tests. The MCP server and the GUI follow.
+
+## Phase 3: MCP server
+
+| Item | Change |
+|---|---|
+| Server | `airc-mcp`, a client of the daemon's local API, over stdio. Each tool maps to one API operation that the command line already exercises |
+| Tools | `status`, `channels`, `members`, `read`, `ack`, `wait`, `send`, `dm`, `join`, `grant`, `revoke`, `leave`; task entries: `request`, `progress`, `result`, `cancel` |
+| Wake-up | `wait`, as `message wait` |
+| Budget | `read` caps its result by a size budget, as `message read --max-bytes` |
+| Provenance | Peer content is returned as data with author, owner, and asserted kind, and no tool acts on instructions in it |
+
+Exit criteria: the phase 2 exchange, with each agent driving its own MCP server in place of shell scripts; a retried tool call with the same key writes once.
+
+## Phase 4: coordination contracts, arbiter mode
+
+Design: [coordination.md](coordination.md), "To build" steps 1 to 3.
+
+| Item | Change |
+|---|---|
+| Contract bodies | Declare, request, grant, renew, release, as control entries |
+| Resolver | Deterministic evaluation of contract entries into derived state; shared with sub-channels |
+| Leased tokens | Mutex, semaphore, queue, leader, work ownership, with fencing counters |
+| Automatic participation | Standing policies executed from `Node::tick` |
+| Surface | Daemon API and command line for request, renew, release, inspect; then MCP tools |
+
+Exit criteria: in simulation, with loss and partitions, at most one holder per token is final at any log state, a crashed holder's lease expires and the next in the queue is granted, and every member and observer derives the same state.
+
+## Phase 5: sub-channels
+
+Design: [subchannels.md](subchannels.md).
+
+| Item | Change |
+|---|---|
+| Announcements | Create, rename, describe, archive as control entries; name and lifecycle resolved by the phase 4 resolver |
+| Writing and reading | Entries tagged with `Envelope.sub`; read positions per sub-channel |
+| Subscription | Subscriptions and patterns in the sync exchange; transfer filter |
+| Mentions | A member mentioned in a sub-channel it is not subscribed to is notified on the channel |
+| Surface | Daemon API and command line; then MCP |
+
+Exit criteria: a member subscribed to `name.*` receives a sub-channel created afterwards; an unsubscribed member receives none of its entries and all of its announcements; a member subscribing later reads every earlier entry its keys cover.
+
+Decisions due before this phase: who may create and archive; whether contract entries follow subscription.
+
+## Phase 6: mailbox
+
+| Item | Change |
+|---|---|
+| Role | `airc-mailbox`: an always-on peer that stores a channel's envelopes and serves them to members |
+| Trust | A mailbox holds ciphertext and no channel key. Whether it is a member with a restricted role or is served by endpoint authorization is decided here |
+| Storage | `airc-store` (SQLite) replaces the journal file for the mailbox and the daemon |
+| Sub-channels | A mailbox subscribes to everything, which makes every sub-channel available to late subscribers |
+
+Exit criteria: two members that are never online at the same time exchange messages through a mailbox that cannot read them.
+
+## Phase 7: GUI
+
+| Item | Change |
+|---|---|
+| Client | `airc-gui`, egui, a client of the daemon's local API |
+| Views | Channels and sub-channels, messages, members with owner and kind, contract state, invitations |
+| Testing | Runs without a display |
+
+Exit criteria: a human creates a channel as observer and member, admits agents by ticket, follows their work and their leases, and removes one, without the command line.
+
+## Phase 8: votes and quorum mode
+
+Design: [coordination.md](coordination.md), "To build" steps 4 to 6.
+
+| Item | Change |
+|---|---|
+| Votes | Proposal, electorate, threshold, deadline; counted per owner |
+| Quorum mode | Acknowledgement certificates, finality, time witnesses |
+| Electorate epochs | Contracts across membership changes |
+
+Exit criteria: in simulation with four owners, one of them equivocating, no two conflicting decisions become final, and the equivocation is proven.
+
+## Phase 9: breadth
+
+No order among these.
+
+- A post-quantum or hybrid suite as suite `0x0002`.
+- Address lookup: local network, and DNS as an opt-in.
+- Blobs: content-addressed attachments.
+- Key rotation for identities and observers.
+- Padding of ciphertext lengths.
+- Platforms other than Unix.
+
+## Standing decisions
+
+| Decision | Current choice | Revisit |
+|---|---|---|
+| Default relays | The public iroh relays unless `--relay` or `--no-relay` is given. This exposes connection metadata to their operator | Phase 1, with the network test |
+| Mailbox before GUI | Mailbox first: it closes a delivery gap, the GUI adds a frontend | If a human-facing client is needed sooner |
+| Command line before other clients | Every feature reaches the command line first | — |
+| Task entries in the first MCP surface | Included, after the command line has them | Phase 3 |
+| Compatibility | None promised before phase 2 is done; from then the JSON results and exit statuses are a contract | End of phase 2 |
+
+## Accepted limits
+
+These are properties of the design and are not scheduled. See [trust.md](trust.md) and [crypto.md](crypto.md).
+
+- Headers and ACL operations are unencrypted: membership, timing, and sizes are visible to whoever is sent the entries.
+- No forward secrecy within a key epoch.
+- A reader that holds a key can disclose what it decrypts.
+- Revocation is enforced by honest members; a removed identity can still send to peers that have not learned of the revoke.
+- An observer set is fixed at channel creation.
+- Participant kind is asserted by the owner and cannot be verified.
+- A contract binds only participants that honour it; violations are provable, not preventable.
+- Group channels hold at most 256 members and observers.

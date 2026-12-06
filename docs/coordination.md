@@ -132,4 +132,4 @@ Agent processes are short-lived. Acknowledging, witnessing time, and renewing a 
 5. Quorum mode: certificates, finality, time witnesses.
 6. Electorate epochs.
 
-Steps 1 to 3 need only the current node. Steps 5 and 6 are consensus work and follow the transport and daemon.
+Steps 1 to 3 are phase 4 of [roadmap.md](roadmap.md). Steps 4 to 6 are phase 8.
