@@ -305,6 +305,25 @@ Next, in order:
 5. **Public keys stored once.** Envelopes store the author's key in full; for suite `0x0002` an ML-DSA-65 key is 1952 bytes per entry. Measure a post-quantum journal first. The change needs a storage form of the envelope that reproduces its canonical bytes on restore.
 6. **Mailbox diagnostics.** The mailbox ignores a failed compaction and has no log to report it in. Report it once the mailbox has diagnostics.
 
+## Phase 12: code structure
+
+State: not started. No behaviour changes in this phase.
+
+An uncommitted refactoring from 2026-12-06, based on `c385d4a`, was discarded after master had moved past it. The items below record its ideas. They are to be applied in spirit and adapted to the current code base: names, module boundaries, and signatures follow the code as it stands when each item is done, not the discarded patch. Each item lands as its own commits, with the workspace tests passing after each.
+
+| Item | Change | Crates |
+|---|---|---|
+| Rekey grace test | A simulation test that the second admin rekeys a channel with no usable epoch at `REKEY_DELAY_MS`, and not before. No test covers the rule | `node` |
+| Modules by concern | Split the largest files. Channel: admission and pending entries, epochs and keyring, reader views, replication summaries, contracts. Node: authoring local entries, key epochs and recovery, lease coordination. Daemon server and command line: one module per command group. Simulation tests: keys and restart in their own files | `node`, `daemon`, `cli` |
+| Enums for flags | Replace boolean arguments with named variants: the source of an ingested entry (peer or local), its arrival (network with time, or journal), a key update (new epoch or earlier keys only), a draft (genesis or next entry), and a blocked check (pending or rejected). Removes `#[allow(clippy::too_many_arguments)]` from ingest | `node` |
+| Parameter structs | Group values passed together: an incoming entry with its source, a key recipient with its earlier keys, a draft's sequence and auth references, a reader, the daemon's read options. Group the key recovery timers on `Node` in one struct | `node`, `daemon` |
+| Lease plan | Lease coordination computes a plan (live requests; renew, end, extend, and grant operations) from a read-only view of the channel, then writes it. The plan becomes testable without a network | `node` |
+| One wait loop | The daemon has three copies of register, check, wait to deadline. One helper keeps the order that prevents a lost wake-up, and the `MAX_WAIT` cap, in one place | `daemon` |
+| Body presentation | One function maps each body kind to its label, text, reference, and mentions for the local API | `daemon` |
+| Batch commands | One input and reporting path for `--batch` in `message send` and `task`: command-line fields override record fields, failures are reported per record, the exit status is 1 if any record failed. A result type separates buffered output from streamed output | `cli` |
+
+Exit criteria: no source file over about 1,000 lines outside tests; no `too_many_arguments` allowance in `node`; the API schema snapshot unchanged; workspace tests and clippy pass.
+
 ## Standing decisions
 
 | Decision | Current choice | Revisit |
