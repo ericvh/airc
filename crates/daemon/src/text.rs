@@ -3,7 +3,7 @@
 //! A token is a prefix, a colon, and the lowercase hexadecimal canonical
 //! encoding of the value. An identity alone is printed as `<suite>:<hex>`.
 
-use airc_crypto::{KemPublicKey, PublicKey, SuiteId};
+use airc_crypto::{Digest, KemPublicKey, PublicKey, SuiteId};
 use airc_net::PeerId;
 use airc_net::iroh::PeerAddr;
 use airc_proto::{
@@ -101,6 +101,16 @@ pub fn message(id: &MsgId) -> String {
 /// Parses [`message`].
 pub fn parse_message(text: &str) -> Option<MsgId> {
     parse("msg", text)
+}
+
+/// A content digest as an attachment token.
+pub fn blob(digest: &Digest) -> String {
+    token("blob", digest)
+}
+
+/// Parses a content digest from an attachment token.
+pub fn parse_blob(text: &str) -> Option<Digest> {
+    parse("blob", text)
 }
 
 /// A detached statement from a certified quorum or equivocation proof.

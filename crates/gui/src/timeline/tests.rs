@@ -36,7 +36,8 @@ fn fixture(count: u64) -> HistoryPage {
                 kind: kind.to_string(),
                 text: if position % 5 == 0 { format!("{para}\n{}", para.repeat(6)) } else { para.to_owned() },
                 refers_to: (position > 1 && !matches!(kind, "membership" | "card" | "sealed")).then(|| format!("message-{}", position - 1)),
-                mentions: Vec::new(), addressed: position % 7 == 0, hops: 0,
+                mentions: Vec::new(),
+                attachments: Vec::new(), addressed: position % 7 == 0, hops: 0,
             }
         }).collect(),
     }

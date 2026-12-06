@@ -89,6 +89,9 @@ pub(crate) enum Command {
         /// --passphrase-file or a prompt.
         #[arg(long)]
         protect: bool,
+        /// Cryptographic suite for the new identity and its channels.
+        #[arg(long, value_enum, default_value = "classic")]
+        suite: SuiteArg,
     },
     /// Run, inspect, or stop the daemon.
     #[command(subcommand)]
@@ -144,6 +147,14 @@ pub(crate) enum Command {
     /// tool is one operation of the running daemon. --json, --plain, and
     /// --quiet have no effect.
     Mcp,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum SuiteArg {
+    #[value(alias = "0x0001", alias = "0001")]
+    Classic,
+    #[value(alias = "0x0002", alias = "0002")]
+    PostQuantum,
 }
 
 #[derive(Args)]
@@ -484,11 +495,26 @@ pub(crate) enum DaemonCommand {
     /// Run the daemon in the foreground until it is stopped.
     ///
     /// Without relay options the public iroh relays are used.
-    Run(RunArgs),
+    Run(DaemonRunArgs),
     /// Show the daemon's identity, address, and connections.
     Status,
     /// Stop the daemon.
     Stop,
+}
+
+#[derive(Args)]
+pub(crate) struct DaemonRunArgs {
+    #[command(flatten)]
+    pub(crate) transport: RunArgs,
+    /// Share direct addresses of added peers when another endpoint asks.
+    #[arg(long)]
+    pub(crate) share_known_peers: bool,
+    /// Advertise and discover direct endpoints on the local network.
+    #[arg(long, conflicts_with = "relay_only")]
+    pub(crate) discover_lan: bool,
+    /// Look up endpoint TXT records in this DNS zone.
+    #[arg(long, value_name = "ZONE")]
+    pub(crate) dns_discovery: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -594,6 +620,16 @@ pub(crate) enum PeerCommand {
     },
     /// List known peers.
     List,
+    /// Ask a bootstrap peer for direct addresses it can share.
+    Discover {
+        /// Address token of the bootstrap peer.
+        addr: String,
+    },
+    /// Look up an endpoint through the daemon's configured address services.
+    Lookup {
+        /// Endpoint ID from 'airc daemon status'.
+        endpoint: String,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -800,6 +836,10 @@ pub(crate) struct SubchannelEdit {
 
 #[derive(Subcommand)]
 pub(crate) enum MessageCommand {
+    /// Send a message with an attachment from a local file.
+    Attach(AttachArgs),
+    /// Verify an attachment and save it to a new local file.
+    Download(DownloadArgs),
     /// Post a message to a channel.
     Send {
         /// Channel token.
@@ -904,4 +944,38 @@ pub(crate) enum MessageCommand {
         /// Position to move to.
         position: u64,
     },
+}
+
+#[derive(Args)]
+pub(crate) struct AttachArgs {
+    /// Channel token.
+    pub(crate) channel: String,
+    /// Local file to send.
+    pub(crate) file: PathBuf,
+    /// Sub-channel announcement token.
+    #[arg(long)]
+    pub(crate) sub: Option<String>,
+    /// Optional message text.
+    #[arg(long, default_value = "")]
+    pub(crate) text: String,
+    /// IANA media type.
+    #[arg(long)]
+    pub(crate) media_type: Option<String>,
+    #[command(flatten)]
+    pub(crate) idem: Idem,
+}
+
+#[derive(Args)]
+pub(crate) struct DownloadArgs {
+    /// Channel token.
+    pub(crate) channel: String,
+    /// Referring message token.
+    pub(crate) message: String,
+    /// Attachment token.
+    pub(crate) blob: String,
+    /// Path to create. An existing file is left intact.
+    pub(crate) file: PathBuf,
+    /// Seconds to wait for missing pieces to sync.
+    #[arg(long, default_value_t = 5)]
+    pub(crate) wait: u64,
 }

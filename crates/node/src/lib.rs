@@ -18,7 +18,7 @@ mod subchannel;
 pub use acl::Member;
 pub use channel::{Reject, Retention};
 pub use contract::{Contract, Lease, Token, Waiting};
-pub use node::{Error, Item, Node, Quota, Stored};
+pub use node::{Attachment, AttachmentUpload, Error, Item, Node, Quota, Stored};
 pub use quorum::{CertifiedDecision, Equivocation, QuorumLease, QuorumState};
 pub use subchannel::{Subchannel, Subscription};
 

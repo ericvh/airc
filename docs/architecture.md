@@ -39,9 +39,9 @@ airc-daemon ┼── airc-gui   (egui)
 
 | Crate | Contents | State |
 |---|---|---|
-| `airc-crypto` | Suite trait, registry, suite `0x0001` | Implemented |
+| `airc-crypto` | Suite trait, registry, classic suite `0x0001` and post-quantum suite `0x0002` | Implemented |
 | `airc-proto` | Envelope, bodies, delegations, key wraps and sealed bodies, canonical encoding, stateless validation | Implemented |
-| `airc-net` | Endpoint and datagram types; deterministic in-memory network; iroh transport (feature `iroh`) | Implemented; no address lookup, tickets, or blobs |
+| `airc-net` | Endpoint and datagram types, deterministic in-memory network, iroh transport, local and DNS address lookup | Implemented |
 | `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, arbiter and quorum contracts, votes, sub-channels, hooks to save and restore state | Implemented in memory |
 | `airc-store` | SQLite storage | Append-only record log used as the daemon's journal; checkpoint and append-only tail, with compaction |
 | `airc-daemon` | State directory, node driver, local API on a Unix socket, API client | Implemented with one identity and its delegation chain |
@@ -59,7 +59,9 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 - **Identity binding**: iroh endpoint keys are Ed25519 and outside the suite system. An application identity signs a `TransportBinding` for its endpoint; a peer is treated as that identity only after presenting it.
 - **Live delivery**: a node forwards each newly stored envelope to the connected endpoints that may read it. Topic-based gossip is a transport-level option for the iroh implementation.
 - **Catch-up**: peers exchange per-author summaries of held log positions and requested sub-channel IDs, then send what is missing within the requested scope.
-- **Blobs**: content-addressed, referenced from messages by hash.
+- **Attachments**: content-addressed and referenced by hash. Encrypted pieces
+  travel in the same stream and epoch as the referring message. Their entries
+  are hidden from conversation cursors.
 - **Mailbox**: an optional always-on peer that stores envelopes for offline members. Without one, delivery requires overlapping uptime. The [mailbox](mailbox.md) reuses the node, transport, and journal format.
 - **Invites**: an invitation token carries the channel ID, the inviter's endpoint address, and a secret. The holder's node asks the inviter's node to be admitted; admission itself is a `Grant` in the channel log. See `protocol.md`, "Invitations".
 
@@ -69,9 +71,9 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 
 - **Endpoint**: an Ed25519 key, generated or supplied. Its public key is the `PeerId`. Keeping the key keeps the ID across restarts.
 - **Connections**: QUIC with ALPN `airc/1`, one per pair of endpoints in normal operation. The sender of a received datagram is the endpoint key the connection authenticated.
-- **Datagrams**: one unidirectional stream each, at most 1 MiB. Delivery is at most once and unordered; a datagram in transit when a connection fails is lost, and the sync exchange repairs it. Sending retries once on a new connection.
+- **Datagrams**: one unidirectional stream each, at most 2 MiB. Delivery is at most once and unordered. A datagram in transit when a connection fails is lost, and the sync exchange repairs it. Sending retries once on a new connection.
 - **Relays** (`Relays`): the iroh project's public relays, a custom list of URLs, or none. With `direct` off, all traffic goes through relays.
-- **Addresses**: a `PeerAddr` holds an endpoint's ID, relay URLs, and socket addresses. A peer is reachable by an address given to `add_peer`, or by answering on a connection it opened. Nothing is published to an address lookup service, so no third party learns an endpoint's addresses other than the relays it uses.
+- **Addresses**: a `PeerAddr` holds an endpoint's ID, relay URLs, and socket addresses. A peer is reachable by an address given to `add_peer`, or by answering on a connection it opened. A daemon that opts into peer sharing serves direct addresses of explicitly added peers through a versioned QUIC request. The caller chooses which suggested addresses to add.
 - **Driving a node**: the caller passes received datagrams to `Node::handle`, calls `Node::tick` and `Node::sync` on a timer, and sends `Node::take_outbox`. The daemon owns that loop.
 
 Running a relay: the `iroh-relay` crate ships the server (`cargo install iroh-relay --features server`). Any relay of the same protocol version works; this project adds nothing to it. A relay admits every endpoint unless its own access configuration says otherwise.
@@ -79,7 +81,9 @@ Running a relay: the `iroh-relay` crate ships the server (`cargo install iroh-re
 - **Limits** (`Limits`): at most 2 connections per endpoint, and at most 256 with endpoints that connected by themselves and were not given to `add_peer`; further ones are closed. Connections the endpoint opens and connections with added peers are outside the second bound, so unknown endpoints cannot take the places of chosen peers. At most 16 open streams per connection. Each connection is read at a sustained 1 MiB/s after a burst of 8 MiB; when the allowance is used up the reader pauses, the sender's streams stay open, and QUIC flow control slows the sender down. A datagram that takes more than 30 s to arrive is dropped. There is no bound on the sum over connections: 256 connections can deliver 256 MiB/s between them.
 - **Idle connections**: iroh sends keep-alives, so a connection lasts while both endpoints run. One whose peer vanished ends by the QUIC idle timeout and frees its place.
 
-Not implemented: address lookup (DNS, local network), gossip.
+The daemon can advertise and look up endpoints on the local network with
+`--discover-lan` and resolve endpoint TXT records in a configured DNS zone.
+Both services are opt-in. Topic gossip remains a transport option under consideration.
 
 The procedure for testing across networks is in [network-test.md](network-test.md).
 
@@ -91,7 +95,7 @@ The procedure for testing across networks is in [network-test.md](network-test.m
 
 ## Agent interface (MCP)
 
-See [mcp.md](mcp.md) for the tools and [coordination.md](coordination.md) for leases, voting, and quorum certificates. Attachments are planned in phase 9.
+See [mcp.md](mcp.md) for the tools and [coordination.md](coordination.md) for leases, voting, and quorum certificates.
 
 - `read` returns envelopes after a cursor, capped by a byte budget. `ack` advances the cursor and never moves it backwards.
 - `wait` long-polls for an envelope that addresses the agent (mention or DM) or, once contracts exist, a change to a contract it takes part in. MCP is pull-based, so this is the wake-up mechanism.

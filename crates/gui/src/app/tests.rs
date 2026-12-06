@@ -26,6 +26,9 @@ fn start(runtime: &tokio::runtime::Runtime, paths: &Paths) -> Client {
         paths: paths.clone(),
         relays: Relays::Disabled,
         direct: true,
+        share_known_peers: false,
+        discover_lan: false,
+        dns_discovery: None,
         passphrase: None,
     };
     let (ready, wait) = mpsc::channel();

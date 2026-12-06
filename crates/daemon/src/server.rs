@@ -23,7 +23,9 @@ use crate::identity::{self, Identity};
 use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Saved};
 use crate::text;
 
+mod attachments;
 mod history;
+mod peers;
 mod quorum;
 
 /// How often the node is advanced.
@@ -48,6 +50,12 @@ pub struct Options {
     pub relays: Relays,
     /// Whether to use IP paths.
     pub direct: bool,
+    /// Serve direct peer hints to endpoints that request them.
+    pub share_known_peers: bool,
+    /// Advertise and look up endpoints on the local network.
+    pub discover_lan: bool,
+    /// DNS zone for endpoint lookups.
+    pub dns_discovery: Option<String>,
     /// Passphrase of the keys, if they are protected.
     pub passphrase: Option<secrecy::SecretString>,
 }
@@ -109,7 +117,9 @@ impl From<airc_node::Error> for api::Error {
             E::NotSynced => ("not_synced", true),
             E::NoKey => ("no_key", true),
             E::HopLimit => ("hop_limit", false),
-            E::UnknownContract | E::NoLease | E::UnknownSubchannel => ("not_found", false),
+            E::UnknownContract | E::NoLease | E::UnknownSubchannel | E::UnknownAttachment => {
+                ("not_found", false)
+            }
             E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
             E::Proto(_) => ("invalid_argument", false),
             E::UnknownIdentity | E::Crypto(_) => ("internal", false),
@@ -302,6 +312,13 @@ fn message_out(item: &Item) -> api::Message {
         text,
         refers_to,
         mentions,
+        attachments: item.body.content().map_or_else(Vec::new, |content| {
+            content
+                .attachments
+                .iter()
+                .map(attachments::reference_out)
+                .collect()
+        }),
         addressed: item.addressed,
         hops: item.hops,
     }
@@ -422,6 +439,7 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
             mention_strings(targets),
         ),
         Body::Quorum(op) => quorum::describe(op),
+        Body::BlobChunk(_) => ("attachment_piece", String::new(), None, vec![]),
         Body::Sealed(_) => ("sealed", String::new(), None, vec![]),
     }
 }
@@ -914,6 +932,7 @@ impl Shared {
                 result(api::Status {
                     api_version: api::API_VERSION,
                     pid: std::process::id(),
+                    endpoint: text::peer(&addr.peer),
                     identity: text::identity(me),
                     owner: text::identity(&core.identity.owner),
                     kind: kind_out(core.identity.kind),
@@ -966,6 +985,8 @@ impl Shared {
                     .collect();
                 Ok(json!({ "peers": peers }))
             }
+            Request::PeerDiscover { addr } => self.discover_peers(&addr).await,
+            Request::PeerLookup { peer } => self.lookup_peer(&peer).await,
             Request::ChannelCreate {
                 name,
                 observers,
@@ -1322,6 +1343,9 @@ impl Shared {
                 let mut core = self.core();
                 core.node.members(&id)?;
                 result(subscription_out(core.node.subscriptions(me, &id)))
+            }
+            request @ (Request::MessageAttach { .. } | Request::AttachmentGet { .. }) => {
+                self.handle_attachment(request).await
             }
             Request::MessageSend {
                 channel: token,
@@ -1790,6 +1814,9 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         secret: Some(keys.endpoint),
         relays: options.relays,
         direct: options.direct,
+        share_known_peers: options.share_known_peers,
+        discover_lan: options.discover_lan,
+        dns_discovery: options.dns_discovery,
         ..Config::default()
     })
     .await?;

@@ -127,17 +127,30 @@ pub(crate) fn utc(ms: u64) -> String {
 }
 
 pub(crate) fn message_line(message: &api::Message) -> String {
+    use std::fmt::Write as _;
     let marker = if message.addressed { " @you" } else { "" };
     let text = match message.kind.as_str() {
         "chat" => printable(&message.text),
         kind => format!("[{kind}] {}", printable(&message.text)),
     };
-    format!(
+    let mut line = format!(
         "{:>5}  {}  {}{marker}  {text}",
         message.position,
         utc(message.timestamp_ms),
         short(&message.author),
-    )
+    );
+    for attachment in &message.attachments {
+        let name = attachment.name.as_deref().unwrap_or("attachment");
+        let _ = write!(
+            line,
+            "\n       {} ({} bytes)  {}  {}",
+            printable(name),
+            attachment.size,
+            attachment.blob,
+            message.id,
+        );
+    }
+    line
 }
 
 pub(crate) fn contract_text(contract: &api::Contract) -> String {

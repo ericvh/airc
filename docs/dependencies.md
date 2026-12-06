@@ -18,7 +18,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `rmcp` 3 (`server`, `transport-io`) | `airc-mcp` | MCP: lifecycle, revision negotiation, JSON-RPC framing, concurrency, cancellation | The hand-written JSON-RPC loop, version table, batch handling, ID recovery, and thread pool for waiting calls |
 | `schemars` 1 | `airc-daemon`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
 | `rusqlite` 0.43 (`bundled`) | `airc-store` | Daemon and mailbox checkpoints, durable appends, and compaction | The journal file format: header, length and payload checks, cutting off an interrupted record |
-| `tempfile` 3 | `airc-daemon` | Atomic replacement of `keys.json`, `state.json`, `delegation`, and the mailbox endpoint key (temporary file, fsync, rename) | Hand-written temporary names and renames |
+| `tempfile` 3 | `airc-daemon`, `airc-cli` | Atomic state replacement and attachment downloads that leave existing files intact | Hand-written temporary names and renames |
 | `etcetera` 0.11 | `airc-daemon` | Default state directory by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
 | `secrecy` 0.10 | `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
 | `keyring` 4 | `airc-cli` | `identity protect --keyring`: the passphrase in the macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; new option |
@@ -27,9 +27,10 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-daemon`, `airc-cli` | Daemon diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
 | `tokio` | `airc-net`, `airc-daemon`, `airc-mcp`, `airc-gui` tests | Runtime for iroh, `rmcp`, and in-process test daemons | — |
 | `iroh` | `airc-net` | Transport: QUIC, hole punching, relays | — |
-| `serde`, `serde_json`, `postcard`, `thiserror` | several | Encoding, errors | — |
+| `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |
+| `serde`, `serde_json`, `postcard`, `thiserror` | several, including `postcard` in `airc-net` | Encoding, errors, and peer discovery replies | — |
 
-Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `chacha20poly1305`, `blake3`, `getrandom`, `zeroize`) are used only inside `airc-crypto`, behind the suite registry. `argon2` is used by `airc-daemon` for the key file.
+Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem` 0.3, `chacha20poly1305`, `blake3`, `getrandom`, `zeroize`) are used only inside `airc-crypto`, behind the suite registry. `argon2` is used by `airc-daemon` for the key file.
 
 ### Tests
 

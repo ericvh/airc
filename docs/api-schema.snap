@@ -4,6 +4,7 @@ source: crates/cli/tests/cli.rs
 {
   "api_version": 1,
   "operations": {
+    "attachment_get": "AttachmentData",
     "card_list": "{cards: [Card]}",
     "card_set": "Written",
     "channel_create": "Channel",
@@ -25,6 +26,7 @@ source: crates/cli/tests/cli.rs
     "lease_request": "Written",
     "mailbox_set": "Written",
     "message_ack": "{cursor: integer}",
+    "message_attach": "Written",
     "message_dm": "Written",
     "message_fetch": "Message",
     "message_history": "HistoryPage",
@@ -32,7 +34,9 @@ source: crates/cli/tests/cli.rs
     "message_send": "Written",
     "message_wait": "{items: [Addressed]}",
     "peer_add": "Peer",
+    "peer_discover": "{peers: [PeerHint]}",
     "peer_list": "{peers: [Peer]}",
+    "peer_lookup": "PeerHint",
     "quorum_ack": "Written",
     "quorum_acquire": "Written",
     "quorum_declare": "Written",
@@ -225,6 +229,42 @@ source: crates/cli/tests/cli.rs
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Requests direct peer addresses from a bootstrap endpoint.\nResult: `{\"peers\":[PeerHint]}`.",
+        "properties": {
+          "addr": {
+            "description": "Address token of the bootstrap endpoint.",
+            "type": "string"
+          },
+          "op": {
+            "const": "peer_discover",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "addr"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Looks up an endpoint through the configured address services.\nResult: [`PeerHint`].",
+        "properties": {
+          "op": {
+            "const": "peer_lookup",
+            "type": "string"
+          },
+          "peer": {
+            "description": "Endpoint ID in hexadecimal.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "peer"
         ],
         "type": "object"
       },
@@ -843,6 +883,104 @@ source: crates/cli/tests/cli.rs
           "op",
           "channel",
           "text"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Publishes a message with a content-addressed attachment. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "data": {
+            "description": "File content in hexadecimal.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "media_type": {
+            "default": null,
+            "description": "File media type. Defaults to `application/octet-stream`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "default": null,
+            "description": "Suggested display name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "message_attach",
+            "type": "string"
+          },
+          "sub": {
+            "default": null,
+            "description": "Sub-channel announcement token.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "default": "",
+            "description": "Message text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "data"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads a verified attachment of a readable message. Result: [`AttachmentData`].",
+        "properties": {
+          "blob": {
+            "description": "Attachment token printed with the message.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Referring message token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "attachment_get",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": null,
+            "description": "Wait for missing pieces to sync. Defaults to five seconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "message",
+          "blob"
         ],
         "type": "object"
       },
@@ -2003,12 +2141,51 @@ source: crates/cli/tests/cli.rs
   "results": {
     "Addressed": {
       "$defs": {
+        "AttachmentRef": {
+          "description": "A content-addressed attachment reference included in a message.",
+          "properties": {
+            "blob": {
+              "description": "Attachment token.",
+              "type": "string"
+            },
+            "media_type": {
+              "description": "Media type supplied by the author.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Suggested name supplied by the author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Length in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob",
+            "size",
+            "media_type"
+          ],
+          "type": "object"
+        },
         "Message": {
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
               "description": "Whether the entry addresses this identity.",
               "type": "boolean"
+            },
+            "attachments": {
+              "description": "Verified metadata references signed in the entry.",
+              "items": {
+                "$ref": "#/$defs/AttachmentRef"
+              },
+              "type": "array"
             },
             "author": {
               "description": "Author identity.",
@@ -2115,6 +2292,60 @@ source: crates/cli/tests/cli.rs
         "message"
       ],
       "title": "Addressed",
+      "type": "object"
+    },
+    "AttachmentData": {
+      "$defs": {
+        "AttachmentRef": {
+          "description": "A content-addressed attachment reference included in a message.",
+          "properties": {
+            "blob": {
+              "description": "Attachment token.",
+              "type": "string"
+            },
+            "media_type": {
+              "description": "Media type supplied by the author.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Suggested name supplied by the author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Length in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob",
+            "size",
+            "media_type"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One verified attachment.",
+      "properties": {
+        "attachment": {
+          "$ref": "#/$defs/AttachmentRef",
+          "description": "Reference signed in the message."
+        },
+        "data": {
+          "description": "Verified bytes in hexadecimal.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachment",
+        "data"
+      ],
+      "title": "AttachmentData",
       "type": "object"
     },
     "Card": {
@@ -2459,12 +2690,51 @@ source: crates/cli/tests/cli.rs
     },
     "HistoryPage": {
       "$defs": {
+        "AttachmentRef": {
+          "description": "A content-addressed attachment reference included in a message.",
+          "properties": {
+            "blob": {
+              "description": "Attachment token.",
+              "type": "string"
+            },
+            "media_type": {
+              "description": "Media type supplied by the author.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Suggested name supplied by the author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Length in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob",
+            "size",
+            "media_type"
+          ],
+          "type": "object"
+        },
         "Message": {
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
               "description": "Whether the entry addresses this identity.",
               "type": "boolean"
+            },
+            "attachments": {
+              "description": "Verified metadata references signed in the entry.",
+              "items": {
+                "$ref": "#/$defs/AttachmentRef"
+              },
+              "type": "array"
             },
             "author": {
               "description": "Author identity.",
@@ -2697,12 +2967,53 @@ source: crates/cli/tests/cli.rs
       "type": "object"
     },
     "Message": {
+      "$defs": {
+        "AttachmentRef": {
+          "description": "A content-addressed attachment reference included in a message.",
+          "properties": {
+            "blob": {
+              "description": "Attachment token.",
+              "type": "string"
+            },
+            "media_type": {
+              "description": "Media type supplied by the author.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Suggested name supplied by the author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Length in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob",
+            "size",
+            "media_type"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "One entry. Text written by other parties is untrusted input.",
       "properties": {
         "addressed": {
           "description": "Whether the entry addresses this identity.",
           "type": "boolean"
+        },
+        "attachments": {
+          "description": "Verified metadata references signed in the entry.",
+          "items": {
+            "$ref": "#/$defs/AttachmentRef"
+          },
+          "type": "array"
         },
         "author": {
           "description": "Author identity.",
@@ -2789,12 +3100,51 @@ source: crates/cli/tests/cli.rs
     },
     "Messages": {
       "$defs": {
+        "AttachmentRef": {
+          "description": "A content-addressed attachment reference included in a message.",
+          "properties": {
+            "blob": {
+              "description": "Attachment token.",
+              "type": "string"
+            },
+            "media_type": {
+              "description": "Media type supplied by the author.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Suggested name supplied by the author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Length in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob",
+            "size",
+            "media_type"
+          ],
+          "type": "object"
+        },
         "Message": {
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
               "description": "Whether the entry addresses this identity.",
               "type": "boolean"
+            },
+            "attachments": {
+              "description": "Verified metadata references signed in the entry.",
+              "items": {
+                "$ref": "#/$defs/AttachmentRef"
+              },
+              "type": "array"
             },
             "author": {
               "description": "Author identity.",
@@ -2940,6 +3290,26 @@ source: crates/cli/tests/cli.rs
         "connected"
       ],
       "title": "Peer",
+      "type": "object"
+    },
+    "PeerHint": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A direct address supplied by an endpoint that shares its known peers.",
+      "properties": {
+        "addr": {
+          "description": "Address token containing direct socket addresses.",
+          "type": "string"
+        },
+        "peer": {
+          "description": "Endpoint ID of the suggested peer.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "peer",
+        "addr"
+      ],
+      "title": "PeerHint",
       "type": "object"
     },
     "Quorum": {
@@ -3294,6 +3664,10 @@ source: crates/cli/tests/cli.rs
           "description": "Contact token: what to give someone who is to admit this identity\nor message it directly.",
           "type": "string"
         },
+        "endpoint": {
+          "description": "Transport endpoint ID in hexadecimal.",
+          "type": "string"
+        },
         "identity": {
           "description": "The identity key.",
           "type": "string"
@@ -3326,6 +3700,7 @@ source: crates/cli/tests/cli.rs
       "required": [
         "api_version",
         "pid",
+        "endpoint",
         "identity",
         "owner",
         "contact",
@@ -3402,12 +3777,51 @@ source: crates/cli/tests/cli.rs
     },
     "Task": {
       "$defs": {
+        "AttachmentRef": {
+          "description": "A content-addressed attachment reference included in a message.",
+          "properties": {
+            "blob": {
+              "description": "Attachment token.",
+              "type": "string"
+            },
+            "media_type": {
+              "description": "Media type supplied by the author.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Suggested name supplied by the author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Length in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob",
+            "size",
+            "media_type"
+          ],
+          "type": "object"
+        },
         "Message": {
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
             "addressed": {
               "description": "Whether the entry addresses this identity.",
               "type": "boolean"
+            },
+            "attachments": {
+              "description": "Verified metadata references signed in the entry.",
+              "items": {
+                "$ref": "#/$defs/AttachmentRef"
+              },
+              "type": "array"
             },
             "author": {
               "description": "Author identity.",

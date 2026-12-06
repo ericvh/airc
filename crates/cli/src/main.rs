@@ -15,6 +15,7 @@ use clap::Parser;
 use secrecy::{ExposeSecret, SecretString};
 
 mod args;
+mod attachments;
 mod output;
 mod quorum;
 
@@ -117,7 +118,7 @@ fn terms_end(expires_days: Option<u64>, now: u64) -> Option<u64> {
 
 fn run_daemon(
     paths: Paths,
-    args: RunArgs,
+    args: DaemonRunArgs,
     passphrase: Option<SecretString>,
 ) -> Result<Output, Failure> {
     // Diagnostics of the daemon and the transport go to stderr, from the
@@ -131,11 +132,14 @@ fn run_daemon(
         .with_writer(std::io::stderr)
         .with_max_level(level)
         .try_init();
-    let (relays, direct) = transport_options(args);
+    let (relays, direct) = transport_options(args.transport);
     let options = Options {
         paths: paths.clone(),
         relays,
         direct,
+        share_known_peers: args.share_known_peers,
+        discover_lan: args.discover_lan,
+        dns_discovery: args.dns_discovery,
         passphrase,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -388,13 +392,17 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
         Ok(Client::connect(&paths)?.call(&request)?)
     };
     match cli.command {
-        Command::Init { protect } => {
+        Command::Init { protect, suite } => {
             let passphrase = if protect {
                 Some(input.choose(input.file.as_ref())?)
             } else {
                 None
             };
-            Keys::create(&paths, passphrase.as_ref())?;
+            let suite = match suite {
+                SuiteArg::Classic => airc_crypto::suites::Classic::ID,
+                SuiteArg::PostQuantum => airc_crypto::suites::PostQuantum::ID,
+            };
+            Keys::create_with_suite(&paths, suite, passphrase.as_ref())?;
             let value = identity_value(&paths, &identity::load(&paths, now_ms())?);
             Ok(Output {
                 plain: None,
@@ -531,9 +539,10 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             Ok(Output {
                 plain: None,
                 text: format!(
-                    "Identity:  {}\nContact:   {}\nAddress:   {}\nRelays:    {relays}\nConnected: {} peers\nChannels:  {}\nPID:       {}",
+                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}\nConnected: {} peers\nChannels:  {}\nPID:       {}",
                     status.identity,
                     status.contact,
+                    status.endpoint,
                     status.addr,
                     status.connected,
                     status.channels,
@@ -583,6 +592,37 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 } else {
                     lines.join("\n")
                 },
+                value,
+            })
+        }
+        Command::Peer(PeerCommand::Discover { addr }) => {
+            let value = call(Request::PeerDiscover { addr })?;
+            let peers: Vec<api::PeerHint> = list(&value, "peers")?;
+            let text = if peers.is_empty() {
+                "No direct peer addresses shared.".to_owned()
+            } else {
+                peers
+                    .iter()
+                    .map(|peer| format!("{}  {}", peer.peer, peer.addr))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            Ok(Output {
+                plain: records(
+                    peers
+                        .iter()
+                        .map(|peer| vec![peer.peer.clone(), peer.addr.clone()]),
+                ),
+                text,
+                value,
+            })
+        }
+        Command::Peer(PeerCommand::Lookup { endpoint }) => {
+            let value = call(Request::PeerLookup { peer: endpoint })?;
+            let peer: api::PeerHint = typed(&value)?;
+            Ok(Output {
+                plain: Some(peer.addr.clone()),
+                text: peer.addr,
                 value,
             })
         }
@@ -909,6 +949,8 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             }
         },
         Command::Message(command) => match command {
+            MessageCommand::Attach(args) => attachments::attach(args, call),
+            MessageCommand::Download(args) => attachments::download(args, call),
             MessageCommand::Send {
                 channel,
                 sub,

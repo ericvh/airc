@@ -6,12 +6,18 @@ pub const DEFAULT_MAX_HOPS: u8 = 8;
 
 /// Maximum encoded size of any signed payload, in bytes.
 pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+/// Maximum signed envelope, including large post-quantum key updates.
+pub const MAX_ENVELOPE_BYTES: usize = 960 * 1024;
 /// Maximum message text, in bytes of UTF-8.
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 /// Maximum mentions in one message.
 pub const MAX_MENTIONS: usize = 32;
 /// Maximum attachments in one message.
 pub const MAX_ATTACHMENTS: usize = 16;
+/// Maximum byte length of one attachment.
+pub const MAX_BLOB_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum byte length of one encrypted attachment piece.
+pub const BLOB_CHUNK_BYTES: usize = 32 * 1024;
 /// Maximum causal parents of one envelope.
 pub const MAX_PARENTS: usize = 16;
 /// Maximum ACL references of one envelope.

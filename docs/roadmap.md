@@ -21,7 +21,6 @@ This document replaces the build order that was in `architecture.md`. Phases are
 | Requirement | Gap | Closed in |
 |---|---|---|
 | Operation across the internet and NAT | Tested between daemons on one machine only, through loopback and a relay | Network test of phase 1, still open |
-| More than one cipher suite | One suite | Phase 9 |
 
 ## Phase 1: hardening
 
@@ -196,15 +195,19 @@ accepted ACL evidence used to verify a frozen electorate.
 
 No order among these.
 
-- A post-quantum or hybrid suite as suite `0x0002`.
-- Address lookup: local network, and DNS as an opt-in.
+- Suite `0x0002` is implemented with ML-DSA-65 and ML-KEM-768. Two
+  post-quantum daemons exchange group and direct messages over iroh.
+- Address lookup is implemented for local multicast and configured DNS
+  zones. Both are opt-in.
 - Share known peers: connected peers can exchange addresses so discovery can
-  continue with relays disabled. A new node starts with one reachable peer
-  address. Test discovery and direct connection to a third peer with relays
-  disabled.
-- Blobs: content-addressed attachments.
+  continue with relays disabled. Implemented as opt-in sharing and
+  `peer discover`. A three-daemon loopback test starts with one reachable
+  address, learns a third peer's address, and delivers a direct message after
+  the bootstrap daemon stops.
+- Content-addressed attachments use encrypted pieces in the message's
+  stream. The CLI and MCP can write and retrieve verified attachments.
 - Key rotation for identities and observers.
-- Padding of ciphertext lengths.
+- Sealed bodies are padded to 256-byte boundaries before encryption.
 - Platforms other than Unix.
 - The identity keys themselves in an operating-system key store or hardware token. Today the store holds the passphrase of the key file.
 

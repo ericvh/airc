@@ -15,9 +15,9 @@
 //! connections, and the rate at which each connection is read.
 //!
 //! The endpoint key is outside the suite system (see `docs/crypto.md`).
-//! Nothing is published to an address lookup service: a peer is reachable
-//! only by an address handed to [`Transport::add_peer`], or by replying on a
-//! connection the peer opened.
+//! By default, a peer is reachable by an address handed to
+//! [`Transport::add_peer`] or by replying on a connection the peer opened.
+//! Local address advertisements and DNS lookups are configurable.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -30,11 +30,12 @@ use tokio::sync::mpsc;
 
 use crate::{Datagram, PeerId};
 
+mod discovery;
+
 /// Protocol identifier of the QUIC connections.
 pub const ALPN: &[u8] = b"airc/1";
 
-/// Largest datagram accepted from a peer.
-pub const MAX_DATAGRAM_BYTES: usize = 1 << 20;
+pub use crate::MAX_DATAGRAM_BYTES;
 
 /// Received datagrams buffered before the receiving side stops reading from
 /// its connections.
@@ -103,6 +104,15 @@ pub enum Error {
     /// The connection failed while sending.
     #[error("send: {0}")]
     Send(String),
+    /// The connected endpoint has peer sharing disabled.
+    #[error("peer sharing is disabled at this endpoint")]
+    SharingDisabled,
+    /// Peer discovery did not complete.
+    #[error("peer discovery did not complete")]
+    Discovery,
+    /// No enabled address lookup found a route to the endpoint.
+    #[error("no address found for the endpoint")]
+    NoAddress,
 }
 
 /// Which relays an endpoint uses.
@@ -127,6 +137,12 @@ pub struct Config {
     pub relays: Relays,
     /// Whether to use IP paths. When false, all traffic goes through relays.
     pub direct: bool,
+    /// Whether to share explicitly added direct peer addresses on request.
+    pub share_known_peers: bool,
+    /// Advertise and look up direct endpoints on the local network.
+    pub discover_lan: bool,
+    /// Use this DNS zone for iroh endpoint TXT lookups.
+    pub dns_discovery: Option<String>,
     /// Bounds on connections and inbound traffic.
     pub limits: Limits,
     /// Accept any TLS certificate from a relay. For tests against a relay
@@ -141,6 +157,9 @@ impl Default for Config {
             secret: None,
             relays: Relays::default(),
             direct: true,
+            share_known_peers: false,
+            discover_lan: false,
+            dns_discovery: None,
             limits: Limits::default(),
             #[cfg(feature = "test-utils")]
             insecure_relay_certificates: false,
@@ -202,6 +221,7 @@ struct Shared {
     addresses: Mutex<HashMap<EndpointId, EndpointAddr>>,
     inbox: mpsc::Sender<Datagram>,
     limits: Limits,
+    share_known_peers: bool,
     live: Mutex<Live>,
 }
 
@@ -261,6 +281,7 @@ impl Shared {
             return false;
         };
         connection.set_max_concurrent_uni_streams(MAX_STREAMS.into());
+        self.serve_discovery(connection.clone());
         self.connections
             .lock()
             .expect("lock")
@@ -311,9 +332,6 @@ impl Shared {
     }
 
     async fn connection(self: &Arc<Self>, remote: EndpointId) -> Result<Connection, Error> {
-        if let Some(connection) = self.connections.lock().expect("lock").get(&remote) {
-            return Ok(connection.clone());
-        }
         let addr = self
             .addresses
             .lock()
@@ -321,6 +339,14 @@ impl Shared {
             .get(&remote)
             .cloned()
             .unwrap_or_else(|| EndpointAddr::new(remote));
+        self.dial(addr).await
+    }
+
+    async fn dial(self: &Arc<Self>, addr: EndpointAddr) -> Result<Connection, Error> {
+        let remote = addr.id;
+        if let Some(connection) = self.connections.lock().expect("lock").get(&remote) {
+            return Ok(connection.clone());
+        }
         let connection = self
             .endpoint
             .connect(addr, ALPN)
@@ -363,6 +389,17 @@ impl Transport {
         let mut builder = Endpoint::builder(presets::Minimal)
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(relay_mode);
+        if config.direct && config.discover_lan {
+            builder = builder.address_lookup(
+                iroh_mdns_address_lookup::MdnsAddressLookup::builder()
+                    .service_name("agentic-irc")
+                    .addr_filter(::iroh::address_lookup::AddrFilter::ip_only()),
+            );
+        }
+        if let Some(domain) = config.dns_discovery {
+            builder =
+                builder.address_lookup(::iroh::address_lookup::DnsAddressLookup::builder(domain));
+        }
         if let Some(secret) = &config.secret {
             builder = builder.secret_key(SecretKey::from_bytes(secret));
         }
@@ -385,6 +422,7 @@ impl Transport {
             addresses: Mutex::default(),
             inbox: sender,
             limits: config.limits,
+            share_known_peers: config.share_known_peers,
             live: Mutex::default(),
         });
         tokio::spawn({

@@ -12,6 +12,8 @@ use crate::{Error, Result, limits};
 pub trait Signable: Serialize + DeserializeOwned {
     /// Domain-separation string. Unique per type and wire version.
     const DOMAIN: &'static str;
+    /// Maximum encoded size that can be signed or opened.
+    const MAX_PAYLOAD_BYTES: usize = limits::MAX_PAYLOAD_BYTES;
 
     /// Key that must have produced the signature.
     fn signer(&self) -> &PublicKey;
@@ -82,14 +84,14 @@ impl<T: Signable> Signed<T> {
             return Err(Error::SignerMismatch);
         }
         let payload = encode(value)?;
-        check_max("payload", limits::MAX_PAYLOAD_BYTES, payload.len())?;
+        check_max("payload", T::MAX_PAYLOAD_BYTES, payload.len())?;
         let signature = suite.sign(secret, &signing_input(T::DOMAIN, &payload))?;
         Ok(Self::from_parts(payload, signature))
     }
 
     /// Decodes strictly, validates, and verifies the signature.
     pub fn open(&self, registry: &Registry) -> Result<Opened<T>> {
-        check_max("payload", limits::MAX_PAYLOAD_BYTES, self.payload.len())?;
+        check_max("payload", T::MAX_PAYLOAD_BYTES, self.payload.len())?;
         let value: T = decode_strict(&self.payload)?;
         let suite = registry.get(value.signer().suite)?;
         let input = signing_input(T::DOMAIN, &self.payload);

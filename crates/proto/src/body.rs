@@ -41,7 +41,7 @@ pub struct Mention {
     pub span: Option<Span>,
 }
 
-/// Reference to a content-addressed blob held outside the log.
+/// Reference to a content-addressed attachment in the same stream.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct BlobRef {
     /// Hash of the blob.
@@ -52,6 +52,19 @@ pub struct BlobRef {
     pub media_type: String,
     /// Suggested file name.
     pub name: Option<String>,
+}
+
+/// An encrypted piece of an attachment, bound to the sending operation.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct BlobChunk {
+    /// Suite digest of all bytes of the attachment.
+    pub hash: Digest,
+    /// Retry key of the attaching message.
+    pub upload: crate::IdemKey,
+    /// Zero-based piece number.
+    pub index: u16,
+    /// Bytes of this piece.
+    pub bytes: Vec<u8>,
 }
 
 /// Text with its mentions and attachments.
@@ -74,7 +87,8 @@ impl Content {
         }
     }
 
-    fn validate(&self, suite: SuiteId) -> Result<()> {
+    /// Checks content sizes, mention spans, and suite tags.
+    pub fn validate(&self, suite: SuiteId) -> Result<()> {
         check_max("text", limits::MAX_TEXT_BYTES, self.text.len())?;
         check_max("mentions", limits::MAX_MENTIONS, self.mentions.len())?;
         check_max(
@@ -105,6 +119,9 @@ impl Content {
             }
         }
         for blob in &self.attachments {
+            if blob.hash.suite != suite || blob.size > limits::MAX_BLOB_BYTES as u64 {
+                return Err(Error::Invalid("invalid attachment reference"));
+            }
             check_max("media type", limits::MAX_LABEL_BYTES, blob.media_type.len())?;
             check_max(
                 "attachment name",
@@ -493,6 +510,8 @@ pub enum Body {
     },
     /// An owner-counted vote or quorum contract move.
     Quorum(QuorumOp),
+    /// A content-addressed attachment piece, sealed in the message's stream.
+    BlobChunk(BlobChunk),
 }
 
 impl Body {
@@ -506,6 +525,7 @@ impl Body {
             }
             Body::SubMention { source, .. } => Some(source),
             Body::Request { .. }
+            | Body::BlobChunk(_)
             | Body::Quorum(_)
             | Body::Subchannel(_)
             | Body::Acl(_)
@@ -590,6 +610,19 @@ impl Body {
             check_ref(task, suite)?;
         }
         match self {
+            Self::BlobChunk(chunk) => {
+                if chunk.hash.suite != suite
+                    || usize::from(chunk.index) >= limits::MAX_BLOB_BYTES / limits::BLOB_CHUNK_BYTES
+                    || chunk.bytes.is_empty()
+                {
+                    return Err(Error::Invalid("invalid attachment piece"));
+                }
+                check_max(
+                    "attachment piece",
+                    limits::BLOB_CHUNK_BYTES,
+                    chunk.bytes.len(),
+                )?;
+            }
             Self::Chat {
                 reply_to: Some(id), ..
             } => check_ref(id, suite)?,
