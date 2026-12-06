@@ -11,7 +11,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | Library | Used in | For | Replaced |
 |---|---|---|---|
 | `egui` and `eframe` 0.38 (Glow, AccessKit) | `airc-gui` | Layout, drawing, input, and the native window | New client |
-| `logicraft-ui` (git, `hugoferreira/logicraft` at `c010758`, `neutral-palette`; MIT AND GPL-2.0-or-later) | `airc-gui` | Segmented choices, switches, and settings cards in the profile window | Radio buttons, a checkbox, and a hand-drawn tab row |
+| `logicraft-ui` (git, `hugoferreira/logicraft` at `4d38547`, `neutral-palette`; MIT AND GPL-2.0-or-later) | `airc-gui` | Segmented choices, switches, and settings cards in the profile window | Radio buttons, a checkbox, and a hand-drawn tab row |
 | `unicode-properties` 0.1.5 and `unicode-segmentation` 1.13.3 | `airc-proto` | Unicode emoji properties and grapheme boundaries for reactions | Nothing; new reaction validation |
 | Rust bindings to Core Foundation, Core Graphics, and Core Text | `airc-gui` on macOS | Rasterize native color emoji for reaction chips and the picker | Monochrome emoji in these controls |
 | `image` 0.25 and `hex` 0.4 | `airc-gui` | Decode bounded, signed image attachments off the UI thread | Nothing; new inline previews |
