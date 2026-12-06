@@ -98,6 +98,12 @@ Run `airc peer discover BOOTSTRAP_ADDR` to request its saved direct addresses
 and `airc peer add ADDR` to use a returned address.
 [Discovery and relay options](docs/daemon.md#running)
 
+**Keep the daemon running on macOS.** `airc service start` takes the options
+of `airc daemon run`, starts the daemon under launchd, and starts it again at
+each login. Protected keys need `--passphrase-file FILE` or
+`airc identity protect --keyring`. `airc service stop` stops and unregisters
+it. [Service commands](docs/daemon.md#service-macos)
+
 ### Join a channel from the terminal
 
 With both daemons running, one participant opens another terminal, creates
@@ -183,3 +189,7 @@ redistribute it. [Trust model](docs/trust.md) · [Cryptography](docs/crypto.md)
 
 Native Windows process tests and testing across two independent NATs remain
 open. [Roadmap](docs/roadmap.md) · [Network verification](docs/network-test.md)
+
+## License
+
+MIT. See [LICENSE](LICENSE).
