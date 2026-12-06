@@ -21,6 +21,13 @@ const ACTION_GUTTER: f32 = 96.0;
 const ACTION_WIDTH: f32 = 28.0;
 const ACTION_HEIGHT: f32 = 25.0;
 const FOOTER_HEIGHT: f32 = 29.0;
+const AUTHOR_SIZE: f32 = 15.0;
+const BODY_SIZE: f32 = 14.0;
+const TIME_SIZE: f32 = 12.0;
+/// Distance from the top of the author line to the top of the body.
+const HEADER: f32 = 21.0;
+/// Cap height of the author font as a fraction of its size.
+const CAP_HEIGHT: f32 = 0.72;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -150,10 +157,46 @@ pub(crate) struct Row {
     at: Arc<Galley>,
     body: Arc<Galley>,
     initial: Option<char>,
+    header: Option<Header>,
     reference: Option<&'static str>,
     pub height: f32,
     activity: Option<RowActivity>,
     attachments: previews::Layout,
+}
+
+/// Vertical offsets of the author line, relative to the top of the row's
+/// content. The avatar's top meets the author's cap height and its bottom
+/// meets the baseline of the first line of a plain body.
+#[derive(Clone, Copy)]
+struct Header {
+    at: f32,
+    avatar: f32,
+    size: f32,
+}
+
+impl Header {
+    fn measure(ui: &Ui, author: &Galley, at: &Galley) -> Self {
+        let probe =
+            ui.painter()
+                .layout_no_wrap("x".to_owned(), FontId::proportional(BODY_SIZE), TEXT);
+        let author_baseline = baseline(author, AUTHOR_SIZE);
+        let avatar = (author_baseline - CAP_HEIGHT * AUTHOR_SIZE).round();
+        let body_baseline = HEADER + baseline(&probe, BODY_SIZE);
+        Self {
+            at: author_baseline - baseline(at, TIME_SIZE),
+            avatar,
+            size: (body_baseline - avatar).round(),
+        }
+    }
+}
+
+/// Offset of the first line's baseline from the top of the galley.
+fn baseline(galley: &Galley, size: f32) -> f32 {
+    galley
+        .rows
+        .first()
+        .and_then(|row| row.glyphs.first().map(|glyph| row.pos.y + glyph.pos.y))
+        .unwrap_or(0.8 * size)
 }
 
 struct RowActivity {
@@ -181,7 +224,7 @@ impl Row {
             single_line(
                 ui,
                 author_name.to_owned(),
-                14.0,
+                FontId::new(AUTHOR_SIZE, theme::bold_family()),
                 TEXT,
                 (width - 235.0).max(54.0),
             )
@@ -196,9 +239,12 @@ impl Row {
                         .to_string()
                 },
             ),
-            FontId::proportional(11.5),
+            FontId::proportional(TIME_SIZE),
             MUTED,
         );
+        let header = author
+            .as_ref()
+            .map(|author| Header::measure(ui, author, &at));
         let markdown = matches!(
             kind,
             Kind::Chat | Kind::Request | Kind::Progress | Kind::Result
@@ -260,6 +306,7 @@ impl Row {
             at,
             body,
             initial,
+            header,
             reference,
             height,
             activity: None,
@@ -349,26 +396,36 @@ impl Row {
             }
         }
 
-        let header = if let Some(author) = &self.author {
-            let avatar =
-                Rect::from_min_size(pos2(rect.left() + INSET, top + 1.0), vec2(28.0, 28.0));
-            ui.painter()
-                .rect_filled(avatar, 7.0, if card { SELECTED } else { BORDER });
+        let header = if let Some((author, metrics)) = self.author.as_ref().zip(self.header) {
+            let avatar = Rect::from_min_size(
+                pos2(rect.left() + INSET, top + metrics.avatar),
+                vec2(metrics.size, metrics.size),
+            );
+            ui.painter().rect_filled(
+                avatar,
+                (metrics.size * 0.22).round(),
+                if card { SELECTED } else { BORDER },
+            );
             let tone = if card { ACCENT } else { TEXT };
             if let Some(initial) = self.initial {
                 ui.painter().text(
                     avatar.center(),
                     Align2::CENTER_CENTER,
                     initial,
-                    FontId::proportional(13.0),
+                    FontId::proportional((metrics.size * 0.46).round()),
                     tone,
                 );
             } else {
-                Icon::Person.paint(ui.painter(), avatar.center(), 17.0, tone);
+                Icon::Person.paint(
+                    ui.painter(),
+                    avatar.center(),
+                    (metrics.size * 0.6).round(),
+                    tone,
+                );
             }
             ui.painter().galley(pos2(left, top), author.clone(), TEXT);
             ui.painter().galley(
-                pos2(left + author.size().x + 9.0, top + 1.0),
+                pos2(left + author.size().x + 8.0, top + metrics.at),
                 self.at.clone(),
                 MUTED,
             );
@@ -390,10 +447,10 @@ impl Row {
                 )));
             });
             if event {
-                let x = left + author.size().x + self.at.size().x + 19.0;
+                let x = left + author.size().x + self.at.size().x + 18.0;
                 if rect.right() - INSET - x >= 125.0 {
                     ui.painter().text(
-                        pos2(x, top + 1.0),
+                        pos2(x, top + metrics.at),
                         Align2::LEFT_TOP,
                         self.presentation.label,
                         FontId::proportional(11.5),
@@ -401,7 +458,7 @@ impl Row {
                     );
                 }
             }
-            21.0
+            HEADER
         } else {
             if reveal {
                 ui.painter().galley(
@@ -725,8 +782,8 @@ fn reaction_action(message: &Message, reaction: &EmojiReaction) -> Action {
     }
 }
 
-fn single_line(ui: &Ui, text: String, size: f32, color: Color32, width: f32) -> Arc<Galley> {
-    let mut job = identifiers::label(&text, size, color);
+fn single_line(ui: &Ui, text: String, font: FontId, color: Color32, width: f32) -> Arc<Galley> {
+    let mut job = identifiers::styled(&text, font, color);
     job.wrap.max_width = width;
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
