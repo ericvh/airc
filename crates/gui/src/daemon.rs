@@ -318,6 +318,60 @@ struct Watched {
     /// The last answer delivered; `None` delivers the next one whatever it
     /// holds.
     last: Option<Answer>,
+    /// Whether this pass sent an answer.
+    delivered: bool,
+}
+
+/// Reads the watches that are due. Once one answer changed, reads the
+/// others too, so that views that change together reach the window in one
+/// frame. False when the window is gone.
+fn read_due(
+    watches: &mut BTreeMap<Slot, Watched>,
+    connection: &mut Connection,
+    results: &Sender<Event>,
+) -> bool {
+    let now = Instant::now();
+    let due: Vec<Slot> = watches
+        .iter()
+        .filter(|(_, watched)| watched.due <= now)
+        .map(|(slot, _)| *slot)
+        .collect();
+    let mut changed = false;
+    for slot in &due {
+        let Some(delivered) = read_one(watches.get_mut(slot).expect("listed"), connection, results)
+        else {
+            return false;
+        };
+        changed |= delivered;
+    }
+    if changed {
+        for (slot, watched) in watches.iter_mut() {
+            if !due.contains(slot) && read_one(watched, connection, results).is_none() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Reads one watch and sends its answer if it changed. `None` when the
+/// window is gone, else whether it sent an answer.
+fn read_one(
+    watched: &mut Watched,
+    connection: &mut Connection,
+    results: &Sender<Event>,
+) -> Option<bool> {
+    watched.due = Instant::now() + watched.every;
+    let result = watched.watch.read(connection);
+    if let (Ok(answer), Some(last)) = (&result, &watched.last)
+        && answer == last
+    {
+        return Some(false);
+    }
+    watched.last = result.as_ref().ok().cloned();
+    watched.delivered = true;
+    results.send(watched.watch.event(result)).ok()?;
+    Some(true)
 }
 
 /// Answers the queries of one thread and re-reads its watches when they
@@ -344,6 +398,7 @@ fn serve(
                         every,
                         due: Instant::now(),
                         last: None,
+                        delivered: false,
                     },
                 );
             }
@@ -357,27 +412,37 @@ fn serve(
                 }
             }
             Ok(query) => {
+                // A write or a read cursor changes what the watches show.
+                let changes = matches!(
+                    query,
+                    Query::Write(_) | Query::Upload(_) | Query::Ack(..) | Query::MentionRead(..)
+                );
                 let event = answer(ctx, &mut connection, query);
+                // A cursor that moved needs no frame of its own: the
+                // watches it changes wake the window below.
+                let quiet = matches!(event, Event::Ack(_, _, Ok(())));
                 if results.send(event).is_err() {
                     return;
                 }
-                ctx.request_repaint();
+                if !quiet {
+                    ctx.request_repaint();
+                }
+                if changes {
+                    let now = Instant::now();
+                    for watched in watches.values_mut() {
+                        watched.due = now;
+                    }
+                }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        let now = Instant::now();
-        for watched in watches.values_mut().filter(|watched| watched.due <= now) {
-            watched.due = now + watched.every;
-            let result = watched.watch.read(&mut connection);
-            if let (Ok(answer), Some(last)) = (&result, &watched.last)
-                && answer == last
-            {
-                continue;
-            }
-            watched.last = result.as_ref().ok().cloned();
-            if results.send(watched.watch.event(result)).is_err() {
-                return;
+        if !read_due(&mut watches, &mut connection, results) {
+            return;
+        }
+        if watches.values().any(|watched| watched.delivered) {
+            for watched in watches.values_mut() {
+                watched.delivered = false;
             }
             ctx.request_repaint();
         }
