@@ -4,12 +4,13 @@ use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use airc_crypto::Registry;
 use airc_daemon::api::{self, Request};
 use airc_daemon::client::{self, Client};
+use airc_daemon::identity::{self, Identity};
 use airc_daemon::state::{self, Keys, Paths};
 use airc_daemon::{Options, text};
 use airc_net::iroh::Relays;
+use airc_proto::ParticipantKind;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
@@ -35,6 +36,11 @@ Exit status:
   2  usage error
   3  no daemon is running for the state directory
 
+Keys: 'airc init --protect' or 'airc identity protect' encrypts the secret
+keys under a passphrase. It is then read from --passphrase-file, else
+$AIRC_PASSPHRASE_FILE, else a terminal prompt. A passphrase is never taken
+from an argument or an environment variable. --no-input disables prompts.
+
 State directory: --state-dir, else $AIRC_STATE_DIR, else
 $XDG_STATE_HOME/airc, else ~/.local/state/airc.
 Documentation: docs/daemon.md";
@@ -58,6 +64,13 @@ struct Cli {
     /// Print nothing on success.
     #[arg(short, long, global = true, conflicts_with = "json")]
     quiet: bool,
+    /// File holding the passphrase of protected keys. Else
+    /// $AIRC_PASSPHRASE_FILE, else a prompt on a terminal.
+    #[arg(long, global = true, value_name = "FILE")]
+    passphrase_file: Option<PathBuf>,
+    /// Never prompt; fail when input is missing.
+    #[arg(long, global = true)]
+    no_input: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -65,7 +78,12 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Create the state directory and fresh keys. Changes local state.
-    Init,
+    Init {
+        /// Encrypt the secret keys under a passphrase, taken from
+        /// --passphrase-file or a prompt.
+        #[arg(long)]
+        protect: bool,
+    },
     /// Run, inspect, or stop the daemon.
     #[command(subcommand)]
     Daemon(DaemonCommand),
@@ -110,8 +128,49 @@ struct RunArgs {
 
 #[derive(Subcommand)]
 enum IdentityCommand {
-    /// Print the identity key and the contact token. Needs no daemon.
+    /// Print the identity key, its owner, and the contact token. Needs no
+    /// daemon.
     Show,
+    /// As an owner, sign a delegation that makes another identity act on
+    /// this one's behalf. Prints a delegation token for that identity to
+    /// adopt. Needs no daemon and changes nothing here.
+    Delegate {
+        /// Contact token of the identity to delegate to.
+        contact: String,
+        /// What the identity is.
+        #[arg(long, value_enum, default_value = "agent")]
+        kind: KindArg,
+        /// Days until the delegation expires. Never, when absent.
+        #[arg(long, value_name = "DAYS")]
+        expires_days: Option<u64>,
+        /// Let the identity delegate further.
+        #[arg(long)]
+        may_delegate: bool,
+        /// Limit the delegation to this channel. Repeatable.
+        #[arg(long, value_name = "CHANNEL")]
+        channel: Vec<String>,
+    },
+    /// Adopt a delegation issued for this identity. Replaces an earlier
+    /// one. A running daemon uses it at once.
+    Adopt {
+        /// Delegation token, from the owner's 'airc identity delegate'.
+        delegation: String,
+    },
+    /// Encrypt the secret keys under a passphrase, or change it. Takes
+    /// effect for the next daemon start.
+    Protect {
+        /// File holding the new passphrase. A prompt when absent.
+        #[arg(long, value_name = "FILE")]
+        new_passphrase_file: Option<PathBuf>,
+    },
+    /// Store the secret keys unencrypted.
+    Unprotect,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum KindArg {
+    Agent,
+    Human,
 }
 
 #[derive(Subcommand)]
@@ -130,6 +189,12 @@ enum RoleArg {
     Reader,
     Writer,
     Admin,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum InviteRoleArg {
+    Reader,
+    Writer,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -159,13 +224,36 @@ enum ChannelCommand {
         /// whole life and cannot be removed. Repeatable.
         #[arg(long, value_name = "CONTACT")]
         observer: Vec<String>,
+        /// Longest chain of agent-authored replies that agents are shown.
+        #[arg(long, value_name = "N", default_value_t = 8)]
+        max_hops: u8,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Start tracking a channel you were or will be granted access to.
+    /// Start tracking a channel. With an invitation, also reach the inviter
+    /// and ask to be admitted; membership follows once the inviter's
+    /// daemon answers.
     Join {
+        /// Channel token or invitation token.
+        channel: String,
+    },
+    /// Issue an invitation: a token whose holder is admitted while your
+    /// daemon runs. The token is a secret until it expires.
+    Invite {
         /// Channel token.
         channel: String,
+        /// Role to give.
+        #[arg(long, value_enum, default_value = "writer")]
+        role: InviteRoleArg,
+        /// What an admitted identity can read of earlier content.
+        #[arg(long, value_enum, default_value = "new")]
+        history: HistoryArg,
+        /// Lifetime in seconds.
+        #[arg(long, default_value_t = 86_400, value_name = "SECONDS")]
+        ttl: u64,
+        /// Number of identities admitted.
+        #[arg(long, default_value_t = 1)]
+        uses: u32,
     },
     /// List tracked channels.
     List,
@@ -293,6 +381,9 @@ impl From<client::Error> for Failure {
 impl From<state::Error> for Failure {
     fn from(error: state::Error) -> Self {
         let code = match error {
+            state::Error::Delegation(_) => "delegation",
+            state::Error::Locked(_) => "keys_locked",
+            state::Error::Passphrase => "wrong_passphrase",
             state::Error::Initialized(_) => "already_initialized",
             state::Error::Uninitialized(_) => "not_initialized",
             _ => "state_directory",
@@ -405,30 +496,109 @@ fn text_argument(text: String) -> Result<String, Failure> {
     Ok(input.trim_end_matches('\n').to_owned())
 }
 
-/// Identity and contact of the keys in a state directory.
-fn identity(paths: &Paths) -> Result<Value, Failure> {
-    let keys = Keys::load(paths)?;
-    let registry = Registry::default();
-    let derive = || -> Result<_, airc_crypto::Error> {
-        let suite = registry.get(keys.identity.suite)?;
-        Ok((
-            suite.sig_public(&keys.identity)?,
-            suite.kem_public(&keys.kem)?,
-        ))
-    };
-    let (public, kem) = derive().map_err(|e| failure("state_directory", e.to_string()))?;
-    Ok(json!({
-        "identity": text::identity(&public),
-        "contact": text::contact(&public, &kem),
+/// Where a passphrase may come from.
+struct Input {
+    file: Option<PathBuf>,
+    no_input: bool,
+}
+
+impl Input {
+    fn read(file: &std::path::Path) -> Result<String, Failure> {
+        let text = std::fs::read_to_string(file)
+            .map_err(|e| failure("invalid_argument", format!("{}: {e}", file.display())))?;
+        let passphrase = text.trim_end_matches(['\n', '\r']);
+        if passphrase.is_empty() {
+            return Err(failure(
+                "invalid_argument",
+                format!("{} holds no passphrase", file.display()),
+            ));
+        }
+        Ok(passphrase.to_owned())
+    }
+
+    fn can_prompt(&self) -> bool {
+        !self.no_input && std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+    }
+
+    fn prompt(text: &str) -> Result<String, Failure> {
+        rpassword::prompt_password(text)
+            .map_err(|e| failure("invalid_argument", format!("passphrase: {e}")))
+    }
+
+    /// The passphrase of the keys in `paths`, if they are protected.
+    fn unlock(&self, paths: &Paths) -> Result<Option<String>, Failure> {
+        if !Keys::public(paths)?.protected {
+            return Ok(None);
+        }
+        let file = self
+            .file
+            .clone()
+            .or_else(|| std::env::var_os("AIRC_PASSPHRASE_FILE").map(PathBuf::from));
+        match file {
+            Some(file) => Self::read(&file).map(Some),
+            None if self.can_prompt() => Self::prompt("Passphrase: ").map(Some),
+            None => Err(failure(
+                "keys_locked",
+                "the keys are protected by a passphrase; pass --passphrase-file FILE",
+            )),
+        }
+    }
+
+    /// A new passphrase: from `file`, or typed twice.
+    fn choose(&self, file: Option<&PathBuf>) -> Result<String, Failure> {
+        if let Some(file) = file {
+            return Self::read(file);
+        }
+        if !self.can_prompt() {
+            return Err(failure(
+                "invalid_argument",
+                "no passphrase given; pass a passphrase file",
+            ));
+        }
+        let first = Self::prompt("New passphrase: ")?;
+        if first.is_empty() || first != Self::prompt("Repeat passphrase: ")? {
+            return Err(failure(
+                "invalid_argument",
+                "the passphrases are empty or differ",
+            ));
+        }
+        Ok(first)
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn kind_name(kind: ParticipantKind) -> &'static str {
+    match kind {
+        ParticipantKind::Agent => "agent",
+        ParticipantKind::Human => "human",
+    }
+}
+
+fn identity_value(paths: &Paths, identity: &Identity) -> Value {
+    json!({
+        "identity": text::identity(&identity.public),
+        "owner": text::identity(&identity.owner),
+        "kind": identity.kind.map(kind_name),
+        "contact": identity.contact(),
         "state_dir": paths.dir,
-    }))
+    })
 }
 
 fn identity_text(value: &Value) -> String {
+    let field = |name: &str| value[name].as_str().unwrap_or_default().to_owned();
+    let owner = match value["kind"].as_str() {
+        Some(kind) => format!("{} ({kind})", field("owner")),
+        None => "itself".to_owned(),
+    };
     format!(
-        "Identity: {}\nContact:  {}",
-        value["identity"].as_str().unwrap_or_default(),
-        value["contact"].as_str().unwrap_or_default()
+        "Identity: {}\nOwner:    {owner}\nContact:  {}",
+        field("identity"),
+        field("contact")
     )
 }
 
@@ -446,7 +616,11 @@ fn written(what: &str, value: Value) -> Result<Output, Failure> {
     })
 }
 
-fn run_daemon(paths: Paths, args: RunArgs) -> Result<Output, Failure> {
+fn terms_end(expires_days: Option<u64>, now: u64) -> Option<u64> {
+    expires_days.map(|days| now + days.saturating_mul(86_400_000))
+}
+
+fn run_daemon(paths: Paths, args: RunArgs, passphrase: Option<String>) -> Result<Output, Failure> {
     let relays = if args.no_relay {
         Relays::Disabled
     } else if args.relay.is_empty() {
@@ -458,6 +632,7 @@ fn run_daemon(paths: Paths, args: RunArgs) -> Result<Output, Failure> {
         paths: paths.clone(),
         relays,
         direct: !args.relay_only,
+        passphrase,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -472,6 +647,8 @@ fn run_daemon(paths: Paths, args: RunArgs) -> Result<Output, Failure> {
             let code = match &e {
                 airc_daemon::Error::Running(_) => "daemon_already_running",
                 airc_daemon::Error::State(state::Error::Uninitialized(_)) => "not_initialized",
+                airc_daemon::Error::State(state::Error::Passphrase) => "wrong_passphrase",
+                airc_daemon::Error::State(state::Error::Locked(_)) => "keys_locked",
                 _ => "daemon_failed",
             };
             failure(code, e.to_string())
@@ -521,13 +698,22 @@ fn follow(
 fn execute(cli: Cli) -> Result<Output, Failure> {
     let paths = Paths::resolve(cli.state_dir);
     let json = cli.json;
+    let input = Input {
+        file: cli.passphrase_file,
+        no_input: cli.no_input,
+    };
     let call = |request: Request| -> Result<Value, Failure> {
         Ok(Client::connect(&paths)?.call(&request)?)
     };
     match cli.command {
-        Command::Init => {
-            Keys::create(&paths)?;
-            let value = identity(&paths)?;
+        Command::Init { protect } => {
+            let passphrase = if protect {
+                Some(input.choose(input.file.as_ref())?)
+            } else {
+                None
+            };
+            Keys::create(&paths, passphrase.as_deref())?;
+            let value = identity_value(&paths, &identity::load(&paths, now_ms())?);
             Ok(Output {
                 text: format!(
                     "Created keys in {}\n{}\nStart the daemon with 'airc daemon run'.",
@@ -538,13 +724,93 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             })
         }
         Command::Identity(IdentityCommand::Show) => {
-            let value = identity(&paths)?;
+            let value = identity_value(&paths, &identity::load(&paths, now_ms())?);
             Ok(Output {
                 text: identity_text(&value),
                 value,
             })
         }
-        Command::Daemon(DaemonCommand::Run(args)) => run_daemon(paths, args),
+        Command::Identity(IdentityCommand::Delegate {
+            contact,
+            kind,
+            expires_days,
+            may_delegate,
+            channel,
+        }) => {
+            let argument = |what: &str| failure("invalid_argument", format!("invalid {what}"));
+            let subject = text::parse_contact(&contact).ok_or_else(|| argument("contact"))?;
+            let channels = channel
+                .iter()
+                .map(|token| text::parse_channel(token).ok_or_else(|| argument("channel")))
+                .collect::<Result<Vec<_>, _>>()?;
+            let now = now_ms();
+            let terms = identity::Terms {
+                kind: match kind {
+                    KindArg::Agent => ParticipantKind::Agent,
+                    KindArg::Human => ParticipantKind::Human,
+                },
+                may_delegate,
+                channels,
+                not_after_ms: terms_end(expires_days, now),
+            };
+            let passphrase = input.unlock(&paths)?;
+            let chain =
+                identity::delegate(&paths, passphrase.as_deref(), &subject.identity, terms, now)?;
+            let token = text::delegation(&chain);
+            Ok(Output {
+                text: format!(
+                    "Delegation for {}:\n{token}\nThe identity adopts it with 'airc identity adopt DELEGATION'.",
+                    subject.identity
+                ),
+                value: json!({
+                    "delegation": token,
+                    "subject": text::identity(&subject.identity),
+                    "not_after_ms": terms_end(expires_days, now),
+                }),
+            })
+        }
+        Command::Identity(IdentityCommand::Adopt { delegation }) => {
+            let chain = text::parse_delegation(&delegation)
+                .ok_or_else(|| failure("invalid_argument", "invalid delegation"))?;
+            let adopted = identity::adopt(&paths, &chain, now_ms())?;
+            // A running daemon takes the chain up at once.
+            let reloaded = match Client::connect(&paths) {
+                Ok(mut client) => {
+                    client.call(&Request::IdentityReload)?;
+                    true
+                }
+                Err(_) => false,
+            };
+            let mut value = identity_value(&paths, &adopted);
+            value["daemon_reloaded"] = reloaded.into();
+            Ok(Output {
+                text: format!("Adopted delegation\n{}", identity_text(&value)),
+                value,
+            })
+        }
+        Command::Identity(IdentityCommand::Protect {
+            new_passphrase_file,
+        }) => {
+            let current = input.unlock(&paths)?;
+            let new = input.choose(new_passphrase_file.as_ref())?;
+            Keys::protect(&paths, current.as_deref(), Some(&new))?;
+            Ok(Output {
+                value: json!({ "protected": true }),
+                text: "The secret keys are encrypted under the passphrase".to_owned(),
+            })
+        }
+        Command::Identity(IdentityCommand::Unprotect) => {
+            let current = input.unlock(&paths)?;
+            Keys::protect(&paths, current.as_deref(), None)?;
+            Ok(Output {
+                value: json!({ "protected": false }),
+                text: "The secret keys are stored unencrypted".to_owned(),
+            })
+        }
+        Command::Daemon(DaemonCommand::Run(args)) => {
+            let passphrase = input.unlock(&paths)?;
+            run_daemon(paths, args, passphrase)
+        }
         Command::Daemon(DaemonCommand::Status) => {
             let value = call(Request::Status)?;
             let status: api::Status = typed(&value)?;
@@ -605,11 +871,13 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             ChannelCommand::Create {
                 name,
                 observer,
+                max_hops,
                 idem,
             } => {
                 let value = call(Request::ChannelCreate {
                     name,
                     observers: observer,
+                    max_hops: Some(max_hops),
                     idem: idem.idem,
                 })?;
                 let channel: api::Channel = typed(&value)?;
@@ -623,6 +891,32 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 let channel: api::Channel = typed(&value)?;
                 Ok(Output {
                     text: format!("Tracking channel {}", channel.channel),
+                    value,
+                })
+            }
+            ChannelCommand::Invite {
+                channel,
+                role,
+                history,
+                ttl,
+                uses,
+            } => {
+                let value = call(Request::ChannelInvite {
+                    channel,
+                    role: match role {
+                        InviteRoleArg::Reader => api::Role::Reader,
+                        InviteRoleArg::Writer => api::Role::Writer,
+                    },
+                    history: match history {
+                        HistoryArg::New => api::History::New,
+                        HistoryArg::Full => api::History::Full,
+                    },
+                    ttl_ms: ttl.saturating_mul(1000),
+                    uses,
+                })?;
+                let invite: api::Invite = typed(&value)?;
+                Ok(Output {
+                    text: invite.invite,
                     value,
                 })
             }
@@ -651,6 +945,12 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                             format!("{:?}", m.history).to_lowercase(),
                             m.identity
                         );
+                        match &m.kind {
+                            Some(kind) => {
+                                line.push_str(&format!("  {kind} of {}", short(&m.owner)));
+                            }
+                            None => line.push_str("  own owner"),
+                        }
                         if m.permanent {
                             line.push_str("  permanent");
                         }

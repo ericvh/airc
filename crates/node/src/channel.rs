@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use airc_crypto::{KemSecretKey, PublicKey, Registry};
 use airc_proto::{
     AclOp, AuthorLog, Body, Chain, ChannelId, Envelope, EpochKeys, HistoryAccess, IdemKey,
-    KeyUpdate, MsgId, Role, Signed, Slot, Summary, Verified, limits, verify_chain,
+    KeyUpdate, MsgId, ParticipantKind, Role, Signed, Slot, Summary, Verified, limits, verify_chain,
 };
 
 use crate::acl::{AclEntry, AclGraph, Member, Op, is_cut};
@@ -110,6 +110,13 @@ pub(crate) struct Channel {
     views: BTreeMap<PublicKey, View>,
     /// Local identities whose view must be rebuilt from every held entry.
     dirty: BTreeSet<PublicKey>,
+    /// Hop limit: the genesis value, or the default before it is held and
+    /// in direct channels.
+    max_hops: u8,
+    /// Key requests no later delivery has answered, with their authors.
+    requests: BTreeMap<MsgId, PublicKey>,
+    /// Operations whose wrap for a local identity did not open.
+    failed: Vec<(PublicKey, MsgId)>,
 }
 
 fn is_acl(envelope: &Envelope) -> bool {
@@ -142,7 +149,94 @@ impl Channel {
             opened: BTreeMap::new(),
             views: BTreeMap::new(),
             dirty: BTreeSet::new(),
+            max_hops: limits::DEFAULT_MAX_HOPS,
+            requests: BTreeMap::new(),
+            failed: Vec::new(),
         }
+    }
+
+    /// Key requests no later delivery has answered, with their authors.
+    pub fn open_requests(&self) -> Vec<(MsgId, PublicKey)> {
+        self.requests
+            .iter()
+            .map(|(id, author)| (id.clone(), author.clone()))
+            .collect()
+    }
+
+    /// Stops tracking a key request.
+    pub fn close_request(&mut self, id: &MsgId) {
+        self.requests.remove(id);
+    }
+
+    /// Operations whose wrap for a local identity did not open, found
+    /// since the last call.
+    pub fn take_failed(&mut self) -> Vec<(PublicKey, MsgId)> {
+        std::mem::take(&mut self.failed)
+    }
+
+    /// The keys local identity `holder` holds that `member` is entitled
+    /// to: every control key, and the content key of each epoch the member
+    /// was a recipient of, or of every epoch with full history.
+    pub fn entitled(&mut self, holder: &PublicKey, member: &PublicKey) -> Vec<(MsgId, EpochKeys)> {
+        let full = self
+            .acl
+            .current()
+            .members
+            .get(member)
+            .is_some_and(|m| m.history == HistoryAccess::Full);
+        self.held_keys(holder)
+            .into_iter()
+            .map(|(epoch, keys)| {
+                let content = full || self.epochs.get(&epoch).is_some_and(|r| r.contains(member));
+                let keys = if content { keys } else { keys.control_only() };
+                (epoch, keys)
+            })
+            .collect()
+    }
+
+    /// The channel's hop limit.
+    pub fn max_hops(&self) -> u8 {
+        self.max_hops
+    }
+
+    /// Hops of entry `id` as local identity `reader` can establish them:
+    /// the author's claim, raised to what the chain of answered entries
+    /// implies where their authors are known to be agents.
+    ///
+    /// In a direct channel no kind is known and the claims alone count.
+    pub fn hops(&mut self, reader: &PublicKey, id: &MsgId, registry: &Registry) -> u8 {
+        let agents: BTreeSet<PublicKey> = self
+            .acl
+            .current()
+            .members
+            .iter()
+            .filter(|(_, member)| member.kind == Some(ParticipantKind::Agent))
+            .map(|(identity, _)| identity.clone())
+            .collect();
+        // Walk towards the start of the chain, no further than can matter.
+        let mut chain: Vec<(u8, bool)> = Vec::new();
+        let mut next = Some(id.clone());
+        while let Some(current) = next.take() {
+            let Some(entry) = self.entries.get(&current) else {
+                break;
+            };
+            let agent = agents.contains(&entry.envelope.author);
+            chain.push((entry.envelope.hops, agent));
+            if !agent || chain.len() > usize::from(self.max_hops) + 1 {
+                break;
+            }
+            next = self
+                .body_for(reader, &current, registry)
+                .and_then(|body| body.refers_to().cloned());
+        }
+        chain.iter().rev().fold(0u8, |answered, (claim, agent)| {
+            let implied = if *agent {
+                answered.saturating_add(1)
+            } else {
+                0
+            };
+            implied.max(*claim)
+        })
     }
 
     pub fn entry(&self, id: &MsgId) -> Option<&Entry> {
@@ -279,6 +373,7 @@ impl Channel {
         // Only ACL operations travel in the clear.
         let op = match &envelope.body {
             Body::Acl(op) => Some(op),
+            Body::KeyRequest { .. } if self.direct.is_none() => None,
             Body::Sealed(sealed) => {
                 if !self.epochs.contains_key(&sealed.epoch) {
                     return if self.entries.contains_key(&sealed.epoch) {
@@ -310,14 +405,17 @@ impl Channel {
             }
             if let Some(op) = op {
                 let resolved = match op {
-                    AclOp::Create(genesis, _) => Op::Create {
-                        creator_kem: genesis.creator_kem.clone(),
-                        observers: genesis
-                            .observers
-                            .iter()
-                            .map(|o| (o.identity.clone(), o.kem_key.clone()))
-                            .collect(),
-                    },
+                    AclOp::Create(genesis, _) => {
+                        self.max_hops = genesis.max_hops;
+                        Op::Create {
+                            creator_kem: genesis.creator_kem.clone(),
+                            observers: genesis
+                                .observers
+                                .iter()
+                                .map(|o| (o.identity.clone(), o.kem_key.clone()))
+                                .collect(),
+                        }
+                    }
                     AclOp::Grant(grant) => {
                         // Evaluated at the grant's own timestamp so that every
                         // peer reaches the same verdict.
@@ -397,6 +495,14 @@ impl Channel {
         }
         if let Some(keys) = op.and_then(AclOp::keys) {
             self.absorb(id, envelope, keys, locals, registry);
+            if !keys.fresh {
+                // A delivery of earlier keys answers its recipients' requests.
+                let served: BTreeSet<&PublicKey> = keys.recipients().collect();
+                self.requests.retain(|_, author| !served.contains(author));
+            }
+        }
+        if matches!(envelope.body, Body::KeyRequest { .. }) {
+            self.requests.insert(id.clone(), author.clone());
         }
         if op.is_some() {
             // Membership decides who sees ACL operations.
@@ -483,6 +589,7 @@ impl Channel {
                 continue;
             };
             let Ok(bundle) = wrap.open(slot, secret, registry) else {
+                self.failed.push((wrap.recipient.clone(), id.clone()));
                 continue;
             };
             let ring = self.keyring.entry(wrap.recipient.clone()).or_default();
@@ -866,14 +973,16 @@ impl Channel {
     }
 
     /// Valid entries after position `after` in the view of local identity
-    /// `reader`, with their positions and readable bodies.
+    /// `reader`, with their positions, readable bodies, and hops. With
+    /// `agent`, entries beyond the hop limit are left out.
     pub fn read(
         &mut self,
         reader: &PublicKey,
+        agent: bool,
         after: u64,
         limit: usize,
         registry: &Registry,
-    ) -> Vec<(u64, MsgId, Body)> {
+    ) -> Vec<(u64, MsgId, Body, u8)> {
         let ids: Vec<MsgId> = self
             .views
             .get(reader)
@@ -889,7 +998,10 @@ impl Channel {
                 continue;
             }
             if let Some(body) = self.body_for(reader, &id, registry) {
-                out.push((index as u64 + 1, id, body));
+                let hops = self.hops(reader, &id, registry);
+                if !agent || hops <= self.max_hops {
+                    out.push((index as u64 + 1, id, body, hops));
+                }
             }
         }
         out

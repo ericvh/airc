@@ -1,5 +1,9 @@
 //! Size limits enforced by stateless validation.
 
+/// Hop limit of direct channels, and the one a new group channel gets when
+/// its creator sets none.
+pub const DEFAULT_MAX_HOPS: u8 = 8;
+
 /// Maximum encoded size of any signed payload, in bytes.
 pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
 /// Maximum message text, in bytes of UTF-8.

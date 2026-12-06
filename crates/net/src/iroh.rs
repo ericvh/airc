@@ -11,6 +11,9 @@
 //! connection fails while it is in transit, which the node's sync exchange
 //! repairs.
 //!
+//! What an endpoint accepts is bounded by [`Limits`]: the number of
+//! connections, and the rate at which each connection is read.
+//!
 //! The endpoint key is outside the suite system (see `docs/crypto.md`).
 //! Nothing is published to an address lookup service: a peer is reachable
 //! only by an address handed to [`Transport::add_peer`], or by replying on a
@@ -19,6 +22,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use ::iroh::endpoint::{Connection, presets};
 use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey};
@@ -35,6 +39,38 @@ pub const MAX_DATAGRAM_BYTES: usize = 1 << 20;
 /// Received datagrams buffered before the receiving side stops reading from
 /// its connections.
 const INBOX: usize = 256;
+
+/// Streams a peer may have open towards this endpoint on one connection.
+const MAX_STREAMS: u32 = 16;
+
+/// Longest time one datagram may take to arrive once its stream is open.
+const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Bounds on what an endpoint accepts from others.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Limits {
+    /// Connections held at once, in either direction. Further ones are
+    /// closed.
+    pub max_connections: usize,
+    /// Connections held at once with one endpoint.
+    pub max_connections_per_peer: usize,
+    /// Bytes read from one connection without delay.
+    pub burst_bytes: u64,
+    /// Sustained bytes per second read from one connection. Reading
+    /// pauses when the allowance is used up, which slows the sender down.
+    pub bytes_per_second: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_connections: 256,
+            max_connections_per_peer: 2,
+            burst_bytes: 8 << 20,
+            bytes_per_second: 1 << 20,
+        }
+    }
+}
 
 /// Transport failure.
 #[derive(Debug, thiserror::Error)]
@@ -81,6 +117,8 @@ pub struct Config {
     pub relays: Relays,
     /// Whether to use IP paths. When false, all traffic goes through relays.
     pub direct: bool,
+    /// Bounds on connections and inbound traffic.
+    pub limits: Limits,
     /// Accept any TLS certificate from a relay. For tests against a relay
     /// with a self-signed certificate.
     #[cfg(feature = "test-utils")]
@@ -93,6 +131,7 @@ impl Default for Config {
             secret: None,
             relays: Relays::default(),
             direct: true,
+            limits: Limits::default(),
             #[cfg(feature = "test-utils")]
             insecure_relay_certificates: false,
         }
@@ -152,13 +191,51 @@ struct Shared {
     /// Addresses given by the application.
     addresses: Mutex<HashMap<EndpointId, EndpointAddr>>,
     inbox: mpsc::Sender<Datagram>,
+    limits: Limits,
+    /// Number of open connections per endpoint.
+    live: Mutex<HashMap<EndpointId, usize>>,
 }
 
 impl Shared {
+    /// Counts a new connection with `remote`. False if a limit is reached.
+    fn admit(&self, remote: EndpointId) -> bool {
+        let mut live = self.live.lock().expect("lock");
+        let total: usize = live.values().sum();
+        let held = live.get(&remote).copied().unwrap_or(0);
+        if total >= self.limits.max_connections || held >= self.limits.max_connections_per_peer {
+            return false;
+        }
+        live.insert(remote, held + 1);
+        true
+    }
+
+    fn release(&self, remote: EndpointId, connection: &Connection) {
+        let mut live = self.live.lock().expect("lock");
+        match live.get_mut(&remote) {
+            Some(held) if *held > 1 => *held -= 1,
+            _ => {
+                live.remove(&remote);
+            }
+        }
+        let mut connections = self.connections.lock().expect("lock");
+        if connections
+            .get(&remote)
+            .is_some_and(|held| held.stable_id() == connection.stable_id())
+        {
+            connections.remove(&remote);
+        }
+    }
+
     /// Makes `connection` the one used for sending unless one exists, and
-    /// reads datagrams from it until it closes.
-    fn adopt(self: &Arc<Self>, connection: Connection) {
+    /// reads datagrams from it until it closes. A connection beyond the
+    /// limits is closed. Returns whether it was kept.
+    fn adopt(self: &Arc<Self>, connection: Connection) -> bool {
         let remote = connection.remote_id();
+        if !self.admit(remote) {
+            connection.close(1u32.into(), b"too many connections");
+            return false;
+        }
+        connection.set_max_concurrent_uni_streams(MAX_STREAMS.into());
         self.connections
             .lock()
             .expect("lock")
@@ -168,11 +245,17 @@ impl Shared {
         tokio::spawn(async move {
             let from = peer_id(&remote);
             let to = peer_id(&shared.endpoint.id());
+            let limits = shared.limits;
+            // Allowance in bytes, refilled with time.
+            let mut allowance = limits.burst_bytes;
+            let mut refilled = Instant::now();
             while let Ok(mut stream) = connection.accept_uni().await {
-                // An oversized or interrupted stream is dropped.
-                let Ok(bytes) = stream.read_to_end(MAX_DATAGRAM_BYTES).await else {
+                // An oversized, stalled, or interrupted stream is dropped.
+                let read = stream.read_to_end(MAX_DATAGRAM_BYTES);
+                let Ok(Ok(bytes)) = tokio::time::timeout(STREAM_TIMEOUT, read).await else {
                     continue;
                 };
+                let size = bytes.len() as u64;
                 let datagram = Datagram {
                     from: from.clone(),
                     to: to.clone(),
@@ -181,15 +264,25 @@ impl Shared {
                 if shared.inbox.send(datagram).await.is_err() {
                     break;
                 }
+                let elapsed = refilled.elapsed();
+                refilled += elapsed;
+                let regained = elapsed.as_millis() as u64 * limits.bytes_per_second / 1000;
+                allowance = limits.burst_bytes.min(allowance.saturating_add(regained));
+                if allowance < size && limits.bytes_per_second > 0 {
+                    // Not reading is what slows the sender: its streams
+                    // stay open and it runs out of them.
+                    let missing = size - allowance;
+                    let wait = missing.saturating_mul(1000) / limits.bytes_per_second;
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                    refilled = Instant::now();
+                    allowance = 0;
+                } else {
+                    allowance = allowance.saturating_sub(size);
+                }
             }
-            let mut connections = shared.connections.lock().expect("lock");
-            if connections
-                .get(&remote)
-                .is_some_and(|held| held.stable_id() == connection.stable_id())
-            {
-                connections.remove(&remote);
-            }
+            shared.release(remote, &connection);
         });
+        true
     }
 
     async fn connection(self: &Arc<Self>, remote: EndpointId) -> Result<Connection, Error> {
@@ -208,7 +301,9 @@ impl Shared {
             .connect(addr, ALPN)
             .await
             .map_err(|e| Error::Connect(e.to_string()))?;
-        self.adopt(connection.clone());
+        if !self.adopt(connection.clone()) {
+            return Err(Error::Connect("too many connections".to_owned()));
+        }
         Ok(connection)
     }
 
@@ -264,6 +359,8 @@ impl Transport {
             connections: Mutex::default(),
             addresses: Mutex::default(),
             inbox: sender,
+            limits: config.limits,
+            live: Mutex::default(),
         });
         tokio::spawn({
             let shared = Arc::clone(&shared);

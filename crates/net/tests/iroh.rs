@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use airc_net::PeerId;
 use airc_net::iroh::testing::Relay;
-use airc_net::iroh::{Config, Error, MAX_DATAGRAM_BYTES, Relays, Transport};
+use airc_net::iroh::{Config, Error, Limits, MAX_DATAGRAM_BYTES, Relays, Transport};
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -119,6 +119,89 @@ async fn an_endpoint_keeps_its_id_with_its_key_and_reconnects_after_a_restart() 
         a.send(&PeerId(vec![1, 2, 3]), b"x").await,
         Err(Error::PeerId)
     ));
+    a.close().await;
+    b.close().await;
+}
+
+async fn limited(limits: Limits) -> Transport {
+    Transport::bind(Config {
+        relays: Relays::Disabled,
+        limits,
+        ..Config::default()
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connections_beyond_the_limit_are_closed() {
+    let a = limited(Limits {
+        max_connections: 1,
+        ..Limits::default()
+    })
+    .await;
+    let b = endpoint(Relays::Disabled, true).await;
+    let c = endpoint(Relays::Disabled, true).await;
+    b.add_peer(&a.addr()).unwrap();
+    c.add_peer(&a.addr()).unwrap();
+    b.send(&a.peer_id(), b"first").await.unwrap();
+    assert_eq!(next(&a).await, (b.peer_id(), b"first".to_vec()));
+
+    // The second endpoint is refused: nothing it sends arrives.
+    let _ = c.send(&a.peer_id(), b"second").await;
+    // The accepting side completes the handshake after the connecting side.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    b.send(&a.peer_id(), b"third").await.unwrap();
+    assert_eq!(next(&a).await, (b.peer_id(), b"third".to_vec()));
+    assert_eq!(a.connected(), [b.peer_id()]);
+
+    // Its place is free once the first connection ends.
+    b.close().await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        if c.send(&a.peer_id(), b"fourth").await.is_ok()
+            && let Ok(Some(datagram)) =
+                tokio::time::timeout(Duration::from_millis(500), a.recv()).await
+        {
+            assert_eq!(
+                (datagram.from, datagram.bytes),
+                (c.peer_id(), b"fourth".to_vec())
+            );
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the place was not freed"
+        );
+    }
+    a.close().await;
+    c.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_is_read_at_the_configured_rate() {
+    let a = limited(Limits {
+        burst_bytes: 150_000,
+        bytes_per_second: 100_000,
+        ..Limits::default()
+    })
+    .await;
+    let b = endpoint(Relays::Disabled, true).await;
+    b.add_peer(&a.addr()).unwrap();
+    let started = tokio::time::Instant::now();
+    for _ in 0..4 {
+        b.send(&a.peer_id(), &vec![1u8; 100_000]).await.unwrap();
+    }
+    for _ in 0..4 {
+        assert_eq!(next(&a).await.1.len(), 100_000);
+    }
+    // 400 kB against a burst of 150 kB and 100 kB/s: the fourth datagram is
+    // read once the first three are paid for, 1.5 s in.
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(1400),
+        "read in {elapsed:?}"
+    );
     a.close().await;
     b.close().await;
 }

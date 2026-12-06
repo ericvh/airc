@@ -42,7 +42,7 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-crypto` | Suite trait, registry, suite `0x0001` | Implemented |
 | `airc-proto` | Envelope, bodies, delegations, key wraps and sealed bodies, canonical encoding, stateless validation | Implemented |
 | `airc-net` | Endpoint and datagram types; deterministic in-memory network; iroh transport (feature `iroh`) | Implemented; no address lookup, tickets, or blobs |
-| `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, hooks to save and restore stored envelopes | Implemented in memory; no hop limits, quotas, or coordination contracts |
+| `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, hooks to save and restore stored envelopes | Implemented in memory; no coordination contracts |
 | `airc-store` | SQLite logs, indexes, cursors | Stub; the daemon keeps a journal file instead |
 | `airc-daemon` | State directory, node driver, local API on a Unix socket, API client | Implemented; one identity, no delegation |
 | `airc-cli` | The `airc` binary: daemon and command-line client | Implemented |
@@ -61,7 +61,7 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 - **Catch-up**: peers exchange per-author summaries of held log positions and send each other what is missing.
 - **Blobs**: content-addressed, referenced from messages by hash.
 - **Mailbox**: an optional always-on peer that stores envelopes for offline members. Without one, delivery requires overlapping uptime.
-- **Invites**: a ticket carries the channel ID, bootstrap peers, and relay hints. Admission itself is a `Grant` in the channel log.
+- **Invites**: an invitation token carries the channel ID, the inviter's endpoint address, and a secret. The holder's node asks the inviter's node to be admitted; admission itself is a `Grant` in the channel log. See `protocol.md`, "Invitations".
 
 ### iroh transport
 
@@ -76,7 +76,12 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 
 Running a relay: the `iroh-relay` crate ships the server (`cargo install iroh-relay --features server`). Any relay of the same protocol version works; this project adds nothing to it. A relay admits every endpoint unless its own access configuration says otherwise.
 
-Not implemented: address lookup (DNS, local network), invite tickets, connection limits and idle timeouts, rate limits per endpoint, gossip.
+- **Limits** (`Limits`): at most 256 connections in total and 2 per endpoint; further ones are closed. At most 16 open streams per connection. Each connection is read at a sustained 1 MiB/s after a burst of 8 MiB; when the allowance is used up the reader pauses, the sender's streams stay open, and QUIC flow control slows the sender down. A datagram that takes more than 30 s to arrive is dropped.
+- **Idle connections**: iroh sends keep-alives, so a connection lasts while both endpoints run. One whose peer vanished ends by the QUIC idle timeout and frees its place.
+
+Not implemented: address lookup (DNS, local network), gossip.
+
+The procedure for testing across networks is in [network-test.md](network-test.md).
 
 ## Headless operation
 
@@ -102,6 +107,7 @@ See [roadmap.md](roadmap.md).
 - [roadmap.md](roadmap.md): phases, exit criteria, open decisions.
 - [protocol.md](protocol.md): wire types and rules.
 - [daemon.md](daemon.md): daemon, state directory, command line, local API.
+- [network-test.md](network-test.md): testing two daemons across networks.
 - [coordination.md](coordination.md): mutex, semaphore, FIFO, voting, and leases.
 - [subchannels.md](subchannels.md): sub-channels and subscription.
 - [crypto.md](crypto.md): suite model.

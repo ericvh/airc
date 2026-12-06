@@ -174,6 +174,9 @@ pub struct Genesis {
     pub nonce: [u8; 16],
     /// Permanent readers, strictly ascending by identity.
     pub observers: Vec<Observer>,
+    /// Longest chain of agent-authored replies that is delivered to agents.
+    /// See [`crate::Envelope::hops`].
+    pub max_hops: u8,
 }
 
 impl Genesis {
@@ -307,8 +310,35 @@ pub enum Body {
     Acl(AclOp),
     /// Publishes or replaces the author's card in this channel.
     Card(Card),
-    /// Any body other than `Acl`, encrypted under a channel key.
+    /// The author lacks channel keys it is entitled to and asks an admin
+    /// to deliver them again. Group channels only. Unencrypted, since its
+    /// author may hold no key at all.
+    KeyRequest {
+        /// The operation whose wrap for the author did not open, if that
+        /// is the cause.
+        delivery: Option<MsgId>,
+    },
+    /// Any body other than `Acl` and `KeyRequest`, encrypted under a
+    /// channel key.
     Sealed(Sealed),
+}
+
+impl Body {
+    /// The entry this body answers: the message a chat replies to, or the
+    /// request of a task entry.
+    pub fn refers_to(&self) -> Option<&MsgId> {
+        match self {
+            Body::Chat { reply_to, .. } => reply_to.as_ref(),
+            Body::Progress { task, .. } | Body::Result { task, .. } | Body::Cancel { task } => {
+                Some(task)
+            }
+            Body::Request { .. }
+            | Body::Acl(_)
+            | Body::Card(_)
+            | Body::KeyRequest { .. }
+            | Body::Sealed(_) => None,
+        }
+    }
 }
 
 fn check_name(what: &'static str, name: &str) -> Result<()> {
@@ -347,7 +377,7 @@ impl Body {
     /// so that a member holding no conversation can still evaluate them.
     pub fn is_control(&self) -> bool {
         match self {
-            Self::Acl(_) | Self::Card(_) => true,
+            Self::Acl(_) | Self::Card(_) | Self::KeyRequest { .. } => true,
             Self::Sealed(sealed) => sealed.chain == crate::Chain::Control,
             _ => false,
         }

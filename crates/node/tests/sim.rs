@@ -6,11 +6,11 @@ use airc_crypto::suites::Classic;
 use airc_crypto::{KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy};
 use airc_net::sim::SimNet;
 use airc_net::{Datagram, PeerId};
-use airc_node::{Error, Node, Reject};
+use airc_node::{Error, Node, Quota, Reject, Stored};
 use airc_proto::{
-    AclOp, Body, ChannelId, ChannelScope, Content, Delegation, Envelope, EpochKeys, HistoryAccess,
-    IdemKey, KeyBundle, KeyUpdate, Mention, MentionTarget, MsgId, Observer, ParticipantKind, Role,
-    Signed, Slot, TransportKind, Wire, Wrap,
+    AclOp, Body, Chain, ChannelId, ChannelScope, Content, Delegation, Envelope, EpochKeys, Grant,
+    HistoryAccess, IdemKey, KeyBundle, KeyUpdate, Mention, MentionTarget, MsgId, Observer,
+    ParticipantKind, Role, Sealed, Signed, Slot, TransportKind, Wire, Wrap,
 };
 
 const NOW: u64 = 1_000_000;
@@ -722,16 +722,17 @@ fn outsiders_receive_nothing_and_cannot_write() {
         .id
         .clone();
     let forged = Envelope {
-        auth: vec![genesis],
+        auth: vec![genesis.clone()],
         ..Envelope::new(
             channel.clone(),
             eve.clone(),
             0,
             None,
-            Body::Chat {
-                content: Content::text("let me in"),
-                reply_to: None,
-            },
+            Body::Sealed(Sealed {
+                chain: Chain::Content,
+                epoch: genesis,
+                ciphertext: vec![7; 48],
+            }),
         )
     }
     .seal(&key("eve").0, &Registry::default())
@@ -1082,4 +1083,404 @@ fn a_node_restored_from_its_stored_envelopes_reads_the_same() {
     world.settle();
     assert_eq!(world.chats(&a, &alice, &channel), ["one", "two", "three"]);
     assert!(world.valid(&a, &channel).contains(&next));
+}
+
+#[test]
+fn a_restored_node_still_knows_a_fork() {
+    let mut world = World::new(20);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "mallory"]);
+    let ((a, alice), (b, _), (m1, mallory)) =
+        (parties[0].clone(), parties[1].clone(), parties[2].clone());
+    let (m2, _) = world.add_device("mallory-2", "mallory");
+    world.node(&m2).join(&channel);
+    world.settle();
+    let journal_before = world.node(&a).take_stored();
+    world
+        .net
+        .partition(&[a.clone(), m1.clone()], &[b.clone(), m2.clone()]);
+    world.say(&m1, &mallory, &channel, "to alice");
+    world.say(&m2, &mallory, &channel, "to bob");
+    world.settle();
+    world.net.heal();
+    world.settle();
+    assert_eq!(
+        world.node(&a).forked(&channel),
+        BTreeSet::from([mallory.clone()])
+    );
+
+    let mut journal = journal_before;
+    journal.extend(world.node(&a).take_stored());
+    assert!(journal.iter().any(|s| matches!(s, Stored::Fork(..))));
+    let mut restored = Node::new(
+        Registry::default(),
+        a.clone(),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(b"restored")),
+    );
+    restored
+        .add_identity(key("alice").0, kem("alice").0, &[], NOW)
+        .unwrap();
+    for stored in journal {
+        restored.restore(stored);
+    }
+    // Without contact with any peer.
+    assert_eq!(restored.forked(&channel), BTreeSet::from([mallory]));
+    assert_eq!(
+        restored.valid_ids(&channel).unwrap(),
+        world.node(&a).valid_ids(&channel).unwrap()
+    );
+    assert!(restored.take_stored().is_empty() && restored.take_outbox().is_empty());
+    let chats: Vec<Body> = restored
+        .read(&alice, &channel, 0, usize::MAX)
+        .unwrap()
+        .into_iter()
+        .map(|item| item.body)
+        .filter(|body| matches!(body, Body::Chat { .. }))
+        .collect();
+    assert!(chats.is_empty());
+}
+
+/// Adds a node whose identity `name` is declared an agent by a fresh owner
+/// key. With `honest` false the node is not told of the delegation, so it
+/// claims no hops, while the channel still knows the identity as an agent.
+fn add_agent(
+    world: &mut World,
+    name: &str,
+    honest: bool,
+) -> (PeerId, PublicKey, Vec<Signed<Delegation>>) {
+    let registry = Registry::default();
+    let (owner_secret, owner) = key(&format!("owner of {name}"));
+    let (secret, identity) = key(name);
+    let delegation = Delegation {
+        issuer: owner,
+        subject: identity.clone(),
+        kind: ParticipantKind::Agent,
+        may_delegate: false,
+        channels: ChannelScope::Any,
+        not_before_ms: 0,
+        not_after_ms: None,
+    };
+    let chain = vec![Signed::seal(&delegation, &owner_secret, &registry).unwrap()];
+    let peer = PeerId(name.as_bytes().to_vec());
+    let mut node = Node::new(
+        registry,
+        peer.clone(),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(name.as_bytes())),
+    );
+    let local_chain = if honest { chain.clone() } else { Vec::new() };
+    node.add_identity(secret, kem(name).0, &local_chain, NOW)
+        .unwrap();
+    world.kems.insert(identity.clone(), kem(name).1);
+    world.nodes.insert(peer.clone(), node);
+    (peer, identity, chain)
+}
+
+#[test]
+fn agents_stop_replying_to_each_other_at_the_hop_limit() {
+    let mut world = World::new(18);
+    let (a, alice) = world.add("alice");
+    let (x, xavier, x_chain) = add_agent(&mut world, "xavier", true);
+    let (y, yara, y_chain) = add_agent(&mut world, "yara", true);
+    let (z, zed, z_chain) = add_agent(&mut world, "zed", false);
+    let channel = world
+        .node(&a)
+        .create_channel_with(&alice, "ops", &[], 2, idem(1), NOW)
+        .unwrap();
+    for (n, (peer, agent, chain)) in [
+        (&x, &xavier, &x_chain),
+        (&y, &yara, &y_chain),
+        (&z, &zed, &z_chain),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let kem = world.kems[agent].clone();
+        world
+            .node(&a)
+            .grant(
+                &alice,
+                &channel,
+                agent,
+                &kem,
+                chain,
+                Role::Writer,
+                HistoryAccess::Full,
+                idem(10 + n as u64),
+                NOW,
+            )
+            .unwrap();
+        world.node(peer).join(&channel);
+    }
+    world.settle();
+
+    let reply =
+        |world: &mut World, peer: &PeerId, me: &PublicKey, to: Option<MsgId>, text: &str| {
+            let key = world.fresh();
+            let sent = world
+                .node(peer)
+                .send(me, &channel, Content::text(text), to, key, NOW);
+            world.settle();
+            sent
+        };
+    // A human's message starts no chain; each agent reply extends it.
+    let question = reply(&mut world, &a, &alice, None, "status?").unwrap();
+    let first = reply(&mut world, &x, &xavier, Some(question), "one").unwrap();
+    let second = reply(&mut world, &y, &yara, Some(first), "two").unwrap();
+    assert_eq!(
+        reply(&mut world, &x, &xavier, Some(second.clone()), "three"),
+        Err(Error::HopLimit)
+    );
+    let hops = |world: &mut World, peer: &PeerId, me: &PublicKey| -> Vec<(String, u8)> {
+        world
+            .node(peer)
+            .read(me, &channel, 0, usize::MAX)
+            .unwrap()
+            .into_iter()
+            .filter_map(|item| match item.body {
+                Body::Chat { content, .. } => Some((content.text, item.hops)),
+                _ => None,
+            })
+            .collect()
+    };
+    let expected = [
+        ("status?".to_owned(), 0),
+        ("one".to_owned(), 1),
+        ("two".to_owned(), 2),
+    ];
+    assert_eq!(hops(&mut world, &x, &xavier), expected);
+
+    // An agent that claims no hops is still counted by readers, shown to
+    // people, and withheld from agents.
+    reply(&mut world, &z, &zed, Some(second), "three, unclaimed").unwrap();
+    assert_eq!(hops(&mut world, &x, &xavier), expected);
+    assert_eq!(hops(&mut world, &y, &yara), expected);
+    assert_eq!(
+        hops(&mut world, &a, &alice).last().unwrap(),
+        &("three, unclaimed".to_owned(), 3)
+    );
+    // A person's reply ends the chain.
+    let human = reply(&mut world, &a, &alice, None, "carry on").unwrap();
+    reply(&mut world, &x, &xavier, Some(human), "again").unwrap();
+    assert_eq!(
+        hops(&mut world, &y, &yara).last().unwrap(),
+        &("again".to_owned(), 1)
+    );
+}
+
+#[test]
+fn an_owner_over_its_quota_is_accepted_at_the_quota_rate() {
+    let mut world = World::new(19);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let ((a, alice), (b, bob)) = (parties[0].clone(), parties[1].clone());
+    world.node(&b).set_quota(Some(Quota {
+        burst_entries: 3,
+        entries_per_second: 1,
+        burst_bytes: 1 << 20,
+        bytes_per_second: 1 << 20,
+    }));
+    for n in 0..8 {
+        world.say(&a, &alice, &channel, &format!("flood {n}"));
+    }
+    world.settle();
+    assert_eq!(world.chats(&b, &bob, &channel).len(), 3);
+    assert!(world.node(&b).throttled() >= 5);
+    // Bob's own entries are not subject to the bound on Alice.
+    world.say(&b, &bob, &channel, "still here");
+
+    // Later sync rounds deliver the rest as the allowance returns.
+    let exchange = |world: &mut World, now: u64| {
+        world.node(&b).sync(&a, now).unwrap();
+        for _ in 0..4 {
+            for from in [&b, &a] {
+                let to = if from == &a { &b } else { &a };
+                for datagram in world.node(from).take_outbox() {
+                    world.node(to).handle(&datagram, now);
+                }
+            }
+        }
+    };
+    exchange(&mut world, NOW + 2_000);
+    assert_eq!(world.chats(&b, &bob, &channel).len(), 3 + 1 + 2);
+    exchange(&mut world, NOW + 60_000);
+    assert_eq!(world.chats(&b, &bob, &channel).len(), 9);
+    assert_eq!(world.valid(&a, &channel), world.valid(&b, &channel));
+}
+
+#[test]
+fn full_history_is_delivered_however_many_epochs_there_were() {
+    let mut world = World::new(21);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let (_, carol) = world.add("carol");
+    let channel = world
+        .node(&a)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
+        .unwrap();
+    world.say(&a, &alice, &channel, "first epoch");
+    // Each admission and each removal creates an epoch.
+    for _ in 0..70 {
+        world.grant(
+            &a,
+            &alice,
+            &channel,
+            &carol,
+            Role::Writer,
+            HistoryAccess::FromGrant,
+        );
+        let key = world.fresh();
+        world
+            .node(&a)
+            .revoke(&alice, &channel, &carol, key, NOW)
+            .unwrap();
+    }
+    world.say(&a, &alice, &channel, "last epoch");
+
+    // 141 epochs do not fit one entry: the grant is followed by a delivery.
+    let held = world.node(&a).held(&channel);
+    world.grant(
+        &a,
+        &alice,
+        &channel,
+        &bob,
+        Role::Writer,
+        HistoryAccess::Full,
+    );
+    assert_eq!(world.node(&a).held(&channel), held + 2);
+    world.node(&b).join(&channel);
+    for _ in 0..40 {
+        world.round();
+    }
+    assert_eq!(
+        world.chats(&b, &bob, &channel),
+        ["first epoch", "last epoch"]
+    );
+    assert_eq!(world.node(&b).held(&channel), world.node(&a).held(&channel));
+}
+
+#[test]
+fn a_member_whose_wrap_does_not_open_is_given_its_keys_again() {
+    let mut world = World::new(22);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let channel = world
+        .node(&a)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
+        .unwrap();
+    world.say(&a, &alice, &channel, "one");
+    let items = world
+        .node(&a)
+        .read(&alice, &channel, 0, usize::MAX)
+        .unwrap();
+    let (genesis, head) = (items.first().unwrap(), items.last().unwrap());
+
+    // Alice signs a grant whose wrap for Bob is made for another key.
+    let registry = Registry::default();
+    let mut entropy = SeededEntropy::new(b"bad wrap");
+    let slot = Slot {
+        channel: &channel,
+        author: &alice,
+        seq: head.envelope.seq + 1,
+    };
+    let bundle = KeyBundle {
+        fresh: Some(EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap()),
+        earlier: Vec::new(),
+    };
+    let mut wraps = vec![
+        Wrap::seal(
+            slot,
+            &alice,
+            &kem("alice").1,
+            &bundle,
+            &registry,
+            &mut entropy,
+        )
+        .unwrap(),
+        Wrap::seal(
+            slot,
+            &bob,
+            &kem("someone else").1,
+            &bundle,
+            &registry,
+            &mut entropy,
+        )
+        .unwrap(),
+    ];
+    wraps.sort_by(|x, y| x.recipient.cmp(&y.recipient));
+    let grant = Envelope {
+        auth: vec![genesis.id.clone()],
+        ..Envelope::new(
+            channel.clone(),
+            alice.clone(),
+            slot.seq,
+            Some(head.id.clone()),
+            Body::Acl(AclOp::Grant(Grant {
+                subject: bob.clone(),
+                chain: Vec::new(),
+                role: Role::Writer,
+                history: HistoryAccess::Full,
+                kem_key: kem("bob").1,
+                keys: KeyUpdate { fresh: true, wraps },
+            })),
+        )
+    }
+    .seal(&key("alice").0, &registry)
+    .unwrap();
+    world.inject(&b, &a, &Wire::Envelopes(vec![grant]));
+    world.node(&b).join(&channel);
+    world.settle();
+    assert!(world.node(&b).members(&channel).unwrap().contains_key(&bob));
+
+    // Bob's node says so; Alice's node answers with the keys Bob may hold.
+    let requests = |world: &mut World| {
+        world
+            .node(&a)
+            .read(&alice, &channel, 0, usize::MAX)
+            .unwrap()
+            .into_iter()
+            .filter(|item| matches!(item.body, Body::KeyRequest { .. }))
+            .map(|item| item.envelope.author.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(requests(&mut world), std::slice::from_ref(&bob));
+    assert_eq!(world.chats(&b, &bob, &channel), ["one"]);
+    world.say(&b, &bob, &channel, "two");
+    world.settle();
+    assert_eq!(world.chats(&a, &alice, &channel), ["one", "two"]);
+
+    // Nothing more is asked or answered: the request, one delivery, "two".
+    let held = world.node(&a).held(&channel);
+    assert_eq!(held, 6);
+    for peer in [&a, &b] {
+        world.node(peer).tick(NOW);
+    }
+    world.settle();
+    assert_eq!(world.node(&a).held(&channel), held);
+
+    // A member that keeps asking is answered once per interval.
+    world
+        .node(&b)
+        .request_keys(&bob, &channel, None, NOW)
+        .unwrap();
+    world.settle();
+    assert_eq!(world.node(&a).held(&channel), held + 1);
+    world
+        .node(&b)
+        .request_keys(&bob, &channel, None, NOW)
+        .unwrap();
+    world.run();
+    world.node(&a).tick(NOW + 120_000);
+    world.settle();
+    assert_eq!(world.node(&a).held(&channel), held + 2);
+
+    // An outsider cannot ask.
+    let (c, carol) = world.add("carol");
+    world.node(&c).join(&channel);
+    world.settle();
+    assert!(
+        world
+            .node(&c)
+            .request_keys(&carol, &channel, None, NOW)
+            .is_err()
+    );
 }

@@ -37,12 +37,12 @@ Everything here either changes a stored or wire format, or is a precondition for
 | Hop limit | A channel sets a maximum for `hops`; entries beyond it are not delivered to agents | `node` |
 | Quotas | Per-owner limits on entries and bytes per channel over time; entries beyond them are not stored or forwarded | `node` |
 | Transport limits | Bounds on connections, streams, and bytes per endpoint; idle timeout | `net` |
-| Keys at rest | `keys.json` encrypted under a passphrase or an operating-system key store; the unencrypted form stays readable for migration | `daemon` |
-| Journal | Version header; fork proofs stored; snapshot and compaction so that start-up does not replay the whole history | `daemon`, `node` |
+| Keys at rest | `keys.json` optionally encrypted under a passphrase | `daemon` |
+| Journal | Version header; fork proofs stored | `daemon`, `node` |
 | Plaintext rule | "Only ACL operations are unencrypted" moves from the node to stateless validation | `proto` |
 | Invite tickets | One token carrying a channel, peer addresses, and the inviter's contact; a join request carrying the joiner's contact back | `proto`, `daemon`, `cli` |
-| Wrap complaint | A recipient whose wrap does not open can say so in the channel, with the admin answerable | `proto`, `node` |
-| Epoch ceiling | A full-history grant no longer has to fit every earlier key in one entry | `proto`, `node` |
+| Wrap complaint | A recipient whose wrap does not open says so in the channel with a key request, which any admin answers | `proto`, `node` |
+| Epoch ceiling | A full-history grant no longer has to fit every earlier key in one entry | `node` |
 | Network test | Two daemons on different networks behind NAT, through a public relay and through a self-hosted one | test procedure |
 
 Exit criteria:
@@ -55,7 +55,14 @@ Exit criteria:
 - A new party joins a channel from one ticket string.
 - The network test passes and its procedure is in `docs/`.
 
-Format changes in this phase: envelope wire version 2 (plaintext rule, wrap complaint, key delivery), sync version 2 if tickets need it, journal version 1, key file version 2. No compatibility with earlier state directories is kept; nothing is deployed.
+Format changes in this phase: envelope version 2 (plaintext rule, key request, hop limit in the genesis), sync version 2 (join request), journal version 1, key file version 2. No compatibility with earlier state directories is kept; nothing is deployed.
+
+State: implemented, except that the network test has run on one machine only (see [network-test.md](network-test.md)).
+
+Moved out of this phase:
+
+- Journal snapshot and compaction: to phase 6, with `airc-store`. Replay measures 90 µs per record, so start-up stays under ten seconds up to about 100 000 records.
+- Operating-system key store: to phase 9.
 
 ## Phase 2: complete command-line client
 
@@ -125,7 +132,7 @@ Decisions due before this phase: who may create and archive; whether contract en
 |---|---|
 | Role | `airc-mailbox`: an always-on peer that stores a channel's envelopes and serves them to members |
 | Trust | A mailbox holds ciphertext and no channel key. Whether it is a member with a restricted role or is served by endpoint authorization is decided here |
-| Storage | `airc-store` (SQLite) replaces the journal file for the mailbox and the daemon |
+| Storage | `airc-store` (SQLite) replaces the journal file for the mailbox and the daemon, with a snapshot of replica state so that start-up does not replay the whole history |
 | Sub-channels | A mailbox subscribes to everything, which makes every sub-channel available to late subscribers |
 
 Exit criteria: two members that are never online at the same time exchange messages through a mailbox that cannot read them.
@@ -162,6 +169,7 @@ No order among these.
 - Key rotation for identities and observers.
 - Padding of ciphertext lengths.
 - Platforms other than Unix.
+- Operating-system key store for the identity keys.
 
 ## Standing decisions
 

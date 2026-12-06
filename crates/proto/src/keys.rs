@@ -225,7 +225,10 @@ impl Sealed {
     }
 
     fn check_class(chain: Chain, body: &Body) -> Result<()> {
-        if matches!(body, Body::Acl(_) | Body::Sealed(_)) {
+        if matches!(
+            body,
+            Body::Acl(_) | Body::KeyRequest { .. } | Body::Sealed(_)
+        ) {
             return Err(Error::Invalid("body kind cannot be sealed"));
         }
         if body.is_control() != (chain == Chain::Control) {
@@ -244,6 +247,7 @@ impl Sealed {
         registry: &Registry,
     ) -> Result<Self> {
         Self::check_class(chain, body)?;
+        body.validate(slot.channel, slot.author, slot.seq, registry)?;
         let suite = registry.get(slot.channel.suite())?;
         let (key, nonce) = Self::cipher(slot, chain, keys, registry)?;
         let aad = encode(&(slot.channel, slot.author, slot.seq, chain, epoch))?;

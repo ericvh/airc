@@ -5,7 +5,8 @@
 //! [`Node::take_outbox`] yields the datagrams to send. Time is an argument.
 //! The same inputs in the same order produce the same state.
 //!
-//! State is held in memory. Persistence is not implemented.
+//! State is held in memory. A driver persists it with `Node::take_stored`
+//! and `Node::restore`.
 
 mod acl;
 mod channel;
@@ -13,7 +14,7 @@ mod node;
 
 pub use acl::Member;
 pub use channel::Reject;
-pub use node::{Error, Item, Node};
+pub use node::{Error, Item, Node, Quota, Stored};
 
 /// Result alias for this crate.
 pub type Result<T> = core::result::Result<T, Error>;

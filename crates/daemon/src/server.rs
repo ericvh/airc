@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use airc_crypto::{Entropy, KemPublicKey, OsEntropy, PublicKey, Registry};
+use airc_crypto::{Entropy, OsEntropy, PublicKey, Registry};
 use airc_net::PeerId;
 use airc_net::iroh::{Config, Relays, Transport};
 use airc_node::Node;
 use airc_proto::{
     AclOp, Body, ChannelId, Content, HistoryAccess, IdemKey, Mention, MentionTarget, Observer,
-    TransportKind,
+    ParticipantKind, TransportKind,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -19,7 +19,8 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::api::{self, Request, Response};
-use crate::state::{self, Journal, Keys, Paths, Saved};
+use crate::identity::{self, Identity};
+use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Saved};
 use crate::text;
 
 /// How often the node is advanced.
@@ -44,6 +45,8 @@ pub struct Options {
     pub relays: Relays,
     /// Whether to use IP paths.
     pub direct: bool,
+    /// Passphrase of the keys, if they are protected.
+    pub passphrase: Option<String>,
 }
 
 /// Why the daemon could not start or had to stop.
@@ -68,6 +71,8 @@ pub enum Error {
 
 struct Core {
     node: Node,
+    /// The identity's delegation chain, owner, and kind.
+    identity: Identity,
     saved: Saved,
     journal: Journal,
 }
@@ -77,7 +82,6 @@ struct Shared {
     transport: Transport,
     paths: Paths,
     me: PublicKey,
-    kem: KemPublicKey,
     /// Signalled when envelopes were stored.
     changed: Notify,
     stop: Notify,
@@ -98,6 +102,8 @@ impl From<airc_node::Error> for api::Error {
             // Both clear once more of the channel has arrived.
             E::NotSynced => ("not_synced", true),
             E::NoKey => ("no_key", true),
+            E::HopLimit => ("hop_limit", false),
+            E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
             E::Proto(_) => ("invalid_argument", false),
             E::UnknownIdentity | E::Crypto(_) => ("internal", false),
         };
@@ -111,7 +117,11 @@ impl From<airc_node::Error> for api::Error {
 
 impl From<state::Error> for api::Error {
     fn from(error: state::Error) -> Self {
-        Self::new("internal", error.to_string())
+        let code = match error {
+            state::Error::Delegation(_) => "delegation",
+            _ => "internal",
+        };
+        Self::new(code, error.to_string())
     }
 }
 
@@ -132,7 +142,17 @@ fn channel(text: &str) -> Result<ChannelId, api::Error> {
     text::parse_channel(text).ok_or_else(|| api::Error::argument("channel"))
 }
 
-fn contact(text: &str) -> Result<(PublicKey, KemPublicKey), api::Error> {
+fn kind_out(kind: Option<ParticipantKind>) -> Option<String> {
+    kind.map(|kind| {
+        match kind {
+            ParticipantKind::Human => "human",
+            ParticipantKind::Agent => "agent",
+        }
+        .to_owned()
+    })
+}
+
+fn contact(text: &str) -> Result<text::Contact, api::Error> {
     text::parse_contact(text).ok_or_else(|| api::Error::argument("contact"))
 }
 
@@ -202,6 +222,12 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
             };
             ("membership", text, None, vec![])
         }
+        Body::KeyRequest { .. } => (
+            "membership",
+            "asked for the channel keys again".to_owned(),
+            None,
+            vec![],
+        ),
         Body::Sealed(_) => ("sealed", String::new(), None, vec![]),
     }
 }
@@ -236,6 +262,111 @@ impl Shared {
     }
 
     /// Endpoints to sync with: those added by address and those connected.
+    /// Admits the identities whose join requests name an invitation this
+    /// daemon still honours.
+    fn admit(&self) {
+        let mut core = self.core();
+        let requests = core.node.take_join_requests();
+        if requests.is_empty() {
+            return;
+        }
+        let at = now();
+        let mut changed = false;
+        for request in requests {
+            let channel = text::channel(&request.channel);
+            let secret = text::hex(&request.secret);
+            let Some(index) = core.saved.invites.iter().position(|i| {
+                // The comparison takes the same time wherever the secrets differ.
+                let differing = i
+                    .secret
+                    .bytes()
+                    .zip(secret.bytes())
+                    .fold(i.secret.len() ^ secret.len(), |d, (a, b)| {
+                        d | usize::from(a ^ b)
+                    });
+                differing == 0 && i.channel == channel && i.expires_ms > at && i.uses > 0
+            }) else {
+                continue;
+            };
+            let Ok(members) = core.node.members(&request.channel) else {
+                continue;
+            };
+            if members.contains_key(&request.identity) {
+                continue;
+            }
+            let invite = core.saved.invites[index].clone();
+            let Ok(key) = idem(None) else {
+                continue;
+            };
+            let granted = core.node.grant(
+                &self.me,
+                &request.channel,
+                &request.identity,
+                &request.kem_key,
+                &request.chain,
+                if invite.writer {
+                    airc_proto::Role::Writer
+                } else {
+                    airc_proto::Role::Reader
+                },
+                if invite.full_history {
+                    HistoryAccess::Full
+                } else {
+                    HistoryAccess::FromGrant
+                },
+                key,
+                at,
+            );
+            if granted.is_ok() {
+                core.saved.invites[index].uses -= 1;
+                changed = true;
+            }
+        }
+        if changed {
+            core.saved
+                .invites
+                .retain(|i| i.uses > 0 && i.expires_ms > at);
+            if let Err(error) = core.saved.store(&self.paths) {
+                eprintln!("airc: {error}");
+            }
+        }
+    }
+
+    /// Repeats the join requests not yet answered and forgets the answered
+    /// ones.
+    fn rejoin(&self, core: &mut Core) {
+        if core.saved.joins.is_empty() {
+            return;
+        }
+        let me = self.me.clone();
+        let mut pending = Vec::new();
+        for token in std::mem::take(&mut core.saved.joins) {
+            let Some(invite) = text::parse_invite(&token) else {
+                continue;
+            };
+            let member = core
+                .node
+                .members(&invite.channel)
+                .is_ok_and(|members| members.contains_key(&me));
+            if member {
+                continue;
+            }
+            let _ = core.node.request_join(
+                &me,
+                &invite.addr.peer,
+                &invite.channel,
+                invite.secret,
+                now(),
+            );
+            pending.push(token);
+        }
+        let done = pending.is_empty();
+        core.saved.joins = pending;
+        if done && let Err(error) = core.saved.store(&self.paths) {
+            eprintln!("airc: {error}");
+        }
+    }
+
     fn peers(&self, core: &Core) -> BTreeSet<PeerId> {
         let mut peers: BTreeSet<PeerId> = self.transport.connected().into_iter().collect();
         peers.extend(
@@ -301,6 +432,7 @@ impl Shared {
                     refers_to,
                     mentions,
                     addressed: item.addressed,
+                    hops: item.hops,
                 }
             })
             .collect())
@@ -317,6 +449,15 @@ impl Shared {
     async fn handle(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
         let me = &self.me;
         match request {
+            Request::IdentityReload => {
+                let identity = identity::load(&self.paths, now())?;
+                {
+                    let mut core = self.core();
+                    core.node.set_delegation(me, &identity.chain, now())?;
+                    core.identity = identity;
+                }
+                Box::pin(self.handle(Request::Status)).await
+            }
             Request::Status => {
                 let addr = self.transport.addr();
                 let core = self.core();
@@ -324,7 +465,9 @@ impl Shared {
                     api_version: api::API_VERSION,
                     pid: std::process::id(),
                     identity: text::identity(me),
-                    contact: text::contact(me, &self.kem),
+                    owner: text::identity(&core.identity.owner),
+                    kind: kind_out(core.identity.kind),
+                    contact: core.identity.contact(),
                     addr: text::peer_addr(&addr),
                     relays: addr.relays,
                     connected: self.transport.connected().len(),
@@ -376,23 +519,114 @@ impl Shared {
             Request::ChannelCreate {
                 name,
                 observers,
+                max_hops,
                 idem: key,
             } => {
                 let observers = observers
                     .iter()
                     .map(|token| {
-                        contact(token).map(|(identity, kem_key)| Observer { identity, kem_key })
+                        contact(token).map(|c| Observer {
+                            identity: c.identity,
+                            kem_key: c.kem,
+                        })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut core = self.core();
-                let id = core.node.create_channel(
+                let id = core.node.create_channel_with(
                     me,
                     &name,
                     &observers,
+                    max_hops.unwrap_or(airc_proto::limits::DEFAULT_MAX_HOPS),
                     idem(key.as_deref())?,
                     now(),
                 )?;
                 result(self.channel_info(&mut core, &id))
+            }
+            Request::ChannelInvite {
+                channel: token,
+                role,
+                history,
+                ttl_ms,
+                uses,
+            } => {
+                let id = channel(&token)?;
+                if matches!(role, api::Role::Admin) || uses == 0 || ttl_ms == 0 {
+                    return Err(api::Error::argument(
+                        "an invitation gives the reader or writer role, at least once",
+                    ));
+                }
+                let addr = self.transport.addr();
+                let mut core = self.core();
+                let admin = core
+                    .node
+                    .members(&id)?
+                    .get(me)
+                    .is_some_and(|m| m.role == airc_proto::Role::Admin);
+                if !admin {
+                    return Err(api::Error::new(
+                        "rejected",
+                        "only an admin of the channel can invite",
+                    ));
+                }
+                let mut secret = [0u8; 16];
+                OsEntropy
+                    .fill(&mut secret)
+                    .map_err(|e| api::Error::new("internal", e.to_string()))?;
+                let expires_ms = now().saturating_add(ttl_ms);
+                let at = now();
+                core.saved
+                    .invites
+                    .retain(|i| i.expires_ms > at && i.uses > 0);
+                core.saved.invites.push(IssuedInvite {
+                    secret: text::hex(&secret),
+                    channel: text::channel(&id),
+                    writer: matches!(role, api::Role::Writer),
+                    full_history: matches!(history, api::History::Full),
+                    expires_ms,
+                    uses,
+                });
+                core.saved.store(&self.paths)?;
+                result(api::Invite {
+                    invite: text::invite(&text::Invite {
+                        channel: id.clone(),
+                        inviter: me.clone(),
+                        addr,
+                        secret,
+                    }),
+                    channel: text::channel(&id),
+                    expires_ms,
+                    uses,
+                })
+            }
+            Request::ChannelJoin { channel: token } if token.starts_with("invite:") => {
+                let invite =
+                    text::parse_invite(&token).ok_or_else(|| api::Error::argument("invitation"))?;
+                self.transport
+                    .add_peer(&invite.addr)
+                    .map_err(|_| api::Error::argument("invitation"))?;
+                let mut core = self.core();
+                let addr = text::peer_addr(&invite.addr);
+                core.saved.peers.retain(|held| {
+                    text::parse_peer_addr(held).is_none_or(|a| a.peer != invite.addr.peer)
+                });
+                core.saved.peers.push(addr);
+                let channel = text::channel(&invite.channel);
+                if !core.saved.channels.contains(&channel) {
+                    core.saved.channels.push(channel);
+                }
+                if !core.saved.joins.contains(&token) {
+                    core.saved.joins.push(token);
+                }
+                core.saved.store(&self.paths)?;
+                core.node.request_join(
+                    me,
+                    &invite.addr.peer,
+                    &invite.channel,
+                    invite.secret,
+                    now(),
+                )?;
+                core.node.sync(&invite.addr.peer, now())?;
+                result(self.channel_info(&mut core, &invite.channel))
             }
             Request::ChannelJoin { channel: token } => {
                 let id = channel(&token)?;
@@ -429,6 +663,7 @@ impl Shared {
                     .map(|(identity, member)| api::Member {
                         identity: text::identity(identity),
                         owner: text::identity(&member.owner),
+                        kind: kind_out(member.kind),
                         role: role_out(member.role),
                         history: history_out(member.history),
                         permanent: member.permanent,
@@ -445,7 +680,7 @@ impl Shared {
                 idem: key,
             } => {
                 let id = channel(&token)?;
-                let (subject, kem) = contact(&subject)?;
+                let subject = contact(&subject)?;
                 let role = match role {
                     api::Role::Reader => airc_proto::Role::Reader,
                     api::Role::Writer => airc_proto::Role::Writer,
@@ -459,9 +694,9 @@ impl Shared {
                 let written = self.core().node.grant(
                     me,
                     &id,
-                    &subject,
-                    &kem,
-                    &[],
+                    &subject.identity,
+                    &subject.kem,
+                    &subject.chain,
                     role,
                     history,
                     key,
@@ -522,12 +757,16 @@ impl Shared {
                 text: body,
                 idem: key,
             } => {
-                let (to, kem) = contact(&to)?;
+                let to = contact(&to)?;
                 let key = idem(key.as_deref())?;
-                let (id, written) =
-                    self.core()
-                        .node
-                        .dm(me, &to, Some(&kem), Content::text(body), key, now())?;
+                let (id, written) = self.core().node.dm(
+                    me,
+                    &to.identity,
+                    Some(&to.kem),
+                    Content::text(body),
+                    key,
+                    now(),
+                )?;
                 Self::written(&written, &id)
             }
             Request::MessageRead {
@@ -606,7 +845,7 @@ impl Shared {
 /// SIGINT or SIGTERM. `ready` is called once the socket accepts requests.
 pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let paths = options.paths;
-    let keys = Keys::load(&paths)?;
+    let keys = Keys::load(&paths, options.passphrase.as_deref())?;
     let saved = Saved::load(&paths)?;
 
     // The socket is the lock: a daemon that answers on it owns the directory.
@@ -633,8 +872,8 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         TransportKind::Iroh,
         Box::new(OsEntropy),
     );
-    let me = node.add_identity(keys.identity, keys.kem, &[], now())?;
-    let kem = node.kem_key(&me)?;
+    let identity = identity::load(&paths, now())?;
+    let me = node.add_identity(keys.identity, keys.kem, &identity.chain, now())?;
     for token in &saved.channels {
         if let Some(id) = text::parse_channel(token) {
             node.join(&id);
@@ -658,13 +897,13 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let shared = Arc::new(Shared {
         core: Mutex::new(Core {
             node,
+            identity,
             saved,
             journal,
         }),
         transport,
         paths,
         me,
-        kem,
         changed: Notify::new(),
         stop: Notify::new(),
     });
@@ -688,6 +927,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                     for peer in shared.peers(&core) {
                         let _ = core.node.sync(&peer, now());
                     }
+                    shared.rejoin(&mut core);
                 }
             }
             connection = listener.accept() => {
@@ -699,6 +939,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             _ = tokio::signal::ctrl_c() => break,
             _ = terminate.recv() => break,
         }
+        shared.admit();
         shared.flush();
     }
     shared.flush();

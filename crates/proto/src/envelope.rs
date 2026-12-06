@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// Wire version of [`Envelope`].
-pub const PROTOCOL_VERSION: u8 = 1;
+pub const PROTOCOL_VERSION: u8 = 2;
 
 /// One entry in an author's log of one channel.
 ///
@@ -46,8 +46,11 @@ pub struct Envelope {
     /// trusted.
     pub timestamp_ms: u64,
     /// Number of consecutive agent-authored envelopes in the reply chain
-    /// ending here. 0 for human authors. Checked by the node against the
-    /// channel's hop limit.
+    /// ending here, as claimed by the author: 0 for an author that is not
+    /// an agent, otherwise one more than the entry it answers, or 1 when it
+    /// answers none. A reader raises the claim to what the chain it can
+    /// read implies, and an agent is not shown entries beyond the channel's
+    /// hop limit.
     pub hops: u8,
     /// Retry key. See [`IdemKey`].
     pub idem: Option<IdemKey>,
@@ -91,6 +94,18 @@ impl Signable for Envelope {
         if !self.auth.is_sorted_by(|a, b| a < b) {
             return Err(Error::Invalid("auth is not strictly ascending"));
         }
+        match &self.body {
+            Body::Acl(_) | Body::Sealed(_) => {}
+            Body::KeyRequest { delivery } => {
+                if self.channel.is_direct() {
+                    return Err(Error::Invalid("key request in a direct channel"));
+                }
+                if delivery.as_ref().is_some_and(|id| id.0.suite != suite) {
+                    return Err(Error::Invalid("message reference uses another suite"));
+                }
+            }
+            _ => return Err(Error::Invalid("body is not sealed")),
+        }
         let rootless =
             self.channel.is_direct() || matches!(self.body, Body::Acl(AclOp::Create(..)));
         if rootless != self.auth.is_empty() {
@@ -98,9 +113,12 @@ impl Signable for Envelope {
                 "auth must be empty in direct channels and on the genesis, and present otherwise",
             ));
         }
-        if self.sub.is_some() && (self.channel.is_direct() || matches!(self.body, Body::Acl(_))) {
+        if self.sub.is_some()
+            && (self.channel.is_direct()
+                || matches!(self.body, Body::Acl(_) | Body::KeyRequest { .. }))
+        {
             return Err(Error::Invalid(
-                "sub-channel tag on a direct channel or an ACL operation",
+                "sub-channel tag on a direct channel, an ACL operation, or a key request",
             ));
         }
         if self

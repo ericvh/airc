@@ -6,7 +6,7 @@
 use airc_crypto::{KemPublicKey, PublicKey, SuiteId};
 use airc_net::PeerId;
 use airc_net::iroh::PeerAddr;
-use airc_proto::{ChannelId, IdemKey, MsgId, decode_strict, encode};
+use airc_proto::{ChannelId, Delegation, IdemKey, MsgId, Signed, decode_strict, encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -49,14 +49,41 @@ pub fn parse_identity(text: &str) -> Option<PublicKey> {
 }
 
 /// What another party needs to admit an identity to a channel or open a
-/// direct channel with it: the identity key and its KEM key.
-pub fn contact(identity: &PublicKey, kem: &KemPublicKey) -> String {
-    token("contact", &(identity, kem))
+/// direct channel with it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Contact {
+    /// Identity key.
+    pub identity: PublicKey,
+    /// KEM key that channel keys are wrapped to.
+    pub kem: KemPublicKey,
+    /// Delegation chain, root first. Empty for an identity that is its own
+    /// owner. Not verified by parsing.
+    pub chain: Vec<Signed<Delegation>>,
+}
+
+/// A contact token.
+pub fn contact(identity: &PublicKey, kem: &KemPublicKey, chain: &[Signed<Delegation>]) -> String {
+    token("contact", &(identity, kem, chain))
 }
 
 /// Parses [`contact`].
-pub fn parse_contact(text: &str) -> Option<(PublicKey, KemPublicKey)> {
-    parse("contact", text)
+pub fn parse_contact(text: &str) -> Option<Contact> {
+    let (identity, kem, chain) = parse("contact", text)?;
+    Some(Contact {
+        identity,
+        kem,
+        chain,
+    })
+}
+
+/// A delegation chain, root first.
+pub fn delegation(chain: &[Signed<Delegation>]) -> String {
+    token("delegation", &chain)
+}
+
+/// Parses [`delegation`].
+pub fn parse_delegation(text: &str) -> Option<Vec<Signed<Delegation>>> {
+    parse("delegation", text)
 }
 
 /// A channel ID.
@@ -95,6 +122,57 @@ pub fn parse_peer_addr(text: &str) -> Option<PeerAddr> {
             .iter()
             .map(|s| s.parse().ok())
             .collect::<Option<_>>()?,
+    })
+}
+
+/// What a member hands to someone it invites to a group channel.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Invite {
+    /// The channel.
+    pub channel: ChannelId,
+    /// The inviting member.
+    pub inviter: PublicKey,
+    /// How to reach the inviter's endpoint.
+    pub addr: PeerAddr,
+    /// Secret that the inviter admits a requester for.
+    pub secret: [u8; 16],
+}
+
+/// An invitation. Whoever holds the token can use it.
+pub fn invite(invite: &Invite) -> String {
+    let direct: Vec<String> = invite.addr.direct.iter().map(ToString::to_string).collect();
+    token(
+        "invite",
+        &(
+            &invite.channel,
+            &invite.inviter,
+            (&invite.addr.peer.0, &invite.addr.relays, direct),
+            invite.secret,
+        ),
+    )
+}
+
+/// Parses [`invite`].
+#[allow(clippy::type_complexity)]
+pub fn parse_invite(text: &str) -> Option<Invite> {
+    let (channel, inviter, (peer, relays, direct), secret): (
+        ChannelId,
+        PublicKey,
+        (Vec<u8>, Vec<String>, Vec<String>),
+        [u8; 16],
+    ) = parse("invite", text)?;
+    Some(Invite {
+        channel,
+        inviter,
+        addr: PeerAddr {
+            peer: PeerId(peer),
+            relays,
+            direct: direct
+                .iter()
+                .map(|s| s.parse().ok())
+                .collect::<Option<_>>()?,
+        },
+        secret,
     })
 }
 

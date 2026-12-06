@@ -38,6 +38,7 @@ fn genesis(creator: &PublicKey, nonce: u8) -> Genesis {
         creator_kem: kem("creator").1,
         nonce: [nonce; 16],
         observers: Vec::new(),
+        max_hops: airc_proto::limits::DEFAULT_MAX_HOPS,
     }
 }
 
@@ -97,15 +98,60 @@ fn group(creator: &PublicKey) -> ChannelId {
     genesis(creator, 0).channel_id(&registry()).unwrap()
 }
 
-fn chat(channel: &ChannelId, author: &PublicKey, content: Content) -> Envelope {
-    entry(
+/// Keys of the one epoch the tests seal under.
+fn epoch(channel: &ChannelId) -> (MsgId, EpochKeys) {
+    let keys = EpochKeys::generate(
+        channel.suite(),
+        &registry(),
+        &mut SeededEntropy::new(b"test epoch"),
+    )
+    .unwrap();
+    (MsgId(channel.digest().clone()), keys)
+}
+
+fn slot<'a>(channel: &'a ChannelId, author: &'a PublicKey) -> Slot<'a> {
+    Slot {
         channel,
         author,
-        Body::Chat {
-            content,
-            reply_to: None,
-        },
-    )
+        seq: 0,
+    }
+}
+
+/// Entry 0 of `author` with a sealed chat message.
+fn try_chat(channel: &ChannelId, author: &PublicKey, content: Content) -> Result<Envelope, Error> {
+    let (id, keys) = epoch(channel);
+    let body = Body::Chat {
+        content,
+        reply_to: None,
+    };
+    let sealed = Sealed::seal(
+        slot(channel, author),
+        Chain::Content,
+        &id,
+        &keys,
+        &body,
+        &registry(),
+    )?;
+    Ok(entry(channel, author, Body::Sealed(sealed)))
+}
+
+fn chat(channel: &ChannelId, author: &PublicKey, content: Content) -> Envelope {
+    try_chat(channel, author, content).unwrap()
+}
+
+/// The decrypted body of an entry made by [`chat`].
+fn opened(envelope: &Envelope) -> Body {
+    let Body::Sealed(sealed) = &envelope.body else {
+        return envelope.body.clone();
+    };
+    let (_, keys) = epoch(&envelope.channel);
+    sealed
+        .open(
+            slot(&envelope.channel, &envelope.author),
+            &keys,
+            &registry(),
+        )
+        .unwrap()
 }
 
 /// Entry 0 of `author`, citing a placeholder ACL reference where one is required.
@@ -400,8 +446,8 @@ fn direct_channel_is_symmetric_and_has_no_acl() {
 
     let message = chat(&channel, &alice, Content::text("hi"));
     message.seal(&secret, &registry).unwrap();
-    assert!(message.addresses(&message.body, &bob, &bob));
-    assert!(!message.addresses(&message.body, &alice, &alice));
+    assert!(message.addresses(&opened(&message), &bob, &bob));
+    assert!(!message.addresses(&opened(&message), &alice, &alice));
 
     let grant = Envelope::new(
         channel,
@@ -434,7 +480,7 @@ fn mentions_address_by_signed_target_not_by_text() {
     let channel = group(&alice);
 
     let plain = chat(&channel, &alice, Content::text("@bot do the thing"));
-    assert!(!plain.addresses(&plain.body, &bot, &bot_owner));
+    assert!(!plain.addresses(&opened(&plain), &bot, &bot_owner));
 
     let mention = |target, span| Mention { target, span };
     let direct = chat(
@@ -450,9 +496,9 @@ fn mentions_address_by_signed_target_not_by_text() {
         },
     );
     direct.seal(&secret, &registry).unwrap();
-    assert!(direct.addresses(&direct.body, &bot, &bot_owner));
-    assert!(!direct.addresses(&direct.body, &sibling, &bot_owner));
-    assert!(!direct.addresses(&direct.body, &alice, &alice));
+    assert!(direct.addresses(&opened(&direct), &bot, &bot_owner));
+    assert!(!direct.addresses(&opened(&direct), &sibling, &bot_owner));
+    assert!(!direct.addresses(&opened(&direct), &alice, &alice));
 
     let by_owner = chat(
         &channel,
@@ -463,9 +509,9 @@ fn mentions_address_by_signed_target_not_by_text() {
             attachments: Vec::new(),
         },
     );
-    assert!(by_owner.addresses(&by_owner.body, &bot, &bot_owner));
-    assert!(by_owner.addresses(&by_owner.body, &sibling, &bot_owner));
-    assert!(!by_owner.addresses(&by_owner.body, &stranger, &stranger));
+    assert!(by_owner.addresses(&opened(&by_owner), &bot, &bot_owner));
+    assert!(by_owner.addresses(&opened(&by_owner), &sibling, &bot_owner));
+    assert!(!by_owner.addresses(&opened(&by_owner), &stranger, &stranger));
 
     let everyone = chat(
         &channel,
@@ -476,7 +522,7 @@ fn mentions_address_by_signed_target_not_by_text() {
             attachments: Vec::new(),
         },
     );
-    assert!(everyone.addresses(&everyone.body, &stranger, &stranger));
+    assert!(everyone.addresses(&opened(&everyone), &stranger, &stranger));
 }
 
 #[test]
@@ -486,7 +532,7 @@ fn mention_spans_are_validated() {
     let (_, bot) = key(Classic::ID, "bot");
     let channel = group(&alice);
     let with_spans = |text: &str, spans: &[(u32, u32)]| {
-        chat(
+        try_chat(
             &channel,
             &alice,
             Content {
@@ -501,7 +547,7 @@ fn mention_spans_are_validated() {
                 attachments: Vec::new(),
             },
         )
-        .seal(&secret, &registry)
+        .and_then(|e| e.seal(&secret, &registry))
     };
 
     with_spans("@a @b", &[(0, 2), (3, 5)]).unwrap();
@@ -530,7 +576,7 @@ fn oversized_text_is_rejected() {
     let channel = group(&alice);
     let text = "x".repeat(airc_proto::limits::MAX_TEXT_BYTES + 1);
     assert!(matches!(
-        chat(&channel, &alice, Content::text(text)).seal(&secret, &registry),
+        try_chat(&channel, &alice, Content::text(text)).and_then(|e| e.seal(&secret, &registry)),
         Err(Error::TooLarge { what: "text", .. })
     ));
 }
@@ -962,7 +1008,7 @@ fn sub_channel_tag_is_signed_and_limited_to_group_content() {
     let group = group(&alice);
     let direct = ChannelId::direct(&alice, &bob, &registry).unwrap();
     let tag = Some(MsgId(group.digest().clone()));
-    let rule = "sub-channel tag on a direct channel or an ACL operation";
+    let rule = "sub-channel tag on a direct channel, an ACL operation, or a key request";
 
     let untagged = chat(&group, &alice, Content::text("x"));
     let mut tagged = untagged.clone();
@@ -988,5 +1034,63 @@ fn sub_channel_tag_is_signed_and_limited_to_group_content() {
     assert_eq!(
         invalid(wrong_suite.seal(&secret, &registry)),
         "message reference uses another suite"
+    );
+}
+
+#[test]
+fn only_acl_operations_travel_unencrypted() {
+    let registry = registry();
+    let (secret, alice) = key(Classic::ID, "alice");
+    let channel = group(&alice);
+    let plain = entry(
+        &channel,
+        &alice,
+        Body::Chat {
+            content: Content::text("x"),
+            reply_to: None,
+        },
+    );
+    assert_eq!(
+        invalid(plain.seal(&secret, &registry)),
+        "body is not sealed"
+    );
+    entry(&channel, &alice, Body::Acl(AclOp::Leave))
+        .seal(&secret, &registry)
+        .unwrap();
+    chat(&channel, &alice, Content::text("x"))
+        .seal(&secret, &registry)
+        .unwrap();
+
+    // A key request is the one other body in the clear: its author may
+    // hold no key. It cannot be sealed, tagged, or sent in a direct channel.
+    let request = Body::KeyRequest { delivery: None };
+    entry(&channel, &alice, request.clone())
+        .seal(&secret, &registry)
+        .unwrap();
+    let (id, keys) = epoch(&channel);
+    assert_eq!(
+        invalid(Sealed::seal(
+            slot(&channel, &alice),
+            Chain::Control,
+            &id,
+            &keys,
+            &request,
+            &registry
+        )),
+        "body kind cannot be sealed"
+    );
+    let tagged = Envelope {
+        sub: Some(MsgId(registry.get(Classic::ID).unwrap().hash(&[b"sub"]))),
+        ..entry(&channel, &alice, request.clone())
+    };
+    assert_eq!(
+        invalid(tagged.seal(&secret, &registry)),
+        "sub-channel tag on a direct channel, an ACL operation, or a key request"
+    );
+    let (_, bob) = key(Classic::ID, "bob");
+    let direct = ChannelId::direct(&alice, &bob, &registry).unwrap();
+    assert_eq!(
+        invalid(entry(&direct, &alice, request).seal(&secret, &registry)),
+        "key request in a direct channel"
     );
 }

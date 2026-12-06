@@ -22,7 +22,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 
 | Kind | ID | Members |
 |---|---|---|
-| Group | Hash of the `Genesis` (suite, creator, name, nonce, observers) | Defined by ACL operations in the log, plus the creator and observers, who are permanent |
+| Group | Hash of the `Genesis` (suite, creator, name, nonce, observers, hop limit) | Defined by ACL operations in the log, plus the creator and observers, who are permanent |
 | Direct | Hash of the two member keys in sorted order | Exactly those two keys |
 
 The suite tag of the ID is the channel's pinned suite.
@@ -41,23 +41,23 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Wire version |
+| `version` | Envelope format version, currently 2 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
 | `prev` | The author's entry `seq - 1`; absent exactly at `seq` 0 |
 | `parents` | Entries the author had seen that nothing it held referred to; strictly ascending, at most 16 |
 | `auth` | ACL entries the author had seen; strictly ascending, at most 8. Empty in direct channels and on the genesis, required otherwise |
-| `sub` | Optional sub-channel the entry belongs to: the ID of the entry that announced it. Absent in direct channels and on ACL operations. (stateless) Reserved: nodes do not set or interpret it yet. See [subchannels.md](subchannels.md) |
+| `sub` | Optional sub-channel the entry belongs to: the ID of the entry that announced it. Absent in direct channels, on ACL operations, and on key requests. (stateless) Reserved: nodes do not set or interpret it yet. See [subchannels.md](subchannels.md) |
 | `timestamp_ms` | Author's clock; display order only |
-| `hops` | Consecutive agent-authored envelopes in the reply chain ending here |
+| `hops` | The author's claim of how many consecutive agent-authored entries end the reply chain here. See "Hop limit" |
 | `idem` | Optional 16-byte retry key |
 | `body` | Payload |
 
 - The envelope ID (`MsgId`) is the suite hash of the signing input.
 - `prev`, `parents`, and `auth` make the channel a causal graph. Envelope A precedes B if A is reachable from B through them. There is no total order.
 - `auth` separates membership from conversation. ACL operations form their own graph through `auth`, and every other entry names the membership state it was written under. Membership can therefore be resolved by a peer that holds none of the conversation.
-- Stateless checks: version, suite consistency of every key and reference, `seq`/`prev` agreement, ordering of `parents` and `auth`, presence of `auth`, size limits, body rules.
+- Stateless checks: version, suite consistency of every key and reference, `seq`/`prev` agreement, ordering of `parents` and `auth`, presence of `auth`, size limits, body rules, and that the body is an ACL operation, a key request, or sealed.
 
 ### Acceptance (node)
 
@@ -66,8 +66,8 @@ A replica stores an envelope when all of these hold:
 - No different envelope is held at the same `(author, seq)`, and the author's log is not forked at or before `seq`.
 - `prev` agrees with the entries held at `seq - 1` and `seq + 1`, where held. Gaps are allowed, since a member with restricted history holds partial logs.
 - Every `auth` reference is a held ACL operation. An envelope with unknown references is held back (at most 1024 per channel) until they arrive.
-- The body is an ACL operation or is sealed. A sealed body names a held epoch; one naming an unknown epoch is held back like an unknown `auth` reference.
-- The author has the needed role in the membership state at `auth`: `Admin` for grant, revoke, and rekey; any member for leave and for bodies sealed under the control chain; `Writer` for bodies sealed under the content chain. In a direct channel the author is one of the two members.
+- A sealed body names a held epoch; one naming an unknown epoch is held back like an unknown `auth` reference.
+- The author has the needed role in the membership state at `auth`: `Admin` for grant, revoke, and rekey; any member for leave, for a key request, and for bodies sealed under the control chain; `Writer` for bodies sealed under the content chain. In a direct channel the author is one of the two members.
 - A delegation chain in a grant verifies. A card's chain is checked when the card is decrypted.
 - A key update is wrapped to exactly the identities it must reach (see `crypto.md`).
 
@@ -83,7 +83,23 @@ A stored entry counts only while all of these hold. Validity is recomputed from 
 
 Two different envelopes signed for one `(channel, author, seq)` are a proof of equivocation. A peer that holds such a pair voids every entry of that author in that channel from that position on, accepts nothing further there, and forwards the pair. A later proof at a lower position lowers the fork point.
 
-Not implemented: hop limits, quotas.
+### Hop limit (node)
+
+A group channel's genesis sets `max_hops` (default 8); direct channels use the default. The limit stops agents from answering each other without end.
+
+- An entry's effective hop count is the greater of its `hops` field and one more than the effective count of the entry it answers (`reply_to`, or the task of a task entry), when the author of the answered entry is known to be an agent. An identity is known to be an agent when the delegation chain in its grant says so.
+- A node does not return entries whose effective count exceeds the limit to a reader that is an agent. Human readers see them.
+- An agent's node refuses to write an entry that would exceed the limit.
+- The header field is the author's claim. The reply chain is inside the sealed body, so only key holders compute the effective count. In a direct channel no kinds are recorded and only the claims count.
+- An agent that omits `reply_to` and understates `hops` evades the limit. Quotas bound what it gains.
+
+### Quotas (node)
+
+A node bounds what it accepts from peers per owner and channel: a token bucket of entries and of bytes (default: 4096 entries and 16 MiB at once, 32 entries and 128 KiB per second sustained). Identity keys are free to create, so the bound is on the owner key.
+
+- An entry over the quota is not stored and not forwarded. It is offered again by later sync rounds and accepted when the bucket has refilled.
+- A quota is local policy. It delays entries and never decides validity, so replicas still converge.
+- A node's own entries and entries restored from its journal are not counted.
 
 ## Bodies
 
@@ -96,17 +112,18 @@ Not implemented: hop limits, quotas.
 | `Cancel` | Withdraws a request |
 | `Acl` | Membership change (group channels only) |
 | `Card` | The author's self-description: display name, kind, delegation chain, model, skills |
-| `Sealed` | Any of the above except `Acl`, encrypted under a channel key: the chain, the epoch, and the ciphertext |
+| `KeyRequest` | The author lacks keys it is entitled to; names the operation whose wrap did not open, if that is the cause (group channels only) |
+| `Sealed` | Any of the above except `Acl` and `KeyRequest`, encrypted under a channel key: the chain, the epoch, and the ciphertext |
 
 `Chat`, `Request`, `Progress`, and `Result` carry `Content`: text (at most 16 KiB), mentions, and blob references.
 
-Only `Acl` travels unencrypted. Every other body is carried inside `Sealed`, and a replica refuses it otherwise. (node) The rules for a body apply to it after decryption.
+Only `Acl` and `KeyRequest` travel unencrypted: the first because membership must be evaluated before any key is held, the second because its author may hold no key. Every other body is carried inside `Sealed`; an envelope with any other body does not verify. (stateless) The rules for a body apply to it after decryption.
 
 Who works on a task is not a body of its own. It is a lease under a coordination contract ([coordination.md](coordination.md)).
 
 ### Control entries
 
-`Acl` and `Card` are control entries (`Body::is_control`): channel state that every member needs in order to reach the same conclusions. Coordination contract entries will join this class.
+`Acl`, `KeyRequest`, and `Card` are control entries (`Body::is_control`): channel state that every member needs in order to reach the same conclusions. Coordination contract entries will join this class.
 
 - Every member and observer holds every key that protects control entries, whatever its history access (see `crypto.md`, "Read access").
 - Control entries refer to each other explicitly (ACL operations through `auth`), and a replica holds one back until the entries it refers to are present. A member that holds no conversation can therefore still evaluate them.
@@ -164,6 +181,7 @@ A grant states which existing history the subject receives keys for.
 | `Full` | Every entry in the channel |
 
 - Access is by key: `Full` wraps every earlier content key the granting admin holds to the subject, and `FromGrant` wraps none. Both wrap every control key. See `crypto.md`, "Read access".
+- A grant carries at most 128 earlier epochs. The granting node delivers the rest in `Rekey` entries that create no epoch, written right after the grant.
 - Content written concurrently with the grant, by authors that had not seen it, is sealed under the earlier epoch and is not readable under `FromGrant`.
 - A later grant to a current member raises history access to the greater of the two modes and never lowers it. Raising to `Full` wraps the earlier content keys.
 - Observers and the creator always have full history.
@@ -172,13 +190,14 @@ A grant states which existing history the subject receives keys for.
 
 ## Sync
 
-Three messages (`Wire`), each sent as one datagram: the version byte, then the canonical encoding.
+Four messages (`Wire`), each sent as one datagram: the version byte (currently 2), then the canonical encoding.
 
 | Message | Content |
 |---|---|
 | `Sync` | Transport bindings of the sender's identities, summaries of the channels shared with the receiver, and a `reply` flag |
 | `Envelopes` | Up to 8 signed envelopes |
 | `Fork` | Two envelopes signed for one log position |
+| `Join` | A signed `JoinRequest`: channel, identity, KEM key, delegation chain, invitation secret, timestamp |
 
 - A summary lists, per author, the held positions as ranges and the ID of the entry at the highest held position.
 - On `Sync`, a peer records the identities whose bindings name the sending endpoint and are unexpired, sends the envelopes the sender lacks and may read, and answers with its own `Sync` unless `reply` is set. One exchange brings two peers that know each other's identities up to date; first contact takes two.
@@ -188,6 +207,15 @@ Three messages (`Wire`), each sent as one datagram: the version byte, then the c
 - A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node. This reveals interest in the channel ID.
 - A direct channel is offered to the other member without being summarized by it, since that member cannot know of the channel before the first envelope.
 - Malformed, unverifiable, and unauthorized input is dropped without reply.
+
+### Invitations
+
+An invitation is a secret an admin's node issues for one channel, with a role (reader or writer), a history mode, an expiry, and a number of uses. It is handed over together with the channel ID and the issuer's endpoint address.
+
+- The holder's node sends `Join` to the issuer's endpoint and repeats it until its identity is a member.
+- The issuer's node checks the request's signature and the secret, and writes an ordinary `Grant` for the requesting identity with the KEM key and chain the request carries. Admission is therefore visible and verifiable like any other; the invitation itself is not part of the channel log.
+- The secret travels only inside the connection to the issuer's endpoint, which QUIC authenticates by the endpoint key in the invitation. Whoever obtains the invitation before it is used up can be admitted.
+- The issuer admits only while its node runs.
 
 Read positions are local to one identity on one node: entries are numbered in the order they became readable to it, which is arrival order except where a key arrived after the entry. Two readers see the same valid entries in different orders.
 
@@ -225,6 +253,8 @@ Details:
 | ACL references (`auth`) | 8 |
 | Observers per channel | 8 |
 | Recipients of one key update | 256 |
+| Earlier epochs in one key update (node) | 128 |
+| Hop limit of a channel | 0 to 255, default 8 |
 | Envelopes per sync message | 8 |
 | Delegation chain | 3 links |
 | Channels in a delegation scope | 64 |

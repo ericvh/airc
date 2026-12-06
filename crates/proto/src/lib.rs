@@ -29,7 +29,7 @@ pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
 pub use keys::{Chain, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
 pub use signed::{Opened, Signable, Signed, signing_input};
-pub use sync::{AuthorLog, Summary, WIRE_VERSION, Wire};
+pub use sync::{AuthorLog, JoinRequest, Summary, WIRE_VERSION, Wire};
 
 /// Result alias for this crate.
 pub type Result<T> = core::result::Result<T, Error>;

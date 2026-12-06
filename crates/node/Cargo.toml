@@ -11,6 +11,7 @@ publish.workspace = true
 airc-crypto.workspace = true
 airc-proto.workspace = true
 airc-net.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

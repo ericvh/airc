@@ -70,7 +70,7 @@ A channel's keys come in epochs. An epoch has two random symmetric keys, one per
 | Operation | Key update |
 |---|---|
 | Create | Fresh epoch, wrapped to the creator and every observer |
-| Grant to a new member | Fresh epoch, wrapped to the resulting membership. The new member's wrap also carries earlier epochs: control and content keys with full history, control keys only otherwise |
+| Grant to a new member | Fresh epoch, wrapped to the resulting membership. The new member's wrap also carries earlier epochs, at most 128: control and content keys with full history, control keys only otherwise. Further epochs follow in `Rekey` entries |
 | Grant raising a member to full history | No epoch. Earlier content keys, wrapped to that member |
 | Revoke | Fresh epoch, wrapped to the remaining membership |
 | Leave | None. An admin's node then creates an epoch with `Rekey` |
@@ -79,6 +79,17 @@ A channel's keys come in epochs. An epoch has two random symmetric keys, one per
 A replica refuses an operation whose update is not wrapped to exactly these recipients under the membership the operation cites. Because observers and the creator are permanent members, every epoch reaches them.
 
 A grant delivers the earlier epochs its author holds. An admin that was itself admitted without full history cannot hand on content keys it never received.
+
+### Key requests
+
+A wrap's presence is checked by every peer; whether it opens is known only to its recipient. A member whose wrap does not open, or that otherwise lacks keys it is entitled to, writes a `KeyRequest`. It is unencrypted and signed, so the complaint is on the channel's record, attributed to the member and naming the operation.
+
+- A node writes the request by itself when a wrap for one of its identities fails to open.
+- An admin's node answers with `Rekey` entries that create no epoch and wrap to the requester the keys the admin holds and the requester is entitled to: every control key, and the content key of each epoch the requester was a recipient of, or of every epoch with full history.
+- The first admin by key order answers at once, any other admin after five seconds without an answer. A wrap made wrongly by one admin is thereby repaired by another.
+- A member is answered at most once per minute per admin node; requests in between are dropped.
+- Nobody but the recipient can verify the complaint. It establishes that the member said so, not that the admin erred.
+- A request does not help when the KEM key recorded in the member's grant is wrong: every admin wraps to that key.
 
 ### Which epoch a body is sealed under
 
@@ -114,14 +125,14 @@ A direct channel has one kind of ACL operation: `Rekey`, wrapped to exactly its 
 
 ### What stays in the clear
 
-Envelope headers (channel, author, position, references, timestamp, retry key) and ACL operations, including key updates, are signed and not encrypted. A new member must evaluate membership before it holds any key, and key updates are themselves the wraps. The membership graph, the timing, and the size of every entry are therefore visible to whoever is sent them.
+Envelope headers (channel, author, position, references, timestamp, hop claim, retry key), ACL operations, including key updates, and key requests are signed and not encrypted. A new member must evaluate membership before it holds any key, and key updates are themselves the wraps. The membership graph, the timing, and the size of every entry are therefore visible to whoever is sent them.
 
 ### Limits
 
-- A wrap's presence is checked by every peer. Its correctness is known only to its recipient. A recipient that cannot unwrap has no protocol means to object yet.
+- A wrap's presence is checked by every peer. Its correctness is known only to its recipient, whose remedy is a key request.
 - Keys change on membership changes only. There is no forward secrecy within an epoch, and compromise of a KEM key exposes every epoch wrapped to it.
 - An observer's KEM key is fixed for the life of the channel. Losing it ends that observer's access; changing it takes a new channel.
-- A new member's wrap carries one entry per earlier epoch and must fit the 64 KiB payload limit, which bounds a channel at a few hundred epochs before a full-history grant no longer fits.
+- If the granting node stops between a grant and the deliveries that follow it, the new member lacks the remaining earlier keys until it writes a key request. Nodes do not detect this case by themselves.
 - Ciphertext length reveals plaintext length. There is no padding.
 - A reader that holds a key can disclose what it decrypts.
 - MLS is not used: it requires a total order on commits, which a serverless group lacks.

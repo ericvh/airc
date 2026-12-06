@@ -14,6 +14,19 @@ use serde::{Deserialize, Serialize};
 /// Version of this API, reported by [`Request::Status`].
 pub const API_VERSION: u32 = 1;
 
+/// An issued invitation.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Invite {
+    /// The token to hand over. It is a secret until it expires.
+    pub invite: String,
+    /// The channel.
+    pub channel: String,
+    /// When it stops being honoured, Unix milliseconds.
+    pub expires_ms: u64,
+    /// Number of identities it admits.
+    pub uses: u32,
+}
+
 /// Permission level in a channel.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,6 +59,9 @@ pub enum Request {
     Status,
     /// Stops the daemon. Result: `{}`.
     Stop,
+    /// Reads the identity's delegation chain from the state directory
+    /// again. Result: [`Status`].
+    IdentityReload,
     /// Records how to reach a peer and starts syncing with it. Result:
     /// [`Peer`].
     PeerAdd {
@@ -61,15 +77,34 @@ pub enum Request {
         /// Contact tokens of permanent readers.
         #[serde(default)]
         observers: Vec<String>,
+        /// Longest chain of agent-authored replies delivered to agents. 8
+        /// when absent.
+        #[serde(default)]
+        max_hops: Option<u8>,
         /// Retry key.
         #[serde(default)]
         idem: Option<String>,
     },
-    /// Starts tracking a group channel named by an invitation. Result:
-    /// [`Channel`].
+    /// Starts tracking a group channel. Given an invitation token, also
+    /// reaches the inviter and asks to be admitted. Result: [`Channel`].
     ChannelJoin {
+        /// Channel token or invitation token.
+        channel: String,
+    },
+    /// Issues an invitation: a token whose holder this daemon admits to
+    /// the channel while it runs. Needs the admin role. Result:
+    /// [`Invite`].
+    ChannelInvite {
         /// The channel.
         channel: String,
+        /// Role to give: reader or writer.
+        role: Role,
+        /// History access to give.
+        history: History,
+        /// Lifetime in milliseconds.
+        ttl_ms: u64,
+        /// Number of identities admitted.
+        uses: u32,
     },
     /// Lists tracked channels. Result: `{"channels":[Channel]}`.
     ChannelList,
@@ -168,7 +203,7 @@ pub enum Request {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, thiserror::Error)]
 #[error("{message}")]
 pub struct Error {
-    /// Stable identifier: `invalid_request`, `invalid_argument`,
+    /// Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,
     /// `unknown_channel`, `rejected`, `not_synced`, `no_key`, `internal`.
     pub code: String,
     /// Description for a person.
@@ -215,6 +250,12 @@ pub struct Status {
     pub pid: u32,
     /// The identity key.
     pub identity: String,
+    /// Key accountable for the identity: the root of its delegation chain,
+    /// or the identity itself.
+    pub owner: String,
+    /// `human` or `agent` as asserted by the owner; absent without a
+    /// delegation.
+    pub kind: Option<String>,
     /// Contact token: what to give someone who is to admit this identity
     /// or message it directly.
     pub contact: String,
@@ -264,6 +305,9 @@ pub struct Member {
     pub identity: String,
     /// Key accountable for the member.
     pub owner: String,
+    /// `human` or `agent` as asserted by the owner; absent for a member
+    /// that is its own owner.
+    pub kind: Option<String>,
     /// Role.
     pub role: Role,
     /// History access.
@@ -316,4 +360,6 @@ pub struct Message {
     pub mentions: Vec<String>,
     /// Whether the entry addresses this identity.
     pub addressed: bool,
+    /// Length of the chain of agent-authored replies ending at this entry.
+    pub hops: u8,
 }

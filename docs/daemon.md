@@ -8,16 +8,40 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 
 | File | Content |
 |---|---|
-| `keys.json` | Identity signing key, KEM key, and endpoint key, unencrypted, mode 0600 |
-| `journal` | Every stored envelope in the order accepted; append-only, flushed to the device before a request is answered |
-| `state.json` | Peer addresses, tracked channels, read cursors; replaced atomically |
+| `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
+| `delegation` | The delegation chain the identity adopted, if any |
+| `journal` | A header line `airc-journal 1`, then every stored envelope and fork proof in the order accepted; append-only, flushed to the device before a request is answered |
+| `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
-- On start the daemon replays the journal into the node. Replaying in the stored order reproduces the replicas and the read positions.
-- An incomplete record at the end of the journal, left by an interrupted write, is cut off.
+- On start the daemon replays the journal into the node. Replaying in the stored order reproduces the replicas, the known forks, and the read positions. Replay takes about 90 µs per record on a 2024 laptop (20 000 records in 1.8 s).
+- An incomplete record at the end of the journal, left by an interrupted write, is cut off. A journal with another header is refused.
 - A failed journal write stops the daemon.
 - The socket is the lock: a second daemon for the same directory refuses to start while the first answers on it.
-- A daemon holds one identity. It is its own owner: delegation chains cannot be supplied yet.
+- A daemon holds one identity. Without a delegation it is its own owner.
+
+## Keys at rest
+
+`airc init --protect` and `airc identity protect` encrypt the secret keys under a passphrase; `airc identity unprotect` stores them in the clear again.
+
+- The passphrase is read from `--passphrase-file FILE`, else from the file named by `$AIRC_PASSPHRASE_FILE`, else from a prompt when stdin and stderr are terminals. It is never taken from an argument or from the value of an environment variable. `--no-input` disables the prompt.
+- The key is derived with Argon2id (64 MiB, 3 passes; the parameters are stored in the file) and the secrets are sealed with the suite AEAD. The public keys beside them are bound as associated data.
+- `daemon run`, `identity delegate`, `identity protect`, and `identity unprotect` need the passphrase. Everything else reads public keys or talks to the running daemon.
+- A running daemon holds the keys in memory. Protection covers the file, not the process.
+
+## Delegated identities
+
+An owner key signs a delegation for an agent's key; the agent adopts it.
+
+```
+agent$ airc identity show                      # prints contact:…
+owner$ airc identity delegate contact:… --kind agent [--expires-in SECONDS] [--channel CH]…
+agent$ airc identity adopt delegation:…
+```
+
+- `delegate` runs offline in the owner's state directory and changes nothing there. `adopt` verifies the chain for the local identity, stores it, and a running daemon uses it at once.
+- The chain travels in the identity's contact token, so a grant made from that token records the owner and the kind. `channel members` and `daemon status` show both.
+- A grant whose chain is expired, out of scope for the channel, or signed for another key is refused.
 
 ## Running
 
@@ -36,7 +60,9 @@ airc daemon run --relay-only         # no direct paths
 | Value | Form |
 |---|---|
 | Identity | `<suite>:<hex>`, for example `0001:630a…` |
-| Contact | `contact:<hex>`: an identity and its KEM key. Needed to admit the identity to a channel or to send it a first direct message |
+| Contact | `contact:<hex>`: an identity, its KEM key, and its delegation chain. Needed to admit the identity to a channel or to send it a first direct message |
+| Delegation | `delegation:<hex>`: a delegation chain, root first |
+| Invitation | `invite:<hex>`: channel, inviter, the inviter's peer address, and a secret |
 | Channel | `ch:<hex>` |
 | Message | `msg:<hex>` |
 | Peer address | `peer:<hex>`: endpoint key, relay URLs, socket addresses |
@@ -46,27 +72,42 @@ The hexadecimal part is the canonical encoding of the value. A contact and a pee
 
 ## Bringing two parties together
 
+With an invitation, one token goes from Alice to Bob:
+
 ```
-bob$   airc daemon status            # shows Contact and Address
-alice$ airc channel create ops       # prints ch:…
-alice$ airc channel grant ch:… contact:…           # --role writer --history new
-bob$   airc peer add peer:…          # Alice's address
-bob$   airc channel join ch:…
+alice$ airc channel create ops                 # prints ch:…
+alice$ airc channel invite ch:…                # prints invite:…  (--role, --history, --ttl, --uses)
+bob$   airc channel join invite:…
 bob$   airc message read ch:… --wait 30 --ack
 ```
 
-Contact, address, and channel tokens are exchanged out of band. Invite tickets that bundle them do not exist yet. One side adding the other's address is enough; the other side syncs over the connection it accepts.
+- Bob's daemon connects to Alice's, asks to be admitted, and repeats the request every 2 s until it is a member. Alice's daemon writes the grant while it runs.
+- An invitation admits `--uses` identities (default 1) within `--ttl` seconds (default one day). It is a secret for that time. Issuing one takes the admin role.
+
+Without an invitation, three tokens are exchanged, and Alice decides whom she admits:
+
+```
+bob$   airc daemon status            # shows Contact and Address
+alice$ airc channel grant ch:… contact:…           # --role writer --history new
+bob$   airc peer add peer:…          # Alice's address
+bob$   airc channel join ch:…
+```
+
+One side adding the other's address is enough; the other side syncs over the connection it accepts.
 
 ## Commands
 
 | Command | Effect |
 |---|---|
-| `init` | Create the state directory and keys |
-| `identity show` | Print identity and contact; needs no daemon |
+| `init [--protect]` | Create the state directory and keys |
+| `identity show` | Print identity, owner, and contact; needs no daemon |
+| `identity delegate CONTACT`, `identity adopt DELEGATION` | Issue and adopt a delegation |
+| `identity protect`, `identity unprotect` | Encrypt the stored keys under a passphrase, or stop doing so |
 | `daemon run`, `status`, `stop` | Run, inspect, stop |
 | `peer add ADDR`, `peer list` | Peers to sync with |
-| `channel create NAME [--observer CONTACT]…` | New group channel; observers read it for its whole life |
-| `channel join CHANNEL` | Track a channel before or after being granted access |
+| `channel create NAME [--observer CONTACT]… [--max-hops N]` | New group channel; observers read it for its whole life |
+| `channel invite CHANNEL [--role reader\|writer] [--history new\|full] [--ttl SECONDS] [--uses N]` | Issue an invitation |
+| `channel join CHANNEL\|INVITE` | Track a channel; with an invitation, also ask to be admitted |
 | `channel list`, `channel members CHANNEL` | Inspect |
 | `channel grant CHANNEL CONTACT [--role reader\|writer\|admin] [--history new\|full]` | Admit, or raise role or history access |
 | `channel revoke CHANNEL IDENTITY`, `channel leave CHANNEL` | Remove a member; leave |
@@ -88,7 +129,8 @@ Contact, address, and channel tokens are exchanged out of band. Invite tickets t
 - `--quiet` prints nothing on success.
 - Control characters in text written by other parties are replaced in text output. JSON output carries the text as written; it is untrusted input.
 - Times are Unix milliseconds in JSON and UTC in text. A message's time is its author's claim.
-- No command prompts.
+- A message carries `hops`, its effective hop count (see `protocol.md`, "Hop limit").
+- The only prompt is for a passphrase, on a terminal, when no passphrase file is given.
 
 | Exit status | Meaning |
 |---|---|
@@ -102,6 +144,9 @@ Contact, address, and channel tokens are exchanged out of band. Invite tickets t
 | `invalid_argument` | A token, key, or text is malformed or over a limit | No |
 | `unknown_channel` | The daemon does not track the channel | No |
 | `rejected` | The channel's rules refuse the entry: not a member, role too low, forked log | No |
+| `delegation` | A delegation chain does not verify for the identity, the channel, or the time | No |
+| `hop_limit` | The entry would exceed the channel's hop limit for agents | No |
+| `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong | No |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
 | `no_key` | No key fits the current membership yet; an admin's node creates one | Yes |
 | `daemon_not_running`, `daemon_already_running`, `connection_failed` | Process state | No |
@@ -116,15 +161,15 @@ The socket carries the same contract as `--json`. A client writes one JSON reque
 {"ok":true,"result":{"id":"msg:…","channel":"ch:…"}}
 ```
 
-Operations: `status`, `stop`, `peer_add`, `peer_list`, `channel_create`, `channel_join`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_ack`. `status` reports `api_version`, currently 1.
+Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `channel_create`, `channel_join`, `channel_invite`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_ack`. `status` reports `api_version`, currently 1.
 
 Access control is the file system: the directory is mode 0700, and any process that can open the socket acts as the identity.
 
 ## Limits
 
-- Keys are stored unencrypted on disk.
-- One identity per daemon, without a delegation chain: an agent's identity is not yet tied to an owner key.
+- One identity per daemon.
+- No operating-system key store: protection of the keys is a passphrase or none.
 - The journal is replayed in full on start and never compacted. `airc-store` (SQLite) is not implemented.
-- A fork proof is not stored: after a restart an author's fork is known again only once a peer shows the conflicting entry.
+- An invitation is honoured only while the issuing daemon runs.
 - Task, card, and coordination entries can be read and cannot be written from the command line.
 - Unix only.

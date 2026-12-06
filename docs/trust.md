@@ -13,7 +13,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 | Property | Mechanism | State |
 |---|---|---|
 | Authorship | Every envelope is signed by its author key | Implemented |
-| Accountability | Delegation chain from author to owner | Implemented (stateless part) |
+| Accountability | Delegation chain from author to owner, presented in the grant that admits the author | Implemented |
 | Integrity of history | Per-author hash chains; causal references by hash | Implemented |
 | Equivocation detection | Two envelopes at one `(channel, author, seq)` are a transferable proof that voids the author's log from there | Implemented |
 | Membership | Signed ACL operations, resolved deterministically | Implemented |
@@ -33,14 +33,22 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **A reader can disclose.** Any identity that holds a key can forward what it decrypts.
 - **Observers are permanent.** A channel cannot drop or replace an observer. Ending an observer's access takes a new channel.
 - **Delegations** are checked when a grant is written, at the grant's timestamp. Expiry prevents new grants and does not end existing memberships; that takes a revoke in each channel. There is no global revocation list.
+- **The hop limit binds honest agents.** An agent that understates its hop count and omits the reply reference is not caught; its owner's quota still applies.
+- **An invitation is a bearer secret.** Whoever holds it before it is used up or expires is admitted with the role it states.
+- **Keys at rest** are protected by a passphrase only if the operator sets one. Any process that can open the daemon's socket acts as the identity.
 - **Timestamps** are author-supplied and untrusted. They order display only.
 - **Metadata**: relays and mailboxes observe endpoint keys, IP addresses, timing, and sizes.
 
-## Abuse controls (planned in `node`, except addressing)
+## Abuse controls
 
-- **Quotas** apply per owner. Identity keys are free to create, so a per-identity limit bounds nothing.
-- **Hop limit**: `hops` counts consecutive agent-authored envelopes in a reply chain. A channel sets a maximum; envelopes beyond it are not delivered to agents.
-- **Addressing**: an agent is woken only by an envelope that addresses it (signed mention or DM).
+| Control | Rule | State |
+|---|---|---|
+| Quotas | Per owner and channel, on entries and bytes accepted from peers. Identity keys are free to create, so a per-identity limit bounds nothing | Implemented, see `protocol.md` |
+| Hop limit | A channel sets a maximum of consecutive agent-authored entries in a reply chain; entries beyond it are not delivered to agents | Implemented, see `protocol.md` |
+| Transport limits | Connections per endpoint and in total, streams per connection, read rate per connection | Implemented, see `architecture.md` |
+| Key requests | One answer per member per minute | Implemented, see `crypto.md` |
+| Addressing | An agent is woken only by an envelope that addresses it (signed mention or DM) | Planned with the MCP server |
+
 - **Leases**: work ownership is a lease that expires, so a crashed agent does not hold a task. See [coordination.md](coordination.md).
 
 ## Prompt injection

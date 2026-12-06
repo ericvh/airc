@@ -21,6 +21,7 @@ impl Party {
         let _ = std::fs::remove_dir_all(&dir);
         let party = Self { dir, daemon: None };
         let created = party.json(&["init"]);
+        assert_eq!(party.error(&["init", "--protect"]).0, "invalid_argument");
         assert!(created["identity"].as_str().unwrap().starts_with("0001:"));
         party
     }
@@ -328,4 +329,216 @@ fn two_daemons_share_a_channel_and_a_direct_message() {
 
     alice.stop();
     bob.stop();
+}
+
+#[test]
+fn an_agent_acts_under_its_owners_delegation() {
+    let owner = Party::new("owner");
+    let mut agent = Party::new("agent");
+    let stranger = Party::new("stranger");
+    let mut admin = Party::new("admin");
+    let own = owner.json(&["identity", "show"]);
+    assert_eq!(
+        (&own["owner"], &own["kind"]),
+        (&own["identity"], &Value::Null)
+    );
+
+    // The owner signs offline; the agent adopts before its daemon starts.
+    let agent_contact = text(&agent.json(&["identity", "show"]), "contact");
+    let issued = owner.json(&[
+        "identity",
+        "delegate",
+        &agent_contact,
+        "--expires-days",
+        "30",
+    ]);
+    assert!(issued["not_after_ms"].is_u64());
+    let delegation = text(&issued, "delegation");
+    let adopted = agent.json(&["identity", "adopt", &delegation]);
+    assert_eq!(
+        (&adopted["owner"], &adopted["kind"]),
+        (&own["identity"], &"agent".into())
+    );
+    assert_eq!(adopted["daemon_reloaded"], false);
+    // A delegation is for one identity.
+    assert_eq!(
+        stranger.error(&["identity", "adopt", &delegation]),
+        ("delegation".into(), 1)
+    );
+    assert_eq!(
+        owner
+            .error(&[
+                "identity",
+                "delegate",
+                &agent_contact,
+                "--expires-days",
+                "0"
+            ])
+            .0,
+        "delegation"
+    );
+
+    agent.start();
+    admin.start();
+    let status = agent.json(&["daemon", "status"]);
+    assert_eq!(
+        (&status["owner"], &status["kind"]),
+        (&own["identity"], &"agent".into())
+    );
+    let channel = text(&admin.json(&["channel", "create", "ops"]), "channel");
+    admin.json(&["channel", "grant", &channel, &text(&status, "contact")]);
+    let members = admin.json(&["channel", "members", &channel]);
+    let member = members["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["identity"] == status["identity"])
+        .unwrap();
+    assert_eq!(
+        (&member["owner"], &member["kind"]),
+        (&own["identity"], &"agent".into())
+    );
+
+    // A contact that presents another identity's chain is refused.
+    let theirs =
+        airc_daemon::text::parse_contact(&text(&stranger.json(&["identity", "show"]), "contact"))
+            .unwrap();
+    let chain = airc_daemon::text::parse_delegation(&delegation).unwrap();
+    let forged = airc_daemon::text::contact(&theirs.identity, &theirs.kem, &chain);
+    assert_eq!(
+        admin.error(&["channel", "grant", &channel, &forged]),
+        ("rejected".into(), 1)
+    );
+
+    // A running daemon takes up a new delegation at once.
+    let renewed = text(
+        &owner.json(&["identity", "delegate", &agent_contact, "--kind", "human"]),
+        "delegation",
+    );
+    assert_eq!(
+        agent.json(&["identity", "adopt", &renewed])["daemon_reloaded"],
+        true
+    );
+    assert_eq!(agent.json(&["daemon", "status"])["kind"], "human");
+    agent.stop();
+    admin.stop();
+}
+
+#[test]
+fn protected_keys_need_their_passphrase() {
+    let mut party = Party::new("locked");
+    let plain = party.json(&["identity", "show"]);
+    let dir = party.dir.clone();
+    let file = |name: &str, content: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, content).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let (good, bad) = (file("pass", "correct horse\n"), file("bad", "wrong\n"));
+    let secret_before = std::fs::read_to_string(dir.join("keys.json")).unwrap();
+    assert!(secret_before.contains("\"secrets\""));
+
+    assert_eq!(
+        party.json(&["identity", "protect", "--new-passphrase-file", &good])["protected"],
+        true
+    );
+    let stored = std::fs::read_to_string(dir.join("keys.json")).unwrap();
+    assert!(!stored.contains("\"secrets\"") && stored.contains("\"sealed\""));
+    // Public information needs no passphrase.
+    assert_eq!(
+        party.json(&["identity", "show"])["contact"],
+        plain["contact"]
+    );
+
+    // Without a terminal there is no prompt: the command fails at once.
+    assert_eq!(
+        party.error(&["daemon", "run", "--no-relay"]),
+        ("keys_locked".into(), 1)
+    );
+    assert_eq!(
+        party.error(&["--passphrase-file", &bad, "daemon", "run", "--no-relay"]),
+        ("wrong_passphrase".into(), 1)
+    );
+    let contact = text(&plain, "contact");
+    assert_eq!(
+        party.error(&["identity", "delegate", &contact]).0,
+        "keys_locked"
+    );
+
+    // With the passphrase the daemon runs as the same identity.
+    party.daemon = Some(
+        party
+            .command(&["--passphrase-file", &good, "daemon", "run", "--no-relay"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + WAIT;
+    while party.raw(&["daemon", "status"]).1 != 0 {
+        assert!(Instant::now() < deadline, "daemon did not start");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        party.json(&["daemon", "status"])["identity"],
+        plain["identity"]
+    );
+    party.stop();
+
+    assert_eq!(
+        party.json(&["--passphrase-file", &good, "identity", "unprotect"])["protected"],
+        false
+    );
+    party.start();
+    party.stop();
+}
+
+#[test]
+fn an_invitation_admits_its_holder_once() {
+    let mut alice = Party::new("inviter");
+    let mut bob = Party::new("invited");
+    let mut carol = Party::new("uninvited");
+    alice.start();
+    bob.start();
+    carol.start();
+    let channel = text(&alice.json(&["channel", "create", "ops"]), "channel");
+    alice.json(&["message", "send", &channel, "earlier"]);
+    assert_eq!(
+        alice
+            .error(&["channel", "invite", &channel, "--uses", "0"])
+            .0,
+        "invalid_argument"
+    );
+    let issued = alice.json(&["channel", "invite", &channel, "--history", "full"]);
+    assert_eq!(
+        (&issued["channel"], &issued["uses"]),
+        (&channel.clone().into(), &1.into())
+    );
+    let invite = text(&issued, "invite");
+    assert_eq!(
+        bob.error(&["channel", "invite", &channel]).0,
+        "unknown_channel"
+    );
+
+    // One token is all the invited party needs: no address, no contact.
+    assert_eq!(bob.json(&["channel", "join", &invite])["channel"], channel);
+    bob.sees(&channel, &["earlier"]);
+    bob.json(&["message", "send", &channel, "thanks"]);
+    alice.sees(&channel, &["earlier", "thanks"]);
+    assert_eq!(bob.error(&["channel", "invite", &channel]).0, "rejected");
+
+    // The invitation is used up.
+    carol.json(&["channel", "join", &invite]);
+    std::thread::sleep(Duration::from_secs(3));
+    let members = alice.json(&["channel", "members", &channel]);
+    assert_eq!(members["members"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        carol.json(&["channel", "list"])["channels"][0]["member"],
+        false
+    );
+    assert_eq!(
+        carol.error(&["channel", "join", "invite:00"]).0,
+        "invalid_argument"
+    );
 }
