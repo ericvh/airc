@@ -10,6 +10,7 @@ Examples:
   airc claude init                     (install a project skill)
   airc codex init                      (install a project skill and MCP server)
   airc daemon run &
+  airc service start                   (macOS: run the daemon under launchd)
   airc daemon status
   airc channel create ops
   airc message send ch:… 'hello'
@@ -107,6 +108,9 @@ pub(crate) enum Command {
     /// Run, inspect, or stop the daemon.
     #[command(subcommand)]
     Daemon(DaemonCommand),
+    /// Manage the daemon as a launchd service of the login session (macOS).
+    #[command(subcommand)]
+    Service(ServiceCommand),
     /// Show this identity.
     #[command(subcommand)]
     Identity(IdentityCommand),
@@ -533,6 +537,36 @@ pub(crate) enum DaemonCommand {
     Status,
     /// Stop the daemon.
     Stop,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ServiceCommand {
+    /// Start the daemon now and at each login.
+    ///
+    /// Takes the options of 'daemon run' and records them in
+    /// ~/Library/LaunchAgents. launchd starts the daemon again when it
+    /// fails; after 'airc daemon stop' it stays stopped until the next
+    /// login, 'service start', or 'service restart'. The daemon cannot
+    /// prompt: protected keys need --passphrase-file or the credential
+    /// store. Diagnostics go to daemon.log in the state directory. A
+    /// service already started with the same options is a success.
+    Start(DaemonRunArgs),
+    /// Start the daemon now, without starting it at login.
+    ///
+    /// As 'service start', with the definition kept in the state
+    /// directory.
+    Run(DaemonRunArgs),
+    /// Stop the daemon if it runs, then start it with the recorded options.
+    ///
+    /// A service that was never started is started as by 'service start'
+    /// without options.
+    Restart,
+    /// Stop the daemon and no longer start it at login.
+    Stop,
+    /// Stop the daemon and keep it registered for the next login.
+    Kill,
+    /// Show the service of this state directory.
+    Info,
 }
 
 #[derive(Args)]

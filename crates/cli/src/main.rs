@@ -18,6 +18,7 @@ mod args;
 mod attachments;
 mod output;
 mod quorum;
+mod service;
 mod skills;
 
 use args::*;
@@ -54,16 +55,42 @@ impl Input {
             .map_err(|e| failure("invalid_argument", format!("passphrase: {e}")))
     }
 
+    /// The passphrase file named by the option or the environment.
+    fn passphrase_file(&self) -> Option<PathBuf> {
+        self.file
+            .clone()
+            .or_else(|| std::env::var_os("AIRC_PASSPHRASE_FILE").map(PathBuf::from))
+    }
+
+    /// The passphrase file a daemon without a terminal is to read: none
+    /// when the keys are unprotected or their passphrase is in the
+    /// credential store.
+    fn unattended(&self, paths: &Paths) -> Result<Option<PathBuf>, Failure> {
+        if !Keys::public(paths)?.protected {
+            return Ok(None);
+        }
+        match self.passphrase_file() {
+            Some(file) => {
+                Self::read(&file)?;
+                std::path::absolute(&file)
+                    .map(Some)
+                    .map_err(|e| failure("invalid_argument", format!("{}: {e}", file.display())))
+            }
+            None if Keys::stored_passphrase(paths)?.is_some() => Ok(None),
+            None => Err(failure(
+                "keys_locked",
+                "the keys are protected by a passphrase and a service cannot prompt; \
+                 pass --passphrase-file FILE or run 'airc identity protect --keyring'",
+            )),
+        }
+    }
+
     /// The passphrase of the keys in `paths`, if they are protected.
     fn unlock(&self, paths: &Paths) -> Result<Option<SecretString>, Failure> {
         if !Keys::public(paths)?.protected {
             return Ok(None);
         }
-        let file = self
-            .file
-            .clone()
-            .or_else(|| std::env::var_os("AIRC_PASSPHRASE_FILE").map(PathBuf::from));
-        match file {
+        match self.passphrase_file() {
             Some(file) => Self::read(&file).map(Some),
             None => match Keys::stored_passphrase(paths)? {
                 Some(stored) => Ok(Some(stored)),
@@ -567,6 +594,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             value: call(Request::Stop)?,
             text: "Daemon stopping".to_owned(),
         }),
+        Command::Service(command) => service::execute(&paths, command, || input.unattended(&paths)),
         Command::Peer(PeerCommand::Add { addr }) => {
             let value = call(Request::PeerAdd { addr })?;
             let peer: api::Peer = typed(&value)?;

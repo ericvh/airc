@@ -1,0 +1,673 @@
+//! launchd jobs of the login session, driven through `launchctl`.
+//!
+//! Each state directory has one job. Its label is derived from the
+//! directory's path, so daemons of several identities do not collide.
+
+use std::fs;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use airc_daemon::api::{self, Request};
+use airc_daemon::client::Client;
+use airc_daemon::state::Paths;
+use serde_json::{Value, json};
+
+use crate::args::{DaemonRunArgs, RunArgs, ServiceCommand};
+use crate::output::{Failure, Output, failure, field, label, optional, printable, records, yes};
+
+const LAUNCHCTL: &str = "/bin/launchctl";
+
+/// `launchctl print` exits with this status for a job that is not loaded.
+const NOT_LOADED: i32 = 113;
+
+/// Longest wait for the daemon to answer after its job is loaded. Unlocking
+/// the keys and replaying the journal precede the first answer.
+const START_WAIT: Duration = Duration::from_secs(60);
+
+/// Longest wait for a job to leave launchd. Exceeds the job's `ExitTimeOut`,
+/// after which launchd kills the process.
+const STOP_WAIT: Duration = Duration::from_secs(30);
+
+const POLL: Duration = Duration::from_millis(100);
+
+/// Seconds launchd waits after SIGTERM before it kills the daemon.
+const EXIT_TIMEOUT: u32 = 20;
+
+/// The job of one state directory.
+struct Service {
+    paths: Paths,
+    label: String,
+    /// `gui/UID`: the domain of the user's login session.
+    domain: String,
+    /// Definition that launchd loads at login.
+    agent: PathBuf,
+    /// Definition of a job that is not loaded at login.
+    session: PathBuf,
+    log: PathBuf,
+}
+
+/// A job as launchd reports it.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Job {
+    /// The definition the job was loaded from.
+    path: Option<PathBuf>,
+    pid: Option<u32>,
+    /// Exit status of the last run, once a run has ended.
+    last_exit: Option<i32>,
+}
+
+/// Runs a service command.
+pub(crate) fn execute(
+    paths: &Paths,
+    command: ServiceCommand,
+    passphrase_file: impl FnOnce() -> Result<Option<PathBuf>, Failure>,
+) -> Result<Output, Failure> {
+    let service = Service::new(paths)?;
+    match command {
+        ServiceCommand::Start(args) => {
+            let definition = service.definition(passphrase_file()?, Some(args))?;
+            let changed = service.start(&definition, true)?;
+            service.report(
+                changed,
+                if changed {
+                    "started"
+                } else {
+                    "already started"
+                },
+            )
+        }
+        ServiceCommand::Run(args) => {
+            let definition = service.definition(passphrase_file()?, Some(args))?;
+            let changed = service.start(&definition, false)?;
+            service.report(
+                changed,
+                if changed {
+                    "started"
+                } else {
+                    "already started"
+                },
+            )
+        }
+        ServiceCommand::Restart => {
+            let recorded = match service.job()?.and_then(|job| job.path) {
+                Some(path) if path.is_file() => Some(path),
+                _ => [&service.agent, &service.session]
+                    .into_iter()
+                    .find(|path| path.is_file())
+                    .cloned(),
+            };
+            match recorded {
+                Some(path) => {
+                    service.unload()?;
+                    service.load(&path, false)?;
+                }
+                // Nothing is recorded: the service starts with the defaults.
+                None => {
+                    let definition = service.definition(passphrase_file()?, None)?;
+                    service.unload()?;
+                    service.start(&definition, true)?;
+                }
+            }
+            service.report(true, "restarted")
+        }
+        ServiceCommand::Stop => {
+            let unloaded = service.unload()?;
+            let removed = [&service.agent, &service.session]
+                .into_iter()
+                .map(|path| remove(path))
+                .collect::<Result<Vec<_>, _>>()?
+                .contains(&true);
+            let changed = unloaded || removed;
+            service.report(changed, if changed { "stopped" } else { "not started" })
+        }
+        ServiceCommand::Kill => {
+            let changed = service.unload()?;
+            service.report(changed, if changed { "stopped" } else { "not loaded" })
+        }
+        ServiceCommand::Info => {
+            let value = service.info()?;
+            let text = |key: &str| value[key].as_str().map(str::to_owned);
+            let state = match (
+                value["loaded"] == true,
+                value["pid"].as_u64(),
+                value["last_exit"].as_i64(),
+            ) {
+                (false, ..) => "not loaded".to_owned(),
+                (true, Some(pid), _) => format!("running (PID {pid})"),
+                (true, None, Some(status)) => format!("loaded, not running (last exit {status})"),
+                (true, None, None) => "loaded, not running".to_owned(),
+            };
+            let registered = value["registered"] == true;
+            Ok(Output {
+                plain: records([vec![
+                    service.label.clone(),
+                    yes(registered).to_owned(),
+                    yes(value["loaded"] == true).to_owned(),
+                    yes(value["running"] == true).to_owned(),
+                    optional(value["pid"].as_u64().map(|pid| pid.to_string()).as_deref()),
+                    optional(
+                        value["last_exit"]
+                            .as_i64()
+                            .map(|status| status.to_string())
+                            .as_deref(),
+                    ),
+                    optional(text("plist").as_deref()),
+                    field(&text("log").unwrap_or_default()),
+                ]]),
+                text: format!(
+                    "Service:    {}\nState:      {state}\nAt login:   {}\nDefinition: {}\nLog:        {}",
+                    service.label,
+                    yes(registered),
+                    text("plist").map_or_else(|| "none".to_owned(), |path| label(&path)),
+                    label(&text("log").unwrap_or_default()),
+                ),
+                value,
+            })
+        }
+    }
+}
+
+impl Service {
+    fn new(paths: &Paths) -> Result<Self, Failure> {
+        // The canonical path names the directory whichever way it was
+        // reached. A directory that does not exist has none.
+        let dir = paths
+            .dir
+            .canonicalize()
+            .or_else(|_| std::path::absolute(&paths.dir))
+            .map_err(|e| failure("state_directory", format!("{}: {e}", paths.dir.display())))?;
+        let home = std::env::home_dir()
+            .filter(|home| home.is_absolute())
+            .ok_or_else(|| failure("service_failed", "the home directory is unknown"))?;
+        let uid = run(Command::new("/usr/bin/id").arg("-u"))?;
+        let label = format!(
+            "airc.daemon.{:016x}",
+            fnv1a(dir.as_os_str().as_encoded_bytes())
+        );
+        Ok(Self {
+            domain: format!("gui/{}", uid.trim()),
+            agent: home
+                .join("Library/LaunchAgents")
+                .join(format!("{label}.plist")),
+            session: dir.join("service.plist"),
+            log: dir.join("daemon.log"),
+            paths: Paths { dir },
+            label,
+        })
+    }
+
+    fn target(&self) -> String {
+        format!("{}/{}", self.domain, self.label)
+    }
+
+    /// The property list of the job that runs the daemon with `args`.
+    fn definition(
+        &self,
+        passphrase_file: Option<PathBuf>,
+        args: Option<DaemonRunArgs>,
+    ) -> Result<String, Failure> {
+        let program = std::env::current_exe().map_err(|e| {
+            failure(
+                "service_failed",
+                format!("the path of airc is unknown: {e}"),
+            )
+        })?;
+        let mut arguments = vec![
+            utf8(&program)?,
+            "--state-dir".to_owned(),
+            utf8(&self.paths.dir)?,
+            "--no-input".to_owned(),
+        ];
+        if let Some(file) = passphrase_file {
+            arguments.extend(["--passphrase-file".to_owned(), utf8(&file)?]);
+        }
+        arguments.extend(["daemon".to_owned(), "run".to_owned()]);
+        if let Some(args) = args {
+            arguments.extend(run_arguments(args));
+        }
+        let strings: String = arguments
+            .iter()
+            .map(|argument| format!("\t\t<string>{}</string>\n", xml(argument)))
+            .collect();
+        let environment = std::env::var("AIRC_LOG")
+            .ok()
+            .filter(|level| !level.is_empty())
+            .map(|level| {
+                format!(
+                    "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>AIRC_LOG</key>\n\t\t<string>{}</string>\n\t</dict>\n",
+                    xml(&level)
+                )
+            })
+            .unwrap_or_default();
+        let log = xml(&utf8(&self.log)?);
+        // The daemon is started again after a failure and stays stopped
+        // after 'airc daemon stop', which ends it with status 0.
+        Ok(format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\">\n\
+             <dict>\n\
+             \t<key>Label</key>\n\
+             \t<string>{label}</string>\n\
+             \t<key>ProgramArguments</key>\n\
+             \t<array>\n\
+             {strings}\
+             \t</array>\n\
+             {environment}\
+             \t<key>RunAtLoad</key>\n\
+             \t<true/>\n\
+             \t<key>KeepAlive</key>\n\
+             \t<dict>\n\
+             \t\t<key>SuccessfulExit</key>\n\
+             \t\t<false/>\n\
+             \t</dict>\n\
+             \t<key>ExitTimeOut</key>\n\
+             \t<integer>{EXIT_TIMEOUT}</integer>\n\
+             \t<key>StandardOutPath</key>\n\
+             \t<string>{log}</string>\n\
+             \t<key>StandardErrorPath</key>\n\
+             \t<string>{log}</string>\n\
+             </dict>\n\
+             </plist>\n",
+            label = xml(&self.label),
+        ))
+    }
+
+    /// The job, if launchd holds it.
+    fn job(&self) -> Result<Option<Job>, Failure> {
+        let output = Command::new(LAUNCHCTL)
+            .args(["print", &self.target()])
+            .output()
+            .map_err(|e| failure("service_failed", format!("{LAUNCHCTL}: {e}")))?;
+        if output.status.success() {
+            return Ok(Some(parse_job(&String::from_utf8_lossy(&output.stdout))));
+        }
+        match output.status.code() {
+            Some(NOT_LOADED) => Ok(None),
+            _ => Err(launchctl_failure("print", &output.stderr)),
+        }
+    }
+
+    /// Loads the job with `definition` and waits for the daemon. With
+    /// `register`, launchd also loads it at each login. Returns whether
+    /// anything changed.
+    fn start(&self, definition: &str, register: bool) -> Result<bool, Failure> {
+        let path = if register { &self.agent } else { &self.session };
+        if let Some(job) = self.job()? {
+            // launchd reports the canonical path of the definition.
+            let loaded_from = job.path.as_ref().and_then(|path| path.canonicalize().ok());
+            let same = loaded_from.is_some()
+                && loaded_from == path.canonicalize().ok()
+                && fs::read(path).is_ok_and(|current| current == definition.as_bytes());
+            if !same {
+                return Err(failure(
+                    "service_loaded",
+                    format!(
+                        "the service {} is loaded with another configuration; run 'airc service stop' first",
+                        self.label
+                    ),
+                ));
+            }
+            if job.pid.is_some() {
+                return Ok(false);
+            }
+            // Stopped through 'airc daemon stop'. Loading the job anew
+            // also clears the exit status of that run.
+            self.unload()?;
+            self.load(path, false)?;
+            return Ok(true);
+        }
+        if Client::connect(&self.paths).is_ok() {
+            return Err(failure(
+                "daemon_already_running",
+                format!(
+                    "a daemon outside the service is running for {}; stop it with 'airc daemon stop'",
+                    self.paths.dir.display()
+                ),
+            ));
+        }
+        write(path, definition)?;
+        if register {
+            remove(&self.session)?;
+        }
+        self.load(path, true)?;
+        Ok(true)
+    }
+
+    /// Loads the definition at `path` and waits until its daemon answers.
+    /// After a failure the job is not loaded and, with `discard`, the
+    /// definition is removed.
+    fn load(&self, path: &Path, discard: bool) -> Result<(), Failure> {
+        let logged = fs::metadata(&self.log).map_or(0, |log| log.len());
+        // A job the user disabled with launchctl cannot be loaded.
+        let _ = Command::new(LAUNCHCTL)
+            .args(["enable", &self.target()])
+            .output();
+        let started = run(Command::new(LAUNCHCTL)
+            .args(["bootstrap", &self.domain])
+            .arg(path))
+        .and_then(|_| self.ready(logged));
+        if started.is_err() {
+            let _ = self.unload();
+            if discard {
+                let _ = remove(path);
+            }
+        }
+        started
+    }
+
+    /// Waits until the daemon of the loaded job answers on its socket.
+    /// `logged` is the length the log had before the job was loaded.
+    fn ready(&self, logged: u64) -> Result<(), Failure> {
+        let deadline = Instant::now() + START_WAIT;
+        let failed = |what: &str| {
+            let cause = self
+                .logged_since(logged)
+                .map(|line| format!(": {}", printable(&line)))
+                .unwrap_or_default();
+            failure(
+                "service_failed",
+                format!("{what}{cause}; see {}", self.log.display()),
+            )
+        };
+        loop {
+            match self.job()? {
+                None => return Err(failed("launchd dropped the service")),
+                Some(Job { pid: Some(pid), .. }) => {
+                    let status = Client::connect(&self.paths)
+                        .and_then(|mut client| client.call_as::<api::Status>(&Request::Status));
+                    if status.is_ok_and(|status| status.pid == pid) {
+                        return Ok(());
+                    }
+                }
+                Some(Job {
+                    last_exit: Some(_), ..
+                }) => return Err(failed("the daemon did not start")),
+                Some(_) => {}
+            }
+            if Instant::now() >= deadline {
+                return Err(failed("the daemon did not answer in time"));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// The last line written to the log after it had length `from`.
+    fn logged_since(&self, from: u64) -> Option<String> {
+        let mut log = fs::File::open(&self.log).ok()?;
+        log.seek(SeekFrom::Start(from)).ok()?;
+        let mut added = Vec::new();
+        log.read_to_end(&mut added).ok()?;
+        String::from_utf8_lossy(&added)
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .map(|line| line.trim().to_owned())
+    }
+
+    /// Removes the job from launchd, which ends the daemon with SIGTERM.
+    /// Returns whether a job was loaded.
+    fn unload(&self) -> Result<bool, Failure> {
+        if self.job()?.is_none() {
+            return Ok(false);
+        }
+        // launchctl may report that the removal is still in progress; the
+        // job's absence decides.
+        let removal = Command::new(LAUNCHCTL)
+            .args(["bootout", &self.target()])
+            .output()
+            .map_err(|e| failure("service_failed", format!("{LAUNCHCTL}: {e}")))?;
+        let deadline = Instant::now() + STOP_WAIT;
+        while self.job()?.is_some() {
+            if Instant::now() >= deadline {
+                return Err(launchctl_failure("bootout", &removal.stderr));
+            }
+            std::thread::sleep(POLL);
+        }
+        Ok(true)
+    }
+
+    fn info(&self) -> Result<Value, Failure> {
+        let job = self.job()?;
+        let registered = self.agent.is_file();
+        let plist = job
+            .as_ref()
+            .and_then(|job| job.path.clone())
+            .or_else(|| registered.then(|| self.agent.clone()))
+            .or_else(|| self.session.is_file().then(|| self.session.clone()));
+        let pid = job.as_ref().and_then(|job| job.pid);
+        Ok(json!({
+            "label": self.label,
+            "state_dir": self.paths.dir.to_string_lossy(),
+            "registered": registered,
+            "loaded": job.is_some(),
+            "running": pid.is_some(),
+            "pid": pid,
+            "last_exit": job.as_ref().and_then(|job| job.last_exit),
+            "plist": plist.map(|path| path.to_string_lossy().into_owned()),
+            "log": self.log.to_string_lossy(),
+        }))
+    }
+
+    /// The result of a command that changes the service.
+    fn report(&self, changed: bool, what: &str) -> Result<Output, Failure> {
+        let mut value = self.info()?;
+        value["changed"] = changed.into();
+        let mut text = format!("Service {}: {what}", self.label);
+        if let Some(pid) = value["pid"].as_u64() {
+            text.push_str(&format!(" (PID {pid})"));
+        }
+        if value["loaded"] == true {
+            text.push_str(if value["registered"] == true {
+                ", loaded at login"
+            } else {
+                ", not loaded at login"
+            });
+        } else if value["registered"] == true {
+            text.push_str("; it stays registered for the next login");
+        }
+        Ok(Output {
+            plain: None,
+            text,
+            value,
+        })
+    }
+}
+
+/// The options of `daemon run` as arguments.
+fn run_arguments(args: DaemonRunArgs) -> Vec<String> {
+    let DaemonRunArgs {
+        transport:
+            RunArgs {
+                relay,
+                no_relay,
+                relay_only,
+            },
+        share_known_peers,
+        discover_lan,
+        dns_discovery,
+    } = args;
+    let mut arguments = Vec::new();
+    for url in relay {
+        arguments.extend(["--relay".to_owned(), url]);
+    }
+    for (set, flag) in [
+        (no_relay, "--no-relay"),
+        (relay_only, "--relay-only"),
+        (share_known_peers, "--share-known-peers"),
+        (discover_lan, "--discover-lan"),
+    ] {
+        if set {
+            arguments.push(flag.to_owned());
+        }
+    }
+    if let Some(zone) = dns_discovery {
+        arguments.extend(["--dns-discovery".to_owned(), zone]);
+    }
+    arguments
+}
+
+/// Reads the fields of a job from the output of `launchctl print`. The
+/// job's own fields are indented by one tab; nested sections by more.
+fn parse_job(printed: &str) -> Job {
+    let mut job = Job::default();
+    for line in printed.lines() {
+        let Some((key, value)) = line
+            .strip_prefix('\t')
+            .filter(|field| !field.starts_with(char::is_whitespace))
+            .and_then(|field| field.split_once(" = "))
+        else {
+            continue;
+        };
+        match key {
+            "path" => job.path = Some(PathBuf::from(value)),
+            "pid" => job.pid = value.parse().ok(),
+            // "(never exited)" before the first run ends.
+            "last exit code" => job.last_exit = value.parse().ok(),
+            _ => {}
+        }
+    }
+    job
+}
+
+/// Runs a command and returns its stdout.
+fn run(command: &mut Command) -> Result<String, Failure> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let action = command
+        .get_args()
+        .next()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let output = command
+        .output()
+        .map_err(|e| failure("service_failed", format!("{program}: {e}")))?;
+    if !output.status.success() {
+        return Err(launchctl_failure(&action, &output.stderr));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn launchctl_failure(action: &str, stderr: &[u8]) -> Failure {
+    let stderr = String::from_utf8_lossy(stderr);
+    let reason = stderr
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("no reason given")
+        .trim();
+    failure(
+        "service_failed",
+        format!("launchctl {action} failed: {}", label(reason)),
+    )
+}
+
+/// Replaces the file at `path`, creating its directory.
+fn write(path: &Path, content: &str) -> Result<(), Failure> {
+    let failed = |e: std::io::Error| failure("service_failed", format!("{}: {e}", path.display()));
+    let directory = path.parent().expect("a definition has a directory");
+    fs::create_dir_all(directory).map_err(failed)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory).map_err(failed)?;
+    file.write_all(content.as_bytes()).map_err(failed)?;
+    file.persist(path).map_err(|e| failed(e.error))?;
+    Ok(())
+}
+
+/// Removes the file at `path`. Returns whether there was one.
+fn remove(path: &Path) -> Result<bool, Failure> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(failure(
+            "service_failed",
+            format!("{}: {e}", path.display()),
+        )),
+    }
+}
+
+fn utf8(path: &Path) -> Result<String, Failure> {
+    path.to_str().map(str::to_owned).ok_or_else(|| {
+        failure(
+            "invalid_argument",
+            format!("{} is not UTF-8", path.display()),
+        )
+    })
+}
+
+fn xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// 64-bit FNV-1a. The label of a state directory must not change between
+/// versions, which rules out the standard library's hashers.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_fields_of_a_printed_job() {
+        let running = "gui/501/airc.daemon.0 = {\n\tactive count = 1\n\tpath = /Users/a b/Library/LaunchAgents/x.plist\n\tstate = running\n\n\tenvironment = {\n\t\tpid = 7\n\t}\n\n\truns = 1\n\tpid = 4242\n\tlast exit code = (never exited)\n}\n";
+        assert_eq!(
+            parse_job(running),
+            Job {
+                path: Some(PathBuf::from("/Users/a b/Library/LaunchAgents/x.plist")),
+                pid: Some(4242),
+                last_exit: None,
+            }
+        );
+        let exited = "x = {\n\tpath = /p\n\tstate = not running\n\tlast exit code = 1\n}\n";
+        assert_eq!(
+            parse_job(exited),
+            Job {
+                path: Some(PathBuf::from("/p")),
+                pid: None,
+                last_exit: Some(1),
+            }
+        );
+    }
+
+    #[test]
+    fn renders_every_run_option() {
+        let args = DaemonRunArgs {
+            transport: RunArgs {
+                relay: vec![
+                    "https://a.example".to_owned(),
+                    "https://b.example".to_owned(),
+                ],
+                no_relay: false,
+                relay_only: true,
+            },
+            share_known_peers: true,
+            discover_lan: false,
+            dns_discovery: Some("zone.example".to_owned()),
+        };
+        assert_eq!(
+            run_arguments(args),
+            [
+                "--relay",
+                "https://a.example",
+                "--relay",
+                "https://b.example",
+                "--relay-only",
+                "--share-known-peers",
+                "--dns-discovery",
+                "zone.example",
+            ]
+        );
+    }
+
+    #[test]
+    fn escapes_markup_and_hashes_stably() {
+        assert_eq!(xml("a<b>&c"), "a&lt;b&gt;&amp;c");
+        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
+    }
+}

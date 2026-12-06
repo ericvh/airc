@@ -13,6 +13,8 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 | `journal.db` | SQLite database (`airc-store`, format version 15 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
+| `daemon.log` | Diagnostics of a daemon run by `airc service`; appended, never rotated |
+| `service.plist` | Definition of a service started by `airc service run` |
 
 - On start the daemon restores the latest checkpoint and replays its tail into the node. The first checkpoint is written after 256 records or a retention change. Replaying in the stored order reproduces the replicas, the known forks, and the read positions. Replay takes about 90 µs per record on a 2024 laptop (20 000 records in 1.8 s).
 - An append is one transaction: an interrupted one leaves no part of itself. A database of another format version, one that fails SQLite's integrity check, and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of earlier versions: there is no migration.
@@ -89,6 +91,30 @@ separately. Use the transport endpoint ID printed by `airc daemon status` in
 `airc peer lookup ENDPOINT`, then add the returned token to start syncing.
 [DNS record format](https://docs.rs/iroh-dns/1.6.0/iroh_dns/endpoint_info/).
 
+### Service (macOS)
+
+`airc service` runs the daemon as a launchd agent of the login session, with the verbs of `brew services`.
+
+```
+airc service start [daemon run options]   # now and at each login
+airc service run [daemon run options]     # now only
+airc service restart
+airc service stop                         # stop and unregister
+airc service kill                         # stop, stay registered
+airc service info
+```
+
+- A state directory has one service. Its label is `airc.daemon.` and 16 hexadecimal digits: the 64-bit FNV-1a hash of the directory's canonical path.
+- `start` writes `~/Library/LaunchAgents/LABEL.plist`; `run` writes `service.plist` in the state directory, which launchd does not read at login. Both load the definition into `gui/UID` with `launchctl bootstrap` and return once the daemon answers on its socket, at most 60 s later. A daemon that exits or does not answer in that time is unloaded, the definition is removed, and the command fails with `service_failed` and the last line the daemon logged.
+- The definition holds the path of the `airc` binary that wrote it, `--state-dir`, `--no-input`, the options of `daemon run` given, `--passphrase-file` when the keys are protected and a file is named by the option or `$AIRC_PASSPHRASE_FILE`, and `$AIRC_LOG` when set. A move of the binary or a change of options needs `service stop` and `service start`.
+- The daemon cannot prompt. Protected keys without a passphrase file or a passphrase in the credential store give `keys_locked` before anything is written.
+- launchd starts the daemon again when it exits with a failure (`KeepAlive`, `SuccessfulExit` false), at most once in 10 s. After `airc daemon stop` the daemon exits with status 0 and stays stopped; the job stays loaded. `service start` with the same options or `service restart` starts it again.
+- `start` and `run` for a service that already runs with the same definition change nothing and succeed. With another definition they fail with `service_loaded`. With a daemon running outside the service they fail with `daemon_already_running`.
+- `restart` unloads the job and loads the recorded definition again. With none recorded it acts as `start` without options.
+- `stop` and `kill` unload the job, which ends the daemon with SIGTERM, and return once launchd no longer holds it. `stop` also removes both definitions. Both succeed when there is nothing to stop.
+- The JSON result of every verb holds `label`, `state_dir`, `registered` (a definition is in `~/Library/LaunchAgents`), `loaded`, `running`, `pid`, `last_exit`, `plist`, and `log`; every verb but `info` adds `changed`.
+- On other systems every verb fails with `service_unsupported`.
+
 ## Text forms
 
 | Value | Form |
@@ -142,6 +168,7 @@ One side adding the other's address is enough; the other side syncs over the con
 | `identity delegate CONTACT`, `identity adopt DELEGATION` | Issue and adopt a delegation |
 | `identity protect`, `identity unprotect` | Encrypt the stored keys under a passphrase, or stop doing so |
 | `daemon run`, `status`, `stop` | Run, inspect, stop |
+| `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
 | `peer add ADDR`, `peer list` | Peers to sync with |
 | `peer discover ADDR` | Request direct address hints from a bootstrap endpoint |
 | `peer lookup ENDPOINT` | Look up an endpoint through the configured address services |
@@ -283,6 +310,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | Command | Fields |
 |---|---|
 | `claude init`, `codex init` | Absolute path to the installed skill |
+| `service info` | label, registered, loaded, running, PID, last exit status, definition path, log path |
 | `peer list` | peer, connected, address |
 | `peer discover` | peer, address |
 | `peer lookup` | address |
@@ -325,6 +353,9 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
 | `no_key` | No key fits the current membership yet; an admin's node creates one | Yes |
 | `daemon_not_running`, `daemon_already_running`, `connection_failed` | Process state | No |
+| `service_unsupported` | `airc service` on a system other than macOS | No |
+| `service_loaded` | The service is loaded with another definition | No |
+| `service_failed` | `launchctl` refused, a definition could not be written, or the daemon did not start | No |
 | `not_initialized`, `already_initialized`, `state_directory`, `daemon_failed`, `invalid_request`, `internal` | Setup and internal failures | No |
 
 ## Local API
@@ -347,4 +378,6 @@ Access control is the file system: the directory is mode 0700, and any process t
 - The journal is replayed in full on start and never compacted. `airc-store` holds one table of records; snapshots, indexes, and retention are phase 6.
 - An invitation is honoured only while the issuing daemon runs.
 - Task lists and card lists are computed by reading the whole channel.
+- `airc service` parses the output of `launchctl print`, which Apple does not specify as an interface.
+- The service tests need a login session; without one they pass without testing.
 - Unix only.
