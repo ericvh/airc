@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use airc_crypto::{Entropy, OsEntropy, PublicKey, Registry};
 use airc_net::PeerId;
 use airc_net::iroh::{Config, Relays, Transport};
-use airc_node::Node;
+use airc_node::{Item, Node};
 use airc_proto::{
     AclOp, Body, ChannelId, Content, HistoryAccess, IdemKey, Mention, MentionTarget, Observer,
     ParticipantKind, TransportKind,
@@ -186,6 +186,42 @@ fn mentions(content: &Content) -> Vec<String> {
             MentionTarget::Everyone => None,
         })
         .collect()
+}
+
+/// Text and mentions as message content.
+fn content(text: String, mentions: &[String]) -> Result<Content, api::Error> {
+    let mut content = Content::text(text);
+    for mention in mentions {
+        let target =
+            text::parse_identity(mention).ok_or_else(|| api::Error::argument("mention"))?;
+        content.mentions.push(Mention {
+            target: MentionTarget::Identity(target),
+            span: None,
+        });
+    }
+    Ok(content)
+}
+
+fn message(text: &str) -> Result<airc_proto::MsgId, api::Error> {
+    text::parse_message(text).ok_or_else(|| api::Error::argument("message"))
+}
+
+fn message_out(item: &Item) -> api::Message {
+    let (kind, text, refers_to, mentions) = describe(&item.body);
+    api::Message {
+        position: item.position,
+        id: text::message(&item.id),
+        author: text::identity(&item.envelope.author),
+        owner: text::identity(&item.owner),
+        author_kind: kind_out(item.kind),
+        timestamp_ms: item.envelope.timestamp_ms,
+        kind: kind.to_owned(),
+        text,
+        refers_to,
+        mentions,
+        addressed: item.addressed,
+        hops: item.hops,
+    }
 }
 
 /// Kind, text, reference, and mentions of a decrypted body.
@@ -440,24 +476,136 @@ impl Shared {
     ) -> Result<Vec<api::Message>, api::Error> {
         let after = after.unwrap_or_else(|| core.node.cursor(&self.me, id));
         let items = core.node.read(&self.me, id, after, limit)?;
-        Ok(items
-            .into_iter()
-            .map(|item| {
-                let (kind, text, refers_to, mentions) = describe(&item.body);
-                api::Message {
-                    position: item.position,
-                    id: text::message(&item.id),
-                    author: text::identity(&item.envelope.author),
-                    timestamp_ms: item.envelope.timestamp_ms,
-                    kind: kind.to_owned(),
-                    text,
-                    refers_to,
-                    mentions,
-                    addressed: item.addressed,
-                    hops: item.hops,
+        Ok(items.iter().map(message_out).collect())
+    }
+
+    /// Unread entries that address this identity, over all channels.
+    fn addressed(&self, core: &mut Core, limit: usize) -> Vec<api::Addressed> {
+        let channels: Vec<ChannelId> = core.node.channels().cloned().collect();
+        let mut out = Vec::new();
+        for id in channels {
+            let cursor = core.node.cursor(&self.me, &id);
+            let Ok(items) = core.node.read(&self.me, &id, cursor, usize::MAX) else {
+                continue;
+            };
+            for item in items.iter().filter(|item| item.addressed) {
+                if out.len() == limit {
+                    return out;
                 }
-            })
-            .collect())
+                out.push(api::Addressed {
+                    channel: text::channel(&id),
+                    channel_kind: if id.is_direct() { "direct" } else { "group" }.to_owned(),
+                    message: message_out(item),
+                });
+            }
+        }
+        out
+    }
+
+    /// The tasks of a channel, oldest first.
+    fn tasks(&self, core: &mut Core, id: &ChannelId) -> Result<Vec<api::Task>, api::Error> {
+        let items = core.node.read(&self.me, id, 0, usize::MAX)?;
+        let mut tasks: Vec<api::Task> = Vec::new();
+        let mut index: std::collections::BTreeMap<airc_proto::MsgId, usize> = Default::default();
+        for item in &items {
+            match &item.body {
+                Body::Request { deadline_ms, .. } => {
+                    index.insert(item.id.clone(), tasks.len());
+                    tasks.push(api::Task {
+                        task: text::message(&item.id),
+                        channel: text::channel(id),
+                        state: api::TaskState::Open,
+                        request: message_out(item),
+                        deadline_ms: *deadline_ms,
+                        progress: 0,
+                        latest_progress: None,
+                        ended_by: None,
+                    });
+                }
+                Body::Progress { task, .. } | Body::Result { task, .. } | Body::Cancel { task } => {
+                    // An event for a request this identity cannot read, or
+                    // one that follows the end of its task, changes nothing.
+                    let Some(held) = index.get(task).map(|at| &mut tasks[*at]) else {
+                        continue;
+                    };
+                    if held.state != api::TaskState::Open {
+                        continue;
+                    }
+                    match &item.body {
+                        Body::Progress { .. } => {
+                            held.progress += 1;
+                            held.latest_progress = Some(message_out(item));
+                        }
+                        Body::Result { outcome, .. } => {
+                            held.state = match outcome {
+                                airc_proto::Outcome::Success => api::TaskState::Succeeded,
+                                airc_proto::Outcome::Failure => api::TaskState::Failed,
+                            };
+                            held.ended_by = Some(message_out(item));
+                        }
+                        // Only the requester withdraws its request.
+                        _ if text::identity(&item.envelope.author) == held.request.author => {
+                            held.state = api::TaskState::Cancelled;
+                            held.ended_by = Some(message_out(item));
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(tasks)
+    }
+
+    /// The latest card of each identity in a channel, by identity.
+    fn cards(&self, core: &mut Core, id: &ChannelId) -> Result<Vec<api::Card>, api::Error> {
+        let registry = Registry::default();
+        let items = core.node.read(&self.me, id, 0, usize::MAX)?;
+        let mut cards: std::collections::BTreeMap<PublicKey, api::Card> = Default::default();
+        for item in &items {
+            let Body::Card(card) = &item.body else {
+                continue;
+            };
+            let author = &item.envelope.author;
+            // The node shows a card only if its chain verifies.
+            let principal = airc_proto::verify_chain(
+                &card.chain,
+                author,
+                Some(id),
+                item.envelope.timestamp_ms,
+                &registry,
+            )
+            .ok();
+            cards.insert(
+                author.clone(),
+                api::Card {
+                    identity: text::identity(author),
+                    owner: text::identity(principal.as_ref().map_or(author, |p| &p.owner)),
+                    display_name: card.display_name.clone(),
+                    kind: match card.kind {
+                        ParticipantKind::Human => api::Kind::Human,
+                        ParticipantKind::Agent => api::Kind::Agent,
+                    },
+                    kind_verified: principal.is_some_and(|p| p.kind == Some(card.kind)),
+                    model: card.model.clone(),
+                    skills: card.skills.clone(),
+                    about: card.about.clone(),
+                    timestamp_ms: item.envelope.timestamp_ms,
+                    me: *author == self.me,
+                },
+            );
+        }
+        Ok(cards.into_values().collect())
+    }
+
+    /// Writes a body that is neither chat nor membership.
+    fn author(&self, id: &ChannelId, body: Body, key: Option<&str>) -> Result<Value, api::Error> {
+        let key = idem(key)?;
+        let written = self
+            .core()
+            .node
+            .author(&self.me, id, body, Some(key), now())?;
+        Self::written(&written, id)
     }
 
     fn ack(&self, core: &mut Core, id: &ChannelId, position: u64) -> Result<u64, api::Error> {
@@ -767,18 +915,8 @@ impl Shared {
                 idem: key,
             } => {
                 let id = channel(&token)?;
-                let mut content = Content::text(body);
-                for mention in &mentions {
-                    let target = text::parse_identity(mention)
-                        .ok_or_else(|| api::Error::argument("mention"))?;
-                    content.mentions.push(Mention {
-                        target: MentionTarget::Identity(target),
-                        span: None,
-                    });
-                }
-                let reply_to = reply_to
-                    .map(|t| text::parse_message(&t).ok_or_else(|| api::Error::argument("message")))
-                    .transpose()?;
+                let content = content(body, &mentions)?;
+                let reply_to = reply_to.as_deref().map(message).transpose()?;
                 let key = idem(key.as_deref())?;
                 let written = self
                     .core()
@@ -809,6 +947,7 @@ impl Shared {
                 limit,
                 wait_ms,
                 ack,
+                max_bytes,
             } => {
                 let id = channel(&token)?;
                 let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
@@ -819,18 +958,181 @@ impl Shared {
                     changed.as_mut().enable();
                     {
                         let mut core = self.core();
-                        let items =
+                        let mut items =
                             self.read(&mut core, &id, after, limit.unwrap_or(DEFAULT_LIMIT))?;
                         if !items.is_empty() || Instant::now() >= deadline {
+                            if let Some(budget) = max_bytes {
+                                // The first entry is returned whatever its
+                                // size, so that a reader always advances.
+                                let mut used = 0u64;
+                                let mut keep = 0;
+                                for item in &items {
+                                    used = used.saturating_add(item.text.len() as u64);
+                                    if keep > 0 && used > budget {
+                                        break;
+                                    }
+                                    keep += 1;
+                                }
+                                items.truncate(keep);
+                            }
+                            let from = after.unwrap_or_else(|| core.node.cursor(me, &id));
+                            let next = items.last().map_or(from, |last| last.position);
                             let cursor = match items.last() {
                                 Some(last) if ack => self.ack(&mut core, &id, last.position)?,
                                 _ => core.node.cursor(me, &id),
                             };
-                            return result(api::Messages { items, cursor });
+                            let more = !core.node.read(me, &id, next, 1)?.is_empty();
+                            return result(api::Messages {
+                                items,
+                                cursor,
+                                next,
+                                more,
+                            });
                         }
                     }
                     let _ = tokio::time::timeout_at(deadline, changed).await;
                 }
+            }
+            Request::MessageWait { wait_ms, limit } => {
+                let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
+                let deadline = Instant::now() + wait;
+                loop {
+                    let changed = self.changed.notified();
+                    tokio::pin!(changed);
+                    changed.as_mut().enable();
+                    {
+                        let mut core = self.core();
+                        let items = self.addressed(&mut core, limit.unwrap_or(DEFAULT_LIMIT));
+                        if !items.is_empty() || Instant::now() >= deadline {
+                            return Ok(json!({ "items": items }));
+                        }
+                    }
+                    let _ = tokio::time::timeout_at(deadline, changed).await;
+                }
+            }
+            Request::TaskRequest {
+                channel: token,
+                text: body,
+                mentions,
+                deadline_ms,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let body = Body::Request {
+                    content: content(body, &mentions)?,
+                    deadline_ms,
+                };
+                self.author(&id, body, key.as_deref())
+            }
+            Request::TaskProgress {
+                channel: token,
+                task,
+                text: body,
+                mentions,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let body = Body::Progress {
+                    task: message(&task)?,
+                    content: content(body, &mentions)?,
+                };
+                self.author(&id, body, key.as_deref())
+            }
+            Request::TaskResult {
+                channel: token,
+                task,
+                success,
+                text: body,
+                mentions,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let body = Body::Result {
+                    task: message(&task)?,
+                    outcome: if success {
+                        airc_proto::Outcome::Success
+                    } else {
+                        airc_proto::Outcome::Failure
+                    },
+                    content: content(body, &mentions)?,
+                };
+                self.author(&id, body, key.as_deref())
+            }
+            Request::TaskCancel {
+                channel: token,
+                task,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let task = message(&task)?;
+                let mine = {
+                    let mut core = self.core();
+                    self.tasks(&mut core, &id)?
+                        .into_iter()
+                        .find(|held| held.task == text::message(&task))
+                        .is_some_and(|held| held.request.author == text::identity(me))
+                };
+                if !mine {
+                    return Err(api::Error::new(
+                        "not_found",
+                        "no task of this identity with that token in the channel",
+                    ));
+                }
+                self.author(&id, Body::Cancel { task }, key.as_deref())
+            }
+            Request::TaskList {
+                channel: token,
+                state,
+            } => {
+                let id = channel(&token)?;
+                let mut core = self.core();
+                let mut tasks = self.tasks(&mut core, &id)?;
+                tasks.retain(|task| state.is_none_or(|wanted| task.state == wanted));
+                Ok(json!({ "tasks": tasks }))
+            }
+            Request::CardSet {
+                channel: token,
+                display_name,
+                kind,
+                model,
+                skills,
+                about,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let (chain, delegated) = {
+                    let core = self.core();
+                    (core.identity.chain.clone(), core.identity.kind)
+                };
+                let asked = kind.map(|kind| match kind {
+                    api::Kind::Human => ParticipantKind::Human,
+                    api::Kind::Agent => ParticipantKind::Agent,
+                });
+                // A card that contradicts the delegation is shown by no
+                // node.
+                if let (Some(asked), Some(delegated)) = (asked, delegated)
+                    && asked != delegated
+                {
+                    return Err(api::Error::new(
+                        "delegation",
+                        "the identity's delegation states the other kind",
+                    ));
+                }
+                let card = airc_proto::Card {
+                    display_name,
+                    kind: asked.or(delegated).unwrap_or(ParticipantKind::Human),
+                    chain,
+                    model,
+                    skills,
+                    about,
+                };
+                self.author(&id, Body::Card(card), key.as_deref())
+            }
+            Request::CardList { channel: token } => {
+                let id = channel(&token)?;
+                let mut core = self.core();
+                let cards = self.cards(&mut core, &id)?;
+                Ok(json!({ "cards": cards }))
             }
             Request::MessageAck {
                 channel: token,

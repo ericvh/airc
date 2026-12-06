@@ -82,6 +82,8 @@ The command line is the first client of every feature, because it is tested as a
 
 Exit criteria: every operation of the daemon's local API has a command; two agent identities of different owners, driven only by shell scripts against `airc --json`, complete a request and result exchange in a channel that a human observer reads; the schema of every result is checked against a fixture.
 
+State: implemented. `--plain` exists for every list and for commands that write; `message dm` has no bulk form.
+
 Rule for every later phase: a feature lands in the node, then the daemon API, then the command line with process-level tests. The MCP server and the GUI follow.
 
 ## Phase 3: MCP server

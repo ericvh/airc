@@ -1,506 +1,24 @@
 //! `airc`: command-line client of the daemon, and the daemon itself.
 
-use std::io::{IsTerminal, Read, Write};
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use airc_daemon::api::{self, Request};
 use airc_daemon::client::{self, Client};
-use airc_daemon::identity::{self, Identity};
+use airc_daemon::identity;
 use airc_daemon::state::{self, Keys, Paths};
 use airc_daemon::{Options, text};
 use airc_net::iroh::Relays;
 use airc_proto::ParticipantKind;
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::Parser;
+
+mod args;
+mod output;
+
+use args::*;
+use output::*;
 use serde_json::{Value, json};
-
-const AFTER_HELP: &str = "\
-Examples:
-  airc init
-  airc daemon run &
-  airc daemon status
-  airc channel create ops
-  airc message send ch:… 'hello'
-  airc --json message read ch:… --wait 30 --ack
-
-Output:
-  Text by default. With --json, stdout holds one JSON object:
-  {\"ok\":true,\"result\":…} or
-  {\"ok\":false,\"error\":{\"code\":…,\"message\":…,\"retryable\":…}}.
-  'message read --follow --json' prints one message object per line.
-  Diagnostics go to stderr.
-
-Exit status:
-  0  success
-  1  the request failed
-  2  usage error
-  3  no daemon is running for the state directory
-
-Keys: 'airc init --protect' or 'airc identity protect' encrypts the secret
-keys under a passphrase. It is then read from --passphrase-file, else
-$AIRC_PASSPHRASE_FILE, else a terminal prompt. A passphrase is never taken
-from an argument or an environment variable. --no-input disables prompts.
-
-State directory: --state-dir, else $AIRC_STATE_DIR, else
-$XDG_STATE_HOME/airc, else ~/.local/state/airc.
-Documentation: docs/daemon.md";
-
-#[derive(Parser)]
-#[command(
-    name = "airc",
-    version,
-    about = "Peer-to-peer channels for agents and people.",
-    after_help = AFTER_HELP,
-    arg_required_else_help = true,
-    infer_subcommands = false
-)]
-struct Cli {
-    /// Directory holding keys, history, and the daemon's socket.
-    #[arg(long, global = true, value_name = "DIR")]
-    state_dir: Option<PathBuf>,
-    /// Print results and errors as JSON on stdout.
-    #[arg(long, global = true)]
-    json: bool,
-    /// Print nothing on success.
-    #[arg(short, long, global = true, conflicts_with = "json")]
-    quiet: bool,
-    /// File holding the passphrase of protected keys. Else
-    /// $AIRC_PASSPHRASE_FILE, else a prompt on a terminal.
-    #[arg(long, global = true, value_name = "FILE")]
-    passphrase_file: Option<PathBuf>,
-    /// Never prompt; fail when input is missing.
-    #[arg(long, global = true)]
-    no_input: bool,
-    #[command(subcommand)]
-    command: Command,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Create the state directory and fresh keys. Changes local state.
-    Init {
-        /// Encrypt the secret keys under a passphrase, taken from
-        /// --passphrase-file or a prompt.
-        #[arg(long)]
-        protect: bool,
-    },
-    /// Run, inspect, or stop the daemon.
-    #[command(subcommand)]
-    Daemon(DaemonCommand),
-    /// Show this identity.
-    #[command(subcommand)]
-    Identity(IdentityCommand),
-    /// Manage the peers the daemon syncs with.
-    #[command(subcommand)]
-    Peer(PeerCommand),
-    /// Create channels and manage their members.
-    #[command(subcommand)]
-    Channel(ChannelCommand),
-    /// Send and read messages.
-    #[command(subcommand)]
-    Message(MessageCommand),
-}
-
-#[derive(Subcommand)]
-enum DaemonCommand {
-    /// Run the daemon in the foreground until it is stopped.
-    ///
-    /// Without relay options the public iroh relays are used.
-    Run(RunArgs),
-    /// Show the daemon's identity, address, and connections.
-    Status,
-    /// Stop the daemon.
-    Stop,
-}
-
-#[derive(Args)]
-struct RunArgs {
-    /// Use this relay instead of the public ones. Repeatable.
-    #[arg(long, value_name = "URL", conflicts_with = "no_relay")]
-    relay: Vec<String>,
-    /// Use no relay: reachable at socket addresses only.
-    #[arg(long)]
-    no_relay: bool,
-    /// Send all traffic through relays; use no direct path.
-    #[arg(long, conflicts_with = "no_relay")]
-    relay_only: bool,
-}
-
-#[derive(Subcommand)]
-enum IdentityCommand {
-    /// Print the identity key, its owner, and the contact token. Needs no
-    /// daemon.
-    Show,
-    /// As an owner, sign a delegation that makes another identity act on
-    /// this one's behalf. Prints a delegation token for that identity to
-    /// adopt. Needs no daemon and changes nothing here.
-    Delegate {
-        /// Contact token of the identity to delegate to.
-        contact: String,
-        /// What the identity is.
-        #[arg(long, value_enum, default_value = "agent")]
-        kind: KindArg,
-        /// Days until the delegation expires. Never, when absent.
-        #[arg(long, value_name = "DAYS")]
-        expires_days: Option<u64>,
-        /// Let the identity delegate further.
-        #[arg(long)]
-        may_delegate: bool,
-        /// Limit the delegation to this channel. Repeatable.
-        #[arg(long, value_name = "CHANNEL")]
-        channel: Vec<String>,
-    },
-    /// Adopt a delegation issued for this identity. Replaces an earlier
-    /// one. A running daemon uses it at once.
-    Adopt {
-        /// Delegation token, from the owner's 'airc identity delegate'.
-        delegation: String,
-    },
-    /// Encrypt the secret keys under a passphrase, or change it. Takes
-    /// effect for the next daemon start.
-    Protect {
-        /// File holding the new passphrase. A prompt when absent.
-        #[arg(long, value_name = "FILE")]
-        new_passphrase_file: Option<PathBuf>,
-    },
-    /// Store the secret keys unencrypted.
-    Unprotect,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum KindArg {
-    Agent,
-    Human,
-}
-
-#[derive(Subcommand)]
-enum PeerCommand {
-    /// Record a peer's address and start syncing with it.
-    Add {
-        /// Address token, from the peer's 'airc daemon status'.
-        addr: String,
-    },
-    /// List known peers.
-    List,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum RoleArg {
-    Reader,
-    Writer,
-    Admin,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum InviteRoleArg {
-    Reader,
-    Writer,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum HistoryArg {
-    /// Content written from the grant on.
-    New,
-    /// Everything.
-    Full,
-}
-
-/// Makes a retried command take effect once.
-#[derive(Args)]
-struct Idem {
-    /// Retry key: 32 hexadecimal digits. A repeated command with the same
-    /// key takes effect once. Random when absent.
-    #[arg(long, value_name = "KEY")]
-    idem: Option<String>,
-}
-
-#[derive(Subcommand)]
-enum ChannelCommand {
-    /// Create a group channel.
-    Create {
-        /// Display name.
-        name: String,
-        /// Contact token of an identity that can read the channel for its
-        /// whole life and cannot be removed. Repeatable.
-        #[arg(long, value_name = "CONTACT")]
-        observer: Vec<String>,
-        /// Longest chain of agent-authored replies that agents are shown.
-        #[arg(long, value_name = "N", default_value_t = 8)]
-        max_hops: u8,
-        #[command(flatten)]
-        idem: Idem,
-    },
-    /// Start tracking a channel. With an invitation, also reach the inviter
-    /// and ask to be admitted; membership follows once the inviter's
-    /// daemon answers.
-    Join {
-        /// Channel token or invitation token.
-        channel: String,
-    },
-    /// Issue an invitation: a token whose holder is admitted while your
-    /// daemon runs. The token is a secret until it expires.
-    Invite {
-        /// Channel token.
-        channel: String,
-        /// Role to give.
-        #[arg(long, value_enum, default_value = "writer")]
-        role: InviteRoleArg,
-        /// What an admitted identity can read of earlier content.
-        #[arg(long, value_enum, default_value = "new")]
-        history: HistoryArg,
-        /// Lifetime in seconds.
-        #[arg(long, default_value_t = 86_400, value_name = "SECONDS")]
-        ttl: u64,
-        /// Number of identities admitted.
-        #[arg(long, default_value_t = 1)]
-        uses: u32,
-    },
-    /// List tracked channels.
-    List,
-    /// List a channel's members.
-    Members {
-        /// Channel token.
-        channel: String,
-    },
-    /// Admit an identity, or raise its role or history access.
-    Grant {
-        /// Channel token.
-        channel: String,
-        /// Contact token, from the identity's 'airc identity show'.
-        contact: String,
-        /// Role to give.
-        #[arg(long, value_enum, default_value = "writer")]
-        role: RoleArg,
-        /// What the identity can read of earlier content.
-        #[arg(long, value_enum, default_value = "new")]
-        history: HistoryArg,
-        #[command(flatten)]
-        idem: Idem,
-    },
-    /// Remove a member. Later content is encrypted under new keys.
-    Revoke {
-        /// Channel token.
-        channel: String,
-        /// Identity key of the member.
-        identity: String,
-        #[command(flatten)]
-        idem: Idem,
-    },
-    /// Ask the channel's admins to deliver the channel keys again. For a
-    /// member that cannot read what it should be able to.
-    RequestKeys {
-        /// Channel token.
-        channel: String,
-    },
-    /// Leave a channel.
-    Leave {
-        /// Channel token.
-        channel: String,
-        #[command(flatten)]
-        idem: Idem,
-    },
-}
-
-#[derive(Subcommand)]
-enum MessageCommand {
-    /// Post a message to a channel.
-    Send {
-        /// Channel token.
-        channel: String,
-        /// Message text. '-' reads it from stdin.
-        text: String,
-        /// Identity key to address. Repeatable.
-        #[arg(long, value_name = "IDENTITY")]
-        mention: Vec<String>,
-        /// Message token this message replies to.
-        #[arg(long, value_name = "MESSAGE")]
-        reply_to: Option<String>,
-        #[command(flatten)]
-        idem: Idem,
-    },
-    /// Send a direct message.
-    Dm {
-        /// Contact token of the recipient.
-        contact: String,
-        /// Message text. '-' reads it from stdin.
-        text: String,
-        #[command(flatten)]
-        idem: Idem,
-    },
-    /// Read a channel's entries after the read cursor.
-    ///
-    /// Reading does not move the cursor unless --ack is given.
-    Read {
-        /// Channel token.
-        channel: String,
-        /// Read after this position instead of the cursor.
-        #[arg(long, value_name = "POSITION")]
-        after: Option<u64>,
-        /// Largest number of entries.
-        #[arg(long, default_value_t = 100)]
-        limit: usize,
-        /// If nothing is unread, wait up to this many seconds.
-        #[arg(long, value_name = "SECONDS", default_value_t = 0)]
-        wait: u64,
-        /// Move the read cursor past what is printed.
-        #[arg(long)]
-        ack: bool,
-        /// Keep printing entries as they arrive, until interrupted.
-        #[arg(long, conflicts_with = "wait")]
-        follow: bool,
-    },
-    /// Move a channel's read cursor forward.
-    Ack {
-        /// Channel token.
-        channel: String,
-        /// Position to move to.
-        position: u64,
-    },
-}
-
-/// A failure as reported to the caller.
-struct Failure {
-    exit: u8,
-    error: api::Error,
-}
-
-impl From<client::Error> for Failure {
-    fn from(error: client::Error) -> Self {
-        let message = error.to_string();
-        match error {
-            client::Error::Api(error) => Self { exit: 1, error },
-            client::Error::NotRunning(_) => Self {
-                exit: 3,
-                error: api::Error::new(
-                    "daemon_not_running",
-                    format!("{message}; start one with 'airc daemon run'"),
-                ),
-            },
-            client::Error::Io(_) | client::Error::Protocol => Self {
-                exit: 1,
-                error: api::Error::new("connection_failed", message),
-            },
-        }
-    }
-}
-
-impl From<state::Error> for Failure {
-    fn from(error: state::Error) -> Self {
-        let code = match error {
-            state::Error::Delegation(_) => "delegation",
-            state::Error::Locked(_) => "keys_locked",
-            state::Error::Passphrase => "wrong_passphrase",
-            state::Error::Initialized(_) => "already_initialized",
-            state::Error::Uninitialized(_) => "not_initialized",
-            _ => "state_directory",
-        };
-        Self {
-            exit: 1,
-            error: api::Error::new(code, error.to_string()),
-        }
-    }
-}
-
-fn failure(code: &str, message: impl Into<String>) -> Failure {
-    Failure {
-        exit: 1,
-        error: api::Error::new(code, message),
-    }
-}
-
-/// Replaces control characters, which a terminal would interpret, in text
-/// written by other parties.
-fn printable(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if c.is_control() && c != '\n' && c != '\t' {
-                '\u{fffd}'
-            } else {
-                c
-            }
-        })
-        .collect()
-}
-
-/// `0001:` and the first eight digits of an identity key.
-fn short(identity: &str) -> &str {
-    identity.get(..13).unwrap_or(identity)
-}
-
-/// Unix milliseconds as UTC `YYYY-MM-DDTHH:MM:SSZ`.
-fn utc(ms: u64) -> String {
-    let secs = ms / 1000;
-    let (days, rest) = ((secs / 86_400) as i64, secs % 86_400);
-    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
-}
-
-fn message_line(message: &api::Message) -> String {
-    let marker = if message.addressed { " @you" } else { "" };
-    let text = match message.kind.as_str() {
-        "chat" => printable(&message.text),
-        kind => format!("[{kind}] {}", printable(&message.text)),
-    };
-    format!(
-        "{:>5}  {}  {}{marker}  {text}",
-        message.position,
-        utc(message.timestamp_ms),
-        short(&message.author),
-    )
-}
-
-fn channel_line(channel: &api::Channel) -> String {
-    let name = match (&channel.name, channel.kind.as_str()) {
-        (Some(name), _) => printable(name),
-        (None, "direct") => "(direct)".to_owned(),
-        (None, _) => "(not synced)".to_owned(),
-    };
-    let member = if channel.member { "" } else { "  not a member" };
-    format!(
-        "{name}  {} unread{member}  {}",
-        channel.unread, channel.channel
-    )
-}
-
-fn typed<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T, Failure> {
-    serde_json::from_value(value.clone())
-        .map_err(|_| failure("connection_failed", "unexpected answer from the daemon"))
-}
-
-fn list<T: serde::de::DeserializeOwned>(value: &Value, field: &str) -> Result<Vec<T>, Failure> {
-    typed(&value[field])
-}
-
-fn text_argument(text: String) -> Result<String, Failure> {
-    if text != "-" {
-        return Ok(text);
-    }
-    if std::io::stdin().is_terminal() {
-        return Err(failure(
-            "invalid_argument",
-            "'-' reads the message from stdin, which is a terminal; pipe the text in",
-        ));
-    }
-    let mut input = String::new();
-    std::io::stdin()
-        .read_to_string(&mut input)
-        .map_err(|e| failure("invalid_argument", format!("stdin: {e}")))?;
-    Ok(input.trim_end_matches('\n').to_owned())
-}
 
 /// Where a passphrase may come from.
 struct Input {
@@ -572,56 +90,6 @@ impl Input {
     }
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
-
-fn kind_name(kind: ParticipantKind) -> &'static str {
-    match kind {
-        ParticipantKind::Agent => "agent",
-        ParticipantKind::Human => "human",
-    }
-}
-
-fn identity_value(paths: &Paths, identity: &Identity) -> Value {
-    json!({
-        "identity": text::identity(&identity.public),
-        "owner": text::identity(&identity.owner),
-        "kind": identity.kind.map(kind_name),
-        "contact": identity.contact(),
-        "state_dir": paths.dir,
-    })
-}
-
-fn identity_text(value: &Value) -> String {
-    let field = |name: &str| value[name].as_str().unwrap_or_default().to_owned();
-    let owner = match value["kind"].as_str() {
-        Some(kind) => format!("{} ({kind})", field("owner")),
-        None => "itself".to_owned(),
-    };
-    format!(
-        "Identity: {}\nOwner:    {owner}\nContact:  {}",
-        field("identity"),
-        field("contact")
-    )
-}
-
-/// The result of a command: JSON for `--json`, text otherwise.
-struct Output {
-    value: Value,
-    text: String,
-}
-
-fn written(what: &str, value: Value) -> Result<Output, Failure> {
-    let entry: api::Written = typed(&value)?;
-    Ok(Output {
-        text: format!("{what} {}", entry.id),
-        value,
-    })
-}
-
 fn terms_end(expires_days: Option<u64>, now: u64) -> Option<u64> {
     expires_days.map(|days| now + days.saturating_mul(86_400_000))
 }
@@ -660,9 +128,85 @@ fn run_daemon(paths: Paths, args: RunArgs, passphrase: Option<String>) -> Result
             failure(code, e.to_string())
         })?;
     Ok(Output {
+        plain: None,
         value: json!({}),
         text: "Daemon stopped".to_owned(),
     })
+}
+
+/// How results are printed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Text,
+    Plain,
+    Json,
+}
+
+/// Sends one request per line of stdin and prints one result line per
+/// record. `fixed` holds the fields every record gets: the operation and
+/// the channel.
+fn batch(client: &mut Client, fixed: &Value, mode: Mode, quiet: bool) -> Result<Output, Failure> {
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Err(failure(
+            "invalid_argument",
+            "--batch reads records from stdin, which is a terminal; pipe them in",
+        ));
+    }
+    let mut out = std::io::stdout().lock();
+    let (mut total, mut failed) = (0usize, 0usize);
+    for (number, line) in std::io::BufRead::lines(stdin.lock()).enumerate() {
+        let line = line.map_err(|e| failure("invalid_argument", format!("stdin: {e}")))?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        total += 1;
+        let outcome: Result<Value, api::Error> = serde_json::from_str::<Value>(&line)
+            .ok()
+            .and_then(|record| match record {
+                Value::Object(mut fields) => {
+                    for (key, value) in fixed.as_object().expect("fixed fields") {
+                        fields.insert(key.clone(), value.clone());
+                    }
+                    serde_json::from_value::<Request>(Value::Object(fields)).ok()
+                }
+                _ => None,
+            })
+            .ok_or_else(|| api::Error::new("invalid_argument", "not a record of this command"))
+            .and_then(|request| match client.call(&request) {
+                Ok(value) => Ok(value),
+                Err(client::Error::Api(error)) => Err(error),
+                Err(other) => Err(api::Error::new("connection_failed", other.to_string())),
+            });
+        let printed = match (&outcome, mode) {
+            (Ok(value), Mode::Json) => json!({ "ok": true, "result": value }).to_string(),
+            (Err(error), Mode::Json) => json!({ "ok": false, "error": error }).to_string(),
+            (Ok(value), _) if quiet => {
+                let _ = value;
+                String::new()
+            }
+            (Ok(value), Mode::Plain) => value["id"].as_str().unwrap_or_default().to_owned(),
+            (Ok(value), Mode::Text) => {
+                format!("Wrote {}", value["id"].as_str().unwrap_or_default())
+            }
+            (Err(_), _) => String::new(),
+        };
+        if let Err(error) = &outcome {
+            failed += 1;
+            if mode != Mode::Json {
+                eprintln!("airc: record {}: {}", number + 1, error.message);
+            }
+        }
+        if !printed.is_empty() && writeln!(out, "{printed}").is_err() {
+            std::process::exit(0);
+        }
+    }
+    if failed > 0 {
+        // The lines above are the report.
+        std::process::exit(1);
+    }
+    let _ = total;
+    std::process::exit(0);
 }
 
 fn follow(
@@ -671,7 +215,7 @@ fn follow(
     mut after: Option<u64>,
     limit: usize,
     ack: bool,
-    json: bool,
+    mode: Mode,
 ) -> Result<Output, Failure> {
     let mut out = std::io::stdout().lock();
     loop {
@@ -681,12 +225,13 @@ fn follow(
             limit: Some(limit),
             wait_ms: 30_000,
             ack,
+            max_bytes: None,
         })?;
         for message in &messages.items {
-            let line = if json {
-                serde_json::to_string(message).expect("message serializes")
-            } else {
-                message_line(message)
+            let line = match mode {
+                Mode::Json => serde_json::to_string(message).expect("message serializes"),
+                Mode::Plain => message_fields(message).join("\t"),
+                Mode::Text => message_line(message),
             };
             // A closed pipe ends the stream.
             if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
@@ -703,7 +248,14 @@ fn follow(
 
 fn execute(cli: Cli) -> Result<Output, Failure> {
     let paths = Paths::resolve(cli.state_dir);
-    let json = cli.json;
+    let mode = if cli.json {
+        Mode::Json
+    } else if cli.plain {
+        Mode::Plain
+    } else {
+        Mode::Text
+    };
+    let quiet = cli.quiet;
     let input = Input {
         file: cli.passphrase_file,
         no_input: cli.no_input,
@@ -721,6 +273,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             Keys::create(&paths, passphrase.as_deref())?;
             let value = identity_value(&paths, &identity::load(&paths, now_ms())?);
             Ok(Output {
+                plain: None,
                 text: format!(
                     "Created keys in {}\n{}\nStart the daemon with 'airc daemon run'.",
                     paths.dir.display(),
@@ -732,6 +285,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
         Command::Identity(IdentityCommand::Show) => {
             let value = identity_value(&paths, &identity::load(&paths, now_ms())?);
             Ok(Output {
+                plain: None,
                 text: identity_text(&value),
                 value,
             })
@@ -764,6 +318,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 identity::delegate(&paths, passphrase.as_deref(), &subject.identity, terms, now)?;
             let token = text::delegation(&chain);
             Ok(Output {
+                plain: None,
                 text: format!(
                     "Delegation for {}:\n{token}\nThe identity adopts it with 'airc identity adopt DELEGATION'.",
                     subject.identity
@@ -790,6 +345,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             let mut value = identity_value(&paths, &adopted);
             value["daemon_reloaded"] = reloaded.into();
             Ok(Output {
+                plain: None,
                 text: format!("Adopted delegation\n{}", identity_text(&value)),
                 value,
             })
@@ -801,6 +357,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             let new = input.choose(new_passphrase_file.as_ref())?;
             Keys::protect(&paths, current.as_deref(), Some(&new))?;
             Ok(Output {
+                plain: None,
                 value: json!({ "protected": true }),
                 text: "The secret keys are encrypted under the passphrase".to_owned(),
             })
@@ -809,6 +366,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             let current = input.unlock(&paths)?;
             Keys::protect(&paths, current.as_deref(), None)?;
             Ok(Output {
+                plain: None,
                 value: json!({ "protected": false }),
                 text: "The secret keys are stored unencrypted".to_owned(),
             })
@@ -826,6 +384,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 status.relays.join(", ")
             };
             Ok(Output {
+                plain: None,
                 text: format!(
                     "Identity:  {}\nContact:   {}\nAddress:   {}\nRelays:    {relays}\nConnected: {} peers\nChannels:  {}\nPID:       {}",
                     status.identity,
@@ -839,6 +398,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             })
         }
         Command::Daemon(DaemonCommand::Stop) => Ok(Output {
+            plain: None,
             value: call(Request::Stop)?,
             text: "Daemon stopping".to_owned(),
         }),
@@ -846,6 +406,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             let value = call(Request::PeerAdd { addr })?;
             let peer: api::Peer = typed(&value)?;
             Ok(Output {
+                plain: None,
                 text: format!("Added peer {}", peer.peer),
                 value,
             })
@@ -865,6 +426,13 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 })
                 .collect();
             Ok(Output {
+                plain: records(peers.iter().map(|p| {
+                    vec![
+                        p.peer.clone(),
+                        yes(p.connected).to_owned(),
+                        optional(p.addr.as_deref()),
+                    ]
+                })),
                 text: if lines.is_empty() {
                     "No peers. Add one with 'airc peer add ADDR'.".to_owned()
                 } else {
@@ -888,6 +456,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 })?;
                 let channel: api::Channel = typed(&value)?;
                 Ok(Output {
+                    plain: Some(channel.channel.clone()),
                     text: format!("Created channel {}", channel.channel),
                     value,
                 })
@@ -896,6 +465,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 let value = call(Request::ChannelJoin { channel })?;
                 let channel: api::Channel = typed(&value)?;
                 Ok(Output {
+                    plain: Some(channel.channel.clone()),
                     text: format!("Tracking channel {}", channel.channel),
                     value,
                 })
@@ -922,6 +492,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 })?;
                 let invite: api::Invite = typed(&value)?;
                 Ok(Output {
+                    plain: None,
                     text: invite.invite,
                     value,
                 })
@@ -931,6 +502,16 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 let channels: Vec<api::Channel> = list(&value, "channels")?;
                 let lines: Vec<String> = channels.iter().map(channel_line).collect();
                 Ok(Output {
+                    plain: records(channels.iter().map(|c| {
+                        vec![
+                            c.channel.clone(),
+                            c.kind.clone(),
+                            yes(c.member).to_owned(),
+                            c.unread.to_string(),
+                            c.cursor.to_string(),
+                            optional(c.name.as_deref()),
+                        ]
+                    })),
                     text: if lines.is_empty() {
                         "No channels. Create one with 'airc channel create NAME'.".to_owned()
                     } else {
@@ -967,6 +548,17 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     })
                     .collect();
                 Ok(Output {
+                    plain: records(members.iter().map(|m| {
+                        vec![
+                            m.identity.clone(),
+                            m.owner.clone(),
+                            optional(m.kind.as_deref()),
+                            format!("{:?}", m.role).to_lowercase(),
+                            format!("{:?}", m.history).to_lowercase(),
+                            yes(m.permanent).to_owned(),
+                            yes(m.me).to_owned(),
+                        ]
+                    })),
                     text: lines.join("\n"),
                     value,
                 })
@@ -1021,15 +613,26 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
         Command::Message(command) => match command {
             MessageCommand::Send {
                 channel,
+                batch: Batch { batch: true },
+                ..
+            } => batch(
+                &mut Client::connect(&paths)?,
+                &json!({ "op": "message_send", "channel": channel }),
+                mode,
+                quiet,
+            ),
+            MessageCommand::Send {
+                channel,
                 text,
                 mention,
                 reply_to,
                 idem,
+                ..
             } => written(
                 "Sent",
                 call(Request::MessageSend {
                     channel,
-                    text: text_argument(text)?,
+                    text: text_argument(text.unwrap_or_default())?,
                     mentions: mention,
                     reply_to,
                     idem: idem.idem,
@@ -1047,6 +650,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 })?;
                 let entry: api::Written = typed(&value)?;
                 Ok(Output {
+                    plain: None,
                     text: format!("Sent {} in {}", entry.id, entry.channel),
                     value,
                 })
@@ -1055,20 +659,17 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 channel,
                 after,
                 limit,
-                wait,
                 ack,
                 follow: true,
-            } => {
-                let _ = wait;
-                follow(
-                    &mut Client::connect(&paths)?,
-                    channel,
-                    after,
-                    limit,
-                    ack,
-                    json,
-                )
-            }
+                ..
+            } => follow(
+                &mut Client::connect(&paths)?,
+                channel,
+                after,
+                limit,
+                ack,
+                mode,
+            ),
             MessageCommand::Read {
                 channel,
                 after,
@@ -1076,6 +677,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 wait,
                 ack,
                 follow: false,
+                max_bytes,
             } => {
                 let value = call(Request::MessageRead {
                     channel,
@@ -1083,10 +685,32 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     limit: Some(limit),
                     wait_ms: wait.saturating_mul(1000),
                     ack,
+                    max_bytes,
                 })?;
                 let messages: api::Messages = typed(&value)?;
                 let lines: Vec<String> = messages.items.iter().map(message_line).collect();
                 Ok(Output {
+                    plain: records(messages.items.iter().map(message_fields)),
+                    text: lines.join("\n"),
+                    value,
+                })
+            }
+            MessageCommand::Wait { timeout, limit } => {
+                let value = call(Request::MessageWait {
+                    wait_ms: timeout.saturating_mul(1000),
+                    limit: Some(limit),
+                })?;
+                let items: Vec<api::Addressed> = list(&value, "items")?;
+                let lines: Vec<String> = items
+                    .iter()
+                    .map(|item| format!("{}  {}", item.channel, message_line(&item.message)))
+                    .collect();
+                Ok(Output {
+                    plain: records(items.iter().map(|item| {
+                        let mut row = vec![item.channel.clone(), item.channel_kind.clone()];
+                        row.extend(message_fields(&item.message));
+                        row
+                    })),
                     text: lines.join("\n"),
                     value,
                 })
@@ -1094,23 +718,265 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             MessageCommand::Ack { channel, position } => {
                 let value = call(Request::MessageAck { channel, position })?;
                 Ok(Output {
+                    plain: Some(value["cursor"].to_string()),
                     text: format!("Read cursor at {}", value["cursor"]),
                     value,
                 })
             }
         },
+        Command::Task(command) => match command {
+            TaskCommand::Request {
+                channel,
+                batch: Batch { batch: true },
+                ..
+            } => batch(
+                &mut Client::connect(&paths)?,
+                &json!({ "op": "task_request", "channel": channel }),
+                mode,
+                quiet,
+            ),
+            TaskCommand::Progress {
+                channel,
+                batch: Batch { batch: true },
+                ..
+            } => batch(
+                &mut Client::connect(&paths)?,
+                &json!({ "op": "task_progress", "channel": channel }),
+                mode,
+                quiet,
+            ),
+            TaskCommand::Result {
+                channel,
+                batch: Batch { batch: true },
+                ..
+            } => batch(
+                &mut Client::connect(&paths)?,
+                &json!({ "op": "task_result", "channel": channel }),
+                mode,
+                quiet,
+            ),
+            TaskCommand::Request {
+                channel,
+                text,
+                mention,
+                deadline_in,
+                idem,
+                ..
+            } => written(
+                "Requested task",
+                call(Request::TaskRequest {
+                    channel,
+                    text: text_argument(text.unwrap_or_default())?,
+                    mentions: mention,
+                    deadline_ms: deadline_in
+                        .map(|seconds| now_ms().saturating_add(seconds.saturating_mul(1000))),
+                    idem: idem.idem,
+                })?,
+            ),
+            TaskCommand::Progress {
+                channel,
+                task,
+                text,
+                mention,
+                idem,
+                ..
+            } => written(
+                "Reported progress with",
+                call(Request::TaskProgress {
+                    channel,
+                    task: task.unwrap_or_default(),
+                    text: text_argument(text.unwrap_or_default())?,
+                    mentions: mention,
+                    idem: idem.idem,
+                })?,
+            ),
+            TaskCommand::Result {
+                channel,
+                task,
+                text,
+                failed,
+                mention,
+                idem,
+                ..
+            } => written(
+                "Reported the result with",
+                call(Request::TaskResult {
+                    channel,
+                    task: task.unwrap_or_default(),
+                    success: !failed,
+                    text: text_argument(text.unwrap_or_default())?,
+                    mentions: mention,
+                    idem: idem.idem,
+                })?,
+            ),
+            TaskCommand::Cancel {
+                channel,
+                task,
+                idem,
+            } => written(
+                "Cancelled with",
+                call(Request::TaskCancel {
+                    channel,
+                    task,
+                    idem: idem.idem,
+                })?,
+            ),
+            TaskCommand::List { channel, state } => {
+                let value = call(Request::TaskList {
+                    channel,
+                    state: state.map(|state| match state {
+                        TaskStateArg::Open => api::TaskState::Open,
+                        TaskStateArg::Succeeded => api::TaskState::Succeeded,
+                        TaskStateArg::Failed => api::TaskState::Failed,
+                        TaskStateArg::Cancelled => api::TaskState::Cancelled,
+                    }),
+                })?;
+                let tasks: Vec<api::Task> = list(&value, "tasks")?;
+                let state = |task: &api::Task| format!("{:?}", task.state).to_lowercase();
+                let lines: Vec<String> = tasks
+                    .iter()
+                    .map(|task| {
+                        format!(
+                            "{:<9}  {}  {}  {}\n           {}",
+                            state(task),
+                            utc(task.request.timestamp_ms),
+                            short(&task.request.author),
+                            printable(&task.request.text),
+                            task.task
+                        )
+                    })
+                    .collect();
+                Ok(Output {
+                    plain: records(tasks.iter().map(|task| {
+                        vec![
+                            task.task.clone(),
+                            state(task),
+                            task.request.author.clone(),
+                            task.request.owner.clone(),
+                            optional(task.request.author_kind.as_deref()),
+                            task.deadline_ms
+                                .map_or_else(|| "-".to_owned(), |ms| ms.to_string()),
+                            task.progress.to_string(),
+                            optional(task.ended_by.as_ref().map(|m| m.id.as_str())),
+                            field(&task.request.text),
+                        ]
+                    })),
+                    text: lines.join("\n"),
+                    value,
+                })
+            }
+        },
+        Command::Card(command) => {
+            let kind = |card: &api::Card| format!("{:?}", card.kind).to_lowercase();
+            let card_text = |card: &api::Card| {
+                let mut lines = vec![format!(
+                    "{}  {}{}  {}",
+                    printable(&card.display_name),
+                    kind(card),
+                    if card.kind_verified {
+                        format!(" of {}", short(&card.owner))
+                    } else {
+                        " (own claim)".to_owned()
+                    },
+                    card.identity
+                )];
+                if let Some(model) = &card.model {
+                    lines.push(format!("  model: {}", printable(model)));
+                }
+                if !card.skills.is_empty() {
+                    lines.push(format!("  skills: {}", printable(&card.skills.join(", "))));
+                }
+                if !card.about.is_empty() {
+                    lines.push(format!("  {}", printable(&card.about)));
+                }
+                lines.join("\n")
+            };
+            let card_fields = |card: &api::Card| {
+                vec![
+                    card.identity.clone(),
+                    card.owner.clone(),
+                    kind(card),
+                    yes(card.kind_verified).to_owned(),
+                    field(&card.display_name),
+                    optional(card.model.as_deref()),
+                    field(&card.skills.join(",")),
+                    field(&card.about),
+                ]
+            };
+            match command {
+                CardCommand::Set {
+                    channel,
+                    name,
+                    kind,
+                    model,
+                    skill,
+                    about,
+                    idem,
+                } => written(
+                    "Published the card with",
+                    call(Request::CardSet {
+                        channel,
+                        display_name: name,
+                        kind: kind.map(|kind| match kind {
+                            KindArg::Human => api::Kind::Human,
+                            KindArg::Agent => api::Kind::Agent,
+                        }),
+                        model,
+                        skills: skill,
+                        about,
+                        idem: idem.idem,
+                    })?,
+                ),
+                CardCommand::List { channel } => {
+                    let value = call(Request::CardList { channel })?;
+                    let cards: Vec<api::Card> = list(&value, "cards")?;
+                    Ok(Output {
+                        plain: records(cards.iter().map(card_fields)),
+                        text: cards.iter().map(card_text).collect::<Vec<_>>().join("\n"),
+                        value,
+                    })
+                }
+                CardCommand::Show { channel, identity } => {
+                    let value = call(Request::CardList { channel })?;
+                    let cards: Vec<api::Card> = list(&value, "cards")?;
+                    let position = cards
+                        .iter()
+                        .position(|card| card.identity == identity)
+                        .ok_or_else(|| {
+                            failure("not_found", "that identity has no card in the channel")
+                        })?;
+                    Ok(Output {
+                        plain: records([card_fields(&cards[position])]),
+                        text: card_text(&cards[position]),
+                        value: value["cards"][position].clone(),
+                    })
+                }
+            }
+        }
+        Command::Schema => {
+            let value = api::schema();
+            Ok(Output {
+                plain: None,
+                text: serde_json::to_string_pretty(&value).expect("schema serializes"),
+                value,
+            })
+        }
     }
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let (json, quiet) = (cli.json, cli.quiet);
+    let (json, quiet, plain) = (cli.json, cli.quiet, cli.plain);
     match execute(cli) {
         Ok(output) => {
+            let text = match output.plain {
+                Some(records) if plain => records,
+                _ => output.text,
+            };
             if json {
                 println!("{}", json!({ "ok": true, "result": output.value }));
-            } else if !quiet && !output.text.is_empty() {
-                println!("{}", output.text);
+            } else if !quiet && !text.is_empty() {
+                println!("{text}");
             }
             ExitCode::SUCCESS
         }

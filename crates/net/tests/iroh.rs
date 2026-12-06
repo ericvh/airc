@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use airc_net::PeerId;
 use airc_net::iroh::testing::Relay;
-use airc_net::iroh::{Config, Error, Limits, MAX_DATAGRAM_BYTES, Relays, Transport};
+use airc_net::iroh::{Config, Error, Limits, MAX_DATAGRAM_BYTES, PeerAddr, Relays, Transport};
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -21,6 +21,23 @@ async fn endpoint(relays: Relays, direct: bool) -> Transport {
         .await
         .expect("endpoint comes online");
     transport
+}
+
+/// The endpoint's address with its socket addresses moved to the loopback
+/// interface. The macOS application firewall asks for approval, per test
+/// binary, before it lets traffic in on other interfaces.
+fn local(transport: &Transport) -> PeerAddr {
+    let mut addr = transport.addr();
+    for socket in &mut addr.direct {
+        socket.set_ip(if socket.is_ipv4() {
+            std::net::Ipv4Addr::LOCALHOST.into()
+        } else {
+            std::net::Ipv6Addr::LOCALHOST.into()
+        });
+    }
+    addr.direct.sort();
+    addr.direct.dedup();
+    addr
 }
 
 async fn next(transport: &Transport) -> (PeerId, Vec<u8>) {
@@ -42,7 +59,7 @@ async fn datagrams_travel_through_a_relay_when_no_direct_path_exists() {
     assert_eq!(a.addr().relays.len(), 1);
 
     // Only A is told where B is. B answers on the connection A opened.
-    a.add_peer(&b.addr()).unwrap();
+    a.add_peer(&local(&b)).unwrap();
     a.send(&b.peer_id(), b"ping").await.unwrap();
     assert_eq!(next(&b).await, (a.peer_id(), b"ping".to_vec()));
     b.send(&a.peer_id(), b"pong").await.unwrap();
@@ -66,7 +83,7 @@ async fn datagrams_travel_directly_without_a_relay() {
     let a = endpoint(Relays::Disabled, true).await;
     let b = endpoint(Relays::Disabled, true).await;
     assert!(b.addr().relays.is_empty());
-    a.add_peer(&b.addr()).unwrap();
+    a.add_peer(&local(&b)).unwrap();
     for n in 0..20u8 {
         a.send(&b.peer_id(), &[n]).await.unwrap();
     }
@@ -93,7 +110,7 @@ async fn an_endpoint_keeps_its_id_with_its_key_and_reconnects_after_a_restart() 
     };
     let b = bind().await.unwrap();
     let id = b.peer_id();
-    a.add_peer(&b.addr()).unwrap();
+    a.add_peer(&local(&b)).unwrap();
     a.send(&id, b"one").await.unwrap();
     assert_eq!(next(&b).await.1, b"one");
     b.close().await;
@@ -101,7 +118,7 @@ async fn an_endpoint_keeps_its_id_with_its_key_and_reconnects_after_a_restart() 
 
     let b = bind().await.unwrap();
     assert_eq!(b.peer_id(), id);
-    a.add_peer(&b.addr()).unwrap();
+    a.add_peer(&local(&b)).unwrap();
     // The held connection is dead. Sending succeeds once it is noticed.
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
@@ -142,8 +159,8 @@ async fn connections_beyond_the_limit_are_closed() {
     .await;
     let b = endpoint(Relays::Disabled, true).await;
     let c = endpoint(Relays::Disabled, true).await;
-    b.add_peer(&a.addr()).unwrap();
-    c.add_peer(&a.addr()).unwrap();
+    b.add_peer(&local(&a)).unwrap();
+    c.add_peer(&local(&a)).unwrap();
     b.send(&a.peer_id(), b"first").await.unwrap();
     assert_eq!(next(&a).await, (b.peer_id(), b"first".to_vec()));
 
@@ -178,12 +195,12 @@ async fn connections_beyond_the_limit_are_closed() {
     // The one place is taken again. Peers the application names are not
     // refused: one that connects, and one this endpoint connects to.
     let d = endpoint(Relays::Disabled, true).await;
-    a.add_peer(&d.addr()).unwrap();
-    d.add_peer(&a.addr()).unwrap();
+    a.add_peer(&local(&d)).unwrap();
+    d.add_peer(&local(&a)).unwrap();
     d.send(&a.peer_id(), b"named").await.unwrap();
     assert_eq!(next(&a).await, (d.peer_id(), b"named".to_vec()));
     let e = endpoint(Relays::Disabled, true).await;
-    a.add_peer(&e.addr()).unwrap();
+    a.add_peer(&local(&e)).unwrap();
     a.send(&e.peer_id(), b"outbound").await.unwrap();
     assert_eq!(next(&e).await, (a.peer_id(), b"outbound".to_vec()));
     a.close().await;
@@ -201,7 +218,7 @@ async fn a_connection_is_read_at_the_configured_rate() {
     })
     .await;
     let b = endpoint(Relays::Disabled, true).await;
-    b.add_peer(&a.addr()).unwrap();
+    b.add_peer(&local(&a)).unwrap();
     let started = tokio::time::Instant::now();
     for _ in 0..4 {
         b.send(&a.peer_id(), &vec![1u8; 100_000]).await.unwrap();

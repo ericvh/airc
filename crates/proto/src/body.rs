@@ -167,6 +167,10 @@ pub struct Genesis {
     pub creator: PublicKey,
     /// Key that channel keys are wrapped to for the creator.
     pub creator_kem: KemPublicKey,
+    /// Delegation chain of the creator, root first. Empty when the creator
+    /// is its own owner. A chain limited to listed channels cannot name
+    /// the channel it helps to define, so such a delegate creates none.
+    pub creator_chain: Vec<Signed<Delegation>>,
     /// Display name. Not unique.
     pub name: String,
     /// Distinguishes channels with equal creator and name. A retried create
@@ -443,6 +447,11 @@ impl Body {
                             return Err(Error::Invalid("genesis is not the creator's entry 0"));
                         }
                         check_name("channel name", &genesis.name)?;
+                        check_max(
+                            "delegation chain",
+                            limits::MAX_CHAIN_LINKS,
+                            genesis.creator_chain.len(),
+                        )?;
                         check_max("observers", limits::MAX_OBSERVERS, genesis.observers.len())?;
                         if !genesis
                             .observers

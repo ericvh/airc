@@ -9,13 +9,14 @@
 //! [`crate::text`]. Times are Unix milliseconds. Fields may be added to
 //! results; a client ignores fields it does not know.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Version of this API, reported by [`Request::Status`].
 pub const API_VERSION: u32 = 1;
 
 /// An issued invitation.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Invite {
     /// The token to hand over. It is a secret until it expires.
     pub invite: String,
@@ -28,7 +29,7 @@ pub struct Invite {
 }
 
 /// Permission level in a channel.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     /// May read.
@@ -40,7 +41,7 @@ pub enum Role {
 }
 
 /// What a new member can read of what was written before its grant.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum History {
     /// Nothing: content from the grant on.
@@ -52,7 +53,7 @@ pub enum History {
 /// A request. `idem` is a retry key of 32 hexadecimal digits: a repeated
 /// request with the same key takes effect once. The daemon picks a random
 /// key when it is absent.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     /// Reports [`Status`].
@@ -195,6 +196,119 @@ pub enum Request {
         /// Move the read cursor to the last entry returned.
         #[serde(default)]
         ack: bool,
+        /// Stop before the texts returned exceed this many bytes. At least
+        /// one entry is returned.
+        #[serde(default)]
+        max_bytes: Option<u64>,
+    },
+    /// Returns the unread entries that address this identity, in every
+    /// channel: mentions of it, of its owner, or of everyone, and direct
+    /// messages. Result: `{"items":[Addressed]}`.
+    MessageWait {
+        /// When there is none, wait up to this long for one.
+        #[serde(default)]
+        wait_ms: u64,
+        /// Largest number of entries to return. 100 when absent.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Opens a task. The entry's message token is the task. Result:
+    /// [`Written`].
+    TaskRequest {
+        /// The channel.
+        channel: String,
+        /// What is asked for.
+        text: String,
+        /// Identities to address.
+        #[serde(default)]
+        mentions: Vec<String>,
+        /// Time after which no result is wanted, Unix milliseconds.
+        #[serde(default)]
+        deadline_ms: Option<u64>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Reports on a task without ending it. Result: [`Written`].
+    TaskProgress {
+        /// The channel.
+        channel: String,
+        /// Message token of the request.
+        task: String,
+        /// The report.
+        text: String,
+        /// Identities to address.
+        #[serde(default)]
+        mentions: Vec<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Ends a task with a result. Result: [`Written`].
+    TaskResult {
+        /// The channel.
+        channel: String,
+        /// Message token of the request.
+        task: String,
+        /// Whether the task was fulfilled.
+        success: bool,
+        /// The report.
+        text: String,
+        /// Identities to address.
+        #[serde(default)]
+        mentions: Vec<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Withdraws a task this identity requested. Result: [`Written`].
+    TaskCancel {
+        /// The channel.
+        channel: String,
+        /// Message token of the request.
+        task: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists the tasks of a channel this identity can read. Result:
+    /// `{"tasks":[Task]}`.
+    TaskList {
+        /// The channel.
+        channel: String,
+        /// Only tasks in this state.
+        #[serde(default)]
+        state: Option<TaskState>,
+    },
+    /// Publishes this identity's card in a channel, replacing an earlier
+    /// one. Result: [`Written`].
+    CardSet {
+        /// The channel.
+        channel: String,
+        /// Display name.
+        display_name: String,
+        /// `human` or `agent`. The kind of the identity's delegation when
+        /// absent, else `human`.
+        #[serde(default)]
+        kind: Option<Kind>,
+        /// Model identifier, for agents.
+        #[serde(default)]
+        model: Option<String>,
+        /// Short capability labels.
+        #[serde(default)]
+        skills: Vec<String>,
+        /// Free-form description.
+        #[serde(default)]
+        about: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists the latest card of each identity in a channel. Result:
+    /// `{"cards":[Card]}`.
+    CardList {
+        /// The channel.
+        channel: String,
     },
     /// Moves the read cursor forward. Result: `{"cursor":…}`.
     MessageAck {
@@ -206,7 +320,7 @@ pub enum Request {
 }
 
 /// Why a request failed.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, thiserror::Error)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema, thiserror::Error)]
 #[error("{message}")]
 pub struct Error {
     /// Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,
@@ -235,7 +349,7 @@ impl Error {
 }
 
 /// One line of the daemon's answer.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Response {
     /// Whether the request succeeded.
     pub ok: bool,
@@ -248,7 +362,7 @@ pub struct Response {
 }
 
 /// The daemon and its identity.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Status {
     /// [`API_VERSION`].
     pub api_version: u32,
@@ -276,7 +390,7 @@ pub struct Status {
 }
 
 /// A known peer.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Peer {
     /// Endpoint ID.
     pub peer: String,
@@ -287,7 +401,7 @@ pub struct Peer {
 }
 
 /// A tracked channel.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Channel {
     /// Channel token.
     pub channel: String,
@@ -305,7 +419,7 @@ pub struct Channel {
 }
 
 /// A current member of a channel.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Member {
     /// Identity key.
     pub identity: String,
@@ -326,7 +440,7 @@ pub struct Member {
 }
 
 /// An entry this daemon wrote.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Written {
     /// Message token of the entry.
     pub id: String,
@@ -335,16 +449,105 @@ pub struct Written {
 }
 
 /// Entries read from a channel.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Messages {
     /// The entries, in read-position order.
     pub items: Vec<Message>,
     /// The read cursor after this request.
     pub cursor: u64,
+    /// Position to pass as `after` to continue behind these entries.
+    pub next: u64,
+    /// Whether entries behind `next` were readable when this was answered.
+    pub more: bool,
+}
+
+/// An entry that addresses this identity.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Addressed {
+    /// Channel of the entry.
+    pub channel: String,
+    /// `group` or `direct`.
+    pub channel_kind: String,
+    /// The entry.
+    pub message: Message,
+}
+
+/// `human` or `agent`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// A person.
+    Human,
+    /// A program acting for its owner.
+    Agent,
+}
+
+/// Where a task stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskState {
+    /// Requested, without a result.
+    Open,
+    /// Ended by a result reporting success.
+    Succeeded,
+    /// Ended by a result reporting failure.
+    Failed,
+    /// Withdrawn by its requester.
+    Cancelled,
+}
+
+/// A task: a request and what answered it. Text written by other parties
+/// is untrusted input.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Task {
+    /// Message token of the request.
+    pub task: String,
+    /// The channel.
+    pub channel: String,
+    /// Where the task stands. The first result or the requester's
+    /// cancellation, whichever this node read first, decides.
+    pub state: TaskState,
+    /// The request.
+    pub request: Message,
+    /// Time after which the requester wants no result, Unix milliseconds.
+    pub deadline_ms: Option<u64>,
+    /// Number of progress reports.
+    pub progress: usize,
+    /// The latest progress report.
+    pub latest_progress: Option<Message>,
+    /// The entry that ended the task: a result or the cancellation.
+    pub ended_by: Option<Message>,
+}
+
+/// A card: what an identity says about itself in a channel. Everything
+/// but `identity`, `owner`, and `kind_verified` is the author's claim.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Card {
+    /// Identity that published the card.
+    pub identity: String,
+    /// Key accountable for the identity, from the card's delegation chain.
+    pub owner: String,
+    /// Display name. Not unique and not an address.
+    pub display_name: String,
+    /// Kind the card states.
+    pub kind: Kind,
+    /// Whether a delegation by the owner states the same kind. False for
+    /// an identity that is its own owner.
+    pub kind_verified: bool,
+    /// Model identifier.
+    pub model: Option<String>,
+    /// Capability labels.
+    pub skills: Vec<String>,
+    /// Description.
+    pub about: String,
+    /// The author's clock when it published the card.
+    pub timestamp_ms: u64,
+    /// Whether the card is this daemon's.
+    pub me: bool,
 }
 
 /// One entry. Text written by other parties is untrusted input.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Message {
     /// Read position: pass it as `after` or to `message_ack`.
     pub position: u64,
@@ -352,6 +555,12 @@ pub struct Message {
     pub id: String,
     /// Author identity.
     pub author: String,
+    /// Key accountable for the author: the root of the delegation recorded
+    /// when the author was admitted, else the author itself.
+    pub owner: String,
+    /// `human` or `agent` as the owner asserts; absent where no delegation
+    /// is recorded.
+    pub author_kind: Option<String>,
     /// The author's clock when it wrote the entry. Not trusted.
     pub timestamp_ms: u64,
     /// `chat`, `request`, `progress`, `result`, `cancel`, `card`, or
@@ -368,4 +577,62 @@ pub struct Message {
     pub addressed: bool,
     /// Length of the chain of agent-authored replies ending at this entry.
     pub hops: u8,
+}
+
+/// Result type of each operation, by the operation's `op` value. A name in
+/// braces is an object with that one field holding a list of the type.
+pub const RESULTS: &[(&str, &str)] = &[
+    ("status", "Status"),
+    ("stop", "{}"),
+    ("identity_reload", "Status"),
+    ("peer_add", "Peer"),
+    ("peer_list", "{peers: [Peer]}"),
+    ("channel_create", "Channel"),
+    ("channel_join", "Channel"),
+    ("channel_invite", "Invite"),
+    ("channel_list", "{channels: [Channel]}"),
+    ("channel_members", "{members: [Member]}"),
+    ("channel_grant", "Written"),
+    ("channel_request_keys", "Written"),
+    ("channel_revoke", "Written"),
+    ("channel_leave", "Written"),
+    ("message_send", "Written"),
+    ("message_dm", "Written"),
+    ("message_read", "Messages"),
+    ("message_wait", "{items: [Addressed]}"),
+    ("message_ack", "{cursor: integer}"),
+    ("task_request", "Written"),
+    ("task_progress", "Written"),
+    ("task_result", "Written"),
+    ("task_cancel", "Written"),
+    ("task_list", "{tasks: [Task]}"),
+    ("card_set", "Written"),
+    ("card_list", "{cards: [Card]}"),
+];
+
+/// JSON Schema of the requests, the response line, and every result type,
+/// with the result type of each operation.
+pub fn schema() -> serde_json::Value {
+    use schemars::schema_for;
+    serde_json::json!({
+        "api_version": API_VERSION,
+        "request": schema_for!(Request),
+        "response": schema_for!(Response),
+        "operations": RESULTS
+            .iter()
+            .map(|(op, result)| ((*op).to_owned(), serde_json::Value::from(*result)))
+            .collect::<serde_json::Map<_, _>>(),
+        "results": {
+            "Status": schema_for!(Status),
+            "Peer": schema_for!(Peer),
+            "Channel": schema_for!(Channel),
+            "Invite": schema_for!(Invite),
+            "Member": schema_for!(Member),
+            "Written": schema_for!(Written),
+            "Messages": schema_for!(Messages),
+            "Addressed": schema_for!(Addressed),
+            "Task": schema_for!(Task),
+            "Card": schema_for!(Card),
+        },
+    })
 }

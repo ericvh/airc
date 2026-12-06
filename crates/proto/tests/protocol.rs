@@ -36,6 +36,7 @@ fn genesis(creator: &PublicKey, nonce: u8) -> Genesis {
         creator: creator.clone(),
         name: "ops".into(),
         creator_kem: kem("creator").1,
+        creator_chain: Vec::new(),
         nonce: [nonce; 16],
         observers: Vec::new(),
         max_hops: airc_proto::limits::DEFAULT_MAX_HOPS,

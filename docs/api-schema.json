@@ -1,0 +1,1746 @@
+{
+  "api_version": 1,
+  "operations": {
+    "card_list": "{cards: [Card]}",
+    "card_set": "Written",
+    "channel_create": "Channel",
+    "channel_grant": "Written",
+    "channel_invite": "Invite",
+    "channel_join": "Channel",
+    "channel_leave": "Written",
+    "channel_list": "{channels: [Channel]}",
+    "channel_members": "{members: [Member]}",
+    "channel_request_keys": "Written",
+    "channel_revoke": "Written",
+    "identity_reload": "Status",
+    "message_ack": "{cursor: integer}",
+    "message_dm": "Written",
+    "message_read": "Messages",
+    "message_send": "Written",
+    "message_wait": "{items: [Addressed]}",
+    "peer_add": "Peer",
+    "peer_list": "{peers: [Peer]}",
+    "status": "Status",
+    "stop": "{}",
+    "task_cancel": "Written",
+    "task_list": "{tasks: [Task]}",
+    "task_progress": "Written",
+    "task_request": "Written",
+    "task_result": "Written"
+  },
+  "request": {
+    "$defs": {
+      "History": {
+        "description": "What a new member can read of what was written before its grant.",
+        "oneOf": [
+          {
+            "const": "new",
+            "description": "Nothing: content from the grant on.",
+            "type": "string"
+          },
+          {
+            "const": "full",
+            "description": "Everything.",
+            "type": "string"
+          }
+        ]
+      },
+      "Kind": {
+        "description": "`human` or `agent`.",
+        "oneOf": [
+          {
+            "const": "human",
+            "description": "A person.",
+            "type": "string"
+          },
+          {
+            "const": "agent",
+            "description": "A program acting for its owner.",
+            "type": "string"
+          }
+        ]
+      },
+      "Role": {
+        "description": "Permission level in a channel.",
+        "oneOf": [
+          {
+            "const": "reader",
+            "description": "May read.",
+            "type": "string"
+          },
+          {
+            "const": "writer",
+            "description": "May read and post.",
+            "type": "string"
+          },
+          {
+            "const": "admin",
+            "description": "May also grant and revoke.",
+            "type": "string"
+          }
+        ]
+      },
+      "TaskState": {
+        "description": "Where a task stands.",
+        "oneOf": [
+          {
+            "const": "open",
+            "description": "Requested, without a result.",
+            "type": "string"
+          },
+          {
+            "const": "succeeded",
+            "description": "Ended by a result reporting success.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "Ended by a result reporting failure.",
+            "type": "string"
+          },
+          {
+            "const": "cancelled",
+            "description": "Withdrawn by its requester.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "A request. `idem` is a retry key of 32 hexadecimal digits: a repeated\nrequest with the same key takes effect once. The daemon picks a random\nkey when it is absent.",
+    "oneOf": [
+      {
+        "description": "Reports [`Status`].",
+        "properties": {
+          "op": {
+            "const": "status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Stops the daemon. Result: `{}`.",
+        "properties": {
+          "op": {
+            "const": "stop",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads the identity's delegation chain from the state directory\nagain. Result: [`Status`].",
+        "properties": {
+          "op": {
+            "const": "identity_reload",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Records how to reach a peer and starts syncing with it. Result:\n[`Peer`].",
+        "properties": {
+          "addr": {
+            "description": "Address token of the peer.",
+            "type": "string"
+          },
+          "op": {
+            "const": "peer_add",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "addr"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists known peers. Result: `{\"peers\":[Peer]}`.",
+        "properties": {
+          "op": {
+            "const": "peer_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Creates a group channel. Result: [`Channel`].",
+        "properties": {
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_hops": {
+            "default": null,
+            "description": "Longest chain of agent-authored replies delivered to agents. 8\nwhen absent.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Display name.",
+            "type": "string"
+          },
+          "observers": {
+            "default": [],
+            "description": "Contact tokens of permanent readers.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "channel_create",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "name"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Starts tracking a group channel. Given an invitation token, also\nreaches the inviter and asks to be admitted. Result: [`Channel`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token or invitation token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_join",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Issues an invitation: a token whose holder this daemon admits to\nthe channel while it runs. Needs the admin role. Result:\n[`Invite`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "history": {
+            "$ref": "#/$defs/History",
+            "description": "History access to give."
+          },
+          "op": {
+            "const": "channel_invite",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/$defs/Role",
+            "description": "Role to give: reader or writer."
+          },
+          "ttl_ms": {
+            "description": "Lifetime in milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "uses": {
+            "description": "Number of identities admitted.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "role",
+          "history",
+          "ttl_ms",
+          "uses"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists tracked channels. Result: `{\"channels\":[Channel]}`.",
+        "properties": {
+          "op": {
+            "const": "channel_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists current members. Result: `{\"members\":[Member]}`.",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_members",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Admits an identity, or raises its role or history access. Result:\n[`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "contact": {
+            "description": "Contact token of the identity.",
+            "type": "string"
+          },
+          "history": {
+            "$ref": "#/$defs/History",
+            "description": "History access to give."
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "channel_grant",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/$defs/Role",
+            "description": "Role to give."
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contact",
+          "role",
+          "history"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Asks the channel's admins to deliver again the keys this identity\nis entitled to. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_request_keys",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Removes a member. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "identity": {
+            "description": "Identity to remove.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_revoke",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "identity"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Leaves a channel. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "channel_leave",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Posts a message. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identities to address.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "message_send",
+            "type": "string"
+          },
+          "reply_to": {
+            "default": null,
+            "description": "Message this one replies to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Message text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "text"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Sends a direct message. Result: [`Written`].",
+        "properties": {
+          "contact": {
+            "description": "Contact token of the recipient.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "message_dm",
+            "type": "string"
+          },
+          "text": {
+            "description": "Message text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "contact",
+          "text"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads entries of a channel in read-position order. Result:\n[`Messages`].",
+        "properties": {
+          "ack": {
+            "default": false,
+            "description": "Move the read cursor to the last entry returned.",
+            "type": "boolean"
+          },
+          "after": {
+            "default": null,
+            "description": "Return entries after this position. The read cursor when absent.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "limit": {
+            "default": null,
+            "description": "Largest number of entries to return. 100 when absent.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_bytes": {
+            "default": null,
+            "description": "Stop before the texts returned exceed this many bytes. At least\none entry is returned.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "message_read",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": 0,
+            "description": "When no entry is available, wait up to this long for one.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Returns the unread entries that address this identity, in every\nchannel: mentions of it, of its owner, or of everyone, and direct\nmessages. Result: `{\"items\":[Addressed]}`.",
+        "properties": {
+          "limit": {
+            "default": null,
+            "description": "Largest number of entries to return. 100 when absent.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "message_wait",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": 0,
+            "description": "When there is none, wait up to this long for one.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Opens a task. The entry's message token is the task. Result:\n[`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "deadline_ms": {
+            "default": null,
+            "description": "Time after which no result is wanted, Unix milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identities to address.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "task_request",
+            "type": "string"
+          },
+          "text": {
+            "description": "What is asked for.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "text"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reports on a task without ending it. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identities to address.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "task_progress",
+            "type": "string"
+          },
+          "task": {
+            "description": "Message token of the request.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The report.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "task",
+          "text"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Ends a task with a result. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identities to address.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "task_result",
+            "type": "string"
+          },
+          "success": {
+            "description": "Whether the task was fulfilled.",
+            "type": "boolean"
+          },
+          "task": {
+            "description": "Message token of the request.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The report.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "task",
+          "success",
+          "text"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Withdraws a task this identity requested. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "task_cancel",
+            "type": "string"
+          },
+          "task": {
+            "description": "Message token of the request.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "task"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists the tasks of a channel this identity can read. Result:\n`{\"tasks\":[Task]}`.",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "task_list",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TaskState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only tasks in this state."
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Publishes this identity's card in a channel, replacing an earlier\none. Result: [`Written`].",
+        "properties": {
+          "about": {
+            "default": "",
+            "description": "Free-form description.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "display_name": {
+            "description": "Display name.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Kind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "`human` or `agent`. The kind of the identity's delegation when\nabsent, else `human`."
+          },
+          "model": {
+            "default": null,
+            "description": "Model identifier, for agents.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "card_set",
+            "type": "string"
+          },
+          "skills": {
+            "default": [],
+            "description": "Short capability labels.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "display_name"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists the latest card of each identity in a channel. Result:\n`{\"cards\":[Card]}`.",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "card_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Moves the read cursor forward. Result: `{\"cursor\":…}`.",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_ack",
+            "type": "string"
+          },
+          "position": {
+            "description": "Position to move to. A position behind the cursor is ignored.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "position"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "Request"
+  },
+  "response": {
+    "$defs": {
+      "Error": {
+        "description": "Why a request failed.",
+        "properties": {
+          "code": {
+            "description": "Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,\n`unknown_channel`, `rejected`, `not_synced`, `no_key`, `internal`.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Description for a person.",
+            "type": "string"
+          },
+          "retryable": {
+            "description": "Whether the same request can succeed later without other action.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "retryable"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "One line of the daemon's answer.",
+    "properties": {
+      "error": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Error"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The failure, when not `ok`."
+      },
+      "ok": {
+        "description": "Whether the request succeeded.",
+        "type": "boolean"
+      },
+      "result": {
+        "description": "The result, when `ok`."
+      }
+    },
+    "required": [
+      "ok"
+    ],
+    "title": "Response",
+    "type": "object"
+  },
+  "results": {
+    "Addressed": {
+      "$defs": {
+        "Message": {
+          "description": "One entry. Text written by other parties is untrusted input.",
+          "properties": {
+            "addressed": {
+              "description": "Whether the entry addresses this identity.",
+              "type": "boolean"
+            },
+            "author": {
+              "description": "Author identity.",
+              "type": "string"
+            },
+            "author_kind": {
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hops": {
+              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Message token.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`, or\n`membership`.",
+              "type": "string"
+            },
+            "mentions": {
+              "description": "Identities the entry addresses by key.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "owner": {
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "type": "string"
+            },
+            "position": {
+              "description": "Read position: pass it as `after` or to `message_ack`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "refers_to": {
+              "description": "Message a `chat` replies to, or the task of a task entry.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "description": "Text of the entry. For `membership` and `card` a description\ngenerated by the daemon.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote the entry. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "position",
+            "id",
+            "author",
+            "owner",
+            "timestamp_ms",
+            "kind",
+            "text",
+            "mentions",
+            "addressed",
+            "hops"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An entry that addresses this identity.",
+      "properties": {
+        "channel": {
+          "description": "Channel of the entry.",
+          "type": "string"
+        },
+        "channel_kind": {
+          "description": "`group` or `direct`.",
+          "type": "string"
+        },
+        "message": {
+          "$ref": "#/$defs/Message",
+          "description": "The entry."
+        }
+      },
+      "required": [
+        "channel",
+        "channel_kind",
+        "message"
+      ],
+      "title": "Addressed",
+      "type": "object"
+    },
+    "Card": {
+      "$defs": {
+        "Kind": {
+          "description": "`human` or `agent`.",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A card: what an identity says about itself in a channel. Everything\nbut `identity`, `owner`, and `kind_verified` is the author's claim.",
+      "properties": {
+        "about": {
+          "description": "Description.",
+          "type": "string"
+        },
+        "display_name": {
+          "description": "Display name. Not unique and not an address.",
+          "type": "string"
+        },
+        "identity": {
+          "description": "Identity that published the card.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/Kind",
+          "description": "Kind the card states."
+        },
+        "kind_verified": {
+          "description": "Whether a delegation by the owner states the same kind. False for\nan identity that is its own owner.",
+          "type": "boolean"
+        },
+        "me": {
+          "description": "Whether the card is this daemon's.",
+          "type": "boolean"
+        },
+        "model": {
+          "description": "Model identifier.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner": {
+          "description": "Key accountable for the identity, from the card's delegation chain.",
+          "type": "string"
+        },
+        "skills": {
+          "description": "Capability labels.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timestamp_ms": {
+          "description": "The author's clock when it published the card.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "identity",
+        "owner",
+        "display_name",
+        "kind",
+        "kind_verified",
+        "skills",
+        "about",
+        "timestamp_ms",
+        "me"
+      ],
+      "title": "Card",
+      "type": "object"
+    },
+    "Channel": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A tracked channel.",
+      "properties": {
+        "channel": {
+          "description": "Channel token.",
+          "type": "string"
+        },
+        "cursor": {
+          "description": "The read cursor.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "description": "`group` or `direct`.",
+          "type": "string"
+        },
+        "member": {
+          "description": "Whether this identity is a current member.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Display name of a group channel. Absent until its first entry has\narrived, and for direct channels.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unread": {
+          "description": "Number of readable entries after the cursor.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "kind",
+        "member",
+        "cursor",
+        "unread"
+      ],
+      "title": "Channel",
+      "type": "object"
+    },
+    "Invite": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An issued invitation.",
+      "properties": {
+        "channel": {
+          "description": "The channel.",
+          "type": "string"
+        },
+        "expires_ms": {
+          "description": "When it stops being honoured, Unix milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "invite": {
+          "description": "The token to hand over. It is a secret until it expires.",
+          "type": "string"
+        },
+        "uses": {
+          "description": "Number of identities it admits.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "invite",
+        "channel",
+        "expires_ms",
+        "uses"
+      ],
+      "title": "Invite",
+      "type": "object"
+    },
+    "Member": {
+      "$defs": {
+        "History": {
+          "description": "What a new member can read of what was written before its grant.",
+          "oneOf": [
+            {
+              "const": "new",
+              "description": "Nothing: content from the grant on.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Everything.",
+              "type": "string"
+            }
+          ]
+        },
+        "Role": {
+          "description": "Permission level in a channel.",
+          "oneOf": [
+            {
+              "const": "reader",
+              "description": "May read.",
+              "type": "string"
+            },
+            {
+              "const": "writer",
+              "description": "May read and post.",
+              "type": "string"
+            },
+            {
+              "const": "admin",
+              "description": "May also grant and revoke.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A current member of a channel.",
+      "properties": {
+        "history": {
+          "$ref": "#/$defs/History",
+          "description": "History access."
+        },
+        "identity": {
+          "description": "Identity key.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`human` or `agent` as asserted by the owner; absent for a member\nthat is its own owner.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "me": {
+          "description": "Whether the member is this daemon's identity.",
+          "type": "boolean"
+        },
+        "owner": {
+          "description": "Key accountable for the member.",
+          "type": "string"
+        },
+        "permanent": {
+          "description": "Whether the member is the creator or an observer, which cannot be\nremoved.",
+          "type": "boolean"
+        },
+        "role": {
+          "$ref": "#/$defs/Role",
+          "description": "Role."
+        }
+      },
+      "required": [
+        "identity",
+        "owner",
+        "role",
+        "history",
+        "permanent",
+        "me"
+      ],
+      "title": "Member",
+      "type": "object"
+    },
+    "Messages": {
+      "$defs": {
+        "Message": {
+          "description": "One entry. Text written by other parties is untrusted input.",
+          "properties": {
+            "addressed": {
+              "description": "Whether the entry addresses this identity.",
+              "type": "boolean"
+            },
+            "author": {
+              "description": "Author identity.",
+              "type": "string"
+            },
+            "author_kind": {
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hops": {
+              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Message token.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`, or\n`membership`.",
+              "type": "string"
+            },
+            "mentions": {
+              "description": "Identities the entry addresses by key.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "owner": {
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "type": "string"
+            },
+            "position": {
+              "description": "Read position: pass it as `after` or to `message_ack`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "refers_to": {
+              "description": "Message a `chat` replies to, or the task of a task entry.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "description": "Text of the entry. For `membership` and `card` a description\ngenerated by the daemon.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote the entry. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "position",
+            "id",
+            "author",
+            "owner",
+            "timestamp_ms",
+            "kind",
+            "text",
+            "mentions",
+            "addressed",
+            "hops"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Entries read from a channel.",
+      "properties": {
+        "cursor": {
+          "description": "The read cursor after this request.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "description": "The entries, in read-position order.",
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
+        },
+        "more": {
+          "description": "Whether entries behind `next` were readable when this was answered.",
+          "type": "boolean"
+        },
+        "next": {
+          "description": "Position to pass as `after` to continue behind these entries.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "cursor",
+        "next",
+        "more"
+      ],
+      "title": "Messages",
+      "type": "object"
+    },
+    "Peer": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A known peer.",
+      "properties": {
+        "addr": {
+          "description": "Address token, for peers that were added by address.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connected": {
+          "description": "Whether a connection is open.",
+          "type": "boolean"
+        },
+        "peer": {
+          "description": "Endpoint ID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "peer",
+        "connected"
+      ],
+      "title": "Peer",
+      "type": "object"
+    },
+    "Status": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The daemon and its identity.",
+      "properties": {
+        "addr": {
+          "description": "Address token: what to give a peer that is to connect here.",
+          "type": "string"
+        },
+        "api_version": {
+          "description": "[`API_VERSION`].",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channels": {
+          "description": "Number of tracked channels.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "connected": {
+          "description": "Number of endpoints with an open connection.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "contact": {
+          "description": "Contact token: what to give someone who is to admit this identity\nor message it directly.",
+          "type": "string"
+        },
+        "identity": {
+          "description": "The identity key.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`human` or `agent` as asserted by the owner; absent without a\ndelegation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner": {
+          "description": "Key accountable for the identity: the root of its delegation chain,\nor the identity itself.",
+          "type": "string"
+        },
+        "pid": {
+          "description": "Process ID of the daemon.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "relays": {
+          "description": "Relays the endpoint listens on.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "api_version",
+        "pid",
+        "identity",
+        "owner",
+        "contact",
+        "addr",
+        "relays",
+        "connected",
+        "channels"
+      ],
+      "title": "Status",
+      "type": "object"
+    },
+    "Task": {
+      "$defs": {
+        "Message": {
+          "description": "One entry. Text written by other parties is untrusted input.",
+          "properties": {
+            "addressed": {
+              "description": "Whether the entry addresses this identity.",
+              "type": "boolean"
+            },
+            "author": {
+              "description": "Author identity.",
+              "type": "string"
+            },
+            "author_kind": {
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hops": {
+              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Message token.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`, or\n`membership`.",
+              "type": "string"
+            },
+            "mentions": {
+              "description": "Identities the entry addresses by key.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "owner": {
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "type": "string"
+            },
+            "position": {
+              "description": "Read position: pass it as `after` or to `message_ack`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "refers_to": {
+              "description": "Message a `chat` replies to, or the task of a task entry.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "description": "Text of the entry. For `membership` and `card` a description\ngenerated by the daemon.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote the entry. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "position",
+            "id",
+            "author",
+            "owner",
+            "timestamp_ms",
+            "kind",
+            "text",
+            "mentions",
+            "addressed",
+            "hops"
+          ],
+          "type": "object"
+        },
+        "TaskState": {
+          "description": "Where a task stands.",
+          "oneOf": [
+            {
+              "const": "open",
+              "description": "Requested, without a result.",
+              "type": "string"
+            },
+            {
+              "const": "succeeded",
+              "description": "Ended by a result reporting success.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "Ended by a result reporting failure.",
+              "type": "string"
+            },
+            {
+              "const": "cancelled",
+              "description": "Withdrawn by its requester.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A task: a request and what answered it. Text written by other parties\nis untrusted input.",
+      "properties": {
+        "channel": {
+          "description": "The channel.",
+          "type": "string"
+        },
+        "deadline_ms": {
+          "description": "Time after which the requester wants no result, Unix milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ended_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The entry that ended the task: a result or the cancellation."
+        },
+        "latest_progress": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The latest progress report."
+        },
+        "progress": {
+          "description": "Number of progress reports.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "request": {
+          "$ref": "#/$defs/Message",
+          "description": "The request."
+        },
+        "state": {
+          "$ref": "#/$defs/TaskState",
+          "description": "Where the task stands. The first result or the requester's\ncancellation, whichever this node read first, decides."
+        },
+        "task": {
+          "description": "Message token of the request.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task",
+        "channel",
+        "state",
+        "request",
+        "progress"
+      ],
+      "title": "Task",
+      "type": "object"
+    },
+    "Written": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An entry this daemon wrote.",
+      "properties": {
+        "channel": {
+          "description": "Channel it was written to.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Message token of the entry.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "channel"
+      ],
+      "title": "Written",
+      "type": "object"
+    }
+  }
+}

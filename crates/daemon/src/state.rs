@@ -623,6 +623,7 @@ mod tests {
             suite: Classic::ID,
             creator: public.clone(),
             creator_kem: kem,
+            creator_chain: Vec::new(),
             name: "x".to_owned(),
             nonce: [seed; 16],
             observers: Vec::new(),

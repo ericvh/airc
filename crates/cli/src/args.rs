@@ -1,0 +1,524 @@
+//! Command-line grammar.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+pub(crate) const AFTER_HELP: &str = "\
+Examples:
+  airc init
+  airc daemon run &
+  airc daemon status
+  airc channel create ops
+  airc message send ch:… 'hello'
+  airc --json message read ch:… --wait 30 --ack
+  airc --plain message wait --timeout 60
+  airc task request ch:… 'summarise the log' --mention 0001:…
+  airc message send ch:… --batch < records.jsonl
+
+Output:
+  Text by default; it may change between versions.
+  --json   stdout holds one JSON object:
+           {\"ok\":true,\"result\":…} or
+           {\"ok\":false,\"error\":{\"code\":…,\"message\":…,\"retryable\":…}}.
+           'airc schema' prints the schema of every request and result.
+  --plain  lists as tab-separated records, one per line, with fixed
+           fields; a command that writes prints the bare token. In a
+           field, tab, newline, carriage return, and backslash are
+           written \\t, \\n, \\r, and \\\\; an absent value is '-'.
+  --quiet  nothing on success.
+  'message read --follow' and '--batch' print one line per record in
+  every mode. Diagnostics go to stderr.
+
+Exit status:
+  0  success
+  1  the request failed
+  2  usage error
+  3  no daemon is running for the state directory
+
+Keys: 'airc init --protect' or 'airc identity protect' encrypts the secret
+keys under a passphrase. It is then read from --passphrase-file, else
+$AIRC_PASSPHRASE_FILE, else a terminal prompt. A passphrase is never taken
+from an argument or an environment variable. --no-input disables prompts.
+
+State directory: --state-dir, else $AIRC_STATE_DIR, else
+$XDG_STATE_HOME/airc, else ~/.local/state/airc.
+Documentation: docs/daemon.md";
+
+#[derive(Parser)]
+#[command(
+    name = "airc",
+    version,
+    about = "Peer-to-peer channels for agents and people.",
+    after_help = AFTER_HELP,
+    arg_required_else_help = true,
+    infer_subcommands = false
+)]
+pub(crate) struct Cli {
+    /// Directory holding keys, history, and the daemon's socket.
+    #[arg(long, global = true, value_name = "DIR")]
+    pub(crate) state_dir: Option<PathBuf>,
+    /// Print results and errors as JSON on stdout.
+    #[arg(long, global = true)]
+    pub(crate) json: bool,
+    /// Print nothing on success.
+    #[arg(short, long, global = true, conflicts_with = "json")]
+    pub(crate) quiet: bool,
+    /// Print lists as tab-separated records and single results as a bare
+    /// value, in a form that does not change between versions.
+    #[arg(long, global = true, conflicts_with_all = ["json", "quiet"])]
+    pub(crate) plain: bool,
+    /// File holding the passphrase of protected keys. Else
+    /// $AIRC_PASSPHRASE_FILE, else a prompt on a terminal.
+    #[arg(long, global = true, value_name = "FILE")]
+    pub(crate) passphrase_file: Option<PathBuf>,
+    /// Never prompt; fail when input is missing.
+    #[arg(long, global = true)]
+    pub(crate) no_input: bool,
+    #[command(subcommand)]
+    pub(crate) command: Command,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum Command {
+    /// Create the state directory and fresh keys. Changes local state.
+    Init {
+        /// Encrypt the secret keys under a passphrase, taken from
+        /// --passphrase-file or a prompt.
+        #[arg(long)]
+        protect: bool,
+    },
+    /// Run, inspect, or stop the daemon.
+    #[command(subcommand)]
+    Daemon(DaemonCommand),
+    /// Show this identity.
+    #[command(subcommand)]
+    Identity(IdentityCommand),
+    /// Manage the peers the daemon syncs with.
+    #[command(subcommand)]
+    Peer(PeerCommand),
+    /// Create channels and manage their members.
+    #[command(subcommand)]
+    Channel(ChannelCommand),
+    /// Send and read messages.
+    #[command(subcommand)]
+    Message(MessageCommand),
+    /// Request work and report on it.
+    #[command(subcommand)]
+    Task(TaskCommand),
+    /// Publish and read self-descriptions.
+    #[command(subcommand)]
+    Card(CardCommand),
+    /// Print the JSON schema of the daemon's requests and results.
+    Schema,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum TaskCommand {
+    /// Open a task. Prints its token, which later task commands take.
+    Request {
+        /// Channel token.
+        channel: String,
+        /// What is asked for. '-' reads it from stdin.
+        #[arg(required_unless_present = "batch")]
+        text: Option<String>,
+        /// Identity key to address. Repeatable.
+        #[arg(long, value_name = "IDENTITY")]
+        mention: Vec<String>,
+        /// Seconds from now after which no result is wanted.
+        #[arg(long, value_name = "SECONDS")]
+        deadline_in: Option<u64>,
+        #[command(flatten)]
+        batch: Batch,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Report on a task without ending it.
+    Progress {
+        /// Channel token.
+        channel: String,
+        /// Task token.
+        #[arg(required_unless_present = "batch")]
+        task: Option<String>,
+        /// The report. '-' reads it from stdin.
+        #[arg(required_unless_present = "batch")]
+        text: Option<String>,
+        /// Identity key to address. Repeatable.
+        #[arg(long, value_name = "IDENTITY")]
+        mention: Vec<String>,
+        #[command(flatten)]
+        batch: Batch,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// End a task with a result.
+    Result {
+        /// Channel token.
+        channel: String,
+        /// Task token.
+        #[arg(required_unless_present = "batch")]
+        task: Option<String>,
+        /// The report. '-' reads it from stdin.
+        #[arg(required_unless_present = "batch")]
+        text: Option<String>,
+        /// Report that the task was not fulfilled.
+        #[arg(long)]
+        failed: bool,
+        /// Identity key to address. Repeatable.
+        #[arg(long, value_name = "IDENTITY")]
+        mention: Vec<String>,
+        #[command(flatten)]
+        batch: Batch,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Withdraw a task you requested.
+    Cancel {
+        /// Channel token.
+        channel: String,
+        /// Task token.
+        task: String,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// List a channel's tasks, oldest first.
+    List {
+        /// Channel token.
+        channel: String,
+        /// Only tasks in this state.
+        #[arg(long, value_enum)]
+        state: Option<TaskStateArg>,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum TaskStateArg {
+    Open,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CardCommand {
+    /// Publish your card in a channel, replacing an earlier one.
+    Set {
+        /// Channel token.
+        channel: String,
+        /// Display name.
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// Kind to state. The kind of your delegation when absent, else
+        /// human.
+        #[arg(long, value_enum)]
+        kind: Option<KindArg>,
+        /// Model identifier, for agents.
+        #[arg(long)]
+        model: Option<String>,
+        /// Capability label. Repeatable.
+        #[arg(long, value_name = "LABEL")]
+        skill: Vec<String>,
+        /// Free-form description.
+        #[arg(long, default_value = "")]
+        about: String,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// List the latest card of each identity in a channel.
+    List {
+        /// Channel token.
+        channel: String,
+    },
+    /// Show one identity's card.
+    Show {
+        /// Channel token.
+        channel: String,
+        /// Identity key.
+        identity: String,
+    },
+}
+
+/// Bulk input.
+#[derive(Args)]
+pub(crate) struct Batch {
+    /// Read one JSON object per line from stdin, each holding the fields
+    /// of one request (see 'airc schema'), and print one result line per
+    /// record. The exit status is 1 if any record failed.
+    #[arg(long)]
+    pub(crate) batch: bool,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum DaemonCommand {
+    /// Run the daemon in the foreground until it is stopped.
+    ///
+    /// Without relay options the public iroh relays are used.
+    Run(RunArgs),
+    /// Show the daemon's identity, address, and connections.
+    Status,
+    /// Stop the daemon.
+    Stop,
+}
+
+#[derive(Args)]
+pub(crate) struct RunArgs {
+    /// Use this relay instead of the public ones. Repeatable.
+    #[arg(long, value_name = "URL", conflicts_with = "no_relay")]
+    pub(crate) relay: Vec<String>,
+    /// Use no relay: reachable at socket addresses only.
+    #[arg(long)]
+    pub(crate) no_relay: bool,
+    /// Send all traffic through relays; use no direct path.
+    #[arg(long, conflicts_with = "no_relay")]
+    pub(crate) relay_only: bool,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum IdentityCommand {
+    /// Print the identity key, its owner, and the contact token. Needs no
+    /// daemon.
+    Show,
+    /// As an owner, sign a delegation that makes another identity act on
+    /// this one's behalf. Prints a delegation token for that identity to
+    /// adopt. Needs no daemon and changes nothing here.
+    Delegate {
+        /// Contact token of the identity to delegate to.
+        contact: String,
+        /// What the identity is.
+        #[arg(long, value_enum, default_value = "agent")]
+        kind: KindArg,
+        /// Days until the delegation expires. Never, when absent.
+        #[arg(long, value_name = "DAYS")]
+        expires_days: Option<u64>,
+        /// Let the identity delegate further.
+        #[arg(long)]
+        may_delegate: bool,
+        /// Limit the delegation to this channel. Repeatable.
+        #[arg(long, value_name = "CHANNEL")]
+        channel: Vec<String>,
+    },
+    /// Adopt a delegation issued for this identity. Replaces an earlier
+    /// one. A running daemon uses it at once.
+    Adopt {
+        /// Delegation token, from the owner's 'airc identity delegate'.
+        delegation: String,
+    },
+    /// Encrypt the secret keys under a passphrase, or change it. Takes
+    /// effect for the next daemon start.
+    Protect {
+        /// File holding the new passphrase. A prompt when absent.
+        #[arg(long, value_name = "FILE")]
+        new_passphrase_file: Option<PathBuf>,
+    },
+    /// Store the secret keys unencrypted.
+    Unprotect,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum KindArg {
+    Agent,
+    Human,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PeerCommand {
+    /// Record a peer's address and start syncing with it.
+    Add {
+        /// Address token, from the peer's 'airc daemon status'.
+        addr: String,
+    },
+    /// List known peers.
+    List,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum RoleArg {
+    Reader,
+    Writer,
+    Admin,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum InviteRoleArg {
+    Reader,
+    Writer,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum HistoryArg {
+    /// Content written from the grant on.
+    New,
+    /// Everything.
+    Full,
+}
+
+/// Makes a retried command take effect once.
+#[derive(Args)]
+pub(crate) struct Idem {
+    /// Retry key: 32 hexadecimal digits. A repeated command with the same
+    /// key takes effect once. Random when absent.
+    #[arg(long, value_name = "KEY")]
+    pub(crate) idem: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ChannelCommand {
+    /// Create a group channel.
+    Create {
+        /// Display name.
+        name: String,
+        /// Contact token of an identity that can read the channel for its
+        /// whole life and cannot be removed. Repeatable.
+        #[arg(long, value_name = "CONTACT")]
+        observer: Vec<String>,
+        /// Longest chain of agent-authored replies that agents are shown.
+        #[arg(long, value_name = "N", default_value_t = 8)]
+        max_hops: u8,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Start tracking a channel. With an invitation, also reach the inviter
+    /// and ask to be admitted; membership follows once the inviter's
+    /// daemon answers.
+    Join {
+        /// Channel token or invitation token.
+        channel: String,
+    },
+    /// Issue an invitation: a token whose holder is admitted while your
+    /// daemon runs. The token is a secret until it expires.
+    Invite {
+        /// Channel token.
+        channel: String,
+        /// Role to give.
+        #[arg(long, value_enum, default_value = "writer")]
+        role: InviteRoleArg,
+        /// What an admitted identity can read of earlier content.
+        #[arg(long, value_enum, default_value = "new")]
+        history: HistoryArg,
+        /// Lifetime in seconds.
+        #[arg(long, default_value_t = 86_400, value_name = "SECONDS")]
+        ttl: u64,
+        /// Number of identities admitted.
+        #[arg(long, default_value_t = 1)]
+        uses: u32,
+    },
+    /// List tracked channels.
+    List,
+    /// List a channel's members.
+    Members {
+        /// Channel token.
+        channel: String,
+    },
+    /// Admit an identity, or raise its role or history access.
+    Grant {
+        /// Channel token.
+        channel: String,
+        /// Contact token, from the identity's 'airc identity show'.
+        contact: String,
+        /// Role to give.
+        #[arg(long, value_enum, default_value = "writer")]
+        role: RoleArg,
+        /// What the identity can read of earlier content.
+        #[arg(long, value_enum, default_value = "new")]
+        history: HistoryArg,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Remove a member. Later content is encrypted under new keys.
+    Revoke {
+        /// Channel token.
+        channel: String,
+        /// Identity key of the member.
+        identity: String,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Ask the channel's admins to deliver the channel keys again. For a
+    /// member that cannot read what it should be able to.
+    RequestKeys {
+        /// Channel token.
+        channel: String,
+    },
+    /// Leave a channel.
+    Leave {
+        /// Channel token.
+        channel: String,
+        #[command(flatten)]
+        idem: Idem,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum MessageCommand {
+    /// Post a message to a channel.
+    Send {
+        /// Channel token.
+        channel: String,
+        /// Message text. '-' reads it from stdin.
+        #[arg(required_unless_present = "batch")]
+        text: Option<String>,
+        /// Identity key to address. Repeatable.
+        #[arg(long, value_name = "IDENTITY")]
+        mention: Vec<String>,
+        /// Message token this message replies to.
+        #[arg(long, value_name = "MESSAGE")]
+        reply_to: Option<String>,
+        #[command(flatten)]
+        batch: Batch,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Send a direct message.
+    Dm {
+        /// Contact token of the recipient.
+        contact: String,
+        /// Message text. '-' reads it from stdin.
+        text: String,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Read a channel's entries after the read cursor.
+    ///
+    /// Reading does not move the cursor unless --ack is given.
+    Read {
+        /// Channel token.
+        channel: String,
+        /// Read after this position instead of the cursor.
+        #[arg(long, value_name = "POSITION")]
+        after: Option<u64>,
+        /// Largest number of entries.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+        /// If nothing is unread, wait up to this many seconds.
+        #[arg(long, value_name = "SECONDS", default_value_t = 0)]
+        wait: u64,
+        /// Move the read cursor past what is printed.
+        #[arg(long)]
+        ack: bool,
+        /// Keep printing entries as they arrive, until interrupted.
+        #[arg(long, conflicts_with = "wait")]
+        follow: bool,
+        /// Stop before the texts printed exceed this many bytes. At least
+        /// one entry is printed. The JSON result holds the position to
+        /// continue from.
+        #[arg(long, value_name = "BYTES", conflicts_with = "follow")]
+        max_bytes: Option<u64>,
+    },
+    /// Print the unread entries that address you in any channel: mentions
+    /// and direct messages. The read cursors do not move.
+    Wait {
+        /// If there is none, wait up to this many seconds.
+        #[arg(long, value_name = "SECONDS", default_value_t = 0)]
+        timeout: u64,
+        /// Largest number of entries.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// Move a channel's read cursor forward.
+    Ack {
+        /// Channel token.
+        channel: String,
+        /// Position to move to.
+        position: u64,
+    },
+}

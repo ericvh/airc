@@ -163,6 +163,26 @@ impl Channel {
             .collect()
     }
 
+    /// Owner and asserted kind of the author of held entry `id`, under the
+    /// membership the entry cites. An author without a recorded
+    /// delegation, and any author in a direct channel, is its own owner.
+    pub fn principal(&mut self, id: &MsgId) -> Option<(PublicKey, Option<ParticipantKind>)> {
+        let envelope = &self.entries.get(id)?.envelope;
+        let (author, auth) = (envelope.author.clone(), envelope.auth.clone());
+        if self.direct.is_some() {
+            return Some((author, None));
+        }
+        // The genesis cites no membership: its author is looked up in the
+        // current one.
+        if let Some(member) = self.acl.state_at(&auth).members.get(&author) {
+            return Some((member.owner.clone(), member.kind));
+        }
+        Some(match self.acl.current().members.get(&author) {
+            Some(member) => (member.owner.clone(), member.kind),
+            None => (author, None),
+        })
+    }
+
     /// Whether `identity` has an open key request.
     pub fn has_open_request(&self, identity: &PublicKey) -> bool {
         self.requests.values().any(|author| author == identity)
@@ -438,8 +458,19 @@ impl Channel {
             if let Some(op) = op {
                 let resolved = match op {
                     AclOp::Create(genesis, _) => {
+                        let Ok(principal) = verify_chain(
+                            &genesis.creator_chain,
+                            &genesis.creator,
+                            Some(&self.id),
+                            envelope.timestamp_ms,
+                            registry,
+                        ) else {
+                            return Outcome::Rejected(Reject::Chain);
+                        };
                         self.max_hops = genesis.max_hops;
                         Op::Create {
+                            owner: principal.owner,
+                            kind: principal.kind,
                             creator_kem: genesis.creator_kem.clone(),
                             observers: genesis
                                 .observers
@@ -1015,24 +1046,25 @@ impl Channel {
         limit: usize,
         registry: &Registry,
     ) -> Vec<(u64, MsgId, Body, u8)> {
-        let ids: Vec<MsgId> = self
-            .views
-            .get(reader)
-            .map(|view| view.order.clone())
-            .unwrap_or_default();
         let mut out = Vec::new();
-        let start = usize::try_from(after).unwrap_or(usize::MAX);
-        for (index, id) in ids.into_iter().enumerate().skip(start) {
-            if out.len() == limit {
+        let mut index = usize::try_from(after).unwrap_or(usize::MAX);
+        while out.len() < limit {
+            let Some(id) = self
+                .views
+                .get(reader)
+                .and_then(|view| view.order.get(index))
+                .cloned()
+            else {
                 break;
-            }
+            };
+            index += 1;
             if !self.is_valid(&id) {
                 continue;
             }
             if let Some(body) = self.body_for(reader, &id, registry) {
                 let hops = self.hops(reader, &id, registry);
                 if !agent || hops <= self.max_hops {
-                    out.push((index as u64 + 1, id, body, hops));
+                    out.push((index as u64, id, body, hops));
                 }
             }
         }

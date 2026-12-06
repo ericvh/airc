@@ -13,6 +13,7 @@ argon2 = "0.5"
 airc-net = { workspace = true, features = ["iroh"] }
 airc-node.workspace = true
 airc-proto.workspace = true
+schemars = "1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

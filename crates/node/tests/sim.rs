@@ -1667,3 +1667,62 @@ fn replaying_an_entry_that_is_held_back_uses_no_quota() {
     assert_eq!(world.node(&b).held(&channel), held + 2);
     assert_eq!(world.chats(&b, &bob, &channel), ["under new epoch"]);
 }
+
+#[test]
+fn a_delegated_creator_is_recorded_under_its_owner() {
+    let mut world = World::new(40);
+    let (a, agent, _) = add_agent(&mut world, "maker", true);
+    let (b, bob) = world.add("bob");
+    let (_, owner) = key("owner of maker");
+    let channel = world
+        .node(&a)
+        .create_channel(&agent, "ops", &[], idem(1), NOW)
+        .unwrap();
+    world.grant(
+        &a,
+        &agent,
+        &channel,
+        &bob,
+        Role::Writer,
+        HistoryAccess::Full,
+    );
+    world.node(&b).join(&channel);
+    world.say(&a, &agent, &channel, "made by an agent");
+    world.settle();
+    let member = world.node(&b).members(&channel).unwrap()[&agent].clone();
+    assert_eq!(
+        (member.owner, member.kind, member.permanent),
+        (owner.clone(), Some(ParticipantKind::Agent), true)
+    );
+    let items = world.node(&b).read(&bob, &channel, 0, usize::MAX).unwrap();
+    assert!(items.iter().all(|item| item.envelope.author != agent
+        || (item.owner == owner && item.kind == Some(ParticipantKind::Agent))));
+
+    // A delegation limited to listed channels cannot cover a channel whose
+    // ID depends on it: such a delegate creates nothing others accept.
+    let registry = Registry::default();
+    let (limited_secret, limited) = key("limited");
+    let scoped = Delegation {
+        issuer: owner.clone(),
+        subject: limited.clone(),
+        kind: ParticipantKind::Agent,
+        may_delegate: false,
+        channels: ChannelScope::Only(vec![channel.clone()]),
+        not_before_ms: 0,
+        not_after_ms: None,
+    };
+    let chain = vec![Signed::seal(&scoped, &key("owner of maker").0, &registry).unwrap()];
+    let c = PeerId(b"limited".to_vec());
+    let mut node = Node::new(
+        registry,
+        c.clone(),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(b"limited")),
+    );
+    node.add_identity(limited_secret, kem("limited").0, &chain, NOW)
+        .unwrap();
+    assert!(matches!(
+        node.create_channel(&limited, "mine", &[], idem(2), NOW),
+        Err(Error::Rejected(Reject::Chain))
+    ));
+}

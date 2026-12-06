@@ -67,6 +67,11 @@ pub struct Item {
     pub envelope: Envelope,
     /// The body, decrypted. Content from other owners is untrusted input.
     pub body: Body,
+    /// Key accountable for the author, under the membership the entry
+    /// cites. The author itself where no delegation is recorded.
+    pub owner: PublicKey,
+    /// Kind the owner asserts for the author, if a delegation is recorded.
+    pub kind: Option<ParticipantKind>,
     /// Whether the envelope addresses the reader.
     pub addressed: bool,
     /// Length of the chain of agent-authored replies ending at this entry,
@@ -361,10 +366,17 @@ impl Node {
         let mut observers = observers.to_vec();
         observers.sort_by(|a, b| a.identity.cmp(&b.identity));
         let creator_kem = self.kem_key(me)?;
+        let creator_chain = self
+            .locals
+            .get(me)
+            .ok_or(Error::UnknownIdentity)?
+            .chain
+            .clone();
         let genesis = Genesis {
             suite: me.suite,
             creator: me.clone(),
             creator_kem: creator_kem.clone(),
+            creator_chain,
             name: name.to_owned(),
             nonce: idem.0,
             observers: observers.clone(),
@@ -1122,8 +1134,12 @@ impl Node {
                     .expect("read returns held entries")
                     .envelope
                     .clone();
+                let (author_owner, kind) =
+                    replica.principal(&id).expect("read returns held entries");
                 Item {
                     position,
+                    owner: author_owner,
+                    kind,
                     addressed: envelope.addresses(&body, me, owner),
                     hops,
                     id,

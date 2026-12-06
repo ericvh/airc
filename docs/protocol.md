@@ -16,13 +16,14 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - An **owner** is a root key. A **delegation** is a statement signed by an issuer that a subject acts for it, with a participant kind (human or agent), a channel scope, a validity window, and a flag permitting further delegation.
 - A delegation chain is ordered root first and has at most 3 links. An empty chain means the subject is its own owner.
 - `verify_chain` checks signatures, link continuity, the delegation flag, validity at a given time, and channel scope. (stateless, given the time)
-- A chain presented in a grant or a card is evaluated at that envelope's own timestamp, so every peer reaches the same verdict. A delegation that expires later does not end a membership; removal does. (node)
+- The creator's chain is in the genesis, so a channel made by an agent records the agent's owner like a grant does. A chain limited to listed channels cannot name a channel whose ID depends on it; such a delegate creates no channel.
+- A chain presented in a genesis, a grant, or a card is evaluated at that envelope's own timestamp, so every peer reaches the same verdict. A delegation that expires later does not end a membership; removal does. (node)
 
 ## Channels
 
 | Kind | ID | Members |
 |---|---|---|
-| Group | Hash of the `Genesis` (suite, creator, name, nonce, observers, hop limit) | Defined by ACL operations in the log, plus the creator and observers, who are permanent |
+| Group | Hash of the `Genesis` (suite, creator, the creator's KEM key and delegation chain, name, nonce, observers, hop limit) | Defined by ACL operations in the log, plus the creator and observers, who are permanent |
 | Direct | Hash of the two member keys in sorted order | Exactly those two keys |
 
 The suite tag of the ID is the channel's pinned suite.

@@ -37,6 +37,8 @@ pub struct Member {
 #[derive(Clone, Debug)]
 pub(crate) enum Op {
     Create {
+        owner: PublicKey,
+        kind: Option<ParticipantKind>,
         creator_kem: KemPublicKey,
         observers: Vec<(PublicKey, KemPublicKey)>,
     },
@@ -261,6 +263,8 @@ impl AclGraph {
                     });
                 let removal = match &entry.op {
                     Op::Create {
+                        owner,
+                        kind,
                         creator_kem,
                         observers,
                     } => {
@@ -275,9 +279,9 @@ impl AclGraph {
                                 role: Role::Admin,
                                 history: HistoryAccess::Full,
                                 kem_key: creator_kem.clone(),
-                                owner: entry.author.clone(),
+                                owner: owner.clone(),
                                 permanent: true,
-                                kind: None,
+                                kind: *kind,
                                 admitted_by: id.clone(),
                                 role_by: id.clone(),
                             },
@@ -429,6 +433,8 @@ mod tests {
 
     fn create() -> Op {
         Op::Create {
+            owner: key(A),
+            kind: None,
             creator_kem: kem(A),
             observers: Vec::new(),
         }
@@ -437,6 +443,8 @@ mod tests {
     /// Genesis naming key 7 as observer.
     fn watched() -> Op {
         Op::Create {
+            owner: key(A),
+            kind: None,
             creator_kem: kem(A),
             observers: vec![(key(7), kem(7))],
         }
