@@ -153,13 +153,25 @@ approval_mode = "prompt"
     )
     .unwrap();
 
+    // No state directory is named, so the default one is resolved. It is
+    // looked up under a home of the test's own: resolving it moves a state
+    // directory found at the location of earlier versions.
+    let home = tempfile::tempdir().unwrap();
     let run = || {
-        assert_cmd::cargo::cargo_bin_cmd!("airc")
+        let mut command = assert_cmd::cargo::cargo_bin_cmd!("airc");
+        command
             .current_dir(&root)
-            .env_remove("AIRC_STATE_DIR")
-            .args(["codex", "init", "--json"])
-            .output()
-            .unwrap()
+            .env("HOME", home.path())
+            .args(["codex", "init", "--json"]);
+        for name in [
+            "AIRC_STATE_DIR",
+            "XDG_STATE_HOME",
+            "XDG_DATA_HOME",
+            "XDG_CONFIG_HOME",
+        ] {
+            command.env_remove(name);
+        }
+        command.output().unwrap()
     };
     let outcome = run();
     assert!(outcome.status.success());
@@ -197,6 +209,8 @@ approval_mode = "prompt"
     let result = serde_json::from_slice::<Value>(&outcome.stdout).unwrap();
     assert_eq!(result["result"]["config_changed"], false);
     assert_eq!(fs::read_to_string(&config).unwrap(), configured);
+    // Setup creates no state directory.
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
 
 #[test]
