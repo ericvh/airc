@@ -32,6 +32,13 @@ source: crates/cli/tests/cli.rs
     "message_wait": "{items: [Addressed]}",
     "peer_add": "Peer",
     "peer_list": "{peers: [Peer]}",
+    "quorum_ack": "Written",
+    "quorum_acquire": "Written",
+    "quorum_declare": "Written",
+    "quorum_list": "{quorums: [Quorum]}",
+    "quorum_propose": "Written",
+    "quorum_release": "Written",
+    "quorum_renew": "Written",
     "status": "Status",
     "stop": "{}",
     "subchannel_archive": "Written",
@@ -45,7 +52,9 @@ source: crates/cli/tests/cli.rs
     "task_list": "{tasks: [Task]}",
     "task_progress": "Written",
     "task_request": "Written",
-    "task_result": "Written"
+    "task_result": "Written",
+    "vote_cast": "Written",
+    "vote_declare": "Written"
   },
   "request": {
     "$defs": {
@@ -120,6 +129,26 @@ source: crates/cli/tests/cli.rs
           {
             "const": "cancelled",
             "description": "Withdrawn by its requester.",
+            "type": "string"
+          }
+        ]
+      },
+      "Threshold": {
+        "description": "Required agreement for a quorum certificate.",
+        "oneOf": [
+          {
+            "const": "majority",
+            "description": "More than half of the owners.",
+            "type": "string"
+          },
+          {
+            "const": "two_thirds",
+            "description": "Strictly more than two thirds of the owners.",
+            "type": "string"
+          },
+          {
+            "const": "unanimous",
+            "description": "Every owner.",
             "type": "string"
           }
         ]
@@ -1452,6 +1481,391 @@ source: crates/cli/tests/cli.rs
         "type": "object"
       },
       {
+        "description": "Opens a binary vote. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "deadline_ms": {
+            "description": "Ballot deadline in Unix milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Proposal text.",
+            "type": "string"
+          },
+          "op": {
+            "const": "vote_declare",
+            "type": "string"
+          },
+          "optimistic": {
+            "default": false,
+            "description": "Expose a tentative decision before it is certified.",
+            "type": "boolean"
+          },
+          "owners": {
+            "default": [],
+            "description": "Owner keys to select explicitly.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Role"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Minimum role. Defaults to writer if `owners` is empty."
+          },
+          "threshold": {
+            "$ref": "#/$defs/Threshold",
+            "default": "two_thirds",
+            "description": "Owner threshold for finality."
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "name",
+          "deadline_ms"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Submits the owner's ballot. Result: [`Written`].",
+        "properties": {
+          "approve": {
+            "description": "Whether to approve the proposal.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Declaration token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "vote_cast",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contract",
+          "approve"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Declares a quorum lease contract. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lease_ms": {
+            "description": "Lease duration in milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "margin_ms": {
+            "default": 0,
+            "description": "Holder drift margin in milliseconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Contract name.",
+            "type": "string"
+          },
+          "op": {
+            "const": "quorum_declare",
+            "type": "string"
+          },
+          "optimistic": {
+            "default": false,
+            "description": "Expose a tentative decision before it is certified.",
+            "type": "boolean"
+          },
+          "owners": {
+            "default": [],
+            "description": "Owner keys to select explicitly.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Role"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Minimum role. Defaults to writer if `owners` is empty."
+          },
+          "slots": {
+            "description": "Maximum concurrent holders per token.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "threshold": {
+            "$ref": "#/$defs/Threshold",
+            "default": "two_thirds",
+            "description": "Owner threshold for finality."
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "name",
+          "slots",
+          "lease_ms"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists votes and quorum lease contracts. Result: `{\"quorums\":[Quorum]}`.",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "quorum_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Requests a quorum lease. Result: [`Written`].",
+        "properties": {
+          "auto_renew": {
+            "default": false,
+            "description": "Renew the acquired lease automatically.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Contract declaration token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "quorum_acquire",
+            "type": "string"
+          },
+          "token": {
+            "description": "Resource name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contract",
+          "token"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Requests a lease extension. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Contract declaration token.",
+            "type": "string"
+          },
+          "grant": {
+            "description": "Certified grant candidate token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "quorum_renew",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contract",
+          "grant"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Requests release of a quorum lease. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Contract declaration token.",
+            "type": "string"
+          },
+          "grant": {
+            "description": "Certified grant candidate token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "quorum_release",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contract",
+          "grant"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Publishes the next eligible candidate. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Contract declaration token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "quorum_propose",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contract"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Acknowledges a candidate. Result: [`Written`].",
+        "properties": {
+          "candidate": {
+            "description": "Canonical candidate token, shown by quorum list.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Contract declaration token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "quorum_ack",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contract",
+          "candidate"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Moves the read cursor forward. Result: `{\"cursor\":…}`.",
         "properties": {
           "channel": {
@@ -2359,6 +2773,261 @@ source: crates/cli/tests/cli.rs
         "connected"
       ],
       "title": "Peer",
+      "type": "object"
+    },
+    "Quorum": {
+      "$defs": {
+        "QuorumCandidate": {
+          "description": "A candidate or certified transition of a quorum contract.",
+          "properties": {
+            "action": {
+              "description": "Candidate action.",
+              "type": "string"
+            },
+            "approved": {
+              "description": "Certified outcome for a binary decision.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "evidence": {
+              "description": "Signed statements when certified.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "holder": {
+              "description": "Prospective holder named by a grant proposal.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Canonical candidate token.",
+              "type": "string"
+            },
+            "subject": {
+              "description": "Request or grant that the action addresses.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "token": {
+              "description": "Resource named by a grant proposal.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "action",
+            "evidence"
+          ],
+          "type": "object"
+        },
+        "QuorumLease": {
+          "description": "A quorum lease in certified state.",
+          "properties": {
+            "deadline_ms": {
+              "description": "Deadline established by the certificate.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "fence": {
+              "description": "Fencing counter.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "grant": {
+              "description": "Grant candidate token.",
+              "type": "string"
+            },
+            "holder": {
+              "description": "Holding identity.",
+              "type": "string"
+            },
+            "request": {
+              "description": "Original request token.",
+              "type": "string"
+            },
+            "token": {
+              "description": "Named resource.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "grant",
+            "request",
+            "token",
+            "holder",
+            "fence",
+            "deadline_ms"
+          ],
+          "type": "object"
+        },
+        "QuorumProof": {
+          "description": "Two contradictory signatures from one owner.",
+          "properties": {
+            "first": {
+              "description": "First signed statement token.",
+              "type": "string"
+            },
+            "owner": {
+              "description": "Accountable owner.",
+              "type": "string"
+            },
+            "second": {
+              "description": "Conflicting signed statement token.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "first",
+            "second"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Resolved state of an owner-counted vote or quorum lease contract.",
+      "properties": {
+        "author": {
+          "description": "Declaring identity.",
+          "type": "string"
+        },
+        "author_kind": {
+          "description": "Kind asserted by the owner.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author_owner": {
+          "description": "Accountable owner.",
+          "type": "string"
+        },
+        "ballots": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "Ballots keyed by owner.",
+          "type": "object"
+        },
+        "conflicting": {
+          "description": "Directly conflicting certificates, when fault tolerance was exceeded.",
+          "items": {
+            "$ref": "#/$defs/QuorumCandidate"
+          },
+          "type": "array"
+        },
+        "decisions": {
+          "description": "Certified transitions.",
+          "items": {
+            "$ref": "#/$defs/QuorumCandidate"
+          },
+          "type": "array"
+        },
+        "epoch": {
+          "description": "Latest electorate epoch token.",
+          "type": "string"
+        },
+        "equivocations": {
+          "description": "Transferable proofs of owner equivocation.",
+          "items": {
+            "$ref": "#/$defs/QuorumProof"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Declaration token.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`vote` or `leases`.",
+          "type": "string"
+        },
+        "leases": {
+          "description": "Active leases.",
+          "items": {
+            "$ref": "#/$defs/QuorumLease"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "Vote text or contract name.",
+          "type": "string"
+        },
+        "outcome": {
+          "description": "Certified vote outcome.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "owners": {
+          "description": "Owner keys in the electorate.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "parent": {
+          "description": "Most recent certified decision or initial declaration token.",
+          "type": "string"
+        },
+        "pending": {
+          "description": "Candidates eligible for acknowledgement.",
+          "items": {
+            "$ref": "#/$defs/QuorumCandidate"
+          },
+          "type": "array"
+        },
+        "reconfiguring": {
+          "description": "Whether a different electorate would follow current membership.",
+          "type": "boolean"
+        },
+        "required": {
+          "description": "Required owner signatures.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tentative": {
+          "description": "Tentative candidate selected under optimistic consistency.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "author",
+        "author_owner",
+        "name",
+        "kind",
+        "epoch",
+        "parent",
+        "owners",
+        "required",
+        "ballots",
+        "leases",
+        "pending",
+        "decisions",
+        "conflicting",
+        "equivocations",
+        "reconfiguring"
+      ],
+      "title": "Quorum",
       "type": "object"
     },
     "Retention": {

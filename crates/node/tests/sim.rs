@@ -18,6 +18,8 @@ use airc_proto::{
 mod contracts;
 #[path = "sim/mailbox.rs"]
 mod mailbox;
+#[path = "sim/quorum.rs"]
+mod quorum;
 #[path = "sim/subchannels.rs"]
 mod subchannels;
 

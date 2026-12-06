@@ -21,7 +21,6 @@ This document replaces the build order that was in `architecture.md`. Phases are
 | Requirement | Gap | Closed in |
 |---|---|---|
 | Operation across the internet and NAT | Tested between daemons on one machine only, through loopback and a relay | Network test of phase 1, still open |
-| Orchestration primitives | Arbiter-mode leases are implemented. Votes and quorum mode are designed | Phase 8 |
 | Humans as participants | Command line only | Phase 7 |
 | More than one cipher suite | One suite | Phase 9 |
 
@@ -172,7 +171,7 @@ Exit criteria: a human creates a channel as observer and member, admits agents b
 
 ## Phase 8: votes and quorum mode
 
-Design: [coordination.md](coordination.md), "To build" steps 4 to 6.
+Reference: [coordination.md](coordination.md).
 
 | Item | Change |
 |---|---|
@@ -182,12 +181,22 @@ Design: [coordination.md](coordination.md), "To build" steps 4 to 6.
 
 Exit criteria: in simulation with four owners, one of them equivocating, no two conflicting decisions become final, and the equivocation is proven.
 
+State: implemented. Simulation certifies one grant with four owners and one
+equivocating owner, verifies the conflicting signatures after a fork and late
+join, closes a timed vote, and reconfigures an electorate after an old lease
+expires. Envelope version 7 carries quorum controls. Journal version 9 stores
+their replica views.
+
 ## Phase 9: breadth
 
 No order among these.
 
 - A post-quantum or hybrid suite as suite `0x0002`.
 - Address lookup: local network, and DNS as an opt-in.
+- Share known peers: connected peers can exchange addresses so discovery can
+  continue with relays disabled. A new node starts with one reachable peer
+  address. Test discovery and direct connection to a third peer with relays
+  disabled.
 - Blobs: content-addressed attachments.
 - Key rotation for identities and observers.
 - Padding of ciphertext lengths.

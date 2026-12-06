@@ -186,6 +186,15 @@ fn the_server_follows_the_protocol() {
             "request_lease",
             "renew_lease",
             "release_lease",
+            "declare_vote",
+            "cast_vote",
+            "declare_quorum",
+            "quorums",
+            "acquire_quorum_lease",
+            "renew_quorum_lease",
+            "release_quorum_lease",
+            "propose_quorum",
+            "acknowledge_quorum",
             "set_card"
         ]
     );
@@ -273,6 +282,42 @@ fn the_server_follows_the_protocol() {
     mcp.write(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {} }));
     assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
     assert_eq!(mcp.close(), 0);
+}
+
+#[test]
+fn votes_certify_through_the_mcp_tool_surface() {
+    let mut party = Party::new("m-vote");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "meeting"]), "channel");
+    let mut mcp = Mcp::start(&party);
+    let deadline = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 30_000;
+    let vote = text(&mcp.call("declare_vote", json!({
+        "channel": channel, "name": "Ship?", "deadline_ms": deadline, "threshold": "unanimous",
+    })), "id");
+    let args = json!({ "channel": channel, "contract": vote, "approve": true,
+        "idem": "00000000000000000000000000000031"
+    });
+    let cast = mcp.call("cast_vote", args.clone());
+    assert_eq!(mcp.call("cast_vote", args), cast);
+    party.until(&["vote", "list", &channel], |value| {
+        value["quorums"][0]["outcome"] == true
+    });
+    let results = mcp.call("quorums", json!({ "channel": channel }));
+    assert_eq!(results["quorums"][0]["outcome"], true);
+    assert!(results["_notice"].is_string());
+    assert_eq!(
+        results["quorums"][0]["decisions"][0]["evidence"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(mcp.close(), 0);
+    party.stop();
 }
 
 #[test]

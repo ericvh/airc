@@ -120,6 +120,12 @@ pub(crate) enum Command {
     /// Request, renew, and release coordination leases.
     #[command(subcommand)]
     Lease(LeaseCommand),
+    /// Open, cast, and inspect owner-counted votes.
+    #[command(subcommand)]
+    Vote(VoteCommand),
+    /// Manage leases and decisions certified by a quorum.
+    #[command(subcommand)]
+    Quorum(QuorumCommand),
     /// Publish and read self-descriptions.
     #[command(subcommand)]
     Card(CardCommand),
@@ -138,6 +144,140 @@ pub(crate) enum Command {
     /// tool is one operation of the running daemon. --json, --plain, and
     /// --quiet have no effect.
     Mcp,
+}
+
+#[derive(Args)]
+pub(crate) struct ElectorateArgs {
+    /// Select this owner explicitly. Repeatable.
+    #[arg(long, conflicts_with = "role")]
+    pub(crate) owner: Vec<String>,
+    /// Minimum electorate role, writer by default.
+    #[arg(long, value_enum)]
+    pub(crate) role: Option<RoleArg>,
+    /// Required owner agreement.
+    #[arg(long, value_enum, default_value = "two-thirds")]
+    pub(crate) threshold: ThresholdArg,
+    /// Display a tentative proposal while awaiting certification.
+    #[arg(long)]
+    pub(crate) optimistic: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum ThresholdArg {
+    Majority,
+    TwoThirds,
+    Unanimous,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum BallotArg {
+    Approve,
+    Reject,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum VoteCommand {
+    /// Open a vote on a proposal.
+    Declare {
+        /// Channel token.
+        channel: String,
+        /// Proposal text.
+        name: String,
+        /// Ballot deadline in Unix milliseconds.
+        #[arg(long)]
+        deadline_ms: u64,
+        #[command(flatten)]
+        electorate: ElectorateArgs,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Cast the owner's ballot.
+    Cast {
+        /// Channel token.
+        channel: String,
+        /// Vote declaration token.
+        contract: String,
+        /// How to vote.
+        #[arg(value_enum)]
+        ballot: BallotArg,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Inspect votes, ballots, and certified outcomes.
+    List {
+        /// Channel token.
+        channel: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum QuorumCommand {
+    /// Declare a quorum lease contract.
+    Declare {
+        /// Channel token.
+        channel: String,
+        /// Contract name.
+        name: String,
+        /// Maximum concurrent holders per token.
+        #[arg(long, default_value_t = 1)]
+        slots: u16,
+        /// Lease duration in milliseconds.
+        #[arg(long)]
+        lease_ms: u64,
+        /// Holder drift margin in milliseconds.
+        #[arg(long, default_value_t = 0)]
+        margin_ms: u64,
+        #[command(flatten)]
+        electorate: ElectorateArgs,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Inspect quorum contracts, candidate IDs, and evidence.
+    List {
+        /// Channel token.
+        channel: String,
+    },
+    /// Request a lease of one resource.
+    Acquire {
+        #[command(flatten)]
+        action: QuorumAction,
+        /// Resource name.
+        token: String,
+        /// Automatically renew if this identity obtains the lease.
+        #[arg(long)]
+        auto_renew: bool,
+    },
+    /// Request a lease extension.
+    Renew(QuorumLeaseAction),
+    /// Release a lease.
+    Release(QuorumLeaseAction),
+    /// Publish the next eligible candidate.
+    Propose(QuorumAction),
+    /// Acknowledge a candidate shown by quorum list.
+    Ack {
+        #[command(flatten)]
+        action: QuorumAction,
+        /// Canonical candidate token.
+        candidate: String,
+    },
+}
+
+#[derive(Args)]
+pub(crate) struct QuorumAction {
+    /// Channel token.
+    pub(crate) channel: String,
+    /// Contract declaration token.
+    pub(crate) contract: String,
+    #[command(flatten)]
+    pub(crate) idem: Idem,
+}
+
+#[derive(Args)]
+pub(crate) struct QuorumLeaseAction {
+    #[command(flatten)]
+    pub(crate) action: QuorumAction,
+    /// Certified grant token.
+    pub(crate) grant: String,
 }
 
 #[derive(Subcommand)]

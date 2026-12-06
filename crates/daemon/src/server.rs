@@ -24,6 +24,7 @@ use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Saved};
 use crate::text;
 
 mod history;
+mod quorum;
 
 /// How often the node is advanced.
 const TICK: Duration = Duration::from_millis(500);
@@ -420,6 +421,7 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
             Some(text::message(source)),
             mention_strings(targets),
         ),
+        Body::Quorum(op) => quorum::describe(op),
         Body::Sealed(_) => ("sealed", String::new(), None, vec![]),
     }
 }
@@ -1543,6 +1545,15 @@ impl Shared {
                 tasks.retain(|task| state.is_none_or(|wanted| task.state == wanted));
                 Ok(json!({ "tasks": tasks }))
             }
+            request @ (Request::VoteDeclare { .. }
+            | Request::VoteCast { .. }
+            | Request::QuorumDeclare { .. }
+            | Request::QuorumList { .. }
+            | Request::QuorumAcquire { .. }
+            | Request::QuorumRenew { .. }
+            | Request::QuorumRelease { .. }
+            | Request::QuorumPropose { .. }
+            | Request::QuorumAck { .. }) => self.handle_quorum(request),
             Request::ContractDeclare {
                 channel: token,
                 name,

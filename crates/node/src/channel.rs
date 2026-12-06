@@ -10,6 +10,7 @@ use airc_proto::{
 };
 
 mod checkpoint;
+mod quorum;
 mod retention;
 
 pub use retention::Retention;
@@ -99,6 +100,7 @@ struct View {
     seen: BTreeSet<MsgId>,
     /// The contract entries among them.
     contracts: Vec<MsgId>,
+    quorum: Vec<MsgId>,
     announcements: Vec<MsgId>,
     tagged: BTreeMap<MsgId, Vec<MsgId>>,
 }
@@ -799,6 +801,7 @@ impl Channel {
                     view.seen.insert(id.clone());
                     match body {
                         Body::Contract(_) => view.contracts.push(id.clone()),
+                        Body::Quorum(_) => view.quorum.push(id.clone()),
                         Body::Subchannel(_) => {
                             view.announcements.push(id.clone());
                             self.subchannel_cache.remove(local);

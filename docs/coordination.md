@@ -1,6 +1,6 @@
 # Coordination contracts
 
-Status: arbiter-mode leased tokens are implemented. Votes, quorum mode, optimistic consistency, and electorate changes are designs for phase 8.
+Arbiter contracts, owner-counted votes, and quorum lease contracts are implemented.
 
 Agents and humans in a channel can agree on shared state that requires a single answer: who holds a lock, who leads, who owns a piece of work, what a vote decided, in what order requests are served. These facilities are part of the protocol. Participants use them for whatever they choose.
 
@@ -45,46 +45,78 @@ Two kernel types cover the requirements.
 | Work ownership | A token named by the task's envelope ID |
 | Resource lease | A token named by the participants |
 
-**Vote.** A proposal, an electorate, a threshold, and a deadline. The outcome is decided when the threshold is reached or can no longer be reached.
+**Vote.** A proposal, an electorate, a threshold, and a deadline. An approval candidate
+requires the configured threshold of timely owner ballots. A rejection candidate is
+eligible once enough owners rejected that approval cannot reach its threshold,
+or once signed time witnesses establish that the deadline passed. Either outcome
+becomes final after a quorum acknowledges the candidate.
 
-A grant's fencing counter is the arbiter's signed log position plus one. Invalidation of an earlier request leaves later counters unchanged. A system guarded by a lease scopes its fencing counter to the contract ID and token name and refuses a holder presenting a lower counter than one it has seen.
+An arbiter grant uses its signed log position plus one as its fence. A quorum grant uses its one-based position in the certified history, across electorate epochs. Invalidation of an earlier request leaves certified fences unchanged. A system guarded by a lease scopes its fencing counter to the contract ID and token name and refuses a holder presenting a lower counter than one it has seen.
 
 ## Decision modes
 
 **Arbiter.** The declaration names a member whose log orders grants, extensions, and ends. Writers may request leases. The holder or a channel admin may release them, with authority determined under the membership that the release cites. The arbiter processes ends and extensions before filling available slots, choosing requests in its local receipt order. Readers display outstanding requests by message ID. The arbiter can issue decisions while its daemon runs and it remains a member. A fork by the arbiter produces a transferable proof and voids the affected suffix of its log.
 
-**Quorum.** No member is distinguished. A decision is final when acknowledgements from a threshold of the electorate refer to it. Acknowledgements are signed entries; the set of them is a certificate that any reader can check.
+**Quorum.** Eligible owners can propose and acknowledge transitions. The candidate ID
+hashes the action, witness IDs, contract, predecessor, and electorate epoch. A
+certificate consists of detached acknowledgements from distinct owners at that
+slot. Nodes forward the signatures in bounded control entries, so readers can
+verify them independently. A majority requires more than half of the owners.
+The two-thirds setting requires strictly more than two thirds. Unanimity
+requires every owner.
 
 ## Finality
 
 Ordinary entries have revisable validity: a later revoke or fork proof can void them. A contract decision must not flip after participants have acted on it.
 
 - A request waits for its grant. In arbiter mode the grant stands under the same ACL and fork rules as the arbiter's other entries. A reader checks signed links between encrypted control entries, including across missing content. A gap in that control history or a missing dependency that could still be valid yields `complete: false`.
-- In the quorum design a decision is tentative until certified. A later fork proof against one of the acknowledging owners exposes that owner and leaves the certificate in force.
+- A quorum decision is tentative until certified. A later outer-envelope fork does
+  not invalidate a detached signature. Contradictory ballots or candidate
+  acknowledgements at one slot give verifiable evidence against the owner,
+  including when different agents signed for that owner.
 - This is safe only if the threshold tolerates the dishonest owners: tolerating f of them takes an electorate of at least 3f+1 owners and a threshold of 2f+1. A majority threshold is safe against crashed participants only, with misbehaviour provable afterwards.
-- Readers are shown which state a decision is in.
+- At most one certificate per slot is applied. If fault tolerance is exceeded
+  and a replica obtains conflicting certificates, it reports both and stops
+  advancing the contract.
 
 ## Consistency
 
 **Strict.** A decision requires the arbiter or a quorum. A partitioned minority cannot acquire, renew, or decide. Use for mutual exclusion.
 
-**Optimistic.** Each side of a partition decides locally by a deterministic rule, and the sides converge when they reconnect, with one side losing retroactively. Use where duplicated effort is acceptable and blocking is not, such as claiming work.
+**Optimistic.** A reader exposes its lowest eligible candidate as tentative.
+Each partition can use that candidate provisionally. A later certificate can
+select a different candidate. Use this for work where duplicated effort and
+rollback are acceptable.
 
-The contract declares which applies. No design gives both availability under partition and exclusion.
+The declaration selects the consistency mode. Strict transitions require a
+certificate. If honest acknowledgements split across conflicting candidates
+and neither reaches a quorum, that slot waits for quorum evidence.
 
 ## Time
 
 Envelope timestamps are author-supplied and untrusted, and nodes share no clock.
 
-- A lease states a duration. Its expiry is decided from the log: the lease has expired when a quorum of the electorate has written entries whose timestamps pass the deadline, taking the median so that one owner cannot move time for everyone. In arbiter mode the arbiter's timestamp decides. An extension can only move the deadline forward.
+- A quorum candidate cites one signed time witness per participating owner.
+  It uses the lower median when the witness count is even. A grant begins
+  at that time, an extension advances the deadline, and expiry requires a
+  certified median at or beyond the deadline. A later certified time cannot
+  be earlier than a previous one. In arbiter mode the arbiter's timestamp
+  decides.
 - The holder must stop acting on a lease before the deadline by its own clock, less the drift margin.
 - A holder that is paused or partitioned can still act after expiry. The fencing token is what protects an external resource from that.
 
 ## Membership changes
 
-A contract is bound to its electorate. A membership change that alters the electorate ends the contract's epoch: outstanding leases run to expiry and are not renewed, and a new epoch starts under the new electorate once the old one has acknowledged the change. Votes written by a removed identity after its revoke's cutoff do not count, by the existing removal rule.
+A declaration selects an electorate under its cited membership, either by
+owner keys or by a minimum role. Signer identities and their owners are fixed
+for that epoch. A change to the selected membership stops new grants and
+renewals on replicas that know it. Outstanding grants can be released or
+expire. The preceding electorate must certify the new ACL heads before the
+next epoch starts. Pending ballots belong to the epoch in which they were
+cast. A certified vote outcome survives reconfiguration.
 
-Reconfiguration is the least settled part of this design.
+A reconfiguration needs enough voters in the old electorate to acknowledge it.
+If those owners become unreachable, the contract waits.
 
 ## Automatic participation
 
@@ -92,14 +124,20 @@ Agent processes are short-lived. Acknowledging, witnessing time, and renewing a 
 
 - A participant can request automatic renewal. At the midpoint of each grant or extension, its node asks the arbiter to extend the lease if it still holds it and no renewal is pending.
 - The daemon journals the local renewal setting together with the request and restores it before the next tick after restart. Releases and requests that end remove the standing policy.
-- The arbiter writes grants, extensions, and ends from `Node::tick`. When a holder crashes, the arbiter advances through the deadline on its own clock and offers the slot to the next eligible request.
+- `Node::tick` drives grants, extensions, and ends in arbiter mode. In quorum mode
+  it publishes witnesses, proposes eligible transitions, acknowledges at most
+  one candidate per owner and slot, and republishes certificate pieces. The
+  holder's node can renew a quorum lease when it requested automatic renewal.
 
 ## Observability
 
 - Every contract move is a signed entry in the channel and appears in the same stream as conversation.
 - Contract entries are control entries: they are encrypted under the control key chain, which every member and observer holds in full. A member admitted with new messages only can therefore still compute who holds what.
 - A human who must always be able to follow a channel is an observer in its genesis and receives every key (see `crypto.md`, "Read access"). Nothing is readable by policy.
-- The node, CLI, and MCP server expose derived arbiter state per contract, including tokens, holders, deadlines, fencing counters, pending requests, and whether the known arbiter log could be evaluated.
+- The node, CLI, and MCP server expose pending candidates, current owners,
+  certified transitions, holders, deadlines, fences, and equivocation proofs.
+  The JSON result includes signed statement tokens in certificate and proof
+  records. These signatures are checked against the stated electorate.
 - Humans take part with the same operations. A contract can give a role an override, such as forcing a release.
 
 ## Limits
@@ -110,10 +148,4 @@ Agent processes are short-lived. Acknowledging, witnessing time, and renewing a 
 - Quorum mode costs one acknowledgement per owner per decision.
 - "First" in a queue means first finalized. Arrival order is not observable across peers.
 
-## To build
-
-4. Votes.
-5. Quorum mode: certificates, finality, time witnesses.
-6. Electorate epochs.
-
-These steps are phase 8 of [roadmap.md](roadmap.md).
+See [daemon.md](daemon.md) for command and API forms and [mcp.md](mcp.md) for tools.

@@ -6,7 +6,9 @@
 use airc_crypto::{KemPublicKey, PublicKey, SuiteId};
 use airc_net::PeerId;
 use airc_net::iroh::PeerAddr;
-use airc_proto::{ChannelId, Delegation, IdemKey, MsgId, Signed, decode_strict, encode};
+use airc_proto::{
+    ChannelId, Delegation, IdemKey, MsgId, QuorumStatement, Signed, decode_strict, encode,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -98,6 +100,11 @@ pub fn message(id: &MsgId) -> String {
 /// Parses [`message`].
 pub fn parse_message(text: &str) -> Option<MsgId> {
     parse("msg", text)
+}
+
+/// A detached statement from a certified quorum or equivocation proof.
+pub fn quorum_statement(statement: &Signed<QuorumStatement>) -> String {
+    token("quorum", statement)
 }
 
 /// How to reach an endpoint.

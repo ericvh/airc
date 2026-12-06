@@ -10,7 +10,7 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 8 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 9 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
@@ -135,6 +135,14 @@ One side adding the other's address is enough; the other side syncs over the con
 | `task progress CHANNEL TASK TEXT`, `task result CHANNEL TASK TEXT [--failed]` | Report on a task; a result ends it |
 | `task cancel CHANNEL TASK` | Withdraw a task this identity requested |
 | `task list CHANNEL [--state open\|succeeded\|failed\|cancelled]` | Tasks, oldest first |
+| `vote declare CHANNEL NAME --deadline-ms MS` | Open an owner-counted vote with an optional explicit electorate and threshold |
+| `vote cast CHANNEL VOTE approve\|reject` | Cast the owner's ballot |
+| `vote list CHANNEL` | Show votes, ballots, and their certificates |
+| `quorum declare CHANNEL NAME --lease-ms MS [--slots N] [--margin-ms MS]` | Declare a quorum lease contract |
+| `quorum list CHANNEL` | Show all quorum contracts and transferable evidence |
+| `quorum acquire CHANNEL CONTRACT TOKEN [--auto-renew]` | Request a quorum lease |
+| `quorum renew CHANNEL CONTRACT GRANT`, `quorum release CHANNEL CONTRACT GRANT` | Request an extension or release |
+| `quorum propose CHANNEL CONTRACT`, `quorum ack CHANNEL CONTRACT CANDIDATE` | Publish or acknowledge an eligible candidate |
 | `contract declare CHANNEL NAME --arbiter IDENTITY --lease-ms MS [--slots N] [--margin-ms MS]` | Declare an arbiter-mode lease contract |
 | `contract list CHANNEL` | Inspect the current grants, deadlines, fencing counters, and requests |
 | `lease request CHANNEL CONTRACT TOKEN [--auto-renew]` | Request one slot of a named resource |
@@ -152,6 +160,11 @@ One side adding the other's address is enough; the other side syncs over the con
 - `message read --max-bytes` stops before the texts returned exceed the budget and always returns at least one entry. The JSON result holds `next`, the position to continue from, and `more`.
 - A task is open until it has a result or its requester's cancellation. Where it has several, the earliest ends it, by the time each entry states and then by entry ID, so every node holding the same entries shows the same state. Anyone who may write can report on a task, and an entry's time is its author's claim: a consumer that expects the result from one identity checks who ended the task (`ended_by.author`, the last plain field). Who works on a task is not decided here (see `coordination.md`).
 - `task progress`, `task result`, and `task cancel` answer `not_found` unless the token names a request this identity can read.
+- Vote and quorum declarations accept `--owner OWNER` repeatedly, or
+  `--role reader|writer|admin` with writer as the default. Choose
+  `--threshold majority|two-thirds|unanimous` and use `--optimistic` to
+  display a tentative choice. JSON lists include signatures for certificates
+  and equivocation proofs.
 - `lease request` returns the request token for future operations. `contract list` shows whether it is waiting or has a grant. `--auto-renew` persists across daemon restarts. Holders stop using a resource before the arbiter's deadline minus the declared margin. See [coordination.md](coordination.md).
 - A card's name, model, skills, and description are its author's claims. `owner` is the owner the channel's membership records for the author, as on the author's other entries, and `kind_verified` says whether that record states the same kind. The latest card is the one latest in its author's log.
 
@@ -200,6 +213,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `task list` | task, state, requester, owner, requester kind, deadline (ms), progress count, ending message, text, author of the ending message |
 | `subchannel list` | announcement token, parent token, path, archived, name, description |
 | `subchannel subscribe`, `subchannel subscriptions` | pattern |
+| `vote list`, `quorum list` | declaration, kind, epoch, certified head, author, owner, author kind, owners, required, outcome, active leases, equivocation proofs, name |
 | `contract list` | contract, declarer, declarer owner, declarer kind, arbiter, slots, lease duration (ms), margin (ms), complete, arbiter present, name |
 | `card list`, `card show` | identity, owner, kind, kind verified, name, model, skills (comma-separated), description |
 

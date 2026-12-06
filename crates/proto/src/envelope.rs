@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// Wire version of [`Envelope`].
-pub const PROTOCOL_VERSION: u8 = 6;
+pub const PROTOCOL_VERSION: u8 = 7;
 
 /// One entry in an author's log of one channel.
 ///

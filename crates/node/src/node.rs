@@ -18,6 +18,7 @@ use crate::subchannel::Subscription;
 
 mod checkpoint;
 mod history;
+mod quorum;
 mod subchannels;
 mod sync;
 
@@ -1009,7 +1010,11 @@ impl Node {
         if self.locals[me].agent
             && !matches!(
                 body,
-                Body::Acl(_) | Body::Contract(_) | Body::Subchannel(_) | Body::SubMention { .. }
+                Body::Acl(_)
+                    | Body::Contract(_)
+                    | Body::Quorum(_)
+                    | Body::Subchannel(_)
+                    | Body::SubMention { .. }
             )
         {
             let registry = self.registry.clone();
@@ -1570,6 +1575,7 @@ impl Node {
     pub fn tick(&mut self, now_ms: u64) {
         self.maintain(now_ms);
         self.coordinate(now_ms);
+        self.coordinate_quorums(now_ms);
     }
 
     /// Derived state of the contracts of `channel` as `me` reads them.

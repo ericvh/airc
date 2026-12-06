@@ -50,6 +50,36 @@ pub enum History {
     Full,
 }
 
+/// Required agreement for a quorum certificate.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Threshold {
+    /// More than half of the owners.
+    Majority,
+    /// Strictly more than two thirds of the owners.
+    #[default]
+    TwoThirds,
+    /// Every owner.
+    Unanimous,
+}
+
+/// Shared parameters for owner-counted decisions.
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct QuorumOptions {
+    /// Owner keys to select explicitly.
+    #[serde(default)]
+    pub owners: Vec<String>,
+    /// Minimum role. Defaults to writer if `owners` is empty.
+    #[serde(default)]
+    pub role: Option<Role>,
+    /// Owner threshold for finality.
+    #[serde(default)]
+    pub threshold: Threshold,
+    /// Expose a tentative decision before it is certified.
+    #[serde(default)]
+    pub optimistic: bool,
+}
+
 /// A request. `idem` is a retry key of 32 hexadecimal digits: a repeated
 /// request with the same key takes effect once. The daemon picks a random
 /// key when it is absent.
@@ -490,6 +520,119 @@ pub enum Request {
         /// The channel.
         channel: String,
     },
+    /// Opens a binary vote. Result: [`Written`].
+    VoteDeclare {
+        /// Channel token.
+        channel: String,
+        /// Proposal text.
+        name: String,
+        /// Ballot deadline in Unix milliseconds.
+        deadline_ms: u64,
+        /// Electorate and consistency.
+        #[serde(flatten)]
+        options: QuorumOptions,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Submits the owner's ballot. Result: [`Written`].
+    VoteCast {
+        /// Channel token.
+        channel: String,
+        /// Declaration token.
+        contract: String,
+        /// Whether to approve the proposal.
+        approve: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Declares a quorum lease contract. Result: [`Written`].
+    QuorumDeclare {
+        /// Channel token.
+        channel: String,
+        /// Contract name.
+        name: String,
+        /// Maximum concurrent holders per token.
+        slots: u16,
+        /// Lease duration in milliseconds.
+        lease_ms: u64,
+        /// Holder drift margin in milliseconds.
+        #[serde(default)]
+        margin_ms: u64,
+        /// Electorate and consistency.
+        #[serde(flatten)]
+        options: QuorumOptions,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists votes and quorum lease contracts. Result: `{"quorums":[Quorum]}`.
+    QuorumList {
+        /// Channel token.
+        channel: String,
+    },
+    /// Requests a quorum lease. Result: [`Written`].
+    QuorumAcquire {
+        /// Channel token.
+        channel: String,
+        /// Contract declaration token.
+        contract: String,
+        /// Resource name.
+        token: String,
+        /// Renew the acquired lease automatically.
+        #[serde(default)]
+        auto_renew: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Requests a lease extension. Result: [`Written`].
+    QuorumRenew {
+        /// Channel token.
+        channel: String,
+        /// Contract declaration token.
+        contract: String,
+        /// Certified grant candidate token.
+        grant: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Requests release of a quorum lease. Result: [`Written`].
+    QuorumRelease {
+        /// Channel token.
+        channel: String,
+        /// Contract declaration token.
+        contract: String,
+        /// Certified grant candidate token.
+        grant: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Publishes the next eligible candidate. Result: [`Written`].
+    QuorumPropose {
+        /// Channel token.
+        channel: String,
+        /// Contract declaration token.
+        contract: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Acknowledges a candidate. Result: [`Written`].
+    QuorumAck {
+        /// Channel token.
+        channel: String,
+        /// Contract declaration token.
+        contract: String,
+        /// Canonical candidate token, shown by quorum list.
+        candidate: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
     /// Moves the read cursor forward. Result: `{"cursor":…}`.
     MessageAck {
         /// The channel.
@@ -879,6 +1022,96 @@ pub struct LeaseRequest {
     pub identity: String,
 }
 
+/// Resolved state of an owner-counted vote or quorum lease contract.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Quorum {
+    /// Declaration token.
+    pub id: String,
+    /// Declaring identity.
+    pub author: String,
+    /// Accountable owner.
+    pub author_owner: String,
+    /// Kind asserted by the owner.
+    pub author_kind: Option<String>,
+    /// Vote text or contract name.
+    pub name: String,
+    /// `vote` or `leases`.
+    pub kind: String,
+    /// Latest electorate epoch token.
+    pub epoch: String,
+    /// Most recent certified decision or initial declaration token.
+    pub parent: String,
+    /// Owner keys in the electorate.
+    pub owners: Vec<String>,
+    /// Required owner signatures.
+    pub required: usize,
+    /// Ballots keyed by owner.
+    pub ballots: std::collections::BTreeMap<String, bool>,
+    /// Certified vote outcome.
+    pub outcome: Option<bool>,
+    /// Active leases.
+    pub leases: Vec<QuorumLease>,
+    /// Candidates eligible for acknowledgement.
+    pub pending: Vec<QuorumCandidate>,
+    /// Tentative candidate selected under optimistic consistency.
+    pub tentative: Option<String>,
+    /// Certified transitions.
+    pub decisions: Vec<QuorumCandidate>,
+    /// Directly conflicting certificates, when fault tolerance was exceeded.
+    pub conflicting: Vec<QuorumCandidate>,
+    /// Transferable proofs of owner equivocation.
+    pub equivocations: Vec<QuorumProof>,
+    /// Whether a different electorate would follow current membership.
+    pub reconfiguring: bool,
+}
+
+/// A quorum lease in certified state.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct QuorumLease {
+    /// Grant candidate token.
+    pub grant: String,
+    /// Original request token.
+    pub request: String,
+    /// Named resource.
+    pub token: String,
+    /// Holding identity.
+    pub holder: String,
+    /// Fencing counter.
+    pub fence: u64,
+    /// Deadline established by the certificate.
+    pub deadline_ms: u64,
+}
+
+/// A candidate or certified transition of a quorum contract.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct QuorumCandidate {
+    /// Canonical candidate token.
+    pub id: String,
+    /// Candidate action.
+    pub action: String,
+    /// Certified outcome for a binary decision.
+    pub approved: Option<bool>,
+    /// Request or grant that the action addresses.
+    pub subject: Option<String>,
+    /// Resource named by a grant proposal.
+    pub token: Option<String>,
+    /// Prospective holder named by a grant proposal.
+    pub holder: Option<String>,
+    /// Signed statements when certified.
+    pub evidence: Vec<String>,
+}
+
+/// Two contradictory signatures from one owner.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct QuorumProof {
+    /// Accountable owner.
+    pub owner: String,
+    /// First signed statement token.
+    pub first: String,
+    /// Conflicting signed statement token.
+    pub second: String,
+}
+
 /// Result type of each operation, by the operation's `op` value. A name in
 /// braces is an object with that one field holding a list of the type.
 pub const RESULTS: &[(&str, &str)] = &[
@@ -922,6 +1155,15 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("lease_request", "Written"),
     ("lease_renew", "Written"),
     ("lease_release", "Written"),
+    ("vote_declare", "Written"),
+    ("vote_cast", "Written"),
+    ("quorum_declare", "Written"),
+    ("quorum_list", "{quorums: [Quorum]}"),
+    ("quorum_acquire", "Written"),
+    ("quorum_renew", "Written"),
+    ("quorum_release", "Written"),
+    ("quorum_propose", "Written"),
+    ("quorum_ack", "Written"),
     ("card_set", "Written"),
     ("card_list", "{cards: [Card]}"),
 ];
@@ -953,6 +1195,7 @@ pub fn schema() -> serde_json::Value {
             "Addressed": schema_for!(Addressed),
             "Task": schema_for!(Task),
             "Contract": schema_for!(Contract),
+            "Quorum": schema_for!(Quorum),
             "Card": schema_for!(Card),
         },
     })

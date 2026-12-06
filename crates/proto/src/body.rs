@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::encoding::{check_max, encode, framed};
 use crate::{
-    ChannelId, Delegation, Error, KeyUpdate, MsgId, ParticipantKind, Result, Sealed, Signed, SubOp,
-    TransportKind, limits,
+    ChannelId, Delegation, Error, KeyUpdate, MsgId, ParticipantKind, QuorumOp, Result, Sealed,
+    Signed, SubOp, TransportKind, limits,
 };
 
 const GENESIS_DOMAIN: &str = "airc/channel/v1";
@@ -491,6 +491,8 @@ pub enum Body {
         /// Signed addressees of the tagged entry.
         targets: Vec<MentionTarget>,
     },
+    /// An owner-counted vote or quorum contract move.
+    Quorum(QuorumOp),
 }
 
 impl Body {
@@ -504,6 +506,7 @@ impl Body {
             }
             Body::SubMention { source, .. } => Some(source),
             Body::Request { .. }
+            | Body::Quorum(_)
             | Body::Subchannel(_)
             | Body::Acl(_)
             | Body::Card(_)
@@ -554,6 +557,7 @@ impl Body {
             | Self::Card(_)
             | Self::KeyRequest { .. }
             | Self::Contract(_)
+            | Self::Quorum(_)
             | Self::Subchannel(_)
             | Self::SubMention { .. } => true,
             Self::Sealed(sealed) => sealed.chain == crate::Chain::Control,
@@ -697,6 +701,7 @@ impl Body {
                     AclOp::Leave | AclOp::Rekey(_) => {}
                 }
             }
+            Self::Quorum(op) => op.validate(channel)?,
             Self::Subchannel(op) => {
                 if channel.is_direct() {
                     return Err(Error::Invalid("sub-channel in a direct channel"));

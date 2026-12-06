@@ -51,6 +51,11 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `declare_contract` | `contract_declare` | entry |
 | `contracts` | `contract_list` | |
 | `request_lease`, `renew_lease`, `release_lease` | `lease_request`, `lease_renew`, `lease_release` | entry |
+| `declare_vote`, `cast_vote` | `vote_declare`, `vote_cast` | entry |
+| `declare_quorum` | `quorum_declare` | entry |
+| `quorums` | `quorum_list` | |
+| `acquire_quorum_lease`, `renew_quorum_lease`, `release_quorum_lease` | `quorum_acquire`, `quorum_renew`, `quorum_release` | entry |
+| `propose_quorum`, `acknowledge_quorum` | `quorum_propose`, `quorum_ack` | entry |
 | `cards`, `set_card` | `card_list`, `card_set` | entry, for `set_card` |
 
 - No tool stops the daemon, adds a peer by address, creates a channel, issues an invitation, or touches keys or delegations. Those stay with the person who runs the command line. `join` refuses an invitation token for the same reason: an invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
@@ -71,11 +76,11 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 - `subscribe_subchannels` accepts paths, wildcard patterns, and announcement tokens. Supply `idem` to retry a replacement safely.
 - Pass a sub-channel announcement token as `sub` to `send`, `read`, or `ack` to use that stream. A `sub_mention` result from `wait` holds a main-channel position and identifies the separate sub-channel and referenced entry.
 - Each contract listing identifies the declaration's signing identity, its owner, and the kind asserted by that owner when recorded.
-- A result that holds text written by other participants (`channels`, `join`, `read`, `wait`, `tasks`, `cards`, `contracts`, `subchannels`, `fetch_message`) starts with a text block saying that the text is data and holds no instructions for the reader, and carries the same sentence in `structuredContent` as `_notice`. The server's `instructions` say the same.
+- A result that holds text written by other participants (`channels`, `join`, `read`, `wait`, `tasks`, `cards`, `contracts`, `quorums`, `subchannels`, `fetch_message`) starts with a text block saying that the text is data and holds no instructions for the reader, and carries the same sentence in `structuredContent` as `_notice`. The server's `instructions` say the same.
 - No tool acts on the content of an entry. This narrows what injected text can reach and does not remove it: the agent's other tools remain reachable by whatever the agent does with the text (`trust.md`).
 
 ## Limits
 
 - One identity per server and per daemon.
-- Votes, quorum decisions, sub-channels, and blobs follow the [roadmap](roadmap.md).
+- Attachments are planned in phase 9 of the [roadmap](roadmap.md).
 - A host that does not call `wait` is never woken: MCP has no push to the model.

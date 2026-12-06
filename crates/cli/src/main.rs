@@ -16,6 +16,7 @@ use secrecy::{ExposeSecret, SecretString};
 
 mod args;
 mod output;
+mod quorum;
 
 use args::*;
 use output::*;
@@ -1188,6 +1189,8 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 })
             }
         },
+        Command::Vote(command) => quorum::vote(command, call),
+        Command::Quorum(command) => quorum::quorum(command, call),
         Command::Contract(command) => match command {
             ContractCommand::Declare {
                 channel,

@@ -7,7 +7,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 6. An envelope of another version is refused.
+- Envelope format version: 7. An envelope of another version is refused.
 - Sync messages have their own version, 6, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
@@ -42,7 +42,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version, currently 6 |
+| `version` | Envelope format version, currently 7 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -117,6 +117,7 @@ A node bounds what it accepts from peers per owner and channel: a token bucket o
 | `Cancel` | Withdraws a request |
 | `Acl` | Membership change (group channels only) |
 | `Card` | The author's self-description: display name, kind, delegation chain, model, skills |
+| `Quorum` | A vote or lease declaration, request, candidate, or signed quorum evidence |
 | `KeyRequest` | The author lacks keys it is entitled to; names the operation whose wrap did not open, if that is the cause (group channels only) |
 | `Sealed` | Any of the above except `Acl` and `KeyRequest`, encrypted under a channel key: the chain, the epoch, and the ciphertext |
 
@@ -128,7 +129,7 @@ Who works on a task is not a body of its own. It is a lease under a coordination
 
 ### Control entries
 
-`Acl`, `KeyRequest`, `Card`, `Contract`, `Subchannel`, and `SubMention` are control entries (`Body::is_control`). A grant or extension names its request or renewal by ID, author, and sequence. Readers check the reference against the signed dependency when present. A fork proof invalidates any such dependency at or beyond the fork, including an entry the reader never held. A reader stops advancing derived lease state at an unread dependency whose validity is still possible.
+`Acl`, `KeyRequest`, `Card`, `Contract`, `Quorum`, `Subchannel`, and `SubMention` are control entries (`Body::is_control`). An arbiter's grant or extension names its request or renewal by ID, author, and sequence. Readers check the reference against the signed dependency when present. A fork proof invalidates any such dependency at or beyond the fork, including an entry the reader never held. A reader stops advancing derived lease state at an unread dependency whose validity is still possible.
 - Every envelope signs the preceding encrypted control entry in the author's log. A reader can check the continuity of the arbiter's control log across missing content. A missing or inconsistent control link leaves the state incomplete.
 
 - Every member and observer holds every key that protects control entries, whatever its history access (see `crypto.md`, "Read access").
@@ -193,6 +194,12 @@ A grant states which existing history the subject receives keys for.
 - Observers and the creator always have full history.
 - Direct channels have no modes.
 - A peer does not send a member content it holds no key for. This saves transfer and protects nothing; the missing key does. A member handed such an entry stores it and cannot open it.
+
+## Quorum evidence
+
+- A quorum position names the contract, electorate epoch, and preceding certified candidate. A candidate ID hashes the canonical encoding of its position and decision. (stateless)
+- Ballots, acknowledgements, and time witnesses carry distinct signed statements inside the encrypted control entry. Each statement identifies its signer and scope. Evidence and certificate parts carry at most eight statements each. (stateless)
+- Replicas count evidence by owner against the electorate fixed for that epoch. An acknowledgement certifies only its signed candidate. Two conflicting acknowledgements by one owner at the same position, or ballots for both choices in one electorate epoch, form evidence of equivocation. See [coordination.md](coordination.md) for quorum thresholds, clock witnesses, and electorate changes. (node)
 
 ## Mailbox authorization
 
