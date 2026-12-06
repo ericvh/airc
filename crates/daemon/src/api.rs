@@ -427,6 +427,53 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Reads top-level messages and their summaries. Result: [`TimelinePage`].
+    MessageTimeline {
+        /// Channel token.
+        channel: String,
+        /// Optional sub-channel token.
+        #[serde(default)]
+        sub: Option<String>,
+        /// Exclusive upper read position.
+        #[serde(default)]
+        before: Option<u64>,
+        /// Exclusive lower read position.
+        #[serde(default)]
+        after: Option<u64>,
+        /// Maximum messages, 1 through 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Reads the thread containing a message. Result: [`ThreadPage`].
+    MessageThread {
+        /// Channel token.
+        channel: String,
+        /// Root or reply token.
+        message: String,
+        /// Exclusive upper reply position.
+        #[serde(default)]
+        before: Option<u64>,
+        /// Exclusive lower reply position.
+        #[serde(default)]
+        after: Option<u64>,
+        /// Maximum replies, 1 through 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Adds or removes one emoji on a readable message. Result: [`Written`].
+    MessageReact {
+        /// Channel token.
+        channel: String,
+        /// Message token.
+        message: String,
+        /// One Unicode emoji grapheme.
+        emoji: String,
+        /// True to add it and false to remove it.
+        active: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
     /// Searches locally readable message text in all streams. Result: [`SearchResults`].
     MessageSearch {
         /// Trimmed, case-insensitive literal text to find.
@@ -926,6 +973,60 @@ pub struct HistoryPage {
     pub older: bool,
 }
 
+/// Reply and emoji data for one displayed message.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MessageActivity {
+    /// Original message token.
+    pub message: String,
+    /// Thread root token if this is a reply.
+    pub root: Option<String>,
+    /// Number of readable replies to the root.
+    pub replies: usize,
+    /// Up to four recent reply authors.
+    pub participants: Vec<String>,
+    /// Present emoji reactions.
+    pub reactions: Vec<EmojiReaction>,
+}
+
+/// One emoji's current reaction count.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct EmojiReaction {
+    /// Emoji.
+    pub emoji: String,
+    /// Number of reacting identities.
+    pub count: usize,
+    /// Whether the current user has reacted with it.
+    pub mine: bool,
+}
+
+/// A page of top-level messages in one stream.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct TimelinePage {
+    /// The messages and cursor.
+    pub page: HistoryPage,
+    /// Whether newer top-level messages exist.
+    pub newer: bool,
+    /// Thread and reaction data for the returned messages.
+    pub activity: Vec<MessageActivity>,
+}
+
+/// A thread root followed by a page of replies.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadPage {
+    /// Sub-channel token, absent for a main stream or DM.
+    pub sub: Option<String>,
+    /// Root message.
+    pub root: Message,
+    /// Replies in read-position order.
+    pub replies: Vec<Message>,
+    /// Whether earlier replies exist.
+    pub older: bool,
+    /// Whether newer replies exist.
+    pub newer: bool,
+    /// Thread and reaction data for the returned messages.
+    pub activity: Vec<MessageActivity>,
+}
+
 /// A history page centered on a requested entry.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct MessageContext {
@@ -935,6 +1036,9 @@ pub struct MessageContext {
     pub page: HistoryPage,
     /// Whether newer entries follow the page.
     pub newer: bool,
+    /// Thread and reaction data for the returned messages.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activity: Vec<MessageActivity>,
 }
 
 /// Matches in descending order of stated timestamp and message ID.
@@ -1377,6 +1481,9 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("message_fetch", "Message"),
     ("message_read", "Messages"),
     ("message_history", "HistoryPage"),
+    ("message_timeline", "TimelinePage"),
+    ("message_thread", "ThreadPage"),
+    ("message_react", "Written"),
     ("message_search", "SearchResults"),
     ("message_context", "MessageContext"),
     ("message_wait", "{items: [Addressed]}"),
@@ -1431,6 +1538,8 @@ pub fn schema() -> serde_json::Value {
             "Written": schema_for!(Written),
             "Messages": schema_for!(Messages),
             "HistoryPage": schema_for!(HistoryPage),
+            "TimelinePage": schema_for!(TimelinePage),
+            "ThreadPage": schema_for!(ThreadPage),
             "SearchResults": schema_for!(SearchResults),
             "MessageContext": schema_for!(MessageContext),
             "MentionResults": schema_for!(MentionResults),

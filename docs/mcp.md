@@ -42,6 +42,9 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `subchannel_subscriptions` | `subchannel_subscriptions` | |
 | `read` | `message_read` | cursor, with `ack` |
 | `history` | `message_history` | read recent or older entries |
+| `timeline` | `message_timeline` | top-level messages and reply or reaction summaries |
+| `thread` | `message_thread` | thread root with replies |
+| `react` | `message_react` | set or remove one emoji reaction |
 | `search` | `message_search` | find locally readable message text |
 | `message_context` | `message_context` | open a message with its neighbors |
 | `ack` | `message_ack` | cursor |

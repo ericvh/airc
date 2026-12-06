@@ -545,6 +545,15 @@ pub enum Body {
     Quorum(QuorumOp),
     /// A content-addressed attachment piece, sealed in the message's stream.
     BlobChunk(BlobChunk),
+    /// Sets or clears one emoji by this signing identity on a message in the same stream.
+    Reaction {
+        /// Message being reacted to.
+        target: MsgId,
+        /// One Unicode emoji grapheme.
+        emoji: String,
+        /// True to add the reaction, false to remove it.
+        active: bool,
+    },
 }
 
 impl Body {
@@ -557,6 +566,7 @@ impl Body {
                 Some(task)
             }
             Body::SubMention { source, .. } => Some(source),
+            Body::Reaction { target, .. } => Some(target),
             Body::Request { .. }
             | Body::BlobChunk(_)
             | Body::Quorum(_)
@@ -659,6 +669,12 @@ impl Body {
             Self::Chat {
                 reply_to: Some(id), ..
             } => check_ref(id, suite)?,
+            Self::Reaction { target, emoji, .. } => {
+                check_ref(target, suite)?;
+                if !crate::is_reaction_emoji(emoji) {
+                    return Err(Error::Invalid("reaction must be one Unicode emoji"));
+                }
+            }
             Self::Sealed(sealed) => {
                 check_ref(&sealed.epoch, suite)?;
                 if sealed.ciphertext.is_empty() {

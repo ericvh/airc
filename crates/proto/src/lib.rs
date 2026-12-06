@@ -8,6 +8,7 @@
 mod binding;
 mod body;
 mod delegation;
+mod emoji;
 mod encoding;
 mod envelope;
 mod error;
@@ -26,6 +27,7 @@ pub use body::{
     Genesis, Grant, HistoryAccess, Mention, MentionTarget, Observer, Outcome, Role, Span,
 };
 pub use delegation::{ChannelScope, Delegation, ParticipantKind, Principal, verify_chain};
+pub use emoji::is_reaction_emoji;
 pub use encoding::{decode_strict, encode};
 pub use envelope::{Envelope, PROTOCOL_VERSION, Verified};
 pub use error::Error;

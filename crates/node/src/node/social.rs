@@ -1,0 +1,192 @@
+//! Access to conversation threads and emoji reactions.
+
+use airc_crypto::PublicKey;
+use airc_proto::{Body, ChannelId, IdemKey, MsgId};
+
+use super::{Error, Item, Node, ReadOrder, Reader};
+
+/// Visible reply and reaction summaries for a message.
+#[derive(Debug)]
+pub struct Activity {
+    /// Message ID.
+    pub message: MsgId,
+    /// The enclosing thread if this message is a reply.
+    pub root: Option<MsgId>,
+    /// Number of readable replies to a thread root.
+    pub replies: usize,
+    /// Up to four recent, distinct reply authors.
+    pub participants: Vec<PublicKey>,
+    /// Emoji with at least one active reaction.
+    pub reactions: Vec<Reaction>,
+}
+
+/// Reaction count for one emoji.
+#[derive(Debug)]
+pub struct Reaction {
+    /// Emoji.
+    pub emoji: String,
+    /// Distinct signing identities with an active reaction.
+    pub count: usize,
+    /// Whether the local reader is one of those identities.
+    pub mine: bool,
+}
+
+/// Thread root and a page of its replies in stream read order.
+#[derive(Debug)]
+pub struct Thread {
+    /// Stream containing the thread.
+    pub sub: Option<MsgId>,
+    /// The message that started the thread.
+    pub root: Item,
+    /// Replies in increasing read-position order.
+    pub replies: Vec<Item>,
+    /// Whether more replies precede this page.
+    pub older: bool,
+    /// Whether more replies follow this page.
+    pub newer: bool,
+}
+
+impl Node {
+    /// Reads timeline roots in one stream, preserving the positions of ordinary reads.
+    pub fn timeline(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        before: Option<u64>,
+        after: Option<u64>,
+        limit: usize,
+    ) -> crate::Result<Vec<Item>> {
+        let order = after.map_or(ReadOrder::TopBefore(before), ReadOrder::TopAfter);
+        self.read_stream(me, channel, sub, order, limit)
+    }
+
+    /// Summarizes threads and emoji reactions for the requested readable messages in a stream.
+    pub fn activity(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        messages: &[MsgId],
+    ) -> crate::Result<Vec<Activity>> {
+        if let Some(sub) = sub {
+            self.subchannel(me, channel, sub)?;
+        }
+        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        let reader = Reader {
+            identity: me,
+            owner: &local.owner,
+            agent: local.agent,
+        };
+        let replica = self
+            .channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?;
+        let mut out = Vec::new();
+        for id in messages {
+            if replica.visible_parent(&reader, sub, id, &self.registry) {
+                out.push(replica.activity(&reader, sub, id, &self.registry));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Opens the thread containing a readable message. A reply centers the first page on itself.
+    pub fn thread(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        message: &MsgId,
+        before: Option<u64>,
+        after: Option<u64>,
+        limit: usize,
+    ) -> crate::Result<Option<Thread>> {
+        let Some((sub, position)) = self.message_position(me, channel, message)? else {
+            return Ok(None);
+        };
+        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        let reader = Reader {
+            identity: me,
+            owner: &local.owner,
+            agent: local.agent,
+        };
+        let replica = self
+            .channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?;
+        let root = replica.root(&reader, sub.as_ref(), message, &self.registry);
+        let Some((_, root_position)) = replica.stream_position(me, &root) else {
+            return Ok(None);
+        };
+        let positions = replica.reply_positions(&reader, sub.as_ref(), &root, &self.registry);
+        let (start, end) = if let Some(after) = after {
+            let from = positions.partition_point(|(index, _)| (*index as u64 + 1) <= after);
+            (from, from.saturating_add(limit).min(positions.len()))
+        } else {
+            let end = if let Some(before) = before {
+                positions.partition_point(|(index, _)| (*index as u64 + 1) < before)
+            } else if root != *message {
+                let next = positions.partition_point(|(index, _)| (*index as u64 + 1) <= position);
+                next.saturating_add(limit / 2).min(positions.len())
+            } else {
+                positions.len()
+            };
+            (end.saturating_sub(limit), end)
+        };
+        let indexes = std::iter::once(root_position as usize - 1)
+            .chain(positions[start..end].iter().map(|(index, _)| *index));
+        let entries = replica.positioned_thread(reader, sub.as_ref(), indexes, &self.registry);
+        let mut entries = entries
+            .into_iter()
+            .map(|entry| Self::read_item(replica, me, &local.owner, entry));
+        let Some(root) = entries.next().filter(|item| item.id == root) else {
+            return Ok(None);
+        };
+        Ok(Some(Thread {
+            sub,
+            root,
+            replies: entries.collect(),
+            older: start > 0,
+            newer: end < positions.len(),
+        }))
+    }
+
+    /// Sets an emoji reaction on a currently readable message in its original stream.
+    #[allow(clippy::too_many_arguments)]
+    pub fn react(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        target: MsgId,
+        emoji: String,
+        active: bool,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
+        let Some((sub, position)) = self.message_position(me, channel, &target)? else {
+            return Err(Error::UnknownMessage);
+        };
+        if !self
+            .read_in(me, channel, sub.as_ref(), position - 1, 1)?
+            .first()
+            .is_some_and(|item| item.id == target && item.body.content().is_some())
+        {
+            return Err(Error::UnknownMessage);
+        }
+        self.author_in(
+            me,
+            channel,
+            sub.as_ref(),
+            Body::Reaction {
+                target,
+                emoji,
+                active,
+            },
+            Some(idem),
+            now_ms,
+        )
+    }
+}

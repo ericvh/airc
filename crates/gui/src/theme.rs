@@ -15,7 +15,39 @@ pub(crate) const SELECTED: Color = Color::from_rgb(39, 61, 56);
 pub(crate) const WARNING: Color = Color::from_rgb(240, 192, 134);
 pub(crate) const ERROR: Color = Color::from_rgb(245, 157, 166);
 
+pub(crate) fn bold_family() -> egui::FontFamily {
+    egui::FontFamily::Name("message-bold".into())
+}
+
+fn install_message_font(ctx: &Context) {
+    let path = if cfg!(target_os = "macos") {
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
+    } else if cfg!(target_os = "windows") {
+        "C:/Windows/Fonts/arialbd.ttf"
+    } else {
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+    };
+    static BOLD: std::sync::OnceLock<Option<std::sync::Arc<egui::FontData>>> =
+        std::sync::OnceLock::new();
+    let bold = BOLD.get_or_init(|| {
+        std::fs::read(path)
+            .ok()
+            .map(|bytes| std::sync::Arc::new(egui::FontData::from_owned(bytes)))
+    });
+    let mut fonts = egui::FontDefinitions::default();
+    let mut family = fonts.families[&egui::FontFamily::Proportional].clone();
+    if let Some(bold) = bold {
+        fonts
+            .font_data
+            .insert("native-bold".to_owned(), bold.clone());
+        family.insert(0, "native-bold".to_owned());
+    }
+    fonts.families.insert(bold_family(), family);
+    ctx.set_fonts(fonts);
+}
+
 pub(crate) fn install(ctx: &Context) {
+    install_message_font(ctx);
     ctx.set_theme(egui::Theme::Dark);
     let mut style = (*ctx.style()).clone();
     let mut visuals = egui::Visuals::dark();

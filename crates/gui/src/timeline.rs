@@ -1,6 +1,6 @@
 use std::collections::{HashMap, hash_map::Entry};
 
-use airc_daemon::api::{HistoryPage, Message};
+use airc_daemon::api::{HistoryPage, Message, MessageActivity};
 use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
 use jiff::{civil::Date, tz::TimeZone};
 
@@ -16,6 +16,7 @@ const OVERSCAN: f32 = 160.0;
 pub(crate) struct Timeline {
     pub page: Option<HistoryPage>,
     rows: HashMap<u64, Row>,
+    activity: HashMap<String, MessageActivity>,
     chronology: Vec<Chronology>,
     zone: TimeZone,
     offsets: Vec<f32>,
@@ -86,6 +87,7 @@ impl Default for Timeline {
         Self {
             page: None,
             rows: HashMap::new(),
+            activity: HashMap::new(),
             chronology: Vec::new(),
             zone: TimeZone::system(),
             offsets: vec![0.0],
@@ -109,6 +111,7 @@ impl Timeline {
     pub fn reset(&mut self, at_end: bool) {
         self.page = None;
         self.rows.clear();
+        self.activity.clear();
         self.chronology.clear();
         self.reindex();
         self.next_offset = None;
@@ -123,8 +126,17 @@ impl Timeline {
         self.page.as_ref()?.items.iter().find(|m| m.id == id)
     }
 
+    #[cfg(test)]
     pub fn accept(&mut self, page: HistoryPage) {
-        if self.page.as_ref() == Some(&page) {
+        self.accept_with_activity(page, Vec::new());
+    }
+
+    pub fn accept_with_activity(&mut self, page: HistoryPage, activity: Vec<MessageActivity>) {
+        let activity: HashMap<_, _> = activity
+            .into_iter()
+            .map(|item| (item.message.clone(), item))
+            .collect();
+        if self.page.as_ref() == Some(&page) && self.activity == activity {
             return;
         }
         let old_y = self.state.map_or(0.0, |s| s.offset.y);
@@ -147,10 +159,13 @@ impl Timeline {
                 old.ok().zip(new.ok()).is_some_and(|(old, new)| {
                     previous.items[old] == page.items[new]
                         && self.chronology[old].continued == chronology[new].continued
+                        && self.activity.get(&previous.items[old].id)
+                            == activity.get(&page.items[new].id)
                 })
             });
         }
         self.page = Some(page);
+        self.activity = activity;
         self.chronology = chronology;
         self.reindex();
         if let Some((position, intra)) = anchor {
@@ -268,14 +283,17 @@ impl Timeline {
                     let message = &page.items[index];
                     if let Entry::Vacant(row) = self.rows.entry(message.position) {
                         let name = names.get(&message.author).map(String::as_str);
-                        row.insert(Row::layout(
-                            ui,
-                            message,
-                            name,
-                            width,
-                            self.chronology[index].continued,
-                            &self.zone,
-                        ));
+                        row.insert(
+                            Row::layout(
+                                ui,
+                                message,
+                                name,
+                                width,
+                                self.chronology[index].continued,
+                                &self.zone,
+                            )
+                            .with_activity(self.activity.get(&message.id), names),
+                        );
                         measured = true;
                         #[cfg(test)]
                         {

@@ -1,0 +1,240 @@
+//! Derived indexes of replies and reactions in each readable stream.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use airc_crypto::{PublicKey, Registry};
+use airc_proto::{Body, MsgId};
+
+use super::{Channel, Reader, View};
+use crate::{Activity, Reaction};
+
+#[derive(Default)]
+pub(super) struct Index {
+    through: usize,
+    parents: BTreeMap<MsgId, MsgId>,
+    children: BTreeMap<MsgId, Vec<(usize, MsgId)>>,
+    reactions: BTreeMap<MsgId, Vec<MsgId>>,
+}
+
+impl View {
+    fn stream(&self, sub: Option<&MsgId>) -> &[MsgId] {
+        match sub {
+            Some(sub) => self.tagged.get(sub).map_or(&[], Vec::as_slice),
+            None => &self.order,
+        }
+    }
+}
+
+impl Channel {
+    pub(crate) fn visible_parent(
+        &mut self,
+        reader: &Reader<'_>,
+        sub: Option<&MsgId>,
+        id: &MsgId,
+        registry: &Registry,
+    ) -> bool {
+        self.social_body(reader, sub, id, registry)
+            .is_some_and(|body| !matches!(body, Body::Reaction { .. } | Body::BlobChunk(_)))
+    }
+
+    fn social_body(
+        &mut self,
+        reader: &Reader<'_>,
+        sub: Option<&MsgId>,
+        id: &MsgId,
+        registry: &Registry,
+    ) -> Option<Body> {
+        if self.entry(id)?.envelope.sub.as_ref() != sub || !self.is_valid(id) {
+            return None;
+        }
+        let body = self.body_for(reader.identity, id, registry)?;
+        if reader.agent {
+            let envelope = self.entries[id].envelope.clone();
+            let (_, kind) = self.principal_for(envelope.clone(), id);
+            self.visible_hops(reader, &envelope, &body, kind, registry)?;
+        }
+        Some(body)
+    }
+
+    fn refresh_index(&mut self, identity: &PublicKey, sub: Option<&MsgId>, registry: &Registry) {
+        let Some(view) = self.views.get(identity) else {
+            return;
+        };
+        let key = sub.cloned();
+        let stream = view.stream(sub);
+        let through = view.social.get(&key).map_or(0, |index| index.through);
+        if through == stream.len() {
+            return;
+        }
+        let additions = stream[through..].to_vec();
+        let mut index = self
+            .views
+            .get_mut(identity)
+            .unwrap()
+            .social
+            .remove(&key)
+            .unwrap_or_default();
+        for (offset, id) in additions.into_iter().enumerate() {
+            match self.body_for(identity, &id, registry) {
+                Some(Body::Chat {
+                    reply_to: Some(parent),
+                    ..
+                }) => {
+                    index.parents.insert(id.clone(), parent.clone());
+                    index
+                        .children
+                        .entry(parent)
+                        .or_default()
+                        .push((through + offset, id));
+                }
+                Some(Body::Reaction { target, .. }) => {
+                    index.reactions.entry(target).or_default().push(id);
+                }
+                _ => {}
+            }
+            index.through += 1;
+        }
+        self.views
+            .get_mut(identity)
+            .unwrap()
+            .social
+            .insert(key, index);
+    }
+
+    pub(crate) fn root(
+        &mut self,
+        reader: &Reader<'_>,
+        sub: Option<&MsgId>,
+        message: &MsgId,
+        registry: &Registry,
+    ) -> MsgId {
+        self.refresh_index(reader.identity, sub, registry);
+        let stream = sub.cloned();
+        let mut root = message.clone();
+        while let Some(parent) = self
+            .views
+            .get(reader.identity)
+            .and_then(|view| view.social.get(&stream))
+            .and_then(|index| index.parents.get(&root))
+            .cloned()
+        {
+            if !self.visible_parent(reader, sub, &parent, registry) {
+                break;
+            }
+            root = parent;
+        }
+        root
+    }
+
+    pub(crate) fn reply_positions(
+        &mut self,
+        reader: &Reader<'_>,
+        sub: Option<&MsgId>,
+        root: &MsgId,
+        registry: &Registry,
+    ) -> Vec<(usize, MsgId)> {
+        self.refresh_index(reader.identity, sub, registry);
+        let key = sub.cloned();
+        let mut pending = vec![root.clone()];
+        let mut positions = Vec::new();
+        while let Some(parent) = pending.pop() {
+            let children = self
+                .views
+                .get(reader.identity)
+                .and_then(|view| view.social.get(&key))
+                .and_then(|index| index.children.get(&parent))
+                .cloned()
+                .unwrap_or_default();
+            for (position, child) in children {
+                if self.visible_parent(reader, sub, &child, registry) {
+                    pending.push(child.clone());
+                    positions.push((position, child));
+                }
+            }
+        }
+        positions.sort_unstable_by_key(|(position, _)| *position);
+        positions
+    }
+
+    pub(crate) fn activity(
+        &mut self,
+        reader: &Reader<'_>,
+        sub: Option<&MsgId>,
+        message: &MsgId,
+        registry: &Registry,
+    ) -> Activity {
+        let root = self.root(reader, sub, message, registry);
+        let positions = if root == *message {
+            self.reply_positions(reader, sub, message, registry)
+        } else {
+            Vec::new()
+        };
+        let mut seen = BTreeSet::new();
+        let participants = positions
+            .iter()
+            .rev()
+            .filter_map(|(_, id)| {
+                let author = &self.entry(id)?.envelope.author;
+                seen.insert(author.clone()).then(|| author.clone())
+            })
+            .take(4)
+            .collect();
+
+        let reacts_to_content = self
+            .body_for(reader.identity, message, registry)
+            .is_some_and(|body| body.content().is_some());
+        let ids = self
+            .views
+            .get(reader.identity)
+            .and_then(|view| view.social.get(&sub.cloned()))
+            .and_then(|index| index.reactions.get(message))
+            .filter(|_| reacts_to_content)
+            .cloned()
+            .unwrap_or_default();
+        let mut latest = BTreeMap::new();
+        for id in ids {
+            let Some(Body::Reaction { emoji, active, .. }) =
+                self.social_body(reader, sub, &id, registry)
+            else {
+                continue;
+            };
+            let envelope = &self.entries[&id].envelope;
+            let emoji = emoji.replace('\u{fe0f}', "");
+            let value = latest
+                .entry((emoji, envelope.author.clone()))
+                .or_insert((0, false));
+            if envelope.seq >= value.0 {
+                *value = (envelope.seq, active);
+            }
+        }
+        let mut reactions = BTreeMap::new();
+        for ((emoji, author), (_, active)) in latest {
+            if active {
+                let item = reactions.entry(emoji.clone()).or_insert(Reaction {
+                    emoji,
+                    count: 0,
+                    mine: false,
+                });
+                item.count += 1;
+                item.mine |= author == *reader.identity;
+            }
+        }
+        Activity {
+            message: message.clone(),
+            root: (root != *message).then_some(root),
+            replies: positions.len(),
+            participants,
+            reactions: reactions.into_values().collect(),
+        }
+    }
+
+    pub(crate) fn positioned_thread(
+        &mut self,
+        reader: Reader<'_>,
+        sub: Option<&MsgId>,
+        positions: impl Iterator<Item = usize>,
+        registry: &Registry,
+    ) -> Vec<(u64, MsgId, Body, u8)> {
+        self.read_positions(reader, sub, positions, usize::MAX, registry, false)
+    }
+}

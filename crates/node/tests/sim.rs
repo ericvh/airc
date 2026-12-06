@@ -24,6 +24,8 @@ mod mailbox;
 mod quorum;
 #[path = "sim/rotation.rs"]
 mod rotation;
+#[path = "sim/social.rs"]
+mod social;
 #[path = "sim/subchannels.rs"]
 mod subchannels;
 

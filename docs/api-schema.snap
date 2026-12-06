@@ -35,9 +35,12 @@ source: crates/cli/tests/cli.rs
     "message_history": "HistoryPage",
     "message_mention_read": "{}",
     "message_mentions": "MentionResults",
+    "message_react": "Written",
     "message_read": "Messages",
     "message_search": "SearchResults",
     "message_send": "Written",
+    "message_thread": "ThreadPage",
+    "message_timeline": "TimelinePage",
     "message_wait": "{items: [Addressed]}",
     "peer_add": "Peer",
     "peer_discover": "{peers: [PeerHint]}",
@@ -1217,6 +1220,156 @@ source: crates/cli/tests/cli.rs
         "required": [
           "op",
           "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads top-level messages and their summaries. Result: [`TimelinePage`].",
+        "properties": {
+          "after": {
+            "default": null,
+            "description": "Exclusive lower read position.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "before": {
+            "default": null,
+            "description": "Exclusive upper read position.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "limit": {
+            "default": null,
+            "description": "Maximum messages, 1 through 100.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "message_timeline",
+            "type": "string"
+          },
+          "sub": {
+            "default": null,
+            "description": "Optional sub-channel token.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads the thread containing a message. Result: [`ThreadPage`].",
+        "properties": {
+          "after": {
+            "default": null,
+            "description": "Exclusive lower reply position.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "before": {
+            "default": null,
+            "description": "Exclusive upper reply position.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "limit": {
+            "default": null,
+            "description": "Maximum replies, 1 through 100.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "message": {
+            "description": "Root or reply token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_thread",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Adds or removes one emoji on a readable message. Result: [`Written`].",
+        "properties": {
+          "active": {
+            "description": "True to add it and false to remove it.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "emoji": {
+            "description": "One Unicode emoji grapheme.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "description": "Message token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_react",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "message",
+          "emoji",
+          "active"
         ],
         "type": "object"
       },
@@ -3391,6 +3544,31 @@ source: crates/cli/tests/cli.rs
           ],
           "type": "object"
         },
+        "EmojiReaction": {
+          "description": "One emoji's current reaction count.",
+          "properties": {
+            "count": {
+              "description": "Number of reacting identities.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "emoji": {
+              "description": "Emoji.",
+              "type": "string"
+            },
+            "mine": {
+              "description": "Whether the current user has reacted with it.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "emoji",
+            "count",
+            "mine"
+          ],
+          "type": "object"
+        },
         "HistoryPage": {
           "description": "A page of recent entries in a single stream.",
           "properties": {
@@ -3514,11 +3692,61 @@ source: crates/cli/tests/cli.rs
             "hops"
           ],
           "type": "object"
+        },
+        "MessageActivity": {
+          "description": "Reply and emoji data for one displayed message.",
+          "properties": {
+            "message": {
+              "description": "Original message token.",
+              "type": "string"
+            },
+            "participants": {
+              "description": "Up to four recent reply authors.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "reactions": {
+              "description": "Present emoji reactions.",
+              "items": {
+                "$ref": "#/$defs/EmojiReaction"
+              },
+              "type": "array"
+            },
+            "replies": {
+              "description": "Number of readable replies to the root.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "root": {
+              "description": "Thread root token if this is a reply.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "message",
+            "replies",
+            "participants",
+            "reactions"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A history page centered on a requested entry.",
       "properties": {
+        "activity": {
+          "description": "Thread and reaction data for the returned messages.",
+          "items": {
+            "$ref": "#/$defs/MessageActivity"
+          },
+          "type": "array"
+        },
         "newer": {
           "description": "Whether newer entries follow the page.",
           "type": "boolean"
@@ -4529,6 +4757,506 @@ source: crates/cli/tests/cli.rs
         "progress"
       ],
       "title": "Task",
+      "type": "object"
+    },
+    "ThreadPage": {
+      "$defs": {
+        "AttachmentRef": {
+          "description": "A content-addressed attachment reference included in a message.",
+          "properties": {
+            "blob": {
+              "description": "Attachment token.",
+              "type": "string"
+            },
+            "media_type": {
+              "description": "Media type supplied by the author.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Suggested name supplied by the author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Length in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob",
+            "size",
+            "media_type"
+          ],
+          "type": "object"
+        },
+        "EmojiReaction": {
+          "description": "One emoji's current reaction count.",
+          "properties": {
+            "count": {
+              "description": "Number of reacting identities.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "emoji": {
+              "description": "Emoji.",
+              "type": "string"
+            },
+            "mine": {
+              "description": "Whether the current user has reacted with it.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "emoji",
+            "count",
+            "mine"
+          ],
+          "type": "object"
+        },
+        "Message": {
+          "description": "One entry. Text written by other parties is untrusted input.",
+          "properties": {
+            "addressed": {
+              "description": "Whether the entry addresses this identity.",
+              "type": "boolean"
+            },
+            "attachments": {
+              "description": "Verified metadata references signed in the entry.",
+              "items": {
+                "$ref": "#/$defs/AttachmentRef"
+              },
+              "type": "array"
+            },
+            "author": {
+              "description": "Author identity.",
+              "type": "string"
+            },
+            "author_kind": {
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hops": {
+              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Message token.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "type": "string"
+            },
+            "mentions": {
+              "description": "Identities the entry addresses by key.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "owner": {
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "type": "string"
+            },
+            "position": {
+              "description": "Read position: pass it as `after` or to `message_ack`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "refers_to": {
+              "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sub": {
+              "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "description": "Text of the entry. For `membership`, `card`, and `contract` a\ndescription generated by the daemon.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote the entry. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "position",
+            "id",
+            "author",
+            "owner",
+            "timestamp_ms",
+            "kind",
+            "text",
+            "mentions",
+            "addressed",
+            "hops"
+          ],
+          "type": "object"
+        },
+        "MessageActivity": {
+          "description": "Reply and emoji data for one displayed message.",
+          "properties": {
+            "message": {
+              "description": "Original message token.",
+              "type": "string"
+            },
+            "participants": {
+              "description": "Up to four recent reply authors.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "reactions": {
+              "description": "Present emoji reactions.",
+              "items": {
+                "$ref": "#/$defs/EmojiReaction"
+              },
+              "type": "array"
+            },
+            "replies": {
+              "description": "Number of readable replies to the root.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "root": {
+              "description": "Thread root token if this is a reply.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "message",
+            "replies",
+            "participants",
+            "reactions"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A thread root followed by a page of replies.",
+      "properties": {
+        "activity": {
+          "description": "Thread and reaction data for the returned messages.",
+          "items": {
+            "$ref": "#/$defs/MessageActivity"
+          },
+          "type": "array"
+        },
+        "newer": {
+          "description": "Whether newer replies exist.",
+          "type": "boolean"
+        },
+        "older": {
+          "description": "Whether earlier replies exist.",
+          "type": "boolean"
+        },
+        "replies": {
+          "description": "Replies in read-position order.",
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
+        },
+        "root": {
+          "$ref": "#/$defs/Message",
+          "description": "Root message."
+        },
+        "sub": {
+          "description": "Sub-channel token, absent for a main stream or DM.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "root",
+        "replies",
+        "older",
+        "newer",
+        "activity"
+      ],
+      "title": "ThreadPage",
+      "type": "object"
+    },
+    "TimelinePage": {
+      "$defs": {
+        "AttachmentRef": {
+          "description": "A content-addressed attachment reference included in a message.",
+          "properties": {
+            "blob": {
+              "description": "Attachment token.",
+              "type": "string"
+            },
+            "media_type": {
+              "description": "Media type supplied by the author.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Suggested name supplied by the author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Length in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob",
+            "size",
+            "media_type"
+          ],
+          "type": "object"
+        },
+        "EmojiReaction": {
+          "description": "One emoji's current reaction count.",
+          "properties": {
+            "count": {
+              "description": "Number of reacting identities.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "emoji": {
+              "description": "Emoji.",
+              "type": "string"
+            },
+            "mine": {
+              "description": "Whether the current user has reacted with it.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "emoji",
+            "count",
+            "mine"
+          ],
+          "type": "object"
+        },
+        "HistoryPage": {
+          "description": "A page of recent entries in a single stream.",
+          "properties": {
+            "cursor": {
+              "description": "The current read cursor.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "items": {
+              "description": "Entries in increasing read-position order.",
+              "items": {
+                "$ref": "#/$defs/Message"
+              },
+              "type": "array"
+            },
+            "older": {
+              "description": "Whether valid entries precede the first returned entry.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "items",
+            "cursor",
+            "older"
+          ],
+          "type": "object"
+        },
+        "Message": {
+          "description": "One entry. Text written by other parties is untrusted input.",
+          "properties": {
+            "addressed": {
+              "description": "Whether the entry addresses this identity.",
+              "type": "boolean"
+            },
+            "attachments": {
+              "description": "Verified metadata references signed in the entry.",
+              "items": {
+                "$ref": "#/$defs/AttachmentRef"
+              },
+              "type": "array"
+            },
+            "author": {
+              "description": "Author identity.",
+              "type": "string"
+            },
+            "author_kind": {
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hops": {
+              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Message token.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "type": "string"
+            },
+            "mentions": {
+              "description": "Identities the entry addresses by key.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "owner": {
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "type": "string"
+            },
+            "position": {
+              "description": "Read position: pass it as `after` or to `message_ack`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "refers_to": {
+              "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sub": {
+              "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "description": "Text of the entry. For `membership`, `card`, and `contract` a\ndescription generated by the daemon.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote the entry. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "position",
+            "id",
+            "author",
+            "owner",
+            "timestamp_ms",
+            "kind",
+            "text",
+            "mentions",
+            "addressed",
+            "hops"
+          ],
+          "type": "object"
+        },
+        "MessageActivity": {
+          "description": "Reply and emoji data for one displayed message.",
+          "properties": {
+            "message": {
+              "description": "Original message token.",
+              "type": "string"
+            },
+            "participants": {
+              "description": "Up to four recent reply authors.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "reactions": {
+              "description": "Present emoji reactions.",
+              "items": {
+                "$ref": "#/$defs/EmojiReaction"
+              },
+              "type": "array"
+            },
+            "replies": {
+              "description": "Number of readable replies to the root.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "root": {
+              "description": "Thread root token if this is a reply.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "message",
+            "replies",
+            "participants",
+            "reactions"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A page of top-level messages in one stream.",
+      "properties": {
+        "activity": {
+          "description": "Thread and reaction data for the returned messages.",
+          "items": {
+            "$ref": "#/$defs/MessageActivity"
+          },
+          "type": "array"
+        },
+        "newer": {
+          "description": "Whether newer top-level messages exist.",
+          "type": "boolean"
+        },
+        "page": {
+          "$ref": "#/$defs/HistoryPage",
+          "description": "The messages and cursor."
+        }
+      },
+      "required": [
+        "page",
+        "newer",
+        "activity"
+      ],
+      "title": "TimelinePage",
       "type": "object"
     },
     "Written": {

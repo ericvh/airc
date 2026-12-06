@@ -13,6 +13,7 @@ mod attachments;
 mod checkpoint;
 mod quorum;
 mod retention;
+mod social;
 
 pub use retention::Retention;
 
@@ -97,6 +98,8 @@ pub(crate) struct Fork {
 /// Entries one local identity can read, in the order they became readable.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct View {
+    #[serde(skip)]
+    social: BTreeMap<Option<MsgId>, social::Index>,
     order: Vec<MsgId>,
     seen: BTreeSet<MsgId>,
     /// The contract entries among them.
@@ -1779,19 +1782,20 @@ impl Channel {
             Some(sub) => view.tagged.get(sub).map_or(0, Vec::len),
             None => view.order.len(),
         };
+        let top_level = matches!(order, ReadOrder::TopAfter(_) | ReadOrder::TopBefore(_));
         match order {
-            ReadOrder::After(after) => {
+            ReadOrder::After(after) | ReadOrder::TopAfter(after) => {
                 let start = usize::try_from(after).unwrap_or(usize::MAX);
-                self.read_positions(reader, sub, start..len, limit, registry)
+                self.read_positions(reader, sub, start..len, limit, registry, top_level)
             }
-            ReadOrder::Before(before) => {
+            ReadOrder::Before(before) | ReadOrder::TopBefore(before) => {
                 let end = before
                     .map(|position| {
                         usize::try_from(position.saturating_sub(1)).unwrap_or(usize::MAX)
                     })
                     .unwrap_or(len)
                     .min(len);
-                self.read_positions(reader, sub, (0..end).rev(), limit, registry)
+                self.read_positions(reader, sub, (0..end).rev(), limit, registry, top_level)
             }
         }
     }
@@ -1806,6 +1810,7 @@ impl Channel {
         positions: impl Iterator<Item = usize>,
         limit: usize,
         registry: &Registry,
+        top_level: bool,
     ) -> Vec<(u64, MsgId, Body, u8)> {
         let mut out = Vec::new();
         for index in positions {
@@ -1827,6 +1832,18 @@ impl Channel {
                 continue;
             }
             if let Some(body) = self.body_for(reader.identity, &id, registry) {
+                if matches!(body, Body::Reaction { .. }) {
+                    continue;
+                }
+                if top_level
+                    && let Body::Chat {
+                        reply_to: Some(parent),
+                        ..
+                    } = &body
+                    && self.visible_parent(&reader, sub, parent, registry)
+                {
+                    continue;
+                }
                 let envelope = self.entries[&id].envelope.clone();
                 let (_, kind) = self.principal_for(envelope.clone(), &id);
                 if let Some(hops) = self.visible_hops(&reader, &envelope, &body, kind, registry) {
@@ -1841,6 +1858,8 @@ impl Channel {
 pub(crate) enum ReadOrder {
     After(u64),
     Before(Option<u64>),
+    TopAfter(u64),
+    TopBefore(Option<u64>),
 }
 
 #[cfg(test)]

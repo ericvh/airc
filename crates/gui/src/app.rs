@@ -5,8 +5,9 @@ use airc_daemon::{
     api::{self, Request, Role},
     state::Paths,
 };
-use egui::{Align, Context, Id, Key, Layout, Modifiers, RichText, TextEdit, TopBottomPanel};
+use egui::{Align, Context, Id, Layout, RichText, TopBottomPanel};
 
+use crate::composer;
 use crate::daemon::{
     Anchor, Detail, Details, Event, Group, PageKey, Query, Stream, Target, Worker, Workspace,
     WriteResult,
@@ -17,9 +18,10 @@ use crate::icons::Icon;
 use crate::message;
 use crate::panels::{self, InfoAction, Inspector, NavAction, RailAction, Scope, Sidebar};
 use crate::theme::{
-    self, ACCENT, BACKGROUND, BORDER, ERROR, RAIL, SIDEBAR, SURFACE, TOOLBAR, WARNING, caption,
-    literal, short,
+    self, ACCENT, BACKGROUND, BORDER, ERROR, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal,
+    short,
 };
+use crate::thread::{self, Thread};
 use crate::timeline::Timeline;
 
 const PAGE_REFRESH: Duration = Duration::from_millis(1200);
@@ -39,6 +41,7 @@ pub struct Chat {
     detail_poll: Poll,
     lookup_serial: u64,
     mentions_poll: Poll,
+    thread_poll: Poll,
 }
 
 #[derive(Default)]
@@ -63,6 +66,8 @@ struct App {
     scope: Scope,
     sidebar: Sidebar,
     drafts: HashMap<Stream, Draft>,
+    thread: Option<Thread>,
+    thread_drafts: HashMap<(Stream, String), Draft>,
     focus_composer: bool,
     modal: Option<Dialog>,
     pending_write: Option<PendingWrite>,
@@ -106,15 +111,16 @@ impl Poll {
 }
 
 #[derive(Default)]
-struct Draft {
-    text: String,
-    reply: Option<String>,
-    retry: Retry,
-    error: Option<String>,
+pub(crate) struct Draft {
+    pub(crate) text: String,
+    pub(crate) retry: Retry,
+    pub(crate) error: Option<String>,
 }
 
 enum PendingWrite {
     Send(Stream),
+    ThreadSend(Stream, String),
+    Reaction,
     Dialog,
     Subchannel(String),
     Direct(String),
@@ -138,6 +144,7 @@ impl Chat {
             detail_poll: Poll::default(),
             lookup_serial: 0,
             mentions_poll: Poll::default(),
+            thread_poll: Poll::default(),
         }
     }
 
@@ -152,7 +159,14 @@ impl Chat {
         let width = ctx.content_rect().width();
         self.left_navigation(ctx, width, &mut actions);
         let wide_inspector = width >= 1020.0;
-        if self.app.details_open && wide_inspector {
+        if self.app.thread.is_some() && width >= 900.0 {
+            egui::SidePanel::right("conversation-thread")
+                .default_width((width * 0.32).clamp(320.0, 410.0))
+                .width_range(300.0..=width * 0.5)
+                .frame(theme::panel(BACKGROUND, 10, 8))
+                .show(ctx, |ui| self.thread_panel(ui, &mut actions));
+        }
+        if self.app.thread.is_none() && self.app.details_open && wide_inspector {
             egui::SidePanel::right("details")
                 .exact_width(275.0)
                 .resizable(false)
@@ -164,7 +178,16 @@ impl Chat {
             .show(ctx, |ui| {
                 self.conversation(ui, &mut actions);
             });
-        if self.app.details_open && !wide_inspector {
+        if self.app.thread.is_some() && width < 900.0 {
+            egui::Window::new("Thread")
+                .id(Id::new("floating-thread"))
+                .title_bar(false)
+                .default_width((width - 90.0).clamp(285.0, 425.0))
+                .default_height((ctx.content_rect().height() - 96.0).max(360.0))
+                .anchor(egui::Align2::RIGHT_TOP, [-12.0, 50.0])
+                .show(ctx, |ui| self.thread_panel(ui, &mut actions));
+        }
+        if self.app.thread.is_none() && self.app.details_open && !wide_inspector {
             egui::Window::new("Channel details")
                 .id(Id::new("floating-inspector"))
                 .title_bar(false)
@@ -262,6 +285,12 @@ impl Chat {
                 anchor: self.app.anchor.clone(),
             })
         });
+        if let Some(thread) = &self.app.thread {
+            self.thread_poll
+                .run(ctx, self.now, PAGE_REFRESH, sender, || {
+                    Query::Thread(thread.key.clone())
+                });
+        }
         if self.app.is_group() {
             self.group_poll
                 .run(ctx, self.now, GROUP_REFRESH, sender, || {
@@ -339,10 +368,22 @@ impl Chat {
                         self.app.newer = page.newer;
                         if let Anchor::Detached(target) = &self.app.anchor {
                             let target = target.clone();
+                            if let Some(root) = page
+                                .activity
+                                .iter()
+                                .find(|activity| activity.message == target)
+                                .and_then(|activity| activity.root.clone())
+                            {
+                                self.history(Anchor::Around(root.clone()));
+                                self.app.timeline.jump_to(root);
+                                self.open_thread(target, false, None);
+                                return;
+                            }
                             self.history(Anchor::Around(target.clone()));
                             self.app.newer = page.newer;
                             self.app.timeline.jump_to(target);
                         }
+                        let activity = page.activity;
                         let page = page.history;
                         if !self.app.is_group()
                             && let Some(identity) =
@@ -356,7 +397,7 @@ impl Chat {
                                 self.app.rebuild_sidebar();
                             }
                         }
-                        self.app.timeline.accept(page);
+                        self.app.timeline.accept_with_activity(page, activity);
                     }
                     Err(airc_daemon::client::Error::Api(error))
                         if matches!(key.anchor, Anchor::Detached(_))
@@ -366,6 +407,26 @@ impl Chat {
                             self.app.timeline.reset(false);
                         }
                         self.app.page_error = Some(error_text(&error));
+                    }
+                }
+            }
+            Event::Thread(key, result) => {
+                self.thread_poll.busy = false;
+                let Some(thread) = self.app.thread.as_mut().filter(|thread| thread.key == key)
+                else {
+                    return;
+                };
+                match result {
+                    Ok(page) if page.sub == key.stream.sub => {
+                        thread.accept(*page);
+                        if let Some(notice) = thread.notice.take() {
+                            self.lookup(Query::MentionRead(key.stream.channel, notice));
+                        }
+                    }
+                    Ok(_) => thread.error = Some("This message belongs to another stream.".into()),
+                    Err(error) => {
+                        thread.timeline.reset(false);
+                        thread.error = Some(error_text(&error));
                     }
                 }
             }
@@ -389,6 +450,9 @@ impl Chat {
                             if names != self.app.names {
                                 self.app.names = names;
                                 self.app.timeline.names_changed();
+                                if let Some(thread) = &mut self.app.thread {
+                                    thread.timeline.names_changed();
+                                }
                             }
                             self.app.group = Some(group);
                             self.app.rebuild_sidebar();
@@ -482,16 +546,30 @@ impl Chat {
                             .items
                             .first()
                             .is_some_and(|item| item.position == 0);
-                        self.history(if detached {
-                            Anchor::Detached(target.message.clone())
+                        let root = context
+                            .activity
+                            .iter()
+                            .find(|activity| activity.message == target.message)
+                            .and_then(|activity| activity.root.clone());
+                        if let Some(root) = root {
+                            self.history(Anchor::Around(root.clone()));
+                            self.app.timeline.jump_to(root);
+                            self.open_thread(target.message, false, target.notice);
                         } else {
-                            Anchor::Around(target.message.clone())
-                        });
-                        self.app.newer = context.newer;
-                        self.app.timeline.accept(context.page);
-                        self.app.timeline.jump_to(target.message);
-                        if let Some(notice) = target.notice {
-                            self.lookup(Query::MentionRead(target.channel, notice));
+                            self.app.thread = None;
+                            self.history(if detached {
+                                Anchor::Detached(target.message.clone())
+                            } else {
+                                Anchor::Around(target.message.clone())
+                            });
+                            self.app.newer = context.newer;
+                            self.app
+                                .timeline
+                                .accept_with_activity(context.page, context.activity);
+                            self.app.timeline.jump_to(target.message);
+                            if let Some(notice) = target.notice {
+                                self.lookup(Query::MentionRead(target.channel, notice));
+                            }
                         }
                     }
                     Err(error) => {
@@ -513,6 +591,7 @@ impl Chat {
         }
         let same_group = self.app.in_channel(&stream.channel);
         self.app.stream = Some(stream);
+        self.app.thread = None;
         self.app.anchor = Anchor::Latest;
         self.app.newer = false;
         self.app.page_error = None;
@@ -556,6 +635,45 @@ impl Chat {
         let Some(target) = self.app.pending_write.take() else {
             return;
         };
+        if let PendingWrite::ThreadSend(stream, root) = target {
+            match result {
+                Ok(_) => {
+                    self.app
+                        .thread_drafts
+                        .remove(&(stream.clone(), root.clone()));
+                    if let Some(thread) = &mut self.app.thread
+                        && thread.key.stream == stream
+                        && thread.root.as_ref() == Some(&root)
+                    {
+                        thread.key.message = root;
+                        thread.key.before = None;
+                        thread.key.after = None;
+                        thread.focus = true;
+                        thread.timeline.jump_latest();
+                    }
+                    self.thread_poll.invalidate();
+                    self.page_poll.invalidate();
+                }
+                Err(error) => {
+                    self.app
+                        .thread_drafts
+                        .entry((stream, root))
+                        .or_default()
+                        .error = Some(error_text(&error));
+                }
+            }
+            return;
+        }
+        if matches!(target, PendingWrite::Reaction) {
+            match result {
+                Ok(_) => {
+                    self.page_poll.invalidate();
+                    self.thread_poll.invalidate();
+                }
+                Err(error) => self.app.note = Some((error_text(&error), true)),
+            }
+            return;
+        }
         let result = match result {
             Ok(result) => result,
             Err(error) => {
@@ -734,16 +852,53 @@ impl Chat {
                 }
             }
             Action::Message(message::Action::Inspect(id)) => {
-                if let Some(message) = self.app.timeline.item(&id) {
-                    self.app.open(Content::Message(message.clone()));
+                let item = self
+                    .app
+                    .timeline
+                    .item(&id)
+                    .or_else(|| self.app.thread.as_ref()?.timeline.item(&id))
+                    .cloned();
+                if let Some(item) = item {
+                    self.app.open(Content::Message(item));
                 }
             }
-            Action::Message(message::Action::Reply(id)) => {
-                if let Some(stream) = self.app.stream.clone() {
-                    self.app.drafts.entry(stream).or_default().reply = Some(id);
-                    self.app.focus_composer = true;
+            Action::Message(message::Action::Reply(id)) => self.open_thread(id, true, None),
+            Action::Message(message::Action::React { id, emoji, active }) => {
+                if let Some(stream) = &self.app.stream {
+                    self.begin_write(
+                        Request::MessageReact {
+                            channel: stream.channel.clone(),
+                            message: id,
+                            emoji,
+                            active,
+                            idem: None,
+                        },
+                        PendingWrite::Reaction,
+                    );
                 }
             }
+            Action::Thread(thread::Action::Close) => self.app.thread = None,
+            Action::Thread(thread::Action::Message(action)) => self.act(Action::Message(action)),
+            Action::Thread(thread::Action::Page { before, after }) => {
+                if let Some(thread) = &mut self.app.thread {
+                    thread.key.before = before;
+                    thread.key.after = after;
+                    thread.timeline.reset(after.is_none());
+                    self.thread_poll.invalidate();
+                }
+            }
+            Action::Thread(thread::Action::Latest) => {
+                if let Some(thread) = &mut self.app.thread {
+                    if let Some(root) = &thread.root {
+                        thread.key.message.clone_from(root);
+                    }
+                    thread.key.before = None;
+                    thread.key.after = None;
+                    thread.timeline.reset(true);
+                    self.thread_poll.invalidate();
+                }
+            }
+            Action::Thread(thread::Action::Send) => self.send_thread_reply(),
             Action::Message(message::Action::Reference { id }) => {
                 if let Some(stream) = &self.app.stream {
                     self.jump(Target {
@@ -781,7 +936,7 @@ impl Chat {
                     sub: stream.sub.clone(),
                     text: draft.text.clone(),
                     mentions: Vec::new(),
-                    reply_to: draft.reply.clone(),
+                    reply_to: None,
                     idem: None,
                 }) {
                     Ok(request) => self.begin_write(request, PendingWrite::Send(stream)),
@@ -798,6 +953,59 @@ impl Chat {
                 }
             }
             Action::Reconnect => self.workspace_poll.invalidate(),
+        }
+    }
+
+    fn open_thread(&mut self, message: String, focus: bool, notice: Option<String>) {
+        if let Some(stream) = self.app.stream.clone() {
+            self.app.thread = Some(Thread::new(stream, message, focus, notice));
+            self.thread_poll.invalidate();
+        }
+    }
+
+    fn send_thread_reply(&mut self) {
+        let Some(thread) = &self.app.thread else {
+            return;
+        };
+        let Some(root) = &thread.root else {
+            return;
+        };
+        let key = (thread.key.stream.clone(), root.clone());
+        let Some(draft) = self.app.thread_drafts.get_mut(&key) else {
+            return;
+        };
+        draft.error = None;
+        match draft.retry.prepare(Request::MessageSend {
+            channel: key.0.channel.clone(),
+            sub: key.0.sub.clone(),
+            text: draft.text.clone(),
+            mentions: Vec::new(),
+            reply_to: Some(key.1.clone()),
+            idem: None,
+        }) {
+            Ok(request) => self.begin_write(request, PendingWrite::ThreadSend(key.0, key.1)),
+            Err(error) => draft.error = Some(error),
+        }
+    }
+
+    fn thread_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let can_write = self.app.can_write();
+        if let Some(thread) = &mut self.app.thread {
+            let draft = thread.root.as_ref().map(|root| {
+                self.app
+                    .thread_drafts
+                    .entry((thread.key.stream.clone(), root.clone()))
+                    .or_default()
+            });
+            if let Some(action) = thread.show(
+                ui,
+                &self.app.names,
+                draft,
+                can_write,
+                self.app.pending_write.is_some(),
+            ) {
+                actions.push(Action::Thread(action));
+            }
         }
     }
 
@@ -905,10 +1113,7 @@ impl Chat {
             .and_then(|group| group.members.iter().find(|m| m.me));
         let role = member.map(|member| member.role);
         let group = self.app.is_group();
-        let can_write = self.app.online
-            && !archived
-            && (!group || matches!(role, Some(Role::Writer | Role::Admin)))
-            && (stream.sub.is_none() || sub.is_some());
+        let can_write = self.app.can_write();
         let channel_title = self.app.channel_title();
         let heading = sub.map_or_else(
             || channel_title.clone(),
@@ -957,7 +1162,16 @@ impl Chat {
                 }
                 let enabled = can_write && self.app.pending_write.is_none();
                 let focus = std::mem::take(&mut self.app.focus_composer);
-                if composer(ui, draft, enabled, can_write, &hint, reply_disabled, focus) {
+                if composer::show(
+                    ui,
+                    draft,
+                    enabled,
+                    can_write,
+                    &hint,
+                    reply_disabled,
+                    focus,
+                    Id::new("send-message"),
+                ) {
                     actions.push(Action::Send);
                 }
             });
@@ -1248,6 +1462,20 @@ impl App {
         )
     }
 
+    fn can_write(&self) -> bool {
+        self.online
+            && self.stream.as_ref().is_some_and(|stream| {
+                let sub = self.subchannel();
+                (stream.sub.is_none() || sub.is_some_and(|sub| !sub.archived))
+                    && (!self.is_group()
+                        || self.group.as_ref().is_some_and(|group| {
+                            group.members.iter().any(|member| {
+                                member.me && matches!(member.role, Role::Writer | Role::Admin)
+                            })
+                        }))
+            })
+    }
+
     fn channel_title(&self) -> String {
         self.stream
             .as_ref()
@@ -1298,6 +1526,7 @@ enum Action {
     Details,
     Info(InfoAction),
     Message(message::Action),
+    Thread(thread::Action),
     OpenSearch,
     Finder(FinderAction),
     Earlier,
@@ -1306,112 +1535,6 @@ enum Action {
     Send,
     Ack(u64),
     Reconnect,
-}
-
-fn composer(
-    ui: &mut egui::Ui,
-    draft: &mut Draft,
-    enabled: bool,
-    can_write: bool,
-    hint: &str,
-    reason: &str,
-    focus: bool,
-) -> bool {
-    if !can_write && draft.text.is_empty() {
-        ui.label(caption(reason));
-        return false;
-    }
-    egui::Frame::new()
-        .fill(SURFACE)
-        .corner_radius(8)
-        .stroke(egui::Stroke::new(1.0_f32, BORDER))
-        .inner_margin(egui::Margin::symmetric(10, 7))
-        .show(ui, |ui| {
-            if let Some(reply) = &draft.reply
-                && ui
-                    .horizontal(|ui| {
-                        ui.label(caption(format!("Replying to {}", short(reply))));
-                        ui.add_enabled_ui(enabled, |ui| {
-                            Icon::Close.button(
-                                ui,
-                                Id::new("cancel-reply"),
-                                "Cancel reply",
-                                true,
-                                false,
-                            )
-                        })
-                        .inner
-                        .clicked()
-                    })
-                    .inner
-            {
-                draft.reply = None;
-            }
-            let input_id = ui.make_persistent_id("message-composer");
-            let enter = enabled
-                && ui.memory(|m| m.has_focus(input_id))
-                && ui.input_mut(|i| {
-                    let mut send = false;
-                    i.events.retain(|event| {
-                        let submit = matches!(event, egui::Event::Key {
-                                key: Key::Enter, pressed: true, modifiers, ..
-                            } if modifiers.matches_exact(Modifiers::NONE)
-                                || modifiers.matches_exact(Modifiers::COMMAND));
-                        send |= submit;
-                        !submit
-                    });
-                    send
-                });
-            let response = egui::ScrollArea::vertical()
-                .id_salt("composer-scroll")
-                .max_height(144.0)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.add_enabled(
-                        enabled,
-                        TextEdit::multiline(&mut draft.text)
-                            .id(input_id)
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(1)
-                            .return_key(egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
-                            .hint_text(if can_write { hint } else { reason })
-                            .frame(false),
-                    )
-                })
-                .inner;
-            if focus && enabled {
-                response.request_focus();
-            }
-            if response.changed() {
-                draft.error = None;
-            }
-            let valid = !draft.text.trim().is_empty();
-            ui.horizontal(|ui| {
-                let hovered = response.hovered() || response.has_focus();
-                let hint = if can_write {
-                    "Shift + Enter for a new line"
-                } else {
-                    reason
-                };
-                if hovered || !can_write {
-                    ui.label(caption(hint));
-                } else {
-                    ui.allocate_space(egui::vec2(0.0, 17.0));
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_enabled_ui(enabled && valid, |ui| {
-                        Icon::Send
-                            .button(ui, Id::new("send-message"), "Send message", true, valid)
-                            .clicked()
-                    })
-                    .inner
-                        || (enter && valid)
-                })
-                .inner
-            })
-            .inner
-        })
-        .inner
 }
 
 fn error_text(error: &airc_daemon::client::Error) -> String {

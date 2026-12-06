@@ -33,6 +33,15 @@ daemon built from the same revision. Without `--state-dir`, the GUI uses the dae
   mention seen without moving either stream's read cursor. If the original
   sub-channel message has not synced, the desktop requests it from a peer.
   The surrounding timeline fills in when that stream becomes available.
+- Use **Reply in thread** or the reply count beneath a message to open the side
+  panel. Participant icons show up to four recent reply authors. Search and
+  mentions open the thread directly when the matching message is a reply.
+- **Add emoji reaction** opens the emoji picker. Select an existing emoji to
+  add or remove your reaction. Counts are per signing identity.
+- The composer toolbar inserts minimal Markdown for emphasis, headings,
+  lists, quotes, links, and code. Rendered link destinations remain literal
+  text. The send control turns green when ready. The attachment button is
+  visible while file selection and the desktop attachment workflow are deferred.
 - The timeline shows local dates with separators and groups adjacent messages
   from the same identity within five minutes. A change of day, sender, or attributed
   owner starts a new group. Hover or focus a grouped message to see

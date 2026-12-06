@@ -21,11 +21,13 @@ mod checkpoint;
 mod history;
 mod quorum;
 mod rotation;
+mod social;
 mod subchannels;
 mod sync;
 
 pub(crate) use attachments::attachment_digest;
 pub use attachments::{Attachment, AttachmentUpload};
+pub use social::{Activity, Reaction, Thread};
 
 /// How long an admin other than the first waits before creating a missing
 /// key epoch itself.
@@ -60,6 +62,9 @@ pub enum Error {
     /// of agent-authored entries that is already as long as allowed.
     #[error("hop limit reached")]
     HopLimit,
+    /// The target is unavailable in this reader’s streams.
+    #[error("message is not readable in this channel")]
+    UnknownMessage,
     /// No such sub-channel can be resolved.
     #[error("unknown sub-channel")]
     UnknownSubchannel,
@@ -1534,27 +1539,33 @@ impl Node {
                 &self.registry,
             )
             .into_iter()
-            .map(|(position, id, body, hops)| {
-                let envelope = replica
-                    .entry(&id)
-                    .expect("read returns held entries")
-                    .envelope
-                    .clone();
-                let (author_owner, kind) =
-                    replica.principal(&id).expect("read returns held entries");
-                Item {
-                    position,
-                    owner: author_owner,
-                    kind,
-                    addressed: envelope.addresses(&body, me, owner),
-                    hops,
-                    id,
-                    envelope,
-                    body,
-                }
-            })
+            .map(|entry| Self::read_item(replica, me, owner, entry))
             .collect();
         Ok(items)
+    }
+
+    fn read_item(
+        replica: &mut Channel,
+        me: &PublicKey,
+        owner: &PublicKey,
+        (position, id, body, hops): (u64, MsgId, Body, u8),
+    ) -> Item {
+        let envelope = replica
+            .entry(&id)
+            .expect("read returns held entries")
+            .envelope
+            .clone();
+        let (author_owner, kind) = replica.principal(&id).expect("read returns held entries");
+        Item {
+            position,
+            owner: author_owner,
+            kind,
+            addressed: envelope.addresses(&body, me, owner),
+            hops,
+            id,
+            envelope,
+            body,
+        }
     }
 
     /// Moves the read cursor of `me` in `channel` forward to `position`. A

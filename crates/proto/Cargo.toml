@@ -11,6 +11,8 @@ publish.workspace = true
 airc-crypto.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+unicode-properties = { version = "=0.1.5", default-features = false, features = ["emoji"] }
+unicode-segmentation = "=1.13.3"
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]

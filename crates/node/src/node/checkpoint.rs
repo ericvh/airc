@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::{Node, subchannels::ChannelSubscriptions};
 use crate::channel::{Channel, Retention};
 
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 
 #[derive(Serialize, Deserialize)]
 struct Checkpoint<Channels, Cursors, Renewing, Subscriptions, RetentionRetries> {

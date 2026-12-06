@@ -12,6 +12,8 @@ pub const MAX_SEALED_BODY_BYTES: usize = 768 * 1024;
 pub const MAX_ENVELOPE_BYTES: usize = 960 * 1024;
 /// Maximum message text, in bytes of UTF-8.
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
+/// Maximum UTF-8 size of a single reaction emoji.
+pub const MAX_REACTION_EMOJI_BYTES: usize = 64;
 /// Maximum mentions in one message.
 pub const MAX_MENTIONS: usize = 32;
 /// Maximum attachments in one message.

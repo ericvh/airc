@@ -157,6 +157,111 @@ fn search_opens_exact_message_with_context_and_preserves_cursors() {
 }
 
 #[test]
+fn threads_and_emoji_reactions_sync_without_entering_the_timeline() {
+    let (mut alice, mut bob, channel) = pair(("thread-alice", "thread-bob"));
+    let root = text(
+        &alice.json(&["message", "send", &channel, "Thread root"]),
+        "id",
+    );
+    let root_thread = ["message", "thread", &channel, &root];
+    bob.until(&["message", "history", &channel], |value| {
+        value["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == root)
+    });
+    let first = text(
+        &bob.json(&[
+            "message",
+            "send",
+            &channel,
+            "--reply-to",
+            &root,
+            "First reply",
+        ]),
+        "id",
+    );
+    alice.until(&root_thread, |value| value["replies"][0]["id"] == first);
+    let second = text(
+        &alice.json(&[
+            "message",
+            "send",
+            &channel,
+            "--reply-to",
+            &first,
+            "Reply to a reply",
+        ]),
+        "id",
+    );
+    let child_thread = ["message", "thread", &channel, &second];
+    bob.until(&root_thread, |value| value["replies"][1]["id"] == second);
+    let thread = bob.json(&child_thread);
+    assert_eq!(thread["replies"][0]["id"], first);
+    assert_eq!(thread["replies"][1]["id"], second);
+    let timeline = ["message", "timeline", &channel];
+    assert!(
+        bob.json(&timeline)["page"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["id"] != first && item["id"] != second)
+    );
+    let summary = bob.json(&timeline);
+    let activity = summary["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|activity| activity["message"] == root)
+        .unwrap();
+    assert_eq!(activity["replies"], 2);
+    assert_eq!(activity["participants"].as_array().unwrap().len(), 2);
+
+    assert_eq!(
+        bob.error(&["message", "react", &channel, &root, "word"]).0,
+        "invalid_argument"
+    );
+    let mark = [
+        "message",
+        "react",
+        &channel,
+        &root,
+        "🎉",
+        "--idem",
+        "00000000000000000000000000000031",
+    ];
+    assert_eq!(bob.json(&mark), bob.json(&mark));
+    alice.until(&timeline, |value| {
+        value["activity"][0]["reactions"][0]["count"] == 1
+    });
+    alice.json(&["message", "react", &channel, &root, "🎉"]);
+    let combined = bob.until(&timeline, |value| {
+        value["activity"][0]["reactions"][0]["count"] == 2
+    });
+    assert_eq!(combined["activity"][0]["reactions"][0]["mine"], true);
+    bob.json(&["message", "react", &channel, &root, "🎉", "--remove"]);
+    let removed = alice.until(&timeline, |value| {
+        value["activity"][0]["reactions"][0]["count"] == 1
+    });
+    assert_eq!(removed["activity"][0]["reactions"][0]["mine"], true);
+    assert!(
+        alice.json(&["message", "history", &channel])["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["kind"] != "reaction")
+    );
+
+    bob.stop();
+    bob.start();
+    let after_restart = bob.json(&timeline);
+    assert_eq!(after_restart["activity"][0]["reactions"][0]["count"], 1);
+    assert_eq!(after_restart["activity"][0]["reactions"][0]["mine"], false);
+    alice.stop();
+    bob.stop();
+}
+
+#[test]
 fn subchannel_commands_preserve_subscriptions_and_independent_cursors() {
     let (mut alice, mut bob, channel) = pair(("sub-alice", "sub-bob"));
     let bob_key = text(&bob.json(&["identity", "show"]), "identity");

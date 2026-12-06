@@ -1,6 +1,6 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
-use airc_daemon::api::Message;
+use airc_daemon::api::{EmojiReaction, Message, MessageActivity};
 use jiff::tz::TimeZone;
 
 use crate::icons::{Control, Icon};
@@ -12,7 +12,8 @@ use crate::theme::{
 
 pub(crate) const INSET: f32 = 20.0;
 const TEXT_LEFT: f32 = 60.0;
-const ACTION_GUTTER: f32 = 64.0;
+const ACTION_GUTTER: f32 = 92.0;
+const FOOTER_HEIGHT: f32 = 29.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -126,7 +127,14 @@ impl Presentation {
 pub(crate) enum Action {
     Reply(String),
     Inspect(String),
-    Reference { id: String },
+    Reference {
+        id: String,
+    },
+    React {
+        id: String,
+        emoji: String,
+        active: bool,
+    },
 }
 
 pub(crate) struct Row {
@@ -137,6 +145,13 @@ pub(crate) struct Row {
     initial: Option<char>,
     reference: Option<&'static str>,
     pub height: f32,
+    activity: Option<RowActivity>,
+}
+
+struct RowActivity {
+    participants: Vec<(char, String)>,
+    replies: usize,
+    reactions: Vec<EmojiReaction>,
 }
 
 impl Row {
@@ -191,25 +206,27 @@ impl Row {
             _ => "View related entry",
         });
         let card = matches!(presentation.style, RowStyle::Card);
-        let body = ui.painter().layout(
-            body,
-            FontId::proportional(if matches!(presentation.style, RowStyle::Event) {
-                13.0
-            } else {
-                14.0
-            }),
-            if matches!(presentation.style, RowStyle::Event) {
-                MUTED
-            } else {
-                TEXT
-            },
-            (width
-                - TEXT_LEFT
-                - INSET
-                - if card { 24.0 } else { 0.0 }
-                - if continued { ACTION_GUTTER } else { 0.0 })
-            .max(40.0),
-        );
+        let text_width = (width
+            - TEXT_LEFT
+            - INSET
+            - if card { 24.0 } else { 0.0 }
+            - if continued { ACTION_GUTTER } else { 0.0 })
+        .max(40.0);
+        let body = if matches!(
+            kind,
+            Kind::Chat | Kind::Request | Kind::Progress | Kind::Result
+        ) {
+            ui.painter()
+                .layout_job(crate::markdown::layout(&body, text_width))
+        } else {
+            let event = matches!(presentation.style, RowStyle::Event);
+            ui.painter().layout(
+                body,
+                FontId::proportional(if event { 13.0 } else { 14.0 }),
+                if event { MUTED } else { TEXT },
+                text_width,
+            )
+        };
         let height = body.size().y
             + if continued { 8.0 } else { 35.0 }
             + if card { 30.0 } else { 0.0 }
@@ -228,7 +245,37 @@ impl Row {
             initial,
             reference,
             height,
+            activity: None,
         }
+    }
+
+    pub(crate) fn with_activity(
+        mut self,
+        activity: Option<&MessageActivity>,
+        names: &HashMap<String, String>,
+    ) -> Self {
+        if let Some(activity) = activity {
+            self.height += FOOTER_HEIGHT * f32::from(activity.replies > 0)
+                + FOOTER_HEIGHT * f32::from(!activity.reactions.is_empty());
+            self.activity = Some(RowActivity {
+                participants: activity
+                    .participants
+                    .iter()
+                    .map(|id| {
+                        let name = names.get(id).map_or_else(|| short(id), String::as_str);
+                        let initial = names
+                            .get(id)
+                            .and_then(|name| name.chars().next())
+                            .or_else(|| id.split_once(':').and_then(|(_, key)| key.chars().next()))
+                            .unwrap_or('•');
+                        (initial, name.to_owned())
+                    })
+                    .collect(),
+                replies: activity.replies,
+                reactions: activity.reactions.clone(),
+            });
+        }
+        self
     }
 
     pub(super) fn show(
@@ -242,10 +289,16 @@ impl Row {
         let continued = self.author.is_none();
         let hover = ui.rect_contains_pointer(rect.intersect(ui.clip_rect()));
         let keyboard = ui.memory(|memory| {
-            memory.has_focus(id.with("info")) || memory.has_focus(id.with("reply"))
+            memory.has_focus(id.with("info"))
+                || memory.has_focus(id.with("reply"))
+                || memory.has_focus(id.with("react"))
         });
         let reveal = hover || keyboard;
-        let can_show_reply = can_reply && message.kind != "sealed";
+        let can_show_reply = can_reply
+            && matches!(
+                message.kind.as_str(),
+                "chat" | "request" | "progress" | "result"
+            );
         let top = rect.top() + if continued { 3.0 } else { 9.0 };
         let left = rect.left() + TEXT_LEFT;
         let card = matches!(self.presentation.style, RowStyle::Card);
@@ -390,6 +443,20 @@ impl Row {
             }
         }
 
+        if let Some(activity) = &self.activity {
+            let footer =
+                start.y + self.body.size().y + if self.reference.is_some() { 23.0 } else { 5.0 };
+            action = activity
+                .show(
+                    ui,
+                    pos2(start.x, footer),
+                    rect.right() - INSET,
+                    message,
+                    can_reply,
+                )
+                .or(action);
+        }
+
         let right = rect.right() - INSET;
         let button_y = rect.top() + 2.0;
         let show_action = |icon: Icon, x, key, label| {
@@ -409,19 +476,178 @@ impl Row {
             action = Some(Action::Inspect(message.id.clone()));
         }
         if can_show_reply
-            && show_action(
-                Icon::Reply,
-                right - 58.0,
-                "reply",
-                "Reply in this conversation",
-            )
-            .clicked()
+            && show_action(Icon::Reply, right - 58.0, "reply", "Reply in thread").clicked()
         {
             action = Some(Action::Reply(message.id.clone()));
         }
 
+        if can_show_reply {
+            let response = show_action(Icon::React, right - 88.0, "react", "Add emoji reaction");
+            if let Some(emoji) = egui::Popup::menu(&response)
+                .show(|ui| emoji_picker(ui, id))
+                .and_then(|result| result.inner)
+            {
+                action = Some(Action::React {
+                    id: message.id.clone(),
+                    emoji,
+                    active: true,
+                });
+            }
+        }
         action
     }
+}
+
+impl RowActivity {
+    fn show(
+        &self,
+        ui: &mut Ui,
+        position: egui::Pos2,
+        right: f32,
+        message: &Message,
+        can_react: bool,
+    ) -> Option<Action> {
+        let mut result = None;
+        let mut y = position.y;
+        if !self.reactions.is_empty() {
+            let limit = (((right - position.x) / 54.0).floor() as usize)
+                .saturating_sub(1)
+                .max(1);
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt((&message.id, "reactions"))
+                    .max_rect(Rect::from_min_max(
+                        pos2(position.x, y),
+                        pos2(right, y + 24.0),
+                    ))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for reaction in self.reactions.iter().take(limit) {
+                        let label = format!("{} {}", reaction.emoji, reaction.count);
+                        let response = ui
+                            .add_enabled(can_react, egui::Button::selectable(reaction.mine, label));
+                        let tooltip = if reaction.mine {
+                            "Remove your reaction"
+                        } else {
+                            "Add this reaction"
+                        };
+                        if response.on_hover_text(tooltip).clicked() {
+                            result = Some(reaction_action(message, reaction));
+                        }
+                    }
+                    if self.reactions.len() > limit {
+                        let response = ui.button(format!("+{}", self.reactions.len() - limit));
+                        if let Some(choice) = egui::Popup::menu(&response)
+                            .show(|ui| {
+                                self.reactions[limit..].iter().find(|reaction| {
+                                    ui.add_enabled(
+                                        can_react,
+                                        egui::Button::selectable(
+                                            reaction.mine,
+                                            format!("{} {}", reaction.emoji, reaction.count),
+                                        ),
+                                    )
+                                    .clicked()
+                                })
+                            })
+                            .and_then(|popup| popup.inner)
+                        {
+                            result = Some(reaction_action(message, choice));
+                        }
+                    }
+                },
+            );
+            y += FOOTER_HEIGHT;
+        }
+        if self.replies > 0 {
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt((&message.id, "thread-summary"))
+                    .max_rect(Rect::from_min_max(
+                        pos2(position.x, y),
+                        pos2(right, y + 24.0),
+                    ))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for (initial, name) in &self.participants {
+                        let (rect, hover) =
+                            ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 5.0, SELECTED);
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            initial,
+                            FontId::proportional(11.0),
+                            TEXT,
+                        );
+                        hover.on_hover_text(name);
+                    }
+                    let label = if self.replies == 1 {
+                        "1 reply".to_owned()
+                    } else {
+                        format!("{} replies", self.replies)
+                    };
+                    if ui
+                        .link(RichText::new(label).color(ACCENT))
+                        .on_hover_text("Open thread")
+                        .clicked()
+                    {
+                        result = Some(Action::Reply(message.id.clone()));
+                    }
+                },
+            );
+        }
+        result
+    }
+}
+
+fn reaction_action(message: &Message, reaction: &EmojiReaction) -> Action {
+    Action::React {
+        id: message.id.clone(),
+        emoji: reaction.emoji.clone(),
+        active: !reaction.mine,
+    }
+}
+
+fn emoji_picker(ui: &mut Ui, id: egui::Id) -> Option<String> {
+    const PICKS: [&str; 24] = [
+        "👍", "👎", "❤️", "😂", "🎉", "🙌", "👀", "✅", "🔥", "🚀", "💯", "🤔", "🙏", "👏", "💡",
+        "⚠️", "🙂", "😅", "✨", "💪", "🫡", "🎯", "👌", "👋",
+    ];
+    let mut chosen = None;
+    for group in PICKS.chunks(8) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for emoji in group {
+                if ui.button(*emoji).clicked() {
+                    chosen = Some((*emoji).to_owned());
+                }
+            }
+        });
+    }
+    let input_id = id.with("emoji-input");
+    let mut text = ui.data_mut(|data| data.get_temp::<String>(input_id).unwrap_or_default());
+    ui.horizontal(|ui| {
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .id(input_id)
+                .desired_width(150.0)
+                .hint_text("One emoji"),
+        );
+        let enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        let valid = airc_proto::is_reaction_emoji(text.trim());
+        if ui.add_enabled(valid, egui::Button::new("Add")).clicked() || (valid && enter) {
+            chosen = Some(text.trim().to_owned());
+        }
+    });
+    if chosen.is_some() {
+        text.clear();
+        ui.close();
+    }
+    ui.data_mut(|data| data.insert_temp(input_id, text));
+    chosen
 }
 
 fn single_line(ui: &Ui, text: String, size: f32, color: Color32, width: f32) -> Arc<Galley> {

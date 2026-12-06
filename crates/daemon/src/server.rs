@@ -30,6 +30,7 @@ mod peers;
 mod quorum;
 mod rotation;
 mod search;
+mod social;
 
 /// How often the node is advanced.
 const TICK: Duration = Duration::from_millis(500);
@@ -120,9 +121,11 @@ impl From<airc_node::Error> for api::Error {
             E::NotSynced => ("not_synced", true),
             E::NoKey => ("no_key", true),
             E::HopLimit => ("hop_limit", false),
-            E::UnknownContract | E::NoLease | E::UnknownSubchannel | E::UnknownAttachment => {
-                ("not_found", false)
-            }
+            E::UnknownContract
+            | E::NoLease
+            | E::UnknownSubchannel
+            | E::UnknownAttachment
+            | E::UnknownMessage => ("not_found", false),
             E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
             E::Proto(_) => ("invalid_argument", false),
             E::UnknownIdentity | E::Crypto(_) => ("internal", false),
@@ -449,6 +452,12 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
         ),
         Body::Quorum(op) => quorum::describe(op),
         Body::BlobChunk(_) => ("attachment_piece", String::new(), None, vec![]),
+        Body::Reaction { target, emoji, .. } => (
+            "reaction",
+            emoji.clone(),
+            Some(text::message(target)),
+            vec![],
+        ),
         Body::Sealed(_) => ("sealed", String::new(), None, vec![]),
     }
 }
@@ -1521,6 +1530,39 @@ impl Shared {
                     cursor: core.node.cursor_in(me, &id, sub.as_ref()),
                     older,
                 })
+            }
+            Request::MessageTimeline {
+                channel: token,
+                sub,
+                before,
+                after,
+                limit,
+            } => {
+                let sub = sub.as_deref().map(message).transpose()?;
+                self.timeline(&channel(&token)?, sub.as_ref(), before, after, limit)
+            }
+            Request::MessageThread {
+                channel: token,
+                message: target,
+                before,
+                after,
+                limit,
+            } => self.thread(&channel(&token)?, &message(&target)?, before, after, limit),
+            Request::MessageReact {
+                channel: token,
+                message: target,
+                emoji,
+                active,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let target = message(&target)?;
+                let key = idem(key.as_deref())?;
+                let written = self
+                    .core()
+                    .node
+                    .react(me, &id, target, emoji, active, key, now())?;
+                Self::written(&written, &id)
             }
             Request::MessageSearch { query, limit } => self.search_messages(&query, limit).await,
             Request::MessageContext {

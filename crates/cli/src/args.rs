@@ -945,6 +945,53 @@ pub(crate) enum MessageCommand {
         #[arg(long, default_value_t = 100)]
         limit: usize,
     },
+    /// Read conversation roots with reply and reaction summaries.
+    Timeline {
+        /// Channel token.
+        channel: String,
+        /// Sub-channel announcement token.
+        #[arg(long)]
+        sub: Option<String>,
+        /// Exclusive upper read position.
+        #[arg(long, conflicts_with = "after")]
+        before: Option<u64>,
+        /// Exclusive lower read position.
+        #[arg(long)]
+        after: Option<u64>,
+        /// Maximum entries, 1 through 100.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// Open a message's thread, including its root and replies.
+    Thread {
+        /// Channel token.
+        channel: String,
+        /// Root or reply token.
+        message: String,
+        /// Exclusive upper reply position.
+        #[arg(long, conflicts_with = "after")]
+        before: Option<u64>,
+        /// Exclusive lower reply position.
+        #[arg(long)]
+        after: Option<u64>,
+        /// Maximum replies, 1 through 100.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// Add or remove one emoji reaction.
+    React {
+        /// Channel token.
+        channel: String,
+        /// Message token.
+        message: String,
+        /// One Unicode emoji grapheme.
+        emoji: String,
+        /// Remove this emoji.
+        #[arg(long)]
+        remove: bool,
+        #[command(flatten)]
+        idem: Idem,
+    },
     /// Search locally readable message text across all conversations.
     Search {
         /// Case-insensitive literal text to find.

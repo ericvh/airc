@@ -10,7 +10,7 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 14 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 15 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
@@ -166,6 +166,9 @@ One side adding the other's address is enough; the other side syncs over the con
 | `message dm CONTACT TEXT` | Direct message |
 | `message read CHANNEL [--after N] [--limit N] [--max-bytes N] [--wait SECONDS] [--ack] [--follow] [--sub SUBCHANNEL]` | Read after the cursor |
 | `message history CHANNEL [--before POSITION] [--sub SUBCHANNEL] [--limit N]` | Read the latest entries or an older page, without moving the cursor |
+| `message timeline CHANNEL [--sub SUBCHANNEL] [--before POSITION\|--after POSITION] [--limit N]` | Read top-level messages with their reply and reaction summaries |
+| `message thread CHANNEL MESSAGE [--before POSITION\|--after POSITION] [--limit N]` | Read the thread root and a page of replies |
+| `message react CHANNEL MESSAGE EMOJI [--remove]` | Set or clear one emoji reaction |
 | `message search QUERY [--limit N]` | Find a case-insensitive literal in locally readable message text |
 | `message context CHANNEL MESSAGE [--radius N]` | Read a message with surrounding entries in its original stream |
 | `message mentions [--limit N]` | List unread group mentions and the original message IDs, including sub-channel mentions |
@@ -324,7 +327,7 @@ The socket carries the same contract as `--json`. A client writes one JSON reque
 {"ok":true,"result":{"id":"msg:…","channel":"ch:…"}}
 ```
 
-Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `peer_discover`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_history`, `message_search`, `message_context`, `message_wait`, `message_mentions`, `message_mention_read`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`. `status` reports `api_version`, currently 1.
+Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `peer_discover`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_history`, `message_timeline`, `message_thread`, `message_react`, `message_search`, `message_context`, `message_wait`, `message_mentions`, `message_mention_read`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`. `status` reports `api_version`, currently 1.
 
 Access control is the file system: the directory is mode 0700, and any process that can open the socket acts as the identity.
 

@@ -1086,6 +1086,59 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 let page: api::HistoryPage = typed(&value)?;
                 Ok(message_page(value, &page.items))
             }
+            MessageCommand::Timeline {
+                channel,
+                sub,
+                before,
+                after,
+                limit,
+            } => {
+                let value = call(Request::MessageTimeline {
+                    channel,
+                    sub,
+                    before,
+                    after,
+                    limit: Some(limit),
+                })?;
+                let timeline: api::TimelinePage = typed(&value)?;
+                Ok(message_page(value, &timeline.page.items))
+            }
+            MessageCommand::Thread {
+                channel,
+                message,
+                before,
+                after,
+                limit,
+            } => {
+                let value = call(Request::MessageThread {
+                    channel,
+                    message,
+                    before,
+                    after,
+                    limit: Some(limit),
+                })?;
+                let thread: api::ThreadPage = typed(&value)?;
+                let items = std::iter::once(thread.root)
+                    .chain(thread.replies)
+                    .collect::<Vec<_>>();
+                Ok(message_page(value, &items))
+            }
+            MessageCommand::React {
+                channel,
+                message,
+                emoji,
+                remove,
+                idem,
+            } => written(
+                "Reaction updated",
+                call(Request::MessageReact {
+                    channel,
+                    message,
+                    emoji,
+                    active: !remove,
+                    idem: idem.idem,
+                })?,
+            ),
             MessageCommand::Search { query, limit } => {
                 let value = call(Request::MessageSearch {
                     query,

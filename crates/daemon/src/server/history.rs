@@ -35,8 +35,10 @@ impl Shared {
         let mut after = node.read_in(&self.me, channel, stream, position - 1, radius + 2)?;
         let newer = after.len() > radius + 1;
         after.truncate(radius + 1);
+        let activity = self.activity(node, channel, stream, before.iter().chain(&after))?;
         Ok(api::MessageContext {
             sub: stream.map(super::text::message),
+            activity,
             page: api::HistoryPage {
                 items: before.iter().rev().chain(&after).map(message_out).collect(),
                 cursor: node.cursor_in(&self.me, channel, stream),

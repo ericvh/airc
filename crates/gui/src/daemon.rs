@@ -50,6 +50,7 @@ pub(crate) struct Target {
 pub(crate) struct Page {
     pub history: api::HistoryPage,
     pub newer: bool,
+    pub activity: Vec<api::MessageActivity>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -82,10 +83,19 @@ pub(crate) enum Details {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ThreadKey {
+    pub stream: Stream,
+    pub message: String,
+    pub before: Option<u64>,
+    pub after: Option<u64>,
+}
+
 pub(crate) enum Query {
     Workspace,
     Group(String),
     Page(PageKey),
+    Thread(ThreadKey),
     Detail(String, Detail),
     Write(Request),
     Ack(Stream, u64),
@@ -106,6 +116,7 @@ pub(crate) enum Event {
     Workspace(Result<Workspace, Error>),
     Group(String, Result<Group, Error>),
     Page(PageKey, Result<Page, Error>),
+    Thread(ThreadKey, Result<Box<api::ThreadPage>, Error>),
     Detail(String, Detail, Result<Details, Error>),
     Write(Result<WriteResult, Error>),
     Ack(Stream, u64, Result<(), Error>),
@@ -145,6 +156,18 @@ impl Worker {
                             Query::Page(key) => {
                                 let result = on(client, |c| page(c, &key));
                                 Event::Page(key, result)
+                            }
+                            Query::Thread(key) => {
+                                let result = on(client, |client| {
+                                    client.call_as(&Request::MessageThread {
+                                        channel: key.stream.channel.clone(),
+                                        message: key.message.clone(),
+                                        before: key.before,
+                                        after: key.after,
+                                        limit: Some(PAGE_SIZE - 1),
+                                    })
+                                });
+                                Event::Thread(key, result.map(Box::new))
                             }
                             Query::Detail(channel, detail) => {
                                 let result = on(client, |c| details(c, &channel, detail));
@@ -239,6 +262,7 @@ fn jump(client: &mut Client, target: &Target) -> Result<api::MessageContext, Err
     };
     Ok(api::MessageContext {
         sub,
+        activity: Vec::new(),
         page: api::HistoryPage {
             items: vec![message],
             cursor: 0,
@@ -250,53 +274,46 @@ fn jump(client: &mut Client, target: &Target) -> Result<api::MessageContext, Err
 
 fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
     let Stream { channel, sub } = &key.stream;
-    match &key.anchor {
-        Anchor::Latest | Anchor::Before(_) => {
-            let before = match key.anchor {
-                Anchor::Before(position) => Some(position),
-                _ => None,
-            };
-            let history = client.call_as(&Request::MessageHistory {
-                channel: channel.clone(),
-                sub: sub.clone(),
-                before,
-                limit: Some(PAGE_SIZE),
-            })?;
-            Ok(Page {
-                history,
-                newer: before.is_some(),
-            })
+    if let Anchor::Around(message) | Anchor::Detached(message) = &key.anchor {
+        let mut context = context(client, channel, message)?;
+        if &context.sub != sub {
+            return Err(Error::Protocol);
         }
-        Anchor::After(position) => {
-            let page: api::Messages = client.call_as(&Request::MessageRead {
-                channel: channel.clone(),
-                sub: sub.clone(),
-                after: Some(*position),
-                limit: Some(PAGE_SIZE),
-                wait_ms: 0,
-                ack: false,
-                max_bytes: None,
-            })?;
-            Ok(Page {
-                history: api::HistoryPage {
-                    items: page.items,
-                    cursor: page.cursor,
-                    older: true,
-                },
-                newer: page.more,
-            })
-        }
-        Anchor::Around(message) | Anchor::Detached(message) => {
-            let context = context(client, channel, message)?;
-            if &context.sub != sub {
-                return Err(Error::Protocol);
-            }
-            Ok(Page {
-                history: context.page,
-                newer: context.newer,
-            })
-        }
+        context.page.items.retain(|item| {
+            &item.id == message
+                || !context
+                    .activity
+                    .iter()
+                    .any(|activity| activity.message == item.id && activity.root.is_some())
+        });
+        return Ok(Page {
+            history: context.page,
+            newer: context.newer,
+            activity: context.activity,
+        });
     }
+    let before = if let Anchor::Before(position) = key.anchor {
+        Some(position)
+    } else {
+        None
+    };
+    let after = if let Anchor::After(position) = key.anchor {
+        Some(position)
+    } else {
+        None
+    };
+    let timeline: api::TimelinePage = client.call_as(&Request::MessageTimeline {
+        channel: channel.clone(),
+        sub: sub.clone(),
+        before,
+        after,
+        limit: Some(PAGE_SIZE),
+    })?;
+    Ok(Page {
+        history: timeline.page,
+        newer: timeline.newer,
+        activity: timeline.activity,
+    })
 }
 
 fn configure(client: Client) -> Result<Client, Error> {

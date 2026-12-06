@@ -12,7 +12,9 @@ use airc_daemon::{
 };
 use airc_net::iroh::Relays;
 use airc_proto::ParticipantKind;
-use egui::{Event, FullOutput, PointerButton, Pos2, RawInput, Rect, Shape, pos2, vec2};
+use egui::{
+    Event, FullOutput, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, pos2, vec2,
+};
 
 use super::*;
 
@@ -423,6 +425,89 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         Anchor::Around(nested.items[0].id.clone())
     );
     screen.click("Back to latest");
+
+    owner_api
+        .call(&Request::MessageSend {
+            channel: channel.clone(),
+            sub: Some(sub.clone()),
+            text: "Review thread started".to_owned(),
+            mentions: Vec::new(),
+            reply_to: Some(nested.items[0].id.clone()),
+            idem: None,
+        })
+        .unwrap();
+    screen.until("1 reply");
+    screen.click("1 reply");
+    screen.until("Review thread started");
+    assert_eq!(
+        screen.chat.app.thread.as_ref().unwrap().root.as_ref(),
+        Some(&nested.items[0].id)
+    );
+    screen.click("Reply in thread");
+    screen.input("**Verified** from the discussion");
+    screen.click_control(Id::new("send-thread-reply"));
+    screen.until("Verified from the discussion");
+    assert!(
+        screen
+            .chat
+            .app
+            .timeline
+            .page
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .all(|item| !item.text.contains("from the discussion"))
+    );
+    let thread: api::ThreadPage = owner_api
+        .call_as(&Request::MessageThread {
+            channel: channel.clone(),
+            message: nested.items[0].id.clone(),
+            before: None,
+            after: None,
+            limit: None,
+        })
+        .unwrap();
+    assert_eq!(thread.replies.len(), 2);
+    assert_eq!(thread.replies[1].text, "**Verified** from the discussion");
+    screen.click_control(Id::new("close-thread"));
+
+    owner_api
+        .call(&Request::MessageReact {
+            channel: channel.clone(),
+            message: nested.items[0].id.clone(),
+            emoji: "🎉".to_owned(),
+            active: true,
+            idem: None,
+        })
+        .unwrap();
+    screen.until("🎉 1");
+    screen.click("🎉 1");
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        screen.paint(Vec::new());
+        let page: api::TimelinePage = owner_api
+            .call_as(&Request::MessageTimeline {
+                channel: channel.clone(),
+                sub: Some(sub.clone()),
+                before: None,
+                after: None,
+                limit: None,
+            })
+            .unwrap();
+        if page
+            .activity
+            .iter()
+            .all(|activity| activity.reactions.is_empty())
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "reaction chip should remove the local reaction"
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    }
 
     let elsewhere: api::Channel = observer_api
         .call_as(&Request::ChannelCreate {

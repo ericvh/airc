@@ -213,6 +213,27 @@ const TOOLS: &[Tool] = &[
         "Latest entries of a channel or its `sub` stream, in increasing read-position order.          Pass the first entry's position as `before` for an older page. Moves no cursor.",
     ),
     tool(
+        "timeline",
+        "message_timeline",
+        true,
+        Effect::Reads,
+        "Reads top-level messages in a channel or sub-channel with reply and reaction summaries.",
+    ),
+    tool(
+        "thread",
+        "message_thread",
+        true,
+        Effect::Reads,
+        "Reads the root and replies of the thread containing a message.",
+    ),
+    tool(
+        "react",
+        "message_react",
+        false,
+        Effect::Writes,
+        "Sets or removes one emoji reaction on a readable message.",
+    ),
+    tool(
         "search",
         "message_search",
         true,
