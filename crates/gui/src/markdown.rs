@@ -3,11 +3,15 @@
 use egui::{Color32, FontFamily, FontId, Stroke, TextFormat, text::LayoutJob};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
+use crate::typography::Typography;
 use crate::{identifiers, theme};
 use theme::{ACCENT, MUTED, SURFACE, TEXT};
 
-pub(crate) fn layout(text: &str, width: f32) -> LayoutJob {
-    let mut view = Renderer::default();
+pub(crate) fn layout(text: &str, width: f32, typography: &Typography) -> LayoutJob {
+    let mut view = Renderer {
+        typography: *typography,
+        ..Renderer::default()
+    };
     view.job.wrap.max_width = width;
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
@@ -34,10 +38,7 @@ pub(crate) fn layout(text: &str, width: f32) -> LayoutJob {
             Event::TaskListMarker(false) => view.write("☐  ", view.style()),
             Event::Rule => {
                 view.line_break(2);
-                view.write(
-                    "──────────",
-                    TextFormat::simple(FontId::monospace(13.0), MUTED),
-                );
+                view.write("──────────", view.typography.code(MUTED));
                 view.line_break(2);
             }
             Event::InlineMath(value)
@@ -52,6 +53,7 @@ pub(crate) fn layout(text: &str, width: f32) -> LayoutJob {
 
 #[derive(Default)]
 struct Renderer<'a> {
+    typography: Typography,
     job: LayoutJob,
     strong: usize,
     emphasis: usize,
@@ -110,10 +112,7 @@ impl<'a> Renderer<'a> {
             Tag::TableRow => self.table_cell = 0,
             Tag::TableCell => {
                 if self.table_cell != 0 {
-                    self.write(
-                        "  │  ",
-                        TextFormat::simple(FontId::proportional(14.0), MUTED),
-                    );
+                    self.write("  │  ", self.typography.body(MUTED));
                 }
                 self.table_cell += 1;
             }
@@ -153,7 +152,10 @@ impl<'a> Renderer<'a> {
                 if let Some((url, offset)) = self.links.pop()
                     && self.job.text.get(offset..) != Some(url.as_ref())
                 {
-                    let style = TextFormat::simple(FontId::proportional(12.0), MUTED);
+                    let style = TextFormat {
+                        font_id: FontId::proportional(self.typography.link_target_size()),
+                        ..self.typography.body(MUTED)
+                    };
                     self.write(" (", style.clone());
                     self.write(&url, style.clone());
                     self.write(")", style);
@@ -182,18 +184,20 @@ impl<'a> Renderer<'a> {
                 .rev()
                 .take_while(|byte| *byte == b'\n')
                 .count();
-            let style = self.style();
-            for _ in trailing..count {
-                self.job.append("\n", 0.0, style.clone());
+            // The first break ends the line. A further one is the space
+            // between two paragraphs.
+            for breaks in trailing..count {
+                let style = if breaks == 0 {
+                    self.style()
+                } else {
+                    self.typography.paragraph_break()
+                };
+                self.job.append("\n", 0.0, style);
             }
         }
         if self.quote != 0 && (self.job.text.is_empty() || self.job.text.ends_with('\n')) {
             let marker = "│  ".repeat(self.quote);
-            self.job.append(
-                &marker,
-                0.0,
-                TextFormat::simple(FontId::proportional(14.0), MUTED),
-            );
+            self.job.append(&marker, 0.0, self.typography.body(MUTED));
         }
     }
 
@@ -235,20 +239,18 @@ impl<'a> Renderer<'a> {
     }
 
     fn style(&self) -> TextFormat {
-        let size = match self.heading {
-            Some(HeadingLevel::H1) => 21.0,
-            Some(HeadingLevel::H2) => 18.0,
-            Some(_) => 16.0,
-            None => 14.0,
+        let level = self.heading.map(|level| match level {
+            HeadingLevel::H1 => 1,
+            HeadingLevel::H2 => 2,
+            _ => 3,
+        });
+        let mut style = match level {
+            Some(level) => self.typography.heading(level, Color32::WHITE),
+            None if self.strong != 0 || self.table_header => self.typography.strong(Color32::WHITE),
+            None => self
+                .typography
+                .body(if self.quote > 0 { MUTED } else { TEXT }),
         };
-        let mut style = TextFormat::simple(
-            FontId::proportional(size),
-            if self.quote > 0 { MUTED } else { TEXT },
-        );
-        if self.strong != 0 || self.heading.is_some() || self.table_header {
-            style.font_id = FontId::new(size, theme::bold_family());
-            style.color = Color32::WHITE;
-        }
         style.italics = self.emphasis != 0;
         if self.strike != 0 {
             style.strikethrough = Stroke::new(1.0_f32, style.color);
@@ -261,10 +263,12 @@ impl<'a> Renderer<'a> {
     }
 
     fn code_style(&self) -> TextFormat {
+        let style = self.style();
         TextFormat {
-            font_id: FontId::new(13.0, FontFamily::Monospace),
+            font_id: FontId::new(self.typography.code_size(), FontFamily::Monospace),
             background: SURFACE,
-            ..self.style()
+            line_height: Some(self.typography.leading()),
+            ..style
         }
     }
 }
@@ -276,7 +280,7 @@ mod tests {
     #[test]
     fn renders_nested_emphasis_lists_code_and_inert_links() {
         let source = "> **review *now*** the [build](https://example.test)\n\n3. First\n4. Second\n\n~~~rust\na * b\n~~~";
-        let job = layout(source, 300.0);
+        let job = layout(source, 300.0, &Typography::default());
         assert!(
             job.text
                 .contains("│  review now the build (https://example.test)")
@@ -301,6 +305,7 @@ mod tests {
         let job = layout(
             "++underlined++ ![preview](https://example.test/external.png)\n\n<b>literal</b> &rlm;",
             320.0,
+            &Typography::default(),
         );
         assert!(job.text.contains("underlined [Image] preview"));
         assert!(job.text.contains("<b>literal</b>"));

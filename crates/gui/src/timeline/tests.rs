@@ -106,6 +106,24 @@ fn identity_time_and_local_day_bound_message_runs() {
 }
 
 #[test]
+fn first_and_continued_rows_wrap_at_one_width() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    let mut page = fixture(6);
+    for item in &mut page.items {
+        item.kind = "chat".to_owned();
+    }
+    timeline.accept(page);
+    frame(&ctx, &mut timeline, 0, 0.0);
+    assert!(!timeline.chronology[0].continued);
+    assert!(timeline.chronology[1].continued);
+    let widths: Vec<f32> = timeline.rows.values().map(Row::wrap_width).collect();
+    assert!(widths.len() >= 2, "{widths:?}");
+    assert!(widths.iter().all(|width| *width == widths[0]), "{widths:?}");
+}
+
+#[test]
 fn dropping_the_start_of_a_run_rebuilds_the_new_first_row() {
     let ctx = Context::default();
     theme::install(&ctx);

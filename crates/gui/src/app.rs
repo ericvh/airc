@@ -148,11 +148,11 @@ enum PendingWrite {
 impl Chat {
     /// Connects to the daemon serving `paths`. A stopped daemon is retried automatically.
     pub fn connect(ctx: &Context, paths: Paths) -> Self {
+        let settings = crate::settings::Settings::load(&paths).unwrap_or_default();
+        settings.typography.store(ctx);
         theme::install(ctx);
         let mut app = App::default();
-        let preferences = crate::settings::Settings::load(&paths)
-            .map(|settings| settings.preferences)
-            .unwrap_or_default();
+        let preferences = settings.preferences;
         preferences.store(ctx);
         let worker = Worker::start(ctx.clone(), paths.clone())
             .map_err(|error| app.connection_error = Some(error.to_string()))

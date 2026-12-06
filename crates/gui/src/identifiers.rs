@@ -34,6 +34,7 @@ pub(crate) fn append(job: &mut LayoutJob, text: &str, format: &TextFormat) {
             }
             let mut mono = format.clone();
             mono.font_id.family = FontFamily::Monospace;
+            mono.font_id.size = crate::typography::monospaced(mono.font_id.size);
             job.append(&text[start..at], 0.0, mono);
             plain = at;
         }

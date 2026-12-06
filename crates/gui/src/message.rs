@@ -6,6 +6,7 @@ use airc_daemon::api::{EmojiReaction, Message, MessageActivity};
 use jiff::tz::TimeZone;
 
 use crate::icons::{Control, Icon};
+use crate::typography::Typography;
 use crate::{emoji, identifiers, previews};
 use egui::{Align2, Color32, FontId, Galley, Rect, RichText, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -21,11 +22,6 @@ const ACTION_GUTTER: f32 = 96.0;
 const ACTION_WIDTH: f32 = 28.0;
 const ACTION_HEIGHT: f32 = 25.0;
 const FOOTER_HEIGHT: f32 = 29.0;
-const AUTHOR_SIZE: f32 = 15.0;
-const BODY_SIZE: f32 = 14.0;
-const TIME_SIZE: f32 = 12.0;
-/// Distance from the top of the author line to the top of the body.
-const HEADER: f32 = 21.0;
 /// Cap height of the author font as a fraction of its size.
 const CAP_HEIGHT: f32 = 0.72;
 
@@ -176,15 +172,16 @@ struct Header {
 }
 
 impl Header {
-    fn measure(ui: &Ui, author: &Galley, at: &Galley) -> Self {
-        let probe =
-            ui.painter()
-                .layout_no_wrap("x".to_owned(), FontId::proportional(BODY_SIZE), TEXT);
-        let author_baseline = baseline(author, AUTHOR_SIZE);
-        let avatar = (author_baseline - CAP_HEIGHT * AUTHOR_SIZE).round();
-        let body_baseline = HEADER + baseline(&probe, BODY_SIZE);
+    fn measure(ui: &Ui, author: &Galley, at: &Galley, typography: &Typography) -> Self {
+        let mut probe = egui::text::LayoutJob::default();
+        probe.append("x", 0.0, typography.body(TEXT));
+        let probe = ui.painter().layout_job(probe);
+        let author_size = typography.author_size();
+        let author_baseline = baseline(author, author_size);
+        let avatar = (author_baseline - CAP_HEIGHT * author_size).round();
+        let body_baseline = typography.author_line() + baseline(&probe, typography.size);
         Self {
-            at: author_baseline - baseline(at, TIME_SIZE),
+            at: author_baseline - baseline(at, typography.time_size()),
             avatar,
             size: (body_baseline - avatar).round(),
         }
@@ -208,6 +205,12 @@ struct RowActivity {
 }
 
 impl Row {
+    /// Width the body text wraps at.
+    #[cfg(test)]
+    pub(crate) fn wrap_width(&self) -> f32 {
+        self.body.job.wrap.max_width
+    }
+
     pub(super) fn layout(
         ui: &Ui,
         message: &Message,
@@ -218,12 +221,13 @@ impl Row {
     ) -> Self {
         let kind = Kind::of(message);
         let presentation = kind.presentation();
+        let typography = Typography::get(ui.ctx());
         let author_name = name.unwrap_or_else(|| short(&message.author));
         let author = (!continued).then(|| {
             theme::single_line(
                 ui,
                 author_name,
-                FontId::new(AUTHOR_SIZE, theme::bold_family()),
+                FontId::new(typography.author_size(), theme::bold_family()),
                 TEXT,
                 (width - 235.0).max(54.0),
             )
@@ -238,12 +242,12 @@ impl Row {
                         .to_string()
                 },
             ),
-            FontId::proportional(TIME_SIZE),
+            FontId::proportional(typography.time_size()),
             MUTED,
         );
         let header = author
             .as_ref()
-            .map(|author| Header::measure(ui, author, &at));
+            .map(|author| Header::measure(ui, author, &at, &typography));
         let markdown = matches!(
             kind,
             Kind::Chat | Kind::Request | Kind::Progress | Kind::Result
@@ -264,22 +268,24 @@ impl Row {
             _ => "View related entry",
         });
         let card = matches!(presentation.style, RowStyle::Card);
-        let text_width = (width
-            - TEXT_LEFT
-            - INSET
-            - if card { 24.0 } else { 0.0 }
-            - if continued { ACTION_GUTTER } else { 0.0 })
-        .max(40.0);
+        // Every row of a conversation wraps at one width: the measure, or
+        // the space left of the actions that appear on hover.
+        let text_width = typography.column(
+            ui,
+            (width - TEXT_LEFT - INSET - ACTION_GUTTER - if card { 24.0 } else { 0.0 }).max(40.0),
+        );
         let body = if markdown {
             ui.painter()
-                .layout_job(crate::markdown::layout(&body, text_width))
+                .layout_job(crate::markdown::layout(&body, text_width, &typography))
         } else {
             let event = matches!(presentation.style, RowStyle::Event);
-            let mut job = identifiers::label(
-                &body,
-                if event { 13.0 } else { 14.0 },
-                if event { MUTED } else { TEXT },
-            );
+            let mut job = egui::text::LayoutJob::default();
+            let format = if event {
+                typography.event(MUTED)
+            } else {
+                typography.body(TEXT)
+            };
+            identifiers::append(&mut job, &body, &format);
             job.wrap.max_width = text_width;
             ui.painter().layout_job(job)
         };
@@ -290,7 +296,12 @@ impl Row {
         );
         let height = body.size().y
             + attachments.height
-            + if continued { 8.0 } else { 35.0 }
+            + typography.below()
+            + if continued {
+                typography.above()
+            } else {
+                typography.above_group() + typography.author_line()
+            }
             + if card { 30.0 } else { 0.0 }
             + if reference.is_some() { 22.0 } else { 0.0 }
             + if continued && matches!(presentation.style, RowStyle::Event) {
@@ -367,7 +378,13 @@ impl Row {
                 message.kind.as_str(),
                 "chat" | "request" | "progress" | "result"
             );
-        let top = rect.top() + if continued { 3.0 } else { 9.0 };
+        let typography = Typography::get(ui.ctx());
+        let top = rect.top()
+            + if continued {
+                typography.above()
+            } else {
+                typography.above_group()
+            };
         let left = rect.left() + TEXT_LEFT;
         let card = matches!(self.presentation.style, RowStyle::Card);
         let event = matches!(self.presentation.style, RowStyle::Event);
@@ -431,16 +448,18 @@ impl Row {
             if event {
                 let x = left + author.size().x + badge + self.at.size().x + 18.0;
                 if rect.right() - INSET - x >= 125.0 {
-                    ui.painter().text(
-                        pos2(x, top + metrics.at),
-                        Align2::LEFT_TOP,
-                        self.presentation.label,
-                        FontId::proportional(11.5),
+                    let label = ui.painter().layout_no_wrap(
+                        self.presentation.label.to_owned(),
+                        FontId::proportional(typography.label_size()),
                         MUTED,
                     );
+                    // The label sits on the baseline of the time.
+                    let y = top + metrics.at + baseline(&self.at, typography.time_size())
+                        - baseline(&label, typography.label_size());
+                    ui.painter().galley(pos2(x, y), label, MUTED);
                 }
             }
-            HEADER
+            typography.author_line()
         } else {
             if reveal {
                 ui.painter().galley(
@@ -454,7 +473,7 @@ impl Row {
                     pos2(left, top),
                     Align2::LEFT_TOP,
                     self.presentation.label,
-                    FontId::proportional(11.5),
+                    FontId::proportional(typography.label_size()),
                     MUTED,
                 );
             }
@@ -462,7 +481,7 @@ impl Row {
         };
 
         let y = top + header;
-        let body_right = rect.right() - INSET - if continued { ACTION_GUTTER } else { 0.0 };
+        let body_right = rect.right() - INSET - ACTION_GUTTER;
         if card {
             let frame = Rect::from_min_max(pos2(left, y), pos2(body_right, rect.bottom() - 3.0));
             ui.painter().rect(

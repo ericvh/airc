@@ -5,9 +5,10 @@ use airc_daemon::state::{Error, Paths};
 use serde::{Deserialize, Serialize};
 
 use crate::preferences::Preferences;
+use crate::typography::Typography;
 
 /// Settings of the desktop client.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
     /// [`Settings::VERSION`].
@@ -16,6 +17,8 @@ pub struct Settings {
     pub window: Window,
     /// Clock, send key, and pictures.
     pub preferences: Preferences,
+    /// Fonts, sizes, and spacing of text.
+    pub typography: Typography,
 }
 
 /// The version a file states. [`Settings::VERSION`] by default.
@@ -82,7 +85,7 @@ impl Window {
 
 impl Settings {
     /// Version of `gui.yaml`.
-    pub const VERSION: u32 = 2;
+    pub const VERSION: u32 = 3;
 
     /// Reads `gui.yaml`. The defaults when there is none.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
@@ -111,7 +114,7 @@ mod tests {
         settings.save(&paths).unwrap();
         assert_eq!(
             std::fs::read_to_string(paths.gui_settings()).unwrap(),
-            "version: 2\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n"
+            "version: 3\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n"
         );
         assert_eq!(Settings::load(&paths).unwrap(), settings);
     }
@@ -135,10 +138,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
         for text in [
-            "version: 1\n",
+            "version: 2\n",
             "window:\n  width: 900\n",
-            "version: 2\ntheme: light\n",
-            "version: 2\npreferences:\n  clock: 13-hour\n",
+            "version: 3\ntheme: light\n",
+            "version: 3\npreferences:\n  clock: 13-hour\n",
+            "version: 3\ntypography:\n  font: comic\n",
+            "version: 3\ntypography:\n  leading: 2\n",
         ] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             assert!(
@@ -146,7 +151,7 @@ mod tests {
                 "{text}"
             );
         }
-        std::fs::write(paths.gui_settings(), "version: 2\nwindow:\n  width: 900\n").unwrap();
+        std::fs::write(paths.gui_settings(), "version: 3\nwindow:\n  width: 900\n").unwrap();
         assert_eq!(
             Settings::load(&paths).unwrap().window,
             Window {

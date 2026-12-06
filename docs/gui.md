@@ -17,7 +17,7 @@ with a message on stderr.
 It also writes the file when **Preferences** change.
 
 ```yaml
-version: 2
+version: 3
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -25,7 +25,34 @@ preferences:
   clock: 24-hour  # or 12-hour
   send: enter     # or command-enter: Command/Ctrl+Enter sends
   pictures: true  # false shows initials and downloads no pictures
+typography:
+  font: lato          # or ubuntu, egui's own face
+  size: 15.0          # message text in points, 10 to 28
+  line_height: 1.45   # baseline distance as a multiple of the size, 1 to 2
+  measure: 90         # longest line in average characters, 40 to 200
+  paragraph_gap: 0.5  # space between paragraphs, in lines, 0 to 2
+  message_gap: 8.0    # points between messages of one author, 0 to 32
+  group_gap: 14.0     # points above an author's first message, 0 to 48
 ```
+
+### Typography
+
+- Message text is set in Lato 2 (SIL Open Font License 1.1), bundled in
+  `crates/gui/assets/fonts`. Glyphs it lacks, such as emoji and some symbols,
+  come from egui's fonts. Code, keys, and hashes stay in egui's monospaced
+  face.
+- A line of message text holds at most `measure` characters of average
+  width, measured on English prose in the chosen font and size. Every row
+  of a conversation wraps at that width, or at the space left of the hover
+  actions when the window is narrower.
+- The sizes of names, times, headings, code, and the text of controls are
+  fixed multiples of `size`. The multiples are the constants of
+  `typography.rs`.
+- A value outside its range is brought to the nearest bound. An unknown key
+  or font stops the client, like the rest of the file.
+- The values are read at start. The **Preferences** tab does not edit them.
+- `gui.yaml` of version 2 is refused: change `version` to 3 or delete the
+  file.
 
 - The navigation rail switches the conversation list between **Home**, **DMs**,
   and **Unread**. Switching lists keeps the open conversation in view.

@@ -20,5 +20,6 @@ pub mod settings;
 mod theme;
 mod thread;
 mod timeline;
+pub mod typography;
 
 pub use app::Chat;

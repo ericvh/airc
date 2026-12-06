@@ -57,9 +57,13 @@ impl Details {
                         ui.horizontal(|ui| self.key(ui, subject, "Copy member key"));
                     } else {
                         ui.add(
-                            Label::new(crate::markdown::layout(&literal(body, true), width))
-                                .selectable(true)
-                                .wrap(),
+                            Label::new(crate::markdown::layout(
+                                &literal(body, true),
+                                width,
+                                &crate::typography::Typography::get(ui.ctx()),
+                            ))
+                            .selectable(true)
+                            .wrap(),
                         );
                     }
                 });
