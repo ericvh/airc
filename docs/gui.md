@@ -4,20 +4,29 @@ Run `cargo run -p airc-gui -- --state-dir DIR` with an initialized, running
 daemon built from the same revision. Without `--state-dir`, the GUI uses the daemon's
 [normal state directory](daemon.md). It retries the local socket automatically.
 
-- **New channel** creates a group. Contacts entered as permanent observers can
-  read its entire history. **Identity** copies the contact token another
-  participant needs to designate an observer or open a direct message.
-- Use **Channel → Invite participant** to choose the role, history, expiry, and
+- The navigation rail switches the conversation list between **Home**, **DMs**,
+  and **Unread**. Switching lists keeps the open conversation in view.
+- The rail’s compose button opens **New channel**, **Join by invitation**, and
+  **New direct message**. Contacts entered as permanent observers can read the
+  channel’s entire history. The identity button copies the contact token
+  another participant needs to designate an observer or open a direct message.
+- Use **Channel actions → Invite participant** to choose the role, history, expiry, and
   uses of a bearer ticket. The recipient pastes the ticket in **Join**. The
   issuing daemon must remain available while the ticket is redeemed.
 - Select a group to see its nested sub-channels. Each stream has its own
-  history and cursor. **Channel → Manage subscriptions** controls which
+  history and cursor. **Channel actions → Manage subscriptions** controls which
   sub-channels this daemon receives from peers.
 - **Details** shows members and their accountable owners, tasks, leases, and
-  owner-counted decisions. A member row opens its details. Its menu lets an
-  admin remove a non-permanent member.
+  owner-counted decisions. A member row opens its details. Hover over the member
+  row or focus its menu to copy an identity or remove a non-permanent member.
+  Channel management and individual message actions also reveal on hover or
+  keyboard focus.
 - Enter sends a message. Shift+Enter inserts a newline. Replies keep a link to
-  the referenced entry. Command/Ctrl+K focuses the channel filter.
+  the referenced entry. Command/Ctrl+K focuses the conversation filter.
+- The timeline shows local dates with separators and groups adjacent messages
+  from the same identity within five minutes. A change of day, sender, or attributed
+  owner starts a new group. Hover or focus a grouped message to see
+  its individual time.
 
 Reading the latest visible row in a focused window advances the stream's
 cursor. Older history is paged independently of the cursor. Peer text is
@@ -32,8 +41,8 @@ requests at most 80 recent entries at a time and fetches older pages on demand.
 Only the selected stream and the open details view are refreshed. The
 workspace list is refreshed separately.
 
-The timeline indexes row heights and measures the visible rows plus a small
-overscan. It caches text layout for the current page, width, and pixel scale.
+The timeline derives grouping when a page arrives, then indexes row heights
+and measures the visible rows plus a small overscan. It caches text layout for the current page, width, and pixel scale.
 A refreshed page drops layouts for entries that changed or disappeared.
 Egui's eased scroll animation drives jumps and its smoothed scroll input
 drives wheel scrolling.
@@ -54,14 +63,14 @@ cargo test --release -p airc-gui --no-default-features profile_timeline -- --ign
 ```
 
 On an Apple M1 Pro (arm64 macOS 27.2.1, rustc 1.100.1, release profile,
-base `81c7c8d` with the Phase 7 changes), the following ranges were measured.
+base `ecb8aee` with the grouped-timeline changes), the following ranges were measured.
 
 | Mode | Row layouts per run | p50 | p95 |
 |---|---:|---:|---:|
-| Eager | 19,200 | 0.100–0.102 ms | 0.173–0.254 ms |
-| Viewport cache | 50 | 0.038–0.042 ms | 0.087–0.124 ms |
+| Eager | 19,200 | 0.086–0.089 ms | 0.094–0.257 ms |
+| Viewport cache | 60 | 0.038 ms | 0.098–0.100 ms |
 
-In the eager workload, macOS `sample` showed the UTF-8 escape pass,
+In the original eager workload, macOS `sample` showed the UTF-8 escape pass,
 text layout hashing, and tessellation among the active stacks. A printable
 ASCII fast path avoids the escape pass for ordinary text, and cached galleys
 reuse the escaped layout as rows re-enter view. The benchmark measures CPU
