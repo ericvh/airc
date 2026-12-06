@@ -1,7 +1,9 @@
 //! Consensual replacement of a local member's group identity.
 
 use airc_crypto::PublicKey;
-use airc_proto::{AclOp, Body, ChannelId, IdemKey, MsgId, Rotation, Signed, verify_chain};
+use airc_proto::{
+    AclOp, Body, ChannelId, IdemKey, MsgId, QuorumKind, Rotation, Signed, verify_chain,
+};
 
 use super::{Error, KEYS_PER_ENTRY, Node, Reject, recipients_of};
 
@@ -52,17 +54,55 @@ impl Node {
         let draft = self.draft(me, channel, false)?;
         let replica = self.replica(channel)?;
         let mut members = replica.members_at(&draft.auth);
-        let old = members.remove(me).ok_or(Reject::NotMember)?;
-        if !old.can_rotate_to(me, &rotation.replacement, &principal.owner, principal.kind) {
-            return Err(Reject::Chain.into());
-        }
-        if members.contains_key(&rotation.replacement) {
+        members.remove(me).ok_or(Reject::NotMember)?;
+        if !replica.rotation_key_is_fresh(&draft.auth, &rotation.replacement) {
             return Err(airc_proto::Error::Invalid(
-                "the replacement already belongs to the channel",
+                "the replacement key has belonged to this channel",
             )
             .into());
         }
+        if !replica.can_rotate_at(&draft.auth, me, &rotation.replacement, &principal) {
+            return Err(Reject::Chain.into());
+        }
         let held = replica.held_keys(me);
+        if self.contracts(me, channel)?.iter().any(|contract| {
+            contract.arbiter_present
+                && contract.declaration.arbiter == *me
+                && (contract.declared_by == *me
+                    || contract
+                        .tokens
+                        .values()
+                        .any(|token| !token.leases.is_empty()))
+        }) {
+            return Err(airc_proto::Error::Invalid(
+                "the member is a named arbiter for a live contract",
+            )
+            .into());
+        }
+        for state in self.quorums(me, channel)? {
+            if matches!(state.declaration.kind, QuorumKind::Vote { .. }) && state.outcome.is_some()
+            {
+                continue;
+            }
+            let electorate = &state.electorates[&state.position.epoch];
+            let Some(owner) = electorate.get(me) else {
+                continue;
+            };
+            if (state.author == *me
+                || state.ballots.contains_key(owner)
+                || !state.leases.is_empty())
+                && electorate
+                    .keys()
+                    .filter(|identity| members.contains_key(*identity))
+                    .count()
+                    < state.required
+            {
+                return Err(airc_proto::Error::Invalid(
+                    "the current electorate needs this signer to certify its replacement",
+                )
+                .into());
+            }
+        }
         let mut deliveries = held.chunks(KEYS_PER_ENTRY);
         let final_history = deliveries.next_back().unwrap_or_default();
         let registry = self.registry.clone();

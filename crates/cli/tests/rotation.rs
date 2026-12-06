@@ -61,6 +61,7 @@ fn an_observer_can_roll_over_its_keys_and_keep_its_history() {
         .unwrap();
     assert_eq!(successor["role"], "reader");
     assert_eq!(successor["permanent"], true);
+    new.sees(&channel, &["before"]);
     admin.json(&["message", "send", &channel, "after"]);
     new.sees(&channel, &["before", "after"]);
     assert_eq!(old.chats(&channel), ["before"]);

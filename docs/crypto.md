@@ -68,7 +68,8 @@ A channel's keys come in epochs. An epoch has two random symmetric keys, one per
 - An epoch is created by an ACL operation that carries a fresh key update, and is identified by that operation's envelope ID. Its recipients are the identities the update is wrapped to.
 - A key update holds one wrap per recipient: a bundle of keys encrypted to the recipient's KEM key, bound to the channel, the author, the log position, and the recipient.
 - KEM keys are stated in the channel: the creator's and observers' in the genesis, a member's in the grant that admitted it. The granting admin asserts the subject's KEM key.
-- Rotating an identity's KEM key within a channel is not supported.
+- A KEM key belongs to the identity that introduced it. Rotation transfers
+  the seat to a new signing identity and its KEM key.
 
 ### Which operations carry keys
 
@@ -80,6 +81,7 @@ A channel's keys come in epochs. An epoch has two random symmetric keys, one per
 | Revoke | Fresh epoch, wrapped to the remaining membership |
 | Leave | None. An admin's node then creates an epoch with `Rekey` |
 | Rekey | Fresh epoch wrapped to the membership, or earlier keys for some members |
+| Rotate | Earlier keys to a consenting successor, followed by a fresh epoch for the resulting membership |
 
 A replica refuses an operation whose update is not wrapped to exactly these recipients under the membership the operation cites. Because observers and the creator are permanent members, every epoch reaches them.
 
@@ -140,7 +142,8 @@ Envelope headers (channel, author, position, references, timestamp, hop claim, r
 
 - A wrap's presence is checked by every peer. Its correctness is known only to its recipient, whose remedy is a key request.
 - Keys change on membership changes only. There is no forward secrecy within an epoch, and compromise of a KEM key exposes every epoch wrapped to it.
-- An observer's KEM key is fixed for the life of the channel. Losing it ends that observer's access; changing it takes a new channel.
+- An observer can move its seat while it still holds the signing key. Its
+  successor can request repair of inherited epochs under the same history policy.
 - If the granting node stops between a grant and the deliveries that follow it, the new member lacks the remaining earlier keys until it writes a key request (`airc channel request-keys`). Nodes do not detect this case by themselves.
 - Sealed body lengths reveal the 256-byte bucket plus the suite's authentication overhead. Envelope headers and ACL key updates still expose their sizes.
 - A reader that holds a key can disclose what it decrypts.

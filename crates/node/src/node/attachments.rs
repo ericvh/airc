@@ -53,13 +53,15 @@ impl Node {
         let registry = self.registry.clone();
         let suite = registry.get(channel.suite())?;
         let hash = attachment_digest(suite, upload.bytes);
-        upload.content.attachments.push(BlobRef {
+        let mut reference = BlobRef {
             hash: hash.clone(),
             size: upload.bytes.len() as u64,
             media_type: upload.media_type,
             name: upload.name,
-        });
+            pieces: Vec::with_capacity(upload.bytes.len().div_ceil(limits::BLOB_CHUNK_BYTES)),
+        };
         upload.content.validate(channel.suite())?;
+        reference.validate_metadata(channel.suite())?;
         let epoch = self
             .replica(channel)?
             .epoch_for(me, Chain::Content)
@@ -75,7 +77,7 @@ impl Node {
                 .ok_or(airc_proto::Error::Invalid(
                     "suite hash is too short for attachment retry keys",
                 ))?;
-            self.author_in(
+            let piece = self.author_in(
                 me,
                 channel,
                 upload.sub,
@@ -88,7 +90,9 @@ impl Node {
                 Some(IdemKey(*retry)),
                 now_ms,
             )?;
+            reference.pieces.push(piece);
         }
+        upload.content.attachments.push(reference);
         self.author_in(
             me,
             channel,

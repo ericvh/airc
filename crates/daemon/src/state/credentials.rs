@@ -1,9 +1,30 @@
 //! Platform storage for the actual private keys.
 
-use airc_crypto::{Entropy, OsEntropy};
+use airc_crypto::{Entropy, OsEntropy, Suite, suites::Classic};
 use serde::{Deserialize, Serialize};
 
 const SERVICE: &str = "airc.identity-keys";
+const PASSPHRASE_SERVICE: &str = "airc";
+
+use super::KeyFile;
+
+pub(super) fn passphrase_entry(file: &KeyFile) -> keyring::Result<keyring::Entry> {
+    let hash = Classic.hash(&[b"airc/passphrase-account/v1", file.identity.as_bytes()]);
+    let account = format!("{:04x}-{}", file.suite, crate::text::hex(&hash.bytes));
+    keyring::Entry::new(PASSPHRASE_SERVICE, &account)
+}
+
+pub(super) fn passphrase_entries(file: &KeyFile) -> impl Iterator<Item = keyring::Entry> {
+    let legacy = format!("{:04x}:{}", file.suite, file.identity);
+    [
+        passphrase_entry(file).ok(),
+        (legacy.len() <= 512)
+            .then(|| keyring::Entry::new(PASSPHRASE_SERVICE, &legacy).ok())
+            .flatten(),
+    ]
+    .into_iter()
+    .flatten()
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct CredentialRef {

@@ -31,21 +31,19 @@ pub struct Member {
     pub(crate) admitted_by: MsgId,
     /// Operation that last raised the member's role.
     pub(crate) role_by: MsgId,
+    /// Earlier keys of this same seat, for history delivery.
+    prior_identities: BTreeSet<PublicKey>,
 }
 
 impl Member {
-    pub(crate) fn can_rotate_to(
+    pub(crate) fn reads_epoch(
         &self,
-        former: &PublicKey,
-        successor: &PublicKey,
-        owner: &PublicKey,
-        kind: Option<ParticipantKind>,
+        identity: &PublicKey,
+        recipients: &BTreeSet<PublicKey>,
     ) -> bool {
-        if self.owner == *former {
-            owner == successor && kind.is_none()
-        } else {
-            owner == &self.owner && kind == self.kind
-        }
+        self.history == HistoryAccess::Full
+            || recipients.contains(identity)
+            || !self.prior_identities.is_disjoint(recipients)
     }
 }
 
@@ -113,6 +111,33 @@ pub(crate) struct Resolution {
     pub changes: BTreeSet<MsgId>,
     /// Latest removal of each removed identity and the role it held then.
     former: BTreeMap<PublicKey, (MsgId, Role)>,
+    /// New signing roots mapped to the channel's stable owner IDs.
+    rotated_owners: BTreeMap<PublicKey, PublicKey>,
+}
+
+impl Resolution {
+    fn owner<'a>(&'a self, key: &'a PublicKey) -> &'a PublicKey {
+        self.rotated_owners.get(key).unwrap_or(key)
+    }
+
+    pub(crate) fn can_rotate_to(
+        &self,
+        former: &PublicKey,
+        successor: &PublicKey,
+        owner: &PublicKey,
+        kind: Option<ParticipantKind>,
+    ) -> bool {
+        if self.members.contains_key(successor) || self.cutoffs.contains_key(successor) {
+            return false;
+        }
+        self.members.get(former).is_some_and(|member| {
+            if member.kind.is_none() {
+                owner == successor && kind.is_none()
+            } else {
+                self.owner(owner) == &member.owner && kind == member.kind
+            }
+        })
+    }
 }
 
 /// Whether an entry at `seq` is voided by one of `cutoffs`. A cutoff does not
@@ -343,6 +368,7 @@ impl AclGraph {
                                 kind: *kind,
                                 admitted_by: id.clone(),
                                 role_by: id.clone(),
+                                prior_identities: BTreeSet::new(),
                             },
                         );
                         for (observer, kem_key) in observers {
@@ -357,6 +383,7 @@ impl AclGraph {
                                     kind: None,
                                     admitted_by: id.clone(),
                                     role_by: id.clone(),
+                                    prior_identities: BTreeSet::new(),
                                 },
                             );
                         }
@@ -373,6 +400,7 @@ impl AclGraph {
                         if role != Some(Role::Admin) {
                             continue;
                         }
+                        let owner = state.owner(owner).clone();
                         // A removal the grant does not acknowledge wins.
                         if state
                             .cutoffs
@@ -397,11 +425,12 @@ impl AclGraph {
                                         role: *granted,
                                         history: *history,
                                         kem_key: kem_key.clone(),
-                                        owner: owner.clone(),
+                                        owner,
                                         permanent: false,
                                         kind: *kind,
                                         admitted_by: id.clone(),
                                         role_by: id.clone(),
+                                        prior_identities: BTreeSet::new(),
                                     },
                                 );
                             }
@@ -456,17 +485,19 @@ impl AclGraph {
                         let Some(mut previous) = state.members.get(&entry.author).cloned() else {
                             continue;
                         };
-                        if state.members.contains_key(successor)
-                            || !previous.can_rotate_to(&entry.author, successor, owner, *kind)
-                        {
+                        if !state.can_rotate_to(&entry.author, successor, owner, *kind) {
                             continue;
                         }
                         if *fresh {
                             if state.creator.as_ref() == Some(&entry.author) {
                                 state.creator = Some(successor.clone());
                             }
-                            previous.owner = owner.clone();
-                            previous.kind = *kind;
+                            if previous.kind.is_none() {
+                                state
+                                    .rotated_owners
+                                    .insert(successor.clone(), previous.owner.clone());
+                            }
+                            previous.prior_identities.insert(entry.author.clone());
                             previous.kem_key = kem_key.clone();
                             previous.admitted_by = id.clone();
                             previous.role_by = id.clone();

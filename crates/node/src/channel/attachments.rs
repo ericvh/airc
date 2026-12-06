@@ -1,4 +1,4 @@
-//! Attachment resolution within one replica and reader's view.
+//! Attachment resolution within one replica.
 
 use airc_crypto::{Digest, Registry};
 use airc_proto::{Body, MsgId, limits};
@@ -42,40 +42,32 @@ impl Channel {
         if size > limits::MAX_BLOB_BYTES {
             return Err(Error::UnknownAttachment);
         }
-        let mut pieces = vec![None; size.div_ceil(limits::BLOB_CHUNK_BYTES)];
-        let candidates = self
-            .views
-            .get(reader.identity)
-            .and_then(|view| view.blobs.get(&(hash.clone(), upload)))
-            .cloned()
-            .unwrap_or_default();
-        for id in candidates {
-            let piece = &self.entries[&id].envelope;
+        let mut bytes = Vec::with_capacity(size);
+        for (index, id) in reference.pieces.iter().enumerate() {
+            let piece = &self.entries.get(id).ok_or(Error::NotSynced)?.envelope;
             if piece.author != envelope.author
                 || piece.seq >= envelope.seq
                 || piece.sub != envelope.sub
                 || !matches!(&piece.body, Body::Sealed(s) if s.epoch == sealed.epoch)
-                || !self.is_valid(&id)
+                || !self.is_valid(id)
             {
-                continue;
+                return Err(Error::UnknownAttachment);
             }
-            let Some(Body::BlobChunk(chunk)) = self.body_for(reader.identity, &id, registry) else {
-                continue;
+            let Some(Body::BlobChunk(chunk)) = self.body_for(reader.identity, id, registry) else {
+                return Err(Error::UnknownAttachment);
             };
-            let index = usize::from(chunk.index);
-            if let Some(slot) = pieces.get_mut(index) {
-                let remaining = size - index * limits::BLOB_CHUNK_BYTES;
-                if chunk.bytes.len() == remaining.min(limits::BLOB_CHUNK_BYTES) {
-                    slot.get_or_insert(chunk.bytes);
-                }
+            let remaining = size - bytes.len();
+            if chunk.hash != *hash
+                || chunk.upload != upload
+                || usize::from(chunk.index) != index
+                || chunk.bytes.len() != remaining.min(limits::BLOB_CHUNK_BYTES)
+            {
+                return Err(Error::UnknownAttachment);
             }
-        }
-        let mut bytes = Vec::with_capacity(size);
-        for piece in pieces {
-            bytes.extend(piece.ok_or(Error::NotSynced)?);
+            bytes.extend(chunk.bytes);
         }
         let suite = registry.get(self.id.suite())?;
-        if attachment_digest(suite, &bytes) != *hash {
+        if bytes.len() != size || attachment_digest(suite, &bytes) != *hash {
             return Err(Error::UnknownAttachment);
         }
         Ok(Attachment { reference, bytes })

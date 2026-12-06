@@ -14,6 +14,8 @@ use airc_proto::{
     Wire, Wrap,
 };
 
+#[path = "sim/attachments.rs"]
+mod attachments;
 #[path = "sim/contracts.rs"]
 mod contracts;
 #[path = "sim/mailbox.rs"]

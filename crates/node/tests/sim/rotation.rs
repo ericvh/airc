@@ -10,6 +10,7 @@ fn a_delegated_member_can_rotate_only_to_a_key_authorized_by_its_owner() {
         .node(&a)
         .create_channel(&owner, "work", &[], idem(1), NOW)
         .unwrap();
+    world.say(&a, &owner, &channel, "before admission");
     let delegate = |subject: &PublicKey| {
         Signed::seal(
             &Delegation {
@@ -45,6 +46,8 @@ fn a_delegated_member_can_rotate_only_to_a_key_authorized_by_its_owner() {
     world.node(&b).join(&channel);
     world.node(&c).join(&channel);
     world.settle();
+    world.say(&a, &owner, &channel, "former history");
+    world.settle();
 
     let unapproved = world
         .node(&c)
@@ -76,5 +79,174 @@ fn a_delegated_member_can_rotate_only_to_a_key_authorized_by_its_owner() {
     assert_eq!(members[&successor].history, HistoryAccess::FromGrant);
     world.say(&c, &successor, &channel, "successor message");
     world.settle();
-    assert_eq!(world.chats(&a, &owner, &channel), ["successor message"]);
+    assert_eq!(
+        world.chats(&c, &successor, &channel),
+        ["former history", "successor message"]
+    );
+}
+
+#[test]
+fn a_rotation_keeps_the_owner_id_and_waits_for_an_active_vote() {
+    use airc_proto::{Consistency, Electorate, QuorumDeclaration, QuorumKind, Threshold};
+
+    let mut world = World::new(903);
+    let (channel, parties) = shared_channel(&mut world, &["owner"]);
+    let [(a, owner)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let (b, successor) = world.add("successor");
+    world.node(&b).join(&channel);
+    let vote = world
+        .node(a)
+        .declare_quorum(
+            owner,
+            &channel,
+            QuorumDeclaration {
+                name: "Approve?".into(),
+                electorate: Electorate::Owners(vec![owner.clone()]),
+                threshold: Threshold::Unanimous,
+                consistency: Consistency::Strict,
+                kind: QuorumKind::Vote {
+                    deadline_ms: NOW + 1_000,
+                },
+            },
+            idem(2),
+            NOW,
+        )
+        .unwrap();
+    let proof = world
+        .node(&b)
+        .rotation_proof(&successor, &channel, owner)
+        .unwrap();
+    assert!(
+        world
+            .node(a)
+            .rotate_identity(owner, &channel, proof.clone(), idem(3), NOW)
+            .is_err()
+    );
+    world
+        .node(a)
+        .cast_ballot(owner, &channel, &vote, true, idem(4), NOW)
+        .unwrap();
+    for _ in 0..3 {
+        world.node(a).tick(NOW);
+    }
+    assert_eq!(
+        world.node(a).quorums(owner, &channel).unwrap()[0].outcome,
+        Some(true)
+    );
+    world
+        .node(a)
+        .rotate_identity(owner, &channel, proof, idem(3), NOW)
+        .unwrap();
+    world.settle();
+    let members = world.node(&b).members(&channel).unwrap();
+    assert_eq!(members[&successor].owner, *owner);
+    assert_eq!(members[&successor].role, Role::Admin);
+    assert_eq!(
+        world.node(&b).quorums(&successor, &channel).unwrap()[0].outcome,
+        Some(true)
+    );
+}
+
+#[test]
+fn a_named_arbiter_keeps_its_seat_for_the_contract() {
+    let mut world = World::new(904);
+    let (channel, parties) = shared_channel(&mut world, &["owner"]);
+    let [(a, owner)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let (b, successor) = world.add("successor");
+    world
+        .node(a)
+        .declare(
+            owner,
+            &channel,
+            Declaration {
+                name: "work".into(),
+                arbiter: owner.clone(),
+                slots: 1,
+                lease_ms: 5_000,
+                margin_ms: 50,
+            },
+            idem(2),
+            NOW,
+        )
+        .unwrap();
+    let proof = world
+        .node(&b)
+        .rotation_proof(&successor, &channel, owner)
+        .unwrap();
+    assert!(
+        world
+            .node(a)
+            .rotate_identity(owner, &channel, proof, idem(3), NOW)
+            .is_err()
+    );
+    assert!(world.node(a).members(&channel).unwrap().contains_key(owner));
+}
+
+#[test]
+fn another_members_declarations_alone_do_not_pin_a_signing_identity() {
+    use airc_proto::{Consistency, Electorate, QuorumDeclaration, QuorumKind, Threshold};
+
+    let mut world = World::new(905);
+    let (channel, parties) = shared_channel(&mut world, &["owner", "writer"]);
+    let [(a, owner), (b, writer)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let (c, successor) = world.add("successor");
+    world.node(&c).join(&channel);
+    world
+        .node(b)
+        .declare(
+            writer,
+            &channel,
+            Declaration {
+                name: "work".into(),
+                arbiter: owner.clone(),
+                slots: 1,
+                lease_ms: 5_000,
+                margin_ms: 50,
+            },
+            idem(2),
+            NOW,
+        )
+        .unwrap();
+    world
+        .node(b)
+        .declare_quorum(
+            writer,
+            &channel,
+            QuorumDeclaration {
+                name: "Approve?".into(),
+                electorate: Electorate::Owners(vec![owner.clone()]),
+                threshold: Threshold::Unanimous,
+                consistency: Consistency::Strict,
+                kind: QuorumKind::Vote {
+                    deadline_ms: NOW + 1_000,
+                },
+            },
+            idem(3),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    assert_eq!(world.node(a).contracts(owner, &channel).unwrap().len(), 1);
+    assert_eq!(world.node(a).quorums(owner, &channel).unwrap().len(), 1);
+    let proof = world
+        .node(&c)
+        .rotation_proof(&successor, &channel, owner)
+        .unwrap();
+    world
+        .node(a)
+        .rotate_identity(owner, &channel, proof, idem(4), NOW)
+        .unwrap();
+    assert!(
+        world
+            .node(a)
+            .members(&channel)
+            .unwrap()
+            .contains_key(&successor)
+    );
 }

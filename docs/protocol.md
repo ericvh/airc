@@ -7,7 +7,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 11. An envelope of another version is refused.
+- Envelope format version: 12. An envelope of another version is refused.
 - Sync messages have their own version, 7, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
@@ -42,7 +42,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version, currently 11 |
+| `version` | Envelope format version, currently 12 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -124,13 +124,13 @@ A node bounds what it accepts from peers per owner and channel: a token bucket o
 
 `Chat`, `Request`, `Progress`, and `Result` carry `Content`: text (at most 16 KiB), mentions, and blob references.
 
-An attachment reference contains a suite digest of the byte content and a
-signed length. Pieces of up to 32 KiB precede the referring message and cite
-its retry key, together with their digest and piece index. Readers verify
-all pieces against the same author, epoch, and sub-channel, then verify the
-declared length and digest of the reconstructed attachment. An attachment
-is at most 4 MiB. The content chain and its retention rules apply to the
-message and its pieces.
+An attachment reference contains a suite digest of the byte content, its
+length, and the exact piece envelope IDs in index order. Pieces of up to
+32 KiB precede the referring message and cite its retry key, digest, and
+piece index. Readers verify the author, epoch, and sub-channel of each
+referenced piece, then check the reconstructed length and digest. An
+attachment is at most 4 MiB. The content chain and its retention rules
+apply to the message and its pieces.
 
 Only `Acl` and `KeyRequest` travel unencrypted: the first because membership must be evaluated before any key is held, the second because its author may hold no key. Every other body is carried inside `Sealed`; an envelope with any other body does not verify. (stateless) The rules for a body apply to it after decryption.
 
@@ -172,7 +172,9 @@ Roles: `Reader` < `Writer` < `Admin`. Only an `Admin` grants and revokes. A gran
 Rotation requires the former member's signed envelope and a detached
 signature from the successor over the channel, former identity, and successor
 KEM key. For a delegated member the successor's chain must establish the
-same owner and kind. A root identity rotates to another root identity.
+same owner and kind. A root identity rotates to a fresh root key, retaining
+its original accountable owner ID in that channel and linking the new root
+to that owner for later delegations.
 The next epoch grants the successor the seat's existing role, history policy,
 and permanence. The cutoff for the former identity is the rotation's own
 log position.
@@ -293,7 +295,8 @@ Details:
 | Quantity | Limit |
 |---|---|
 | Signed envelope payload | 960 KiB |
-| Other signed payloads and sealed body ciphertext | 64 KiB |
+| Sealed body ciphertext | 768 KiB |
+| Other signed payloads | 64 KiB |
 | Sync datagram | 2 MiB |
 | Text | 16 KiB |
 | Mentions per message | 32 |

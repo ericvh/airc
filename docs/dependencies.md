@@ -21,7 +21,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `tempfile` 3 | `airc-daemon`, `airc-cli` | Atomic state replacement and attachment downloads that leave existing files intact | Hand-written temporary names and renames |
 | `etcetera` 0.11 | `airc-daemon` | Default state directory by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
 | `secrecy` 0.10 | `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
-| `keyring` 4 | `airc-daemon`, `airc-cli` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
+| `keyring` 4 | `airc-daemon` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
 | `hex` 0.4 | `airc-daemon` | Hex in tokens | A hand-written encoder and decoder |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and conversation views | Hand-written civil-date arithmetic |
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-daemon`, `airc-cli` | Daemon diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |

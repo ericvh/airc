@@ -52,6 +52,23 @@ pub struct BlobRef {
     pub media_type: String,
     /// Suggested file name.
     pub name: Option<String>,
+    /// Exact envelope ID of each piece, in index order.
+    pub pieces: Vec<MsgId>,
+}
+
+impl BlobRef {
+    /// Checks the digest's suite and the attachment metadata bounds.
+    pub fn validate_metadata(&self, suite: SuiteId) -> Result<()> {
+        if self.hash.suite != suite || self.size > limits::MAX_BLOB_BYTES as u64 {
+            return Err(Error::Invalid("invalid attachment reference"));
+        }
+        check_max("media type", limits::MAX_LABEL_BYTES, self.media_type.len())?;
+        check_max(
+            "attachment name",
+            limits::MAX_LABEL_BYTES,
+            self.name.as_ref().map_or(0, String::len),
+        )
+    }
 }
 
 /// An encrypted piece of an attachment, bound to the sending operation.
@@ -119,15 +136,19 @@ impl Content {
             }
         }
         for blob in &self.attachments {
-            if blob.hash.suite != suite || blob.size > limits::MAX_BLOB_BYTES as u64 {
-                return Err(Error::Invalid("invalid attachment reference"));
+            blob.validate_metadata(suite)?;
+            if blob.pieces.len() != (blob.size as usize).div_ceil(limits::BLOB_CHUNK_BYTES) {
+                return Err(Error::Invalid(
+                    "attachment has the wrong number of piece references",
+                ));
             }
-            check_max("media type", limits::MAX_LABEL_BYTES, blob.media_type.len())?;
-            check_max(
-                "attachment name",
-                limits::MAX_LABEL_BYTES,
-                blob.name.as_ref().map_or(0, String::len),
-            )?;
+            let mut unique = std::collections::BTreeSet::new();
+            for piece in &blob.pieces {
+                check_ref(piece, suite)?;
+                if !unique.insert(piece) {
+                    return Err(Error::Invalid("duplicate attachment piece reference"));
+                }
+            }
         }
         Ok(())
     }

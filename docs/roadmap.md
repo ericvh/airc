@@ -210,11 +210,17 @@ No order among these.
   key. Permanent creator and observer seats carry over. A delegated
   successor must be authorized by the same owner.
 - Sealed bodies are padded to 256-byte boundaries before encryption.
-- Windows uses an owner-restricted named pipe for the local API. The pipe
-  backend was type-checked for Windows and the existing process tests run
-  on macOS. A Windows workspace build and native process run remain open.
+- Windows uses an owner-restricted named pipe for the local API. The full
+  workspace cross-checks for `x86_64-pc-windows-gnu`. The named-pipe
+  process tests still need a native Windows run.
 - The system credential store can hold the identity, KEM, and endpoint
   secrets for new and existing identities.
+
+State: implemented. The process tests cover relay-free discovery and
+delivery, post-quantum channels, attachment transfer across restart, and
+observer rotation. The local multicast test is run separately on hosts
+with multicast support. Envelope version 12 and journal version 14 carry
+the reviewed formats. Native Windows verification remains open.
 
 ## Standing decisions
 

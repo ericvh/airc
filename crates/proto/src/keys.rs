@@ -258,12 +258,20 @@ impl Sealed {
         let encoded = encode(body)?;
         let length =
             u32::try_from(encoded.len()).map_err(|_| Error::Invalid("sealed body is too large"))?;
-        check_max("sealed plaintext", limits::MAX_PAYLOAD_BYTES, encoded.len())?;
+        check_max(
+            "sealed plaintext",
+            limits::MAX_SEALED_BODY_BYTES,
+            encoded.len(),
+        )?;
         let mut plaintext = length.to_le_bytes().to_vec();
         plaintext.extend_from_slice(&encoded);
         plaintext.resize(plaintext.len().next_multiple_of(Self::PADDING_BLOCK), 0);
         let ciphertext = suite.seal(&key, &nonce, &aad, &plaintext)?;
-        check_max("sealed body", limits::MAX_PAYLOAD_BYTES, ciphertext.len())?;
+        check_max(
+            "sealed body",
+            limits::MAX_SEALED_BODY_BYTES,
+            ciphertext.len(),
+        )?;
         Ok(Self {
             chain,
             epoch: epoch.clone(),
@@ -278,7 +286,7 @@ impl Sealed {
         let aad = encode(&(slot.channel, slot.author, slot.seq, self.chain, &self.epoch))?;
         check_max(
             "sealed body",
-            limits::MAX_PAYLOAD_BYTES,
+            limits::MAX_SEALED_BODY_BYTES,
             self.ciphertext.len(),
         )?;
         let plaintext = suite.open(&key, &nonce, &aad, &self.ciphertext)?;

@@ -85,6 +85,9 @@ impl Transport {
                 if !self.relayed {
                     addr.relays.clear();
                 }
+                if !self.direct {
+                    addr.direct.clear();
+                }
                 if addr.peer == *peer && (!addr.direct.is_empty() || !addr.relays.is_empty()) {
                     return Ok(addr);
                 }

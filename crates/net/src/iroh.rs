@@ -371,6 +371,7 @@ pub struct Transport {
     shared: Arc<Shared>,
     inbox: tokio::sync::Mutex<mpsc::Receiver<Datagram>>,
     relayed: bool,
+    direct: bool,
 }
 
 impl Transport {
@@ -442,6 +443,7 @@ impl Transport {
             shared,
             inbox: tokio::sync::Mutex::new(receiver),
             relayed: config.relays != Relays::Disabled,
+            direct: config.direct,
         })
     }
 

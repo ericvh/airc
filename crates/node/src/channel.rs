@@ -102,7 +102,6 @@ struct View {
     /// The contract entries among them.
     contracts: Vec<MsgId>,
     quorum: Vec<MsgId>,
-    blobs: BTreeMap<(airc_crypto::Digest, IdemKey), Vec<MsgId>>,
     announcements: Vec<MsgId>,
     tagged: BTreeMap<MsgId, Vec<MsgId>>,
 }
@@ -288,16 +287,18 @@ impl Channel {
     /// to: every control key, and the content key of each epoch the member
     /// was a recipient of, or of every epoch with full history.
     pub fn entitled(&mut self, holder: &PublicKey, member: &PublicKey) -> Vec<(MsgId, EpochKeys)> {
-        let full = self
-            .acl
-            .current()
-            .members
-            .get(member)
-            .is_some_and(|m| m.history == HistoryAccess::Full);
+        let current = self.acl.current();
+        let member_state = current.members.get(member);
         self.held_keys(holder)
             .into_iter()
             .map(|(epoch, keys)| {
-                let content = full || self.epochs.get(&epoch).is_some_and(|r| r.contains(member));
+                let content = member_state.is_some_and(|record| {
+                    record.history == HistoryAccess::Full
+                        || self
+                            .epochs
+                            .get(&epoch)
+                            .is_some_and(|recipients| record.reads_epoch(member, recipients))
+                });
                 let keys = if content { keys } else { keys.control_only() };
                 (epoch, keys)
             })
@@ -617,14 +618,12 @@ impl Channel {
                             return Outcome::Rejected(Reject::Chain);
                         };
                         let state = self.acl.state_at(&envelope.auth);
-                        if !state.members.get(author).is_some_and(|old| {
-                            old.can_rotate_to(
-                                author,
-                                &opened.value.replacement,
-                                &principal.owner,
-                                principal.kind,
-                            )
-                        }) {
+                        if !state.can_rotate_to(
+                            author,
+                            &opened.value.replacement,
+                            &principal.owner,
+                            principal.kind,
+                        ) {
                             return Outcome::Rejected(Reject::Chain);
                         }
                         Op::Rotate {
@@ -863,13 +862,7 @@ impl Channel {
                     let view = self.views.entry(local.clone()).or_default();
                     view.seen.insert(id.clone());
                     match body {
-                        Body::BlobChunk(chunk) => {
-                            view.blobs
-                                .entry((chunk.hash, chunk.upload))
-                                .or_default()
-                                .push(id);
-                            continue;
-                        }
+                        Body::BlobChunk(_) => continue,
                         Body::Contract(_) => view.contracts.push(id.clone()),
                         Body::Quorum(_) => view.quorum.push(id.clone()),
                         Body::Subchannel(_) => {
@@ -1433,7 +1426,7 @@ impl Channel {
                     || self
                         .epochs
                         .get(&sealed.epoch)
-                        .is_some_and(|recipients| recipients.contains(identity))
+                        .is_some_and(|recipients| member.reads_epoch(identity, recipients))
             }
             _ => true,
         }
@@ -1442,6 +1435,23 @@ impl Channel {
     /// Membership as of the ACL operations `auth`.
     pub fn members_at(&mut self, auth: &[MsgId]) -> BTreeMap<PublicKey, Member> {
         self.acl.state_at(auth).members.clone()
+    }
+
+    pub(crate) fn can_rotate_at(
+        &mut self,
+        auth: &[MsgId],
+        former: &PublicKey,
+        successor: &PublicKey,
+        principal: &Principal,
+    ) -> bool {
+        self.acl
+            .state_at(auth)
+            .can_rotate_to(former, successor, &principal.owner, principal.kind)
+    }
+
+    pub(crate) fn rotation_key_is_fresh(&mut self, auth: &[MsgId], key: &PublicKey) -> bool {
+        let state = self.acl.state_at(auth);
+        !state.members.contains_key(key) && !state.cutoffs.contains_key(key)
     }
 
     /// Epochs a member may seal under: wrapped to exactly the current

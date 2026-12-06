@@ -10,7 +10,7 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 13 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 14 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
@@ -28,7 +28,12 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
   held by the system credential store. `airc identity store` moves an
   existing identity's signing, KEM, and endpoint secrets there. The public
   keys and a credential reference remain in `keys.json`.
-- `airc identity protect --keyring` encrypts under a random 256-bit passphrase and keeps it in the operating system's credential store (macOS Keychain, Windows Credential Manager, Secret Service), under service `airc` and the identity as account. `identity protect` without the flag and `identity unprotect` delete that entry.
+- `airc identity protect --keyring` stores the existing key-file passphrase,
+  or generates one for unprotected keys. Its account name is a
+  suite-qualified fingerprint. Existing legacy account names remain readable.
+  The previous credential is retired once the new file is durable. Windows
+  keeps the previous credential available for recovery after a storage
+  rollback.
 - The passphrase is read from `--passphrase-file FILE`, else from the file named by `$AIRC_PASSPHRASE_FILE`, else from the credential store, else from a prompt when stdin and stderr are terminals. It is never taken from an argument or from the value of an environment variable. `--no-input` disables the prompt.
 - The key is derived with Argon2id (64 MiB, 3 passes; the parameters are stored in the file) and the secrets are sealed with the suite AEAD. The public keys beside them are bound as associated data.
 - `daemon run`, `identity delegate`, `identity protect`, and `identity unprotect` need the passphrase. Everything else reads public keys or talks to the running daemon.
@@ -72,8 +77,8 @@ account-private state directory.
 
 Sharing is off by default. With `--share-known-peers`, any endpoint that can
 establish an authenticated connection may request up to 32 addresses from
-the daemon's explicitly added peers. The response contains endpoint keys and
-direct socket addresses. To bootstrap with relays disabled, run
+the daemon's saved peers, including peers added through invitation tokens.
+The response contains endpoint keys and direct socket addresses. To bootstrap with relays disabled, run
 `airc peer discover BOOTSTRAP_ADDR`, then pass a returned address to
 `airc peer add`.
 
@@ -218,7 +223,12 @@ Create the successor in its own state directory using the channel's suite.
 From its running daemon, use `airc identity rotation-proof CHANNEL FORMER`.
 From the former identity, use `airc channel rotate CHANNEL ROTATION` with
 that proof. The successor can join and sync the same channel. It inherits
-the former member's role, permanent seat if applicable, and held epoch keys.
+the former member's role, accountable owner, permanent seat if applicable,
+and held epoch keys. Use a successor key that has never belonged to the
+channel. The daemon refuses rotation of an arbiter who declared the
+contract or has active leases. It also refuses rotation when a known quorum
+still needs the member's signature and the member declared the contract,
+the member's owner has cast a ballot in the open vote, or leases are active.
 The former identity retains the keys it already holds. To resume direct
 messages, open a new direct channel to the successor's contact token.
 

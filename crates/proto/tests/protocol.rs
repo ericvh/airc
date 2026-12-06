@@ -110,6 +110,88 @@ fn epoch(channel: &ChannelId) -> (MsgId, EpochKeys) {
     (MsgId(channel.digest().clone()), keys)
 }
 
+#[test]
+fn post_quantum_bodies_support_large_owner_lists_and_mention_sets() {
+    use airc_crypto::suites::PostQuantum;
+    use airc_proto::{
+        Consistency, Electorate, QuorumDeclaration, QuorumKind, QuorumOp, Threshold, limits,
+    };
+
+    let registry = registry();
+    let (secret, author) = key(PostQuantum::ID, "pq author");
+    let channel = group(&author);
+    let (epoch, keys) = epoch(&channel);
+    let mut owners: Vec<_> = (0..40)
+        .map(|index| key(PostQuantum::ID, &format!("pq owner {index}")).1)
+        .collect();
+    owners.sort_unstable();
+    let declaration = Body::Quorum(QuorumOp::Declare {
+        declaration: QuorumDeclaration {
+            name: "quorum".into(),
+            electorate: Electorate::Owners(owners),
+            threshold: Threshold::TwoThirds,
+            consistency: Consistency::Strict,
+            kind: QuorumKind::Vote { deadline_ms: 10 },
+        },
+        roster: epoch.clone(),
+    });
+    let declaration_slot = Slot {
+        channel: &channel,
+        author: &author,
+        seq: 0,
+    };
+    let sealed = Sealed::seal(
+        declaration_slot,
+        Chain::Control,
+        &epoch,
+        &keys,
+        &declaration,
+        &registry,
+    )
+    .unwrap();
+    let signed = Envelope {
+        auth: vec![epoch.clone()],
+        ..Envelope::new(
+            channel.clone(),
+            author.clone(),
+            0,
+            None,
+            Body::Sealed(sealed),
+        )
+    }
+    .seal(&secret, &registry)
+    .unwrap();
+    let relay = Body::Quorum(QuorumOp::DeclarationProof(signed));
+    let relay_slot = Slot {
+        seq: 1,
+        ..declaration_slot
+    };
+    let sealed =
+        Sealed::seal(relay_slot, Chain::Control, &epoch, &keys, &relay, &registry).unwrap();
+    assert_eq!(sealed.open(relay_slot, &keys, &registry).unwrap(), relay);
+
+    let chat = Body::Chat {
+        content: Content {
+            text: "x".repeat(limits::MAX_TEXT_BYTES),
+            mentions: vec![
+                Mention {
+                    target: MentionTarget::Identity(author.clone()),
+                    span: None
+                };
+                limits::MAX_MENTIONS
+            ],
+            attachments: Vec::new(),
+        },
+        reply_to: None,
+    };
+    let chat_slot = Slot {
+        seq: 2,
+        ..declaration_slot
+    };
+    let sealed = Sealed::seal(chat_slot, Chain::Content, &epoch, &keys, &chat, &registry).unwrap();
+    assert_eq!(sealed.open(chat_slot, &keys, &registry).unwrap(), chat);
+}
+
 fn slot<'a>(channel: &'a ChannelId, author: &'a PublicKey) -> Slot<'a> {
     Slot {
         channel,

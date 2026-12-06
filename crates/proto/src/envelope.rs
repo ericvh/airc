@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// Wire version of [`Envelope`].
-pub const PROTOCOL_VERSION: u8 = 11;
+pub const PROTOCOL_VERSION: u8 = 12;
 
 /// One entry in an author's log of one channel.
 ///
@@ -110,7 +110,7 @@ impl Signable for Envelope {
             Body::Sealed(body) => {
                 check_max(
                     "sealed body",
-                    limits::MAX_PAYLOAD_BYTES,
+                    limits::MAX_SEALED_BODY_BYTES,
                     body.ciphertext.len(),
                 )?;
             }

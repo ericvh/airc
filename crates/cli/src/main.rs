@@ -64,8 +64,8 @@ impl Input {
             .or_else(|| std::env::var_os("AIRC_PASSPHRASE_FILE").map(PathBuf::from));
         match file {
             Some(file) => Self::read(&file).map(Some),
-            None => match keyring_entry(paths).and_then(|entry| entry.get_password().ok()) {
-                Some(stored) => Ok(Some(stored.into())),
+            None => match Keys::stored_passphrase(paths)? {
+                Some(stored) => Ok(Some(stored)),
                 None => self.ask(),
             },
         }
@@ -103,13 +103,6 @@ impl Input {
         }
         Ok(first)
     }
-}
-
-/// The entry of this identity's passphrase in the operating system's
-/// credential store. `None` where there is no store or no identity.
-fn keyring_entry(paths: &Paths) -> Option<keyring::Entry> {
-    let identity = text::identity(&Keys::public(paths).ok()?.identity);
-    keyring::Entry::new("airc", &identity).ok()
 }
 
 fn terms_end(expires_days: Option<u64>, now: u64) -> Option<u64> {
@@ -496,24 +489,11 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             keyring,
         }) => {
             let current = input.unlock(&paths)?;
-            let new = if keyring {
-                // 256 random bits; nobody has to remember or type them.
-                let mut bytes = [0u8; 32];
-                airc_crypto::Entropy::fill(&mut airc_crypto::OsEntropy, &mut bytes)
-                    .map_err(|e| failure("internal", e.to_string()))?;
-                let generated = text::hex(&bytes);
-                keyring_entry(&paths)
-                    .ok_or_else(|| failure("keyring", "no credential store is available"))?
-                    .set_password(&generated)
-                    .map_err(|e| failure("keyring", format!("credential store: {e}")))?;
-                SecretString::from(generated)
+            if keyring {
+                Keys::protect_with_stored_passphrase(&paths, current.as_ref())?;
             } else {
-                input.choose(new_passphrase_file.as_ref())?
-            };
-            Keys::protect(&paths, current.as_ref(), Some(&new))?;
-            if !keyring && let Some(entry) = keyring_entry(&paths) {
-                // An earlier stored passphrase no longer opens the keys.
-                let _ = entry.delete_credential();
+                let new = input.choose(new_passphrase_file.as_ref())?;
+                Keys::protect(&paths, current.as_ref(), Some(&new))?;
             }
             Ok(Output {
                 plain: None,
@@ -533,9 +513,6 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
         Command::Identity(IdentityCommand::Store) => {
             let current = input.unlock(&paths)?;
             Keys::move_to_credential_store(&paths, current.as_ref())?;
-            if let Some(entry) = keyring_entry(&paths) {
-                let _ = entry.delete_credential();
-            }
             Ok(Output {
                 plain: None,
                 value: json!({ "key_storage": "credential_store" }),
@@ -545,9 +522,6 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
         Command::Identity(IdentityCommand::Unprotect) => {
             let current = input.unlock(&paths)?;
             Keys::protect(&paths, current.as_ref(), None)?;
-            if let Some(entry) = keyring_entry(&paths) {
-                let _ = entry.delete_credential();
-            }
             Ok(Output {
                 plain: None,
                 value: json!({ "protected": false }),

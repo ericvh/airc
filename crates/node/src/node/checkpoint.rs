@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::{Node, subchannels::ChannelSubscriptions};
 use crate::channel::{Channel, Retention};
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct Checkpoint<Channels, Cursors, Renewing, Subscriptions, RetentionRetries> {
@@ -48,8 +48,11 @@ impl Node {
     /// Loads this node's trusted local checkpoint after adding its identities
     /// and before restoring records appended since the checkpoint.
     pub fn restore_checkpoint(&mut self, bytes: &[u8]) -> crate::Result<()> {
+        if bytes.first() != Some(&VERSION) {
+            return Err(airc_proto::Error::Invalid("incompatible replica checkpoint").into());
+        }
         let snapshot: Snapshot = decode_strict(bytes)?;
-        if snapshot.version != VERSION || snapshot.mailbox != self.mailbox {
+        if snapshot.mailbox != self.mailbox {
             return Err(airc_proto::Error::Invalid("incompatible replica checkpoint").into());
         }
         self.channels.extend(snapshot.channels);

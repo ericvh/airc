@@ -26,7 +26,9 @@ impl Channel {
             };
             if eligible {
                 let current = representatives.entry(&member.owner).or_insert(identity);
-                if identity == &member.owner {
+                if identity == &member.owner
+                    || (member.kind.is_none() && members[*current].kind.is_some())
+                {
                     *current = identity;
                 }
             }

@@ -26,7 +26,9 @@ use zeroize::{ZeroizeOnDrop, Zeroizing};
 use crate::text::{hex, unhex};
 
 mod credentials;
-use credentials::{CredentialRef, CredentialStore, SystemCredentials};
+use credentials::{
+    CredentialRef, CredentialStore, SystemCredentials, passphrase_entries, passphrase_entry,
+};
 
 /// Creates a state directory. Unix directories are created with mode 0700.
 pub fn create_state_dir(path: &Path) -> io::Result<()> {
@@ -175,6 +177,9 @@ struct KeyFile {
     /// Reference to the platform credential holding the secret keys.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     credential: Option<CredentialRef>,
+    /// Whether this encrypted file consults the legacy passphrase store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    passphrase_in_store: Option<bool>,
 }
 
 /// Secret keys, hexadecimal.
@@ -284,7 +289,7 @@ impl Keys {
         create_state_dir(&paths.dir).map_err(io_at(&paths.dir))?;
         let _lock = key_update_lock(paths)?;
         let keys = Self::new_identity(paths, suite)?;
-        keys.write(paths, passphrase, KDF_COST)?;
+        keys.write(paths, passphrase, false, KDF_COST)?;
         Ok(keys)
     }
 
@@ -326,6 +331,7 @@ impl Keys {
             secrets: None,
             sealed: None,
             credential: None,
+            passphrase_in_store: None,
         };
         let secrets = Secrets {
             identity: hex(self.identity.expose()),
@@ -340,6 +346,7 @@ impl Keys {
         &self,
         paths: &Paths,
         passphrase: Option<&SecretString>,
+        passphrase_in_store: bool,
         cost: (u32, u32, u32),
     ) -> Result<(), Error> {
         let registry = Registry::default();
@@ -349,6 +356,7 @@ impl Keys {
         match passphrase {
             None => file.secrets = Some(secrets),
             Some(passphrase) => {
+                file.passphrase_in_store = Some(passphrase_in_store);
                 let mut salt = [0u8; 16];
                 OsEntropy.fill(&mut salt)?;
                 let mut nonce = vec![0u8; suite.aead_nonce_len()];
@@ -478,8 +486,46 @@ impl Keys {
         let _lock = key_update_lock(paths)?;
         let file = Self::read_file(paths)?;
         Self::load_from_file(paths, &file, current, &SystemCredentials)?
-            .write(paths, new, KDF_COST)?;
-        if let Some(reference) = &file.credential {
+            .write(paths, new, false, KDF_COST)?;
+        if sync_key_directory(paths)? {
+            retire_credentials(&file);
+        }
+        Ok(())
+    }
+
+    /// Reads a stored key-file passphrase when the file allows that source.
+    pub fn stored_passphrase(paths: &Paths) -> Result<Option<SecretString>, Error> {
+        let file = Self::read_file(paths)?;
+        if file.sealed.is_none() || file.passphrase_in_store == Some(false) {
+            return Ok(None);
+        }
+        Ok(passphrase_entries(&file)
+            .find_map(|entry| entry.get_password().ok().map(SecretString::from)))
+    }
+
+    /// Protects the key file with a credential-store passphrase. An already
+    /// encrypted file keeps its current passphrase through the transition.
+    pub fn protect_with_stored_passphrase(
+        paths: &Paths,
+        current: Option<&SecretString>,
+    ) -> Result<(), Error> {
+        let _lock = key_update_lock(paths)?;
+        let file = Self::read_file(paths)?;
+        let keys = Self::load_from_file(paths, &file, current, &SystemCredentials)?;
+        let generated;
+        let passphrase = if file.sealed.is_some() {
+            current.ok_or_else(|| Error::Locked(paths.dir.clone()))?
+        } else {
+            let mut bytes = Zeroizing::new([0u8; 32]);
+            OsEntropy.fill(&mut *bytes)?;
+            generated = SecretString::from(hex(&bytes[..]));
+            &generated
+        };
+        passphrase_entry(&file)?.set_password(passphrase.expose_secret())?;
+        keys.write(paths, Some(passphrase), true, KDF_COST)?;
+        if sync_key_directory(paths)?
+            && let Some(reference) = &file.credential
+        {
             SystemCredentials.delete(reference);
         }
         Ok(())
@@ -504,26 +550,57 @@ impl Keys {
         if file.credential.is_some() {
             return Ok(());
         }
-        keys.write_credentials(paths, credentials)
+        let durable = keys.write_credentials(paths, credentials)?;
+        if durable && file.sealed.is_some() && file.passphrase_in_store != Some(false) {
+            for entry in passphrase_entries(&file) {
+                let _ = entry.delete_credential();
+            }
+        }
+        Ok(())
     }
 
     fn write_credentials(
         &self,
         paths: &Paths,
         credentials: &impl CredentialStore,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let (mut file, secrets) = self.file_parts()?;
         let reference = CredentialRef::generate()?;
         let plain = Zeroizing::new(serde_json::to_vec(&secrets).expect("keys serialize"));
         credentials.put(&reference, &plain)?;
         file.credential = Some(reference.clone());
         let json = serde_json::to_vec_pretty(&file).expect("keys serialize");
-        let commit = replace(&paths.keys(), &json);
-        if commit.is_err() {
+        if let Err(error) = replace(&paths.keys(), &json) {
             credentials.delete(&reference);
+            return Err(error);
         }
-        commit
+        sync_key_directory(paths)
     }
+}
+
+fn retire_credentials(file: &KeyFile) {
+    if let Some(reference) = &file.credential {
+        SystemCredentials.delete(reference);
+    }
+    if file.sealed.is_some() && file.passphrase_in_store != Some(false) {
+        for entry in passphrase_entries(file) {
+            let _ = entry.delete_credential();
+        }
+    }
+}
+
+#[cfg(unix)]
+fn sync_key_directory(paths: &Paths) -> Result<bool, Error> {
+    fs::File::open(&paths.dir)
+        .and_then(|directory| directory.sync_all())
+        .map_err(io_at(&paths.dir))?;
+    Ok(true)
+}
+
+#[cfg(not(unix))]
+fn sync_key_directory(_paths: &Paths) -> Result<bool, Error> {
+    // The old credential remains useful if the destination rename rolls back.
+    Ok(false)
 }
 
 fn key_update_lock(paths: &Paths) -> Result<fs::File, Error> {
@@ -712,7 +789,7 @@ mod tests {
 
         // A cheap cost keeps the test fast; the file records it.
         created
-            .write(&paths, Some(&"correct horse".into()), (64, 1, 1))
+            .write(&paths, Some(&"correct horse".into()), false, (64, 1, 1))
             .unwrap();
         let text = fs::read_to_string(paths.keys()).unwrap();
         assert!(!text.contains(&hex(created.identity.expose())));
@@ -770,7 +847,8 @@ mod tests {
         let keys =
             Keys::create_with_suite(&paths, airc_crypto::suites::PostQuantum::ID, None).unwrap();
         let passphrase = SecretString::from("example passphrase");
-        keys.write(&paths, Some(&passphrase), (32, 1, 1)).unwrap();
+        keys.write(&paths, Some(&passphrase), false, (32, 1, 1))
+            .unwrap();
         let reopened = Keys::load(&paths, Some(&passphrase)).unwrap();
         let public = Keys::public(&paths).unwrap();
         let registry = Registry::default();
