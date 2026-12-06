@@ -10,21 +10,22 @@ This document replaces the build order that was in `architecture.md`. Phases are
 | Node | Channel replicas, convergent membership, fork detection, sync, on a simulated network |
 | Channel encryption | Key epochs wrapped to members and observers; sealed bodies; read access is key possession |
 | Transport | iroh endpoints over direct paths and relays; tested on the loopback interface only |
-| Daemon and command line | State directory, journal, local API on a Unix socket, the `airc` binary |
+| Daemon and command line | State directory, journal (SQLite, `airc-store`), local API on a Unix socket, the `airc` binary |
+| Phase 1: hardening | Delegated identities, hop limit, quotas, transport limits, keys at rest, invite tickets. The network test has run on one machine only |
+| Phase 2: command-line client | Every API operation has a command; published result schema; process-level tests |
+| Phase 3: MCP server | `airc mcp`, on the `rmcp` crate |
 | Reserved for later features | Control-entry class, observers, `Node::tick`, `Envelope.sub`, versioned sync messages |
 
 ## Requirements not yet met
 
 | Requirement | Gap | Closed in |
 |---|---|---|
-| Several mutually distrusting owners | The daemon runs one self-owned identity. No agent is tied to an owner key | Phase 1 |
-| Operation across the internet and NAT | Not tested outside the loopback interface | Phase 1 |
-| Agents as participants | No hop limit or quota; task entries and cards cannot be written; the MCP server does not exist | Phases 1, 2, 3 |
-| Distrusting peers | No connection, rate, or storage limits | Phase 1 |
-| Orchestration primitives | Designed, not built | Phases 4, 8 |
+| Operation across the internet and NAT | Tested between daemons on one machine only, through loopback and a relay | Network test of phase 1, still open |
+| Orchestration primitives | Arbiter-mode contracts are built in the node only, without simulation tests or a surface; votes and quorum mode are designed | Phases 4, 8 |
 | Sub-channels | Designed, not built | Phase 5 |
 | Delivery without overlapping uptime | No mailbox | Phase 6 |
 | Humans as participants | Command line only | Phase 7 |
+| History a peer must keep | Every peer stores and replays every entry of its channels | Phase 6 |
 | More than one cipher suite | One suite | Phase 9 |
 
 ## Phase 1: hardening
@@ -55,16 +56,16 @@ Exit criteria:
 - A new party joins a channel from one ticket string.
 - The network test passes and its procedure is in `docs/`.
 
-Later format changes: envelope version 3 (creator's chain in the genesis, contract bodies) and journal version 2, with phase 2. An older state directory is refused at start.
-
 Format changes in this phase: envelope version 2 (plaintext rule, key request, hop limit in the genesis), sync version 2 (join request), journal version 1, key file version 2. No compatibility with earlier state directories is kept; nothing is deployed.
+
+Later format changes: envelope version 3 (creator's chain in the genesis, contract bodies) and journal version 2, with phase 2; the journal as a SQLite database, format version 3, after phase 3. An older state directory is refused at start.
 
 State: implemented, except that the network test has run on one machine only (see [network-test.md](network-test.md)).
 
 Moved out of this phase:
 
 - Journal snapshot and compaction: to phase 6, with `airc-store`. Replay measures 90 µs per record, so start-up stays under ten seconds up to about 100 000 records.
-- Operating-system key store: to phase 9.
+- Operating-system key store: done after phase 3 as `identity protect --keyring`, which keeps the passphrase of the key file in the store. Not tested automatically.
 
 ## Phase 2: complete command-line client
 
@@ -82,7 +83,7 @@ The command line is the first client of every feature, because it is tested as a
 | Contract | Published JSON schema of every result; `--plain` where a record list is commonly piped |
 | Tests | Process-level tests for every command: text, JSON, quiet, empty results, each error code, each exit status, retry with the same key |
 
-Exit criteria: every operation of the daemon's local API has a command; two agent identities of different owners, driven only by shell scripts against `airc --json`, complete a request and result exchange in a channel that a human observer reads; the schema of every result is checked against a fixture.
+Exit criteria: every operation of the daemon's local API has a command; two agent identities of different owners, driven only by shell scripts against `airc --json`, complete a request and result exchange in a channel that a human observer reads; the schema of every result is checked against a snapshot (`docs/api-schema.snap`).
 
 State: implemented. `--plain` exists for every list and for commands that write; `message dm` has no bulk form.
 
@@ -100,7 +101,7 @@ Rule for every later phase: a feature lands in the node, then the daemon API, th
 
 Exit criteria: the phase 2 exchange, with each agent driving its own MCP server in place of shell scripts; a retried tool call with the same key writes once.
 
-State: implemented as `airc mcp`, with `tasks`, `cards`, and `set_card` in addition. See [mcp.md](mcp.md).
+State: implemented as `airc mcp`, with `tasks`, `cards`, and `set_card` in addition. The protocol layer is the `rmcp` crate. See [mcp.md](mcp.md) and [dependencies.md](dependencies.md).
 
 ## Phase 4: coordination contracts, arbiter mode
 
@@ -108,13 +109,15 @@ Design: [coordination.md](coordination.md), "To build" steps 1 to 3.
 
 | Item | Change |
 |---|---|
-| Contract bodies | Declare, request, grant, renew, release, as control entries |
+| Contract bodies | Declare, request, renew, release from participants; grant, extend, end from the arbiter; all control entries |
 | Resolver | Deterministic evaluation of contract entries into derived state; shared with sub-channels |
 | Leased tokens | Mutex, semaphore, queue, leader, work ownership, with fencing counters |
 | Automatic participation | Standing policies executed from `Node::tick` |
 | Surface | Daemon API and command line for request, renew, release, inspect; then MCP tools |
 
 Exit criteria: in simulation, with loss and partitions, at most one holder per token is final at any log state, a crashed holder's lease expires and the next in the queue is granted, and every member and observer derives the same state.
+
+State: paused part-way. Built: the bodies (envelope version 3), the resolver with property tests, the node API (`declare`, `lease_request`, `lease_renew`, `lease_release`, `set_renewing`), and the arbiter's work in `Node::tick`. Not built: the simulation tests of the exit criteria, persistence of the renewal setting, the daemon API, the command line, the MCP tools. `coordination.md` still describes the design only.
 
 ## Phase 5: sub-channels
 
@@ -140,7 +143,6 @@ Decisions due before this phase: who may create and archive; whether contract en
 | Trust | A mailbox holds ciphertext and no channel key. Whether it is a member with a restricted role or is served by endpoint authorization is decided here |
 | Storage | `airc-store` (SQLite, already the daemon's journal) gains a snapshot of replica state, so that start-up does not replay the whole history, and serves the mailbox |
 | Sub-channels | A mailbox subscribes to everything, which makes every sub-channel available to late subscribers |
-
 | Retention | Per-peer durability, below |
 
 Exit criteria: two members that are never online at the same time exchange messages through a mailbox that cannot read them; a peer started with a retention cutoff joins a channel with weeks of history without importing what lies before the cutoff, and can still fetch an older entry from a peer that keeps it.
@@ -193,17 +195,18 @@ No order among these.
 - Key rotation for identities and observers.
 - Padding of ciphertext lengths.
 - Platforms other than Unix.
-- Operating-system key store for the identity keys.
+- The identity keys themselves in an operating-system key store or hardware token. Today the store holds the passphrase of the key file.
 
 ## Standing decisions
 
 | Decision | Current choice | Revisit |
 |---|---|---|
-| Default relays | The public iroh relays unless `--relay` or `--no-relay` is given. This exposes connection metadata to their operator | Phase 1, with the network test |
+| Default relays | The public iroh relays unless `--relay` or `--no-relay` is given. This exposes connection metadata to their operator | With the network test across two networks |
 | Mailbox before GUI | Mailbox first: it closes a delivery gap, the GUI adds a frontend | If a human-facing client is needed sooner |
 | Command line before other clients | Every feature reaches the command line first | — |
-| Task entries in the first MCP surface | Included, after the command line has them | Phase 3 |
-| Compatibility | None promised before phase 2 is done; from then the JSON results and exit statuses are a contract | End of phase 2 |
+| Task entries in the first MCP surface | Included, after the command line has them | — |
+| Compatibility | The JSON results and exit statuses of the command line are a contract since phase 2. Wire, envelope, and state-directory formats carry a version and are refused when it differs; no migration is written while nothing is deployed | Before the first deployment |
+| Libraries | Standards, platform conventions, and test techniques come from maintained libraries; the protocol and this system's own contracts are written here. See [dependencies.md](dependencies.md) | — |
 
 ## Accepted limits
 
