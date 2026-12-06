@@ -21,7 +21,7 @@ use super::*;
 const CONVERSATION_LEFT: f32 = 300.0;
 
 fn state(base: &Path, name: &str) -> Paths {
-    let paths = Paths::resolve(Some(base.join(name)));
+    let paths = Paths::at(base.join(name));
     Keys::create(&paths, None).unwrap();
     paths
 }

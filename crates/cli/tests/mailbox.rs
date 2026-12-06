@@ -54,9 +54,7 @@ impl Mailbox {
 
     fn holds(&self, addr: &str, channel: &str, id: &str) {
         let deadline = Instant::now() + WAIT;
-        let paths = Paths {
-            dir: self.state.path().to_owned(),
-        };
+        let paths = Paths::at(self.state.path());
         let channel = parse_channel(channel).unwrap();
         let id = parse_message(id).unwrap();
         let peer = parse_peer_addr(addr).unwrap().peer;

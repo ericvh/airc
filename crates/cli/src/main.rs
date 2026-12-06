@@ -8,7 +8,7 @@ use airc_daemon::api::{self, Request};
 use airc_daemon::client::{self, Client};
 use airc_daemon::identity;
 use airc_daemon::state::{self, Keys, Paths};
-use airc_daemon::{Options, text};
+use airc_daemon::{Options, settings, text};
 use airc_net::iroh::Relays;
 use airc_proto::ParticipantKind;
 use clap::Parser;
@@ -153,14 +153,21 @@ fn run_daemon(
         .with_writer(std::io::stderr)
         .with_max_level(level)
         .try_init();
-    let (relays, direct) = transport_options(args.transport);
+    let settings::Daemon {
+        version: _,
+        relays,
+        direct,
+        share_known_peers,
+        discover_lan,
+        dns_discovery,
+    } = daemon_settings(&paths, args)?;
     let options = Options {
         paths: paths.clone(),
         relays,
         direct,
-        share_known_peers: args.share_known_peers,
-        discover_lan: args.discover_lan,
-        dns_discovery: args.dns_discovery,
+        share_known_peers,
+        discover_lan,
+        dns_discovery,
         passphrase,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -188,6 +195,48 @@ fn run_daemon(
         value: json!({}),
         text: "Daemon stopped".to_owned(),
     })
+}
+
+/// The settings of `daemon.yaml` with each option given taking the place
+/// of its setting.
+fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemon, Failure> {
+    let mut settings = settings::Daemon::load(paths)?;
+    let DaemonRunArgs {
+        transport:
+            RunArgs {
+                relay,
+                no_relay,
+                relay_only,
+            },
+        share_known_peers,
+        discover_lan,
+        dns_discovery,
+    } = args;
+    if no_relay {
+        // Without a relay only direct paths remain.
+        settings.relays = Relays::Disabled;
+        settings.direct = true;
+    } else if !relay.is_empty() {
+        settings.relays = Relays::Custom(relay);
+    }
+    if relay_only {
+        settings.direct = false;
+    }
+    settings.share_known_peers |= share_known_peers;
+    settings.discover_lan |= discover_lan;
+    if dns_discovery.is_some() {
+        settings.dns_discovery = dns_discovery;
+    }
+    settings.check().map_err(|reason| {
+        failure(
+            "invalid_settings",
+            format!(
+                "the options and {} do not combine: {reason}",
+                paths.settings().display()
+            ),
+        )
+    })?;
+    Ok(settings)
 }
 
 fn transport_options(args: RunArgs) -> (Relays, bool) {
@@ -399,7 +448,7 @@ fn follow(
 fn execute(cli: Cli) -> Result<Output, Failure> {
     let explicit_state_dir = cli.state_dir.is_some()
         || std::env::var_os("AIRC_STATE_DIR").is_some_and(|value| !value.is_empty());
-    let paths = Paths::resolve(cli.state_dir);
+    let paths = Paths::resolve(cli.state_dir)?;
     let mode = if cli.json {
         Mode::Json
     } else if cli.plain {
@@ -1682,7 +1731,13 @@ fn main() -> ExitCode {
         _ => {}
     }
     if matches!(cli.command, Command::Mcp) {
-        let paths = Paths::resolve(cli.state_dir);
+        let paths = match Paths::resolve(cli.state_dir) {
+            Ok(paths) => paths,
+            Err(error) => {
+                eprintln!("airc: {error}");
+                return ExitCode::from(1);
+            }
+        };
         let served = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

@@ -5,6 +5,19 @@ daemon built from the same revision. Without `--state-dir`, the GUI uses the dae
 [normal state directory](daemon.md). It retries the local socket automatically.
 Click **Daemon offline** in the toolbar to retry immediately.
 
+The client keeps its settings in `gui.yaml` in the
+[settings directory](daemon.md#settings). It writes the file when the window
+closes with another size than the file holds. The size of a maximized or
+full-screen window is not recorded. A file it cannot read stops the client
+with a message on stderr.
+
+```yaml
+version: 1
+window:
+  width: 1180     # points; at least 650
+  height: 780     # points; at least 480
+```
+
 - The navigation rail switches the conversation list between **Home**, **DMs**,
   and **Unread**. Switching lists keeps the open conversation in view.
 - The rail’s compose button opens **New channel**, **Join by invitation**, and
