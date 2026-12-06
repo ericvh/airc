@@ -7,7 +7,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 7. An envelope of another version is refused.
+- Envelope format version: 8. An envelope of another version is refused.
 - Sync messages have their own version, 6, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
@@ -42,7 +42,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version, currently 7 |
+| `version` | Envelope format version, currently 8 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -198,7 +198,9 @@ A grant states which existing history the subject receives keys for.
 ## Quorum evidence
 
 - A quorum position names the contract, electorate epoch, and preceding certified candidate. A candidate ID hashes the canonical encoding of its position and decision. (stateless)
+- A declaration and every reconfiguration commit to the signing identities and their owners. A replica must reproduce the committed roster before counting signatures. A replica retains previously accepted ACL operations for that historical check when their live effects are voided by an author's fork. (node)
 - Ballots, acknowledgements, and time witnesses carry distinct signed statements inside the encrypted control entry. Each statement identifies its signer and scope. Evidence and certificate parts carry at most eight statements each. (stateless)
+- A control entry can relay the original declaration verbatim for recipients of a certificate. The reader authenticates and decrypts that original envelope and checks its roster commitment before relying on it. (node)
 - Replicas count evidence by owner against the electorate fixed for that epoch. An acknowledgement certifies only its signed candidate. Two conflicting acknowledgements by one owner at the same position, or ballots for both choices in one electorate epoch, form evidence of equivocation. See [coordination.md](coordination.md) for quorum thresholds, clock witnesses, and electorate changes. (node)
 
 ## Mailbox authorization

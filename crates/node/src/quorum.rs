@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::{
-    ChannelId, Consistency, Decision, Electorate, MsgId, ParticipantKind, QuorumClaim,
+    ChannelId, Consistency, Decision, Electorate, Envelope, MsgId, ParticipantKind, QuorumClaim,
     QuorumDeclaration, QuorumKind, QuorumOp, QuorumPosition, QuorumProposal, QuorumRequest,
     QuorumStatement, Signed,
 };
@@ -24,6 +24,16 @@ pub(crate) struct Move {
 
 /// Identity-to-owner mapping fixed for one electorate epoch.
 pub(crate) type Voters = BTreeMap<PublicKey, PublicKey>;
+
+pub(crate) fn roster_id(
+    channel: &ChannelId,
+    voters: &Voters,
+    registry: &Registry,
+) -> airc_proto::Result<MsgId> {
+    let suite = registry.get(channel.suite())?;
+    let bytes = airc_proto::encode(voters)?;
+    Ok(MsgId(suite.hash(&[b"airc/quorum-roster/v1", &bytes])))
+}
 
 /// Two contradictory signatures from one owner.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -81,6 +91,8 @@ pub struct QuorumState {
     pub position: QuorumPosition,
     /// Unique owner keys in the current epoch.
     pub owners: BTreeSet<PublicKey>,
+    /// Signing identity to accountable owner for each observed electorate epoch.
+    pub electorates: BTreeMap<MsgId, BTreeMap<PublicKey, PublicKey>>,
     /// Current certificate threshold.
     pub required: usize,
     /// Certified binary outcome, when decided.
@@ -119,16 +131,19 @@ pub(crate) struct Evaluation {
     pub voters: Voters,
     pub suggested: Option<QuorumProposal>,
     pub published: BTreeSet<MsgId>,
+    pub published_candidates: BTreeSet<MsgId>,
+    pub publish_declaration: Option<Signed<Envelope>>,
     pub owner_claims: BTreeMap<PublicKey, Vec<QuorumClaim>>,
     pub latest_time: BTreeMap<PublicKey, u64>,
     pub waiting_for_lease: bool,
 }
 
 struct Transcript<'a> {
-    candidates: BTreeMap<MsgId, Candidate>,
+    candidates: BTreeMap<QuorumPosition, BTreeMap<MsgId, Candidate>>,
     requests: BTreeMap<&'a MsgId, (&'a Move, &'a QuorumRequest)>,
-    statements: BTreeMap<MsgId, Attestation>,
+    statements: BTreeMap<QuorumPosition, BTreeMap<MsgId, Attestation>>,
     published: BTreeSet<MsgId>,
+    published_candidates: BTreeSet<MsgId>,
 }
 
 impl<'a> Transcript<'a> {
@@ -138,33 +153,47 @@ impl<'a> Transcript<'a> {
             requests: BTreeMap::new(),
             statements: BTreeMap::new(),
             published: BTreeSet::new(),
+            published_candidates: BTreeSet::new(),
         };
         for item in moves {
             match &item.op {
                 QuorumOp::Request { request, .. } => {
                     trace.requests.insert(&item.id, (item, request));
                 }
-                QuorumOp::Propose(proposal) => trace.add_candidate(proposal, item.valid, registry),
+                QuorumOp::Propose(proposal) => {
+                    trace.add_candidate(proposal, item.valid, false, registry);
+                }
                 QuorumOp::Attest(signed) => {
                     trace.add_statement(signed, channel, Some(&item.author), false, registry);
                 }
                 QuorumOp::Evidence(statements) | QuorumOp::Certificate { statements, .. } => {
                     if let QuorumOp::Certificate { proposal, .. } = &item.op {
-                        trace.add_candidate(proposal, item.valid, registry);
+                        trace.add_candidate(proposal, item.valid, true, registry);
                     }
                     for signed in statements {
                         trace.add_statement(signed, channel, None, item.valid, registry);
                     }
                 }
-                QuorumOp::Declare(_) => {}
+                QuorumOp::Declare { .. } | QuorumOp::DeclarationProof(_) => {}
             }
         }
         trace
     }
 
-    fn add_candidate(&mut self, proposal: &QuorumProposal, valid: bool, registry: &Registry) {
+    fn add_candidate(
+        &mut self,
+        proposal: &QuorumProposal,
+        valid: bool,
+        in_certificate: bool,
+        registry: &Registry,
+    ) {
         if let Ok(id) = proposal.id(registry) {
+            if valid && in_certificate {
+                self.published_candidates.insert(id.clone());
+            }
             self.candidates
+                .entry(proposal.position.clone())
+                .or_default()
                 .entry(id)
                 .and_modify(|candidate| candidate.valid |= valid)
                 .or_insert_with(|| Candidate {
@@ -194,44 +223,41 @@ impl<'a> Transcript<'a> {
         if published {
             self.published.insert(id.clone());
         }
-        self.statements.entry(id).or_insert_with(|| Attestation {
-            value: opened.value,
-            signed: signed.clone(),
-        });
+        self.statements
+            .entry(opened.value.position.clone())
+            .or_default()
+            .entry(id)
+            .or_insert_with(|| Attestation {
+                value: opened.value,
+                signed: signed.clone(),
+            });
     }
 
-    fn slot<'t>(&'t self, position: &'t QuorumPosition, voters: &'t Voters) -> Slot<'t> {
+    fn slot<'t>(&'t self, position: &QuorumPosition, voters: &'t Voters) -> Slot<'t> {
         Slot {
-            statements: &self.statements,
-            position,
+            statements: self.statements.get(position),
             voters,
         }
     }
 }
 
 struct Slot<'a> {
-    statements: &'a BTreeMap<MsgId, Attestation>,
-    position: &'a QuorumPosition,
+    statements: Option<&'a BTreeMap<MsgId, Attestation>>,
     voters: &'a Voters,
 }
 
 impl<'a> Slot<'a> {
     fn iter(&self) -> impl Iterator<Item = (&'a MsgId, &'a PublicKey, &'a Attestation)> + '_ {
-        self.statements.iter().filter_map(|(id, record)| {
-            if &record.value.position != self.position {
-                return None;
-            }
-            Some((id, self.voters.get(&record.value.signer)?, record))
-        })
+        self.statements
+            .into_iter()
+            .flat_map(BTreeMap::iter)
+            .filter_map(|(id, record)| Some((id, self.voters.get(&record.value.signer)?, record)))
     }
 
     fn witnesses(&self, ids: &[MsgId]) -> Option<BTreeMap<&PublicKey, &Attestation>> {
         let mut selected = BTreeMap::new();
         for id in ids {
-            let record = self.statements.get(id)?;
-            if &record.value.position != self.position {
-                return None;
-            }
+            let record = self.statements?.get(id)?;
             let owner = self.voters.get(&record.value.signer)?;
             if selected.insert(owner, record).is_some() {
                 return None;
@@ -304,13 +330,14 @@ struct Rule<'a, F> {
     slot: &'a Slot<'a>,
     voters: &'a Voters,
     current_voters: &'a Voters,
+    current_roster: &'a MsgId,
     resolve_voters: &'a F,
     elapsed: u64,
 }
 
 impl<F> Rule<'_, F>
 where
-    F: Fn(&[MsgId], &Electorate) -> Option<Voters>,
+    F: Fn(&[MsgId], &Electorate, Option<&MsgId>) -> Option<Voters>,
 {
     fn request(&self, id: &MsgId) -> Option<(&Move, &QuorumRequest)> {
         let &(item, request) = self.trace.requests.get(id)?;
@@ -326,6 +353,15 @@ where
         let witnesses = self.slot.witnesses(&proposal.witnesses)?;
         median(witnesses.values().copied(), self.state.required)
             .filter(|median| *median >= self.elapsed)
+    }
+
+    fn uses_time(&self, decision: &Decision) -> bool {
+        match decision {
+            Decision::Grant { .. } | Decision::Extend { .. } => true,
+            Decision::End { release, .. } => release.is_none(),
+            Decision::Reconfigure { .. } => !self.state.leases.is_empty(),
+            Decision::Outcome(_) => false,
+        }
     }
 
     /// Checks transitions against the certified state. A new acknowledgement
@@ -412,27 +448,33 @@ where
                     return false;
                 };
                 if let Some(release) = release {
-                    !live
-                        || self.request(release).is_some_and(|(item, req)| {
-                            (item.author == lease.holder || item.admin)
-                                && *req == QuorumRequest::Release(grant.clone())
-                        })
+                    proposal.witnesses.is_empty()
+                        && (!live
+                            || self.request(release).is_some_and(|(item, req)| {
+                                (item.author == lease.holder || item.admin)
+                                    && *req == QuorumRequest::Release(grant.clone())
+                            }))
                 } else {
                     self.time(proposal)
                         .is_some_and(|time| time >= lease.deadline_ms)
                 }
             }
-            (_, Decision::Reconfigure { auth }) => {
-                let Some(new) = (self.resolve_voters)(auth, &state.declaration.electorate) else {
+            (_, Decision::Reconfigure { auth, roster }) => {
+                let Some(new) =
+                    (self.resolve_voters)(auth, &state.declaration.electorate, Some(roster))
+                else {
                     return false;
                 };
                 !new.is_empty()
                     && &new != self.voters
                     && (!live || (&new == self.current_voters && state.reconfiguring))
-                    && (state.leases.is_empty()
-                        || self.time(proposal).is_some_and(|time| {
+                    && if state.leases.is_empty() {
+                        proposal.witnesses.is_empty()
+                    } else {
+                        self.time(proposal).is_some_and(|time| {
                             state.leases.values().all(|lease| time >= lease.deadline_ms)
-                        }))
+                        })
+                    }
             }
             _ => false,
         }
@@ -453,7 +495,7 @@ where
             proposal
                 .witnesses
                 .iter()
-                .filter_map(|id| self.trace.statements.get(id))
+                .filter_map(|id| self.slot.statements?.get(id))
                 .map(|proof| proof.signed.clone()),
         );
         Some(CertifiedDecision {
@@ -466,7 +508,7 @@ where
 
 impl<F> Rule<'_, F>
 where
-    F: Fn(&[MsgId], &Electorate) -> Option<Voters>,
+    F: Fn(&[MsgId], &Electorate, Option<&MsgId>) -> Option<Voters>,
 {
     fn suggested(&self, current_auth: &[MsgId]) -> Option<QuorumProposal> {
         let times: Vec<_> = self
@@ -483,11 +525,19 @@ where
                 witnesses,
             }
         };
-        let timed = |decision| proposal(decision, times.clone());
+        let witnessed = |decision| {
+            let witnesses = if self.uses_time(&decision) {
+                times.clone()
+            } else {
+                Vec::new()
+            };
+            proposal(decision, witnesses)
+        };
         let consider = |proposed| self.allows(&proposed, true).then_some(proposed);
         if self.state.reconfiguring
-            && let Some(change) = consider(timed(Decision::Reconfigure {
+            && let Some(change) = consider(witnessed(Decision::Reconfigure {
                 auth: current_auth.to_vec(),
+                roster: self.current_roster.clone(),
             }))
         {
             return Some(change);
@@ -510,11 +560,11 @@ where
                         return Some(decision);
                     }
                 }
-                consider(timed(Decision::Outcome(false)))
+                consider(proposal(Decision::Outcome(false), times))
             }
             QuorumKind::Leases { .. } => {
                 for grant in self.state.leases.keys() {
-                    if let Some(end) = consider(timed(Decision::End {
+                    if let Some(end) = consider(witnessed(Decision::End {
                         grant: grant.clone(),
                         release: None,
                     })) {
@@ -539,13 +589,13 @@ where
                         },
                         QuorumRequest::Acquire(_) => continue,
                     };
-                    if let Some(change) = consider(timed(decision)) {
+                    if let Some(change) = consider(witnessed(decision)) {
                         return Some(change);
                     }
                 }
                 for (id, item, request) in requests() {
                     if let QuorumRequest::Acquire(token) = request
-                        && let Some(grant) = consider(timed(Decision::Grant {
+                        && let Some(grant) = consider(witnessed(Decision::Grant {
                             request: id.clone(),
                             token: token.clone(),
                             holder: item.author.clone(),
@@ -606,25 +656,34 @@ pub(crate) fn evaluate(
     channel: &ChannelId,
     moves: &[Move],
     current_auth: &[MsgId],
-    resolve_voters: impl Fn(&[MsgId], &Electorate) -> Option<Voters>,
+    resolve_voters: impl Fn(&[MsgId], &Electorate, Option<&MsgId>) -> Option<Voters>,
     registry: &Registry,
 ) -> Vec<Evaluation> {
     let trace = Transcript::gather(channel, moves, registry);
     let mut contracts = Vec::new();
     for declared in moves {
-        let QuorumOp::Declare(declaration) = &declared.op else {
+        let QuorumOp::Declare {
+            declaration,
+            roster,
+        } = &declared.op
+        else {
             continue;
         };
         if !declared.writer {
             continue;
         }
-        let Some(mut voters) = resolve_voters(&declared.auth, &declaration.electorate) else {
+        let Some(mut voters) =
+            resolve_voters(&declared.auth, &declaration.electorate, Some(roster))
+        else {
             continue;
         };
         if voters.is_empty() {
             continue;
         }
-        let Some(current) = resolve_voters(current_auth, &declaration.electorate) else {
+        let Some(current) = resolve_voters(current_auth, &declaration.electorate, None) else {
+            continue;
+        };
+        let Ok(current_roster) = roster_id(channel, &current, registry) else {
             continue;
         };
         let initial = QuorumPosition {
@@ -640,6 +699,7 @@ pub(crate) fn evaluate(
             declaration: declaration.clone(),
             position: initial,
             owners: BTreeSet::new(),
+            electorates: BTreeMap::new(),
             required: 0,
             outcome: None,
             ballots: BTreeMap::new(),
@@ -654,6 +714,10 @@ pub(crate) fn evaluate(
         let mut elapsed = 0;
         loop {
             state.owners = owners(&voters);
+            state
+                .electorates
+                .entry(state.position.epoch.clone())
+                .or_insert_with(|| voters.clone());
             state.required = declaration.threshold.required(state.owners.len());
             state.reconfiguring = current != voters;
             let slot = trace.slot(&state.position, &voters);
@@ -683,12 +747,17 @@ pub(crate) fn evaluate(
                 slot: &slot,
                 voters: &voters,
                 current_voters: &current,
+                current_roster: &current_roster,
                 resolve_voters: &resolve_voters,
                 elapsed,
             };
-            let mut certified: Vec<_> = trace
+            let candidates = trace
                 .candidates
-                .iter()
+                .get(&state.position)
+                .into_iter()
+                .flat_map(BTreeMap::iter);
+            let mut certified: Vec<_> = candidates
+                .clone()
                 .filter_map(|(id, candidate)| rule.certificate(id, &candidate.proposal))
                 .collect();
             if certified.len() != 1 {
@@ -707,9 +776,7 @@ pub(crate) fn evaluate(
                 let mut suggested = None;
                 if certified.is_empty() {
                     pending.extend(
-                        trace
-                            .candidates
-                            .iter()
+                        candidates
                             .filter(|(_, candidate)| {
                                 candidate.valid && rule.allows(&candidate.proposal, true)
                             })
@@ -740,6 +807,8 @@ pub(crate) fn evaluate(
                     voters,
                     suggested,
                     published: trace.published.clone(),
+                    published_candidates: trace.published_candidates.clone(),
+                    publish_declaration: None,
                     owner_claims,
                     latest_time,
                     waiting_for_lease,
@@ -747,10 +816,13 @@ pub(crate) fn evaluate(
                 break;
             }
             let certified = certified.pop().expect("one certificate");
-            let time = rule.time(&certified.proposal);
-            if let Decision::Reconfigure { auth } = &certified.proposal.decision {
-                voters =
-                    resolve_voters(auth, &declaration.electorate).expect("validated electorate");
+            let time = rule
+                .uses_time(&certified.proposal.decision)
+                .then(|| rule.time(&certified.proposal))
+                .flatten();
+            if let Decision::Reconfigure { auth, roster } = &certified.proposal.decision {
+                voters = resolve_voters(auth, &declaration.electorate, Some(roster))
+                    .expect("validated electorate");
             }
             if let Some(time) = time {
                 elapsed = time;

@@ -184,8 +184,9 @@ Exit criteria: in simulation with four owners, one of them equivocating, no two 
 State: implemented. Simulation certifies one grant with four owners and one
 equivocating owner, verifies the conflicting signatures after a fork and late
 join, closes a timed vote, and reconfigures an electorate after an old lease
-expires. Envelope version 7 carries quorum controls. Journal version 9 stores
-their replica views.
+expires. Envelope version 8 binds every epoch to its electorate and
+supports relaying a signed declaration. Journal version 10 retains previously
+accepted ACL evidence used to verify a frozen electorate.
 
 ## Phase 9: breadth
 

@@ -1043,6 +1043,10 @@ pub struct Quorum {
     pub parent: String,
     /// Owner keys in the electorate.
     pub owners: Vec<String>,
+    /// Required fraction of owner signatures, applied separately in each epoch.
+    pub threshold: Threshold,
+    /// Electorate by epoch, mapping each signing identity to its owner.
+    pub electorates: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     /// Required owner signatures.
     pub required: usize,
     /// Ballots keyed by owner.
@@ -1087,6 +1091,8 @@ pub struct QuorumLease {
 pub struct QuorumCandidate {
     /// Canonical candidate token.
     pub id: String,
+    /// Canonical proposal token, including the epoch, predecessor, and witnesses.
+    pub proposal: String,
     /// Candidate action.
     pub action: String,
     /// Certified outcome for a binary decision.

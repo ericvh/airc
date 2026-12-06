@@ -4,7 +4,7 @@ use airc_crypto::{PublicKey, Registry, SuiteId};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::{check_max, encode, framed};
-use crate::{ChannelId, Error, MsgId, Result, Role, Signable, Signed, limits};
+use crate::{ChannelId, Envelope, Error, MsgId, Result, Role, Signable, Signed, limits};
 
 /// Minimum acknowledgements required for a decision.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -135,6 +135,8 @@ pub enum Decision {
     Reconfigure {
         /// ACL heads selecting the new electorate, strictly ascending.
         auth: Vec<MsgId>,
+        /// Commitment to the new mapping of signing identities to owners.
+        roster: MsgId,
     },
 }
 
@@ -165,7 +167,7 @@ impl QuorumProposal {
 pub enum QuorumClaim {
     /// A ballot for or against the declared vote.
     Ballot(bool),
-    /// Acknowledgement of a candidate envelope.
+    /// Acknowledgement of a canonical candidate ID.
     Acknowledge(MsgId),
     /// A local wall-clock reading in Unix milliseconds.
     Time(u64),
@@ -210,7 +212,12 @@ impl Signable for QuorumStatement {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum QuorumOp {
     /// Announces a new contract.
-    Declare(QuorumDeclaration),
+    Declare {
+        /// Contract rules.
+        declaration: QuorumDeclaration,
+        /// Commitment to the initial mapping of signing identities to owners.
+        roster: MsgId,
+    },
     /// Requests a lease transition.
     Request {
         /// Contract declaration ID.
@@ -234,6 +241,9 @@ pub enum QuorumOp {
         /// Signatures and witnesses delivered with this candidate.
         statements: Vec<Signed<QuorumStatement>>,
     },
+    /// Relays the original signed declaration so a late reader can
+    /// authenticate a certificate after the declaring author's log forks.
+    DeclarationProof(Signed<Envelope>),
 }
 
 impl QuorumPosition {
@@ -256,7 +266,11 @@ impl QuorumOp {
     pub(crate) fn validate(&self, channel: &ChannelId) -> Result<()> {
         let suite = channel.suite();
         match self {
-            Self::Declare(declaration) => {
+            Self::Declare {
+                declaration,
+                roster,
+            } => {
+                references_match([roster], suite)?;
                 if declaration.name.is_empty() {
                     return Err(Error::Invalid("empty quorum name"));
                 }
@@ -341,7 +355,7 @@ impl QuorumOp {
                     Decision::End { grant, release } => {
                         references_match(std::iter::once(grant).chain(release), suite)?;
                     }
-                    Decision::Reconfigure { auth } => {
+                    Decision::Reconfigure { auth, roster } => {
                         check_max("electorate ACL heads", limits::MAX_AUTH, auth.len())?;
                         if auth.is_empty()
                             || !auth.is_sorted_by(|a, b| a < b)
@@ -349,11 +363,11 @@ impl QuorumOp {
                         {
                             return Err(Error::Invalid("invalid electorate ACL heads"));
                         }
-                        references_match(auth, suite)?;
+                        references_match(auth.iter().chain([roster]), suite)?;
                     }
                 }
             }
-            Self::Attest(_) => {}
+            Self::Attest(_) | Self::DeclarationProof(_) => {}
             Self::Evidence(statements) => {
                 if statements.is_empty() {
                     return Err(Error::Invalid("empty quorum evidence"));

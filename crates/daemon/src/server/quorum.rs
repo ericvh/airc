@@ -2,7 +2,7 @@
 
 use airc_proto::{
     Consistency, Decision, Electorate, MsgId, QuorumDeclaration, QuorumKind, QuorumOp,
-    QuorumRequest, Threshold,
+    QuorumProposal, QuorumRequest, Threshold,
 };
 use serde_json::{Value, json};
 
@@ -52,9 +52,10 @@ fn declaration(
 
 fn candidate(
     id: &MsgId,
-    decision: &Decision,
+    proposal: &QuorumProposal,
     proof: &[airc_proto::Signed<airc_proto::QuorumStatement>],
 ) -> api::QuorumCandidate {
+    let decision = &proposal.decision;
     let (action, approved, subject) = match decision {
         Decision::Outcome(vote) => ("outcome", Some(*vote), None),
         Decision::Grant { request, .. } => ("grant", None, Some(request)),
@@ -70,6 +71,7 @@ fn candidate(
     };
     api::QuorumCandidate {
         id: text::message(id),
+        proposal: text::quorum_proposal(proposal),
         action: action.into(),
         approved,
         subject: subject.map(text::message),
@@ -80,9 +82,8 @@ fn candidate(
 }
 
 fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
-    let cert = |item: &airc_node::CertifiedDecision| {
-        candidate(&item.id, &item.proposal.decision, &item.statements)
-    };
+    let cert =
+        |item: &airc_node::CertifiedDecision| candidate(&item.id, &item.proposal, &item.statements);
     api::Quorum {
         id: text::message(&state.id),
         author: text::identity(&state.author),
@@ -97,6 +98,24 @@ fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
         epoch: text::message(&state.position.epoch),
         parent: text::message(&state.position.parent),
         owners: state.owners.iter().map(text::identity).collect(),
+        threshold: match state.declaration.threshold {
+            Threshold::Majority => api::Threshold::Majority,
+            Threshold::TwoThirds => api::Threshold::TwoThirds,
+            Threshold::Unanimous => api::Threshold::Unanimous,
+        },
+        electorates: state
+            .electorates
+            .iter()
+            .map(|(epoch, voters)| {
+                (
+                    text::message(epoch),
+                    voters
+                        .iter()
+                        .map(|(signer, owner)| (text::identity(signer), text::identity(owner)))
+                        .collect(),
+                )
+            })
+            .collect(),
         required: state.required,
         ballots: state
             .ballots
@@ -119,7 +138,7 @@ fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
         pending: state
             .pending
             .iter()
-            .map(|(id, proposal)| candidate(id, &proposal.decision, &[]))
+            .map(|(id, proposal)| candidate(id, proposal, &[]))
             .collect(),
         tentative: state.tentative.as_ref().map(text::message),
         decisions: state.final_decisions.iter().map(cert).collect(),
@@ -139,7 +158,7 @@ fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
 
 pub(super) fn describe(op: &QuorumOp) -> (&'static str, String, Option<String>, Vec<String>) {
     let (text, reference) = match op {
-        QuorumOp::Declare(declaration) => (format!("declared '{}'", declaration.name), None),
+        QuorumOp::Declare { declaration, .. } => (format!("declared '{}'", declaration.name), None),
         QuorumOp::Request { contract, .. } => (
             "requested a quorum lease transition".to_owned(),
             Some(contract),
@@ -154,6 +173,7 @@ pub(super) fn describe(op: &QuorumOp) -> (&'static str, String, Option<String>, 
         ),
         QuorumOp::Attest(_) => ("signed a quorum statement".to_owned(), None),
         QuorumOp::Evidence(_) => ("published quorum evidence".to_owned(), None),
+        QuorumOp::DeclarationProof(_) => ("relayed a signed quorum declaration".to_owned(), None),
     };
     ("quorum", text, reference.map(text::message), Vec::new())
 }

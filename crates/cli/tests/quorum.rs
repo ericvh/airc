@@ -48,6 +48,17 @@ fn vote_and_quorum_lease_commands_show_certified_state() {
     assert_eq!(text(&party.json(&cast), "id"), cast_id);
     let state = party.until(&votes, |v| v["quorums"][0]["outcome"] == true);
     assert_eq!(state["quorums"][0]["ballots"][&author], true);
+    let certified = &state["quorums"][0]["decisions"][0];
+    let encoded = text(certified, "proposal");
+    let proposal: airc_proto::QuorumProposal = airc_proto::decode_strict(
+        &airc_daemon::text::unhex(encoded.strip_prefix("quorum-proposal:").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        text(certified, "id"),
+        airc_daemon::text::message(&proposal.id(&airc_crypto::Registry::default()).unwrap())
+    );
+    assert_eq!(state["quorums"][0]["electorates"][&vote][&author], author);
     let mut plain_args = vec!["--plain"];
     plain_args.extend(votes);
     assert_eq!(

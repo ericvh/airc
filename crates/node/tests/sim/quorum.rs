@@ -12,6 +12,8 @@ fn one_equivocating_owner_cannot_certify_conflicting_quorum_grants() {
     let [(a, alice), (b, bob), (c, carol), (d, dax)] = parties.as_slice() else {
         unreachable!()
     };
+    world.grant(a, alice, &channel, bob, Role::Admin, HistoryAccess::Full);
+    world.settle();
     let contract = world
         .node(a)
         .declare_quorum(
@@ -161,7 +163,7 @@ fn one_equivocating_owner_cannot_certify_conflicting_quorum_grants() {
         );
     }
 
-    world.node(a).tick(NOW);
+    world.node(b).tick(NOW);
     world.settle();
     // A later envelope fork cuts off one signer, but the detached quorum
     // certificate and the conflicting acknowledgements remain verifiable.
@@ -177,10 +179,24 @@ fn one_equivocating_owner_cannot_certify_conflicting_quorum_grants() {
         },
     );
     world.settle();
+    // A relayed declaration is sufficient when the original is no longer
+    // in the declaring author's transferable log.
+    let signed = world.node(a).export(&channel, &contract).unwrap();
+    let mut branch = Envelope::open(&signed, &registry).unwrap().envelope;
+    branch.timestamp_ms += 1;
+    world.inject(
+        a,
+        b,
+        &Wire::Fork {
+            first: signed,
+            second: branch.seal(&key("alice").0, &registry).unwrap(),
+        },
+    );
+    world.settle();
     let (late, reader) = world.add("observer");
     world.grant(
-        a,
-        alice,
+        b,
+        bob,
         &channel,
         &reader,
         Role::Reader,
@@ -345,4 +361,86 @@ fn a_quorum_reconfigures_after_old_epoch_leases_expire() {
     ));
     assert_eq!(change.proposal.position.epoch, contract);
     assert_eq!(state.position.epoch, change.id);
+}
+
+#[test]
+fn a_certified_electorate_keeps_its_roster_after_an_acl_fork() {
+    let mut world = World::new(778);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let [(a, alice), (b, bob)] = parties.as_slice() else {
+        unreachable!()
+    };
+    world.grant(a, alice, &channel, bob, Role::Admin, HistoryAccess::Full);
+    world.settle();
+    let (c, carol) = world.add("carol");
+    let (d, dax) = world.add("dax");
+    let first_admission = world.grant(b, bob, &channel, &carol, Role::Writer, HistoryAccess::Full);
+    world.grant(b, bob, &channel, &dax, Role::Writer, HistoryAccess::Full);
+    world.node(&c).join(&channel);
+    world.node(&d).join(&channel);
+    world.settle();
+    let (_, reader) = world.add("reader");
+    world.grant(
+        a,
+        alice,
+        &channel,
+        &reader,
+        Role::Reader,
+        HistoryAccess::Full,
+    );
+    world.settle();
+    let vote = world
+        .node(a)
+        .declare_quorum(
+            alice,
+            &channel,
+            QuorumDeclaration {
+                name: "Ship?".into(),
+                electorate: Electorate::Role(Role::Writer),
+                threshold: Threshold::TwoThirds,
+                consistency: Consistency::Strict,
+                kind: QuorumKind::Vote {
+                    deadline_ms: NOW + 2_000,
+                },
+            },
+            idem(2),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    let voters = [(a, alice), (b, bob), (&c, &carol), (&d, &dax)];
+    for (peer, identity) in voters {
+        world
+            .node(peer)
+            .cast_ballot(identity, &channel, &vote, true, idem(3), NOW)
+            .unwrap();
+    }
+    world.settle();
+    for _ in 0..5 {
+        for (peer, _) in voters {
+            world.node(peer).tick(NOW);
+        }
+        world.settle();
+    }
+    let before = world.node(a).quorums(alice, &channel).unwrap().remove(0);
+    assert_eq!(before.outcome, Some(true));
+    assert_eq!(before.owners.len(), 4);
+
+    let registry = Registry::default();
+    let signed = world.node(b).export(&channel, &first_admission).unwrap();
+    let mut other = Envelope::open(&signed, &registry).unwrap().envelope;
+    other.timestamp_ms += 1;
+    world.inject(
+        b,
+        a,
+        &Wire::Fork {
+            first: signed,
+            second: other.seal(&key("bob").0, &registry).unwrap(),
+        },
+    );
+    world.settle();
+    let after = world.node(a).quorums(alice, &channel).unwrap().remove(0);
+    assert_eq!(after.final_decisions, before.final_decisions);
+    assert_eq!(after.electorates, before.electorates);
+    assert!(after.reconfiguring);
 }

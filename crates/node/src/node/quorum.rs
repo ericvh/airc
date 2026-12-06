@@ -9,7 +9,7 @@ use airc_proto::{
 use super::{Error, Node};
 use crate::QuorumState;
 use crate::channel::Reject;
-use crate::quorum::Evaluation;
+use crate::quorum::{Evaluation, roster_id};
 
 const CLOCK_SAMPLE_MS: u64 = 1_000;
 
@@ -26,13 +26,22 @@ impl Node {
         if let Some(id) = self.existing(me, channel, Some(idem))? {
             return Ok(id);
         }
-        if !self.replica(channel)?.may_write(me) {
+        let replica = self.replica(channel)?;
+        if !replica.may_write(me) {
             return Err(Reject::Role.into());
         }
+        let voters = replica.current_quorum_voters(&declaration.electorate);
+        if voters.is_empty() {
+            return Err(airc_proto::Error::Invalid("the electorate has no eligible owners").into());
+        }
+        let roster = roster_id(channel, &voters, &self.registry)?;
         self.write_quorum(
             me,
             channel,
-            QuorumOp::Declare(declaration),
+            QuorumOp::Declare {
+                declaration,
+                roster,
+            },
             Some(idem),
             now_ms,
         )
@@ -278,9 +287,18 @@ impl Node {
         evaluation: &Evaluation,
         now_ms: u64,
     ) {
+        if let Some(declaration) = &evaluation.publish_declaration {
+            let _ = self.write_quorum(
+                me,
+                channel,
+                QuorumOp::DeclarationProof(declaration.clone()),
+                None,
+                now_ms,
+            );
+        }
         let mut published = evaluation.published.clone();
         for decision in &evaluation.state.final_decisions {
-            let outstanding: Vec<_> = decision
+            let mut outstanding: Vec<_> = decision
                 .statements
                 .iter()
                 .filter_map(|signed| {
@@ -288,6 +306,12 @@ impl Node {
                     published.insert(id).then(|| signed.clone())
                 })
                 .collect();
+            if outstanding.is_empty()
+                && !evaluation.published_candidates.contains(&decision.id)
+                && let Some(statement) = decision.statements.first()
+            {
+                outstanding.push(statement.clone());
+            }
             for piece in outstanding.chunks(EVIDENCE_BATCH) {
                 let _ = self.write_quorum(
                     me,
@@ -340,7 +364,9 @@ impl Node {
                     None,
                     now_ms,
                 );
-            } else if let Some(candidate) = &evaluation.suggested {
+            } else if let Some(candidate) = &evaluation.suggested
+                && automatic_proposer(state).is_some_and(|selected| selected == owner)
+            {
                 let _ = self.write_quorum(
                     me,
                     channel,
@@ -421,6 +447,11 @@ impl Node {
             );
         }
     }
+}
+
+fn automatic_proposer(state: &QuorumState) -> Option<&PublicKey> {
+    let discriminator = usize::from(*state.position.parent.0.bytes.first()?);
+    state.owners.iter().nth(discriminator % state.owners.len())
 }
 
 fn has_acknowledged(claims: Option<&Vec<QuorumClaim>>) -> bool {

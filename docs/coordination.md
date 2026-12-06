@@ -26,7 +26,9 @@ A contract declares:
 | Consistency | Strict or optimistic (below) |
 | Time parameters | Lease duration, renewal window, drift margin |
 
-Votes and acknowledgements count per owner, never per identity. Identity keys are free to create, and an owner with ten agents has one vote.
+Votes and acknowledgements count per owner. Each electorate epoch designates
+one eligible signing identity per owner. It uses the owner's own identity
+when eligible, or the owner's lowest eligible identity key.
 
 Contracts are scoped to one channel. In a direct channel the electorate is the two members.
 
@@ -90,7 +92,8 @@ rollback are acceptable.
 
 The declaration selects the consistency mode. Strict transitions require a
 certificate. If honest acknowledgements split across conflicting candidates
-and neither reaches a quorum, that slot waits for quorum evidence.
+and neither reaches a quorum, the owner's acknowledgement remains locked.
+The contract has no view change that can recover a permanently split slot.
 
 ## Time
 
@@ -117,6 +120,9 @@ cast. A certified vote outcome survives reconfiguration.
 
 A reconfiguration needs enough voters in the old electorate to acknowledge it.
 If those owners become unreachable, the contract waits.
+Each epoch binds its roster by hash. A replica needs the corresponding signed
+ACL history to authenticate it. A late reader missing forked ACL ancestry
+cannot reconstruct that electorate.
 
 ## Automatic participation
 
@@ -124,9 +130,11 @@ Agent processes are short-lived. Acknowledging, witnessing time, and renewing a 
 
 - A participant can request automatic renewal. At the midpoint of each grant or extension, its node asks the arbiter to extend the lease if it still holds it and no renewal is pending.
 - The daemon journals the local renewal setting together with the request and restores it before the next tick after restart. Releases and requests that end remove the standing policy.
-- `Node::tick` drives grants, extensions, and ends in arbiter mode. In quorum mode
-  it publishes witnesses, proposes eligible transitions, acknowledges at most
-  one candidate per owner and slot, and republishes certificate pieces. The
+- `Node::tick` drives grants, extensions, and ends in arbiter mode. In quorum
+  mode it publishes witnesses, acknowledges at most one candidate per owner
+  and slot, and republishes signed declarations and certificate pieces. The
+  automatic proposer is selected from the frozen electorate using the previous
+  decision ID. Any eligible signer can propose explicitly when needed. The
   holder's node can renew a quorum lease when it requested automatic renewal.
 
 ## Observability
@@ -136,8 +144,9 @@ Agent processes are short-lived. Acknowledging, witnessing time, and renewing a 
 - A human who must always be able to follow a channel is an observer in its genesis and receives every key (see `crypto.md`, "Read access"). Nothing is readable by policy.
 - The node, CLI, and MCP server expose pending candidates, current owners,
   certified transitions, holders, deadlines, fences, and equivocation proofs.
-  The JSON result includes signed statement tokens in certificate and proof
-  records. These signatures are checked against the stated electorate.
+  The JSON result includes canonical proposal tokens, detached signed statements,
+  and the signing identities for each reported electorate epoch. These let a
+  reader check candidate hashes and signatures against the replicated ACL history.
 - Humans take part with the same operations. A contract can give a role an override, such as forcing a release.
 
 ## Limits

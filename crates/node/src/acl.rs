@@ -113,6 +113,9 @@ fn permanent(state: &Resolution, identity: &PublicKey) -> bool {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AclGraph {
     ops: BTreeMap<MsgId, AclEntry>,
+    /// Operations accepted before their author's fork was proven. A quorum
+    /// can still authenticate an electorate that was certified under them.
+    archive: BTreeMap<MsgId, AclEntry>,
     /// Strict ancestors of each operation ever inserted.
     ancestors: BTreeMap<MsgId, BTreeSet<MsgId>>,
     heads: BTreeSet<MsgId>,
@@ -154,8 +157,10 @@ impl AclGraph {
     /// Drops the operations of `author` at or after `seq`. Used when the
     /// author's log is proven forked there.
     pub fn remove_from(&mut self, author: &PublicKey, seq: u64) {
-        self.ops
-            .retain(|_, entry| entry.author != *author || entry.seq < seq);
+        self.archive.extend(
+            self.ops
+                .extract_if(.., |_, entry| entry.author == *author && entry.seq >= seq),
+        );
         let referenced: BTreeSet<&MsgId> = self.ops.values().flat_map(|e| &e.auth).collect();
         self.heads = self
             .ops
@@ -188,7 +193,7 @@ impl AclGraph {
                 set.insert(head.clone());
             }
         }
-        let resolution = Arc::new(self.resolve(&set));
+        let resolution = Arc::new(self.resolve(&set, false));
         self.memo.insert(heads.to_vec(), resolution.clone());
         resolution
     }
@@ -199,18 +204,39 @@ impl AclGraph {
         self.state_at(&heads)
     }
 
+    /// The exact ACL ancestry a past quorum epoch cited. Return no state if
+    /// any operation of that ancestry has not arrived.
+    pub fn historical(&self, heads: &[MsgId]) -> Option<Resolution> {
+        let mut set = BTreeSet::new();
+        for head in heads {
+            set.extend(self.ancestors.get(head)?.iter().cloned());
+            set.insert(head.clone());
+        }
+        set.iter()
+            .all(|id| self.ops.contains_key(id) || self.archive.contains_key(id))
+            .then(|| self.resolve(&set, true))
+    }
+
+    fn operation(&self, id: &MsgId, historical: bool) -> &AclEntry {
+        if historical && let Some(entry) = self.archive.get(id) {
+            return entry;
+        }
+        &self.ops[id]
+    }
+
     /// Topological order of `set`. Among operations whose predecessors are
     /// all placed, removals go first, then the lower ID.
-    fn linearize(&self, set: &BTreeSet<MsgId>) -> Vec<MsgId> {
+    fn linearize(&self, set: &BTreeSet<MsgId>, historical: bool) -> Vec<MsgId> {
         let mut waiting: BTreeMap<&MsgId, usize> = BTreeMap::new();
         let mut children: BTreeMap<&MsgId, Vec<&MsgId>> = BTreeMap::new();
         let mut ready = BinaryHeap::new();
-        let rank = |id: &MsgId| match self.ops[id].op {
+        let rank = |id: &MsgId| match self.operation(id, historical).op {
             Op::Revoke { .. } | Op::Leave => 0u8,
             _ => 1,
         };
         for id in set {
-            let parents: BTreeSet<&MsgId> = self.ops[id]
+            let parents: BTreeSet<&MsgId> = self
+                .operation(id, historical)
                 .auth
                 .iter()
                 .filter(|parent| set.contains(*parent))
@@ -239,8 +265,8 @@ impl AclGraph {
         order
     }
 
-    fn resolve(&self, set: &BTreeSet<MsgId>) -> Resolution {
-        let order = self.linearize(set);
+    fn resolve(&self, set: &BTreeSet<MsgId>, historical: bool) -> Resolution {
+        let order = self.linearize(set, historical);
         let mut banned: BTreeSet<MsgId> = BTreeSet::new();
         'pass: loop {
             let mut state = Resolution::default();
@@ -251,7 +277,7 @@ impl AclGraph {
                 if banned.contains(id) {
                     continue;
                 }
-                let entry = &self.ops[id];
+                let entry = self.operation(id, historical);
                 let ancestors = &self.ancestors[id];
                 if is_cut(state.cutoffs.get(&entry.author), entry.seq, |r| {
                     ancestors.contains(r)
@@ -410,7 +436,7 @@ impl AclGraph {
                     let late: Vec<MsgId> = applied
                         .iter()
                         .filter(|earlier| {
-                            let other = &self.ops[**earlier];
+                            let other = self.operation(earlier, historical);
                             other.author == *subject && through.is_none_or(|t| other.seq > t)
                         })
                         .map(|earlier| (*earlier).clone())

@@ -2809,6 +2809,10 @@ source: crates/cli/tests/cli.rs
               "description": "Canonical candidate token.",
               "type": "string"
             },
+            "proposal": {
+              "description": "Canonical proposal token, including the epoch, predecessor, and witnesses.",
+              "type": "string"
+            },
             "subject": {
               "description": "Request or grant that the action addresses.",
               "type": [
@@ -2826,6 +2830,7 @@ source: crates/cli/tests/cli.rs
           },
           "required": [
             "id",
+            "proposal",
             "action",
             "evidence"
           ],
@@ -2895,6 +2900,26 @@ source: crates/cli/tests/cli.rs
             "second"
           ],
           "type": "object"
+        },
+        "Threshold": {
+          "description": "Required agreement for a quorum certificate.",
+          "oneOf": [
+            {
+              "const": "majority",
+              "description": "More than half of the owners.",
+              "type": "string"
+            },
+            {
+              "const": "two_thirds",
+              "description": "Strictly more than two thirds of the owners.",
+              "type": "string"
+            },
+            {
+              "const": "unanimous",
+              "description": "Every owner.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2935,6 +2960,16 @@ source: crates/cli/tests/cli.rs
             "$ref": "#/$defs/QuorumCandidate"
           },
           "type": "array"
+        },
+        "electorates": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "description": "Electorate by epoch, mapping each signing identity to its owner.",
+          "type": "object"
         },
         "epoch": {
           "description": "Latest electorate epoch token.",
@@ -3007,6 +3042,10 @@ source: crates/cli/tests/cli.rs
             "string",
             "null"
           ]
+        },
+        "threshold": {
+          "$ref": "#/$defs/Threshold",
+          "description": "Required fraction of owner signatures, applied separately in each epoch."
         }
       },
       "required": [
@@ -3018,6 +3057,8 @@ source: crates/cli/tests/cli.rs
         "epoch",
         "parent",
         "owners",
+        "threshold",
+        "electorates",
         "required",
         "ballots",
         "leases",
