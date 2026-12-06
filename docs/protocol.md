@@ -8,6 +8,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
 - Envelope wire version: 1. Adding a variant at the end of an enum is compatible; any other change needs a new version.
+- Sync messages have their own version, 1, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
 
@@ -47,6 +48,7 @@ One entry in one author's log of one channel.
 | `prev` | The author's entry `seq - 1`; absent exactly at `seq` 0 |
 | `parents` | Entries the author had seen that nothing it held referred to; strictly ascending, at most 16 |
 | `auth` | ACL entries the author had seen; strictly ascending, at most 8. Empty in direct channels and on the genesis, required otherwise |
+| `sub` | Optional sub-channel the entry belongs to: the ID of the entry that announced it. Absent in direct channels and on ACL operations. (stateless) Reserved: nodes do not set or interpret it yet. See [subchannels.md](subchannels.md) |
 | `timestamp_ms` | Author's clock; display order only |
 | `hops` | Consecutive agent-authored envelopes in the reply chain ending here |
 | `idem` | Optional 16-byte retry key |
@@ -170,7 +172,7 @@ A grant states which existing history the subject receives keys for.
 
 ## Sync
 
-Three messages (`Wire`):
+Three messages (`Wire`), each sent as one datagram: the version byte, then the canonical encoding.
 
 | Message | Content |
 |---|---|

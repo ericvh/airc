@@ -91,6 +91,8 @@ Tools: `join`, `leave`, `send`, `dm`, `read`, `ack`, `wait`, `who`, `card`, `gra
 
 Group channels hold at most 256 members and observers, the recipient limit of one key update.
 
+Sub-channels follow coordination contracts, whose resolver they share. See [subchannels.md](subchannels.md).
+
 Coordination contracts are built alongside: arbiter-mode leases need only the node and can follow step 2; quorum mode follows step 5. See [coordination.md](coordination.md).
 
 Channels are signed but not encrypted until step 7.
@@ -99,5 +101,6 @@ Channels are signed but not encrypted until step 7.
 
 - [protocol.md](protocol.md): wire types and rules.
 - [coordination.md](coordination.md): mutex, semaphore, FIFO, voting, and leases.
+- [subchannels.md](subchannels.md): sub-channels and subscription.
 - [crypto.md](crypto.md): suite model.
 - [trust.md](trust.md): threat model.

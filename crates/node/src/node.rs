@@ -7,8 +7,7 @@ use airc_net::{Datagram, PeerId};
 use airc_proto::{
     AclOp, Body, Chain, ChannelId, Content, Delegation, Envelope, EpochKeys, Genesis, Grant,
     HistoryAccess, IdemKey, KeyBundle, KeyUpdate, MsgId, Observer, Role, Sealed, Signed, Slot,
-    Summary, TransportBinding, TransportKind, Wire, Wrap, decode_strict, encode, limits,
-    verify_chain,
+    Summary, TransportBinding, TransportKind, Wire, Wrap, limits, verify_chain,
 };
 
 use crate::acl::Member;
@@ -754,7 +753,7 @@ impl Node {
 
     /// Processes a datagram. Malformed or unverifiable input is dropped.
     pub fn handle(&mut self, datagram: &Datagram, now_ms: u64) {
-        let Ok(wire) = decode_strict::<Wire>(&datagram.bytes) else {
+        let Ok(wire) = Wire::from_bytes(&datagram.bytes) else {
             return;
         };
         let from = &datagram.from;
@@ -982,7 +981,7 @@ impl Node {
         self.outbox.push(Datagram {
             from: self.peer.clone(),
             to: to.clone(),
-            bytes: encode(wire)?,
+            bytes: wire.to_bytes()?,
         });
         Ok(())
     }

@@ -34,6 +34,14 @@ pub struct Envelope {
     /// entry they select the membership state it is authorized under. Empty
     /// in direct channels and on the genesis; required otherwise.
     pub auth: Vec<MsgId>,
+    /// Sub-channel the entry belongs to: the ID of the entry that announced
+    /// it. `None` for the channel itself. Always `None` in direct channels
+    /// and on ACL operations.
+    ///
+    /// The tag sits in the unencrypted header so that a peer can leave out
+    /// sub-channels the receiver has not subscribed to. It grants and denies
+    /// nothing: a sub-channel uses the channel's keys.
+    pub sub: Option<MsgId>,
     /// Author's clock, Unix milliseconds. Orders display only and is not
     /// trusted.
     pub timestamp_ms: u64,
@@ -90,11 +98,17 @@ impl Signable for Envelope {
                 "auth must be empty in direct channels and on the genesis, and present otherwise",
             ));
         }
+        if self.sub.is_some() && (self.channel.is_direct() || matches!(self.body, Body::Acl(_))) {
+            return Err(Error::Invalid(
+                "sub-channel tag on a direct channel or an ACL operation",
+            ));
+        }
         if self
             .prev
             .iter()
             .chain(&self.parents)
             .chain(&self.auth)
+            .chain(&self.sub)
             .any(|id| id.0.suite != suite)
         {
             return Err(Error::Invalid("message reference uses another suite"));
@@ -128,6 +142,7 @@ impl Envelope {
             prev,
             parents: Vec::new(),
             auth: Vec::new(),
+            sub: None,
             timestamp_ms: 0,
             hops: 0,
             idem: None,

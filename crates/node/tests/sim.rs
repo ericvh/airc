@@ -10,7 +10,7 @@ use airc_node::{Error, Node, Reject};
 use airc_proto::{
     AclOp, Body, ChannelId, ChannelScope, Content, Delegation, Envelope, EpochKeys, HistoryAccess,
     IdemKey, KeyBundle, KeyUpdate, Mention, MentionTarget, MsgId, Observer, ParticipantKind, Role,
-    Signed, Slot, TransportKind, Wire, Wrap, encode,
+    Signed, Slot, TransportKind, Wire, Wrap,
 };
 
 const NOW: u64 = 1_000_000;
@@ -174,7 +174,7 @@ impl World {
         let datagram = Datagram {
             from: from.clone(),
             to: to.clone(),
-            bytes: encode(wire).unwrap(),
+            bytes: wire.to_bytes().unwrap(),
         };
         self.node(to).handle(&datagram, NOW);
     }

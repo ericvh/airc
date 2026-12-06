@@ -12,8 +12,8 @@ use airc_proto::{
     AclOp, AuthorLog, Body, Chain, ChannelId, ChannelScope, Content, Delegation, Envelope,
     EpochKeys, Error, Genesis, Grant, HistoryAccess, IdemKey, KeyBundle, KeyUpdate, Mention,
     MentionTarget, MsgId, Observer, ParticipantKind, Role, Sealed, Signable, Signed, Slot, Span,
-    Summary, TransportBinding, TransportKind, Wire, Wrap, decode_strict, encode, signing_input,
-    verify_chain,
+    Summary, TransportBinding, TransportKind, WIRE_VERSION, Wire, Wrap, decode_strict, encode,
+    signing_input, verify_chain,
 };
 
 fn registry() -> Registry {
@@ -736,9 +736,16 @@ fn wire_messages_round_trip() {
             reply: true,
         },
     ] {
-        let bytes = encode(&wire).unwrap();
-        assert_eq!(decode_strict::<Wire>(&bytes).unwrap(), wire);
+        let mut bytes = wire.to_bytes().unwrap();
+        assert_eq!(bytes[0], WIRE_VERSION);
+        assert_eq!(Wire::from_bytes(&bytes).unwrap(), wire);
+        bytes[0] = WIRE_VERSION + 1;
+        assert_eq!(
+            invalid(Wire::from_bytes(&bytes)),
+            "unsupported wire version"
+        );
     }
+    assert_eq!(invalid(Wire::from_bytes(&[])), "empty datagram");
 }
 
 #[test]
@@ -944,5 +951,42 @@ fn key_carrying_operations_are_checked_without_state() {
     assert_eq!(
         invalid(entry(&direct, &alice, Body::Acl(AclOp::Leave)).seal(&secret, &registry)),
         "ACL operation in a direct channel"
+    );
+}
+
+#[test]
+fn sub_channel_tag_is_signed_and_limited_to_group_content() {
+    let registry = registry();
+    let (secret, alice) = key(Classic::ID, "alice");
+    let (_, bob) = key(Classic::ID, "bob");
+    let group = group(&alice);
+    let direct = ChannelId::direct(&alice, &bob, &registry).unwrap();
+    let tag = Some(MsgId(group.digest().clone()));
+    let rule = "sub-channel tag on a direct channel or an ACL operation";
+
+    let untagged = chat(&group, &alice, Content::text("x"));
+    let mut tagged = untagged.clone();
+    tagged.sub = tag.clone();
+    let plain_id = Envelope::open(&untagged.seal(&secret, &registry).unwrap(), &registry)
+        .unwrap()
+        .id;
+    let opened = Envelope::open(&tagged.seal(&secret, &registry).unwrap(), &registry).unwrap();
+    assert_eq!(opened.envelope.sub, tag);
+    assert_ne!(opened.id, plain_id);
+
+    let mut in_direct = chat(&direct, &alice, Content::text("x"));
+    in_direct.sub = Some(MsgId(direct.digest().clone()));
+    assert_eq!(invalid(in_direct.seal(&secret, &registry)), rule);
+
+    let mut on_acl = entry(&group, &alice, Body::Acl(AclOp::Leave));
+    on_acl.sub = tag;
+    assert_eq!(invalid(on_acl.seal(&secret, &registry)), rule);
+
+    let (_, foreign) = key(Insecure::ID, "x");
+    let mut wrong_suite = chat(&group, &alice, Content::text("x"));
+    wrong_suite.sub = Some(MsgId(self::group(&foreign).digest().clone()));
+    assert_eq!(
+        invalid(wrong_suite.seal(&secret, &registry)),
+        "message reference uses another suite"
     );
 }

@@ -1,7 +1,12 @@
 use airc_crypto::PublicKey;
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelId, Envelope, MsgId, Signed, TransportBinding};
+use crate::encoding::{decode_strict, encode};
+use crate::{ChannelId, Envelope, Error, MsgId, Result, Signed, TransportBinding};
+
+/// Version of the peer-to-peer message format. It is the first byte of every
+/// datagram.
+pub const WIRE_VERSION: u8 = 1;
 
 /// What a peer holds of one author's log in one channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -47,4 +52,24 @@ pub enum Wire {
         /// The other.
         second: Signed<Envelope>,
     },
+}
+
+impl Wire {
+    /// Encodes the message as a datagram: the version byte, then the
+    /// canonical encoding.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        let mut bytes = vec![WIRE_VERSION];
+        bytes.extend(encode(self)?);
+        Ok(bytes)
+    }
+
+    /// Decodes a datagram. A datagram of another version is refused, so a
+    /// later format can be told apart from a malformed message.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        match bytes.split_first() {
+            Some((&WIRE_VERSION, rest)) => decode_strict(rest),
+            Some(_) => Err(Error::Invalid("unsupported wire version")),
+            None => Err(Error::Invalid("empty datagram")),
+        }
+    }
 }
