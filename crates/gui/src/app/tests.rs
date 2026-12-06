@@ -1,3 +1,4 @@
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -119,6 +120,24 @@ impl Screen {
         self.paint(Vec::new());
     }
 
+    fn click_control(&mut self, id: Id) {
+        let until = Instant::now() + Duration::from_secs(10);
+        let position = loop {
+            self.paint(Vec::new());
+            if let Some(response) = self
+                .ctx
+                .read_response(id)
+                .filter(|response| response.enabled())
+            {
+                break response.rect.center();
+            }
+            assert!(Instant::now() < until, "missing control {id:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        self.paint(vec![Event::PointerMoved(position)]);
+        self.click_at(position);
+    }
+
     fn input(&mut self, text: &str) {
         self.paint(vec![Event::Text(text.to_owned())]);
     }
@@ -134,7 +153,7 @@ impl Screen {
     }
 
     fn create_subchannel(&mut self, name: &str, heading: &str) -> String {
-        self.click("Channel");
+        self.click_control(Id::new("conversation-options"));
         self.click("Create sub-channel here…");
         self.until("Create a sub-channel");
         self.input(name);
@@ -149,7 +168,7 @@ impl Screen {
     }
 
     fn invite(&mut self, observer: bool) -> Invite {
-        self.click("Channel");
+        self.click_control(Id::new("conversation-options"));
         self.click("Invite participant…");
         if observer {
             self.click("Read only");
@@ -209,6 +228,27 @@ fn wait_api(client: &mut Client, request: Request, field: &str) {
     }
 }
 
+fn loopback_ticket(invite: &Invite) -> String {
+    let mut token = airc_daemon::text::parse_invite(&invite.invite).unwrap();
+    // These daemons share a host. Exercise ticket admission over loopback
+    // independently of local-network permissions for the test executable.
+    for route in &mut token.addr.direct {
+        let ip = if route.is_ipv4() {
+            Ipv4Addr::LOCALHOST.into()
+        } else {
+            Ipv6Addr::LOCALHOST.into()
+        };
+        *route = SocketAddr::new(ip, route.port());
+    }
+    token.addr.direct.sort_unstable();
+    token.addr.direct.dedup();
+    assert!(
+        !token.addr.direct.is_empty(),
+        "fixture daemon has no direct address"
+    );
+    airc_daemon::text::invite(&token)
+}
+
 #[test]
 fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let mut temporary = tempfile::Builder::new();
@@ -248,13 +288,29 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
 
     let mut screen = Screen::new(&owner);
     screen.until("Daemon connected");
+    screen.click_control(Id::new(panels::CREATE_MENU));
     screen.click("New channel");
     screen.until("Create a channel");
     screen.input("Release workflow");
     screen.click("One contact token per line");
     screen.input(&observer_status.contact);
     screen.click("Create channel");
-    screen.until("#  Release workflow");
+    screen.until("Message #Release workflow");
+
+    screen.click_control(Id::new("rail-direct"));
+    screen.until("No direct messages yet");
+    screen.click_control(Id::new("rail-unread"));
+    assert!(screen.chat.app.scope == Scope::Unread);
+    screen.click_control(Id::new("rail-home"));
+    assert!(screen.chat.app.scope == Scope::Home);
+    assert!(
+        screen
+            .chat
+            .app
+            .stream
+            .as_ref()
+            .is_some_and(|item| item.sub.is_none())
+    );
 
     // The owner uses the graphical invitation form. The agent consumes the
     // ticket through its normal local API.
@@ -262,23 +318,24 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let channel = agent_invite.channel.clone();
     agent_api
         .call(&Request::ChannelJoin {
-            channel: agent_invite.invite,
+            channel: loopback_ticket(&agent_invite),
         })
         .unwrap();
     let observer_invite = screen.invite(true);
     let mut reader = Screen::new(&observer);
     reader.until("Daemon connected");
-    reader.click("Join");
+    reader.click_control(Id::new(panels::CREATE_MENU));
+    reader.click("Join by invitation");
     reader.until("Join a channel");
-    reader.input(&observer_invite.invite);
+    reader.input(&loopback_ticket(&observer_invite));
     reader.click("Join channel");
     reader.until("You have read-only access.");
 
-    screen.click("Write a message…");
+    screen.click("Message #Release workflow");
     screen.input("First line");
     screen.key(Key::Enter, Modifiers::SHIFT);
     screen.input("Second line");
-    screen.click("Send");
+    screen.click_control(Id::new("send-message"));
     screen.until("Second line");
     reader.until("Second line");
     let sent: api::HistoryPage = owner_api
@@ -291,9 +348,9 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         .unwrap();
     assert_eq!(sent.items[0].text, "First line\nSecond line");
 
-    screen.create_subchannel("release", "#  Release workflow  /  release");
-    let sub = screen.create_subchannel("build", "#  Release workflow  /  release  /  build");
-    screen.click("Write a message…");
+    screen.create_subchannel("release", "Release workflow  /  release");
+    let sub = screen.create_subchannel("build", "Release workflow  /  release  /  build");
+    screen.click("Message #release.build");
     screen.input("Smoke tests passed");
     screen.key(Key::Enter, Modifiers::NONE);
     wait_api(
@@ -319,7 +376,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let main = screen
         .labels
         .iter()
-        .find(|(label, pos)| pos.x < 230.0 && label.starts_with("#  Release workflow"))
+        .find(|(label, pos)| pos.x < 300.0 && label.starts_with("Release workflow"))
         .unwrap()
         .1;
     screen.click_at(main);
@@ -387,7 +444,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         })
         .unwrap();
 
-    screen.click("Details");
+    screen.click_control(Id::new("conversation-details"));
     screen.click("Tasks");
     screen.until("Review the release fixture");
     screen.click("Leases");
@@ -396,21 +453,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.until("Permanent observer");
     let agent = agent_key.to_string();
     screen.until(short(&agent));
-    let y = screen
-        .labels
-        .iter()
-        .find(|(label, _)| label == short(&agent))
-        .unwrap()
-        .1
-        .y;
-    let menu = screen
-        .labels
-        .iter()
-        .filter(|(label, _)| label == "···")
-        .min_by(|a, b| (a.1.y - y).abs().total_cmp(&(b.1.y - y).abs()))
-        .unwrap()
-        .1;
-    screen.click_at(menu);
+    screen.click_control(Id::new(("member-options", Some(agent.as_str()))));
     screen.click("Remove member…");
     screen.until("Remove a member");
     screen.click("Remove member");

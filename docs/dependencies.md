@@ -23,7 +23,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `secrecy` 0.10 | `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
 | `keyring` 4 | `airc-daemon` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
 | `hex` 0.4 | `airc-daemon` | Hex in tokens | A hand-written encoder and decoder |
-| `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and conversation views | Hand-written civil-date arithmetic |
+| `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-daemon`, `airc-cli` | Daemon diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
 | `tokio` | `airc-net`, `airc-daemon`, `airc-mcp`, `airc-gui` tests | Runtime for iroh, `rmcp`, and in-process test daemons | — |
 | `interprocess` 2.4, `widestring` 1 | `airc-daemon` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |

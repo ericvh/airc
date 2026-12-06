@@ -1,0 +1,330 @@
+use egui::{
+    Align2, Color32, CursorIcon, FontId, Id, Painter, Popup, Pos2, Rect, Response, Sense, Stroke,
+    StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
+};
+
+use crate::theme::{ACCENT, BORDER, HOVER, MUTED, SELECTED, SURFACE, TEXT};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Icon {
+    Brand,
+    Home,
+    Direct,
+    Unread,
+    Compose,
+    Person,
+    Search,
+    Channel,
+    Branch,
+    Lock,
+    Details,
+    More,
+    Close,
+    Reply,
+    Info,
+    Send,
+}
+
+impl Icon {
+    pub fn paint(self, painter: &Painter, center: Pos2, size: f32, color: Color32) {
+        let origin = center - vec2(size, size) * 0.5;
+        let scale = size / 24.0;
+        let p = |x, y| origin + vec2(x, y) * scale;
+        let stroke = Stroke::new((1.75 * scale).max(1.1), color);
+        let line = |a, b| {
+            painter.line_segment([a, b], stroke);
+        };
+        let path = |points: &[(f32, f32)]| {
+            painter.line(points.iter().map(|&(x, y)| p(x, y)).collect(), stroke);
+        };
+        let frame = |a, b, r| {
+            painter.rect_stroke(Rect::from_min_max(a, b), r, stroke, StrokeKind::Middle);
+        };
+        let circle = |x, y, r| {
+            painter.circle_stroke(p(x, y), r * scale, stroke);
+        };
+        let dot = |x, y, r| {
+            painter.circle_filled(p(x, y), r * scale, color);
+        };
+
+        match self {
+            Self::Brand => {
+                path(&[(5., 17.), (12., 7.), (19., 17.)]);
+                dot(5., 17., 2.4);
+                dot(12., 7., 2.4);
+                dot(19., 17., 2.4);
+            }
+            Self::Home => {
+                path(&[(3., 11.), (12., 4.), (21., 11.)]);
+                path(&[
+                    (5.5, 10.),
+                    (5.5, 20.),
+                    (10., 20.),
+                    (10., 15.),
+                    (14., 15.),
+                    (14., 20.),
+                    (18.5, 20.),
+                    (18.5, 10.),
+                ]);
+            }
+            Self::Direct => {
+                path(&[
+                    (17., 7.),
+                    (21., 7.),
+                    (21., 17.),
+                    (19., 17.),
+                    (19., 20.),
+                    (16., 17.),
+                    (12., 17.),
+                ]);
+                path(&[
+                    (4., 4.),
+                    (16., 4.),
+                    (16., 14.),
+                    (10., 14.),
+                    (6., 17.),
+                    (6., 14.),
+                    (4., 14.),
+                    (4., 4.),
+                ]);
+            }
+            Self::Unread => {
+                path(&[
+                    (3., 14.),
+                    (6., 5.),
+                    (18., 5.),
+                    (21., 14.),
+                    (21., 20.),
+                    (3., 20.),
+                    (3., 14.),
+                    (8., 14.),
+                    (9.5, 16.5),
+                    (14.5, 16.5),
+                    (16., 14.),
+                    (21., 14.),
+                ]);
+            }
+            Self::Compose => {
+                path(&[(12., 5.), (4., 5.), (4., 20.), (19., 20.), (19., 12.)]);
+                path(&[
+                    (9., 15.),
+                    (10., 11.),
+                    (18., 3.),
+                    (21., 6.),
+                    (13., 14.),
+                    (9., 15.),
+                ]);
+            }
+            Self::Person => {
+                circle(12., 8., 3.3);
+                path(&[
+                    (5., 20.),
+                    (5., 17.),
+                    (7., 14.5),
+                    (17., 14.5),
+                    (19., 17.),
+                    (19., 20.),
+                ]);
+            }
+            Self::Search => {
+                circle(10., 10., 5.5);
+                line(p(14., 14.), p(20., 20.));
+            }
+            Self::Channel => {
+                line(p(10., 4.), p(7., 20.));
+                line(p(17., 4.), p(14., 20.));
+                line(p(5., 9.), p(20., 9.));
+                line(p(4., 15.), p(19., 15.));
+            }
+            Self::Branch => {
+                path(&[(5., 5.), (5., 15.), (19., 15.)]);
+                path(&[(15., 11.), (19., 15.), (15., 19.)]);
+            }
+            Self::Lock => {
+                frame(p(5., 10.), p(19., 20.), 2.0);
+                path(&[
+                    (8., 10.),
+                    (8., 6.5),
+                    (10., 4.5),
+                    (14., 4.5),
+                    (16., 6.5),
+                    (16., 10.),
+                ]);
+                dot(12., 15., 1.2);
+            }
+            Self::Details => {
+                frame(p(3., 5.), p(21., 19.), 2.0);
+                line(p(14., 5.), p(14., 19.));
+                line(p(17., 9.), p(19., 9.));
+                line(p(17., 13.), p(19., 13.));
+            }
+            Self::More => {
+                for x in [5., 12., 19.] {
+                    dot(x, 12., 1.65);
+                }
+            }
+            Self::Close => {
+                line(p(6., 6.), p(18., 18.));
+                line(p(18., 6.), p(6., 18.));
+            }
+            Self::Reply => {
+                path(&[(9., 5.), (3., 11.), (9., 17.)]);
+                path(&[(3., 11.), (15., 11.), (19., 13.), (21., 17.), (21., 20.)]);
+            }
+            Self::Info => {
+                circle(12., 12., 8.5);
+                dot(12., 8., 1.2);
+                line(p(12., 11.), p(12., 16.));
+            }
+            Self::Send => {
+                path(&[(4., 4.), (21., 12.), (4., 20.), (7., 12.), (4., 4.)]);
+                line(p(7., 12.), p(21., 12.));
+            }
+        }
+    }
+
+    pub fn button(
+        self,
+        ui: &mut Ui,
+        id: Id,
+        label: &str,
+        visible: bool,
+        selected: bool,
+    ) -> Response {
+        let (_, rect) = ui.allocate_space(vec2(30.0, 28.0));
+        self.control(
+            ui,
+            rect,
+            Control {
+                id,
+                label,
+                visible,
+                selected,
+            },
+        )
+    }
+
+    pub fn control(self, ui: &Ui, rect: Rect, style: Control<'_>) -> Response {
+        let focused = ui.memory(|mem| mem.has_focus(style.id));
+        let exposed = style.visible || focused;
+        // Focusable hidden targets stay in the tab order without taking a click
+        // intended for underlying text. Pointer-driven areas reveal them first.
+        let sense = if exposed {
+            Sense::click()
+        } else {
+            Sense::focusable_noninteractive()
+        };
+        let response = ui.interact(rect, style.id, sense);
+        response.widget_info(|| {
+            WidgetInfo::selected(
+                WidgetType::Button,
+                ui.is_enabled(),
+                style.selected,
+                style.label,
+            )
+        });
+        if exposed {
+            if style.selected || response.hovered() || focused {
+                let fill = if style.selected { SELECTED } else { HOVER };
+                ui.painter().rect_filled(rect, 6.0, fill);
+            }
+            if focused {
+                ui.painter().rect_stroke(
+                    rect,
+                    6.0,
+                    Stroke::new(1.0_f32, ACCENT),
+                    StrokeKind::Inside,
+                );
+            }
+            let color = if style.selected {
+                ACCENT
+            } else if ui.is_enabled() {
+                TEXT
+            } else {
+                MUTED.gamma_multiply(0.45)
+            };
+            self.paint(ui.painter(), rect.center(), 17.0, color);
+        }
+        response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(style.label)
+    }
+
+    pub fn menu<R>(
+        self,
+        ui: &mut Ui,
+        id: Id,
+        label: &str,
+        reveal: bool,
+        content: impl FnOnce(&mut Ui) -> R,
+    ) -> Option<R> {
+        let open = Popup::is_id_open(ui.ctx(), id.with("popup"));
+        let response = self.button(ui, id, label, reveal || open, open);
+        Popup::menu(&response)
+            .show(content)
+            .map(|response| response.inner)
+    }
+
+    pub fn destination(
+        self,
+        ui: &mut Ui,
+        id: Id,
+        label: &str,
+        selected: bool,
+        badge: usize,
+    ) -> Response {
+        let (_, rect) = ui.allocate_space(vec2(52.0, 50.0));
+        let response = ui.interact(rect, id, Sense::click());
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label)
+        });
+        let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 17.), vec2(33., 30.));
+        if selected || response.hovered() {
+            ui.painter()
+                .rect_filled(icon, 8.0, if selected { SELECTED } else { SURFACE });
+        }
+        if response.has_focus() {
+            ui.painter()
+                .rect_stroke(icon, 8.0, Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
+        }
+        let color = if selected {
+            ACCENT
+        } else if response.hovered() {
+            TEXT
+        } else {
+            MUTED
+        };
+        self.paint(ui.painter(), icon.center(), 21.0, color);
+        ui.painter().text(
+            pos2(rect.center().x, rect.top() + 40.0),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(10.5),
+            color,
+        );
+        if badge > 0 {
+            let badge_at = pos2(icon.right() - 1.0, icon.top() + 2.0);
+            let text = if badge > 9 {
+                "9+".to_owned()
+            } else {
+                badge.to_string()
+            };
+            ui.painter().circle_filled(badge_at, 7.0, SELECTED);
+            ui.painter().text(
+                badge_at,
+                Align2::CENTER_CENTER,
+                text,
+                FontId::proportional(8.5),
+                ACCENT,
+            );
+        }
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    }
+}
+
+pub(crate) struct Control<'a> {
+    pub id: Id,
+    pub label: &'a str,
+    pub visible: bool,
+    pub selected: bool,
+}

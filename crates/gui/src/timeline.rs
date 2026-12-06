@@ -1,16 +1,23 @@
 use std::collections::{HashMap, hash_map::Entry};
 
 use airc_daemon::api::{HistoryPage, Message};
-use egui::{Rect, ScrollArea, Ui, vec2};
+use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
+use jiff::{civil::Date, tz::TimeZone};
 
 use crate::message::{Action, Row};
+use crate::theme::{self, BORDER, MUTED};
 
 const ESTIMATE: f32 = 77.0;
+const GROUPED_ESTIMATE: f32 = 36.0;
+const DAY_HEIGHT: f32 = 38.0;
+const GROUP_GAP_MS: u64 = 5 * 60 * 1000;
 const OVERSCAN: f32 = 160.0;
 
 pub(crate) struct Timeline {
     pub page: Option<HistoryPage>,
     rows: HashMap<u64, Row>,
+    chronology: Vec<Chronology>,
+    zone: TimeZone,
     offsets: Vec<f32>,
     width: f32,
     scale: f32,
@@ -25,6 +32,49 @@ pub(crate) struct Timeline {
     builds: usize,
 }
 
+struct Chronology {
+    divider: Option<String>,
+    continued: bool,
+}
+
+impl Chronology {
+    fn divider_height(&self) -> f32 {
+        self.divider.as_ref().map_or(0.0, |_| DAY_HEIGHT)
+    }
+}
+
+fn chronology(items: &[Message], zone: &TimeZone) -> Vec<Chronology> {
+    let mut previous: Option<(&Message, Option<Date>)> = None;
+    items
+        .iter()
+        .map(|item| {
+            let day = theme::timestamp(item.timestamp_ms)
+                .map(|time| time.to_zoned_datetime(zone.clone()).date());
+            let divider = if previous.is_none_or(|(_, prior_day)| prior_day != day) {
+                Some(day.map_or_else(
+                    || "Date unavailable".into(),
+                    |day| day.strftime("%A, %B %-d, %Y").to_string(),
+                ))
+            } else {
+                None
+            };
+            let continued = previous.is_some_and(|(prior, prior_day)| {
+                day.is_some()
+                    && day == prior_day
+                    && item.author == prior.author
+                    && item.owner == prior.owner
+                    && item.author_kind == prior.author_kind
+                    && item
+                        .timestamp_ms
+                        .checked_sub(prior.timestamp_ms)
+                        .is_some_and(|gap| gap <= GROUP_GAP_MS)
+            });
+            previous = Some((item, day));
+            Chronology { divider, continued }
+        })
+        .collect()
+}
+
 enum Jump {
     End,
     Message(String),
@@ -35,6 +85,8 @@ impl Default for Timeline {
         Self {
             page: None,
             rows: HashMap::new(),
+            chronology: Vec::new(),
+            zone: TimeZone::system(),
             offsets: vec![0.0],
             width: 0.0,
             scale: 0.0,
@@ -53,13 +105,14 @@ impl Default for Timeline {
 
 impl Timeline {
     pub fn reset(&mut self, at_end: bool) {
-        let state = self.state.take();
-        *self = Self {
-            state,
-            start_at_end: at_end,
-            at_end,
-            ..Self::default()
-        };
+        self.page = None;
+        self.rows.clear();
+        self.chronology.clear();
+        self.reindex();
+        self.next_offset = None;
+        self.jump = None;
+        self.start_at_end = at_end;
+        self.at_end = at_end;
     }
 
     pub fn item(&self, id: &str) -> Option<&Message> {
@@ -75,9 +128,10 @@ impl Timeline {
             .then(|| {
                 let old = self.page.as_ref()?;
                 let index = self.index_at(old_y);
-                Some((old.items.get(index)?.position, old_y - self.offsets[index]))
+                Some((old.items.get(index)?.position, old_y - self.row_top(index)))
             })
             .flatten();
+        let chronology = chronology(&page.items, &self.zone);
         if let Some(previous) = &self.page {
             self.rows.retain(|position, _| {
                 let old = previous
@@ -86,18 +140,20 @@ impl Timeline {
                 let new = page
                     .items
                     .binary_search_by_key(position, |message| message.position);
-                old.ok()
-                    .zip(new.ok())
-                    .is_some_and(|(old, new)| previous.items[old] == page.items[new])
+                old.ok().zip(new.ok()).is_some_and(|(old, new)| {
+                    previous.items[old] == page.items[new]
+                        && self.chronology[old].continued == chronology[new].continued
+                })
             });
         }
         self.page = Some(page);
+        self.chronology = chronology;
         self.reindex();
         if let Some((position, intra)) = anchor {
             let index = self.page.as_ref().map_or(0, |page| {
                 page.items.partition_point(|m| m.position < position)
             });
-            self.next_offset = Some(self.offsets[index] + intra);
+            self.next_offset = Some(self.row_top(index) + intra);
         }
     }
 
@@ -119,14 +175,28 @@ impl Timeline {
         self.offsets.push(0.0);
         if let Some(page) = &self.page {
             let mut sum = 0.0;
-            for item in &page.items {
-                sum += self
-                    .rows
-                    .get(&item.position)
-                    .map_or(ESTIMATE, |row| row.height);
+            for (item, calendar) in page.items.iter().zip(&self.chronology) {
+                let estimate = if calendar.continued {
+                    GROUPED_ESTIMATE
+                } else {
+                    ESTIMATE
+                };
+                sum += calendar.divider_height()
+                    + self
+                        .rows
+                        .get(&item.position)
+                        .map_or(estimate, |row| row.height);
                 self.offsets.push(sum);
             }
         }
+    }
+
+    fn row_top(&self, index: usize) -> f32 {
+        self.offsets[index]
+            + self
+                .chronology
+                .get(index)
+                .map_or(0.0, Chronology::divider_height)
     }
 
     fn index_at(&self, y: f32) -> usize {
@@ -174,7 +244,7 @@ impl Timeline {
             let origin = ui.min_rect().min;
             let item_count = self.page.as_ref().map_or(0, |p| p.items.len());
             let anchor = self.index_at(viewport.top()).min(item_count);
-            let anchor_before = self.offsets[anchor];
+            let anchor_before = self.row_top(anchor);
             let visible = self
                 .index_at((viewport.top() - OVERSCAN).max(0.0))
                 .min(item_count)
@@ -188,10 +258,18 @@ impl Timeline {
             };
             let mut measured = false;
             if let Some(page) = &self.page {
-                for message in &page.items[visible.clone()] {
+                for index in visible.clone() {
+                    let message = &page.items[index];
                     if let Entry::Vacant(row) = self.rows.entry(message.position) {
                         let name = names.get(&message.author).map(String::as_str);
-                        row.insert(Row::layout(ui, message, name, width));
+                        row.insert(Row::layout(
+                            ui,
+                            message,
+                            name,
+                            width,
+                            self.chronology[index].continued,
+                            &self.zone,
+                        ));
                         measured = true;
                         #[cfg(test)]
                         {
@@ -202,8 +280,8 @@ impl Timeline {
             }
             if measured {
                 self.reindex();
-                if self.jump.is_none() && !self.at_end && self.offsets[anchor] != anchor_before {
-                    corrected_offset = Some(viewport.top() + self.offsets[anchor] - anchor_before);
+                if self.jump.is_none() && !self.at_end && self.row_top(anchor) != anchor_before {
+                    corrected_offset = Some(viewport.top() + self.row_top(anchor) - anchor_before);
                 }
                 ui.ctx().request_repaint();
             }
@@ -216,7 +294,7 @@ impl Timeline {
                             .iter()
                             .position(|item| item.id == *id)
                             .map(|index| {
-                                ((self.offsets[index] + self.offsets[index + 1]
+                                ((self.row_top(index) + self.offsets[index + 1]
                                     - viewport.height())
                                     * 0.5)
                                     .clamp(0.0, max)
@@ -239,7 +317,16 @@ impl Timeline {
             if let Some(page) = &self.page {
                 for index in visible {
                     let item = &page.items[index];
-                    let top_left = origin + vec2(0.0, self.offsets[index]);
+                    if let Some(day) = &self.chronology[index].divider {
+                        let bounds = Rect::from_min_size(
+                            origin + vec2(0.0, self.offsets[index]),
+                            vec2(width, DAY_HEIGHT),
+                        );
+                        if bounds.intersects(ui.clip_rect()) {
+                            day_divider(ui, bounds, day);
+                        }
+                    }
+                    let top_left = origin + vec2(0.0, self.row_top(index));
                     let row = &self.rows[&item.position];
                     let rect = Rect::from_min_size(top_left, vec2(width, row.height));
                     if rect.intersects(ui.clip_rect()) {
@@ -254,6 +341,20 @@ impl Timeline {
         self.next_offset = corrected_offset;
         output.inner
     }
+}
+
+fn day_divider(ui: &Ui, rect: Rect, label: &str) {
+    let painter = ui.painter();
+    let line = rect.shrink2(vec2(crate::message::INSET, 0.0));
+    painter.hline(
+        line.x_range(),
+        rect.center().y,
+        Stroke::new(1.0_f32, BORDER),
+    );
+    let text = painter.layout_no_wrap(label.to_owned(), FontId::proportional(11.5), MUTED);
+    let text_rect = Align2::CENTER_CENTER.anchor_size(rect.center(), text.size());
+    painter.rect_filled(text_rect.expand2(vec2(9.0, 4.0)), 8.0, theme::BACKGROUND);
+    painter.galley(text_rect.min, text, MUTED);
 }
 
 #[cfg(test)]

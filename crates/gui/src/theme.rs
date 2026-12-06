@@ -1,6 +1,7 @@
 use egui::{Color32 as Color, Context, FontId, Frame, Margin, RichText, Stroke, TextStyle, vec2};
 
 pub(crate) const BACKGROUND: Color = Color::from_rgb(21, 21, 24);
+pub(crate) const RAIL: Color = Color::from_rgb(23, 23, 27);
 pub(crate) const SIDEBAR: Color = Color::from_rgb(28, 28, 32);
 pub(crate) const TOOLBAR: Color = Color::from_rgb(34, 34, 39);
 pub(crate) const SURFACE: Color = Color::from_rgb(37, 37, 43);
@@ -123,11 +124,12 @@ pub(crate) fn short(key: &str) -> &str {
     key.get(..end).unwrap_or(key)
 }
 
+pub(crate) fn timestamp(ms: u64) -> Option<jiff::Timestamp> {
+    jiff::Timestamp::from_millisecond(i64::try_from(ms).ok()?).ok()
+}
+
 pub(crate) fn time(ms: u64, format: &str) -> String {
-    i64::try_from(ms)
-        .ok()
-        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
-        .map_or_else(|| format!("{ms} ms"), |at| at.strftime(format).to_string())
+    timestamp(ms).map_or_else(|| format!("{ms} ms"), |at| at.strftime(format).to_string())
 }
 
 #[cfg(test)]

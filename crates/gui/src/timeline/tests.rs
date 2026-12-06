@@ -73,6 +73,94 @@ fn frame(ctx: &Context, timeline: &mut Timeline, index: usize, wheel: f32) {
 }
 
 #[test]
+fn identity_time_and_local_day_bound_message_runs() {
+    let mut items = fixture(8).items;
+    let first = "2026-12-01T23:58:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .as_millisecond() as u64;
+    for (item, minutes) in items.iter_mut().zip([0, 1, 2, 3, 4, 5, 12, 11]) {
+        item.timestamp_ms = first + minutes * 60_000;
+    }
+    items[3].author = "second identity".into();
+    items[4].author = "second identity".into();
+    items[4].owner = "second owner".into();
+    let utc = chronology(&items, &TimeZone::UTC);
+    assert_eq!(
+        utc.iter().map(|row| row.continued).collect::<Vec<_>>(),
+        [false, true, false, false, false, false, false, false]
+    );
+    assert_eq!(
+        utc.iter()
+            .filter_map(|row| row.divider.as_deref())
+            .collect::<Vec<_>>(),
+        ["Tuesday, December 1, 2026", "Wednesday, December 2, 2026"]
+    );
+    let new_york = TimeZone::get("America/New_York").unwrap();
+    let local = chronology(&items, &new_york);
+    assert!(local[2].continued);
+    assert!(local[2].divider.is_none());
+}
+
+#[test]
+fn dropping_the_start_of_a_run_rebuilds_the_new_first_row() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    let mut page = fixture(3);
+    timeline.accept(page.clone());
+    frame(&ctx, &mut timeline, 0, 0.0);
+    assert!(timeline.chronology[1].continued);
+    assert!(timeline.rows.contains_key(&2));
+    page.items.remove(0);
+    timeline.accept(page);
+    assert!(!timeline.chronology[0].continued);
+    assert!(timeline.chronology[0].divider.is_some());
+    assert!(!timeline.rows.contains_key(&2));
+    assert!(timeline.rows.contains_key(&3));
+}
+
+#[test]
+fn grouped_row_actions_reveal_for_pointer_and_keyboard_without_reflow() {
+    use egui::Id;
+
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let message = &fixture(1).items[0];
+    let mut last_id = Id::NULL;
+    let mut actions_revealed = false;
+    let mut height = None;
+    let mut paint = |events: Vec<Event>| {
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(680.0, 240.0))),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let row =
+                        Row::layout(ui, message, Some("Reviewer"), 660.0, true, &TimeZone::UTC);
+                    assert_eq!(*height.get_or_insert(row.height), row.height);
+                    let (_, rect) = ui.allocate_space(vec2(660.0, row.height));
+                    last_id = ui.make_persistent_id(&message.id).with("info");
+                    row.show(ui, rect, message, true);
+                    actions_revealed = ctx.read_response(last_id).unwrap().sense.senses_click();
+                });
+            },
+        );
+        (last_id, actions_revealed)
+    };
+
+    let (id, revealed) = paint(vec![Event::PointerMoved(pos2(120.0, 140.0))]);
+    assert!(!revealed);
+    assert!(paint(vec![Event::PointerMoved(pos2(120.0, 40.0))]).1);
+    assert!(!paint(vec![Event::PointerMoved(pos2(120.0, 140.0))]).1);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    assert!(paint(Vec::new()).1);
+}
+
+#[test]
 fn opening_and_repainting_a_stream_only_builds_nearby_rows() {
     let ctx = Context::default();
     theme::install(&ctx);

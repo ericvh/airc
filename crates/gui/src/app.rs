@@ -5,19 +5,18 @@ use airc_daemon::{
     api::{self, Request, Role},
     state::Paths,
 };
-use egui::{
-    Align, Button, Context, Id, Key, Layout, Modifiers, RichText, TextEdit, TopBottomPanel,
-};
+use egui::{Align, Context, Id, Key, Layout, Modifiers, RichText, TextEdit, TopBottomPanel};
 
 use crate::daemon::{
     Detail, Details, Event, Group, PageKey, Query, Stream, Worker, Workspace, WriteResult,
 };
 use crate::dialog::{Content, Dialog, DialogAction, InviteForm, Retry, SubEdit};
+use crate::icons::Icon;
 use crate::message;
-use crate::panels::{self, InfoAction, Inspector, NavAction, Sidebar};
+use crate::panels::{self, InfoAction, Inspector, NavAction, RailAction, Scope, Sidebar};
 use crate::theme::{
-    self, ACCENT, BACKGROUND, BORDER, ERROR, SIDEBAR, SURFACE, TOOLBAR, WARNING, caption, literal,
-    short,
+    self, ACCENT, BACKGROUND, BORDER, ERROR, RAIL, SIDEBAR, SURFACE, TOOLBAR, WARNING, caption,
+    literal, short,
 };
 use crate::timeline::Timeline;
 
@@ -56,6 +55,7 @@ struct App {
     timeline: Timeline,
     page_error: Option<String>,
     filter: String,
+    scope: Scope,
     sidebar: Sidebar,
     drafts: HashMap<Stream, Draft>,
     focus_composer: bool,
@@ -142,20 +142,8 @@ impl Chat {
         let mut actions = Vec::new();
         self.top_bar(ctx, &mut actions);
         let width = ctx.content_rect().width();
-        egui::SidePanel::left("channels")
-            .exact_width(if width < 840.0 { 191.0 } else { 234.0 })
-            .resizable(false)
-            .frame(theme::panel(SIDEBAR, 12, 12))
-            .show(ctx, |ui| {
-                if let Some(action) =
-                    self.app
-                        .sidebar
-                        .show(ui, self.app.stream.as_ref(), self.app.online)
-                {
-                    actions.push(Action::Navigation(action));
-                }
-            });
-        let wide_inspector = width >= 950.0;
+        self.left_navigation(ctx, width, &mut actions);
+        let wide_inspector = width >= 1020.0;
         if self.app.details_open && wide_inspector {
             egui::SidePanel::right("details")
                 .exact_width(275.0)
@@ -188,6 +176,42 @@ impl Chat {
             self.act(action);
         }
         self.poll(ctx);
+    }
+
+    fn left_navigation(&mut self, ctx: &Context, width: f32, actions: &mut Vec<Action>) {
+        egui::SidePanel::left("workspace-rail")
+            .exact_width(panels::RAIL_WIDTH)
+            .resizable(false)
+            .frame(theme::panel(RAIL, 6, 9))
+            .show(ctx, |ui| {
+                if let Some(action) = panels::rail(
+                    ui,
+                    self.app.scope,
+                    self.app.sidebar.unread(),
+                    self.app.online,
+                    self.app.workspace.is_some(),
+                ) {
+                    actions.push(Action::Rail(action));
+                }
+            });
+        egui::SidePanel::left("channels")
+            .exact_width(if width < 860.0 { 186.0 } else { 237.0 })
+            .resizable(false)
+            .frame(theme::panel(SIDEBAR, 10, 13))
+            .show(ctx, |ui| {
+                panels::sidebar_title(ui, self.app.scope);
+                if panels::filter_field(ui, &mut self.app.filter, self.app.modal.is_none()) {
+                    self.app.rebuild_sidebar();
+                }
+                ui.add_space(11.0);
+                if let Some(action) = self.app.sidebar.show(
+                    ui,
+                    self.app.stream.as_ref(),
+                    !self.app.filter.trim().is_empty(),
+                ) {
+                    actions.push(Action::Navigation(action));
+                }
+            });
     }
 
     fn poll(&mut self, ctx: &Context) {
@@ -488,6 +512,19 @@ impl Chat {
 
     fn act(&mut self, action: Action) {
         match action {
+            Action::Rail(RailAction::Scope(scope)) => {
+                if scope != self.app.scope {
+                    self.app.scope = scope;
+                    self.app.filter.clear();
+                    self.app.rebuild_sidebar();
+                }
+            }
+            Action::Rail(RailAction::Conversation(action)) => self.act(Action::Navigation(action)),
+            Action::Rail(RailAction::Identity) => {
+                if let Some(workspace) = &self.app.workspace {
+                    self.app.open(Content::Identity(workspace.identity.clone()));
+                }
+            }
             Action::Navigation(NavAction::Select(stream)) => self.select(stream),
             Action::Navigation(NavAction::Create) => self.app.open(Content::Create {
                 name: String::new(),
@@ -635,69 +672,25 @@ impl Chat {
         TopBottomPanel::top("toolbar")
             .frame(theme::panel(TOOLBAR, 14, 7))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let (mark, _) =
-                        ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
-                    ui.painter().rect_filled(mark, 7.0, theme::SELECTED);
-                    for (x, y) in [(7.0, 16.0), (13.0, 9.0), (19.0, 16.0)] {
-                        ui.painter()
-                            .circle_filled(mark.min + egui::vec2(x, y), 2.0, ACCENT);
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 26.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter().text(
+                    rect.left_center(),
+                    egui::Align2::LEFT_CENTER,
+                    "airc",
+                    egui::FontId::proportional(16.0),
+                    theme::TEXT,
+                );
+                panels::status(ui, rect, self.app.online);
+                if !self.app.online {
+                    let center = rect.right_center() - egui::vec2(158.0, 0.0);
+                    let button = egui::Rect::from_center_size(center, egui::vec2(49.0, 24.0));
+                    if ui.place(button, egui::Button::new("Retry")).clicked() {
+                        actions.push(Action::Reconnect);
                     }
-                    ui.painter().line_segment(
-                        [
-                            mark.min + egui::vec2(7.0, 16.0),
-                            mark.min + egui::vec2(13.0, 9.0),
-                        ],
-                        egui::Stroke::new(1.0_f32, ACCENT),
-                    );
-                    ui.painter().line_segment(
-                        [
-                            mark.min + egui::vec2(13.0, 9.0),
-                            mark.min + egui::vec2(19.0, 16.0),
-                        ],
-                        egui::Stroke::new(1.0_f32, ACCENT),
-                    );
-                    ui.label(RichText::new("airc").size(18.0).strong());
-                    ui.add_space(16.0);
-                    let search_width = (ui.available_width() - 230.0).clamp(120.0, 430.0);
-                    let filter = ui.add(
-                        TextEdit::singleline(&mut self.app.filter)
-                            .id_source(panels::FILTER_ID)
-                            .desired_width(search_width)
-                            .hint_text("Filter channels"),
-                    );
-                    let shortcut = egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::K);
-                    if self.app.modal.is_none()
-                        && ui.input_mut(|input| input.consume_shortcut(&shortcut))
-                    {
-                        filter.request_focus();
-                    }
-                    if filter.changed() {
-                        self.app.rebuild_sidebar();
-                    }
-                    if !self.app.filter.is_empty()
-                        && ui
-                            .button("×")
-                            .on_hover_text("Clear channel filter")
-                            .clicked()
-                    {
-                        self.app.filter.clear();
-                        self.app.rebuild_sidebar();
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if let Some(workspace) = &self.app.workspace
-                            && ui.button("Identity").clicked()
-                        {
-                            actions.push(Action::Dialog(Content::Identity(
-                                workspace.identity.clone(),
-                            )));
-                        }
-                        if !self.app.online && ui.button("Retry").clicked() {
-                            actions.push(Action::Reconnect);
-                        }
-                        panels::status(ui, self.app.online);
-                    });
-                });
+                }
             });
     }
 
@@ -764,25 +757,35 @@ impl Chat {
             && (stream.sub.is_none() || sub.is_some());
         let channel_title = self.app.channel_title();
         let heading = sub.map_or_else(
-            || {
-                if group {
-                    format!("#  {channel_title}")
-                } else {
-                    format!("@  {channel_title}")
-                }
-            },
+            || channel_title.clone(),
             |sub| {
                 format!(
-                    "#  {channel_title}  /  {}",
+                    "{channel_title}  /  {}",
                     panels::sub_title(sub).replace('.', "  /  ")
                 )
             },
         );
+        let destination = sub.map_or(channel_title.as_str(), |sub| {
+            sub.path.as_deref().unwrap_or(sub.name.as_str())
+        });
+        let destination = literal(destination, false);
+        let hint = if group {
+            format!("Message #{destination}")
+        } else {
+            format!("Message {destination}")
+        };
         self.header(ui, &stream, &heading, role, actions);
 
         TopBottomPanel::bottom("compose")
             .frame(theme::panel(BACKGROUND, 19, 12))
             .show_inside(ui, |ui| {
+                if self.app.before.is_none() && !self.app.timeline.at_end {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Jump to latest").clicked() {
+                            actions.push(Action::Latest);
+                        }
+                    });
+                }
                 let reply_disabled = if !self.app.online {
                     "Connect to the daemon to send messages."
                 } else if archived {
@@ -800,7 +803,7 @@ impl Chat {
                 }
                 let enabled = can_write && self.app.pending_write.is_none();
                 let focus = std::mem::take(&mut self.app.focus_composer);
-                if composer(ui, draft, enabled, can_write, reply_disabled, focus) {
+                if composer(ui, draft, enabled, can_write, &hint, reply_disabled, focus) {
                     actions.push(Action::Send);
                 }
             });
@@ -876,103 +879,143 @@ impl Chat {
         let is_group = self.app.is_group();
         let sub = self.app.subchannel();
         theme::panel(BACKGROUND, 19, 10).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(
-                        ui.available_width() - if is_group { 173.0 } else { 4.0 },
-                        30.0,
-                    ),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(heading).size(20.0).strong()).truncate(),
-                        )
-                        .on_hover_text(heading)
-                    },
-                );
-                if is_group {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .button(if self.app.details_open {
-                                "Hide details"
+            let width = ui.available_width();
+            let header =
+                egui::Rect::from_min_size(ui.next_widget_position(), egui::vec2(width, 36.0));
+            let reveal = ui.rect_contains_pointer(header.intersect(ui.clip_rect()));
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, 36.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    let icon = if sub.is_some() {
+                        Icon::Branch
+                    } else if is_group {
+                        Icon::Channel
+                    } else {
+                        Icon::Direct
+                    };
+                    let (bounds, _) =
+                        ui.allocate_exact_size(egui::vec2(24.0, 30.0), egui::Sense::hover());
+                    icon.paint(ui.painter(), bounds.center(), 20.0, theme::MUTED);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(
+                            (ui.available_width() - if is_group { 76.0 } else { 0.0 }).max(40.0),
+                            30.0,
+                        ),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(heading).size(20.0).strong())
+                                    .truncate(),
+                            )
+                            .on_hover_text(heading)
+                        },
+                    );
+                    if is_group {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let label = if self.app.details_open {
+                                "Hide channel details"
                             } else {
-                                "Details"
-                            })
-                            .clicked()
-                        {
-                            actions.push(Action::Details);
-                        }
-                        if self.app.online && role.is_some() {
-                            ui.menu_button("Channel", |ui| {
-                                if role == Some(Role::Admin) {
-                                    if ui.button("Invite participant…").clicked() {
-                                        actions.push(Action::Dialog(Content::Invite(
-                                            InviteForm::new(stream.channel.clone()),
-                                        )));
-                                        ui.close();
-                                    }
-                                    if ui.button("Create sub-channel here…").clicked() {
-                                        actions.push(Action::Dialog(Content::CreateSub {
-                                            stream: stream.clone(),
-                                            name: String::new(),
-                                            description: String::new(),
-                                        }));
-                                        ui.close();
-                                    }
-                                    if let Some(sub) = sub {
-                                        for (label, edit) in [
-                                            (
-                                                "Rename sub-channel…",
-                                                SubEdit::Name(sub.name.clone()),
-                                            ),
-                                            (
-                                                "Edit description…",
-                                                SubEdit::Description(sub.description.clone()),
-                                            ),
-                                            (
-                                                if sub.archived {
-                                                    "Reopen…"
-                                                } else {
-                                                    "Archive…"
-                                                },
-                                                SubEdit::Archive(!sub.archived),
-                                            ),
-                                        ] {
-                                            if ui.button(label).clicked() {
-                                                actions.push(Action::Dialog(Content::edit_sub(
-                                                    stream.channel.clone(),
-                                                    sub,
-                                                    edit,
+                                "Show channel details"
+                            };
+                            if Icon::Details
+                                .button(
+                                    ui,
+                                    Id::new("conversation-details"),
+                                    label,
+                                    true,
+                                    self.app.details_open,
+                                )
+                                .clicked()
+                            {
+                                actions.push(Action::Details);
+                            }
+                            if self.app.online && role.is_some() {
+                                Icon::More.menu(
+                                    ui,
+                                    Id::new("conversation-options"),
+                                    "Channel actions",
+                                    reveal,
+                                    |ui| {
+                                        if role == Some(Role::Admin) {
+                                            if ui.button("Invite participant…").clicked() {
+                                                actions.push(Action::Dialog(Content::Invite(
+                                                    InviteForm::new(stream.channel.clone()),
                                                 )));
                                                 ui.close();
                                             }
+                                            if ui.button("Create sub-channel here…").clicked() {
+                                                actions.push(Action::Dialog(Content::CreateSub {
+                                                    stream: stream.clone(),
+                                                    name: String::new(),
+                                                    description: String::new(),
+                                                }));
+                                                ui.close();
+                                            }
+                                            if let Some(sub) = sub {
+                                                for (label, edit) in [
+                                                    (
+                                                        "Rename sub-channel…",
+                                                        SubEdit::Name(sub.name.clone()),
+                                                    ),
+                                                    (
+                                                        "Edit description…",
+                                                        SubEdit::Description(
+                                                            sub.description.clone(),
+                                                        ),
+                                                    ),
+                                                    (
+                                                        if sub.archived {
+                                                            "Reopen…"
+                                                        } else {
+                                                            "Archive…"
+                                                        },
+                                                        SubEdit::Archive(!sub.archived),
+                                                    ),
+                                                ] {
+                                                    if ui.button(label).clicked() {
+                                                        actions.push(Action::Dialog(
+                                                            Content::edit_sub(
+                                                                stream.channel.clone(),
+                                                                sub,
+                                                                edit,
+                                                            ),
+                                                        ));
+                                                        ui.close();
+                                                    }
+                                                }
+                                            }
+                                            ui.separator();
                                         }
-                                    }
-                                    ui.separator();
-                                }
-                                if ui.button("Manage subscriptions…").clicked() {
-                                    let patterns =
-                                        self.app.group.as_ref().map_or_else(String::new, |group| {
-                                            group
-                                                .subscriptions
-                                                .patterns
-                                                .iter()
-                                                .cloned()
-                                                .collect::<Vec<_>>()
-                                                .join("\n")
-                                        });
-                                    actions.push(Action::Dialog(Content::Subscriptions {
-                                        channel: stream.channel.clone(),
-                                        patterns,
-                                    }));
-                                    ui.close();
-                                }
-                            });
-                        }
-                    });
-                }
-            });
-            if let Some(sub) = sub {
+                                        if ui.button("Manage subscriptions…").clicked() {
+                                            let patterns = self.app.group.as_ref().map_or_else(
+                                                String::new,
+                                                |group| {
+                                                    group
+                                                        .subscriptions
+                                                        .patterns
+                                                        .iter()
+                                                        .cloned()
+                                                        .collect::<Vec<_>>()
+                                                        .join("\n")
+                                                },
+                                            );
+                                            actions.push(Action::Dialog(Content::Subscriptions {
+                                                channel: stream.channel.clone(),
+                                                patterns,
+                                            }));
+                                            ui.close();
+                                        }
+                                    },
+                                );
+                            }
+                        });
+                    }
+                },
+            );
+            if let Some(sub) = sub
+                && (sub.archived || !sub.description.is_empty())
+            {
                 ui.horizontal(|ui| {
                     if sub.archived {
                         ui.label(caption("Archived"));
@@ -985,25 +1028,27 @@ impl Chat {
                     }
                 });
             }
-            ui.horizontal(|ui| {
-                let older = self.app.timeline.page.as_ref().is_some_and(|p| p.older);
-                if ui
-                    .add_enabled(older, Button::new("Earlier messages").frame(false))
-                    .clicked()
-                {
-                    actions.push(Action::Earlier);
-                }
-                if self.app.before.is_some() {
-                    if ui.button("Newer").clicked() {
-                        actions.push(Action::Newer);
+            let older = self
+                .app
+                .timeline
+                .page
+                .as_ref()
+                .is_some_and(|page| page.older);
+            if older || self.app.before.is_some() {
+                ui.horizontal(|ui| {
+                    if older && ui.button("Load earlier messages").clicked() {
+                        actions.push(Action::Earlier);
                     }
-                    if ui.button("Back to latest").clicked() {
-                        actions.push(Action::Latest);
+                    if self.app.before.is_some() {
+                        if ui.button("Newer").clicked() {
+                            actions.push(Action::Newer);
+                        }
+                        if ui.button("Back to latest").clicked() {
+                            actions.push(Action::Latest);
+                        }
                     }
-                } else if !self.app.timeline.at_end && ui.button("Jump to latest").clicked() {
-                    actions.push(Action::Latest);
-                }
-            });
+                });
+            }
         });
         let (line, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
@@ -1071,6 +1116,7 @@ impl App {
             self.group.as_ref(),
             &self.filter,
             &self.dm_labels,
+            self.scope,
         );
     }
 
@@ -1084,6 +1130,7 @@ impl App {
 }
 
 enum Action {
+    Rail(RailAction),
     Navigation(NavAction),
     Dialog(Content),
     DialogAction(DialogAction),
@@ -1103,6 +1150,7 @@ fn composer(
     draft: &mut Draft,
     enabled: bool,
     can_write: bool,
+    hint: &str,
     reason: &str,
     focus: bool,
 ) -> bool {
@@ -1120,9 +1168,17 @@ fn composer(
                 && ui
                     .horizontal(|ui| {
                         ui.label(caption(format!("Replying to {}", short(reply))));
-                        ui.add_enabled(enabled, Button::new("×").frame(false))
-                            .on_hover_text("Cancel reply")
-                            .clicked()
+                        ui.add_enabled_ui(enabled, |ui| {
+                            Icon::Close.button(
+                                ui,
+                                Id::new("cancel-reply"),
+                                "Cancel reply",
+                                true,
+                                false,
+                            )
+                        })
+                        .inner
+                        .clicked()
                     })
                     .inner
             {
@@ -1143,20 +1199,23 @@ fn composer(
                     });
                     send
                 });
-            let response = ui.add_enabled(
-                enabled,
-                TextEdit::multiline(&mut draft.text)
-                    .id(input_id)
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(2)
-                    .return_key(egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
-                    .hint_text(if can_write {
-                        "Write a message…"
-                    } else {
-                        reason
-                    })
-                    .frame(false),
-            );
+            let response = egui::ScrollArea::vertical()
+                .id_salt("composer-scroll")
+                .max_height(144.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add_enabled(
+                        enabled,
+                        TextEdit::multiline(&mut draft.text)
+                            .id(input_id)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(1)
+                            .return_key(egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+                            .hint_text(if can_write { hint } else { reason })
+                            .frame(false),
+                    )
+                })
+                .inner;
             if focus && enabled {
                 response.request_focus();
             }
@@ -1165,14 +1224,24 @@ fn composer(
             }
             let valid = !draft.text.trim().is_empty();
             ui.horizontal(|ui| {
-                ui.label(caption(if can_write {
+                let hovered = response.hovered() || response.has_focus();
+                let hint = if can_write {
                     "Shift + Enter for a new line"
                 } else {
                     reason
-                }));
+                };
+                if hovered || !can_write {
+                    ui.label(caption(hint));
+                } else {
+                    ui.allocate_space(egui::vec2(0.0, 17.0));
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_enabled(enabled && valid, theme::primary("Send"))
-                        .clicked()
+                    ui.add_enabled_ui(enabled && valid, |ui| {
+                        Icon::Send
+                            .button(ui, Id::new("send-message"), "Send message", true, valid)
+                            .clicked()
+                    })
+                    .inner
                         || (enter && valid)
                 })
                 .inner

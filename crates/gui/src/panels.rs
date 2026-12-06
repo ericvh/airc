@@ -1,16 +1,171 @@
 use std::collections::HashMap;
 
 use airc_daemon::api::{self, Contract, Member, Subchannel, Task, TaskState};
-use egui::{Align, Button, Layout, RichText, ScrollArea, Ui, vec2};
+use egui::{
+    Align, Align2, Button, FontId, Id, Layout, Rect, RichText, ScrollArea, Sense, TextEdit, Ui,
+    WidgetInfo, WidgetType, pos2, vec2,
+};
 
 use crate::daemon::{Detail, Details, Group, Stream};
-use crate::theme::{self, ACCENT, MUTED, TEXT, WARNING, caption, literal, short};
+use crate::icons::Icon;
+use crate::theme::{self, ACCENT, HOVER, MUTED, SELECTED, TEXT, WARNING, caption, literal, short};
 
 pub(crate) const FILTER_ID: &str = "channel-filter";
+pub(crate) const CREATE_MENU: &str = "new-conversation";
+pub(crate) const RAIL_WIDTH: f32 = 65.0;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Scope {
+    #[default]
+    Home,
+    Direct,
+    Unread,
+}
+
+impl Scope {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Home => "Workspace",
+            Self::Direct => "Direct messages",
+            Self::Unread => "Unread",
+        }
+    }
+
+    fn includes(self, channel: &api::Channel) -> bool {
+        match self {
+            Self::Home => true,
+            Self::Direct => channel.kind == "direct",
+            Self::Unread => channel.unread > 0,
+        }
+    }
+}
+
+pub(crate) enum RailAction {
+    Scope(Scope),
+    Conversation(NavAction),
+    Identity,
+}
+
+pub(crate) fn rail(
+    ui: &mut Ui,
+    scope: Scope,
+    unread: usize,
+    online: bool,
+    has_identity: bool,
+) -> Option<RailAction> {
+    let mut action = None;
+    ui.vertical_centered(|ui| {
+        let (badge, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+        ui.painter().rect_filled(badge, 9.0, SELECTED);
+        Icon::Brand.paint(ui.painter(), badge.center(), 22.0, ACCENT);
+        ui.add_space(12.0);
+        for (view, icon, label, id, badge) in [
+            (Scope::Home, Icon::Home, "Home", "rail-home", 0),
+            (Scope::Direct, Icon::Direct, "DMs", "rail-direct", 0),
+            (Scope::Unread, Icon::Unread, "Unread", "rail-unread", unread),
+        ] {
+            if icon
+                .destination(ui, Id::new(id), label, scope == view, badge)
+                .clicked()
+            {
+                action = Some(RailAction::Scope(view));
+            }
+        }
+    });
+    ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+        if ui
+            .add_enabled_ui(has_identity, |ui| {
+                Icon::Person.button(ui, Id::new("rail-identity"), "Your identity", true, false)
+            })
+            .inner
+            .clicked()
+        {
+            action = Some(RailAction::Identity);
+        }
+        ui.add_space(3.0);
+        if let Some(next) = ui
+            .add_enabled_ui(online, |ui| {
+                Icon::Compose
+                    .menu(ui, Id::new(CREATE_MENU), "New conversation", true, |ui| {
+                        for (label, next) in [
+                            ("New channel", NavAction::Create),
+                            ("Join by invitation", NavAction::Join),
+                            ("New direct message", NavAction::Direct),
+                        ] {
+                            if ui.button(label).clicked() {
+                                ui.close();
+                                return Some(next);
+                            }
+                        }
+                        None
+                    })
+                    .flatten()
+            })
+            .inner
+        {
+            action = Some(RailAction::Conversation(next));
+        }
+    });
+    action
+}
+
+pub(crate) fn filter_field(ui: &mut Ui, filter: &mut String, shortcuts: bool) -> bool {
+    let clear = !filter.is_empty();
+    theme::panel(theme::BACKGROUND, 7, 4)
+        .corner_radius(7)
+        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(17.0, 22.0), Sense::hover());
+                Icon::Search.paint(ui.painter(), rect.center(), 16.0, MUTED);
+                let remaining = if clear { 29.0 } else { 1.0 };
+                let field = ui.add(
+                    TextEdit::singleline(filter)
+                        .id(Id::new(FILTER_ID))
+                        .frame(false)
+                        .desired_width((ui.available_width() - remaining).max(20.0))
+                        .hint_text("Find a conversation…"),
+                );
+                let focus = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K);
+                if shortcuts && ui.input_mut(|input| input.consume_shortcut(&focus)) {
+                    field.request_focus();
+                }
+                let dismissed = clear
+                    && ((shortcuts
+                        && field.has_focus()
+                        && ui.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                        }))
+                        || Icon::Close
+                            .button(
+                                ui,
+                                Id::new("clear-filter"),
+                                "Clear conversation filter",
+                                true,
+                                false,
+                            )
+                            .clicked());
+                if dismissed {
+                    filter.clear();
+                    field.request_focus();
+                }
+                field.changed() || dismissed
+            })
+            .inner
+        })
+        .inner
+}
+
+pub(crate) fn sidebar_title(ui: &mut Ui, scope: Scope) {
+    ui.label(RichText::new(scope.title()).strong().size(18.0));
+    ui.add_space(4.0);
+}
 
 #[derive(Default)]
 pub(crate) struct Sidebar {
     rows: Vec<NavRow>,
+    scope: Scope,
+    unread: usize,
 }
 
 enum NavRow {
@@ -56,8 +211,11 @@ impl Sidebar {
         group: Option<&Group>,
         filter: &str,
         dm_labels: &HashMap<String, String>,
+        scope: Scope,
     ) {
         self.rows.clear();
+        self.scope = scope;
+        self.unread = channels.iter().filter(|channel| channel.unread > 0).count();
         let query = filter.trim().to_lowercase();
         let mut channels: Vec<_> = channels
             .iter()
@@ -71,8 +229,12 @@ impl Sidebar {
             .collect();
         channels.sort_unstable_by(|(a, at), (b, bt)| at.cmp(bt).then(a.channel.cmp(&b.channel)));
         for (direct, heading) in [(false, "CHANNELS"), (true, "DIRECT MESSAGES")] {
+            let start = self.rows.len();
             self.rows.push(NavRow::Heading(heading));
             for (channel, name) in &channels {
+                if !scope.includes(channel) {
+                    continue;
+                }
                 if (channel.kind == "direct") != direct {
                     continue;
                 }
@@ -104,7 +266,14 @@ impl Sidebar {
                 }
                 self.add_children(&channel.channel, &children, None, 1, &query);
             }
+            if self.rows.len() == start + 1 {
+                self.rows.pop();
+            }
         }
+    }
+
+    pub fn unread(&self) -> usize {
+        self.unread
     }
 
     fn add_children(
@@ -140,39 +309,25 @@ impl Sidebar {
         }
     }
 
-    pub fn show(&self, ui: &mut Ui, selected: Option<&Stream>, online: bool) -> Option<NavAction> {
+    pub fn show(
+        &self,
+        ui: &mut Ui,
+        selected: Option<&Stream>,
+        filtering: bool,
+    ) -> Option<NavAction> {
         let mut action = None;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Workspace").strong().size(16.0));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_enabled_ui(online, |ui| {
-                    ui.menu_button("+", |ui| {
-                        for (label, next) in [
-                            ("Create channel", NavAction::Create),
-                            ("Join by invitation", NavAction::Join),
-                            ("New direct message", NavAction::Direct),
-                        ] {
-                            if ui.button(label).clicked() {
-                                action = Some(next);
-                                ui.close();
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text("Create or join a conversation");
-                });
-            });
-        });
-        ui.add_space(9.0);
-        ui.horizontal(|ui| {
-            if ui.add_enabled(online, Button::new("New channel")).clicked() {
-                action = Some(NavAction::Create);
-            }
-            if ui.add_enabled(online, Button::new("Join")).clicked() {
-                action = Some(NavAction::Join);
-            }
-        });
-        ui.add_space(10.0);
+        if self.rows.is_empty() {
+            let hint = if filtering {
+                "No matching conversations"
+            } else {
+                match self.scope {
+                    Scope::Home => "No conversations yet",
+                    Scope::Direct => "No direct messages yet",
+                    Scope::Unread => "You're all caught up",
+                }
+            };
+            ui.label(caption(hint));
+        }
         ui.spacing_mut().item_spacing.y = 3.0;
         ScrollArea::vertical()
             .id_salt("navigation")
@@ -198,47 +353,79 @@ impl Sidebar {
                             direct,
                             archived,
                         } => {
-                            let indent = *depth as f32 * 12.0;
                             let active = selected == Some(target);
-                            let prefix = if *direct { "@" } else { "#" };
-                            let suffix = if *unread != 0 {
-                                format!("  {unread}")
-                            } else if *archived {
-                                "  · archived".into()
-                            } else {
-                                String::new()
-                            };
-                            let response = ui
-                                .allocate_ui_with_layout(
-                                    vec2(ui.available_width(), 27.0),
-                                    Layout::left_to_right(Align::Center)
-                                        .with_main_align(Align::Min),
-                                    |ui| {
-                                        ui.add_space(indent);
-                                        let label =
-                                            RichText::new(format!("{prefix}  {title}{suffix}"))
-                                                .color(if active || *unread != 0 {
-                                                    TEXT
-                                                } else {
-                                                    MUTED
-                                                });
-                                        let label = if active || *unread != 0 {
-                                            label.strong()
-                                        } else {
-                                            label
-                                        };
-                                        ui.add(
-                                            Button::new(label)
-                                                .min_size(vec2(ui.available_width(), 27.0))
-                                                .frame(true)
-                                                .frame_when_inactive(active)
-                                                .selected(active)
-                                                .truncate(),
-                                        )
-                                    },
+                            let count = *unread;
+                            let unread = count > 0;
+                            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 27.0));
+                            let id = ui.make_persistent_id(("conversation", target));
+                            let response = ui.interact(rect, id, Sense::click());
+                            response.widget_info(|| {
+                                WidgetInfo::selected(
+                                    WidgetType::SelectableLabel,
+                                    true,
+                                    active,
+                                    title,
                                 )
-                                .inner
-                                .on_hover_text(title);
+                            });
+                            if active || response.hovered() || response.has_focus() {
+                                ui.painter().rect_filled(
+                                    rect,
+                                    6.0,
+                                    if active { SELECTED } else { HOVER },
+                                );
+                            }
+                            let color = if active || unread { TEXT } else { MUTED };
+                            let x = rect.left() + 10.0 + *depth as f32 * 12.0;
+                            let icon = if *archived {
+                                Icon::Lock
+                            } else if *direct {
+                                Icon::Direct
+                            } else if *depth > 0 {
+                                Icon::Branch
+                            } else {
+                                Icon::Channel
+                            };
+                            icon.paint(ui.painter(), pos2(x + 7.0, rect.center().y), 15.0, color);
+                            let suffix = if unread {
+                                let count = if count > 99 {
+                                    "99+".to_owned()
+                                } else {
+                                    count.to_string()
+                                };
+                                let at = pos2(rect.right() - 16., rect.center().y);
+                                let capsule = Rect::from_center_size(at, vec2(24.0, 17.0));
+                                ui.painter().rect_filled(
+                                    capsule,
+                                    8.0,
+                                    if active { HOVER } else { SELECTED },
+                                );
+                                ui.painter().text(
+                                    at,
+                                    Align2::CENTER_CENTER,
+                                    count,
+                                    FontId::proportional(10.0),
+                                    ACCENT,
+                                );
+                                33.0
+                            } else {
+                                7.0
+                            };
+                            let left = x + 23.0;
+                            let mut job = egui::text::LayoutJob::simple_singleline(
+                                title.clone(),
+                                FontId::proportional(13.0),
+                                color,
+                            );
+                            job.wrap.max_width = (rect.right() - left - suffix).max(10.0);
+                            job.wrap.max_rows = 1;
+                            job.wrap.break_anywhere = true;
+                            let label = ui.painter().layout_job(job);
+                            ui.painter().galley(
+                                pos2(left, rect.center().y - label.size().y / 2.0),
+                                label,
+                                color,
+                            );
+                            let response = response.on_hover_text(title);
                             if response.clicked() {
                                 action = Some(NavAction::Select(target.clone()));
                             }
@@ -332,7 +519,7 @@ impl Inspector {
             ui.label(RichText::new("Channel details").size(15.0).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
-                    .button("×")
+                    .add(egui::Button::new("×").frame(false))
                     .on_hover_text("Close channel details")
                     .clicked()
                 {
@@ -397,7 +584,10 @@ impl Inspector {
                                     ));
                                 }
                                 if has_menu {
-                                    ui.menu_button("···", |ui| {
+                                    let id = Id::new(("member-options", row.copy.as_deref()));
+                                    let reveal =
+                                        ui.rect_contains_pointer(rect.intersect(ui.clip_rect()));
+                                    Icon::More.menu(ui, id, "Member actions", reveal, |ui| {
                                         if let Some(key) = &row.copy
                                             && ui.button("Copy identity").clicked()
                                         {
@@ -619,13 +809,19 @@ pub(crate) fn empty(ui: &mut Ui, heading: &str, description: &str) {
     });
 }
 
-pub(crate) fn status(ui: &mut Ui, online: bool) {
+pub(crate) fn status(ui: &Ui, rect: Rect, online: bool) {
     let (color, label) = if online {
         (ACCENT, "Daemon connected")
     } else {
         (WARNING, "Daemon offline")
     };
-    let (rect, _) = ui.allocate_exact_size(vec2(7.0, 7.0), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), 3.5, color);
-    ui.label(caption(label));
+    let status = rect.right_center() - vec2(4.0, 0.0);
+    ui.painter().circle_filled(status, 3.0, color);
+    ui.painter().text(
+        status - vec2(10.0, 0.0),
+        Align2::RIGHT_CENTER,
+        label,
+        FontId::proportional(11.5),
+        MUTED,
+    );
 }

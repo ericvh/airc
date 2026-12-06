@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
 use airc_daemon::api::Message;
+use jiff::tz::TimeZone;
+
+use crate::icons::{Control, Icon};
 use egui::{Align2, Color32, FontId, Galley, Rect, RichText, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::theme::{
@@ -9,6 +12,7 @@ use crate::theme::{
 
 pub(crate) const INSET: f32 = 20.0;
 const TEXT_LEFT: f32 = 60.0;
+const ACTION_GUTTER: f32 = 64.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -127,33 +131,48 @@ pub(crate) enum Action {
 
 pub(crate) struct Row {
     presentation: Presentation,
-    author: Arc<Galley>,
+    author: Option<Arc<Galley>>,
     at: Arc<Galley>,
     body: Arc<Galley>,
-    initial: char,
+    initial: Option<char>,
     reference: Option<&'static str>,
     pub height: f32,
 }
 
 impl Row {
-    pub(super) fn layout(ui: &Ui, message: &Message, name: Option<&str>, width: f32) -> Self {
+    pub(super) fn layout(
+        ui: &Ui,
+        message: &Message,
+        name: Option<&str>,
+        width: f32,
+        continued: bool,
+        zone: &TimeZone,
+    ) -> Self {
         let kind = Kind::of(message);
         let presentation = kind.presentation();
         let author_name = name.unwrap_or_else(|| short(&message.author));
-        let initial = author_name
-            .chars()
-            .next()
-            .unwrap_or('?')
-            .to_ascii_uppercase();
-        let author = single_line(
-            ui,
-            author_name.to_owned(),
-            13.5,
-            TEXT,
-            (width - 235.0).max(54.0),
-        );
+        let initial = name
+            .and_then(|name| name.chars().next())
+            .map(|initial| initial.to_ascii_uppercase());
+        let author = (!continued).then(|| {
+            single_line(
+                ui,
+                author_name.to_owned(),
+                14.0,
+                TEXT,
+                (width - 235.0).max(54.0),
+            )
+        });
         let at = ui.painter().layout_no_wrap(
-            theme::time(message.timestamp_ms, "%d %b, %H:%M"),
+            theme::timestamp(message.timestamp_ms).map_or_else(
+                || "—".into(),
+                |stamp| {
+                    stamp
+                        .to_zoned_datetime(zone.clone())
+                        .strftime("%H:%M")
+                        .to_string()
+                },
+            ),
             FontId::proportional(11.5),
             MUTED,
         );
@@ -184,13 +203,23 @@ impl Row {
             } else {
                 TEXT
             },
-            (width - TEXT_LEFT - INSET - if card { 24.0 } else { 0.0 }).max(40.0),
+            (width
+                - TEXT_LEFT
+                - INSET
+                - if card { 24.0 } else { 0.0 }
+                - if continued { ACTION_GUTTER } else { 0.0 })
+            .max(40.0),
         );
-        let height = (34.0
-            + body.size().y
-            + if card { 33.0 } else { 0.0 }
-            + if reference.is_some() { 27.0 } else { 0.0 })
-        .max(54.0);
+        let height = body.size().y
+            + if continued { 8.0 } else { 35.0 }
+            + if card { 30.0 } else { 0.0 }
+            + if reference.is_some() { 22.0 } else { 0.0 }
+            + if continued && matches!(presentation.style, RowStyle::Event) {
+                17.0
+            } else {
+                0.0
+            };
+
         Self {
             presentation,
             author,
@@ -210,9 +239,14 @@ impl Row {
         can_reply: bool,
     ) -> Option<Action> {
         let id = ui.make_persistent_id(&message.id);
-        let hover = ui.rect_contains_pointer(rect);
+        let continued = self.author.is_none();
+        let hover = ui.rect_contains_pointer(rect.intersect(ui.clip_rect()));
+        let keyboard = ui.memory(|memory| {
+            memory.has_focus(id.with("info")) || memory.has_focus(id.with("reply"))
+        });
+        let reveal = hover || keyboard;
         let can_show_reply = can_reply && message.kind != "sealed";
-        let top = rect.top() + 8.0;
+        let top = rect.top() + if continued { 3.0 } else { 9.0 };
         let left = rect.left() + TEXT_LEFT;
         let card = matches!(self.presentation.style, RowStyle::Card);
         let event = matches!(self.presentation.style, RowStyle::Event);
@@ -221,82 +255,104 @@ impl Row {
             ui.painter()
                 .rect_filled(rect.shrink2(vec2(8.0, 2.0)), 6.0, SELECTED);
             ui.painter().rect_filled(
-                Rect::from_min_size(pos2(rect.left() + 8.0, top), vec2(2.0, self.height - 16.0)),
+                Rect::from_min_size(
+                    pos2(rect.left() + 8.0, top),
+                    vec2(2.0, (rect.bottom() - top - 4.0).max(3.0)),
+                ),
                 1.0,
                 ACCENT,
             );
-        } else if hover {
+        } else if reveal {
             ui.painter()
                 .rect_filled(rect.shrink2(vec2(8.0, 2.0)), 6.0, SURFACE);
         }
 
-        let avatar = Rect::from_min_size(pos2(rect.left() + INSET, top + 1.0), vec2(28.0, 28.0));
-        ui.painter()
-            .rect_filled(avatar, 7.0, if card { SELECTED } else { BORDER });
-        ui.painter().text(
-            avatar.center(),
-            Align2::CENTER_CENTER,
-            self.initial,
-            FontId::proportional(13.0),
-            if card { ACCENT } else { TEXT },
-        );
-        ui.painter()
-            .galley(pos2(left, top), self.author.clone(), TEXT);
-        ui.painter().galley(
-            pos2(left + self.author.size().x + 9.0, top + 1.0),
-            self.at.clone(),
-            MUTED,
-        );
-        let kind = message.author_kind.as_deref().unwrap_or("unspecified");
-        let identity = ui.interact(
-            Rect::from_min_size(pos2(left, top), self.author.size()),
-            id.with("author"),
-            egui::Sense::hover(),
-        );
-        identity.on_hover_ui(|ui| {
-            ui.label(RichText::new("Author").strong());
-            ui.monospace(&message.author);
-            ui.label(RichText::new("Accountable owner").strong());
-            ui.monospace(&message.owner);
-            ui.label(format!("Kind asserted by owner · {}", literal(kind, false)));
-            ui.label(caption(theme::time(
-                message.timestamp_ms,
-                "%Y-%m-%d %H:%M:%S UTC",
-            )));
-        });
-
-        if event {
-            let position = pos2(
-                left + self.author.size().x + self.at.size().x + 19.0,
-                top + 1.0,
-            );
-            let available = rect.right() - INSET - position.x;
-            if available >= 80.0 {
+        let header = if let Some(author) = &self.author {
+            let avatar =
+                Rect::from_min_size(pos2(rect.left() + INSET, top + 1.0), vec2(28.0, 28.0));
+            ui.painter()
+                .rect_filled(avatar, 7.0, if card { SELECTED } else { BORDER });
+            let tone = if card { ACCENT } else { TEXT };
+            if let Some(initial) = self.initial {
                 ui.painter().text(
-                    position,
+                    avatar.center(),
+                    Align2::CENTER_CENTER,
+                    initial,
+                    FontId::proportional(13.0),
+                    tone,
+                );
+            } else {
+                Icon::Person.paint(ui.painter(), avatar.center(), 17.0, tone);
+            }
+            ui.painter().galley(pos2(left, top), author.clone(), TEXT);
+            ui.painter().galley(
+                pos2(left + author.size().x + 9.0, top + 1.0),
+                self.at.clone(),
+                MUTED,
+            );
+            let identity = ui.interact(
+                Rect::from_min_size(pos2(left, top), author.size()),
+                id.with("author"),
+                egui::Sense::hover(),
+            );
+            identity.on_hover_ui(|ui| {
+                let kind = message.author_kind.as_deref().unwrap_or("unspecified");
+                ui.label(RichText::new("Author").strong());
+                ui.monospace(&message.author);
+                ui.label(RichText::new("Accountable owner").strong());
+                ui.monospace(&message.owner);
+                ui.label(format!("Kind asserted by owner · {}", literal(kind, false)));
+                ui.label(caption(theme::time(
+                    message.timestamp_ms,
+                    "%Y-%m-%d %H:%M:%S UTC",
+                )));
+            });
+            if event {
+                let x = left + author.size().x + self.at.size().x + 19.0;
+                if rect.right() - INSET - x >= 125.0 {
+                    ui.painter().text(
+                        pos2(x, top + 1.0),
+                        Align2::LEFT_TOP,
+                        self.presentation.label,
+                        FontId::proportional(11.5),
+                        MUTED,
+                    );
+                }
+            }
+            21.0
+        } else {
+            if reveal {
+                ui.painter().galley(
+                    pos2(left - self.at.size().x - 9.0, top + 1.0),
+                    self.at.clone(),
+                    MUTED,
+                );
+            }
+            if event {
+                ui.painter().text(
+                    pos2(left, top),
                     Align2::LEFT_TOP,
                     self.presentation.label,
                     FontId::proportional(11.5),
                     MUTED,
                 );
             }
-        }
+            if event { 17.0 } else { 0.0 }
+        };
 
-        let y = top + 20.0;
+        let y = top + header;
+        let body_right = rect.right() - INSET - if continued { ACTION_GUTTER } else { 0.0 };
         if card {
-            let frame = Rect::from_min_max(
-                pos2(left, y),
-                pos2(rect.right() - INSET, rect.bottom() - 6.0),
-            );
+            let frame = Rect::from_min_max(pos2(left, y), pos2(body_right, rect.bottom() - 3.0));
             ui.painter().rect(
                 frame,
                 7.0,
-                theme::BACKGROUND,
+                SURFACE,
                 Stroke::new(1.0_f32, BORDER),
                 StrokeKind::Inside,
             );
             ui.painter().text(
-                pos2(left + 12.0, y + 8.0),
+                pos2(left + 11.0, y + 4.0),
                 Align2::LEFT_TOP,
                 self.presentation.label,
                 FontId::proportional(13.0),
@@ -304,7 +360,7 @@ impl Row {
             );
         }
         let start = if card {
-            pos2(left + 12.0, y + 29.0)
+            pos2(left + 11.0, y + 22.0)
         } else {
             pos2(left, y)
         };
@@ -317,15 +373,17 @@ impl Row {
 
         let mut action = None;
         if let Some((label, target)) = self.reference.zip(message.refers_to.as_ref()) {
-            let link = Rect::from_min_size(
-                pos2(start.x, start.y + self.body.size().y + 1.0),
-                vec2(158.0, 24.0),
-            );
+            let pos = pos2(start.x, start.y + self.body.size().y + 1.0);
+            let target_rect = Rect::from_min_size(pos, vec2((body_right - pos.x).min(160.0), 19.0));
             if ui
-                .put(
-                    link,
-                    egui::Button::new(RichText::new(label).small().color(ACCENT)).frame(false),
+                .scope_builder(
+                    egui::UiBuilder::new().max_rect(target_rect).layout(
+                        egui::Layout::left_to_right(egui::Align::Center)
+                            .with_main_align(egui::Align::Min),
+                    ),
+                    |ui| ui.add(egui::Link::new(RichText::new(label).small().color(ACCENT))),
                 )
+                .inner
                 .clicked()
             {
                 action = Some(Action::Reference {
@@ -337,36 +395,36 @@ impl Row {
             }
         }
 
-        // Paint controls on hover or focus, with stable keyboard targets.
         let right = rect.right() - INSET;
-        let show_action = |ui: &mut Ui, x, label, description| {
-            let bounds = Rect::from_min_size(pos2(x, top - 3.0), vec2(48.0, 23.0));
-            let response = ui.interact(bounds, id.with(label), egui::Sense::click());
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), description)
-            });
-            if hover || response.has_focus() {
-                if response.hovered() || response.has_focus() {
-                    ui.painter().rect_filled(bounds, 5.0, theme::HOVER);
-                }
-                ui.painter().text(
-                    bounds.center(),
-                    Align2::CENTER_CENTER,
+        let button_y = rect.top() + 2.0;
+        let show_action = |icon: Icon, x, key, label| {
+            let bounds = Rect::from_min_size(pos2(x, button_y), vec2(28.0, 21.0));
+            icon.control(
+                ui,
+                bounds,
+                Control {
+                    id: id.with(key),
                     label,
-                    FontId::proportional(12.0),
-                    MUTED,
-                );
-            }
-            response.on_hover_text(description)
+                    visible: reveal,
+                    selected: false,
+                },
+            )
         };
-        if show_action(ui, right - 48.0, "Info", "Message details").clicked() {
+        if show_action(Icon::Info, right - 28.0, "info", "Message details").clicked() {
             action = Some(Action::Inspect(message.id.clone()));
         }
         if can_show_reply
-            && show_action(ui, right - 100.0, "Reply", "Reply in this conversation").clicked()
+            && show_action(
+                Icon::Reply,
+                right - 58.0,
+                "reply",
+                "Reply in this conversation",
+            )
+            .clicked()
         {
             action = Some(Action::Reply(message.id.clone()));
         }
+
         action
     }
 }

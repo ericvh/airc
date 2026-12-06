@@ -3,6 +3,7 @@
 mod app;
 mod daemon;
 mod dialog;
+mod icons;
 mod message;
 mod panels;
 mod theme;
