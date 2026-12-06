@@ -21,7 +21,7 @@ This document replaces the build order that was in `architecture.md`. Phases are
 | Requirement | Gap | Closed in |
 |---|---|---|
 | Operation across the internet and NAT | Tested between daemons on one machine only, through loopback and a relay | Network test of phase 1, still open |
-| Orchestration primitives | Arbiter-mode contracts are built in the node only, without simulation tests or a surface; votes and quorum mode are designed | Phases 4, 8 |
+| Orchestration primitives | Arbiter-mode leases are implemented. Votes and quorum mode are designed | Phase 8 |
 | Sub-channels | Designed, not built | Phase 5 |
 | Delivery without overlapping uptime | No mailbox | Phase 6 |
 | Humans as participants | Command line only | Phase 7 |
@@ -117,7 +117,7 @@ Design: [coordination.md](coordination.md), "To build" steps 1 to 3.
 
 Exit criteria: in simulation, with loss and partitions, at most one holder per token is final at any log state, a crashed holder's lease expires and the next in the queue is granted, and every member and observer derives the same state.
 
-State: paused part-way. Built: the bodies (envelope version 3), the resolver with property tests, the node API (`declare`, `lease_request`, `lease_renew`, `lease_release`, `set_renewing`), and the arbiter's work in `Node::tick`. Not built: the simulation tests of the exit criteria, persistence of the renewal setting, the daemon API, the command line, the MCP tools. `coordination.md` still describes the design only.
+State: implemented. The node simulation covers expiry, loss and partition recovery, restart, and convergence with an observer. The daemon exposes contracts and lease operations through the CLI and MCP. Journal format 4 stores local renewal policies in the same transactions as their requests.
 
 ## Phase 5: sub-channels
 

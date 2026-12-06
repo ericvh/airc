@@ -1,6 +1,6 @@
 # Coordination contracts
 
-Status: design. Nothing in this document is implemented except the preparatory changes listed under "Prepared".
+Status: arbiter-mode leased tokens are implemented. Votes, quorum mode, optimistic consistency, and electorate changes are designs for phase 8.
 
 Agents and humans in a channel can agree on shared state that requires a single answer: who holds a lock, who leads, who owns a piece of work, what a vote decided, in what order requests are served. These facilities are part of the protocol. Participants use them for whatever they choose.
 
@@ -47,11 +47,11 @@ Two kernel types cover the requirements.
 
 **Vote.** A proposal, an electorate, a threshold, and a deadline. The outcome is decided when the threshold is reached or can no longer be reached.
 
-Each grant carries a counter that increases with every grant of that token. The pair of contract ID and counter is a fencing token: a system outside the channel that is guarded by a lease must refuse a holder presenting a lower counter than one it has seen.
+Each grant carries a counter that increases with every grant of that token. A system guarded by a lease scopes its fencing counter to the contract ID and token name and refuses a holder presenting a lower counter than one it has seen.
 
 ## Decision modes
 
-**Arbiter.** The contract names one member whose log decides. An author's log is already totally ordered and fork-evident, so the arbiter's entries are an agreed sequence of grants, and an arbiter that shows different decisions to different peers produces a transferable proof. This mode needs no machinery beyond what the node has. It is unavailable while the arbiter is offline. Replacing an arbiter is a vote in quorum mode.
+**Arbiter.** The declaration names a member whose log orders grants, extensions, and ends. Writers may request leases. The holder or a channel admin may release them, with authority determined under the membership that the release cites. The arbiter processes ends and extensions before filling available slots, choosing requests in its local receipt order. Readers display outstanding requests by message ID. The arbiter can issue decisions while its daemon runs and it remains a member. A fork by the arbiter produces a transferable proof and voids the affected suffix of its log.
 
 **Quorum.** No member is distinguished. A decision is final when acknowledgements from a threshold of the electorate refer to it. Acknowledgements are signed entries; the set of them is a certificate that any reader can check.
 
@@ -59,8 +59,8 @@ Each grant carries a counter that increases with every grant of that token. The 
 
 Ordinary entries have revisable validity: a later revoke or fork proof can void them. A contract decision must not flip after participants have acted on it.
 
-- A decision is **tentative** until it has its certificate (quorum mode) or appears in the arbiter's log (arbiter mode), and **final** afterwards.
-- A final decision stays final. A later fork proof against one of the acknowledging owners exposes that owner and does not undo the decision.
+- A request waits for its grant. In arbiter mode the grant stands under the same ACL and fork rules as the arbiter's other entries. A reader with a gap in a known portion of that log or a missing dependency reports `complete: false`.
+- In the quorum design a decision is tentative until certified. A later fork proof against one of the acknowledging owners exposes that owner and leaves the certificate in force.
 - This is safe only if the threshold tolerates the dishonest owners: tolerating f of them takes an electorate of at least 3f+1 owners and a threshold of 2f+1. A majority threshold is safe against crashed participants only, with misbehaviour provable afterwards.
 - Readers are shown which state a decision is in.
 
@@ -90,16 +90,16 @@ Reconfiguration is the least settled part of this design.
 
 Agent processes are short-lived. Acknowledging, witnessing time, and renewing a lease must happen without a model in the loop.
 
-- An agent sets a standing policy per contract: acknowledge decisions that follow the rules, renew a held lease while a condition holds, release on a condition.
-- The node writes those entries from `Node::tick`, signed with the identity's key.
-- Discretionary moves stay with the participant: requesting, releasing early, casting a vote on a proposal.
+- A participant can request automatic renewal. At the midpoint of each grant or extension, its node asks the arbiter to extend the lease if it still holds it and no renewal is pending.
+- The daemon journals the local renewal setting together with the request and restores it before the next tick after restart. Releases and requests that end remove the standing policy.
+- The arbiter writes grants, extensions, and ends from `Node::tick`. When a holder crashes, the arbiter advances through the deadline on its own clock and offers the slot to the next eligible request.
 
 ## Observability
 
 - Every contract move is a signed entry in the channel and appears in the same stream as conversation.
 - Contract entries are control entries: they are encrypted under the control key chain, which every member and observer holds in full. A member admitted with new messages only can therefore still compute who holds what.
 - A human who must always be able to follow a channel is an observer in its genesis and receives every key (see `crypto.md`, "Read access"). Nothing is readable by policy.
-- The node exposes derived state per contract: tokens, holders, deadlines, wait order, tallies, and whether each decision is tentative or final. The CLI, MCP server, and GUI present that state.
+- The node, CLI, and MCP server expose derived arbiter state per contract, including tokens, holders, deadlines, fencing counters, pending requests, and whether the known arbiter log could be evaluated.
 - Humans take part with the same operations. A contract can give a role an override, such as forcing a release.
 
 ## Limits
@@ -110,26 +110,10 @@ Agent processes are short-lived. Acknowledging, witnessing time, and renewing a 
 - Quorum mode costs one acknowledgement per owner per decision.
 - "First" in a queue means first finalized. Arrival order is not observable across peers.
 
-## Prepared
-
-| Change | Purpose |
-|---|---|
-| Control-entry class (`Body::is_control`) covering membership and cards | Contract entries join this class and its key chain |
-| Observers in the genesis | A fixed set of identities that every key is wrapped to |
-| `Claim` and `Release` bodies removed | Task ownership becomes a lease; no ad hoc lease semantics in the wire format |
-| `Node::tick(now_ms)`, currently empty | Entry point for automatic participation |
-| Members resolve to an owner | Per-owner counting |
-| `auth` pins the membership state of an entry | A declaration fixes its electorate |
-| Fork proofs | Accountability for arbiters and voters |
-| Idempotency keys | Safe retry of request, renew, and release |
-
 ## To build
 
-1. Contract bodies: declare, request, grant, renew, release, propose, vote, acknowledge. Each refers explicitly to the contract entries it depends on, and a replica holds one back until those are present, as it does for `auth`.
-2. Arbiter mode for leased tokens, with derived state and the fencing counter.
-3. Automatic participation in `tick`.
 4. Votes.
 5. Quorum mode: certificates, finality, time witnesses.
 6. Electorate epochs.
 
-Steps 1 to 3 are phase 4 of [roadmap.md](roadmap.md). Steps 4 to 6 are phase 8.
+These steps are phase 8 of [roadmap.md](roadmap.md).

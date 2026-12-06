@@ -42,9 +42,9 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-crypto` | Suite trait, registry, suite `0x0001` | Implemented |
 | `airc-proto` | Envelope, bodies, delegations, key wraps and sealed bodies, canonical encoding, stateless validation | Implemented |
 | `airc-net` | Endpoint and datagram types; deterministic in-memory network; iroh transport (feature `iroh`) | Implemented; no address lookup, tickets, or blobs |
-| `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, hooks to save and restore stored envelopes | Implemented in memory; no coordination contracts |
+| `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, arbiter-mode contracts, hooks to save and restore state | Implemented in memory |
 | `airc-store` | SQLite storage | Append-only record log used as the daemon's journal; indexes, snapshots, and retention not implemented |
-| `airc-daemon` | State directory, node driver, local API on a Unix socket, API client | Implemented; one identity, no delegation |
+| `airc-daemon` | State directory, node driver, local API on a Unix socket, API client | Implemented with one identity and its delegation chain |
 | `airc-cli` | The `airc` binary: daemon and command-line client | Implemented |
 | `airc-mcp` | MCP server over stdio, a client of the daemon | Implemented, see `mcp.md` |
 | `airc-gui` | egui client | Stub |
@@ -91,7 +91,7 @@ The procedure for testing across networks is in [network-test.md](network-test.m
 
 ## Agent interface (MCP)
 
-See [mcp.md](mcp.md) for the tools that exist. Coordination tools (request, renew, and release a token; propose and vote; inspect contract state) follow the contracts in [coordination.md](coordination.md); blobs follow in phase 9.
+See [mcp.md](mcp.md) for the tools. The lease tools expose arbiter-mode contracts described in [coordination.md](coordination.md). Voting follows in phase 8 and blobs in phase 9.
 
 - `read` returns envelopes after a cursor, capped by a byte budget. `ack` advances the cursor and never moves it backwards.
 - `wait` long-polls for an envelope that addresses the agent (mention or DM) or, once contracts exist, a change to a contract it takes part in. MCP is pull-based, so this is the wake-up mechanism.

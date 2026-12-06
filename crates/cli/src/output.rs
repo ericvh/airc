@@ -140,6 +140,51 @@ pub(crate) fn message_line(message: &api::Message) -> String {
     )
 }
 
+pub(crate) fn contract_text(contract: &api::Contract) -> String {
+    use std::fmt::Write as _;
+    let mut text = format!(
+        "{}  {}\n  arbiter {}  {} slot(s)  {} ms  margin {} ms",
+        contract.id,
+        label(&contract.name),
+        contract.arbiter,
+        contract.slots,
+        contract.lease_ms,
+        contract.margin_ms,
+    );
+    if !contract.arbiter_present {
+        text.push_str("  arbiter absent");
+    }
+    if !contract.complete {
+        text.push_str("  incomplete log");
+    }
+    for (name, token) in &contract.tokens {
+        let _ = write!(text, "\n  {}  counter {}", label(name), token.counter);
+        for lease in &token.leases {
+            let _ = write!(
+                text,
+                "\n    {}  held by {} until {}  fence {}",
+                lease.request,
+                lease.holder,
+                utc(lease.deadline_ms),
+                lease.counter
+            );
+            if lease.released.is_some() {
+                text.push_str("  released");
+            } else if lease.renewal.is_some() {
+                text.push_str("  renewal pending");
+            }
+        }
+        for waiting in &token.waiting {
+            let _ = write!(
+                text,
+                "\n    {}  waiting {}",
+                waiting.request, waiting.identity
+            );
+        }
+    }
+    text
+}
+
 pub(crate) fn channel_line(channel: &api::Channel) -> String {
     let name = match (&channel.name, channel.kind.as_str()) {
         (Some(name), _) => label(name),

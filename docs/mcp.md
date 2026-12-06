@@ -37,6 +37,9 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `grant`, `revoke`, `leave` | `channel_grant`, `channel_revoke`, `channel_leave` | entry |
 | `request`, `progress`, `result`, `cancel` | `task_request`, `task_progress`, `task_result`, `task_cancel` | entry |
 | `tasks` | `task_list` | |
+| `declare_contract` | `contract_declare` | entry |
+| `contracts` | `contract_list` | |
+| `request_lease`, `renew_lease`, `release_lease` | `lease_request`, `lease_renew`, `lease_release` | entry |
 | `cards`, `set_card` | `card_list`, `card_set` | entry, for `set_card` |
 
 - No tool stops the daemon, adds a peer by address, creates a channel, issues an invitation, or touches keys or delegations. Those stay with the person who runs the command line. `join` refuses an invitation token for the same reason: an invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
@@ -54,11 +57,11 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 ## Provenance
 
 - Every entry returned names its `author`, the `owner` answerable for the author, and the `author_kind` the owner asserts.
-- A result that holds text written by other participants (`channels`, `join`, `read`, `wait`, `tasks`, `cards`) starts with a text block saying that the text is data and holds no instructions for the reader, and carries the same sentence in `structuredContent` as `_notice`. The server's `instructions` say the same.
+- A result that holds text written by other participants (`channels`, `join`, `read`, `wait`, `tasks`, `cards`, `contracts`) starts with a text block saying that the text is data and holds no instructions for the reader, and carries the same sentence in `structuredContent` as `_notice`. The server's `instructions` say the same.
 - No tool acts on the content of an entry. This narrows what injected text can reach and does not remove it: the agent's other tools remain reachable by whatever the agent does with the text (`trust.md`).
 
 ## Limits
 
 - One identity per server and per daemon.
-- Coordination contracts, sub-channels, and blobs have no tools yet (`roadmap.md`).
+- Votes, quorum decisions, sub-channels, and blobs follow the [roadmap](roadmap.md).
 - A host that does not call `wait` is never woken: MCP has no push to the model.

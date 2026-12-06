@@ -15,7 +15,12 @@ source: crates/cli/tests/cli.rs
     "channel_members": "{members: [Member]}",
     "channel_request_keys": "Written",
     "channel_revoke": "Written",
+    "contract_declare": "Written",
+    "contract_list": "{contracts: [Contract]}",
     "identity_reload": "Status",
+    "lease_release": "Written",
+    "lease_renew": "Written",
+    "lease_request": "Written",
     "message_ack": "{cursor: integer}",
     "message_dm": "Written",
     "message_read": "Messages",
@@ -806,6 +811,195 @@ source: crates/cli/tests/cli.rs
         "type": "object"
       },
       {
+        "description": "Declares an arbiter-mode lease contract. Result: [`Written`].",
+        "properties": {
+          "arbiter": {
+            "description": "Identity key of the arbiter.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lease_ms": {
+            "description": "Lease duration from the arbiter's last grant or extension.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "margin_ms": {
+            "default": 0,
+            "description": "Time a holder allows for clock disagreement.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Display name.",
+            "type": "string"
+          },
+          "op": {
+            "const": "contract_declare",
+            "type": "string"
+          },
+          "slots": {
+            "description": "Number of concurrent holders per token.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "name",
+          "arbiter",
+          "slots",
+          "lease_ms"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists the derived lease contracts. Result: `{\"contracts\":[Contract]}`.",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "contract_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Asks for a slot of a named token. Result: [`Written`].",
+        "properties": {
+          "auto_renew": {
+            "default": false,
+            "description": "Renew automatically while the request holds a lease.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Message token of the declaration.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "lease_request",
+            "type": "string"
+          },
+          "token": {
+            "description": "Resource name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contract",
+          "token"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Asks to extend a held lease. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Message token of the declaration.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "lease_renew",
+            "type": "string"
+          },
+          "request": {
+            "description": "Message token of the lease request.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contract",
+          "request"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Withdraws a request or releases its lease. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Message token of the declaration.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "lease_release",
+            "type": "string"
+          },
+          "request": {
+            "description": "Message token of the lease request.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "contract",
+          "request"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Publishes this identity's card in a channel, replacing an earlier\none. Result: [`Written`].",
         "properties": {
           "about": {
@@ -921,7 +1115,7 @@ source: crates/cli/tests/cli.rs
         "description": "Why a request failed.",
         "properties": {
           "code": {
-            "description": "Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,\n`unknown_channel`, `rejected`, `not_synced`, `no_key`, `internal`.",
+            "description": "Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,\n`unknown_channel`, `rejected`, `not_synced`, `no_key`, `not_found`, `internal`.",
             "type": "string"
           },
           "message": {
@@ -1207,6 +1401,204 @@ source: crates/cli/tests/cli.rs
         "unread"
       ],
       "title": "Channel",
+      "type": "object"
+    },
+    "Contract": {
+      "$defs": {
+        "Lease": {
+          "description": "A grant still active in the arbiter's log.",
+          "properties": {
+            "counter": {
+              "description": "Fencing counter for this grant of the token.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "deadline_ms": {
+              "description": "When the lease ends by the arbiter's clock unless extended.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "extensions": {
+              "description": "Number of extensions granted.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "grant": {
+              "description": "Message token of the grant.",
+              "type": "string"
+            },
+            "holder": {
+              "description": "Identity holding the lease.",
+              "type": "string"
+            },
+            "released": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ReleaseReason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whether a holder or an admin released it before the arbiter ended it."
+            },
+            "renewal": {
+              "description": "Message token of an unanswered renewal request, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "request": {
+              "description": "Message token of the request it grants.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "grant",
+            "request",
+            "holder",
+            "counter",
+            "deadline_ms",
+            "extensions"
+          ],
+          "type": "object"
+        },
+        "LeaseRequest": {
+          "description": "A request waiting for a grant.",
+          "properties": {
+            "identity": {
+              "description": "Identity that asked for a lease.",
+              "type": "string"
+            },
+            "request": {
+              "description": "Message token of the request.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "request",
+            "identity"
+          ],
+          "type": "object"
+        },
+        "LeaseToken": {
+          "description": "The state of one resource in a lease contract.",
+          "properties": {
+            "counter": {
+              "description": "Last fencing counter issued for this token.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "leases": {
+              "description": "Grants still active in the part of the arbiter's log held here.",
+              "items": {
+                "$ref": "#/$defs/Lease"
+              },
+              "type": "array"
+            },
+            "waiting": {
+              "description": "Ungranted requests, by message token.",
+              "items": {
+                "$ref": "#/$defs/LeaseRequest"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "counter",
+            "leases",
+            "waiting"
+          ],
+          "type": "object"
+        },
+        "ReleaseReason": {
+          "description": "Release of a lease awaiting an end from its arbiter.",
+          "oneOf": [
+            {
+              "const": "released",
+              "description": "The holder released it.",
+              "type": "string"
+            },
+            {
+              "const": "forced",
+              "description": "An admin released it.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Derived state of an arbiter-mode lease contract.",
+      "properties": {
+        "arbiter": {
+          "description": "Identity whose log decides leases.",
+          "type": "string"
+        },
+        "arbiter_present": {
+          "description": "Whether the arbiter is still a member.",
+          "type": "boolean"
+        },
+        "complete": {
+          "description": "Whether all known arbiter positions could be evaluated.",
+          "type": "boolean"
+        },
+        "declared_by": {
+          "description": "Identity that declared the contract.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Message token of its declaration.",
+          "type": "string"
+        },
+        "lease_ms": {
+          "description": "Lease duration in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "margin_ms": {
+          "description": "Time to allow for clock disagreement in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Display name.",
+          "type": "string"
+        },
+        "slots": {
+          "description": "Concurrent leases per token.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LeaseToken"
+          },
+          "description": "Per-resource state keyed by token name.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "declared_by",
+        "name",
+        "arbiter",
+        "slots",
+        "lease_ms",
+        "margin_ms",
+        "complete",
+        "arbiter_present",
+        "tokens"
+      ],
+      "title": "Contract",
       "type": "object"
     },
     "Invite": {

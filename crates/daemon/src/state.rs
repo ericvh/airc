@@ -447,8 +447,7 @@ impl Saved {
     }
 }
 
-/// What the node stored: envelopes and fork proofs, in the order
-/// accepted.
+/// Envelopes, fork proofs, and local renewal policies in the order stored.
 ///
 /// The records are kept in the SQLite database `journal.db`
 /// ([`airc_store::Log`]), each the canonical encoding of a [`Stored`]. An
@@ -603,6 +602,15 @@ mod tests {
         let stored = [
             Stored::Envelope(envelope(1)),
             Stored::Fork(envelope(1), envelope(2)),
+            {
+                let held = airc_proto::Envelope::open(&envelope(1), &Registry::default()).unwrap();
+                Stored::Renewal {
+                    identity: held.envelope.author,
+                    channel: held.envelope.channel,
+                    request: held.id,
+                    enabled: true,
+                }
+            },
         ];
         journal.append(&stored).unwrap();
         journal.append(&[]).unwrap();

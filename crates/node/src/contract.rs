@@ -20,6 +20,7 @@ pub(crate) struct Move {
     pub id: MsgId,
     pub author: PublicKey,
     pub timestamp_ms: u64,
+    pub admin: bool,
     pub op: ContractOp,
 }
 
@@ -73,8 +74,7 @@ pub struct Token {
     /// Current leases, oldest grant first. Final: they are in the
     /// arbiter's log.
     pub leases: Vec<Lease>,
-    /// Requests waiting, in the order this reader received them. The
-    /// arbiter grants in the order it received them.
+    /// Requests waiting, by ID. The arbiter grants in its local receipt order.
     pub waiting: Vec<Waiting>,
 }
 
@@ -102,10 +102,8 @@ pub(crate) type ArbiterLog = (Vec<Move>, bool);
 
 /// Evaluates one contract.
 ///
-/// `moves` are the valid contract entries the reader can read, in the
-/// order it received them. `log` is the arbiter's. `known` says what the
-/// reader holds of an entry, and `admins` who may release for others.
-#[allow(clippy::too_many_arguments)]
+/// `moves` are the valid contract entries the reader can read. `log` is the
+/// arbiter's. `known` says what the reader holds of an entry.
 pub(crate) fn resolve(
     id: &MsgId,
     declared_by: &PublicKey,
@@ -113,23 +111,20 @@ pub(crate) fn resolve(
     moves: &[Move],
     log: &ArbiterLog,
     known: &dyn Fn(&MsgId) -> Known,
-    admins: &BTreeSet<PublicKey>,
     arbiter_present: bool,
 ) -> Contract {
     let mine = |op: &ContractOp| op.contract() == Some(id);
     // Requests, releases, and renewals, whoever wrote them.
     let mut requests: BTreeMap<&MsgId, (&PublicKey, &str)> = BTreeMap::new();
-    let mut order: Vec<&MsgId> = Vec::new();
-    let mut releases: BTreeMap<&MsgId, Vec<&PublicKey>> = BTreeMap::new();
+    let mut releases: BTreeMap<&MsgId, Vec<&Move>> = BTreeMap::new();
     let mut renewals: Vec<(&MsgId, &PublicKey, &MsgId)> = Vec::new();
     for entry in moves.iter().filter(|entry| mine(&entry.op)) {
         match &entry.op {
             ContractOp::Request { token, .. } => {
                 requests.insert(&entry.id, (&entry.author, token));
-                order.push(&entry.id);
             }
             ContractOp::Release { request, .. } => {
-                releases.entry(request).or_default().push(&entry.author);
+                releases.entry(request).or_default().push(entry);
             }
             ContractOp::Renew { grant, .. } => renewals.push((&entry.id, &entry.author, grant)),
             _ => {}
@@ -209,14 +204,15 @@ pub(crate) fn resolve(
         for lease in &mut token.leases {
             lease.renewal = renewals
                 .iter()
-                .find(|(id, author, of)| {
+                .filter(|(id, author, of)| {
                     **author == lease.holder && **of == lease.grant && !answered.contains(id)
                 })
+                .min_by_key(|(id, ..)| *id)
                 .map(|(id, ..)| (*id).clone());
-            lease.released = releases.get(&lease.request).and_then(|authors| {
-                if authors.contains(&&lease.holder) {
+            lease.released = releases.get(&lease.request).and_then(|entries| {
+                if entries.iter().any(|entry| entry.author == lease.holder) {
                     Some(EndReason::Released)
-                } else if authors.iter().any(|author| admins.contains(*author)) {
+                } else if entries.iter().any(|entry| entry.admin) {
                     Some(EndReason::Forced)
                 } else {
                     None
@@ -224,12 +220,11 @@ pub(crate) fn resolve(
             });
         }
     }
-    for request in order {
-        let (author, token) = requests[request];
-        let withdrawn = releases.get(request).is_some_and(|authors| {
-            authors
+    for (request, (author, token)) in requests {
+        let withdrawn = releases.get(request).is_some_and(|entries| {
+            entries
                 .iter()
-                .any(|by| *by == author || admins.contains(*by))
+                .any(|entry| &entry.author == author || entry.admin)
         });
         if granted.contains(request) || withdrawn {
             continue;
@@ -276,6 +271,7 @@ mod tests {
             id: id(n),
             author: key(author),
             timestamp_ms: at,
+            admin: author == 9,
             op,
         }
     }
@@ -320,7 +316,6 @@ mod tests {
                 Known::Not
             }
         };
-        let admins = BTreeSet::from([key(9)]);
         resolve(
             &id(0),
             &key(1),
@@ -328,7 +323,6 @@ mod tests {
             moves,
             &(log, true),
             &known,
-            &admins,
             true,
         )
     }
@@ -566,14 +560,10 @@ mod tests {
                     state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                     shuffled.swap(i, (state >> 33) as usize % (i + 1));
                 }
-                let leases = |moves: &[Move]| -> Vec<Vec<(MsgId, u64, u64)>> {
-                    run(2, moves, log.clone(), &[])
-                        .tokens
-                        .values()
-                        .map(|t| t.leases.iter().map(|l| (l.grant.clone(), l.counter, l.deadline_ms)).collect())
-                        .collect()
-                };
-                prop_assert_eq!(leases(&moves), leases(&shuffled));
+                prop_assert_eq!(
+                    run(2, &moves, log.clone(), &[]),
+                    run(2, &shuffled, log, &[]),
+                );
             }
         }
     }

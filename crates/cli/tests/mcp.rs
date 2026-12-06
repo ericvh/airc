@@ -152,8 +152,29 @@ fn the_server_follows_the_protocol() {
     assert_eq!(
         names,
         [
-            "status", "channels", "members", "read", "ack", "wait", "send", "dm", "join", "grant",
-            "revoke", "leave", "request", "progress", "result", "cancel", "tasks", "cards",
+            "status",
+            "channels",
+            "members",
+            "read",
+            "ack",
+            "wait",
+            "send",
+            "dm",
+            "join",
+            "grant",
+            "revoke",
+            "leave",
+            "request",
+            "progress",
+            "result",
+            "cancel",
+            "tasks",
+            "cards",
+            "declare_contract",
+            "contracts",
+            "request_lease",
+            "renew_lease",
+            "release_lease",
             "set_card"
         ]
     );
@@ -187,6 +208,13 @@ fn the_server_follows_the_protocol() {
     // No daemon runs yet; an argument of the wrong type; an argument that
     // would name another operation.
     assert_eq!(mcp.fails("status", json!({})), "no_daemon");
+    assert_eq!(
+        mcp.fails(
+            "request_lease",
+            json!({ "channel": "ch", "contract": "msg" })
+        ),
+        "invalid_argument"
+    );
     assert_eq!(
         mcp.fails("read", json!({ "channel": 7 })),
         "invalid_argument"
@@ -234,6 +262,39 @@ fn the_server_follows_the_protocol() {
     mcp.write(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {} }));
     assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
     assert_eq!(mcp.close(), 0);
+}
+
+#[test]
+fn contracts_are_read_and_leases_written_through_mcp() {
+    let mut party = Party::new("m-lease");
+    party.start();
+    let arbiter = text(&party.json(&["identity", "show"]), "identity");
+    let channel = text(&party.json(&["channel", "create", "ops"]), "channel");
+    let mut mcp = Mcp::start(&party);
+    let declared = mcp.call(
+        "declare_contract",
+        json!({
+            "channel": channel, "arbiter": arbiter, "name": "build", "slots": 1, "lease_ms": 10000,
+        }),
+    );
+    let contract = text(&declared, "id");
+    let args = json!({
+        "channel": channel, "contract": contract, "token": "worker",
+        "idem": "00000000000000000000000000000001",
+    });
+    let request = text(&mcp.call("request_lease", args.clone()), "id");
+    assert_eq!(text(&mcp.call("request_lease", args), "id"), request);
+    party.until(&["contract", "list", &channel], |value| {
+        value["contracts"][0]["tokens"]["worker"]["leases"][0]["request"] == request
+    });
+    let listed = mcp.call("contracts", json!({ "channel": channel }));
+    assert!(listed["_notice"].is_string());
+    assert_eq!(listed["contracts"][0]["tokens"]["worker"]["counter"], 1);
+    let args = json!({ "channel": channel, "contract": contract, "request": request });
+    assert!(mcp.call("renew_lease", args.clone())["id"].is_string());
+    assert!(mcp.call("release_lease", args)["id"].is_string());
+    assert_eq!(mcp.close(), 0);
+    party.stop();
 }
 
 #[test]

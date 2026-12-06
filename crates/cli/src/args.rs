@@ -108,6 +108,12 @@ pub(crate) enum Command {
     /// Request work and report on it.
     #[command(subcommand)]
     Task(TaskCommand),
+    /// Declare and inspect coordination contracts.
+    #[command(subcommand)]
+    Contract(ContractCommand),
+    /// Request, renew, and release coordination leases.
+    #[command(subcommand)]
+    Lease(LeaseCommand),
     /// Publish and read self-descriptions.
     #[command(subcommand)]
     Card(CardCommand),
@@ -126,6 +132,70 @@ pub(crate) enum Command {
     /// tool is one operation of the running daemon. --json, --plain, and
     /// --quiet have no effect.
     Mcp,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ContractCommand {
+    /// Declare an arbiter-mode lease contract.
+    Declare {
+        /// Channel token.
+        channel: String,
+        /// Display name.
+        name: String,
+        /// Identity key of the arbiter.
+        #[arg(long)]
+        arbiter: String,
+        /// Concurrent lease holders per token.
+        #[arg(long, default_value_t = 1)]
+        slots: u16,
+        /// Lease duration in milliseconds.
+        #[arg(long)]
+        lease_ms: u64,
+        /// Time to allow for clock disagreement in milliseconds.
+        #[arg(long, default_value_t = 0)]
+        margin_ms: u64,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// List contracts and the state of their tokens.
+    List {
+        /// Channel token.
+        channel: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum LeaseCommand {
+    /// Ask for a lease of the named token.
+    Request {
+        /// Channel token.
+        channel: String,
+        /// Declaration token.
+        contract: String,
+        /// Name of the resource to lease.
+        token: String,
+        /// Keep renewing the lease while this daemon is running.
+        #[arg(long)]
+        auto_renew: bool,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Ask to extend a lease.
+    Renew(LeaseAction),
+    /// Withdraw a request or release its lease.
+    Release(LeaseAction),
+}
+
+#[derive(Args)]
+pub(crate) struct LeaseAction {
+    /// Channel token.
+    pub(crate) channel: String,
+    /// Declaration token.
+    pub(crate) contract: String,
+    /// Message token returned by lease request.
+    pub(crate) request: String,
+    #[command(flatten)]
+    pub(crate) idem: Idem,
 }
 
 #[derive(Subcommand)]

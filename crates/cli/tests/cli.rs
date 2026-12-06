@@ -11,6 +11,118 @@ mod common;
 use common::*;
 
 #[test]
+fn lease_commands_survive_restart_and_retry_after_release() {
+    let mut party = Party::new("lease");
+    party.start();
+    let arbiter = text(&party.json(&["identity", "show"]), "identity");
+    let channel = text(&party.json(&["channel", "create", "ops"]), "channel");
+    let listing = ["contract", "list", &channel];
+    assert_eq!(party.json(&listing)["contracts"], serde_json::json!([]));
+    assert_eq!(
+        party.plain(&listing, None),
+        (String::new(), String::new(), 0)
+    );
+    let declare = [
+        "contract",
+        "declare",
+        &channel,
+        "build",
+        "--arbiter",
+        &arbiter,
+        "--lease-ms",
+        "8000",
+        "--idem",
+        "00000000000000000000000000000001",
+    ];
+    let contract = text(&party.json(&declare), "id");
+    let mut repeat = vec!["--plain"];
+    repeat.extend(declare);
+    assert_eq!(
+        party.plain(&repeat, None),
+        (format!("{contract}\n"), String::new(), 0)
+    );
+    let declaration =
+        format!("{contract}  build\n  arbiter {arbiter}  1 slot(s)  8000 ms  margin 0 ms\n");
+    assert_eq!(party.plain(&listing, None), (declaration, String::new(), 0));
+    let mut result = vec!["--plain"];
+    result.extend(listing);
+    assert_eq!(
+        party.plain(&result, None),
+        (
+            format!("{contract}\t{arbiter}\t{arbiter}\t1\t8000\t0\tyes\tyes\tbuild\n"),
+            String::new(),
+            0,
+        )
+    );
+    assert_eq!(
+        party.error(&["lease", "request", &channel, "bad", "worker"]),
+        ("invalid_argument".into(), 1)
+    );
+    assert_eq!(
+        party.error(&["lease", "request", &channel, &contract, ""]),
+        ("invalid_argument".into(), 1)
+    );
+    let request_args = [
+        "lease",
+        "request",
+        &channel,
+        &contract,
+        "worker",
+        "--auto-renew",
+        "--idem",
+        "00000000000000000000000000000002",
+    ];
+    let request = text(&party.json(&request_args), "id");
+    let before = party.until(&listing, |value| {
+        value["contracts"][0]["tokens"]["worker"]["leases"][0]["request"] == request
+    });
+    let before = before["contracts"][0]["tokens"]["worker"]["leases"][0]["deadline_ms"]
+        .as_u64()
+        .unwrap();
+    party.stop();
+    party.start();
+    let state = party.until(&listing, |value| {
+        value["contracts"][0]["tokens"]["worker"]["leases"][0]["deadline_ms"]
+            .as_u64()
+            .is_some_and(|deadline| deadline > before)
+    });
+    assert_eq!(state["contracts"][0]["tokens"]["worker"]["counter"], 1);
+    let renew = [
+        "lease",
+        "renew",
+        &channel,
+        &contract,
+        &request,
+        "--idem",
+        "00000000000000000000000000000003",
+    ];
+    let renewal = text(&party.json(&renew), "id");
+    let release = [
+        "lease",
+        "release",
+        &channel,
+        &contract,
+        &request,
+        "--idem",
+        "00000000000000000000000000000004",
+    ];
+    let released = text(&party.json(&release), "id");
+    party.until(&listing, |value| {
+        value["contracts"][0]["tokens"]["worker"]["leases"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    });
+    assert_eq!(text(&party.json(&release), "id"), released);
+    assert_eq!(text(&party.json(&renew), "id"), renewal);
+    assert_eq!(text(&party.json(&request_args), "id"), request);
+    assert_eq!(
+        party.error(&["lease", "renew", &channel, &contract, &request]),
+        ("not_found".into(), 1)
+    );
+    party.stop();
+}
+
+#[test]
 fn two_daemons_share_a_channel_and_a_direct_message() {
     let mut alice = Party::new("alice");
     let mut bob = Party::new("bob");

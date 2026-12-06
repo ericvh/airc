@@ -926,6 +926,99 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 })
             }
         },
+        Command::Contract(command) => match command {
+            ContractCommand::Declare {
+                channel,
+                name,
+                arbiter,
+                slots,
+                lease_ms,
+                margin_ms,
+                idem,
+            } => written(
+                "Declared",
+                call(Request::ContractDeclare {
+                    channel,
+                    name,
+                    arbiter,
+                    slots,
+                    lease_ms,
+                    margin_ms,
+                    idem: idem.idem,
+                })?,
+            ),
+            ContractCommand::List { channel } => {
+                let value = call(Request::ContractList { channel })?;
+                let contracts: Vec<api::Contract> = list(&value, "contracts")?;
+                Ok(Output {
+                    plain: records(contracts.iter().map(|contract| {
+                        vec![
+                            contract.id.clone(),
+                            contract.declared_by.clone(),
+                            contract.arbiter.clone(),
+                            contract.slots.to_string(),
+                            contract.lease_ms.to_string(),
+                            contract.margin_ms.to_string(),
+                            yes(contract.complete).to_owned(),
+                            yes(contract.arbiter_present).to_owned(),
+                            field(&contract.name),
+                        ]
+                    })),
+                    text: contracts
+                        .iter()
+                        .map(contract_text)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    value,
+                })
+            }
+        },
+        Command::Lease(command) => match command {
+            LeaseCommand::Request {
+                channel,
+                contract,
+                token,
+                auto_renew,
+                idem,
+            } => written(
+                "Requested lease",
+                call(Request::LeaseRequest {
+                    channel,
+                    contract,
+                    token,
+                    auto_renew,
+                    idem: idem.idem,
+                })?,
+            ),
+            LeaseCommand::Renew(LeaseAction {
+                channel,
+                contract,
+                request,
+                idem,
+            }) => written(
+                "Requested renewal",
+                call(Request::LeaseRenew {
+                    channel,
+                    contract,
+                    request,
+                    idem: idem.idem,
+                })?,
+            ),
+            LeaseCommand::Release(LeaseAction {
+                channel,
+                contract,
+                request,
+                idem,
+            }) => written(
+                "Released lease request",
+                call(Request::LeaseRelease {
+                    channel,
+                    contract,
+                    request,
+                    idem: idem.idem,
+                })?,
+            ),
+        },
         Command::Card(command) => {
             let kind = |card: &api::Card| format!("{:?}", card.kind).to_lowercase();
             let card_text = |card: &api::Card| {

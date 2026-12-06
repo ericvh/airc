@@ -9,7 +9,7 @@
 | Owners, delegation, observers, what a peer can and cannot do | `trust.md` |
 | Daemon, state directory, local API, command line, error codes | `daemon.md` |
 | MCP server, tools, protocol behaviour | `mcp.md` |
-| Contracts, leases, votes (design; phase 4 partly built) | `coordination.md` |
+| Contracts, leases, and the voting and quorum design | `coordination.md` |
 | Sub-channels (design) | `subchannels.md` |
 | Libraries used and what stays written here | `dependencies.md` |
 | Procedure for testing across networks | `network-test.md` |

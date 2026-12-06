@@ -280,6 +280,69 @@ pub enum Request {
         #[serde(default)]
         state: Option<TaskState>,
     },
+    /// Declares an arbiter-mode lease contract. Result: [`Written`].
+    ContractDeclare {
+        /// The channel.
+        channel: String,
+        /// Display name.
+        name: String,
+        /// Identity key of the arbiter.
+        arbiter: String,
+        /// Number of concurrent holders per token.
+        slots: u16,
+        /// Lease duration from the arbiter's last grant or extension.
+        lease_ms: u64,
+        /// Time a holder allows for clock disagreement.
+        #[serde(default)]
+        margin_ms: u64,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists the derived lease contracts. Result: `{"contracts":[Contract]}`.
+    ContractList {
+        /// The channel.
+        channel: String,
+    },
+    /// Asks for a slot of a named token. Result: [`Written`].
+    LeaseRequest {
+        /// The channel.
+        channel: String,
+        /// Message token of the declaration.
+        contract: String,
+        /// Resource name.
+        token: String,
+        /// Renew automatically while the request holds a lease.
+        #[serde(default)]
+        auto_renew: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Asks to extend a held lease. Result: [`Written`].
+    LeaseRenew {
+        /// The channel.
+        channel: String,
+        /// Message token of the declaration.
+        contract: String,
+        /// Message token of the lease request.
+        request: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Withdraws a request or releases its lease. Result: [`Written`].
+    LeaseRelease {
+        /// The channel.
+        channel: String,
+        /// Message token of the declaration.
+        contract: String,
+        /// Message token of the lease request.
+        request: String,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
     /// Publishes this identity's card in a channel, replacing an earlier
     /// one. Result: [`Written`].
     CardSet {
@@ -324,7 +387,7 @@ pub enum Request {
 #[error("{message}")]
 pub struct Error {
     /// Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,
-    /// `unknown_channel`, `rejected`, `not_synced`, `no_key`, `internal`.
+    /// `unknown_channel`, `rejected`, `not_synced`, `no_key`, `not_found`, `internal`.
     pub code: String,
     /// Description for a person.
     pub message: String,
@@ -580,6 +643,82 @@ pub struct Message {
     pub hops: u8,
 }
 
+/// Derived state of an arbiter-mode lease contract.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Contract {
+    /// Message token of its declaration.
+    pub id: String,
+    /// Identity that declared the contract.
+    pub declared_by: String,
+    /// Display name.
+    pub name: String,
+    /// Identity whose log decides leases.
+    pub arbiter: String,
+    /// Concurrent leases per token.
+    pub slots: u16,
+    /// Lease duration in milliseconds.
+    pub lease_ms: u64,
+    /// Time to allow for clock disagreement in milliseconds.
+    pub margin_ms: u64,
+    /// Whether all known arbiter positions could be evaluated.
+    pub complete: bool,
+    /// Whether the arbiter is still a member.
+    pub arbiter_present: bool,
+    /// Per-resource state keyed by token name.
+    pub tokens: std::collections::BTreeMap<String, LeaseToken>,
+}
+
+/// The state of one resource in a lease contract.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LeaseToken {
+    /// Last fencing counter issued for this token.
+    pub counter: u64,
+    /// Grants still active in the part of the arbiter's log held here.
+    pub leases: Vec<Lease>,
+    /// Ungranted requests, by message token.
+    pub waiting: Vec<LeaseRequest>,
+}
+
+/// A grant still active in the arbiter's log.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Lease {
+    /// Message token of the grant.
+    pub grant: String,
+    /// Message token of the request it grants.
+    pub request: String,
+    /// Identity holding the lease.
+    pub holder: String,
+    /// Fencing counter for this grant of the token.
+    pub counter: u64,
+    /// When the lease ends by the arbiter's clock unless extended.
+    pub deadline_ms: u64,
+    /// Number of extensions granted.
+    pub extensions: u32,
+    /// Message token of an unanswered renewal request, if any.
+    pub renewal: Option<String>,
+    /// Whether a holder or an admin released it before the arbiter ended it.
+    pub released: Option<ReleaseReason>,
+}
+
+/// Release of a lease awaiting an end from its arbiter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseReason {
+    /// The holder released it.
+    Released,
+    /// An admin released it.
+    Forced,
+}
+
+/// A request waiting for a grant.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LeaseRequest {
+    /// Message token of the request.
+    pub request: String,
+    /// Identity that asked for a lease.
+    pub identity: String,
+}
+
 /// Result type of each operation, by the operation's `op` value. A name in
 /// braces is an object with that one field holding a list of the type.
 pub const RESULTS: &[(&str, &str)] = &[
@@ -607,6 +746,11 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("task_result", "Written"),
     ("task_cancel", "Written"),
     ("task_list", "{tasks: [Task]}"),
+    ("contract_declare", "Written"),
+    ("contract_list", "{contracts: [Contract]}"),
+    ("lease_request", "Written"),
+    ("lease_renew", "Written"),
+    ("lease_release", "Written"),
     ("card_set", "Written"),
     ("card_list", "{cards: [Card]}"),
 ];
@@ -633,6 +777,7 @@ pub fn schema() -> serde_json::Value {
             "Messages": schema_for!(Messages),
             "Addressed": schema_for!(Addressed),
             "Task": schema_for!(Task),
+            "Contract": schema_for!(Contract),
             "Card": schema_for!(Card),
         },
     })

@@ -127,7 +127,7 @@ Who works on a task is not a body of its own. It is a lease under a coordination
 
 ### Control entries
 
-`Acl`, `KeyRequest`, and `Card` are control entries (`Body::is_control`): channel state that every member needs in order to reach the same conclusions. Coordination contract entries will join this class.
+`Acl`, `KeyRequest`, `Card`, and `Contract` are control entries (`Body::is_control`). The arbiter's grants, extensions, and ends carry references to the entries they decide. A reader stops advancing derived lease state at an arbiter move with an unread dependency.
 
 - Every member and observer holds every key that protects control entries, whatever its history access (see `crypto.md`, "Read access").
 - Control entries refer to each other explicitly (ACL operations through `auth`), and a replica holds one back until the entries it refers to are present. A member that holds no conversation can therefore still evaluate them.

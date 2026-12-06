@@ -763,10 +763,23 @@ impl Channel {
             return None;
         };
         let envelope = &self.entries.get(id)?.envelope;
+        let role = if self.direct.is_some() {
+            Role::Writer
+        } else {
+            self.acl
+                .state_at(&envelope.auth)
+                .members
+                .get(&envelope.author)?
+                .role
+        };
+        if matches!(op, ContractOp::Request { .. }) && role < Role::Writer {
+            return None;
+        }
         Some(Move {
             id: id.clone(),
             author: envelope.author.clone(),
             timestamp_ms: envelope.timestamp_ms,
+            admin: role == Role::Admin,
             op,
         })
     }
@@ -826,8 +839,18 @@ impl Channel {
         }
     }
 
-    /// Derived state of every contract `reader` can read, in the order
-    /// their declarations were received.
+    /// Readable contract entries and their local order of receipt.
+    pub fn contract_positions(&self, reader: &PublicKey) -> BTreeMap<MsgId, usize> {
+        self.views
+            .get(reader)
+            .into_iter()
+            .flat_map(|view| view.contracts.iter())
+            .enumerate()
+            .map(|(position, id)| (id.clone(), position))
+            .collect()
+    }
+
+    /// Derived state of every contract `reader` can read, by declaration ID.
     pub fn contracts(&mut self, reader: &PublicKey, registry: &Registry) -> Vec<Contract> {
         let ids = self
             .views
@@ -839,11 +862,6 @@ impl Channel {
             .filter_map(|id| self.contract_move(reader, id, registry))
             .collect();
         let current = self.members();
-        let admins: BTreeSet<PublicKey> = current
-            .iter()
-            .filter(|(_, member)| member.role == Role::Admin)
-            .map(|(identity, _)| identity.clone())
-            .collect();
         let mut logs: BTreeMap<PublicKey, ArbiterLog> = BTreeMap::new();
         let mut out = Vec::new();
         for declared in &moves {
@@ -876,10 +894,10 @@ impl Channel {
                 &moves,
                 &logs[arbiter],
                 &|id| self.known(reader, id),
-                &admins,
                 present,
             ));
         }
+        out.sort_unstable_by(|left, right| left.id.cmp(&right.id));
         out
     }
 
@@ -1122,6 +1140,24 @@ impl Channel {
 
     pub fn is_direct(&self) -> bool {
         self.direct.is_some()
+    }
+
+    /// Whether the identity belongs to this channel.
+    pub fn has_member(&mut self, identity: &PublicKey) -> bool {
+        match &self.direct {
+            Some((a, b)) => identity == a || identity == b,
+            None => self.members().contains_key(identity),
+        }
+    }
+
+    /// Whether the identity may post content to this channel.
+    pub fn may_write(&mut self, identity: &PublicKey) -> bool {
+        if self.is_direct() {
+            return self.has_member(identity);
+        }
+        self.members()
+            .get(identity)
+            .is_some_and(|m| m.role >= Role::Writer)
     }
 
     /// Held entries that `theirs` lacks and that one of `readers` may be

@@ -134,6 +134,17 @@ pub enum Stored {
     Envelope(Signed<Envelope>),
     /// Proof that an author signed two entries for one log position.
     Fork(Signed<Envelope>, Signed<Envelope>),
+    /// A local standing policy to renew a request.
+    Renewal {
+        /// Identity holding the request.
+        identity: PublicKey,
+        /// Channel containing the request.
+        channel: ChannelId,
+        /// Entry that asked for the lease.
+        request: MsgId,
+        /// Whether to keep renewing the request.
+        enabled: bool,
+    },
 }
 
 /// Bound on what a node accepts from one owner in one channel.
@@ -514,8 +525,8 @@ impl Node {
         });
     }
 
-    /// Envelopes and fork proofs stored since the last call, in the order
-    /// they were accepted. A driver that appends them to durable storage
+    /// Envelopes, fork proofs, and local policies stored since the last
+    /// call. A driver that appends them to durable storage
     /// and passes them to [`Node::restore`] in the same order after a
     /// restart gets the same replicas, the same known forks, and the same
     /// read positions.
@@ -532,6 +543,12 @@ impl Node {
         match stored {
             Stored::Envelope(signed) => self.restore_envelope(&peer, signed),
             Stored::Fork(first, second) => self.on_fork(&peer, first, second),
+            Stored::Renewal {
+                identity,
+                channel,
+                request,
+                enabled,
+            } => self.set_renewing(&identity, &channel, &request, enabled),
         }
         self.outbox.truncate(outbox);
         self.stored.truncate(kept);
@@ -1240,9 +1257,7 @@ impl Node {
 
     /// Advances the node to `now_ms`. The driver calls this periodically.
     ///
-    /// Creates missing key epochs (see `maintain`). Reserved also for the
-    /// entries a node writes without its agent in the loop under coordination
-    /// contracts.
+    /// Creates missing key epochs and advances coordination contracts.
     pub fn tick(&mut self, now_ms: u64) {
         self.maintain(now_ms);
         self.coordinate(now_ms);
@@ -1283,8 +1298,11 @@ impl Node {
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
         let replica = self.replica(channel)?;
-        if !replica.is_direct() && !replica.members().contains_key(&declaration.arbiter) {
+        if !replica.has_member(&declaration.arbiter) {
             return Err(Error::UnknownContract);
         }
         let body = Body::Contract(ContractOp::Declare(declaration));
@@ -1306,7 +1324,13 @@ impl Node {
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
         self.contract(me, channel, contract)?;
+        if !self.replica(channel)?.may_write(me) {
+            return Err(Reject::Role.into());
+        }
         let body = Body::Contract(ContractOp::Request {
             contract: contract.clone(),
             token: token.to_owned(),
@@ -1328,6 +1352,9 @@ impl Node {
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
         let state = self.contract(me, channel, contract)?;
         let lease = state
             .tokens
@@ -1353,37 +1380,65 @@ impl Node {
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
-        let state = self.contract(me, channel, contract)?;
-        let named = state.tokens.values().any(|token| {
-            token.leases.iter().any(|lease| lease.request == *request)
-                || token
-                    .waiting
-                    .iter()
-                    .any(|waiting| waiting.request == *request)
-        });
-        if !named {
-            return Err(Error::NoLease);
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
         }
-        self.set_renewing(me, channel, request, false);
+        let state = self.contract(me, channel, contract)?;
+        let requester = state
+            .tokens
+            .values()
+            .find_map(|token| {
+                token
+                    .leases
+                    .iter()
+                    .map(|lease| (&lease.request, &lease.holder))
+                    .chain(
+                        token
+                            .waiting
+                            .iter()
+                            .map(|entry| (&entry.request, &entry.identity)),
+                    )
+                    .find_map(|(id, who)| (id == request).then_some(who))
+            })
+            .ok_or(Error::NoLease)?;
+        if requester != me
+            && !self
+                .replica(channel)?
+                .members()
+                .get(me)
+                .is_some_and(|m| m.role == Role::Admin)
+        {
+            return Err(Reject::Role.into());
+        }
         let body = Body::Contract(ContractOp::Release {
             contract: contract.clone(),
             request: request.clone(),
         });
-        self.author(me, channel, body, Some(idem), now_ms)
+        let id = self.author(me, channel, body, Some(idem), now_ms)?;
+        self.set_renewing(requester, channel, request, false);
+        Ok(id)
     }
 
     /// Sets whether the node renews the lease of `request` by itself.
     pub fn set_renewing(&mut self, me: &PublicKey, channel: &ChannelId, request: &MsgId, on: bool) {
         let key = (me.clone(), channel.clone(), request.clone());
-        if on {
-            self.renewing.insert(key);
+        let changed = if on {
+            self.renewing.insert(key)
         } else {
-            self.renewing.remove(&key);
+            self.renewing.remove(&key)
+        };
+        if changed {
+            self.stored.push(Stored::Renewal {
+                identity: me.clone(),
+                channel: channel.clone(),
+                request: request.clone(),
+                enabled: on,
+            });
         }
     }
 
     /// Requests whose lease the node renews by itself: identity, channel,
-    /// request. A driver stores them and sets them again after a restart.
+    /// request.
     pub fn renewing(&self) -> impl Iterator<Item = &(PublicKey, ChannelId, MsgId)> {
         self.renewing.iter()
     }
@@ -1406,6 +1461,10 @@ impl Node {
                 }
                 let members = replica.members();
                 let direct = replica.is_direct();
+                let positions = states
+                    .iter()
+                    .any(|state| state.declaration.arbiter == *me)
+                    .then(|| replica.contract_positions(me));
                 let may_hold = |identity: &PublicKey| {
                     direct
                         || members
@@ -1468,7 +1527,12 @@ impl Node {
                                 }
                             }
                         }
-                        for waiting in &token.waiting {
+                        let mut waiting_requests: Vec<_> = token.waiting.iter().collect();
+                        if let Some(positions) = &positions {
+                            waiting_requests
+                                .sort_unstable_by_key(|waiting| positions[&waiting.request]);
+                        }
+                        for waiting in waiting_requests {
                             if waiting.identity == *me {
                                 live.insert(waiting.request.clone());
                             }
@@ -1489,9 +1553,17 @@ impl Node {
                 }
                 // A request that is neither waiting nor held is over.
                 if states.iter().all(|state| state.complete) {
-                    self.renewing.retain(|(who, at, request)| {
-                        who != me || at != channel || live.contains(request)
-                    });
+                    let ended = self
+                        .renewing
+                        .iter()
+                        .filter_map(|(who, at, request)| {
+                            (who == me && at == channel && !live.contains(request))
+                                .then_some(request.clone())
+                        })
+                        .collect::<Vec<_>>();
+                    for request in ended {
+                        self.set_renewing(me, channel, &request, false);
+                    }
                 }
                 for op in ops {
                     // A failure leaves the move to the next call.

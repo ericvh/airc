@@ -6,4 +6,4 @@ Design: [docs/architecture.md](../../docs/architecture.md), [docs/trust.md](../.
 - Derived state (membership, contracts) is a function of the set of entries, independent of arrival order. A new derivation has a test that permutes arrival.
 - Every write takes an idempotency key; a retry with the same key writes once.
 - Tests: `tests/sim.rs` on the simulated network, with loss and partitions where ordering matters; `proptest` for resolvers. `tests/iroh.rs` covers the real transport on loopback.
-- Contracts (phase 4) are partly built. The roadmap lists what is missing.
+- Contract state follows the arbiter's log. The arbiter uses local receipt order to select waiting requests.

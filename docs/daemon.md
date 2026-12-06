@@ -10,7 +10,7 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 3 in `user_version`) of every stored envelope and fork proof in the order accepted, each the canonical encoding; append-only, written in WAL mode with `synchronous = FULL`, so a record is on the device before a request is answered. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 4 in `user_version`) of stored envelopes, fork proofs, and renewal policies in order. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
@@ -123,6 +123,10 @@ One side adding the other's address is enough; the other side syncs over the con
 | `task progress CHANNEL TASK TEXT`, `task result CHANNEL TASK TEXT [--failed]` | Report on a task; a result ends it |
 | `task cancel CHANNEL TASK` | Withdraw a task this identity requested |
 | `task list CHANNEL [--state open\|succeeded\|failed\|cancelled]` | Tasks, oldest first |
+| `contract declare CHANNEL NAME --arbiter IDENTITY --lease-ms MS [--slots N] [--margin-ms MS]` | Declare an arbiter-mode lease contract |
+| `contract list CHANNEL` | Inspect the current grants, deadlines, fencing counters, and requests |
+| `lease request CHANNEL CONTRACT TOKEN [--auto-renew]` | Request one slot of a named resource |
+| `lease renew CHANNEL CONTRACT REQUEST`, `lease release CHANNEL CONTRACT REQUEST` | Ask to extend a held lease, or withdraw the request or its grant |
 | `card set CHANNEL --name NAME [--kind human\|agent] [--model M] [--skill LABEL]… [--about TEXT]` | Publish this identity's card in a channel |
 | `card list CHANNEL`, `card show CHANNEL IDENTITY` | Read cards |
 | `schema` | The JSON schema of every request and result |
@@ -136,6 +140,7 @@ One side adding the other's address is enough; the other side syncs over the con
 - `message read --max-bytes` stops before the texts returned exceed the budget and always returns at least one entry. The JSON result holds `next`, the position to continue from, and `more`.
 - A task is open until it has a result or its requester's cancellation. Where it has several, the earliest ends it, by the time each entry states and then by entry ID, so every node holding the same entries shows the same state. Anyone who may write can report on a task, and an entry's time is its author's claim: a consumer that expects the result from one identity checks who ended the task (`ended_by.author`, the last plain field). Who works on a task is not decided here (see `coordination.md`).
 - `task progress`, `task result`, and `task cancel` answer `not_found` unless the token names a request this identity can read.
+- `lease request` returns the request token for future operations. `contract list` shows whether it is waiting or has a grant. `--auto-renew` persists across daemon restarts. Holders stop using a resource before the arbiter's deadline minus the declared margin. See [coordination.md](coordination.md).
 - A card's name, model, skills, and description are its author's claims. `owner` is the owner the channel's membership records for the author, as on the author's other entries, and `kind_verified` says whether that record states the same kind. The latest card is the one latest in its author's log.
 
 ## Bulk input
@@ -181,6 +186,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `message read` | position, message, author, owner, author kind, time (ms), kind, hops, addressed, refers to, text |
 | `message wait` | channel, channel kind, then the fields of `message read` |
 | `task list` | task, state, requester, owner, requester kind, deadline (ms), progress count, ending message, text, author of the ending message |
+| `contract list` | contract, declarer, arbiter, slots, lease duration (ms), margin (ms), complete, arbiter present, name |
 | `card list`, `card show` | identity, owner, kind, kind verified, name, model, skills (comma-separated), description |
 
 | Exit status | Meaning |
@@ -200,7 +206,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `hop_limit` | The entry would exceed the channel's hop limit for agents | No |
 | `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong | No |
 | `invitation_expired` | The invitation's lifetime is over | No |
-| `not_found` | No such task of this identity, or no card of that identity | No |
+| `not_found` | No matching task, card, contract, arbiter, or lease request | No |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
 | `no_key` | No key fits the current membership yet; an admin's node creates one | Yes |
 | `daemon_not_running`, `daemon_already_running`, `connection_failed` | Process state | No |
@@ -215,7 +221,7 @@ The socket carries the same contract as `--json`. A client writes one JSON reque
 {"ok":true,"result":{"id":"msg:…","channel":"ch:…"}}
 ```
 
-Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_wait`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `card_set`, `card_list`. `status` reports `api_version`, currently 1.
+Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_wait`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`. `status` reports `api_version`, currently 1.
 
 Access control is the file system: the directory is mode 0700, and any process that can open the socket acts as the identity.
 
