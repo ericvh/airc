@@ -24,6 +24,10 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 
 `airc init --protect` and `airc identity protect` encrypt the secret keys under a passphrase; `airc identity unprotect` stores them in the clear again.
 
+- `airc init --credential-store` creates an identity whose private keys are
+  held by the system credential store. `airc identity store` moves an
+  existing identity's signing, KEM, and endpoint secrets there. The public
+  keys and a credential reference remain in `keys.json`.
 - `airc identity protect --keyring` encrypts under a random 256-bit passphrase and keeps it in the operating system's credential store (macOS Keychain, Windows Credential Manager, Secret Service), under service `airc` and the identity as account. `identity protect` without the flag and `identity unprotect` delete that entry.
 - The passphrase is read from `--passphrase-file FILE`, else from the file named by `$AIRC_PASSPHRASE_FILE`, else from the credential store, else from a prompt when stdin and stderr are terminals. It is never taken from an argument or from the value of an environment variable. `--no-input` disables the prompt.
 - The key is derived with Argon2id (64 MiB, 3 passes; the parameters are stored in the file) and the secrets are sealed with the suite AEAD. The public keys beside them are bound as associated data.
@@ -59,6 +63,12 @@ airc daemon run --dns-discovery discovery.example.org
 ```
 
 `daemon run` stays in the foreground and writes one line to stderr when the socket accepts requests. It stops on `airc daemon stop`, SIGINT, or SIGTERM. Every 500 ms it advances the node; every 2 s it starts a sync round with each peer that was added by address or has a connection open.
+
+On Windows the API uses a randomly named local pipe recorded in
+`daemon.pipe` while the daemon runs. A file lock on `daemon.lock` grants
+one daemon ownership of the directory. The pipe permits the owner and Local
+System. State files inherit permissions from the state directory. Use an
+account-private state directory.
 
 Sharing is off by default. With `--share-known-peers`, any endpoint that can
 establish an authenticated connection may request up to 32 addresses from

@@ -1,4 +1,5 @@
 use std::sync::mpsc::{self, Receiver, Sender};
+#[cfg(unix)]
 use std::time::Duration;
 
 use airc_daemon::{
@@ -98,13 +99,7 @@ impl Worker {
             .name("airc-gui daemon".into())
             .spawn(move || {
                 while let Ok(query) = queued.recv() {
-                    let client = Client::connect(&paths).and_then(|client| {
-                        let socket = client.handle()?;
-                        let timeout = Some(Duration::from_secs(6));
-                        socket.set_read_timeout(timeout)?;
-                        socket.set_write_timeout(timeout)?;
-                        Ok(client)
-                    });
+                    let client = Client::connect(&paths).and_then(configure);
                     let event = match query {
                         Query::Workspace => Event::Workspace(on(client, workspace)),
                         Query::Group(channel) => {
@@ -157,6 +152,19 @@ impl Worker {
             })?;
         Ok(Self { commands, events })
     }
+}
+
+fn configure(client: Client) -> Result<Client, Error> {
+    // Unix streams support blocking I/O timeouts. The Windows local
+    // transport provides its own named-pipe implementation.
+    #[cfg(unix)]
+    {
+        let socket = client.handle()?;
+        let timeout = Some(Duration::from_secs(6));
+        socket.set_read_timeout(timeout)?;
+        socket.set_write_timeout(timeout)?;
+    }
+    Ok(client)
 }
 
 fn on<T>(

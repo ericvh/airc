@@ -37,6 +37,7 @@ fn start(runtime: &tokio::runtime::Runtime, paths: &Paths) -> Client {
     }));
     wait.recv_timeout(Duration::from_secs(10)).unwrap();
     let client = Client::connect(paths).unwrap();
+    #[cfg(unix)]
     client
         .handle()
         .unwrap()
@@ -210,10 +211,12 @@ fn wait_api(client: &mut Client, request: Request, field: &str) {
 
 #[test]
 fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
-    let root = tempfile::Builder::new()
-        .prefix("airc-gui-")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let mut temporary = tempfile::Builder::new();
+    temporary.prefix("airc-gui-");
+    #[cfg(unix)]
+    let root = temporary.tempdir_in("/tmp").unwrap();
+    #[cfg(not(unix))]
+    let root = temporary.tempdir().unwrap();
     let owner = state(root.path(), "owner");
     let observer = state(root.path(), "observer");
     let agent = state(root.path(), "agent");

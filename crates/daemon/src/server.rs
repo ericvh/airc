@@ -14,12 +14,12 @@ use airc_proto::{
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::api::{self, Request, Response};
 use crate::identity::{self, Identity};
+use crate::local;
 use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Saved};
 use crate::text;
 
@@ -1758,8 +1758,8 @@ impl Shared {
         }
     }
 
-    async fn serve(self: Arc<Self>, stream: UnixStream) {
-        let (reader, mut writer) = stream.into_split();
+    async fn serve(self: Arc<Self>, stream: local::Stream) {
+        let (reader, mut writer) = tokio::io::split(stream);
         let mut lines = BufReader::new(reader).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             let outcome = match serde_json::from_str::<Request>(&line) {
@@ -1802,12 +1802,13 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let keys = Keys::load(&paths, options.passphrase.as_ref())?;
     let saved = Saved::load(&paths)?;
 
-    // The socket is the lock: a daemon that answers on it owns the directory.
-    let socket = paths.socket();
-    if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
-        return Err(Error::Running(paths.dir.clone()));
-    }
-    let _ = std::fs::remove_file(&socket);
+    let listener = local::Listener::bind(&paths).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AddrInUse {
+            Error::Running(paths.dir.clone())
+        } else {
+            Error::Socket(error)
+        }
+    })?;
     let (journal, contents) = Journal::open(&paths)?;
 
     let transport = Transport::bind(Config {
@@ -1863,7 +1864,6 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         }
     }
 
-    let listener = UnixListener::bind(&socket).map_err(Error::Socket)?;
     let shared = Arc::new(Shared {
         core: Mutex::new(Core {
             node,
@@ -1882,8 +1882,8 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
 
     let mut timer = tokio::time::interval(TICK);
     let mut ticks = 0u32;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .map_err(Error::Socket)?;
+    let shutdown = crate::shutdown_signal().map_err(Error::Socket)?;
+    tokio::pin!(shutdown);
     loop {
         tokio::select! {
             datagram = shared.transport.recv() => match datagram {
@@ -1902,20 +1902,18 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                 }
             }
             connection = listener.accept() => {
-                if let Ok((stream, _)) = connection {
+                if let Ok(stream) = connection {
                     tokio::spawn(Arc::clone(&shared).serve(stream));
                 }
             }
             _ = shared.stop.notified() => break,
-            _ = tokio::signal::ctrl_c() => break,
-            _ = terminate.recv() => break,
+            _ = &mut shutdown => break,
         }
         shared.admit();
         shared.flush();
     }
     shared.flush();
     drop(listener);
-    let _ = std::fs::remove_file(&socket);
     shared.transport.close().await;
     Ok(())
 }

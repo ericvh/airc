@@ -11,13 +11,11 @@
 //! author, the owner answerable for the author, and the kind the owner
 //! asserts. No tool acts on the content of an entry.
 
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use airc_daemon::api::{self, Request};
-use airc_daemon::client::{self, Client};
+use airc_daemon::client;
 use airc_daemon::state::Paths;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
@@ -652,19 +650,9 @@ fn waits(request: &Request) -> bool {
 
 /// Runs a request against the daemon and returns the tool result. A
 /// failure of the operation is a result with `isError`, which the calling
-/// model can read. `opened` is given a handle on the connection.
-fn run(
-    paths: &Paths,
-    tool: &Tool,
-    request: &Request,
-    opened: impl FnOnce(UnixStream),
-) -> CallToolResult {
-    let answer = Client::connect(paths).and_then(|mut client| {
-        if let Ok(handle) = client.handle() {
-            opened(handle);
-        }
-        client.call(request)
-    });
+/// model can read.
+async fn run(paths: &Paths, tool: &Tool, request: &Request) -> CallToolResult {
+    let answer = client::call(paths, request).await;
     match answer {
         Ok(mut result) => {
             let mut content = Vec::new();
@@ -748,7 +736,7 @@ impl ServerHandler for Server {
             Ok(request) => request,
             Err(refused) => return Ok(refused.into()),
         };
-        let slot = if waits(&request) {
+        let _slot = if waits(&request) {
             if self.waiting.fetch_add(1, Ordering::SeqCst) >= MAX_WAITING {
                 self.waiting.fetch_sub(1, Ordering::SeqCst);
                 let busy = failed("busy", "too many calls are waiting; retry later", true);
@@ -758,30 +746,11 @@ impl ServerHandler for Server {
         } else {
             None
         };
-        // The daemon client blocks. A cancelled call is ended by closing
-        // its connection; the protocol layer then drops its answer.
-        let connection: Arc<Mutex<Option<UnixStream>>> = Arc::default();
-        let (paths, held) = (self.paths.clone(), connection.clone());
-        let call = tokio::task::spawn_blocking(move || {
-            let _slot = slot;
-            run(&paths, tool, &request, |handle| {
-                *held.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
-            })
-        });
-        tokio::pin!(call);
         let outcome = tokio::select! {
-            outcome = &mut call => outcome,
-            () = context.ct.cancelled() => {
-                let handle = connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
-                if let Some(handle) = handle {
-                    let _ = handle.shutdown(Shutdown::Both);
-                }
-                call.await
-            }
+            outcome = run(&self.paths, tool, &request) => outcome,
+            () = context.ct.cancelled() => failed("io", "the request was cancelled", true),
         };
-        outcome
-            .map(CallToolResponse::from)
-            .map_err(|error| ErrorData::internal_error(error.to_string(), None))
+        Ok(outcome.into())
     }
 }
 

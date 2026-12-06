@@ -1,6 +1,6 @@
 //! The local API.
 //!
-//! A client connects to the Unix socket and writes one JSON request per
+//! A client connects to the local socket or named pipe and writes one JSON request per
 //! line. The daemon answers each with one line:
 //! `{"ok":true,"result":…}` or
 //! `{"ok":false,"error":{"code":…,"message":…,"retryable":…}}`.

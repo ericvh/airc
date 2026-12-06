@@ -42,6 +42,7 @@ impl From<state::Error> for Failure {
             state::Error::Delegation(_) => "delegation",
             state::Error::Locked(_) => "keys_locked",
             state::Error::Passphrase => "wrong_passphrase",
+            state::Error::CredentialStore(_) => "keyring",
             state::Error::Initialized(_) => "already_initialized",
             state::Error::Uninitialized(_) => "not_initialized",
             _ => "state_directory",

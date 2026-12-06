@@ -21,11 +21,12 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `tempfile` 3 | `airc-daemon`, `airc-cli` | Atomic state replacement and attachment downloads that leave existing files intact | Hand-written temporary names and renames |
 | `etcetera` 0.11 | `airc-daemon` | Default state directory by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
 | `secrecy` 0.10 | `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
-| `keyring` 4 | `airc-cli` | `identity protect --keyring`: the passphrase in the macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; new option |
+| `keyring` 4 | `airc-daemon`, `airc-cli` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
 | `hex` 0.4 | `airc-daemon` | Hex in tokens | A hand-written encoder and decoder |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and conversation views | Hand-written civil-date arithmetic |
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-daemon`, `airc-cli` | Daemon diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
 | `tokio` | `airc-net`, `airc-daemon`, `airc-mcp`, `airc-gui` tests | Runtime for iroh, `rmcp`, and in-process test daemons | — |
+| `interprocess` 2.4, `widestring` 1 | `airc-daemon` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
 | `iroh` | `airc-net` | Transport: QUIC, hole punching, relays | — |
 | `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |
 | `serde`, `serde_json`, `postcard`, `thiserror` | several, including `postcard` in `airc-net` | Encoding, errors, and peer discovery replies | — |
