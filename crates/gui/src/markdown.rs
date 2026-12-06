@@ -1,146 +1,272 @@
-//! Presentation-only Markdown for messages. Links remain literal text.
+//! CommonMark presentation. Links and HTML are inert and images are handled only as signed attachments.
 
 use egui::{Color32, FontFamily, FontId, Stroke, TextFormat, text::LayoutJob};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-use crate::theme::{ACCENT, BORDER, MUTED, SURFACE, TEXT};
+use crate::{identifiers, theme};
+use theme::{ACCENT, MUTED, SURFACE, TEXT};
 
 pub(crate) fn layout(text: &str, width: f32) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = width;
-    let style = TextFormat::simple(FontId::proportional(14.0), TEXT);
-    if !text
-        .bytes()
-        .any(|byte| matches!(byte, b'*' | b'+' | b'~' | b'`' | b'[' | b'>' | b'#' | b'-'))
-    {
-        job.append(text, 0.0, style);
-        return job;
+    let mut view = Renderer::default();
+    view.job.wrap.max_width = width;
+    let options =
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        match event {
+            Event::Start(tag) => view.start(tag),
+            Event::End(tag) => view.end(tag),
+            Event::Text(value) => {
+                if view.block_code {
+                    view.write_code(&value);
+                } else {
+                    view.inline(
+                        &value,
+                        text.get(range).is_some_and(|source| source.contains("\\+")),
+                    );
+                }
+            }
+            Event::Code(value) => view.write_code(&value),
+            Event::SoftBreak | Event::HardBreak => {
+                view.line_break(1);
+            }
+            Event::Html(value) | Event::InlineHtml(value) => view.write(&value, view.style()),
+            Event::TaskListMarker(true) => view.write("☑  ", view.style()),
+            Event::TaskListMarker(false) => view.write("☐  ", view.style()),
+            Event::Rule => {
+                view.line_break(2);
+                view.write(
+                    "──────────",
+                    TextFormat::simple(FontId::monospace(13.0), MUTED),
+                );
+                view.line_break(2);
+            }
+            Event::InlineMath(value)
+            | Event::DisplayMath(value)
+            | Event::FootnoteReference(value) => {
+                view.write_code(&value);
+            }
+        }
     }
-    let mut fence = false;
-    let mut first = true;
-    for line in text.split('\n') {
-        if line.trim() == "```" {
-            fence = !fence;
-            continue;
+    view.job
+}
+
+#[derive(Default)]
+struct Renderer<'a> {
+    job: LayoutJob,
+    strong: usize,
+    emphasis: usize,
+    strike: usize,
+    heading: Option<HeadingLevel>,
+    quote: usize,
+    lists: Vec<Option<u64>>,
+    links: Vec<(pulldown_cmark::CowStr<'a>, usize)>,
+    block_code: bool,
+    table_header: bool,
+    table_cell: usize,
+    pending_break: usize,
+}
+
+impl<'a> Renderer<'a> {
+    fn start(&mut self, tag: Tag<'a>) {
+        match tag {
+            Tag::Heading { level, .. } => self.heading = Some(level),
+            Tag::BlockQuote(_) => {
+                self.line_break(1);
+                self.quote += 1;
+            }
+            Tag::List(start) => {
+                self.line_break(1);
+                self.lists.push(start);
+            }
+            Tag::Item => {
+                self.line_break(1);
+                let indent = "  ".repeat(self.lists.len().saturating_sub(1));
+                let marker = match self.lists.last_mut() {
+                    Some(Some(number)) => {
+                        let marker = format!("{indent}{number}.  ");
+                        *number = number.saturating_add(1);
+                        marker
+                    }
+                    _ => format!("{indent}•  "),
+                };
+                self.write(&marker, self.style());
+            }
+            Tag::CodeBlock(_) => {
+                self.line_break(1);
+                self.block_code = true;
+            }
+            Tag::Emphasis => self.emphasis += 1,
+            Tag::Strong => self.strong += 1,
+            Tag::Strikethrough => self.strike += 1,
+            Tag::Link { dest_url, .. } => {
+                self.flush_break();
+                self.links.push((dest_url, self.job.text.len()));
+            }
+            Tag::Image { .. } => self.write("[Image] ", self.style()),
+            Tag::TableHead => {
+                self.table_header = true;
+                self.table_cell = 0;
+            }
+            Tag::TableRow => self.table_cell = 0,
+            Tag::TableCell => {
+                if self.table_cell != 0 {
+                    self.write(
+                        "  │  ",
+                        TextFormat::simple(FontId::proportional(14.0), MUTED),
+                    );
+                }
+                self.table_cell += 1;
+            }
+            _ => {}
         }
-        if !first {
-            job.append("\n", 0.0, style.clone());
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Heading(_) => {
+                self.heading = None;
+                self.line_break(2);
+            }
+            TagEnd::Paragraph => {
+                self.line_break(if self.lists.is_empty() && self.quote == 0 {
+                    2
+                } else {
+                    1
+                });
+            }
+            TagEnd::BlockQuote(_) => {
+                self.quote -= 1;
+                self.line_break(1);
+            }
+            TagEnd::List(_) => {
+                self.lists.pop();
+                self.line_break(1);
+            }
+            TagEnd::CodeBlock => {
+                self.block_code = false;
+                self.line_break(2);
+            }
+            TagEnd::Emphasis => self.emphasis -= 1,
+            TagEnd::Strong => self.strong -= 1,
+            TagEnd::Strikethrough => self.strike -= 1,
+            TagEnd::Link => {
+                if let Some((url, offset)) = self.links.pop()
+                    && self.job.text.get(offset..) != Some(url.as_ref())
+                {
+                    let style = TextFormat::simple(FontId::proportional(12.0), MUTED);
+                    self.write(" (", style.clone());
+                    self.write(&url, style.clone());
+                    self.write(")", style);
+                }
+            }
+            TagEnd::TableHead => {
+                self.table_header = false;
+                self.line_break(1);
+            }
+            TagEnd::Item | TagEnd::TableRow | TagEnd::Table => self.line_break(1),
+            _ => {}
         }
-        first = false;
-        if fence {
-            job.append(line, 0.0, code(&style));
-            continue;
+    }
+
+    fn line_break(&mut self, count: usize) {
+        self.pending_break = self.pending_break.max(count);
+    }
+
+    fn flush_break(&mut self) {
+        let count = std::mem::take(&mut self.pending_break);
+        if !self.job.text.is_empty() {
+            let trailing = self
+                .job
+                .text
+                .bytes()
+                .rev()
+                .take_while(|byte| *byte == b'\n')
+                .count();
+            let style = self.style();
+            for _ in trailing..count {
+                self.job.append("\n", 0.0, style.clone());
+            }
         }
-        let (line, lead, format) = if let Some(rest) = line.strip_prefix("> ") {
-            (
-                rest,
-                "│  ",
-                TextFormat {
-                    color: MUTED,
-                    ..style.clone()
-                },
-            )
-        } else if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
-            (rest, "•  ", style.clone())
-        } else if let Some(rest) = line.strip_prefix("## ").or_else(|| line.strip_prefix("# ")) {
-            (
-                rest,
-                "",
-                TextFormat {
-                    font_id: FontId::new(18.0, crate::theme::bold_family()),
-                    ..strong(&style)
-                },
-            )
+        if self.quote != 0 && (self.job.text.is_empty() || self.job.text.ends_with('\n')) {
+            let marker = "│  ".repeat(self.quote);
+            self.job.append(
+                &marker,
+                0.0,
+                TextFormat::simple(FontId::proportional(14.0), MUTED),
+            );
+        }
+    }
+
+    fn write(&mut self, text: &str, style: TextFormat) {
+        self.flush_break();
+        identifiers::append(&mut self.job, &theme::literal(text, true), &style);
+    }
+
+    fn write_code(&mut self, text: &str) {
+        let style = self.code_style();
+        if text.contains('\t') {
+            self.write(&text.replace('\t', "    "), style);
         } else {
-            (line, "", style.clone())
+            self.write(text, style);
+        }
+    }
+
+    fn inline(&mut self, mut text: &str, escaped: bool) {
+        let style = self.style();
+        if !escaped {
+            while let Some((before, marked)) = text.split_once("++")
+                && let Some((value, after)) = marked.split_once("++")
+                && !value.trim().is_empty()
+            {
+                self.write(before, style.clone());
+                self.write(
+                    value,
+                    TextFormat {
+                        underline: Stroke::new(1.0_f32, style.color),
+                        ..style.clone()
+                    },
+                );
+                text = after;
+            }
+        }
+        if !text.is_empty() {
+            self.write(text, style);
+        }
+    }
+
+    fn style(&self) -> TextFormat {
+        let size = match self.heading {
+            Some(HeadingLevel::H1) => 21.0,
+            Some(HeadingLevel::H2) => 18.0,
+            Some(_) => 16.0,
+            None => 14.0,
         };
-        job.append(lead, 0.0, format.clone());
-        inline(&mut job, line, &format);
-    }
-    job
-}
-
-fn strong(style: &TextFormat) -> TextFormat {
-    TextFormat {
-        font_id: FontId::new(style.font_id.size, crate::theme::bold_family()),
-        color: Color32::WHITE,
-        ..style.clone()
-    }
-}
-
-fn code(style: &TextFormat) -> TextFormat {
-    TextFormat {
-        font_id: FontId::new(style.font_id.size, FontFamily::Monospace),
-        background: SURFACE,
-        ..style.clone()
-    }
-}
-
-fn inline(job: &mut LayoutJob, mut line: &str, base: &TextFormat) {
-    let after_last_link = line.rfind(')').map_or(line.len(), |at| line.len() - at - 1);
-    while let Some(start) = line.find(['*', '+', '~', '`', '[']) {
-        job.append(&line[..start], 0.0, base.clone());
-        line = &line[start..];
-        if line.len() > after_last_link
-            && let Some(rest) = line.strip_prefix('[')
-            && let Some((label, destination)) = rest.split_once("](")
-            && let Some((url, tail)) = destination.split_once(')')
-            && !label.is_empty()
-            && !url.is_empty()
-        {
-            job.append(
-                label,
-                0.0,
-                TextFormat {
-                    underline: Stroke::new(1.0_f32, ACCENT),
-                    color: ACCENT,
-                    ..base.clone()
-                },
-            );
-            job.append(" (", 0.0, base.clone());
-            job.append(
-                url,
-                0.0,
-                TextFormat {
-                    color: MUTED,
-                    ..base.clone()
-                },
-            );
-            job.append(")", 0.0, base.clone());
-            line = tail;
-            continue;
+        let mut style = TextFormat::simple(
+            FontId::proportional(size),
+            if self.quote > 0 { MUTED } else { TEXT },
+        );
+        if self.strong != 0 || self.heading.is_some() || self.table_header {
+            style.font_id = FontId::new(size, theme::bold_family());
+            style.color = Color32::WHITE;
         }
-        let marker = ["**", "++", "~~", "*", "`"]
-            .into_iter()
-            .find(|marker| line.starts_with(marker));
-        if let Some(marker) = marker
-            && let Some((inner, tail)) = line[marker.len()..].split_once(marker)
-            && !inner.trim().is_empty()
-        {
-            let style = match marker {
-                "**" => strong(base),
-                "++" => TextFormat {
-                    underline: Stroke::new(1.0_f32, BORDER.gamma_multiply(2.1)),
-                    ..base.clone()
-                },
-                "~~" => TextFormat {
-                    strikethrough: Stroke::new(1.0_f32, MUTED),
-                    ..base.clone()
-                },
-                "*" => TextFormat {
-                    italics: true,
-                    ..base.clone()
-                },
-                "`" => code(base),
-                _ => unreachable!("known Markdown marker"),
-            };
-            job.append(inner, 0.0, style);
-            line = tail;
-        } else {
-            job.append(&line[..1], 0.0, base.clone());
-            line = &line[1..];
+        style.italics = self.emphasis != 0;
+        if self.strike != 0 {
+            style.strikethrough = Stroke::new(1.0_f32, style.color);
+        }
+        if !self.links.is_empty() {
+            style.color = ACCENT;
+            style.underline = Stroke::new(1.0_f32, ACCENT);
+        }
+        style
+    }
+
+    fn code_style(&self) -> TextFormat {
+        TextFormat {
+            font_id: FontId::new(13.0, FontFamily::Monospace),
+            background: SURFACE,
+            ..self.style()
         }
     }
-    job.append(line, 0.0, base.clone());
 }
 
 #[cfg(test)]
@@ -148,15 +274,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn styles_chat_text_and_leaves_link_destinations_inert() {
-        let job = layout(
-            "> **review** the [build](https://example.test)\n```\na * b\n```",
-            300.0,
+    fn renders_nested_emphasis_lists_code_and_inert_links() {
+        let source = "> **review *now*** the [build](https://example.test)\n\n3. First\n4. Second\n\n~~~rust\na * b\n~~~";
+        let job = layout(source, 300.0);
+        assert!(
+            job.text
+                .contains("│  review now the build (https://example.test)")
         );
-        assert_eq!(
-            job.text,
-            "│  review the build (https://example.test)\na * b"
-        );
+        assert!(job.text.contains("3.  First\n4.  Second"));
+        assert!(job.text.contains("a * b"));
+        assert!(job.sections.iter().any(|section| section.format.italics));
         assert!(
             job.sections
                 .iter()
@@ -167,5 +294,17 @@ mod tests {
                 .iter()
                 .any(|section| section.format.font_id.family == FontFamily::Monospace)
         );
+    }
+
+    #[test]
+    fn preserves_literal_html_and_only_renders_markdown_images_as_labels() {
+        let job = layout(
+            "++underlined++ ![preview](https://example.test/external.png)\n\n<b>literal</b> &rlm;",
+            320.0,
+        );
+        assert!(job.text.contains("underlined [Image] preview"));
+        assert!(job.text.contains("<b>literal</b>"));
+        assert!(!job.text.contains('\u{200f}'));
+        assert!(!job.text.contains("external.png"));
     }
 }

@@ -9,6 +9,8 @@ use airc_daemon::{
 };
 use serde::Deserialize;
 
+use crate::previews;
+
 pub(crate) const PAGE_SIZE: usize = 80;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -124,12 +126,17 @@ pub(crate) enum Event {
     Jump(u64, Target, Result<api::MessageContext, Error>),
     Mentions(Result<api::MentionResults, Error>),
     MentionRead(String, Result<(), Error>),
+    Preview(
+        previews::Key,
+        Result<egui::TextureHandle, previews::ErrorKind>,
+    ),
 }
 
 pub(crate) struct Worker {
     pub commands: Sender<Query>,
     pub events: Receiver<Event>,
     pub lookups: Sender<Query>,
+    pub previews: Sender<previews::Key>,
 }
 
 impl Worker {
@@ -221,10 +228,24 @@ impl Worker {
                     }
                 })?;
         }
+        let (previews, image_requests) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("airc-gui image previews".into())
+            .spawn(move || {
+                while let Ok(key) = image_requests.recv() {
+                    let result =
+                        previews::load(&ctx, Client::connect(&paths).and_then(configure), &key);
+                    if results.send(Event::Preview(key, result)).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+            })?;
         Ok(Self {
             commands,
             events,
             lookups,
+            previews,
         })
     }
 }

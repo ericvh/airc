@@ -5,6 +5,7 @@ use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
 use jiff::{civil::Date, tz::TimeZone};
 
 use crate::message::{Action, Row};
+use crate::previews;
 use crate::theme::{self, BORDER, MUTED};
 
 const ESTIMATE: f32 = 77.0;
@@ -235,6 +236,7 @@ impl Timeline {
         ui: &mut Ui,
         names: &HashMap<String, String>,
         can_reply: bool,
+        mut previews: Option<previews::View<'_>>,
     ) -> Option<Action> {
         let width = ui.available_width().floor().max(160.0);
         let scale = ui.ctx().pixels_per_point();
@@ -300,6 +302,12 @@ impl Timeline {
                             self.builds += 1;
                         }
                     }
+                    if let Some(view) = previews.as_ref() {
+                        measured |= self
+                            .rows
+                            .get_mut(&message.position)
+                            .is_some_and(|row| row.fit_previews(message, view));
+                    }
                 }
             }
             if measured {
@@ -355,7 +363,9 @@ impl Timeline {
                     let rect = Rect::from_min_size(top_left, vec2(width, row.height));
                     if rect.intersects(ui.clip_rect()) {
                         let highlighted = self.highlight.as_ref() == Some(&item.id);
-                        action = row.show(ui, rect, item, can_reply, highlighted).or(action);
+                        action = row
+                            .show(ui, rect, item, can_reply, highlighted, previews.as_mut())
+                            .or(action);
                     }
                 }
             }

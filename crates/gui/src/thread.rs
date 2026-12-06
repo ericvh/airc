@@ -9,7 +9,7 @@ use crate::app::Draft;
 use crate::daemon::{Stream, ThreadKey};
 use crate::icons::Icon;
 use crate::timeline::Timeline;
-use crate::{composer, message, theme};
+use crate::{composer, message, previews, theme};
 
 pub(crate) struct Thread {
     pub key: ThreadKey,
@@ -75,6 +75,7 @@ impl Thread {
         draft: Option<&mut Draft>,
         can_write: bool,
         pending: bool,
+        cache: &mut previews::Cache,
     ) -> Option<Action> {
         let heading = ui
             .horizontal(|ui| {
@@ -154,7 +155,15 @@ impl Thread {
             }
             ui.separator();
             self.timeline
-                .show(ui, names, can_write && !pending)
+                .show(
+                    ui,
+                    names,
+                    can_write && !pending,
+                    Some(previews::View {
+                        cache,
+                        channel: &self.key.stream.channel,
+                    }),
+                )
                 .map(Action::Message)
         } else if self.error.is_none() {
             ui.spinner();

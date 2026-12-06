@@ -8,6 +8,7 @@ use egui::{
 
 use crate::daemon::{Detail, Details, Group, Stream};
 use crate::icons::Icon;
+use crate::identifiers;
 use crate::theme::{self, ACCENT, HOVER, MUTED, SELECTED, TEXT, WARNING, caption, literal, short};
 
 pub(crate) const FILTER_ID: &str = "channel-filter";
@@ -428,11 +429,7 @@ impl Sidebar {
                                 7.0
                             };
                             let left = x + 23.0;
-                            let mut job = egui::text::LayoutJob::simple_singleline(
-                                title.clone(),
-                                FontId::proportional(13.0),
-                                color,
-                            );
+                            let mut job = identifiers::label(title, 13.0, color);
                             job.wrap.max_width = (rect.right() - left - suffix).max(10.0);
                             job.wrap.max_rows = 1;
                             job.wrap.break_anywhere = true;
@@ -442,7 +439,9 @@ impl Sidebar {
                                 label,
                                 color,
                             );
-                            let response = response.on_hover_text(title);
+                            let response = response.on_hover_ui(|ui| {
+                                ui.label(identifiers::label(title, 12.0, TEXT));
+                            });
                             if response.clicked() {
                                 action = Some(NavAction::Select(target.clone()));
                             }
@@ -589,9 +588,13 @@ impl Inspector {
                                 if ui
                                     .add_sized(
                                         [width - menu, 24.0],
-                                        Button::new(RichText::new(&row.title).strong())
-                                            .frame(false)
-                                            .truncate(),
+                                        Button::new(identifiers::styled(
+                                            &row.title,
+                                            FontId::new(13.0, theme::bold_family()),
+                                            TEXT,
+                                        ))
+                                        .frame(false)
+                                        .truncate(),
                                     )
                                     .clicked()
                                 {
@@ -623,7 +626,10 @@ impl Inspector {
                                     });
                                 }
                             });
-                            ui.add(egui::Label::new(caption(&row.summary)).truncate());
+                            ui.add(
+                                egui::Label::new(identifiers::label(&row.summary, 12.0, MUTED))
+                                    .truncate(),
+                            );
                         });
                     });
                 }

@@ -15,8 +15,10 @@ use crate::daemon::{
 use crate::dialog::{Content, Dialog, DialogAction, InviteForm, Retry, SubEdit};
 use crate::discovery::{Finder, FinderAction};
 use crate::icons::Icon;
+use crate::identifiers;
 use crate::message;
 use crate::panels::{self, InfoAction, Inspector, NavAction, RailAction, Scope, Sidebar};
+use crate::previews;
 use crate::theme::{
     self, ACCENT, BACKGROUND, BORDER, ERROR, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal,
     short,
@@ -61,6 +63,7 @@ struct App {
     details_open: bool,
     inspector: Inspector,
     timeline: Timeline,
+    previews: previews::Cache,
     page_error: Option<String>,
     filter: String,
     scope: Scope,
@@ -211,6 +214,9 @@ impl Chat {
         for action in actions {
             self.act(action);
         }
+        if let Some(worker) = &self.worker {
+            self.app.previews.dispatch(&worker.previews);
+        }
         self.poll(ctx);
     }
 
@@ -314,6 +320,7 @@ impl Chat {
 
     fn handle(&mut self, event: Event) {
         match event {
+            Event::Preview(key, result) => self.app.previews.complete(key, result),
             Event::Workspace(result) => {
                 self.workspace_poll.busy = false;
                 match result {
@@ -1003,6 +1010,7 @@ impl Chat {
                 draft,
                 can_write,
                 self.app.pending_write.is_some(),
+                &mut self.app.previews,
             ) {
                 actions.push(Action::Thread(action));
             }
@@ -1225,7 +1233,15 @@ impl Chat {
             panels::empty(ui, title, description);
             return;
         }
-        if let Some(action) = self.app.timeline.show(ui, &self.app.names, can_write) {
+        let previews = previews::View {
+            cache: &mut self.app.previews,
+            channel: &stream.channel,
+        };
+        if let Some(action) = self
+            .app
+            .timeline
+            .show(ui, &self.app.names, can_write, Some(previews))
+        {
             actions.push(Action::Message(action));
         }
         if self.app.online
@@ -1280,10 +1296,16 @@ impl Chat {
                         Layout::left_to_right(Align::Center),
                         |ui| {
                             ui.add(
-                                egui::Label::new(RichText::new(heading).size(20.0).strong())
-                                    .truncate(),
+                                egui::Label::new(identifiers::styled(
+                                    heading,
+                                    egui::FontId::new(20.0, theme::bold_family()),
+                                    theme::TEXT,
+                                ))
+                                .truncate(),
                             )
-                            .on_hover_text(heading)
+                            .on_hover_ui(|ui| {
+                                ui.label(identifiers::label(heading, 12.0, theme::TEXT));
+                            })
                         },
                     );
                     if is_group {

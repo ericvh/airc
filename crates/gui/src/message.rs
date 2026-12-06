@@ -3,8 +3,8 @@ use std::{collections::HashMap, sync::Arc};
 use airc_daemon::api::{EmojiReaction, Message, MessageActivity};
 use jiff::tz::TimeZone;
 
-use crate::emoji;
 use crate::icons::{Control, Icon};
+use crate::{emoji, identifiers, previews};
 use egui::{Align2, Color32, FontId, Galley, Rect, RichText, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::theme::{
@@ -150,6 +150,7 @@ pub(crate) struct Row {
     reference: Option<&'static str>,
     pub height: f32,
     activity: Option<RowActivity>,
+    attachments: previews::Layout,
 }
 
 struct RowActivity {
@@ -195,12 +196,17 @@ impl Row {
             FontId::proportional(11.5),
             MUTED,
         );
+        let markdown = matches!(
+            kind,
+            Kind::Chat | Kind::Request | Kind::Progress | Kind::Result
+        );
         let body = match kind {
             Kind::Mention => presentation.fallback.to_owned(),
             Kind::Card if !message.text.is_empty() => {
                 format!("Updated profile to {}", literal(&message.text, false))
             }
             _ if message.text.is_empty() => presentation.fallback.to_owned(),
+            _ if markdown => message.text.clone(),
             _ => literal(&message.text, true),
         };
         let reference = message.refers_to.as_ref().map(|_| match kind {
@@ -216,22 +222,26 @@ impl Row {
             - if card { 24.0 } else { 0.0 }
             - if continued { ACTION_GUTTER } else { 0.0 })
         .max(40.0);
-        let body = if matches!(
-            kind,
-            Kind::Chat | Kind::Request | Kind::Progress | Kind::Result
-        ) {
+        let body = if markdown {
             ui.painter()
                 .layout_job(crate::markdown::layout(&body, text_width))
         } else {
             let event = matches!(presentation.style, RowStyle::Event);
-            ui.painter().layout(
-                body,
-                FontId::proportional(if event { 13.0 } else { 14.0 }),
+            let mut job = identifiers::label(
+                &body,
+                if event { 13.0 } else { 14.0 },
                 if event { MUTED } else { TEXT },
-                text_width,
-            )
+            );
+            job.wrap.max_width = text_width;
+            ui.painter().layout_job(job)
         };
+        let attachments = previews::Layout::new(
+            ui,
+            &message.attachments,
+            width - TEXT_LEFT - INSET - if card { 24.0 } else { 0.0 },
+        );
         let height = body.size().y
+            + attachments.height
             + if continued { 8.0 } else { 35.0 }
             + if card { 30.0 } else { 0.0 }
             + if reference.is_some() { 22.0 } else { 0.0 }
@@ -250,6 +260,7 @@ impl Row {
             reference,
             height,
             activity: None,
+            attachments,
         }
     }
 
@@ -282,6 +293,12 @@ impl Row {
         self
     }
 
+    pub(super) fn fit_previews(&mut self, message: &Message, view: &previews::View<'_>) -> bool {
+        let change = self.attachments.fit(message, view);
+        self.height += change;
+        change != 0.0
+    }
+
     pub(super) fn show(
         &self,
         ui: &mut Ui,
@@ -289,6 +306,7 @@ impl Row {
         message: &Message,
         can_reply: bool,
         highlighted: bool,
+        previews: Option<&mut previews::View<'_>>,
     ) -> Option<Action> {
         let id = ui.make_persistent_id(&message.id);
         let continued = self.author.is_none();
@@ -451,13 +469,15 @@ impl Row {
             }
         }
 
+        let footer =
+            start.y + self.body.size().y + if self.reference.is_some() { 23.0 } else { 5.0 };
+        self.attachments
+            .show(ui, pos2(start.x, footer), message, previews);
         if let Some(activity) = &self.activity {
-            let footer =
-                start.y + self.body.size().y + if self.reference.is_some() { 23.0 } else { 5.0 };
             action = activity
                 .show(
                     ui,
-                    pos2(start.x, footer),
+                    pos2(start.x, footer + self.attachments.height),
                     rect.right() - INSET,
                     message,
                     can_show_reply,
@@ -598,7 +618,9 @@ impl RowActivity {
                             FontId::proportional(11.0),
                             TEXT,
                         );
-                        hover.on_hover_text(name);
+                        hover.on_hover_ui(|ui| {
+                            ui.label(identifiers::label(name, 12.0, TEXT));
+                        });
                     }
                     let label = if self.replies == 1 {
                         "1 reply".to_owned()
@@ -701,7 +723,7 @@ fn emoji_picker(ui: &mut Ui, id: egui::Id) -> Option<String> {
 }
 
 fn single_line(ui: &Ui, text: String, size: f32, color: Color32, width: f32) -> Arc<Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(text, FontId::proportional(size), color);
+    let mut job = identifiers::label(&text, size, color);
     job.wrap.max_width = width;
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -729,7 +751,18 @@ pub(crate) fn inspect(ui: &mut Ui, message: &Message) {
         ui.label(caption(format!("Owner claims {}", literal(kind, false))));
     }
     ui.separator();
-    ui.label(literal(&message.text, true));
+    ui.label(crate::markdown::layout(
+        &literal(&message.text, true),
+        ui.available_width(),
+    ));
+    for attachment in &message.attachments {
+        if let Some(name) = &attachment.name {
+            ui.label(literal(name, false));
+        }
+        ui.monospace(&attachment.blob);
+    }
+    ui.label(caption("Message ID"));
+    ui.monospace(&message.id);
     if ui.button("Copy message ID").clicked() {
         ui.ctx().copy_text(message.id.clone());
     }

@@ -569,6 +569,37 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     reader.key(Key::Escape, Modifiers::NONE);
     reader.paint(Vec::new());
 
+    let preview = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        90,
+        48,
+        image::Rgba([18, 108, 184, 255]),
+    ));
+    let mut file = std::io::Cursor::new(Vec::new());
+    preview
+        .write_to(&mut file, image::ImageFormat::Png)
+        .unwrap();
+    let attached: Written = owner_api
+        .call_as(&Request::MessageAttach {
+            channel: channel.clone(),
+            sub: Some(sub.clone()),
+            text: "Build report attachment".to_owned(),
+            data: hex::encode(file.into_inner()),
+            media_type: Some("image/png".to_owned()),
+            name: Some("build-report.png".to_owned()),
+            idem: None,
+        })
+        .unwrap();
+    screen.until("build-report.png");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !screen.chat.app.previews.ready_for_message(&attached.id) {
+        assert!(
+            Instant::now() < deadline,
+            "visible image should load through the daemon"
+        );
+        screen.paint(Vec::new());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
     let task: Written = owner_api
         .call_as(&Request::TaskRequest {
             channel: channel.clone(),

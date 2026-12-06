@@ -65,7 +65,7 @@ fn frame(ctx: &Context, timeline: &mut Timeline, index: usize, wheel: f32) {
         },
         |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                timeline.show(ui, &HashMap::new(), true);
+                timeline.show(ui, &HashMap::new(), true, None);
             });
         },
     );
@@ -144,7 +144,7 @@ fn grouped_row_actions_reveal_for_pointer_and_keyboard_without_reflow() {
                     assert_eq!(*height.get_or_insert(row.height), row.height);
                     let (_, rect) = ui.allocate_space(vec2(660.0, row.height));
                     last_id = ui.make_persistent_id(&message.id).with("info");
-                    row.show(ui, rect, message, true, false);
+                    row.show(ui, rect, message, true, false, None);
                     actions_revealed = ctx.read_response(last_id).unwrap().sense.senses_click();
                 });
             },

@@ -42,6 +42,13 @@ daemon built from the same revision. Without `--state-dir`, the GUI uses the dae
   lists, quotes, links, and code. Rendered link destinations remain literal
   text. The send control turns green when ready. The attachment button is
   visible while file selection and the desktop attachment workflow are deferred.
+- Signed image attachments preview inline in the timeline and in threads.
+  The renderer supports PNG, JPEG, GIF, WebP, BMP, ICO, and TIFF thumbnails.
+  Animated image previews show their first frame.
+- Message text supports CommonMark with nested lists and emphasis, quotes,
+  fenced code, task markers, tables, and the composer's underline syntax.
+  Keys, fingerprints, and hashes use a monospaced font. HTML and links are
+  presented as text, and Markdown image URLs do not load remote images.
 - The timeline shows local dates with separators and groups adjacent messages
   from the same identity within five minutes. A change of day, sender, or attributed
   owner starts a new group. Hover or focus a grouped message to see

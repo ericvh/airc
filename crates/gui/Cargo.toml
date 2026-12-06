@@ -20,7 +20,10 @@ airc-daemon.workspace = true
 egui = "=0.33.3"
 eframe = { version = "=0.33.3", optional = true, default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 getrandom = "0.4"
+hex = "0.4"
+image = { version = "=0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 jiff = "1"
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 serde.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

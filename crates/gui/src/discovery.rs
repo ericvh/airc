@@ -341,8 +341,7 @@ fn show_rows(
 }
 
 fn paint_line(ui: &Ui, pos: egui::Pos2, width: f32, text: &str) {
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(13.0), TEXT);
+    let mut job = crate::identifiers::label(text, 13.0, TEXT);
     job.wrap.max_width = width;
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;

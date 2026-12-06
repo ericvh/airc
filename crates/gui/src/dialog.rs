@@ -366,7 +366,7 @@ impl Dialog {
                 return None;
             }
             Content::Info { body, .. } => {
-                ui.label(body.as_str());
+                ui.label(crate::identifiers::label(body, 14.0, crate::theme::TEXT));
                 return None;
             }
             Content::Message(message) => {
