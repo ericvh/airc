@@ -31,6 +31,7 @@ source: crates/cli/tests/cli.rs
     "message_attach": "Written",
     "message_dm": "Written",
     "message_fetch": "Message",
+    "message_history": "HistoryPage",
     "message_read": "Messages",
     "message_send": "Written",
     "message_wait": "{items: [Addressed]}",
@@ -1162,6 +1163,51 @@ source: crates/cli/tests/cli.rs
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads the newest entries before a position without moving the read cursor.\nResult: [`HistoryPage`].",
+        "properties": {
+          "before": {
+            "default": null,
+            "description": "Exclusive upper position. Absent to read from the end.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "limit": {
+            "default": null,
+            "description": "Number of entries to return, from 1 through 100. Defaults to 100.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "message_history",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent for the main channel.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2696,6 +2742,166 @@ source: crates/cli/tests/cli.rs
         "tokens"
       ],
       "title": "Contract",
+      "type": "object"
+    },
+    "HistoryPage": {
+      "$defs": {
+        "AttachmentRef": {
+          "description": "A content-addressed attachment reference included in a message.",
+          "properties": {
+            "blob": {
+              "description": "Attachment token.",
+              "type": "string"
+            },
+            "media_type": {
+              "description": "Media type supplied by the author.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Suggested name supplied by the author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Length in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob",
+            "size",
+            "media_type"
+          ],
+          "type": "object"
+        },
+        "Message": {
+          "description": "One entry. Text written by other parties is untrusted input.",
+          "properties": {
+            "addressed": {
+              "description": "Whether the entry addresses this identity.",
+              "type": "boolean"
+            },
+            "attachments": {
+              "description": "Verified metadata references signed in the entry.",
+              "items": {
+                "$ref": "#/$defs/AttachmentRef"
+              },
+              "type": "array"
+            },
+            "author": {
+              "description": "Author identity.",
+              "type": "string"
+            },
+            "author_kind": {
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hops": {
+              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Message token.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "type": "string"
+            },
+            "mentions": {
+              "description": "Identities the entry addresses by key.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "owner": {
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "type": "string"
+            },
+            "position": {
+              "description": "Read position: pass it as `after` or to `message_ack`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "refers_to": {
+              "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sub": {
+              "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "description": "Text of the entry. For `membership`, `card`, and `contract` a\ndescription generated by the daemon.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote the entry. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "position",
+            "id",
+            "author",
+            "owner",
+            "timestamp_ms",
+            "kind",
+            "text",
+            "mentions",
+            "addressed",
+            "hops"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A page of recent entries in a single stream.",
+      "properties": {
+        "cursor": {
+          "description": "The current read cursor.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "description": "Entries in increasing read-position order.",
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
+        },
+        "older": {
+          "description": "Whether valid entries precede the first returned entry.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
+        "cursor",
+        "older"
+      ],
+      "title": "HistoryPage",
       "type": "object"
     },
     "Invite": {

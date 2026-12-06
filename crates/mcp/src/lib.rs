@@ -206,6 +206,13 @@ const TOOLS: &[Tool] = &[
          and cannot be combined with `wait_ms`.",
     ),
     tool(
+        "history",
+        "message_history",
+        true,
+        Effect::Reads,
+        "Latest entries of a channel or its `sub` stream, in increasing read-position order.          Pass the first entry's position as `before` for an older page. Moves no cursor.",
+    ),
+    tool(
         "ack",
         "message_ack",
         false,

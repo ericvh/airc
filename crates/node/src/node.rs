@@ -12,7 +12,7 @@ use airc_proto::{
 };
 
 use crate::acl::Member;
-use crate::channel::{Channel, Locals, Outcome, Reader, Reject, Retention};
+use crate::channel::{Channel, Locals, Outcome, ReadOrder, Reader, Reject, Retention};
 use crate::contract::Contract;
 use crate::subchannel::Subscription;
 
@@ -1460,6 +1460,30 @@ impl Node {
         after: u64,
         limit: usize,
     ) -> crate::Result<Vec<Item>> {
+        self.read_stream(me, channel, sub, ReadOrder::After(after), limit)
+    }
+
+    /// Reads up to `limit` valid entries before a stream position, newest first.
+    /// Without a position, starts at the end of the local stream.
+    pub fn read_before(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        before: Option<u64>,
+        limit: usize,
+    ) -> crate::Result<Vec<Item>> {
+        self.read_stream(me, channel, sub, ReadOrder::Before(before), limit)
+    }
+
+    fn read_stream(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        order: ReadOrder,
+        limit: usize,
+    ) -> crate::Result<Vec<Item>> {
         if let Some(sub) = sub {
             self.subchannel(me, channel, sub)?;
         }
@@ -1477,7 +1501,7 @@ impl Node {
                     agent,
                 },
                 sub,
-                after,
+                order,
                 limit,
                 &self.registry,
             )

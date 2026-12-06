@@ -9,3 +9,26 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+default = ["native"]
+native = ["dep:eframe"]
+
+[dependencies]
+airc-daemon.workspace = true
+egui = "=0.33.3"
+eframe = { version = "=0.33.3", optional = true, default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+getrandom = "0.4"
+jiff = "1"
+serde.workspace = true
+
+[[bin]]
+name = "airc-gui"
+path = "src/main.rs"
+required-features = ["native"]
+
+[dev-dependencies]
+airc-net = { workspace = true, features = ["iroh"] }
+airc-proto.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread"] }

@@ -1477,6 +1477,30 @@ impl Shared {
                     let _ = tokio::time::timeout_at(deadline, changed).await;
                 }
             }
+            Request::MessageHistory {
+                channel: token,
+                sub,
+                before,
+                limit,
+            } => {
+                let id = channel(&token)?;
+                let sub = sub.as_deref().map(message).transpose()?;
+                let limit = limit.unwrap_or(DEFAULT_LIMIT);
+                if !(1..=DEFAULT_LIMIT).contains(&limit) {
+                    return Err(api::Error::argument("limit"));
+                }
+                let mut core = self.core();
+                let mut items = core
+                    .node
+                    .read_before(me, &id, sub.as_ref(), before, limit + 1)?;
+                let older = items.len() > limit;
+                items.truncate(limit);
+                result(api::HistoryPage {
+                    items: items.iter().rev().map(message_out).collect(),
+                    cursor: core.node.cursor_in(me, &id, sub.as_ref()),
+                    older,
+                })
+            }
             Request::MessageWait { wait_ms, limit } => {
                 let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
                 let deadline = Instant::now() + wait;

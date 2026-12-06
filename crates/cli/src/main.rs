@@ -327,6 +327,15 @@ fn batch(client: &mut Client, fixed: &Value, mode: Mode, quiet: bool) -> Result<
     std::process::exit(0);
 }
 
+fn message_page(value: serde_json::Value, messages: &[api::Message]) -> Output {
+    let lines: Vec<String> = messages.iter().map(message_line).collect();
+    Output {
+        plain: records(messages.iter().map(message_fields)),
+        text: lines.join("\n"),
+        value,
+    }
+}
+
 fn follow(
     client: &mut Client,
     channel: String,
@@ -1086,12 +1095,22 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     max_bytes,
                 })?;
                 let messages: api::Messages = typed(&value)?;
-                let lines: Vec<String> = messages.items.iter().map(message_line).collect();
-                Ok(Output {
-                    plain: records(messages.items.iter().map(message_fields)),
-                    text: lines.join("\n"),
-                    value,
-                })
+                Ok(message_page(value, &messages.items))
+            }
+            MessageCommand::History {
+                channel,
+                sub,
+                before,
+                limit,
+            } => {
+                let value = call(Request::MessageHistory {
+                    channel,
+                    sub,
+                    before,
+                    limit: Some(limit),
+                })?;
+                let page: api::HistoryPage = typed(&value)?;
+                Ok(message_page(value, &page.items))
             }
             MessageCommand::Wait { timeout, limit } => {
                 let value = call(Request::MessageWait {

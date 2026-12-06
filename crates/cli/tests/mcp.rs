@@ -168,6 +168,7 @@ fn the_server_follows_the_protocol() {
             "subscribe_subchannels",
             "subchannel_subscriptions",
             "read",
+            "history",
             "ack",
             "wait",
             "send",
@@ -402,6 +403,14 @@ fn subchannel_tools_share_the_command_lines_streams() {
         "send",
         json!({ "channel": channel, "sub": sub, "text": "artifact ready" }),
     );
+    let recent = mcp.call(
+        "history",
+        json!({ "channel": channel, "sub": sub, "limit": 1 }),
+    );
+    assert_eq!(recent["items"][0]["id"], written["id"]);
+    assert_eq!(recent["cursor"], 0);
+    assert_eq!(recent["older"], false);
+    assert!(recent["_notice"].is_string());
     let read = mcp.call(
         "read",
         json!({ "channel": channel, "sub": sub, "ack": true }),
