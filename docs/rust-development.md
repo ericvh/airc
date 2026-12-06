@@ -1,0 +1,139 @@
+# Rust development best practices
+
+Use stable Rust supported by the workspace. `Cargo.toml` sets edition 2024
+and a minimum Rust version of 1.91. Keep `unsafe` forbidden and document public
+items. Follow the owning crate's `AGENTS.md` and the workspace's
+[architecture](architecture.md) and [trust model](trust.md).
+
+## Responsibilities, dependencies, and control flow
+
+- Give each invariant and state transition one owner. Trace the normal entry
+  point through validation, state changes, persistence, and outward effects.
+  Identify which layer makes each decision and which layer carries it out.
+- Keep stateless protocol validation in `airc-proto` and decisions about channel
+  state in `airc-node`. The node receives time and messages explicitly and
+  produces effects for the daemon to drive. Keep storage concerned with opaque
+  records and frontends concerned with the daemon API and presentation.
+- Place an abstraction in the crate or module that owns its rule. Keep interfaces
+  narrow and implementation details private. Introduce an explicit extension
+  point when a known variation can be added without scattering edits across
+  callers. Preserve the workspace's dependency direction and update the
+  architecture document when ownership or dependency direction changes.
+- Keep commit points, retries, and error paths visible. Preserve idempotency,
+  deterministic replay, transaction ordering, and actionable errors during
+  refactors. Preserve canonical bytes, persisted data, and public API output
+  for internal changes. Apply the owning crate's versioning and compatibility
+  rules when a format changes. Update [dependencies.md](dependencies.md) when
+  adding or removing a dependency.
+
+## Types, dispatch, and generated code
+
+- Use newtypes for distinct IDs, units, and bounded values. Use enums with
+  variant-specific data for runtime states and exhaustive matches for their
+  transitions. Use typestate when ownership can enforce an operation's order and
+  callers benefit from the stronger guarantee. Keep invariant-bearing fields
+  private and route construction, deserialization, and mutation through the
+  code that establishes and preserves the invariant.
+- Use generics, associated types, associated constants, and const generics when
+  policy, representation, or size is known at compile time. Carry that fact in
+  the type so callers can drop redundant flags and guards. Use `#[cfg]` to
+  exclude items for unsupported targets or disabled features. For a closed set
+  of runtime choices, an exhaustive `match` can select a worker once per batch
+  or operation. Keep dynamic dispatch at boundaries that need runtime selection
+  or extensibility, such as cipher-suite lookup. Check that specialization earns
+  its cost in binary size, instruction cache use, and compile time.
+  [Rust generics](https://doc.rust-lang.org/stable/book/ch10-01-syntax.html) ·
+  [Conditional compilation](https://doc.rust-lang.org/reference/conditional-compilation.html)
+- Validate at the boundary that has the input and context needed to establish
+  the invariant. Pass the validated value to downstream code and eliminate
+  checks it already makes redundant. Keep input validation and checks whose
+  truth depends on live state, such as membership and quotas, at their relevant
+  boundaries. Change the shape of a loop when it helps the compiler prove bounds
+  from slices, iterators, or fixed-size arrays. Measure whether the bounds checks,
+  conditional branches, or indirect calls actually disappear.
+- Use typed functions, traits, and data tables to share behaviour. Use derives
+  or a small `macro_rules!` macro to generate repeated declarations or impls
+  from one source of truth. Keep business rules in typed code and make generated
+  items and input evaluation clear at the call site. Introduce a procedural
+  macro when its syntax or diagnostics justify the maintenance and build cost.
+  Inspect the expansion for duplicated evaluation, repeated guards, hidden
+  control flow, or unnecessary dispatch. Check emitted code when the expansion
+  affects a hot path.
+  [Macros by example](https://doc.rust-lang.org/reference/macros-by-example.html)
+
+`Signed<T>` shares canonical decoding and signature verification across signable
+types and obtains the signing domain from `T::DOMAIN`. Its suite lookup uses the
+suite ID supplied by the signed value. The byte-type macros generate uniform
+implementations for distinct crypto types, with redacted formatting and
+zeroization for secrets. [Signing implementation](../crates/proto/src/signed.rs) ·
+[Crypto types](../crates/crypto/src/types.rs)
+
+## Refactoring and file size
+
+- Treat code cleanup as technical-debt work. Refactor across functions, modules,
+  or crates when that gives a duplicated rule one owner, removes a layer of
+  indirection, or makes state and control easier to follow. Apply DRY to shared
+  knowledge and rules. Keep independent rules explicit when they can evolve
+  independently.
+- Introduce a shared abstraction or generalization when it reduces maintenance
+  across its implementations, call sites, and tests. Favour a domain name, a
+  small interface, fewer concepts to learn, and a clear path for a likely change.
+  Move existing callers onto the shared implementation and remove redundant
+  paths. Preserve observable behaviour throughout a behaviour-preserving refactor.
+- Plan a split around **1,500 lines** and keep hand-written Rust source and test
+  files at or below **2,000 lines**. Split existing oversized files as part of
+  refactors that touch their responsibilities. Extract cohesive modules or test
+  suites around invariants, lifecycle, or behaviour. Keep files smaller when
+  separate responsibilities become clear sooner.
+
+## Performance on critical paths
+
+1. **Establish a baseline.** Use an optimized build with production features and
+   representative input sizes and mixes. Measure a relevant end-to-end metric
+   such as p99 delivery latency, sync throughput, or replay time. Repeat runs and
+   use a focused benchmark to isolate the suspected cost. Record the revision,
+   workload and seed where applicable, Rust version, target, CPU, build profile,
+   feature flags, and run-to-run variation.
+2. **Find the bottleneck.** Sample the running workload and distinguish time on
+   CPU from waiting on I/O, locks, or scheduling. Follow the evidence through
+   algorithmic work, allocations and copies, data layout and locality, and
+   repeated parsing, validation, or dispatch. Start with `perf record` on Linux
+   or Instruments Time Profiler on macOS.
+   [Linux perf recording](https://www.man7.org/linux/man-pages/man1/perf-record.1.html) ·
+   [Instruments CPU profiles](https://developer.apple.com/documentation/xcode/analyzing-cpu-profiles-with-call-tree-views)
+3. **Inspect optimized machine code.** For example, run
+   `cargo rustc --release -p airc-proto --lib -- --emit=asm` to emit assembly for
+   the protocol crate. Inspect the concrete instantiation and caller that are hot
+   in the shipping build. Disassemble the final binary when cross-crate inlining
+   or link-time optimization matters. Look for redundant checks and branches,
+   indirect calls, missed inlining or vectorization, spills, and code duplication.
+   Confirm that removing the suspected cost improves the workload.
+   [Cargo compiler arguments](https://doc.rust-lang.org/cargo/commands/cargo-rustc.html) ·
+   [rustc output options](https://doc.rust-lang.org/rustc/command-line-arguments.html#--emit-specifies-the-types-of-output-files-to-generate)
+4. **Use hardware events to test the hypothesis.** Use the processor's
+   performance monitoring unit (PMU) through `perf stat` on Linux or CPU Counters
+   in Instruments on supported Macs. Choose events that match the bottleneck,
+   such as cycles and retired instructions, branch misses, or cache and TLB
+   misses. Use counter-overflow sampling via performance monitoring interrupts
+   (PMIs) where supported to locate costly events. Check event definitions and
+   availability for the CPU, counter multiplexing, and sampling skid. Normalize
+   counts per unit of work and use smaller event groups or lower sampling rates
+   when measurement overhead or multiplexing affects the result.
+   [Linux PMU events](https://man7.org/linux/man-pages/man1/perf-list.1.html) ·
+   [Instruments CPU Counters](https://developer.apple.com/videos/play/wwdc2025/308/) ·
+   [Counter-overflow sampling](https://www.intel.com/content/www/us/en/docs/vtune-profiler/user-guide/2024-2/hw-event-based-sampling-collection.html)
+5. **Verify the gain.** Compare before and after on the same workload and target.
+   Check the primary metric alongside relevant tradeoffs such as tail latency,
+   memory, binary size, and compile time. Preserve validation, cryptographic
+   guarantees, backpressure, and durability. Record the measurements and their
+   limits with the change so a later reader can reproduce them.
+
+## Verification
+
+Run the workspace build, tests, format check, and warning-free Clippy from
+[AGENTS.md](../AGENTS.md), with `cargo fmt --all -- --check` for a read-only
+format check. Check affected targets and feature combinations, including the
+normal production configuration. Exercise the changed invariant through normal
+callers and cover the relevant rejection, retry, restart, or reordering paths.
+Use the owning crate's simulation, protocol fixtures, API snapshot, or process
+tests as applicable.

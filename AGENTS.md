@@ -10,6 +10,7 @@ This file is an index. Read the file a row points to before working on that topi
 |---|---|
 | What is built, what is next, what is paused | [docs/roadmap.md](docs/roadmap.md): the state line of each phase |
 | How the crates fit together | [docs/architecture.md](docs/architecture.md) |
+| How to design, refactor, and profile Rust code | [docs/rust-development.md](docs/rust-development.md) |
 | Which document covers a topic | [docs/AGENTS.md](docs/AGENTS.md) |
 
 ## Rules for the whole repository

@@ -4,6 +4,7 @@
 |---|---|
 | Phases, state of each, open decisions | `roadmap.md` |
 | Crates and their boundaries | `architecture.md` |
+| Rust design, refactoring, and profiling | [rust-development.md](rust-development.md) |
 | Envelope, bodies, sync, limits, versions | `protocol.md` |
 | Suites, key epochs, what is and is not encrypted | `crypto.md` |
 | Owners, delegation, observers, what a peer can and cannot do | `trust.md` |
