@@ -1,0 +1,126 @@
+use core::fmt;
+use core::marker::PhantomData;
+
+use airc_crypto::{Digest, PublicKey, Registry, SecretKey, Signature};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::encoding::{check_max, decode_strict, encode, framed};
+use crate::{Error, Result, limits};
+
+/// A type that is transmitted with a signature by one of its own fields.
+pub trait Signable: Serialize + DeserializeOwned {
+    /// Domain-separation string. Unique per type and wire version.
+    const DOMAIN: &'static str;
+
+    /// Key that must have produced the signature.
+    fn signer(&self) -> &PublicKey;
+
+    /// Structural checks that need no state. Run on both seal and open.
+    fn validate(&self, registry: &Registry) -> Result<()>;
+}
+
+/// Bytes covered by the signature of a payload in `domain`.
+///
+/// The object ID is the suite hash of the same bytes.
+pub fn signing_input(domain: &str, payload: &[u8]) -> Vec<u8> {
+    framed(domain, payload)
+}
+
+/// Canonical encoding of a `T` with a signature over it.
+///
+/// The payload bytes are kept as received. Verification and hashing use those
+/// bytes and never a re-encoding.
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct Signed<T> {
+    payload: Vec<u8>,
+    signature: Signature,
+    #[serde(skip)]
+    marker: PhantomData<fn() -> T>,
+}
+
+/// Result of verifying a [`Signed`] value.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Opened<T> {
+    /// Decoded and validated value.
+    pub value: T,
+    /// Suite hash of the signing input.
+    pub id: Digest,
+}
+
+impl<T> Signed<T> {
+    /// Assembles a signed value from wire parts without verifying it.
+    pub fn from_parts(payload: Vec<u8>, signature: Signature) -> Self {
+        Self {
+            payload,
+            signature,
+            marker: PhantomData,
+        }
+    }
+
+    /// Encoded payload, exactly as signed.
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+
+    /// Signature over the signing input.
+    pub fn signature(&self) -> &Signature {
+        &self.signature
+    }
+}
+
+impl<T: Signable> Signed<T> {
+    /// Validates, encodes, and signs `value`.
+    ///
+    /// Fails with [`Error::SignerMismatch`] unless `secret` is the key that
+    /// `value` names as its signer.
+    pub fn seal(value: &T, secret: &SecretKey, registry: &Registry) -> Result<Self> {
+        value.validate(registry)?;
+        let suite = registry.get(value.signer().suite)?;
+        if suite.sig_public(secret)? != *value.signer() {
+            return Err(Error::SignerMismatch);
+        }
+        let payload = encode(value)?;
+        check_max("payload", limits::MAX_PAYLOAD_BYTES, payload.len())?;
+        let signature = suite.sign(secret, &signing_input(T::DOMAIN, &payload))?;
+        Ok(Self::from_parts(payload, signature))
+    }
+
+    /// Decodes strictly, validates, and verifies the signature.
+    pub fn open(&self, registry: &Registry) -> Result<Opened<T>> {
+        check_max("payload", limits::MAX_PAYLOAD_BYTES, self.payload.len())?;
+        let value: T = decode_strict(&self.payload)?;
+        let suite = registry.get(value.signer().suite)?;
+        let input = signing_input(T::DOMAIN, &self.payload);
+        suite.verify(value.signer(), &input, &self.signature)?;
+        value.validate(registry)?;
+        Ok(Opened {
+            value,
+            id: suite.hash(&[&input]),
+        })
+    }
+}
+
+impl<T> Clone for Signed<T> {
+    fn clone(&self) -> Self {
+        Self::from_parts(self.payload.clone(), self.signature.clone())
+    }
+}
+
+impl<T> PartialEq for Signed<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.payload == other.payload && self.signature == other.signature
+    }
+}
+
+impl<T> Eq for Signed<T> {}
+
+impl<T> fmt::Debug for Signed<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Signed")
+            .field("payload_len", &self.payload.len())
+            .field("signature", &self.signature)
+            .finish()
+    }
+}

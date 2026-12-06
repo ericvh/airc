@@ -1,0 +1,160 @@
+use airc_crypto::{PublicKey, Registry, SecretKey};
+use serde::{Deserialize, Serialize};
+
+use crate::encoding::check_max;
+use crate::{
+    Body, ChannelId, Error, IdemKey, MentionTarget, MsgId, Result, Signable, Signed, limits,
+};
+
+/// Wire version of [`Envelope`].
+pub const PROTOCOL_VERSION: u8 = 1;
+
+/// One entry in an author's log of one channel.
+///
+/// Each author keeps a separate hash-chained log per channel: `seq` counts
+/// from 0 and `prev` names the author's previous entry. `parents` links the
+/// logs of different authors into a causal graph.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Envelope {
+    /// Must equal [`PROTOCOL_VERSION`].
+    pub version: u8,
+    /// Channel the entry belongs to.
+    pub channel: ChannelId,
+    /// Identity that wrote and signed the entry.
+    pub author: PublicKey,
+    /// Position in the author's log of this channel.
+    pub seq: u64,
+    /// The author's entry `seq - 1`. `None` exactly when `seq` is 0.
+    pub prev: Option<MsgId>,
+    /// Latest entries by other authors that the author had seen, strictly
+    /// ascending.
+    pub parents: Vec<MsgId>,
+    /// Author's clock, Unix milliseconds. Orders display only and is not
+    /// trusted.
+    pub timestamp_ms: u64,
+    /// Number of consecutive agent-authored envelopes in the reply chain
+    /// ending here. 0 for human authors. Checked by the node against the
+    /// channel's hop limit.
+    pub hops: u8,
+    /// Retry key. See [`IdemKey`].
+    pub idem: Option<IdemKey>,
+    /// Payload.
+    pub body: Body,
+}
+
+/// An envelope whose signature and structure have been checked.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Verified {
+    /// Content-derived identifier. Equal envelopes have equal IDs, so
+    /// redelivery is detected by ID.
+    pub id: MsgId,
+    /// The envelope.
+    pub envelope: Envelope,
+}
+
+impl Signable for Envelope {
+    const DOMAIN: &'static str = "airc/envelope/v1";
+
+    fn signer(&self) -> &PublicKey {
+        &self.author
+    }
+
+    fn validate(&self, registry: &Registry) -> Result<()> {
+        if self.version != PROTOCOL_VERSION {
+            return Err(Error::Invalid("unsupported envelope version"));
+        }
+        let suite = self.channel.suite();
+        if self.author.suite != suite {
+            return Err(Error::Invalid("author key is not of the channel suite"));
+        }
+        if (self.seq == 0) != self.prev.is_none() {
+            return Err(Error::Invalid("prev must be absent exactly at seq 0"));
+        }
+        check_max("parents", limits::MAX_PARENTS, self.parents.len())?;
+        if !self.parents.is_sorted_by(|a, b| a < b) {
+            return Err(Error::Invalid("parents are not strictly ascending"));
+        }
+        if self
+            .prev
+            .iter()
+            .chain(&self.parents)
+            .any(|id| id.0.suite != suite)
+        {
+            return Err(Error::Invalid("message reference uses another suite"));
+        }
+        if self
+            .prev
+            .as_ref()
+            .is_some_and(|prev| self.parents.contains(prev))
+        {
+            return Err(Error::Invalid("prev repeated in parents"));
+        }
+        self.body
+            .validate(&self.channel, &self.author, self.seq, registry)
+    }
+}
+
+impl Envelope {
+    /// Entry with no parents, timestamp 0, no hops, and no retry key.
+    pub fn new(
+        channel: ChannelId,
+        author: PublicKey,
+        seq: u64,
+        prev: Option<MsgId>,
+        body: Body,
+    ) -> Self {
+        Self {
+            version: PROTOCOL_VERSION,
+            channel,
+            author,
+            seq,
+            prev,
+            parents: Vec::new(),
+            timestamp_ms: 0,
+            hops: 0,
+            idem: None,
+            body,
+        }
+    }
+
+    /// Validates and signs the envelope with the author's key.
+    pub fn seal(&self, secret: &SecretKey, registry: &Registry) -> Result<Signed<Envelope>> {
+        Signed::seal(self, secret, registry)
+    }
+
+    /// Verifies a received envelope and computes its ID.
+    pub fn open(signed: &Signed<Envelope>, registry: &Registry) -> Result<Verified> {
+        let opened = signed.open(registry)?;
+        Ok(Verified {
+            id: MsgId(opened.id),
+            envelope: opened.value,
+        })
+    }
+
+    /// Whether the envelope is addressed to `identity`, whose owner key is
+    /// `owner`.
+    ///
+    /// True for every envelope in a direct channel written by the other
+    /// member, and for group envelopes that mention the identity, its owner,
+    /// or everyone. An author is never addressed by its own envelope.
+    ///
+    /// The caller establishes that `identity` is a member of the channel.
+    pub fn addresses(&self, identity: &PublicKey, owner: &PublicKey) -> bool {
+        if self.author == *identity {
+            return false;
+        }
+        if self.channel.is_direct() {
+            return true;
+        }
+        self.body.content().is_some_and(|content| {
+            content
+                .mentions
+                .iter()
+                .any(|mention| match &mention.target {
+                    MentionTarget::Identity(key) => key == identity,
+                    MentionTarget::Owner(key) => key == owner,
+                    MentionTarget::Everyone => true,
+                })
+        })
+    }
+}

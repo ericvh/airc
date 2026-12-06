@@ -1,0 +1,11 @@
+[package]
+name = "airc-mailbox"
+description = "Store-and-forward role for offline peers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

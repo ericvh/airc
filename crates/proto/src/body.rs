@@ -1,0 +1,389 @@
+use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry, SuiteId};
+use serde::{Deserialize, Serialize};
+
+use crate::encoding::{check_max, encode, framed};
+use crate::{ChannelId, Delegation, Error, MsgId, ParticipantKind, Result, Signed, limits};
+
+const GENESIS_DOMAIN: &str = "airc/channel/v1";
+
+/// Byte range of a mention inside the message text.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Span {
+    /// First byte, inclusive.
+    pub start: u32,
+    /// Last byte, exclusive.
+    pub end: u32,
+}
+
+/// Who a mention addresses.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum MentionTarget {
+    /// One identity key.
+    Identity(PublicKey),
+    /// Every identity delegated by this owner key.
+    Owner(PublicKey),
+    /// Every member of the channel.
+    Everyone,
+}
+
+/// An `@` reference.
+///
+/// Addressing is decided by this signed list. Message text is never parsed
+/// for mentions, so display names cannot be used to spoof a target.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Mention {
+    /// Addressee.
+    pub target: MentionTarget,
+    /// Where the mention is rendered in the text, if anywhere.
+    pub span: Option<Span>,
+}
+
+/// Reference to a content-addressed blob held outside the log.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct BlobRef {
+    /// Hash of the blob.
+    pub hash: Digest,
+    /// Size in bytes.
+    pub size: u64,
+    /// IANA media type.
+    pub media_type: String,
+    /// Suggested file name.
+    pub name: Option<String>,
+}
+
+/// Text with its mentions and attachments.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct Content {
+    /// UTF-8 text.
+    pub text: String,
+    /// Addressees, in ascending span order where spans are present.
+    pub mentions: Vec<Mention>,
+    /// Attached blobs.
+    pub attachments: Vec<BlobRef>,
+}
+
+impl Content {
+    /// Content with text only.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+
+    fn validate(&self, suite: SuiteId) -> Result<()> {
+        check_max("text", limits::MAX_TEXT_BYTES, self.text.len())?;
+        check_max("mentions", limits::MAX_MENTIONS, self.mentions.len())?;
+        check_max(
+            "attachments",
+            limits::MAX_ATTACHMENTS,
+            self.attachments.len(),
+        )?;
+        let mut cursor = 0usize;
+        for mention in &self.mentions {
+            match &mention.target {
+                MentionTarget::Identity(key) | MentionTarget::Owner(key) if key.suite != suite => {
+                    return Err(Error::Invalid("mention target uses another suite"));
+                }
+                _ => {}
+            }
+            if let Some(span) = mention.span {
+                let (start, end) = (span.start as usize, span.end as usize);
+                if start >= end || end > self.text.len() {
+                    return Err(Error::Invalid("mention span out of range"));
+                }
+                if !self.text.is_char_boundary(start) || !self.text.is_char_boundary(end) {
+                    return Err(Error::Invalid("mention span splits a character"));
+                }
+                if start < cursor {
+                    return Err(Error::Invalid("mention spans overlap or are unordered"));
+                }
+                cursor = end;
+            }
+        }
+        for blob in &self.attachments {
+            check_max("media type", limits::MAX_LABEL_BYTES, blob.media_type.len())?;
+            check_max(
+                "attachment name",
+                limits::MAX_LABEL_BYTES,
+                blob.name.as_ref().map_or(0, String::len),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// How a task ended.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum Outcome {
+    /// The request was fulfilled.
+    Success,
+    /// The request was attempted and not fulfilled.
+    Failure,
+}
+
+/// Permission level in a group channel. Later variants include earlier ones.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+pub enum Role {
+    /// May read.
+    Reader,
+    /// May read and post.
+    Writer,
+    /// May also grant and revoke.
+    Admin,
+}
+
+/// How much existing history a newly granted member may read.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+pub enum HistoryAccess {
+    /// Only envelopes that are not causal ancestors of the grant.
+    FromGrant,
+    /// The whole channel history.
+    Full,
+}
+
+/// First entry of a group channel. Its hash is the channel ID.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Genesis {
+    /// Suite pinned for the lifetime of the channel.
+    pub suite: SuiteId,
+    /// Creating identity. Holds [`Role::Admin`].
+    pub creator: PublicKey,
+    /// Display name. Not unique.
+    pub name: String,
+    /// Distinguishes channels with equal creator and name. A retried create
+    /// that reuses the nonce yields the same channel.
+    pub nonce: [u8; 16],
+}
+
+impl Genesis {
+    /// Channel ID determined by this genesis.
+    pub fn channel_id(&self, registry: &Registry) -> Result<ChannelId> {
+        let suite = registry.get(self.suite)?;
+        Ok(ChannelId::Group(
+            suite.hash(&[&framed(GENESIS_DOMAIN, &encode(self)?)]),
+        ))
+    }
+}
+
+/// Admission of an identity to a group channel.
+///
+/// Applying the same grant twice leaves the channel state unchanged.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Grant {
+    /// Identity being admitted.
+    pub subject: PublicKey,
+    /// Delegation chain of the subject, root first. Empty when the subject is
+    /// an owner key.
+    pub chain: Vec<Signed<Delegation>>,
+    /// Permission level.
+    pub role: Role,
+    /// Access to history that precedes this grant.
+    pub history: HistoryAccess,
+}
+
+/// Change to the membership of a group channel.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum AclOp {
+    /// Creates the channel. Always the creator's entry 0.
+    Create(Genesis),
+    /// Admits an identity or changes its role or history access.
+    Grant(Grant),
+    /// Removes an identity.
+    Revoke {
+        /// Identity being removed.
+        subject: PublicKey,
+    },
+    /// The author leaves.
+    Leave,
+}
+
+/// Signed self-description of a participant.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Card {
+    /// Display name. Not unique and not an address.
+    pub display_name: String,
+    /// Self-asserted kind. Must agree with the delegation chain if one exists.
+    pub kind: ParticipantKind,
+    /// Delegation chain of the author, root first.
+    pub chain: Vec<Signed<Delegation>>,
+    /// Key for encrypting to this participant.
+    pub kem_key: Option<KemPublicKey>,
+    /// Model identifier, for agents.
+    pub model: Option<String>,
+    /// Short capability labels.
+    pub skills: Vec<String>,
+    /// Free-form description.
+    pub about: String,
+}
+
+/// Payload of an envelope.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Body {
+    /// Conversation message.
+    Chat {
+        /// Message content.
+        content: Content,
+        /// Message this one replies to.
+        reply_to: Option<MsgId>,
+    },
+    /// Opens a task. Later task bodies refer to this envelope's ID.
+    Request {
+        /// Task description.
+        content: Content,
+        /// Time after which the requester no longer wants a result, Unix
+        /// milliseconds.
+        deadline_ms: Option<u64>,
+    },
+    /// Takes responsibility for a task until the lease lapses.
+    Claim {
+        /// The request.
+        task: MsgId,
+        /// Lease duration from this envelope's timestamp, in milliseconds.
+        lease_ms: u64,
+    },
+    /// Gives up a claim.
+    Release {
+        /// The request.
+        task: MsgId,
+    },
+    /// Intermediate report on a task.
+    Progress {
+        /// The request.
+        task: MsgId,
+        /// Report content.
+        content: Content,
+    },
+    /// Final report on a task.
+    Result {
+        /// The request.
+        task: MsgId,
+        /// How the task ended.
+        outcome: Outcome,
+        /// Report content.
+        content: Content,
+    },
+    /// Withdraws a request.
+    Cancel {
+        /// The request.
+        task: MsgId,
+    },
+    /// Membership change. Group channels only.
+    Acl(AclOp),
+    /// Publishes or replaces the author's card in this channel.
+    Card(Card),
+}
+
+fn check_name(what: &'static str, name: &str) -> Result<()> {
+    if name.is_empty() {
+        return Err(Error::Invalid("empty name"));
+    }
+    check_max(what, limits::MAX_NAME_BYTES, name.len())
+}
+
+fn check_ref(id: &MsgId, suite: SuiteId) -> Result<()> {
+    if id.0.suite == suite {
+        Ok(())
+    } else {
+        Err(Error::Invalid("message reference uses another suite"))
+    }
+}
+
+impl Body {
+    /// Text content of the body, if it has any.
+    pub fn content(&self) -> Option<&Content> {
+        match self {
+            Self::Chat { content, .. }
+            | Self::Request { content, .. }
+            | Self::Progress { content, .. }
+            | Self::Result { content, .. } => Some(content),
+            _ => None,
+        }
+    }
+
+    /// Request this body refers to, if it is a task event.
+    pub fn task(&self) -> Option<&MsgId> {
+        match self {
+            Self::Claim { task, .. }
+            | Self::Release { task }
+            | Self::Progress { task, .. }
+            | Self::Result { task, .. }
+            | Self::Cancel { task } => Some(task),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn validate(
+        &self,
+        channel: &ChannelId,
+        author: &PublicKey,
+        seq: u64,
+        registry: &Registry,
+    ) -> Result<()> {
+        let suite = channel.suite();
+        if let Some(content) = self.content() {
+            content.validate(suite)?;
+        }
+        if let Some(task) = self.task() {
+            check_ref(task, suite)?;
+        }
+        match self {
+            Self::Chat {
+                reply_to: Some(id), ..
+            } => check_ref(id, suite)?,
+            Self::Claim { lease_ms: 0, .. } => {
+                return Err(Error::Invalid("claim lease is zero"));
+            }
+            Self::Acl(op) => {
+                if channel.is_direct() {
+                    return Err(Error::Invalid("ACL operation in a direct channel"));
+                }
+                match op {
+                    AclOp::Create(genesis) => {
+                        if seq != 0 || genesis.creator != *author {
+                            return Err(Error::Invalid("genesis is not the creator's entry 0"));
+                        }
+                        check_name("channel name", &genesis.name)?;
+                        if genesis.channel_id(registry)? != *channel {
+                            return Err(Error::Invalid("genesis does not hash to the channel ID"));
+                        }
+                    }
+                    AclOp::Grant(grant) => {
+                        if grant.subject.suite != suite {
+                            return Err(Error::Invalid("grant subject uses another suite"));
+                        }
+                        check_max(
+                            "delegation chain",
+                            limits::MAX_CHAIN_LINKS,
+                            grant.chain.len(),
+                        )?;
+                    }
+                    AclOp::Revoke { subject } => {
+                        if subject.suite != suite {
+                            return Err(Error::Invalid("revoke subject uses another suite"));
+                        }
+                    }
+                    AclOp::Leave => {}
+                }
+            }
+            Self::Card(card) => {
+                check_name("display name", &card.display_name)?;
+                check_max(
+                    "delegation chain",
+                    limits::MAX_CHAIN_LINKS,
+                    card.chain.len(),
+                )?;
+                check_max("skills", limits::MAX_SKILLS, card.skills.len())?;
+                check_max("about", limits::MAX_ABOUT_BYTES, card.about.len())?;
+                for label in card.skills.iter().chain(card.model.iter()) {
+                    check_name("label", label)?;
+                }
+                if card.kem_key.as_ref().is_some_and(|key| key.suite != suite) {
+                    return Err(Error::Invalid("card KEM key uses another suite"));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}

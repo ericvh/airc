@@ -1,0 +1,20 @@
+[package]
+name = "airc-proto"
+description = "Wire types, canonical encoding, signing, and stateless validation. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+airc-crypto.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+airc-crypto = { workspace = true, features = ["insecure-test-suite"] }
+
+[lints]
+workspace = true

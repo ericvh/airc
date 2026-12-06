@@ -1,0 +1,11 @@
+[package]
+name = "airc-gui"
+description = "egui client of the daemon."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

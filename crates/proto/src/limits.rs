@@ -1,0 +1,26 @@
+//! Size limits enforced by stateless validation.
+
+/// Maximum encoded size of any signed payload, in bytes.
+pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+/// Maximum message text, in bytes of UTF-8.
+pub const MAX_TEXT_BYTES: usize = 16 * 1024;
+/// Maximum mentions in one message.
+pub const MAX_MENTIONS: usize = 32;
+/// Maximum attachments in one message.
+pub const MAX_ATTACHMENTS: usize = 16;
+/// Maximum causal parents of one envelope.
+pub const MAX_PARENTS: usize = 16;
+/// Maximum links in a delegation chain.
+pub const MAX_CHAIN_LINKS: usize = 3;
+/// Maximum channels listed in one delegation scope.
+pub const MAX_SCOPE_CHANNELS: usize = 64;
+/// Maximum channel or display name, in bytes.
+pub const MAX_NAME_BYTES: usize = 64;
+/// Maximum skills on a card.
+pub const MAX_SKILLS: usize = 32;
+/// Maximum card description, in bytes.
+pub const MAX_ABOUT_BYTES: usize = 1024;
+/// Maximum media type or attachment name, in bytes.
+pub const MAX_LABEL_BYTES: usize = 255;
+/// Maximum transport node ID, in bytes.
+pub const MAX_NODE_ID_BYTES: usize = 64;

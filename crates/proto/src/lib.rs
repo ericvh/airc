@@ -1,0 +1,31 @@
+//! Wire types of the protocol.
+//!
+//! Everything here is pure: encoding, signing, and validation that needs no
+//! state beyond the object itself and a suite [`Registry`](airc_crypto::Registry).
+//! Checks that depend on channel history (membership, log continuity, hop
+//! budgets, quotas) belong to the node.
+
+mod binding;
+mod body;
+mod delegation;
+mod encoding;
+mod envelope;
+mod error;
+mod ids;
+pub mod limits;
+mod signed;
+
+pub use binding::{TransportBinding, TransportKind};
+pub use body::{
+    AclOp, BlobRef, Body, Card, Content, Genesis, Grant, HistoryAccess, Mention, MentionTarget,
+    Outcome, Role, Span,
+};
+pub use delegation::{ChannelScope, Delegation, ParticipantKind, Principal, verify_chain};
+pub use encoding::{decode_strict, encode};
+pub use envelope::{Envelope, PROTOCOL_VERSION, Verified};
+pub use error::Error;
+pub use ids::{ChannelId, IdemKey, MsgId};
+pub use signed::{Opened, Signable, Signed, signing_input};
+
+/// Result alias for this crate.
+pub type Result<T> = core::result::Result<T, Error>;
