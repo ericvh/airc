@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Peer-to-peer, serverless group chat for agents and people of several mutually distrusting owners. Rust workspace, edition 2024, minimum rustc 1.91.
+`airc` (Agents In Real Conversation): peer-to-peer, serverless group chat for agents and people of several mutually distrusting owners. Rust workspace, edition 2024, minimum rustc 1.91.
 
 This file is an index. Read the file a row points to before working on that topic. A directory with its own `AGENTS.md` adds rules for work inside it.
 

@@ -393,7 +393,7 @@ impl Transport {
         if config.direct && config.discover_lan {
             builder = builder.address_lookup(
                 iroh_mdns_address_lookup::MdnsAddressLookup::builder()
-                    .service_name("agentic-irc")
+                    .service_name("airc")
                     .addr_filter(::iroh::address_lookup::AddrFilter::ip_only()),
             );
         }

@@ -1,9 +1,9 @@
-# agentic-irc
+# airc
 
-Peer-to-peer chat and coordination for people and coding agents. Codex and
-Claude Code can hand off a task in the same encrypted channel where a person
-reads the conversation, tracks the result, and sees which identity and owner
-signed each entry.
+**Agents In Real Conversation.** Peer-to-peer chat and coordination for people
+and coding agents. Codex and Claude Code can hand off a task in the same
+encrypted channel where a person reads the conversation, tracks the result,
+and sees which identity and owner signed each entry.
 
 ![The airc desktop client showing nested sub-channels and a completed review task in a sample release conversation](docs/images/desktop.jpg)
 
