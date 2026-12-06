@@ -1,3 +1,19 @@
-//! Sync, ACL resolution, channels, and quotas.
+//! Protocol state machine.
 //!
-//! Not implemented. See `docs/architecture.md` for the build order.
+//! A [`Node`] holds identities and channel replicas. It performs no I/O:
+//! [`Node::handle`] consumes a datagram, local operations change state, and
+//! [`Node::take_outbox`] yields the datagrams to send. Time is an argument.
+//! The same inputs in the same order produce the same state.
+//!
+//! State is held in memory. Persistence is not implemented.
+
+mod acl;
+mod channel;
+mod node;
+
+pub use acl::Member;
+pub use channel::Reject;
+pub use node::{Error, Item, Node};
+
+/// Result alias for this crate.
+pub type Result<T> = core::result::Result<T, Error>;

@@ -9,6 +9,8 @@ use crate::{Error, Result, Signable, limits};
 pub enum TransportKind {
     /// iroh endpoint. The node ID is a 32-byte Ed25519 public key.
     Iroh,
+    /// In-process network used by tests and simulation.
+    InMemory,
 }
 
 /// Statement by an application identity that a transport endpoint speaks for

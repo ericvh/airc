@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::encoding::check_max;
 use crate::{
-    Body, ChannelId, Error, IdemKey, MentionTarget, MsgId, Result, Signable, Signed, limits,
+    AclOp, Body, ChannelId, Error, IdemKey, MentionTarget, MsgId, Result, Signable, Signed, limits,
 };
 
 /// Wire version of [`Envelope`].
@@ -29,6 +29,11 @@ pub struct Envelope {
     /// Latest entries by other authors that the author had seen, strictly
     /// ascending.
     pub parents: Vec<MsgId>,
+    /// ACL entries the author had seen, strictly ascending. For an ACL
+    /// operation these are its predecessors in the ACL graph. For any other
+    /// entry they select the membership state it is authorized under. Empty
+    /// in direct channels and on the genesis; required otherwise.
+    pub auth: Vec<MsgId>,
     /// Author's clock, Unix milliseconds. Orders display only and is not
     /// trusted.
     pub timestamp_ms: u64,
@@ -74,10 +79,21 @@ impl Signable for Envelope {
         if !self.parents.is_sorted_by(|a, b| a < b) {
             return Err(Error::Invalid("parents are not strictly ascending"));
         }
+        check_max("auth", limits::MAX_AUTH, self.auth.len())?;
+        if !self.auth.is_sorted_by(|a, b| a < b) {
+            return Err(Error::Invalid("auth is not strictly ascending"));
+        }
+        let rootless = self.channel.is_direct() || matches!(self.body, Body::Acl(AclOp::Create(_)));
+        if rootless != self.auth.is_empty() {
+            return Err(Error::Invalid(
+                "auth must be empty in direct channels and on the genesis, and present otherwise",
+            ));
+        }
         if self
             .prev
             .iter()
             .chain(&self.parents)
+            .chain(&self.auth)
             .any(|id| id.0.suite != suite)
         {
             return Err(Error::Invalid("message reference uses another suite"));
@@ -95,7 +111,7 @@ impl Signable for Envelope {
 }
 
 impl Envelope {
-    /// Entry with no parents, timestamp 0, no hops, and no retry key.
+    /// Entry with no parents, no ACL references, timestamp 0, no hops, and no retry key.
     pub fn new(
         channel: ChannelId,
         author: PublicKey,
@@ -110,6 +126,7 @@ impl Envelope {
             seq,
             prev,
             parents: Vec::new(),
+            auth: Vec::new(),
             timestamp_ms: 0,
             hops: 0,
             idem: None,

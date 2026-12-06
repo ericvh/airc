@@ -1,3 +1,34 @@
-//! Transport trait with iroh and in-memory implementations.
+//! Transport layer.
 //!
-//! Not implemented. See `docs/architecture.md` for the build order.
+//! The node is a state machine that consumes and produces datagrams, so a
+//! transport only has to move bytes between endpoints. [`sim`] is the
+//! in-memory transport used by tests. The iroh transport is not implemented.
+
+pub mod sim;
+
+use core::fmt;
+
+/// Identifier of a transport endpoint.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PeerId(pub Vec<u8>);
+
+impl fmt::Debug for PeerId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "PeerId(")?;
+        for byte in &self.0 {
+            write!(f, "{byte:02x}")?;
+        }
+        write!(f, ")")
+    }
+}
+
+/// Bytes in transit from one endpoint to another.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Datagram {
+    /// Sending endpoint, as authenticated by the transport.
+    pub from: PeerId,
+    /// Receiving endpoint.
+    pub to: PeerId,
+    /// Payload.
+    pub bytes: Vec<u8>,
+}

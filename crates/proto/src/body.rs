@@ -187,12 +187,16 @@ pub struct Grant {
 pub enum AclOp {
     /// Creates the channel. Always the creator's entry 0.
     Create(Genesis),
-    /// Admits an identity or changes its role or history access.
+    /// Admits an identity, or raises its role or history access.
     Grant(Grant),
     /// Removes an identity.
     Revoke {
         /// Identity being removed.
         subject: PublicKey,
+        /// Last position of the subject's log that stays valid. Entries
+        /// after it that do not acknowledge this revoke are void. `None`
+        /// voids every such entry.
+        through_seq: Option<u64>,
     },
     /// The author leaves.
     Leave,
@@ -358,7 +362,7 @@ impl Body {
                             grant.chain.len(),
                         )?;
                     }
-                    AclOp::Revoke { subject } => {
+                    AclOp::Revoke { subject, .. } => {
                         if subject.suite != suite {
                             return Err(Error::Invalid("revoke subject uses another suite"));
                         }

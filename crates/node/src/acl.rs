@@ -1,0 +1,538 @@
+//! Membership resolution.
+//!
+//! ACL operations form a graph through their `auth` references. Membership
+//! is a deterministic function of a set of operations, so peers holding the
+//! same set agree. See `docs/protocol.md`, "Membership".
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::sync::Arc;
+
+use airc_crypto::PublicKey;
+use airc_proto::{HistoryAccess, MsgId, ParticipantKind, Role};
+
+/// A member of a group channel.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Member {
+    /// Permission level.
+    pub role: Role,
+    /// Access to history that precedes the admitting grant.
+    pub history: HistoryAccess,
+    /// Grant whose causal past is withheld. `None` under full history.
+    pub boundary: Option<MsgId>,
+    /// Root key accountable for the member.
+    pub owner: PublicKey,
+    /// Kind asserted by the member's delegation, if it has one.
+    pub kind: Option<ParticipantKind>,
+    /// Operation that admitted the member.
+    pub(crate) admitted_by: MsgId,
+    /// Operation that last raised the member's role.
+    pub(crate) role_by: MsgId,
+}
+
+/// An ACL operation with everything resolution needs.
+#[derive(Clone, Debug)]
+pub(crate) enum Op {
+    Create,
+    Grant {
+        subject: PublicKey,
+        owner: PublicKey,
+        kind: Option<ParticipantKind>,
+        role: Role,
+        history: HistoryAccess,
+    },
+    Revoke {
+        subject: PublicKey,
+        through: Option<u64>,
+    },
+    Leave,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct AclEntry {
+    pub author: PublicKey,
+    pub seq: u64,
+    pub auth: Vec<MsgId>,
+    pub op: Op,
+}
+
+/// Removal of a subject: the operation and the last log position it leaves
+/// valid.
+pub(crate) type Cutoff = (MsgId, Option<u64>);
+
+/// Membership derived from a set of ACL operations.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct Resolution {
+    pub creator: Option<PublicKey>,
+    pub members: BTreeMap<PublicKey, Member>,
+    /// Effective removals, per subject.
+    pub cutoffs: BTreeMap<PublicKey, Vec<Cutoff>>,
+    /// Operations that took effect.
+    pub valid: BTreeSet<MsgId>,
+    /// Latest removal of each removed identity and the role it held then.
+    former: BTreeMap<PublicKey, (MsgId, Role)>,
+}
+
+/// Whether an entry at `seq` is voided by one of `cutoffs`. A cutoff does not
+/// apply to entries that acknowledge it, as reported by `acknowledges`.
+pub(crate) fn is_cut(
+    cutoffs: Option<&Vec<Cutoff>>,
+    seq: u64,
+    acknowledges: impl Fn(&MsgId) -> bool,
+) -> bool {
+    cutoffs.is_some_and(|cutoffs| {
+        cutoffs
+            .iter()
+            .any(|(id, through)| through.is_none_or(|t| seq > t) && !acknowledges(id))
+    })
+}
+
+#[derive(Default)]
+pub(crate) struct AclGraph {
+    ops: BTreeMap<MsgId, AclEntry>,
+    /// Strict ancestors of each operation ever inserted.
+    ancestors: BTreeMap<MsgId, Arc<BTreeSet<MsgId>>>,
+    heads: BTreeSet<MsgId>,
+    has_genesis: bool,
+    memo: BTreeMap<Vec<MsgId>, Arc<Resolution>>,
+}
+
+impl AclGraph {
+    pub fn contains(&self, id: &MsgId) -> bool {
+        self.ops.contains_key(id)
+    }
+
+    pub fn has_genesis(&self) -> bool {
+        self.has_genesis
+    }
+
+    /// Current heads, ascending.
+    pub fn heads(&self) -> Vec<MsgId> {
+        self.heads.iter().cloned().collect()
+    }
+
+    /// Adds an operation. Every `auth` reference must already be present.
+    pub fn insert(&mut self, id: MsgId, entry: AclEntry) {
+        let mut ancestors = BTreeSet::new();
+        for parent in &entry.auth {
+            if let Some(above) = self.ancestors.get(parent) {
+                ancestors.extend(above.iter().cloned());
+            }
+            ancestors.insert(parent.clone());
+            self.heads.remove(parent);
+        }
+        self.has_genesis |= matches!(entry.op, Op::Create);
+        self.ancestors.insert(id.clone(), Arc::new(ancestors));
+        self.heads.insert(id.clone());
+        self.ops.insert(id, entry);
+    }
+
+    /// Drops the operations of `author` at or after `seq`. Used when the
+    /// author's log is proven forked there.
+    pub fn remove_from(&mut self, author: &PublicKey, seq: u64) {
+        self.ops
+            .retain(|_, entry| entry.author != *author || entry.seq < seq);
+        let referenced: BTreeSet<&MsgId> = self.ops.values().flat_map(|e| &e.auth).collect();
+        self.heads = self
+            .ops
+            .keys()
+            .filter(|id| !referenced.contains(id))
+            .cloned()
+            .collect();
+        self.has_genesis = self.ops.values().any(|e| matches!(e.op, Op::Create));
+        self.memo.clear();
+    }
+
+    /// Whether `id` is one of `heads` or an ancestor of one.
+    pub fn covers(&self, heads: &[MsgId], id: &MsgId) -> bool {
+        heads
+            .iter()
+            .any(|head| head == id || self.ancestors.get(head).is_some_and(|a| a.contains(id)))
+    }
+
+    /// Membership as of the operations reachable from `heads`.
+    pub fn state_at(&mut self, heads: &[MsgId]) -> Arc<Resolution> {
+        if let Some(found) = self.memo.get(heads) {
+            return found.clone();
+        }
+        let mut set = BTreeSet::new();
+        for head in heads {
+            if let Some(above) = self.ancestors.get(head) {
+                set.extend(above.iter().filter(|id| self.ops.contains_key(id)).cloned());
+            }
+            if self.ops.contains_key(head) {
+                set.insert(head.clone());
+            }
+        }
+        let resolution = Arc::new(self.resolve(&set));
+        self.memo.insert(heads.to_vec(), resolution.clone());
+        resolution
+    }
+
+    /// Membership as of every operation held.
+    pub fn current(&mut self) -> Arc<Resolution> {
+        let heads = self.heads();
+        self.state_at(&heads)
+    }
+
+    /// Topological order of `set`. Among operations whose predecessors are
+    /// all placed, removals go first, then the lower ID.
+    fn linearize(&self, set: &BTreeSet<MsgId>) -> Vec<MsgId> {
+        let mut waiting: BTreeMap<&MsgId, usize> = BTreeMap::new();
+        let mut children: BTreeMap<&MsgId, Vec<&MsgId>> = BTreeMap::new();
+        let mut ready = BinaryHeap::new();
+        let rank = |id: &MsgId| match self.ops[id].op {
+            Op::Revoke { .. } | Op::Leave => 0u8,
+            _ => 1,
+        };
+        for id in set {
+            let parents: BTreeSet<&MsgId> = self.ops[id]
+                .auth
+                .iter()
+                .filter(|parent| set.contains(*parent))
+                .collect();
+            for parent in &parents {
+                children.entry(parent).or_default().push(id);
+            }
+            if parents.is_empty() {
+                ready.push(Reverse((rank(id), id)));
+            } else {
+                waiting.insert(id, parents.len());
+            }
+        }
+        let mut order = Vec::with_capacity(set.len());
+        while let Some(Reverse((_, id))) = ready.pop() {
+            order.push(id.clone());
+            for child in children.get(id).into_iter().flatten() {
+                let left = waiting.get_mut(child).expect("child has unplaced parents");
+                *left -= 1;
+                if *left == 0 {
+                    waiting.remove(child);
+                    ready.push(Reverse((rank(child), *child)));
+                }
+            }
+        }
+        order
+    }
+
+    fn resolve(&self, set: &BTreeSet<MsgId>) -> Resolution {
+        let order = self.linearize(set);
+        let mut banned: BTreeSet<MsgId> = BTreeSet::new();
+        'pass: loop {
+            let mut state = Resolution::default();
+            let mut applied: Vec<&MsgId> = Vec::new();
+            for id in &order {
+                if banned.contains(id) {
+                    continue;
+                }
+                let entry = &self.ops[id];
+                let ancestors = &self.ancestors[id];
+                if is_cut(state.cutoffs.get(&entry.author), entry.seq, |r| {
+                    ancestors.contains(r)
+                }) {
+                    continue;
+                }
+                // An operation at or before the cutoff of a removal it does not
+                // acknowledge keeps the role its author held until then.
+                let role = state
+                    .members
+                    .get(&entry.author)
+                    .map(|m| m.role)
+                    .or_else(|| {
+                        state
+                            .former
+                            .get(&entry.author)
+                            .filter(|(removal, _)| !ancestors.contains(removal))
+                            .map(|(_, role)| *role)
+                    });
+                let removal = match &entry.op {
+                    Op::Create => {
+                        if state.creator.is_some() || entry.seq != 0 {
+                            continue;
+                        }
+                        state.creator = Some(entry.author.clone());
+                        state.members.insert(
+                            entry.author.clone(),
+                            Member {
+                                role: Role::Admin,
+                                history: HistoryAccess::Full,
+                                boundary: None,
+                                owner: entry.author.clone(),
+                                kind: None,
+                                admitted_by: id.clone(),
+                                role_by: id.clone(),
+                            },
+                        );
+                        None
+                    }
+                    Op::Grant {
+                        subject,
+                        owner,
+                        kind,
+                        role: granted,
+                        history,
+                    } => {
+                        if role != Some(Role::Admin) || state.creator.as_ref() == Some(subject) {
+                            continue;
+                        }
+                        // A removal the grant does not acknowledge wins.
+                        if state
+                            .cutoffs
+                            .get(subject)
+                            .is_some_and(|c| c.iter().any(|(r, _)| !ancestors.contains(r)))
+                        {
+                            continue;
+                        }
+                        match state.members.get_mut(subject) {
+                            Some(member) => {
+                                if *granted > member.role {
+                                    member.role = *granted;
+                                    member.role_by = id.clone();
+                                }
+                                if *history > member.history {
+                                    member.history = *history;
+                                    member.boundary = None;
+                                }
+                            }
+                            None => {
+                                state.members.insert(
+                                    subject.clone(),
+                                    Member {
+                                        role: *granted,
+                                        history: *history,
+                                        boundary: (*history == HistoryAccess::FromGrant)
+                                            .then(|| id.clone()),
+                                        owner: owner.clone(),
+                                        kind: *kind,
+                                        admitted_by: id.clone(),
+                                        role_by: id.clone(),
+                                    },
+                                );
+                            }
+                        }
+                        None
+                    }
+                    Op::Revoke { subject, through } => {
+                        if role != Some(Role::Admin) || state.creator.as_ref() == Some(subject) {
+                            continue;
+                        }
+                        Some((subject, *through))
+                    }
+                    Op::Leave => {
+                        if role.is_none() || state.creator.as_ref() == Some(&entry.author) {
+                            continue;
+                        }
+                        Some((&entry.author, Some(entry.seq)))
+                    }
+                };
+                if let Some((subject, through)) = removal {
+                    // Operations the subject wrote past the cutoff were placed
+                    // earlier only by tie-break. Void them and start over.
+                    let late: Vec<MsgId> = applied
+                        .iter()
+                        .filter(|earlier| {
+                            let other = &self.ops[**earlier];
+                            other.author == *subject && through.is_none_or(|t| other.seq > t)
+                        })
+                        .map(|earlier| (*earlier).clone())
+                        .collect();
+                    if !late.is_empty() {
+                        banned.extend(late);
+                        continue 'pass;
+                    }
+                    if let Some(member) = state.members.remove(subject) {
+                        state
+                            .former
+                            .insert(subject.clone(), (id.clone(), member.role));
+                    }
+                    state
+                        .cutoffs
+                        .entry(subject.clone())
+                        .or_default()
+                        .push((id.clone(), through));
+                }
+                state.valid.insert(id.clone());
+                applied.push(id);
+            }
+            return state;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airc_crypto::{Digest, SuiteId};
+
+    fn key(n: u8) -> PublicKey {
+        PublicKey::new(SuiteId(1), vec![n])
+    }
+
+    fn id(n: u8) -> MsgId {
+        MsgId(Digest::new(SuiteId(1), vec![n]))
+    }
+
+    fn grant(subject: u8, role: Role) -> Op {
+        Op::Grant {
+            subject: key(subject),
+            owner: key(subject),
+            kind: None,
+            role,
+            history: HistoryAccess::Full,
+        }
+    }
+
+    fn graph(ops: &[(u8, u8, u64, &[u8], Op)]) -> AclGraph {
+        let mut graph = AclGraph::default();
+        for (n, author, seq, auth, op) in ops {
+            graph.insert(
+                id(*n),
+                AclEntry {
+                    author: key(*author),
+                    seq: *seq,
+                    auth: auth.iter().map(|a| id(*a)).collect(),
+                    op: op.clone(),
+                },
+            );
+        }
+        graph
+    }
+
+    const A: u8 = 1;
+    const B: u8 = 2;
+    const C: u8 = 3;
+
+    #[test]
+    fn revoke_beats_a_concurrent_grant_by_the_revoked_admin() {
+        // B's grant of C has the lower ID and so sorts before the revoke's
+        // predecessor; it is voided when the revoke takes effect.
+        let mut g = graph(&[
+            (10, A, 0, &[], Op::Create),
+            (11, A, 1, &[10], grant(B, Role::Admin)),
+            (12, B, 0, &[11], grant(C, Role::Writer)),
+            (13, A, 2, &[11], grant(9, Role::Reader)),
+            (
+                14,
+                A,
+                3,
+                &[13],
+                Op::Revoke {
+                    subject: key(B),
+                    through: None,
+                },
+            ),
+        ]);
+        let state = g.current();
+        assert!(!state.members.contains_key(&key(B)));
+        assert!(!state.members.contains_key(&key(C)));
+        assert!(state.members.contains_key(&key(9)));
+        assert!(!state.valid.contains(&id(12)));
+    }
+
+    #[test]
+    fn operations_up_to_the_cutoff_survive_a_revoke() {
+        let mut g = graph(&[
+            (10, A, 0, &[], Op::Create),
+            (11, A, 1, &[10], grant(B, Role::Admin)),
+            (12, B, 0, &[11], grant(C, Role::Writer)),
+            (
+                14,
+                A,
+                2,
+                &[11],
+                Op::Revoke {
+                    subject: key(B),
+                    through: Some(0),
+                },
+            ),
+        ]);
+        let state = g.current();
+        assert!(!state.members.contains_key(&key(B)));
+        assert!(state.members.contains_key(&key(C)));
+    }
+
+    #[test]
+    fn mutual_revocation_has_one_winner_and_the_creator_is_immune() {
+        let mut g = graph(&[
+            (10, A, 0, &[], Op::Create),
+            (11, A, 1, &[10], grant(B, Role::Admin)),
+            (12, A, 2, &[11], grant(C, Role::Admin)),
+            (
+                20,
+                B,
+                0,
+                &[12],
+                Op::Revoke {
+                    subject: key(C),
+                    through: None,
+                },
+            ),
+            (
+                21,
+                C,
+                0,
+                &[12],
+                Op::Revoke {
+                    subject: key(B),
+                    through: None,
+                },
+            ),
+            (
+                22,
+                B,
+                1,
+                &[20],
+                Op::Revoke {
+                    subject: key(A),
+                    through: None,
+                },
+            ),
+        ]);
+        let state = g.current();
+        assert!(state.members.contains_key(&key(A)));
+        assert!(state.members.contains_key(&key(B)));
+        assert!(!state.members.contains_key(&key(C)));
+    }
+
+    #[test]
+    fn regrant_after_revoke_restores_membership() {
+        let mut g = graph(&[
+            (10, A, 0, &[], Op::Create),
+            (11, A, 1, &[10], grant(B, Role::Writer)),
+            (
+                12,
+                A,
+                2,
+                &[11],
+                Op::Revoke {
+                    subject: key(B),
+                    through: None,
+                },
+            ),
+            (13, A, 3, &[12], grant(B, Role::Reader)),
+        ]);
+        assert_eq!(g.current().members[&key(B)].role, Role::Reader);
+        assert!(!g.state_at(&[id(12)]).members.contains_key(&key(B)));
+        assert_eq!(g.state_at(&[id(11)]).members[&key(B)].role, Role::Writer);
+    }
+
+    #[test]
+    fn grants_raise_and_never_lower() {
+        let mut g = graph(&[
+            (10, A, 0, &[], Op::Create),
+            (11, A, 1, &[10], grant(B, Role::Writer)),
+            (12, A, 2, &[11], grant(B, Role::Reader)),
+        ]);
+        assert_eq!(g.current().members[&key(B)].role, Role::Writer);
+    }
+
+    #[test]
+    fn non_admins_cannot_grant() {
+        let mut g = graph(&[
+            (10, A, 0, &[], Op::Create),
+            (11, A, 1, &[10], grant(B, Role::Writer)),
+            (12, B, 0, &[11], grant(C, Role::Writer)),
+        ]);
+        assert!(!g.current().members.contains_key(&key(C)));
+    }
+}

@@ -14,22 +14,24 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 |---|---|---|
 | Authorship | Every envelope is signed by its author key | Implemented |
 | Accountability | Delegation chain from author to owner | Implemented (stateless part) |
-| Integrity of history | Per-author hash chains; causal parents by hash | Types implemented; checks in `node` |
-| Equivocation detection | Two envelopes at one `(channel, author, seq)` are a transferable proof | Planned in `node` |
-| Membership | Signed ACL operations in the channel log | Types implemented; resolution in `node` |
+| Integrity of history | Per-author hash chains; causal references by hash | Implemented |
+| Equivocation detection | Two envelopes at one `(channel, author, seq)` are a transferable proof that voids the author's log from there | Implemented |
+| Membership | Signed ACL operations, resolved deterministically | Implemented |
+| Peer authentication | Transport binding signed by the identity, checked against the sending endpoint | Implemented |
 | Confidentiality from relays | Transport encryption between endpoints | With the iroh transport |
 | Confidentiality from non-members | Channel encryption | Build step 7 |
 
 ## Limits
 
 - **Participant kind** (human or agent) is asserted by the owner. It cannot be verified and is displayed as a claim.
-- **Revocation is advisory to the revoked party.** A removed identity can still send. Honest members drop its envelopes and stop serving it.
+- **Revocation is advisory to the revoked party.** A removed identity can still send. Honest members treat its entries after the revoke's cutoff as void and serve it ACL operations only.
+- **A node that never hears of a revoke** keeps accepting the removed identity's entries until it syncs with a peer that has.
 - **History withholding** (`FromGrant`) depends on honest peers until channel encryption exists, and any member can forward what it has read at any time.
-- **Delegations** are revoked by expiry or by removing the subject from each channel. There is no global revocation list.
+- **Delegations** are checked when a grant is written, at the grant's timestamp. Expiry prevents new grants and does not end existing memberships; that takes a revoke in each channel. There is no global revocation list.
 - **Timestamps** are author-supplied and untrusted. They order display only.
 - **Metadata**: relays and mailboxes observe endpoint keys, IP addresses, timing, and sizes.
 
-## Abuse controls (in `node`)
+## Abuse controls (planned in `node`, except addressing)
 
 - **Quotas** apply per owner. Identity keys are free to create, so a per-identity limit bounds nothing.
 - **Hop limit**: `hops` counts consecutive agent-authored envelopes in a reply chain. A channel sets a maximum; envelopes beyond it are not delivered to agents.

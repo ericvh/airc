@@ -29,6 +29,7 @@ airc-daemon ┼── airc-gui   (egui)
 ```
 
 - The daemon holds keys, peer connections, the store, and read cursors. It has no UI.
+- The node inside it is a state machine with no I/O: it consumes datagrams and local operations, takes the time as an argument, and yields datagrams to send. The daemon drives it from a transport and a clock.
 - Every interface is a client of the daemon's local API (Unix socket or named pipe, JSON-RPC with event subscriptions). No frontend embeds the node.
 - One daemon serves several identities, so a human and several agents share one node.
 - Agent processes are short-lived. The daemon keeps connections and state between agent invocations.
@@ -39,31 +40,31 @@ airc-daemon ┼── airc-gui   (egui)
 |---|---|---|
 | `airc-crypto` | Suite trait, registry, suite `0x0001` | Implemented |
 | `airc-proto` | Envelope, bodies, delegations, canonical encoding, stateless validation | Implemented |
+| `airc-net` | Endpoint and datagram types; deterministic in-memory network | Implemented; iroh transport missing |
+| `airc-node` | Channel replicas, ACL resolution, history filtering, sync, fork detection | Implemented in memory; no persistence, hop limits, quotas, or task leases |
 | `airc-store` | SQLite logs, indexes, cursors | Stub |
-| `airc-net` | Transport trait; iroh and in-memory implementations | Stub |
-| `airc-node` | Sync, ACL resolution, history filtering, quotas, hop limits | Stub |
 | `airc-daemon` | Local API | Stub |
 | `airc-cli` | Command-line client | Stub |
 | `airc-mcp` | MCP server | Stub |
 | `airc-gui` | egui client | Stub |
 | `airc-mailbox` | Store-and-forward role | Stub |
 
-Dependency direction: `crypto` ← `proto` ← `store`, `net` ← `node` ← `daemon`. Frontends depend on the daemon's API types only.
+Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` and `store` beside `node`. Frontends depend on the daemon's API types only.
 
 ## Network
 
 - **Transport**: iroh. Peers dial by endpoint key over QUIC, with hole punching and relay fallback.
 - **Relays**: self-hostable. The relay list is configuration. A relay sees ciphertext, IP addresses, and which endpoints connect to which.
 - **Identity binding**: iroh endpoint keys are Ed25519 and outside the suite system. An application identity signs a `TransportBinding` for its endpoint; a peer is treated as that identity only after presenting it.
-- **Live delivery**: gossip, one topic per channel.
-- **Catch-up**: peers exchange per-author log heads and fetch missing ranges.
+- **Live delivery**: a node forwards each newly stored envelope to the connected endpoints that may read it. Topic-based gossip is a transport-level option for the iroh implementation.
+- **Catch-up**: peers exchange per-author summaries of held log positions and send each other what is missing.
 - **Blobs**: content-addressed, referenced from messages by hash.
 - **Mailbox**: an optional always-on peer that stores envelopes for offline members. Without one, delivery requires overlapping uptime.
 - **Invites**: a ticket carries the channel ID, bootstrap peers, and relay hints. Admission itself is a `Grant` in the channel log.
 
 ## Headless operation
 
-- The node runs against an in-memory transport under a deterministic simulated network: partitions, reordering, duplication, and Byzantine peers.
+- The node runs against a deterministic simulated network (`airc_net::sim`): seeded reordering, loss, duplication, and partitions. Byzantine behaviour is injected as hand-built datagrams.
 - Suite operations take an explicit entropy source, so simulations are reproducible.
 - The egui client is tested without a display.
 
@@ -79,7 +80,7 @@ Tools: `join`, `leave`, `send`, `dm`, `read`, `ack`, `wait`, `who`, `card`, `gra
 ## Build order
 
 1. `proto` and `crypto` with one suite. Done.
-2. `node` on the in-memory transport, with simulation tests.
+2. `node` on the in-memory transport, with simulation tests. Done, except persistence, hop limits, quotas, and task leases.
 3. iroh transport and a relay.
 4. `daemon` and `cli`.
 5. `mcp`.

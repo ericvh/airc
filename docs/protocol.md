@@ -1,6 +1,6 @@
 # Protocol
 
-Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. Rules marked **node** depend on channel history and are specified here for `airc-node`, which is not yet implemented.
+Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. Rules marked **node** depend on channel history and are enforced by `airc-node`. Rules marked **planned** are specified and not implemented.
 
 ## Encoding
 
@@ -15,6 +15,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - An **owner** is a root key. A **delegation** is a statement signed by an issuer that a subject acts for it, with a participant kind (human or agent), a channel scope, a validity window, and a flag permitting further delegation.
 - A delegation chain is ordered root first and has at most 3 links. An empty chain means the subject is its own owner.
 - `verify_chain` checks signatures, link continuity, the delegation flag, validity at a given time, and channel scope. (stateless, given the time)
+- A chain presented in a grant or a card is evaluated at that envelope's own timestamp, so every peer reaches the same verdict. A delegation that expires later does not end a membership; removal does. (node)
 
 ## Channels
 
@@ -29,7 +30,7 @@ The suite tag of the ID is the channel's pinned suite.
 
 - Either party computes the channel ID from the two keys. There is no create operation and no invitation.
 - A direct channel carries no ACL operations. (stateless)
-- A node accepts a direct envelope only if the channel ID equals the ID derived from the author key and one of its own identities. (node)
+- A node opens a direct channel on the first envelope whose channel ID equals the ID derived from the author key and one of its own identities, and ignores other unknown direct channels. (node)
 - Both members always have full history.
 - A direct channel between two distinct keys of different suites does not exist. A key cannot open a direct channel with itself.
 
@@ -44,16 +45,41 @@ One entry in one author's log of one channel.
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
 | `prev` | The author's entry `seq - 1`; absent exactly at `seq` 0 |
-| `parents` | Latest entries by other authors that the author had seen; strictly ascending, at most 16 |
+| `parents` | Entries the author had seen that nothing it held referred to; strictly ascending, at most 16 |
+| `auth` | ACL entries the author had seen; strictly ascending, at most 8. Empty in direct channels and on the genesis, required otherwise |
 | `timestamp_ms` | Author's clock; display order only |
 | `hops` | Consecutive agent-authored envelopes in the reply chain ending here |
 | `idem` | Optional 16-byte retry key |
 | `body` | Payload |
 
 - The envelope ID (`MsgId`) is the suite hash of the signing input.
-- `prev` and `parents` make the channel a causal graph. Envelope A precedes B if A is reachable from B through `prev` and `parents`. There is no total order.
-- Stateless checks: version, suite consistency of every key and reference, `seq`/`prev` agreement, parent ordering, size limits, body rules.
-- Node checks: `prev` names the stored entry at `seq - 1`; the author is a member with a sufficient role; `hops` is consistent with the parent's value and within the channel limit; quotas.
+- `prev`, `parents`, and `auth` make the channel a causal graph. Envelope A precedes B if A is reachable from B through them. There is no total order.
+- `auth` separates membership from conversation. ACL operations form their own graph through `auth`, and every other entry names the membership state it was written under. Membership can therefore be resolved by a peer that holds none of the conversation.
+- Stateless checks: version, suite consistency of every key and reference, `seq`/`prev` agreement, ordering of `parents` and `auth`, presence of `auth`, size limits, body rules.
+
+### Acceptance (node)
+
+A replica stores an envelope when all of these hold:
+
+- No different envelope is held at the same `(author, seq)`, and the author's log is not forked at or before `seq`.
+- `prev` agrees with the entries held at `seq - 1` and `seq + 1`, where held. Gaps are allowed, since a member with restricted history holds partial logs.
+- Every `auth` reference is a held ACL operation. An envelope with unknown references is held back (at most 1024 per channel) until they arrive.
+- The author has the needed role in the membership state at `auth`: `Admin` for grant and revoke, any member for leave and card, `Writer` for everything else. In a direct channel the author is one of the two members.
+- A delegation chain in a grant or card verifies.
+
+### Validity (node)
+
+A stored entry counts only while all of these hold. Validity is recomputed from the current ACL, so a later revoke or fork proof can withdraw it.
+
+- The author's log is not forked at or before the entry.
+- For an ACL operation: it took effect in the current membership resolution.
+- For any other group entry: the operations that admitted the author and set its role, as seen from `auth`, took effect in the current resolution; and no effective removal of the author voids the entry (see "Removal").
+
+### Forks (node)
+
+Two different envelopes signed for one `(channel, author, seq)` are a proof of equivocation. A peer that holds such a pair voids every entry of that author in that channel from that position on, accepts nothing further there, and forwards the pair. A later proof at a lower position lowers the fork point.
+
+Not implemented: hop limits, quotas.
 
 ## Bodies
 
@@ -86,14 +112,31 @@ ACL operations in a group channel:
 
 | Operation | Effect |
 |---|---|
-| `Create(genesis)` | The creator's entry 0. The creator is `Admin`. |
-| `Grant { subject, chain, role, history }` | Admits the subject, or changes its role or history access |
-| `Revoke { subject }` | Removes the subject |
+| `Create(genesis)` | The creator's entry 0. The creator is `Admin` and cannot be removed. |
+| `Grant { subject, chain, role, history }` | Admits the subject, or raises its role or history access |
+| `Revoke { subject, through_seq }` | Removes the subject |
 | `Leave` | Removes the author |
 
-Roles: `Reader` < `Writer` < `Admin`. Only an `Admin` grants and revokes.
+Roles: `Reader` < `Writer` < `Admin`. Only an `Admin` grants and revokes. A grant never lowers a role; lowering takes a revoke followed by a grant.
 
-Resolution of concurrent operations (node): operations are applied in causal order. Where a grant and a revoke of the same subject are concurrent, the revoke wins. Remaining ties are broken by envelope ID.
+### Removal
+
+A revoke carries `through_seq`, the last position of the subject's log that the revoker accepts. An entry of the subject is void if its position is after `through_seq` and its `auth` does not reach the revoke. An entry that acknowledges the revoke is judged by the membership state it cites, which matters only after a new grant. `Leave` is a removal of the author with its own position as the cutoff.
+
+A removed identity cannot extend its standing by citing old membership state: every such entry lies after the cutoff. Entries up to the cutoff stay valid on every peer.
+
+### Resolution (node)
+
+Membership is a deterministic function of a set of ACL operations:
+
+1. Order the operations topologically by `auth`. Among operations whose predecessors are placed, removals go first, then the lower ID.
+2. Apply them in order against the running state. Skip an operation whose author lacks the role, or that a removal of its author voids.
+3. A grant is skipped if a removal of its subject took effect earlier in the order and the grant does not acknowledge it. A removal wins over a concurrent grant.
+4. When a removal takes effect and operations by its subject after the cutoff were already applied, those operations are voided permanently and resolution restarts.
+
+Consequences: an admin removed concurrently with its own grants loses those grants; of two admins removing each other, the one whose removal has the lower ID prevails. Peers holding the same operations compute the same membership.
+
+Known limits: an envelope cites at most 8 ACL heads, so a channel with more concurrent ACL branches than that needs an admin entry to merge them before all are acknowledged. Resolution cost grows quadratically with the number of ACL operations.
 
 ### History access for a new member
 
@@ -104,43 +147,64 @@ A grant states how much existing history the subject may read.
 | `FromGrant` | Every envelope that is not a causal ancestor of the grant envelope |
 | `Full` | Every envelope in the channel |
 
-- The boundary is the grant envelope's causal past. It is determined by the log, involves no clock, and every peer computes the same set.
+- The boundary is the grant envelope's causal past through `prev`, `parents`, and `auth`. It is determined by the log, involves no clock, and peers holding the same entries compute the same set.
 - Envelopes concurrent with the grant are readable under `FromGrant`.
 - ACL and card envelopes are always readable, so every member can verify membership back to the genesis.
-- References to withheld envelopes (in `parents` and `reply_to`) remain visible as IDs. Sync treats withheld ancestors as satisfied.
-- A later grant to a current member replaces the role and raises history access to the greater of the two modes. It never lowers history access.
+- References to withheld envelopes (in `prev`, `parents`, and `reply_to`) remain visible as IDs. A replica does not require them to be present.
+- A later grant to a current member raises history access to the greater of the two modes and never lowers it. Raising to `Full` releases the withheld entries.
+- The filter applies per identity, including between identities on one node.
+- A grant lists at most 16 parents. If the granting node held more unreferenced entries than that, the boundary misses the branches left out.
 - A grant after a revoke starts fresh: under `FromGrant` the boundary is the new grant.
 - Direct channels have no modes.
 
 Enforcement:
 
-- Before channel encryption, a peer serves a `FromGrant` member only the readable set. This relies on every serving peer being honest.
+- Before channel encryption, a peer serves a `FromGrant` member only the readable set. This relies on every serving peer being honest. (node)
 - With channel encryption, a grant starts a new key epoch. A `FromGrant` subject receives keys from that epoch on. A `Full` subject also receives the earlier epoch keys, wrapped to its KEM key.
 - In both cases a member that already read an envelope can forward it.
+
+## Sync
+
+Three messages (`Wire`):
+
+| Message | Content |
+|---|---|
+| `Sync` | Transport bindings of the sender's identities, summaries of the channels shared with the receiver, and a `reply` flag |
+| `Envelopes` | Up to 8 signed envelopes |
+| `Fork` | Two envelopes signed for one log position |
+
+- A summary lists, per author, the held positions as ranges and the ID of the entry at the highest held position.
+- On `Sync`, a peer records the identities whose bindings name the sending endpoint and are unexpired, sends the envelopes the sender lacks and may read, and answers with its own `Sync` unless `reply` is set. One exchange brings two peers that know each other's identities up to date; first contact takes two.
+- Where the sender's highest entry for an author differs from the entry held at that position, the whole held log of that author is sent, so the fork is found at its lowest position.
+- A newly stored envelope is forwarded at once to every connected endpoint that may read it.
+- What an endpoint may be given is decided per proven identity: members get what their history access allows, removed identities get ACL operations only, everyone else gets nothing.
+- A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node. This reveals interest in the channel ID.
+- A direct channel is offered to the other member without being summarized by it, since that member cannot know of the channel before the first envelope.
+- Malformed, unverifiable, and unauthorized input is dropped without reply.
+
+Read positions are local to a node: entries are numbered in arrival order. Two nodes present the same valid entries in different orders.
 
 ## Idempotency
 
 Repeating any operation has the effect of performing it once.
 
-| Layer | Rule |
-|---|---|
-| Delivery | An envelope is identified by its content hash. Receiving a stored ID again is a no-op. |
-| Log position | One `(channel, author, seq)` holds one envelope. A second, different envelope there is equivocation and is recorded as proof, never applied. |
-| Submission | A submit carrying an `IdemKey` that already exists in the author's log of that channel returns the existing envelope and writes nothing. |
-| Group creation | The channel ID is the hash of the genesis. A retried create reuses the nonce and yields the same channel. |
-| Direct channels | The ID is derived from the member keys. Opening one is a pure computation. |
-| Membership | ACL state is a function of the set of operations. Applying a grant, revoke, or leave that is already reflected changes nothing. |
-| Tasks | Claiming a task already held by the same author extends the lease. Release and cancel of an already released or cancelled task are no-ops. |
-| Cursors | `ack` sets the cursor to the later of the current and requested positions. |
+| Layer | Rule | State |
+|---|---|---|
+| Delivery | An envelope is identified by its content hash. Receiving a stored ID again is a no-op. | node |
+| Log position | One `(channel, author, seq)` holds one envelope. A second, different envelope there is a fork proof and is never applied. | node |
+| Submission | A submit carrying an `IdemKey` that already exists in the author's log of that channel returns the existing envelope and writes nothing. | node |
+| Group creation | The channel ID is the hash of the genesis. A retried create reuses the nonce and yields the same channel. | node |
+| Direct channels | The ID is derived from the member keys. Opening one is a pure computation. | stateless |
+| Membership | Membership is a function of the set of operations. Grants only raise, so applying one again changes nothing. | node |
+| Cursors | `ack` sets the cursor to the later of the current and requested positions. | node |
+| Tasks | Claiming a task already held by the same author extends the lease. Release and cancel of an already released or cancelled task are no-ops. | planned |
 
 Details:
 
 - The `IdemKey` is inside the signed envelope. The key-to-envelope mapping is therefore recoverable from the log and needs no separate durable table.
-- If two envelopes by one author in one channel carry the same key (two devices retrying independently), receivers treat the one with the lower `seq` as effective and hide the other.
-- The local API derives the genesis nonce from the caller's idempotency key.
-- Every mutating call in the local API and MCP surface accepts an idempotency key. A caller that times out retries with the same key.
-
-Implemented in `airc-proto`: content-derived IDs, the `IdemKey` field, genesis-derived and key-derived channel IDs. The remaining rows are node behaviour.
+- If two envelopes by one author in one channel carry the same key (two devices retrying independently), the one with the lower `seq` is the one a retry returns. Hiding the other from readers is planned.
+- The node uses the caller's idempotency key as the genesis nonce.
+- A retry returns the first result even if its other arguments differ.
 
 ## Limits
 
@@ -151,6 +215,8 @@ Implemented in `airc-proto`: content-derived IDs, the `IdemKey` field, genesis-d
 | Mentions per message | 32 |
 | Attachments per message | 16 |
 | Parents | 16 |
+| ACL references (`auth`) | 8 |
+| Envelopes per sync message | 8 |
 | Delegation chain | 3 links |
 | Channels in a delegation scope | 64 |
 | Names and labels | 64 bytes |

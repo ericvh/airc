@@ -7,9 +7,10 @@ use airc_crypto::suites::Classic;
 use airc_crypto::suites::insecure::Insecure;
 use airc_crypto::{PublicKey, Registry, SecretKey, SeededEntropy, Signature, SuiteId};
 use airc_proto::{
-    AclOp, Body, ChannelId, ChannelScope, Content, Delegation, Envelope, Error, Genesis, Grant,
-    HistoryAccess, IdemKey, Mention, MentionTarget, MsgId, ParticipantKind, Role, Signable, Signed,
-    Span, TransportBinding, TransportKind, decode_strict, encode, signing_input, verify_chain,
+    AclOp, AuthorLog, Body, ChannelId, ChannelScope, Content, Delegation, Envelope, Error, Genesis,
+    Grant, HistoryAccess, IdemKey, Mention, MentionTarget, MsgId, ParticipantKind, Role, Signable,
+    Signed, Span, Summary, TransportBinding, TransportKind, Wire, decode_strict, encode,
+    signing_input, verify_chain,
 };
 
 fn registry() -> Registry {
@@ -40,16 +41,23 @@ fn group(creator: &PublicKey) -> ChannelId {
 }
 
 fn chat(channel: &ChannelId, author: &PublicKey, content: Content) -> Envelope {
-    Envelope::new(
-        channel.clone(),
-        author.clone(),
-        0,
-        None,
+    entry(
+        channel,
+        author,
         Body::Chat {
             content,
             reply_to: None,
         },
     )
+}
+
+/// Entry 0 of `author`, citing a placeholder ACL reference where one is required.
+fn entry(channel: &ChannelId, author: &PublicKey, body: Body) -> Envelope {
+    let mut envelope = Envelope::new(channel.clone(), author.clone(), 0, None, body);
+    if !channel.is_direct() && !matches!(envelope.body, Body::Acl(AclOp::Create(_))) {
+        envelope.auth = vec![MsgId(channel.digest().clone())];
+    }
+    envelope
 }
 
 fn delegation(issuer: &PublicKey, subject: &PublicKey) -> Delegation {
@@ -478,11 +486,9 @@ fn grant_carries_history_mode_and_chain() {
     let chain = vec![Signed::seal(&delegation(&owner, &agent), &owner_secret, &registry).unwrap()];
 
     for history in [HistoryAccess::FromGrant, HistoryAccess::Full] {
-        let envelope = Envelope::new(
-            channel.clone(),
-            admin.clone(),
-            0,
-            None,
+        let envelope = entry(
+            &channel,
+            &admin,
             Body::Acl(AclOp::Grant(Grant {
                 subject: agent.clone(),
                 chain: chain.clone(),
@@ -615,4 +621,61 @@ fn malformed_delegations_are_rejected() {
         invalid(seal(&empty_scope)),
         "delegation scope lists no channels"
     );
+}
+
+#[test]
+fn auth_is_required_exactly_outside_direct_channels_and_genesis() {
+    let registry = registry();
+    let (secret, alice) = key(Classic::ID, "alice");
+    let (_, bob) = key(Classic::ID, "bob");
+    let group = group(&alice);
+    let direct = ChannelId::direct(&alice, &bob, &registry).unwrap();
+    let rule = "auth must be empty in direct channels and on the genesis, and present otherwise";
+
+    let mut in_group = chat(&group, &alice, Content::text("x"));
+    in_group.seal(&secret, &registry).unwrap();
+    in_group.auth.clear();
+    assert_eq!(invalid(in_group.seal(&secret, &registry)), rule);
+
+    let mut in_direct = chat(&direct, &alice, Content::text("x"));
+    in_direct.seal(&secret, &registry).unwrap();
+    in_direct.auth = vec![MsgId(direct.digest().clone())];
+    assert_eq!(invalid(in_direct.seal(&secret, &registry)), rule);
+
+    let mut create = entry(&group, &alice, Body::Acl(AclOp::Create(genesis(&alice, 0))));
+    create.seal(&secret, &registry).unwrap();
+    create.auth = vec![MsgId(group.digest().clone())];
+    assert_eq!(invalid(create.seal(&secret, &registry)), rule);
+}
+
+#[test]
+fn wire_messages_round_trip() {
+    let registry = registry();
+    let (secret, alice) = key(Classic::ID, "alice");
+    let channel = group(&alice);
+    let signed = chat(&channel, &alice, Content::text("x"))
+        .seal(&secret, &registry)
+        .unwrap();
+    for wire in [
+        Wire::Envelopes(vec![signed.clone()]),
+        Wire::Fork {
+            first: signed.clone(),
+            second: signed,
+        },
+        Wire::Sync {
+            bindings: Vec::new(),
+            summaries: vec![Summary {
+                channel: channel.clone(),
+                have: vec![AuthorLog {
+                    author: alice.clone(),
+                    ranges: vec![(0, 3), (7, 7)],
+                    head: MsgId(channel.digest().clone()),
+                }],
+            }],
+            reply: true,
+        },
+    ] {
+        let bytes = encode(&wire).unwrap();
+        assert_eq!(decode_strict::<Wire>(&bytes).unwrap(), wire);
+    }
 }

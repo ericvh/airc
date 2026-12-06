@@ -10,6 +10,10 @@ pub const MAX_MENTIONS: usize = 32;
 pub const MAX_ATTACHMENTS: usize = 16;
 /// Maximum causal parents of one envelope.
 pub const MAX_PARENTS: usize = 16;
+/// Maximum ACL references of one envelope.
+pub const MAX_AUTH: usize = 8;
+/// Maximum envelopes in one sync message.
+pub const MAX_BATCH: usize = 8;
 /// Maximum links in a delegation chain.
 pub const MAX_CHAIN_LINKS: usize = 3;
 /// Maximum channels listed in one delegation scope.

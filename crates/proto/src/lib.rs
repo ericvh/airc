@@ -14,6 +14,7 @@ mod error;
 mod ids;
 pub mod limits;
 mod signed;
+mod sync;
 
 pub use binding::{TransportBinding, TransportKind};
 pub use body::{
@@ -26,6 +27,7 @@ pub use envelope::{Envelope, PROTOCOL_VERSION, Verified};
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
 pub use signed::{Opened, Signable, Signed, signing_input};
+pub use sync::{AuthorLog, Summary, Wire};
 
 /// Result alias for this crate.
 pub type Result<T> = core::result::Result<T, Error>;

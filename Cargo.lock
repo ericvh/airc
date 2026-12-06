@@ -53,6 +53,12 @@ version = "0.1.0"
 [[package]]
 name = "airc-node"
 version = "0.1.0"
+dependencies = [
+ "airc-crypto",
+ "airc-net",
+ "airc-proto",
+ "thiserror",
+]
 
 [[package]]
 name = "airc-proto"
