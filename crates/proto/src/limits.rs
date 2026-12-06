@@ -60,6 +60,10 @@ pub const MAX_LEASE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const MAX_SKILLS: usize = 32;
 /// Maximum card description, in bytes.
 pub const MAX_ABOUT_BYTES: usize = 1024;
+/// Maximum encoded avatar on a card, in bytes.
+pub const MAX_AVATAR_BYTES: usize = 16 * 1024;
+/// Maximum status text on a card, in bytes.
+pub const MAX_STATUS_BYTES: usize = 128;
 /// Maximum media type or attachment name, in bytes.
 pub const MAX_LABEL_BYTES: usize = 255;
 /// Maximum transport node ID, in bytes.

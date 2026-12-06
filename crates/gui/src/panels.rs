@@ -14,6 +14,7 @@ use crate::theme::{self, ACCENT, HOVER, MUTED, SELECTED, TEXT, WARNING, caption,
 pub(crate) const FILTER_ID: &str = "channel-filter";
 pub(crate) const CREATE_MENU: &str = "new-conversation";
 pub(crate) const DAEMON_STATUS: &str = "daemon-status";
+pub(crate) const IDENTITY_BUTTON: &str = "rail-identity";
 pub(crate) const RAIL_WIDTH: f32 = 65.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -55,7 +56,7 @@ pub(crate) fn rail(
     unread: usize,
     mentions: (bool, usize),
     online: bool,
-    has_identity: bool,
+    me: Option<(&str, Option<&str>)>,
 ) -> Option<RailAction> {
     let mut action = None;
     ui.vertical_centered(|ui| {
@@ -89,13 +90,7 @@ pub(crate) fn rail(
         }
     });
     ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-        if ui
-            .add_enabled_ui(has_identity, |ui| {
-                Icon::Person.button(ui, Id::new("rail-identity"), "Your identity", true, false)
-            })
-            .inner
-            .clicked()
-        {
+        if identity_button(ui, me).clicked() {
             action = Some(RailAction::Identity);
         }
         ui.add_space(3.0);
@@ -123,6 +118,40 @@ pub(crate) fn rail(
         }
     });
     action
+}
+
+/// The local identity's avatar and status, which opens the profile.
+fn identity_button(ui: &mut Ui, me: Option<(&str, Option<&str>)>) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+    let sense = if me.is_some() {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui
+        .interact(rect, Id::new(IDENTITY_BUTTON), sense)
+        .on_hover_cursor(CursorIcon::PointingHand);
+    response.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Button, me.is_some(), "Profile and preferences")
+    });
+    let Some((identity, name)) = me else {
+        Icon::Person.paint(ui.painter(), rect.center(), 19.0, MUTED);
+        return response;
+    };
+    let face = rect.shrink(3.0);
+    crate::people::avatar(ui, face, identity, name);
+    if response.hovered() || response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(1.0),
+            9.0,
+            egui::Stroke::new(1.5_f32, ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if let Some(emoji) = crate::people::status(ui.ctx(), identity).and_then(|s| s.emoji) {
+        crate::people::badge(ui, face.right_bottom() - vec2(1.0, 1.0), &emoji, 13.0);
+    }
+    response.on_hover_text("Profile and preferences")
 }
 
 pub(crate) fn filter_field(ui: &mut Ui, filter: &mut String, shortcuts: bool) -> bool {
@@ -472,6 +501,9 @@ struct InfoRow {
     full: String,
     remove: Option<String>,
     copy: Option<String>,
+    /// The member a row describes, for its avatar, its display name, and
+    /// its status emoji.
+    person: Option<(String, Option<String>, Option<String>)>,
 }
 
 impl Default for Inspector {
@@ -507,10 +539,17 @@ impl Inspector {
                     .members
                     .iter()
                     .any(|m| m.me && m.role == api::Role::Admin);
+                let statuses: HashMap<_, _> = group
+                    .statuses
+                    .iter()
+                    .map(|status| (status.identity.as_str(), &status.status))
+                    .collect();
                 let mut rows: Vec<_> = group
                     .members
                     .iter()
-                    .map(|m| member_row(m, names, admin))
+                    .map(|m| {
+                        member_row(m, names, admin, statuses.get(m.identity.as_str()).copied())
+                    })
                     .collect();
                 rows.sort_unstable_by(|a, b| a.title.cmp(&b.title).then(a.full.cmp(&b.full)));
                 rows
@@ -577,28 +616,52 @@ impl Inspector {
                 for index in range {
                     let row = &self.rows[index];
                     ui.push_id(index, |ui| {
-                        let width = ui.available_width();
                         let top_left = ui.next_widget_position();
-                        let rect = egui::Rect::from_min_size(top_left, vec2(width, 59.0));
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                        let rect =
+                            egui::Rect::from_min_size(top_left, vec2(ui.available_width(), 59.0));
+                        let content = if let Some((identity, name, emoji)) = &row.person {
+                            let face = Rect::from_min_size(
+                                pos2(rect.left(), rect.top() + 6.0),
+                                vec2(34.0, 34.0),
+                            );
+                            crate::people::avatar(ui, face, identity, name.as_deref());
+                            if let Some(emoji) = emoji {
+                                crate::people::badge(
+                                    ui,
+                                    face.right_bottom() - vec2(1.0, 1.0),
+                                    emoji,
+                                    13.0,
+                                );
+                            }
+                            rect.with_min_x(rect.left() + 44.0)
+                        } else {
+                            rect
+                        };
+                        let width = content.width();
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
                             ui.set_width(width);
                             ui.set_min_height(59.0);
                             ui.horizontal(|ui| {
                                 let has_menu = row.remove.is_some() || row.copy.is_some();
                                 let menu = if has_menu { 34.0 } else { 0.0 };
-                                if ui
-                                    .add_sized(
-                                        [width - menu, 24.0],
-                                        Button::new(identifiers::styled(
-                                            &row.title,
-                                            FontId::new(13.0, theme::bold_family()),
-                                            TEXT,
-                                        ))
-                                        .frame(false)
-                                        .truncate(),
+                                let title = ui
+                                    .allocate_ui_with_layout(
+                                        vec2(width - menu, 24.0),
+                                        Layout::left_to_right(Align::Center),
+                                        |ui| {
+                                            ui.add(
+                                                Button::new(identifiers::styled(
+                                                    &row.title,
+                                                    FontId::new(13.0, theme::bold_family()),
+                                                    TEXT,
+                                                ))
+                                                .frame(false)
+                                                .truncate(),
+                                            )
+                                        },
                                     )
-                                    .clicked()
-                                {
+                                    .inner;
+                                if title.clicked() {
                                     action = Some(InfoAction::Inspect(
                                         row.title.clone(),
                                         row.full.clone(),
@@ -643,7 +706,12 @@ fn name<'a>(names: &'a HashMap<String, String>, key: &'a str) -> &'a str {
     names.get(key).map_or_else(|| short(key), String::as_str)
 }
 
-fn member_row(member: &Member, names: &HashMap<String, String>, admin: bool) -> InfoRow {
+fn member_row(
+    member: &Member,
+    names: &HashMap<String, String>,
+    admin: bool,
+    status: Option<&api::StatusText>,
+) -> InfoRow {
     let title = name(names, &member.identity);
     let kind = member.kind.as_deref().map_or_else(
         || "Unspecified kind".to_owned(),
@@ -658,9 +726,16 @@ fn member_row(member: &Member, names: &HashMap<String, String>, admin: bool) -> 
         } else {
             title.to_owned()
         },
-        summary: format!("{display_role} · {kind}"),
+        summary: match status.filter(|status| !status.text.is_empty()) {
+            Some(status) => format!("{} · {display_role}", literal(&status.text, false)),
+            None => format!("{display_role} · {kind}"),
+        },
         full: format!(
-            "{display_role} · {kind}\n\nIdentity\n{}\n\nAccountable owner\n{}\n\nHistory access · {}",
+            "{}{display_role} · {kind}\n\nIdentity\n{}\n\nAccountable owner\n{}\n\nHistory access · {}",
+            status.map_or_else(String::new, |status| format!(
+                "Status · {}\n\n",
+                crate::people::status_line(status)
+            )),
             member.identity,
             member.owner,
             if member.history == api::History::Full {
@@ -671,6 +746,11 @@ fn member_row(member: &Member, names: &HashMap<String, String>, admin: bool) -> 
         ),
         remove: (admin && !member.me && !member.permanent).then(|| member.identity.clone()),
         copy: Some(member.identity.clone()),
+        person: Some((
+            member.identity.clone(),
+            names.get(&member.identity).cloned(),
+            status.and_then(|status| status.emoji.clone()),
+        )),
     }
 }
 
@@ -706,6 +786,7 @@ fn task_row(task: &Task) -> InfoRow {
         summary: format!("{status} · {} updates", task.progress),
         full,
         copy: None,
+        person: None,
         remove: None,
     }
 }
@@ -728,6 +809,7 @@ fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoR
         ),
         remove: None,
         copy: None,
+        person: None,
     }];
     for (resource, token) in &contract.tokens {
         let mut full = format!("{title}\n\nLatest fencing counter · {}", token.counter);
@@ -764,6 +846,7 @@ fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoR
             full,
             remove: None,
             copy: None,
+            person: None,
         });
     }
     rows
@@ -807,6 +890,7 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
         summary: state.to_owned(),
         full,
         copy: None,
+        person: None,
         remove: None,
     }];
     rows.extend(quorum.leases.iter().map(|lease| InfoRow {
@@ -819,6 +903,7 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
             theme::time(lease.deadline_ms, "%Y-%m-%d %H:%M:%S UTC")
         ),
         copy: None,
+        person: None,
         remove: None,
     }));
     rows
@@ -831,6 +916,28 @@ pub(crate) fn empty(ui: &mut Ui, heading: &str, description: &str) {
         ui.add_space(3.0);
         ui.label(caption(description));
     });
+}
+
+/// Shows a primary and a secondary button as one row, centered in the
+/// available width, and returns which of them was clicked.
+///
+/// The row is offset by its width in the previous frame; a frame whose width
+/// differs is discarded and laid out again.
+pub(crate) fn centered_actions(ui: &mut Ui, primary: &str, secondary: &str) -> (bool, bool) {
+    let id = ui.id().with("centered-actions");
+    let previous = ui.ctx().data(|data| data.get_temp::<f32>(id));
+    ui.horizontal(|ui| {
+        ui.add_space(((ui.available_width() - previous.unwrap_or(0.0)) / 2.0).max(0.0));
+        let first = ui.add(theme::primary(primary));
+        let second = ui.button(secondary);
+        let width = second.rect.right() - first.rect.left();
+        if previous.is_none_or(|previous| (previous - width).abs() > 0.5) {
+            ui.ctx().data_mut(|data| data.insert_temp(id, width));
+            ui.ctx().request_discard("center the action row");
+        }
+        (first.clicked(), second.clicked())
+    })
+    .inner
 }
 
 pub(crate) fn status(ui: &Ui, rect: Rect, online: bool) -> bool {

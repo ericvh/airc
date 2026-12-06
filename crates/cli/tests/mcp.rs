@@ -224,7 +224,12 @@ fn the_server_follows_the_protocol() {
             "release_quorum_lease",
             "propose_quorum",
             "acknowledge_quorum",
-            "set_card"
+            "set_card",
+            "statuses",
+            "set_status",
+            "profile",
+            "set_profile",
+            "set_profile_status"
         ]
     );
     for tool in &tools {
@@ -663,6 +668,33 @@ fn two_agents_exchange_a_task_through_their_servers() {
         ),
         (&json!("Shouter"), &json!(true))
     );
+    // Statuses: in one channel, and through the profile in every channel.
+    works.call(
+        "set_status",
+        json!({ "channel": channel, "emoji": "🛠️", "text": "Shouting" }),
+    );
+    requester.until(&["status", "list", &channel], |r| {
+        r["statuses"][0]["text"] == "Shouting"
+    });
+    let profile = works.call(
+        "set_profile_status",
+        json!({ "text": "Off duty", "until_ms": 4_000_000_000_000_u64 }),
+    );
+    assert_eq!(profile["status"]["text"], "Off duty");
+    requester.until(&["status", "list", &channel], |r| {
+        r["statuses"][0]["text"] == "Off duty"
+    });
+    assert_eq!(
+        works.call("profile", json!({}))["status"]["until_ms"],
+        4_000_000_000_000_u64
+    );
+    assert_eq!(
+        works.fails(
+            "set_status",
+            json!({ "channel": channel, "text": "", "until_ms": 1 })
+        ),
+        "invalid_argument"
+    );
     let members = asks.call("members", json!({ "channel": channel }));
     assert_eq!(members["members"].as_array().unwrap().len(), 3);
     assert_eq!(
@@ -716,6 +748,8 @@ fn two_agents_exchange_a_task_through_their_servers() {
         ("read", json!({ "channel": channel, "after": 0 }), true),
         ("tasks", json!({ "channel": channel }), true),
         ("cards", json!({ "channel": channel }), true),
+        ("statuses", json!({ "channel": channel }), true),
+        ("profile", json!({}), false),
     ] {
         let result = asks.raw(name, arguments);
         assert_eq!(

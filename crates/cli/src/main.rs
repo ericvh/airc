@@ -17,6 +17,7 @@ use secrecy::{ExposeSecret, SecretString};
 mod args;
 mod attachments;
 mod output;
+mod profile;
 mod quorum;
 mod service;
 mod skills;
@@ -1619,6 +1620,13 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 if !card.about.is_empty() {
                     lines.push(format!("  {}", printable(&card.about)));
                 }
+                if let Some(avatar) = &card.avatar {
+                    lines.push(format!(
+                        "  avatar: {}, {} bytes",
+                        profile::format_name(avatar.format),
+                        avatar.bytes
+                    ));
+                }
                 lines.join("\n")
             };
             let card_fields = |card: &api::Card| {
@@ -1641,22 +1649,26 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     model,
                     skill,
                     about,
+                    avatar,
                     idem,
                 } => written(
                     "Published the card with",
                     call(Request::CardSet {
                         channel,
                         display_name: name,
-                        kind: kind.map(|kind| match kind {
-                            KindArg::Human => api::Kind::Human,
-                            KindArg::Agent => api::Kind::Agent,
-                        }),
+                        kind: profile::kind_in(kind),
                         model,
                         skills: skill,
                         about,
+                        avatar: avatar.as_deref().map(profile::read_avatar).transpose()?,
                         idem: idem.idem,
                     })?,
                 ),
+                CardCommand::Avatar {
+                    channel,
+                    identity,
+                    file,
+                } => profile::save_avatar(channel, identity, file, call),
                 CardCommand::List { channel } => {
                     let value = call(Request::CardList { channel })?;
                     let cards: Vec<api::Card> = list(&value, "cards")?;
@@ -1786,6 +1798,8 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 }
             }
         }
+        Command::Status(command) => profile::status(command, call),
+        Command::Profile(command) => profile::profile(command, call),
         Command::Mcp | Command::Completions { .. } | Command::Man => {
             unreachable!("handled before a result is formed")
         }

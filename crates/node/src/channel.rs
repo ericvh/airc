@@ -1902,7 +1902,7 @@ impl Channel {
                 continue;
             }
             if let Some(body) = self.body_for(reader.identity, &id, registry) {
-                if matches!(body, Body::Reaction { .. }) {
+                if matches!(body, Body::Reaction { .. } | Body::Status(_)) {
                     continue;
                 }
                 if top_level

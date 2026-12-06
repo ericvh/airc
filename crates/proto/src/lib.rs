@@ -23,8 +23,9 @@ mod sync;
 
 pub use binding::{TransportBinding, TransportKind};
 pub use body::{
-    AclOp, BlobChunk, BlobRef, Body, Card, Content, ContractOp, Declaration, Dependent, EndReason,
-    EntryRef, Genesis, Grant, HistoryAccess, Mention, MentionTarget, Observer, Outcome, Role, Span,
+    AclOp, Avatar, AvatarFormat, BlobChunk, BlobRef, Body, Card, Content, ContractOp, Declaration,
+    Dependent, EndReason, EntryRef, Genesis, Grant, HistoryAccess, Mention, MentionTarget,
+    Observer, Outcome, Role, Span, Status,
 };
 pub use delegation::{
     ChannelScope, Delegation, ParticipantKind, Principal, SubTerms, verify_chain,

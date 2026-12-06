@@ -1,11 +1,11 @@
-use airc_daemon::api::{History, Invite, Message, Request, Role, Status, Subchannel};
+use airc_daemon::api::{History, Invite, Message, Request, Role, Subchannel};
 use egui::{
     Align, Context, DragValue, Frame, Id, Layout, Modal, RichText, ScrollArea, TextEdit, Ui,
 };
 
 use crate::daemon::Stream;
 use crate::message::Details;
-use crate::theme::{self, ERROR, MUTED, caption, literal, primary, short, time};
+use crate::theme::{self, ERROR, MUTED, caption, primary, short, time};
 
 pub(crate) struct Dialog {
     pub content: Content,
@@ -48,7 +48,6 @@ pub(crate) enum Content {
         identity: String,
         name: String,
     },
-    Identity(Status),
     Info {
         title: String,
         body: String,
@@ -87,7 +86,6 @@ impl Content {
             },
             Self::Subscriptions { .. } => "Sub-channel subscriptions",
             Self::Revoke { .. } => "Remove a member",
-            Self::Identity(_) => "Your identity",
             Self::Info { title, .. } => title,
             Self::Message(_) => "Message details",
         }
@@ -381,18 +379,6 @@ impl Dialog {
                         idem: None,
                     }),
                 )
-            }
-            Content::Identity(status) => {
-                ui.label(caption("Identity"));
-                ui.monospace(&status.identity);
-                ui.label(caption("Accountable owner"));
-                ui.monospace(&status.owner);
-                if let Some(kind) = &status.kind {
-                    ui.label(caption(format!("Owner claims {}", literal(kind, false))));
-                }
-                ui.label("Share your contact token to receive an invitation or a direct message.");
-                token_value(ui, "Copy contact token", &status.contact);
-                return None;
             }
             Content::Info { body, .. } => {
                 ui.label(crate::identifiers::label(body, 14.0, crate::theme::TEXT));

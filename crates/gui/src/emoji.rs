@@ -114,7 +114,7 @@ fn paint_pill(ui: &Ui, response: &Response, selected: bool) -> egui::Color32 {
     visuals.fg_stroke.color
 }
 
-fn paint(ui: &Ui, rect: Rect, emoji: &str, text_color: egui::Color32) {
+pub(crate) fn paint(ui: &Ui, rect: Rect, emoji: &str, text_color: egui::Color32) {
     #[cfg(target_os = "macos")]
     if let Some(texture) = macos::texture(ui.ctx(), emoji) {
         ui.painter().image(

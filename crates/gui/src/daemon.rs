@@ -10,7 +10,7 @@ use airc_daemon::{
 };
 use serde::Deserialize;
 
-use crate::{attachment, previews};
+use crate::{attachment, people, previews};
 
 pub(crate) const PAGE_SIZE: usize = 80;
 
@@ -67,12 +67,14 @@ pub(crate) enum Detail {
 pub(crate) struct Workspace {
     pub identity: api::Status,
     pub channels: Vec<api::Channel>,
+    pub profile: api::ProfileState,
 }
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct Group {
     pub members: Vec<api::Member>,
     pub cards: Vec<api::Card>,
+    pub statuses: Vec<api::MemberStatus>,
     pub subchannels: Vec<api::Subchannel>,
     pub subscriptions: api::Subscriptions,
 }
@@ -108,17 +110,26 @@ pub(crate) enum Query {
     Jump(u64, Target),
     Mentions,
     MentionRead(String, String),
+    /// Fetches the avatar with this token from an identity's card.
+    Avatar {
+        channel: String,
+        identity: String,
+        token: String,
+    },
+    /// Reads and shrinks a picture chosen for the profile.
+    PrepareAvatar(PathBuf),
 }
 
 pub(crate) enum WriteResult {
     Channel(api::Channel),
     Invite(api::Invite),
     Written(api::Written),
+    Profile(api::ProfileState),
     Updated,
 }
 
 pub(crate) enum Event {
-    Workspace(Result<Workspace, Error>),
+    Workspace(Box<Result<Workspace, Error>>),
     Group(String, Result<Group, Error>),
     Page(PageKey, Result<Page, Error>),
     Thread(ThreadKey, Result<Box<api::ThreadPage>, Error>),
@@ -134,6 +145,9 @@ pub(crate) enum Event {
         previews::Key,
         Result<egui::TextureHandle, previews::ErrorKind>,
     ),
+    /// An avatar's texture, or `None` when it cannot be shown.
+    Avatar(String, Option<egui::TextureHandle>),
+    AvatarPrepared(Result<Vec<u8>, String>),
 }
 
 pub(crate) struct Worker {
@@ -159,7 +173,7 @@ impl Worker {
                     while let Ok(query) = jobs.recv() {
                         let client = || Client::connect(&paths).and_then(configure);
                         let event = match query {
-                            Query::Workspace => Event::Workspace(on(client(), workspace)),
+                            Query::Workspace => Event::Workspace(Box::new(on(client(), workspace))),
                             Query::Group(channel) => {
                                 let result = on(client(), |c| group(c, &channel));
                                 Event::Group(channel, result)
@@ -225,6 +239,26 @@ impl Worker {
                                     .map(drop)
                                 });
                                 Event::MentionRead(notice, result)
+                            }
+                            Query::Avatar {
+                                channel,
+                                identity,
+                                token,
+                            } => {
+                                let face = on(client(), |c| {
+                                    c.call_as::<api::AvatarData>(&Request::AvatarGet {
+                                        channel,
+                                        identity,
+                                    })
+                                })
+                                .ok()
+                                .filter(|avatar| avatar.info.token == token)
+                                .and_then(|avatar| hex::decode(avatar.data).ok())
+                                .and_then(|bytes| people::texture(&ctx, &bytes));
+                                Event::Avatar(token, face)
+                            }
+                            Query::PrepareAvatar(path) => {
+                                Event::AvatarPrepared(people::prepare(&path))
                             }
                             Query::Jump(serial, target) => {
                                 let result = on(client(), |c| jump(c, &target));
@@ -377,7 +411,12 @@ fn workspace(client: &mut Client) -> Result<Workspace, Error> {
         return Err(Error::Protocol);
     }
     let Channels { channels } = client.call_as(&Request::ChannelList)?;
-    Ok(Workspace { identity, channels })
+    let profile = client.call_as(&Request::ProfileGet)?;
+    Ok(Workspace {
+        identity,
+        channels,
+        profile,
+    })
 }
 
 fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
@@ -390,6 +429,10 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         cards: Vec<api::Card>,
     }
     #[derive(Deserialize)]
+    struct Statuses {
+        statuses: Vec<api::MemberStatus>,
+    }
+    #[derive(Deserialize)]
     struct Subchannels {
         subchannels: Vec<api::Subchannel>,
     }
@@ -397,12 +440,14 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
     let channel = || channel.to_owned();
     let Members { members } = client.call_as(&Request::ChannelMembers { channel: channel() })?;
     let Cards { cards } = client.call_as(&Request::CardList { channel: channel() })?;
+    let Statuses { statuses } = client.call_as(&Request::StatusList { channel: channel() })?;
     let Subchannels { subchannels } =
         client.call_as(&Request::SubchannelList { channel: channel() })?;
     let subscriptions = client.call_as(&Request::SubchannelSubscriptions { channel: channel() })?;
     Ok(Group {
         members,
         cards,
+        statuses,
         subchannels,
         subscriptions,
     })
@@ -446,6 +491,9 @@ fn write(client: &mut Client, request: &Request) -> Result<WriteResult, Error> {
             client.call_as(request).map(WriteResult::Channel)
         }
         Request::ChannelInvite { .. } => client.call_as(request).map(WriteResult::Invite),
+        Request::ProfileSet { .. } | Request::ProfileStatus { .. } => {
+            client.call_as(request).map(WriteResult::Profile)
+        }
         Request::MessageSend { .. }
         | Request::MessageAttach { .. }
         | Request::MessageDm { .. }

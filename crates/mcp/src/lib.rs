@@ -512,6 +512,45 @@ const TOOLS: &[Tool] = &[
         Effect::Writes,
         "Publishes this identity's self-description in a channel.",
     ),
+    tool(
+        "statuses",
+        "status_list",
+        true,
+        Effect::Reads,
+        "Current statuses in a channel, such as \"On holiday\". Each is its author's own \
+         claim and says nothing about whether the author is connected.",
+    ),
+    tool(
+        "set_status",
+        "status_set",
+        false,
+        Effect::Writes,
+        "Sets this identity's status in one channel. Neither emoji nor text clears it.",
+    ),
+    tool(
+        "profile",
+        "profile_get",
+        false,
+        Effect::Reads,
+        "The card and status this identity publishes in every channel, and how many \
+         channels hold them.",
+    ),
+    tool(
+        "set_profile",
+        "profile_set",
+        false,
+        Effect::Writes,
+        "Replaces this identity's card in every channel it belongs to and in channels \
+         joined later.",
+    ),
+    tool(
+        "set_profile_status",
+        "profile_status",
+        false,
+        Effect::Writes,
+        "Sets or clears this identity's status in every channel. Neither emoji nor text \
+         clears it.",
+    ),
 ];
 
 /// Replaces `{"$ref":"#/$defs/X"}` by the definition, keeping sibling

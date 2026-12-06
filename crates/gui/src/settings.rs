@@ -4,6 +4,8 @@ use airc_daemon::settings;
 use airc_daemon::state::{Error, Paths};
 use serde::{Deserialize, Serialize};
 
+use crate::preferences::Preferences;
+
 /// Settings of the desktop client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -12,6 +14,8 @@ pub struct Settings {
     pub version: Version,
     /// Size of the window.
     pub window: Window,
+    /// Clock, send key, and pictures.
+    pub preferences: Preferences,
 }
 
 /// The version a file states. [`Settings::VERSION`] by default.
@@ -78,7 +82,7 @@ impl Window {
 
 impl Settings {
     /// Version of `gui.yaml`.
-    pub const VERSION: u32 = 1;
+    pub const VERSION: u32 = 2;
 
     /// Reads `gui.yaml`. The defaults when there is none.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
@@ -107,7 +111,7 @@ mod tests {
         settings.save(&paths).unwrap();
         assert_eq!(
             std::fs::read_to_string(paths.gui_settings()).unwrap(),
-            "version: 1\nwindow:\n  width: 900\n  height: 701\n"
+            "version: 2\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n"
         );
         assert_eq!(Settings::load(&paths).unwrap(), settings);
     }
@@ -131,9 +135,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
         for text in [
-            "version: 2\n",
+            "version: 1\n",
             "window:\n  width: 900\n",
-            "version: 1\ntheme: light\n",
+            "version: 2\ntheme: light\n",
+            "version: 2\npreferences:\n  clock: 13-hour\n",
         ] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             assert!(
@@ -141,7 +146,7 @@ mod tests {
                 "{text}"
             );
         }
-        std::fs::write(paths.gui_settings(), "version: 1\nwindow:\n  width: 900\n").unwrap();
+        std::fs::write(paths.gui_settings(), "version: 2\nwindow:\n  width: 900\n").unwrap();
         assert_eq!(
             Settings::load(&paths).unwrap().window,
             Window {

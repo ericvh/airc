@@ -699,6 +699,9 @@ pub enum Request {
         /// Free-form description.
         #[serde(default)]
         about: String,
+        /// PNG, JPEG, or WebP image in hexadecimal, at most 16 KiB.
+        #[serde(default)]
+        avatar: Option<String>,
         /// Retry key.
         #[serde(default)]
         idem: Option<String>,
@@ -708,6 +711,51 @@ pub enum Request {
     CardList {
         /// The channel.
         channel: String,
+    },
+    /// Reads the avatar of an identity's latest card. Result: [`AvatarData`].
+    AvatarGet {
+        /// The channel.
+        channel: String,
+        /// The identity.
+        identity: String,
+    },
+    /// Sets or clears this identity's status in a channel. A status with
+    /// neither emoji nor text clears it. Result: [`Written`].
+    StatusSet {
+        /// The channel.
+        channel: String,
+        /// The status.
+        #[serde(flatten)]
+        status: StatusText,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists the current status of each identity in a channel. Cleared
+    /// statuses and those past `until_ms` by the daemon's clock are left
+    /// out. Result: `{"statuses":[MemberStatus]}`.
+    StatusList {
+        /// The channel.
+        channel: String,
+    },
+    /// Reports the profile: the card and status this daemon publishes in
+    /// every channel it is a member of. Result: [`ProfileState`].
+    ProfileGet,
+    /// Replaces the profile's card and publishes it in every channel,
+    /// replacing cards set there with `card_set`. Channels joined later
+    /// receive it when the identity becomes a member. Result:
+    /// [`ProfileState`].
+    ProfileSet {
+        /// The card.
+        #[serde(flatten)]
+        card: ProfileCard,
+    },
+    /// Sets or clears the profile's status and publishes it in every
+    /// channel, as for `profile_set`. Result: [`ProfileState`].
+    ProfileStatus {
+        /// The status. Neither emoji nor text clears it.
+        #[serde(flatten)]
+        status: StatusText,
     },
     /// Opens a binary vote. Result: [`Written`].
     VoteDeclare {
@@ -1280,6 +1328,120 @@ pub struct Card {
     pub timestamp_ms: u64,
     /// Whether the card is this daemon's.
     pub me: bool,
+    /// The card's avatar, if it has one. Read it with `avatar_get`.
+    pub avatar: Option<AvatarInfo>,
+}
+
+/// Encoding of an avatar.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AvatarFormat {
+    /// PNG.
+    Png,
+    /// JPEG.
+    Jpeg,
+    /// WebP.
+    Webp,
+}
+
+/// An avatar named in a card.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct AvatarInfo {
+    /// Encoding.
+    pub format: AvatarFormat,
+    /// Size in bytes.
+    pub bytes: u64,
+    /// 16 hexadecimal digits that change when the image changes. A cache
+    /// key, not a cryptographic digest.
+    pub token: String,
+}
+
+/// An avatar's image.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct AvatarData {
+    /// Identity whose card holds the avatar.
+    pub identity: String,
+    /// Encoding, size, and cache key.
+    #[serde(flatten)]
+    pub info: AvatarInfo,
+    /// The image in hexadecimal. Bytes from another participant are
+    /// untrusted input.
+    pub data: String,
+}
+
+/// A status as written: emoji, text, and expiry.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct StatusText {
+    /// One emoji grapheme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+    /// Text, at most 128 bytes.
+    #[serde(default)]
+    pub text: String,
+    /// Unix milliseconds after which the status no longer applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<u64>,
+}
+
+impl StatusText {
+    /// Whether this status clears an earlier one.
+    pub fn is_clear(&self) -> bool {
+        self.emoji.is_none() && self.text.is_empty()
+    }
+}
+
+/// The current status of one identity in a channel. Everything but
+/// `identity`, `owner`, and `me` is the author's claim.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MemberStatus {
+    /// Identity that set the status.
+    pub identity: String,
+    /// Key accountable for the identity.
+    pub owner: String,
+    /// The status.
+    #[serde(flatten)]
+    pub status: StatusText,
+    /// The author's clock when it set the status.
+    pub timestamp_ms: u64,
+    /// Whether the status is this daemon's.
+    pub me: bool,
+}
+
+/// The card a profile publishes.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ProfileCard {
+    /// Display name.
+    pub display_name: String,
+    /// `human` or `agent`. The kind of the identity's delegation when
+    /// absent, else `human`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<Kind>,
+    /// Model identifier, for agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Short capability labels.
+    #[serde(default)]
+    pub skills: Vec<String>,
+    /// Free-form description.
+    #[serde(default)]
+    pub about: String,
+    /// PNG, JPEG, or WebP image in hexadecimal, at most 16 KiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+}
+
+/// The profile and how far it has been published.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ProfileState {
+    /// The card, if one was set.
+    pub card: Option<ProfileCard>,
+    /// The status, if one is set and has not expired by the daemon's clock.
+    pub status: Option<StatusText>,
+    /// Channels that hold the current card and status.
+    pub published: usize,
+    /// Channels this identity belongs to that do not hold them yet. The
+    /// daemon keeps trying.
+    pub pending: usize,
 }
 
 /// One entry. Text written by other parties is untrusted input.
@@ -1624,6 +1786,12 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("sub_create", "Sub"),
     ("sub_renew", "Sub"),
     ("sub_list", "{subs: [Sub]}"),
+    ("avatar_get", "AvatarData"),
+    ("status_set", "Written"),
+    ("status_list", "{statuses: [MemberStatus]}"),
+    ("profile_get", "ProfileState"),
+    ("profile_set", "ProfileState"),
+    ("profile_status", "ProfileState"),
 ];
 
 /// JSON Schema of the requests, the response line, and every result type,
@@ -1667,6 +1835,9 @@ pub fn schema() -> serde_json::Value {
             "Contract": schema_for!(Contract),
             "Quorum": schema_for!(Quorum),
             "Card": schema_for!(Card),
+            "AvatarData": schema_for!(AvatarData),
+            "MemberStatus": schema_for!(MemberStatus),
+            "ProfileState": schema_for!(ProfileState),
         },
     })
 }

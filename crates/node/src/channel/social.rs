@@ -8,6 +8,9 @@ use airc_proto::{Body, MsgId};
 use super::{Channel, Reader, View};
 use crate::{Activity, Reaction};
 
+/// A read position, entry ID, readable body, and hop count.
+type Positioned = (u64, MsgId, Body, u8);
+
 #[derive(Default)]
 pub(super) struct Index {
     through: usize,
@@ -226,6 +229,41 @@ impl Channel {
             participants,
             reactions: reactions.into_values().collect(),
         }
+    }
+
+    /// The latest status entry of each author, by the author's log, with
+    /// its read position. Arrival order does not matter.
+    pub(crate) fn statuses(
+        &mut self,
+        reader: &PublicKey,
+        registry: &Registry,
+    ) -> Vec<(u64, MsgId, Body, u8)> {
+        let order = self
+            .views
+            .get(reader)
+            .map(|view| view.order.clone())
+            .unwrap_or_default();
+        let mut latest: BTreeMap<PublicKey, (u64, Positioned)> = BTreeMap::new();
+        for (index, id) in order.into_iter().enumerate() {
+            if !self.is_valid(&id) {
+                continue;
+            }
+            let Some(body @ Body::Status(_)) = self.body_for(reader, &id, registry) else {
+                continue;
+            };
+            let envelope = &self.entries[&id].envelope;
+            if latest
+                .get(&envelope.author)
+                .is_some_and(|(seq, _)| *seq > envelope.seq)
+            {
+                continue;
+            }
+            latest.insert(
+                envelope.author.clone(),
+                (envelope.seq, (index as u64 + 1, id, body, 0)),
+            );
+        }
+        latest.into_values().map(|(_, entry)| entry).collect()
     }
 
     pub(crate) fn positioned_thread(

@@ -20,9 +20,10 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 16 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 17 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors of the identity and of each sub-identity, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
+| `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 | `daemon.log` | Diagnostics of a daemon run by `airc service`; appended, never rotated |
 | `service.plist` | Definition of a service started by `airc service run` |
@@ -283,8 +284,14 @@ One side adding the other's address is enough; the other side syncs over the con
 | `contract list CHANNEL` | Inspect the current grants, deadlines, fencing counters, and requests |
 | `lease request CHANNEL CONTRACT TOKEN [--auto-renew]` | Request one slot of a named resource |
 | `lease renew CHANNEL CONTRACT REQUEST`, `lease release CHANNEL CONTRACT REQUEST` | Ask to extend a held lease, or withdraw the request or its grant |
-| `card set CHANNEL --name NAME [--kind human\|agent] [--model M] [--skill LABEL]… [--about TEXT]` | Publish this identity's card in a channel |
+| `card set CHANNEL --name NAME [--kind human\|agent] [--model M] [--skill LABEL]… [--about TEXT] [--avatar FILE]` | Publish this identity's card in a channel |
 | `card list CHANNEL`, `card show CHANNEL IDENTITY` | Read cards |
+| `card avatar CHANNEL IDENTITY FILE` | Save the avatar of an identity's card to a new file |
+| `status set CHANNEL [TEXT] [--emoji E] [--expires-in SECONDS]`, `status clear CHANNEL` | Set or clear this identity's status in a channel |
+| `status list CHANNEL` | Current statuses in a channel |
+| `profile show` | The profile's card and status, and how many channels hold them |
+| `profile set --name NAME [card options]` | Replace the profile's card and publish it in every channel |
+| `profile status [TEXT] [--emoji E] [--expires-in SECONDS]`, `profile clear-status` | Set or clear the status in every channel |
 | `schema` | The JSON schema of every request and result |
 | `mcp` | Serve the Model Context Protocol on stdin and stdout, see `mcp.md` |
 
@@ -303,6 +310,9 @@ One side adding the other's address is enough; the other side syncs over the con
   display a tentative choice. JSON lists include signatures for certificates
   and equivocation proofs.
 - `lease request` returns the request token for future operations. `contract list` shows whether it is waiting or has a grant. `--auto-renew` persists across daemon restarts. Holders stop using a resource before the arbiter's deadline minus the declared margin. See [coordination.md](coordination.md).
+- A card's avatar is a PNG, JPEG, or WebP file of at most 16 KiB; the command line does not resize images. JSON lists name it by format, size, and `token`, which changes with the image; `avatar_get` returns the bytes in hexadecimal.
+- A status is its author's claim and is not presence: nothing reports whether an identity is connected. `status list` leaves out cleared statuses and those whose expiry has passed by the daemon's clock.
+- The profile is a card and a status this daemon publishes in every channel it is a member of, direct channels included. `profile set` replaces cards set with `card set`. Each change raises a revision; a channel that cannot take an entry yet, such as one whose admission has not arrived, receives the current revision on a later tick, every 2 seconds. Setting the same card or status again writes nothing. Retry keys derive from a nonce in `profile.json` and the revision.
 - A card's name, model, skills, and description are its author's claims. `owner` is the owner the channel's membership records for the author, as on the author's other entries, and `kind_verified` says whether that record states the same kind. The latest card is the one latest in its author's log.
 
 ## Attachments
@@ -389,6 +399,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `vote list`, `quorum list` | declaration, kind, epoch, certified head, author, owner, author kind, owners, required, outcome, active leases, equivocation proofs, name |
 | `contract list` | contract, declarer, declarer owner, declarer kind, arbiter, slots, lease duration (ms), margin (ms), complete, arbiter present, name |
 | `card list`, `card show` | identity, owner, kind, kind verified, name, model, skills (comma-separated), description |
+| `status list` | identity, owner, emoji, text, expiry (ms), time set (ms), mine |
+| `profile show` | name, kind, model, skills, description, avatar (yes or no), status emoji, status text, status expiry (ms), channels published, channels pending |
 
 | Exit status | Meaning |
 |---|---|
@@ -418,7 +430,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `sub_limit` | The channel's rules for sub-identities refuse it: lifetime over the limit, count reached, role above the creator's, a delegation that cannot be extended, or a sub-identity of another member | No |
 | `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong | No |
 | `invitation_expired` | The invitation's lifetime is over | No |
-| `not_found` | No matching entry, sub-channel, task, card, contract, arbiter, or lease request | Historical lookup can be retried |
+| `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
 | `no_key` | No key fits the current membership yet; an admin's node creates one | Yes |
 | `daemon_not_running`, `daemon_already_running`, `connection_failed` | Process state | No |
@@ -437,7 +449,7 @@ The socket carries the same contract as `--json`. A client writes one JSON reque
 {"ok":true,"result":{"id":"msg:…","channel":"ch:…"}}
 ```
 
-Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `peer_discover`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_history`, `message_timeline`, `message_thread`, `message_react`, `message_search`, `message_context`, `message_wait`, `message_mentions`, `message_mention_read`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`, `sub_create`, `sub_renew`, `sub_list`. A request line may carry `as`, the identity to act as. `status` reports `api_version`, currently 1.
+Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `peer_discover`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_history`, `message_timeline`, `message_thread`, `message_react`, `message_search`, `message_context`, `message_wait`, `message_mentions`, `message_mention_read`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`, `sub_create`, `sub_renew`, `sub_list`, `avatar_get`, `status_set`, `status_list`, `profile_get`, `profile_set`, `profile_status`. A request line may carry `as`, the identity to act as. `status` reports `api_version`, currently 1.
 
 Access control is the file system: the directory is mode 0700, and any process that can open the socket acts as the identity and as each of its sub-identities.
 
@@ -452,7 +464,7 @@ Access control is the file system: the directory is mode 0700, and any process t
 - The credential-store path (`--keyring`) has no automated test: it needs a session with an unlocked store.
 - The journal is replayed in full on start and never compacted. `airc-store` holds one table of records; snapshots, indexes, and retention are phase 6.
 - An invitation is honoured only while the issuing daemon runs.
-- Task lists and card lists are computed by reading the whole channel.
+- Task lists, card lists, and status lists are computed by reading the whole channel.
 - `airc service` parses the output of `launchctl print`, which Apple does not specify as an interface.
 - The service tests need a login session; without one they pass without testing.
 - Unix only.

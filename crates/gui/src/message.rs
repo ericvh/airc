@@ -10,8 +10,8 @@ use crate::{emoji, identifiers, previews};
 use egui::{Align2, Color32, FontId, Galley, Rect, RichText, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::theme::{
-    self, ACCENT, BORDER, MESSAGE_HOVER, MESSAGE_MARK, MESSAGE_TARGET, MUTED, SELECTED, SURFACE,
-    TEXT, TOOLBAR, WARNING, caption, literal, short,
+    self, ACCENT, BORDER, MESSAGE_HOVER, MESSAGE_MARK, MESSAGE_TARGET, MUTED, SURFACE, TEXT,
+    TOOLBAR, WARNING, caption, literal, short,
 };
 pub(crate) use details::Details;
 
@@ -156,7 +156,8 @@ pub(crate) struct Row {
     author: Option<Arc<Galley>>,
     at: Arc<Galley>,
     body: Arc<Galley>,
-    initial: Option<char>,
+    /// The author's display name, for initials when it has no picture.
+    name: Option<String>,
     header: Option<Header>,
     reference: Option<&'static str>,
     pub height: f32,
@@ -217,9 +218,6 @@ impl Row {
         let kind = Kind::of(message);
         let presentation = kind.presentation();
         let author_name = name.unwrap_or_else(|| short(&message.author));
-        let initial = name
-            .and_then(|name| name.chars().next())
-            .map(|initial| initial.to_ascii_uppercase());
         let author = (!continued).then(|| {
             single_line(
                 ui,
@@ -235,7 +233,7 @@ impl Row {
                 |stamp| {
                     stamp
                         .to_zoned_datetime(zone.clone())
-                        .strftime("%H:%M")
+                        .strftime(crate::preferences::Preferences::get(ui.ctx()).time_format())
                         .to_string()
                 },
             ),
@@ -305,7 +303,7 @@ impl Row {
             author,
             at,
             body,
-            initial,
+            name: name.map(str::to_owned),
             header,
             reference,
             height,
@@ -401,15 +399,19 @@ impl Row {
                 pos2(rect.left() + INSET, top + metrics.avatar),
                 vec2(metrics.size, metrics.size),
             );
-            let (fill, tone) = if card {
-                (SELECTED, ACCENT)
-            } else {
-                (BORDER, TEXT)
-            };
-            paint_avatar(ui.painter(), avatar, self.initial, fill, tone);
+            crate::people::avatar(ui, avatar, &message.author, self.name.as_deref());
             ui.painter().galley(pos2(left, top), author.clone(), TEXT);
+            let status = crate::people::status(ui.ctx(), &message.author);
+            let badge = status.as_ref().map_or(0.0, |status| {
+                crate::people::inline_status(
+                    ui,
+                    pos2(left + author.size().x + 6.0, top + metrics.at),
+                    id.with("status"),
+                    status,
+                )
+            });
             ui.painter().galley(
-                pos2(left + author.size().x + 8.0, top + metrics.at),
+                pos2(left + author.size().x + badge + 8.0, top + metrics.at),
                 self.at.clone(),
                 MUTED,
             );
@@ -431,7 +433,7 @@ impl Row {
                 )));
             });
             if event {
-                let x = left + author.size().x + self.at.size().x + 18.0;
+                let x = left + author.size().x + badge + self.at.size().x + 18.0;
                 if rect.right() - INSET - x >= 125.0 {
                     ui.painter().text(
                         pos2(x, top + metrics.at),

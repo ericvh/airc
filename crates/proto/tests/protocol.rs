@@ -9,11 +9,11 @@ use airc_crypto::{
     KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy, Signature, SuiteId,
 };
 use airc_proto::{
-    AclOp, AuthorLog, Body, Chain, ChannelId, ChannelScope, Content, Delegation, Envelope,
-    EpochKeys, Error, Genesis, Grant, HistoryAccess, IdemKey, KeyBundle, KeyUpdate, Mention,
-    MentionTarget, MsgId, Observer, ParticipantKind, Role, Sealed, Signable, Signed, Slot, Span,
-    Summary, TransportBinding, TransportKind, WIRE_VERSION, Wire, Wrap, decode_strict, encode,
-    signing_input, verify_chain,
+    AclOp, AuthorLog, AvatarFormat, Body, Chain, ChannelId, ChannelScope, Content, Delegation,
+    Envelope, EpochKeys, Error, Genesis, Grant, HistoryAccess, IdemKey, KeyBundle, KeyUpdate,
+    Mention, MentionTarget, MsgId, Observer, ParticipantKind, Role, Sealed, Signable, Signed, Slot,
+    Span, Summary, TransportBinding, TransportKind, WIRE_VERSION, Wire, Wrap, decode_strict,
+    encode, signing_input, verify_chain,
 };
 
 fn registry() -> Registry {
@@ -914,8 +914,15 @@ fn membership_and_cards_are_control_entries() {
         model: None,
         skills: Vec::new(),
         about: String::new(),
+        avatar: None,
+    });
+    let status = Body::Status(airc_proto::Status {
+        emoji: None,
+        text: "away".into(),
+        until_ms: None,
     });
     assert!(Body::Acl(AclOp::Leave).is_control());
+    assert!(status.is_control());
     assert!(create(&alice, 0).is_control());
     assert!(card.is_control());
     assert!(!chat.is_control());
@@ -1230,5 +1237,93 @@ fn only_acl_operations_travel_unencrypted() {
     assert_eq!(
         invalid(entry(&direct, &alice, request).seal(&secret, &registry)),
         "key request in a direct channel"
+    );
+}
+
+#[test]
+fn card_avatars_and_statuses_are_bounded_and_typed() {
+    use airc_proto::limits::{MAX_AVATAR_BYTES, MAX_STATUS_BYTES};
+    let registry = registry();
+    let (_, alice) = key(Classic::ID, "alice");
+    let channel = group(&alice);
+    let epoch = MsgId(channel.digest().clone());
+    let mut entropy = SeededEntropy::new(b"epoch");
+    let keys = EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap();
+    let slot = Slot {
+        channel: &channel,
+        author: &alice,
+        seq: 1,
+    };
+    let png = |len: usize| {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(len, 0);
+        bytes
+    };
+    let card = |format, bytes| {
+        Body::Card(airc_proto::Card {
+            display_name: "alice".into(),
+            kind: ParticipantKind::Human,
+            chain: Vec::new(),
+            model: None,
+            skills: Vec::new(),
+            about: String::new(),
+            avatar: Some(airc_proto::Avatar { format, bytes }),
+        })
+    };
+    let status = |emoji: Option<&str>, text: &str, until_ms| {
+        Body::Status(airc_proto::Status {
+            emoji: emoji.map(str::to_owned),
+            text: text.to_owned(),
+            until_ms,
+        })
+    };
+    let round_trip = |body: &Body| {
+        Sealed::seal(slot, Chain::Control, &epoch, &keys, body, &registry)
+            .and_then(|sealed| sealed.open(slot, &keys, &registry))
+    };
+
+    for good in [
+        card(AvatarFormat::Png, png(MAX_AVATAR_BYTES)),
+        card(AvatarFormat::Jpeg, vec![0xff, 0xd8, 0xff, 0xe0]),
+        card(AvatarFormat::Webp, b"RIFF\0\0\0\0WEBPVP8 ".to_vec()),
+        status(Some("🌴"), "On holiday", Some(1_000)),
+        status(Some("🎧"), "", None),
+        status(None, &"x".repeat(MAX_STATUS_BYTES), None),
+        status(None, "", None),
+    ] {
+        assert_eq!(round_trip(&good).unwrap(), good);
+    }
+    for (bad, reason) in [
+        (
+            card(AvatarFormat::Png, png(MAX_AVATAR_BYTES + 1)),
+            "too large",
+        ),
+        (
+            card(AvatarFormat::Jpeg, png(64)),
+            "avatar bytes do not match its format",
+        ),
+        (
+            status(Some("ok"), "busy", None),
+            "status emoji must be one Unicode emoji",
+        ),
+        (
+            status(None, &"x".repeat(MAX_STATUS_BYTES + 1), None),
+            "too large",
+        ),
+        (status(None, "", Some(1)), "a cleared status has no expiry"),
+    ] {
+        let error = round_trip(&bad).unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
+    }
+    assert!(
+        Sealed::seal(
+            slot,
+            Chain::Content,
+            &epoch,
+            &keys,
+            &status(None, "away", None),
+            &registry
+        )
+        .is_err()
     );
 }

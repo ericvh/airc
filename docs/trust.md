@@ -26,6 +26,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 ## Limits
 
 - **Participant kind** (human or agent) is asserted by the owner. It cannot be verified and is displayed as a claim.
+- **Names, avatars, and statuses** are their author's claims. Names are not unique, and any member can copy another's name and picture. Identities and owners are the keys shown beside them. A status says nothing about whether its author is connected, and no entry reports connection.
 - **Revocation is advisory to the revoked party.** A removed identity can still send. Honest members treat its entries after the revoke's cutoff as void and serve it ACL operations only.
 - **A node that never hears of a revoke** keeps accepting the removed identity's entries until it syncs with a peer that has.
 - **Metadata is not confidential.** Headers and ACL operations are unencrypted: who is a member, who writes when, and how much.

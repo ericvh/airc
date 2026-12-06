@@ -172,6 +172,16 @@ drives the human workspace through channel creation with a permanent observer,
 ticket admission, task and lease inspection, and member removal. See
 [gui.md](gui.md) for the desktop workflow and rendering profile.
 
+Profiles: a card carries an avatar of at most 16 KiB, and a status is its own
+control entry (`Status`), so changing it does not repeat the picture. The
+daemon keeps a profile in `profile.json` and publishes its card and status in
+every channel, including channels joined later. `airc profile`, `airc status`,
+and `airc card avatar` expose them; MCP adds `statuses`, `set_status`,
+`profile`, `set_profile`, and `set_profile_status`. The desktop client has a
+profile window with local preferences. Envelope version 15, journal version
+17. A status is not presence: nothing reports whether a participant is
+connected.
+
 ## Phase 8: votes and quorum mode
 
 Reference: [coordination.md](coordination.md).

@@ -98,3 +98,77 @@ fn reactions_and_reply_counts_agree_after_replaying_entries_in_reverse() {
     restored.restored();
     assert_eq!(summarize(restored), original);
 }
+
+#[test]
+fn the_latest_status_by_log_position_holds_whatever_the_arrival_order() {
+    let mut world = World::new(722);
+    let (channel, parties) = shared_channel(&mut world, &["author", "reviewer"]);
+    let [(a, author), (b, reviewer)] = parties.as_slice() else {
+        unreachable!();
+    };
+    let status = |emoji: Option<&str>, text: &str| {
+        Body::Status(airc_proto::Status {
+            emoji: emoji.map(str::to_owned),
+            text: text.into(),
+            until_ms: None,
+        })
+    };
+    world.settle();
+    let prefix = world.node(a).take_stored();
+    for (number, body) in [
+        (760, status(Some("🌴"), "On holiday")),
+        (761, status(None, "")),
+        (762, status(Some("🎧"), "Focusing")),
+    ] {
+        world
+            .node(a)
+            .author(author, &channel, body, Some(idem(number)), NOW)
+            .unwrap();
+    }
+    world
+        .node(b)
+        .author(
+            reviewer,
+            &channel,
+            status(None, "Reviewing"),
+            Some(idem(763)),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    let tail = world.node(a).take_stored();
+    let summarize = |node: &mut Node, me: &PublicKey| {
+        node.statuses(me, &channel)
+            .unwrap()
+            .into_iter()
+            .map(|item| (item.envelope.author, item.body))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let original = summarize(world.node(a), author);
+    assert_eq!(
+        original,
+        [
+            (author.clone(), status(Some("🎧"), "Focusing")),
+            (reviewer.clone(), status(None, "Reviewing")),
+        ]
+        .into()
+    );
+    assert_eq!(summarize(world.node(b), reviewer), original);
+    assert!(
+        world
+            .node(a)
+            .read(author, &channel, 0, usize::MAX)
+            .unwrap()
+            .iter()
+            .all(|item| !matches!(item.body, Body::Status(_))),
+        "status entries stay out of ordinary reads"
+    );
+
+    let (copy, _) = world.add_device("restored-author", "author");
+    let restored = world.node(&copy);
+    for stored in prefix.into_iter().chain(tail.into_iter().rev()) {
+        restored.restore(stored);
+    }
+    restored.restored();
+    assert_eq!(summarize(restored, author), original);
+}

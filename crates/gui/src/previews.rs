@@ -180,12 +180,31 @@ pub(crate) fn load(
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Option<ColorImage> {
+    let image = decode_full(bytes)?;
+    let image = image
+        .thumbnail(image.width().min(768), image.height().min(576))
+        .into_rgba8();
+    Some(ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    ))
+}
+
+/// Decodes an untrusted image of at most 4096 pixels a side, oriented as
+/// its metadata says.
+pub(crate) fn decode_full(bytes: &[u8]) -> Option<DynamicImage> {
+    decode_bounded(bytes, 4096)
+}
+
+/// Decodes an untrusted image of at most `side` pixels a side, oriented as
+/// its metadata says.
+pub(crate) fn decode_bounded(bytes: &[u8], side: u32) -> Option<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     let mut limits = Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
+    limits.max_image_width = Some(side);
+    limits.max_image_height = Some(side);
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().ok()?;
@@ -197,13 +216,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<ColorImage> {
     if let Some(orientation) = orientation {
         image.apply_orientation(orientation);
     }
-    let image = image
-        .thumbnail(image.width().min(768), image.height().min(576))
-        .into_rgba8();
-    Some(ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
-    ))
+    Some(image)
 }
 
 pub(crate) struct Layout {

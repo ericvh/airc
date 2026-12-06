@@ -91,6 +91,21 @@ impl Node {
         Ok(out)
     }
 
+    /// The latest status entry of each author in a channel, by the author's
+    /// log. Status entries are left out of ordinary reads.
+    pub fn statuses(&mut self, me: &PublicKey, channel: &ChannelId) -> crate::Result<Vec<Item>> {
+        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        let replica = self
+            .channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?;
+        Ok(replica
+            .statuses(me, &self.registry)
+            .into_iter()
+            .map(|entry| Self::read_item(replica, me, &local.owner, entry))
+            .collect())
+    }
+
     /// Opens the thread containing a readable message. A reply centers the first page on itself.
     pub fn thread(
         &mut self,

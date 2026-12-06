@@ -1,0 +1,269 @@
+//! Pictures and statuses of participants, shared by every view of a frame.
+
+use std::collections::HashMap;
+use std::io::Cursor;
+use std::path::Path;
+use std::sync::Arc;
+
+use airc_daemon::api::StatusText;
+use airc_proto::limits::MAX_AVATAR_BYTES;
+use egui::{
+    Align2, Color32, Context, CornerRadius, FontId, Id, Pos2, Rect, Stroke, StrokeKind,
+    TextureHandle, TextureOptions, Ui, vec2,
+};
+use image::{DynamicImage, ImageFormat, imageops::FilterType};
+
+use crate::theme::{BACKGROUND, TEXT};
+
+/// Side of the square avatar that is published, in pixels.
+const AVATAR_SIDE: u32 = 128;
+/// Largest side of a received avatar that is decoded.
+const MAX_RECEIVED_SIDE: u32 = 1024;
+
+/// Pictures and statuses by identity, for the channel in view and for the
+/// local identity.
+#[derive(Clone, Default)]
+pub(crate) struct People {
+    pub faces: HashMap<String, TextureHandle>,
+    pub statuses: HashMap<String, StatusText>,
+}
+
+impl People {
+    fn id() -> Id {
+        Id::new("people")
+    }
+
+    /// Makes `people` what later frames paint.
+    pub fn store(self, ctx: &Context) {
+        ctx.data_mut(|data| data.insert_temp(Self::id(), Arc::new(self)));
+    }
+
+    pub fn get(ctx: &Context) -> Arc<Self> {
+        ctx.data(|data| data.get_temp::<Arc<Self>>(Self::id()))
+            .unwrap_or_default()
+    }
+}
+
+/// Reads an image file, crops it to a centred square, and encodes it within
+/// the protocol's avatar limit: PNG when it fits, else JPEG.
+pub(crate) fn prepare(path: &Path) -> Result<Vec<u8>, String> {
+    let metadata = path
+        .metadata()
+        .map_err(|error| format!("Could not read the image: {error}"))?;
+    if !metadata.is_file() || metadata.len() > 32 * 1024 * 1024 {
+        return Err("Choose an image file up to 32 MiB.".into());
+    }
+    let bytes =
+        std::fs::read(path).map_err(|error| format!("Could not read the image: {error}"))?;
+    let image = crate::previews::decode_full(&bytes)
+        .ok_or("Choose a PNG, JPEG, GIF, WebP, BMP, ICO, or TIFF image.")?;
+    encode(&square(image))
+}
+
+fn square(image: DynamicImage) -> DynamicImage {
+    let side = image.width().min(image.height());
+    let cropped = image.crop_imm(
+        (image.width() - side) / 2,
+        (image.height() - side) / 2,
+        side,
+        side,
+    );
+    if side > AVATAR_SIDE {
+        cropped.resize_exact(AVATAR_SIDE, AVATAR_SIDE, FilterType::Lanczos3)
+    } else {
+        cropped
+    }
+}
+
+fn encode(image: &DynamicImage) -> Result<Vec<u8>, String> {
+    let mut png = Vec::new();
+    image
+        .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+        .map_err(|error| format!("Could not encode the picture: {error}"))?;
+    if png.len() <= MAX_AVATAR_BYTES {
+        return Ok(png);
+    }
+    let rgb = DynamicImage::ImageRgb8(image.to_rgb8());
+    for quality in [88, 80, 70, 60, 50, 40] {
+        let mut jpeg = Vec::new();
+        let mut cursor = Cursor::new(&mut jpeg);
+        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, quality);
+        rgb.write_with_encoder(encoder)
+            .map_err(|error| format!("Could not encode the picture: {error}"))?;
+        if jpeg.len() <= MAX_AVATAR_BYTES {
+            return Ok(jpeg);
+        }
+    }
+    Err("This picture cannot be made small enough. Choose a simpler image.".into())
+}
+
+/// Decodes an avatar into a texture. Bytes from other participants are
+/// untrusted: dimensions are bounded before decoding.
+pub(crate) fn texture(ctx: &Context, bytes: &[u8]) -> Option<TextureHandle> {
+    if bytes.len() > MAX_AVATAR_BYTES {
+        return None;
+    }
+    let image = crate::previews::decode_bounded(bytes, MAX_RECEIVED_SIDE)?;
+    let image = image
+        .thumbnail(
+            image.width().min(AVATAR_SIDE),
+            image.height().min(AVATAR_SIDE),
+        )
+        .into_rgba8();
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    );
+    Some(ctx.load_texture("avatar", image, TextureOptions::LINEAR))
+}
+
+/// A muted color derived from an identity, the same on every device.
+pub(crate) fn tint(identity: &str) -> Color32 {
+    let hash = identity
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    let hue = (hash % 360) as f32 / 360.0;
+    let color: Color32 = egui::ecolor::Hsva::new(hue, 0.42, 0.52, 1.0).into();
+    color
+}
+
+/// Up to two initials of a display name, or the first character of the
+/// key when there is no name.
+pub(crate) fn initials(name: Option<&str>, identity: &str) -> String {
+    let from_name: String = name
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(|word| word.chars().find(|ch| ch.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    if !from_name.is_empty() {
+        return from_name;
+    }
+    identity
+        .rsplit(':')
+        .next()
+        .and_then(|key| key.chars().next())
+        .map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect())
+}
+
+/// Paints the avatar of `identity` in `rect`: its picture, else its
+/// initials on its color.
+pub(crate) fn avatar(ui: &Ui, rect: Rect, identity: &str, name: Option<&str>) {
+    let people = People::get(ui.ctx());
+    paint(ui, rect, people.faces.get(identity), identity, name);
+}
+
+/// Paints a picture, or initials on the identity's color.
+pub(crate) fn paint(
+    ui: &Ui,
+    rect: Rect,
+    face: Option<&TextureHandle>,
+    identity: &str,
+    name: Option<&str>,
+) {
+    let radius = CornerRadius::same((rect.width() * 0.22).round() as u8);
+    if let Some(texture) = face {
+        egui::Image::new(texture)
+            .corner_radius(radius)
+            .paint_at(ui, rect);
+    } else {
+        ui.painter().rect_filled(rect, radius, tint(identity));
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            initials(name, identity),
+            FontId::new(rect.height() * 0.42, crate::theme::bold_family()),
+            TEXT,
+        );
+    }
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0_f32, Color32::from_white_alpha(18)),
+        StrokeKind::Inside,
+    );
+}
+
+/// The status of `identity`, if it has one.
+pub(crate) fn status(ctx: &Context, identity: &str) -> Option<StatusText> {
+    People::get(ctx).statuses.get(identity).cloned()
+}
+
+/// The status as one line: emoji and text.
+pub(crate) fn status_line(status: &StatusText) -> String {
+    let text = crate::theme::literal(&status.text, false);
+    match &status.emoji {
+        Some(emoji) if text.is_empty() => emoji.clone(),
+        Some(emoji) => format!("{emoji} {text}"),
+        None => text,
+    }
+}
+
+/// Paints a status emoji at `at` with a small backing disc, for the corner
+/// of an avatar.
+pub(crate) fn badge(ui: &Ui, center: Pos2, emoji: &str, size: f32) {
+    ui.painter().circle_filled(center, size * 0.62, BACKGROUND);
+    crate::emoji::paint(
+        ui,
+        Rect::from_center_size(center, vec2(size, size)),
+        emoji,
+        TEXT,
+    );
+}
+
+/// Width taken by a status emoji painted after a name.
+pub(crate) const EMOJI_SIDE: f32 = 15.0;
+
+/// Paints a status emoji with its top-left corner at `at`, and shows the
+/// status on hover.
+pub(crate) fn inline_status(ui: &Ui, at: Pos2, id: Id, status: &StatusText) -> f32 {
+    let Some(emoji) = &status.emoji else {
+        return 0.0;
+    };
+    let rect = Rect::from_min_size(at, vec2(EMOJI_SIDE, EMOJI_SIDE));
+    crate::emoji::paint(ui, rect, emoji, TEXT);
+    let line = status_line(status);
+    ui.interact(rect, id, egui::Sense::hover())
+        .on_hover_text(line);
+    EMOJI_SIDE + 6.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initials_come_from_the_name_else_the_key() {
+        assert_eq!(initials(Some("Ada Lovelace"), "0001:ab"), "AL");
+        assert_eq!(initials(Some("  bob  "), "0001:ab"), "B");
+        assert_eq!(initials(Some("Eve von Neumann"), "0001:ab"), "EV");
+        assert_eq!(initials(None, "0001:cd12"), "C");
+        assert_eq!(initials(Some("🙂"), "0001:ef"), "E");
+    }
+
+    #[test]
+    fn a_large_picture_becomes_a_small_square_within_the_limit() {
+        let mut image = image::RgbImage::new(900, 600);
+        for (x, y, pixel) in image.enumerate_pixels_mut() {
+            *pixel = image::Rgb([
+                (x * 7 % 251) as u8,
+                (y * 13 % 241) as u8,
+                ((x ^ y) % 239) as u8,
+            ]);
+        }
+        let encoded = encode(&square(DynamicImage::ImageRgb8(image))).unwrap();
+        assert!(encoded.len() <= MAX_AVATAR_BYTES, "{}", encoded.len());
+        assert!(airc_proto::AvatarFormat::detect(&encoded).is_some());
+        let decoded = image::load_from_memory(&encoded).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (128, 128));
+    }
+
+    #[test]
+    fn tints_are_stable_and_differ_between_identities() {
+        assert_eq!(tint("0001:aa"), tint("0001:aa"));
+        assert_ne!(tint("0001:aa"), tint("0001:ab"));
+    }
+}

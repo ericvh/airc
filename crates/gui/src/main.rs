@@ -78,11 +78,13 @@ impl eframe::App for Native {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        // The profile window may have changed the preferences since start.
+        let current = Settings::load(&self.paths).unwrap_or(self.saved);
         let settings = Settings {
             window: self.window,
-            ..self.saved
+            ..current
         };
-        if settings != self.saved
+        if settings != current
             && let Err(error) = settings.save(&self.paths)
         {
             eprintln!("airc-gui: {error}");

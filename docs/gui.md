@@ -11,19 +11,43 @@ closes with another size than the file holds. The size of a maximized or
 full-screen window is not recorded. A file it cannot read stops the client
 with a message on stderr.
 
+It also writes the file when **Preferences** change.
+
 ```yaml
-version: 1
+version: 2
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
+preferences:
+  clock: 24-hour  # or 12-hour
+  send: enter     # or command-enter: Command/Ctrl+Enter sends
+  pictures: true  # false shows initials and downloads no pictures
 ```
 
 - The navigation rail switches the conversation list between **Home**, **DMs**,
   and **Unread**. Switching lists keeps the open conversation in view.
 - The rail’s compose button opens **New channel**, **Join by invitation**, and
   **New direct message**. Contacts entered as permanent observers can read the
-  channel’s entire history. The identity button copies the contact token
-  another participant needs to designate an observer or open a direct message.
+  channel’s entire history.
+- The avatar at the bottom of the rail opens the profile window:
+  - **Profile** sets the display name, description, and picture that the
+    daemon publishes in every channel and in channels joined later. A chosen
+    picture is cropped to a centred square of 128 pixels and encoded as PNG,
+    or as JPEG when PNG exceeds 16 KiB.
+  - **Status** sets an emoji and text with an optional expiry (30 minutes to
+    this week, by the local clock). A status does not indicate whether anyone
+    is connected.
+  - **Preferences** chooses a 24- or 12-hour clock, whether Enter or
+    Command/Ctrl+Enter sends, and whether pictures other members publish are
+    downloaded. They are kept in `gui.yaml` and are not published.
+  - **Identity** copies the contact token another participant needs to
+    designate an observer or open a direct message, and the identity and
+    owner keys.
+- Avatars appear in the timeline, the member list, and the rail. A member
+  without a picture is shown by initials on a color derived from its
+  identity. Status emoji follow names in the timeline and mark avatars in
+  the member list; hovering shows the status text. Pictures and statuses of
+  group channels are shown; direct messages show initials.
 - Use **Channel actions → Invite participant** to choose the role, history, expiry, and
   uses of a bearer ticket. The recipient pastes the ticket in **Join**. The
   issuing daemon must remain available while the ticket is redeemed.

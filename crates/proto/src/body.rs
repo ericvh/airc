@@ -346,6 +346,63 @@ pub struct Card {
     pub skills: Vec<String>,
     /// Free-form description.
     pub about: String,
+    /// Picture shown beside the author's name.
+    pub avatar: Option<Avatar>,
+}
+
+/// Encoding of an [`Avatar`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum AvatarFormat {
+    /// PNG.
+    Png,
+    /// JPEG.
+    Jpeg,
+    /// WebP.
+    Webp,
+}
+
+impl AvatarFormat {
+    /// The format whose signature `bytes` begin with.
+    pub fn detect(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(Self::Png)
+        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            Some(Self::Jpeg)
+        } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+            Some(Self::Webp)
+        } else {
+            None
+        }
+    }
+}
+
+/// Picture of a participant, carried in its card.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Avatar {
+    /// Encoding of `bytes`. The bytes begin with its signature.
+    pub format: AvatarFormat,
+    /// Encoded image, at most [`limits::MAX_AVATAR_BYTES`].
+    pub bytes: Vec<u8>,
+}
+
+/// Status a participant sets for itself, such as "On holiday". It states
+/// nothing about whether the participant is connected. The author's latest
+/// status replaces earlier ones; one with neither emoji nor text clears it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Status {
+    /// One emoji grapheme shown before the text.
+    pub emoji: Option<String>,
+    /// Status text.
+    pub text: String,
+    /// Author's clock after which the status no longer applies.
+    pub until_ms: Option<u64>,
+}
+
+impl Status {
+    /// Whether this status clears an earlier one.
+    pub fn is_clear(&self) -> bool {
+        self.emoji.is_none() && self.text.is_empty()
+    }
 }
 
 /// Parameters of a leased-token contract. The ID of the envelope that
@@ -573,6 +630,8 @@ pub enum Body {
         /// True to add the reaction, false to remove it.
         active: bool,
     },
+    /// Sets or clears the author's status in this channel.
+    Status(Status),
 }
 
 impl Body {
@@ -592,6 +651,7 @@ impl Body {
             | Body::Subchannel(_)
             | Body::Acl(_)
             | Body::Card(_)
+            | Body::Status(_)
             | Body::KeyRequest { .. }
             | Body::Contract(_)
             | Body::Sealed(_) => None,
@@ -637,6 +697,7 @@ impl Body {
         match self {
             Self::Acl(_)
             | Self::Card(_)
+            | Self::Status(_)
             | Self::KeyRequest { .. }
             | Self::Contract(_)
             | Self::Quorum(_)
@@ -910,6 +971,25 @@ impl Body {
                 check_max("about", limits::MAX_ABOUT_BYTES, card.about.len())?;
                 for label in card.skills.iter().chain(card.model.iter()) {
                     check_name("label", label)?;
+                }
+                if let Some(avatar) = &card.avatar {
+                    check_max("avatar", limits::MAX_AVATAR_BYTES, avatar.bytes.len())?;
+                    if AvatarFormat::detect(&avatar.bytes) != Some(avatar.format) {
+                        return Err(Error::Invalid("avatar bytes do not match its format"));
+                    }
+                }
+            }
+            Self::Status(status) => {
+                check_max("status", limits::MAX_STATUS_BYTES, status.text.len())?;
+                if status
+                    .emoji
+                    .as_deref()
+                    .is_some_and(|emoji| !crate::is_reaction_emoji(emoji))
+                {
+                    return Err(Error::Invalid("status emoji must be one Unicode emoji"));
+                }
+                if status.is_clear() && status.until_ms.is_some() {
+                    return Err(Error::Invalid("a cleared status has no expiry"));
                 }
             }
             _ => {}

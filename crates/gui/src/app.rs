@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use airc_daemon::{
@@ -19,7 +19,10 @@ use crate::icons::Icon;
 use crate::identifiers;
 use crate::message;
 use crate::panels::{self, InfoAction, Inspector, NavAction, RailAction, Scope, Sidebar};
+use crate::people::{self, People};
+use crate::preferences::Preferences;
 use crate::previews;
+use crate::profile::{self, ProfileAction, ProfilePane};
 use crate::theme::{
     self, ACCENT, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal, short,
 };
@@ -35,6 +38,9 @@ const MENTIONS_REFRESH: Duration = Duration::from_secs(6);
 /// Composable chat workspace. All socket I/O runs outside the egui frame.
 pub struct Chat {
     app: App,
+    ctx: Context,
+    paths: Paths,
+    preferences: Preferences,
     worker: Option<Worker>,
     now: Instant,
     workspace_poll: Poll,
@@ -78,6 +84,12 @@ struct App {
     pending_ack: Option<(Stream, u64)>,
     ack_retry: Option<Instant>,
     note: Option<(String, bool)>,
+    profile: Option<ProfilePane>,
+    /// Avatar textures by token, and the tokens asked for.
+    faces: HashMap<String, egui::TextureHandle>,
+    face_requests: HashSet<String>,
+    /// The profile's own avatar, by its hexadecimal bytes.
+    own_face: Option<(String, egui::TextureHandle)>,
 }
 
 #[derive(Default)]
@@ -128,6 +140,7 @@ enum PendingWrite {
     Dialog,
     Subchannel(String),
     Direct(String),
+    Profile,
 }
 
 impl Chat {
@@ -135,11 +148,18 @@ impl Chat {
     pub fn connect(ctx: &Context, paths: Paths) -> Self {
         theme::install(ctx);
         let mut app = App::default();
-        let worker = Worker::start(ctx.clone(), paths)
+        let preferences = crate::settings::Settings::load(&paths)
+            .map(|settings| settings.preferences)
+            .unwrap_or_default();
+        preferences.store(ctx);
+        let worker = Worker::start(ctx.clone(), paths.clone())
             .map_err(|error| app.connection_error = Some(error.to_string()))
             .ok();
         Self {
             app,
+            ctx: ctx.clone(),
+            paths,
+            preferences,
             worker,
             now: Instant::now(),
             workspace_poll: Poll::default(),
@@ -202,12 +222,24 @@ impl Chat {
         }
 
         let pending = self.app.pending_write.is_some();
+        if let (Some(pane), Some(workspace)) = (&mut self.app.profile, &self.app.workspace)
+            && let Some(action) = pane.show(
+                ctx,
+                workspace,
+                self.app.own_face.as_ref().map(|(_, face)| face),
+                self.preferences,
+                pending,
+            )
+        {
+            actions.push(Action::Profile(action));
+        }
         if let Some(dialog) = &mut self.app.modal
             && let Some(action) = dialog.show(ctx, pending)
         {
             actions.push(Action::DialogAction(action));
         }
         if self.app.modal.is_none()
+            && self.app.profile.is_none()
             && let Some(action) = self.app.finder.show(ctx, self.app.pending_jump.is_some())
         {
             actions.push(Action::Finder(action));
@@ -236,7 +268,16 @@ impl Chat {
                         self.app.finder.unread_mentions(),
                     ),
                     self.app.online,
-                    self.app.workspace.is_some(),
+                    self.app.workspace.as_ref().map(|workspace| {
+                        (
+                            workspace.identity.identity.as_str(),
+                            workspace
+                                .profile
+                                .card
+                                .as_ref()
+                                .map(|card| card.display_name.as_str()),
+                        )
+                    }),
                 ) {
                     actions.push(Action::Rail(action));
                 }
@@ -324,7 +365,7 @@ impl Chat {
             Event::Preview(key, result) => self.app.previews.complete(key, result),
             Event::Workspace(result) => {
                 self.workspace_poll.busy = false;
-                match result {
+                match *result {
                     Ok(workspace) => {
                         let fresh_identity = self.app.workspace.as_ref().is_some_and(|old| {
                             old.identity.identity != workspace.identity.identity
@@ -349,6 +390,7 @@ impl Chat {
                             self.mentions_poll.invalidate();
                         }
                         self.app.workspace = Some(workspace);
+                        self.refresh_own_face();
                         if self.app.stream.is_none()
                             && let Some(channel) = self.app.workspace.as_ref().and_then(|w| {
                                 w.channels.iter().max_by_key(|channel| channel.unread)
@@ -463,6 +505,8 @@ impl Chat {
                                 }
                             }
                             self.app.group = Some(group);
+                            self.request_faces();
+                            self.refresh_people();
                             self.app.rebuild_sidebar();
                             self.app.refresh_inspector();
                         }
@@ -486,6 +530,17 @@ impl Chat {
                 }
             }
             Event::Write(result) => self.finish_write(result),
+            Event::Avatar(token, face) => {
+                if let Some(face) = face {
+                    self.app.faces.insert(token, face);
+                    self.refresh_people();
+                }
+            }
+            Event::AvatarPrepared(result) => {
+                if let Some(pane) = &mut self.app.profile {
+                    pane.picture_ready(&self.ctx, result);
+                }
+            }
             Event::AttachmentLoaded(destination, result) => {
                 if let Some(draft) = self.app.drafts.get_mut(&destination) {
                     draft.loading_image = false;
@@ -667,6 +722,28 @@ impl Chat {
             }
             return;
         }
+        if matches!(target, PendingWrite::Profile) {
+            match result {
+                Ok(WriteResult::Profile(state)) => {
+                    if let Some(pane) = &mut self.app.profile {
+                        pane.saved(&state);
+                    }
+                    if let Some(workspace) = &mut self.app.workspace {
+                        workspace.profile = state;
+                    }
+                    self.refresh_own_face();
+                    self.group_poll.invalidate();
+                    self.workspace_poll.invalidate();
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    if let Some(pane) = &mut self.app.profile {
+                        pane.error = Some(error_text(&error));
+                    }
+                }
+            }
+            return;
+        }
         if matches!(target, PendingWrite::Reaction) {
             match result {
                 Ok(_) => {
@@ -719,7 +796,7 @@ impl Chat {
                 }
                 _ => {}
             },
-            WriteResult::Updated => {}
+            WriteResult::Profile(_) | WriteResult::Updated => {}
         }
         self.workspace_poll.invalidate();
         self.page_poll.invalidate();
@@ -743,8 +820,32 @@ impl Chat {
             }
             Action::Rail(RailAction::Identity) => {
                 if let Some(workspace) = &self.app.workspace {
-                    self.app.open(Content::Identity(workspace.identity.clone()));
+                    let tab = if workspace.profile.card.is_none() {
+                        profile::Tab::Profile
+                    } else {
+                        profile::Tab::Status
+                    };
+                    self.app.profile = Some(ProfilePane::new(workspace, tab));
                 }
+            }
+            Action::Profile(ProfileAction::Close) => {
+                if self.app.pending_write.is_none() {
+                    self.app.profile = None;
+                }
+            }
+            Action::Profile(ProfileAction::Submit(request)) => {
+                self.begin_write(request, PendingWrite::Profile);
+            }
+            Action::Profile(ProfileAction::PickPicture) => {
+                if let Some(path) = attachment::pick() {
+                    let queued = self.lookup(Query::PrepareAvatar(path));
+                    if let Some(pane) = &mut self.app.profile {
+                        pane.preparing = queued;
+                    }
+                }
+            }
+            Action::Profile(ProfileAction::Preferences(preferences)) => {
+                self.set_preferences(preferences);
             }
             Action::Navigation(NavAction::Select(stream)) => {
                 self.app.pending_jump = None;
@@ -934,6 +1035,121 @@ impl Chat {
                 }
             }
             Action::Reconnect => self.workspace_poll.invalidate(),
+        }
+    }
+
+    /// Decodes the profile's own avatar when it changes.
+    fn refresh_own_face(&mut self) {
+        let hex = self
+            .app
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.profile.card.as_ref())
+            .and_then(|card| card.avatar.clone());
+        if self.app.own_face.as_ref().map(|(old, _)| old) == hex.as_ref() {
+            return;
+        }
+        self.app.own_face = hex.and_then(|hex| {
+            let face = hex::decode(&hex)
+                .ok()
+                .and_then(|bytes| people::texture(&self.ctx, &bytes))?;
+            Some((hex, face))
+        });
+        self.refresh_people();
+    }
+
+    /// Asks for the avatars of the channel in view that are not loaded.
+    fn request_faces(&mut self) {
+        let Some(group) = &self.app.group else {
+            return;
+        };
+        let Some(stream) = &self.app.stream else {
+            return;
+        };
+        let wanted: Vec<_> = group
+            .cards
+            .iter()
+            .filter(|card| self.preferences.pictures || card.me)
+            .filter_map(|card| Some((card.identity.clone(), card.avatar.as_ref()?.token.clone())))
+            .filter(|(_, token)| !self.app.faces.contains_key(token))
+            .collect();
+        for (identity, token) in wanted {
+            if self.app.face_requests.insert(token.clone()) {
+                self.lookup(Query::Avatar {
+                    channel: stream.channel.clone(),
+                    identity,
+                    token,
+                });
+            }
+        }
+    }
+
+    /// Publishes pictures and statuses of the channel in view, and of the
+    /// local identity, to the views painted from now on.
+    fn refresh_people(&self) {
+        let mut people = People::default();
+        if let Some(group) = &self.app.group {
+            for card in &group.cards {
+                if let Some(face) = card
+                    .avatar
+                    .as_ref()
+                    .filter(|_| self.preferences.pictures || card.me)
+                    .and_then(|avatar| self.app.faces.get(&avatar.token))
+                {
+                    people.faces.insert(card.identity.clone(), face.clone());
+                }
+            }
+            for status in &group.statuses {
+                people
+                    .statuses
+                    .insert(status.identity.clone(), status.status.clone());
+            }
+        }
+        if let Some(workspace) = &self.app.workspace {
+            let me = &workspace.identity.identity;
+            if let Some((_, face)) = &self.app.own_face {
+                people
+                    .faces
+                    .entry(me.clone())
+                    .or_insert_with(|| face.clone());
+            }
+            match &workspace.profile.status {
+                Some(status) => {
+                    people.statuses.insert(me.clone(), status.clone());
+                }
+                None => {
+                    people.statuses.remove(me);
+                }
+            }
+        }
+        people.store(&self.ctx);
+    }
+
+    fn set_preferences(&mut self, preferences: Preferences) {
+        let before = self.preferences;
+        self.preferences = preferences;
+        preferences.store(&self.ctx);
+        let saved = crate::settings::Settings::load(&self.paths).and_then(|settings| {
+            crate::settings::Settings {
+                preferences,
+                ..settings
+            }
+            .save(&self.paths)
+        });
+        if let Err(error) = saved
+            && let Some(pane) = &mut self.app.profile
+        {
+            pane.error = Some(format!("Could not save preferences: {error}"));
+        }
+        if before.clock != preferences.clock {
+            self.app.timeline.names_changed();
+            if let Some(thread) = &mut self.app.thread {
+                thread.timeline.names_changed();
+            }
+        }
+        if before.pictures != preferences.pictures {
+            self.request_faces();
+            self.refresh_people();
         }
     }
 
@@ -1128,16 +1344,15 @@ impl Chat {
                     "Open a conversation",
                     "Create a channel or join with an invitation.",
                 );
-                ui.vertical_centered(|ui| {
-                    ui.horizontal_centered(|ui| {
-                        if ui.add(theme::primary("Create channel")).clicked() {
-                            actions.push(Action::Navigation(NavAction::Create));
-                        }
-                        if ui.button("Join a channel").clicked() {
-                            actions.push(Action::Navigation(NavAction::Join));
-                        }
-                    });
-                });
+                ui.add_space(14.0);
+                let (create, join) =
+                    panels::centered_actions(ui, "Create channel", "Join a channel");
+                if create {
+                    actions.push(Action::Navigation(NavAction::Create));
+                }
+                if join {
+                    actions.push(Action::Navigation(NavAction::Join));
+                }
             } else {
                 panels::empty(
                     ui,
@@ -1580,6 +1795,7 @@ impl App {
 
 enum Action {
     Rail(RailAction),
+    Profile(ProfileAction),
     Navigation(NavAction),
     Dialog(Content),
     DialogAction(DialogAction),

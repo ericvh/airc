@@ -6,6 +6,7 @@ source: crates/cli/tests/cli.rs
   "as": "Optional field of a request line, beside op: the identity token of the daemon's own identity or of a sub-identity it holds, to act as.",
   "operations": {
     "attachment_get": "AttachmentData",
+    "avatar_get": "AvatarData",
     "card_list": "{cards: [Card]}",
     "card_set": "Written",
     "channel_create": "Channel",
@@ -47,6 +48,9 @@ source: crates/cli/tests/cli.rs
     "peer_discover": "{peers: [PeerHint]}",
     "peer_list": "{peers: [Peer]}",
     "peer_lookup": "PeerHint",
+    "profile_get": "ProfileState",
+    "profile_set": "ProfileState",
+    "profile_status": "ProfileState",
     "quorum_ack": "Written",
     "quorum_acquire": "Written",
     "quorum_declare": "Written",
@@ -55,6 +59,8 @@ source: crates/cli/tests/cli.rs
     "quorum_release": "Written",
     "quorum_renew": "Written",
     "status": "Status",
+    "status_list": "{statuses: [MemberStatus]}",
+    "status_set": "Written",
     "stop": "{}",
     "sub_create": "Sub",
     "sub_list": "{subs: [Sub]}",
@@ -1940,6 +1946,14 @@ source: crates/cli/tests/cli.rs
             "description": "Free-form description.",
             "type": "string"
           },
+          "avatar": {
+            "default": null,
+            "description": "PNG, JPEG, or WebP image in hexadecimal, at most 16 KiB.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "channel": {
             "description": "The channel.",
             "type": "string"
@@ -2011,6 +2025,197 @@ source: crates/cli/tests/cli.rs
         "required": [
           "op",
           "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads the avatar of an identity's latest card. Result: [`AvatarData`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "identity": {
+            "description": "The identity.",
+            "type": "string"
+          },
+          "op": {
+            "const": "avatar_get",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "identity"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Sets or clears this identity's status in a channel. A status with\nneither emoji nor text clears it. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "emoji": {
+            "description": "One emoji grapheme.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "status_set",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "description": "Text, at most 128 bytes.",
+            "type": "string"
+          },
+          "until_ms": {
+            "description": "Unix milliseconds after which the status no longer applies.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists the current status of each identity in a channel. Cleared\nstatuses and those past `until_ms` by the daemon's clock are left\nout. Result: `{\"statuses\":[MemberStatus]}`.",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "status_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reports the profile: the card and status this daemon publishes in\nevery channel it is a member of. Result: [`ProfileState`].",
+        "properties": {
+          "op": {
+            "const": "profile_get",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Replaces the profile's card and publishes it in every channel,\nreplacing cards set there with `card_set`. Channels joined later\nreceive it when the identity becomes a member. Result:\n[`ProfileState`].",
+        "properties": {
+          "about": {
+            "default": "",
+            "description": "Free-form description.",
+            "type": "string"
+          },
+          "avatar": {
+            "description": "PNG, JPEG, or WebP image in hexadecimal, at most 16 KiB.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "display_name": {
+            "description": "Display name.",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Kind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`human` or `agent`. The kind of the identity's delegation when\nabsent, else `human`."
+          },
+          "model": {
+            "description": "Model identifier, for agents.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "profile_set",
+            "type": "string"
+          },
+          "skills": {
+            "default": [],
+            "description": "Short capability labels.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "display_name"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Sets or clears the profile's status and publishes it in every\nchannel, as for `profile_set`. Result: [`ProfileState`].",
+        "properties": {
+          "emoji": {
+            "description": "One emoji grapheme.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "profile_status",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "description": "Text, at most 128 bytes.",
+            "type": "string"
+          },
+          "until_ms": {
+            "description": "Unix milliseconds after which the status no longer applies.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op"
         ],
         "type": "object"
       },
@@ -2816,8 +3021,112 @@ source: crates/cli/tests/cli.rs
       "title": "AttachmentData",
       "type": "object"
     },
+    "AvatarData": {
+      "$defs": {
+        "AvatarFormat": {
+          "description": "Encoding of an avatar.",
+          "oneOf": [
+            {
+              "const": "png",
+              "description": "PNG.",
+              "type": "string"
+            },
+            {
+              "const": "jpeg",
+              "description": "JPEG.",
+              "type": "string"
+            },
+            {
+              "const": "webp",
+              "description": "WebP.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An avatar's image.",
+      "properties": {
+        "bytes": {
+          "description": "Size in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data": {
+          "description": "The image in hexadecimal. Bytes from another participant are\nuntrusted input.",
+          "type": "string"
+        },
+        "format": {
+          "$ref": "#/$defs/AvatarFormat",
+          "description": "Encoding."
+        },
+        "identity": {
+          "description": "Identity whose card holds the avatar.",
+          "type": "string"
+        },
+        "token": {
+          "description": "16 hexadecimal digits that change when the image changes. A cache\nkey, not a cryptographic digest.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "identity",
+        "format",
+        "bytes",
+        "token",
+        "data"
+      ],
+      "title": "AvatarData",
+      "type": "object"
+    },
     "Card": {
       "$defs": {
+        "AvatarFormat": {
+          "description": "Encoding of an avatar.",
+          "oneOf": [
+            {
+              "const": "png",
+              "description": "PNG.",
+              "type": "string"
+            },
+            {
+              "const": "jpeg",
+              "description": "JPEG.",
+              "type": "string"
+            },
+            {
+              "const": "webp",
+              "description": "WebP.",
+              "type": "string"
+            }
+          ]
+        },
+        "AvatarInfo": {
+          "description": "An avatar named in a card.",
+          "properties": {
+            "bytes": {
+              "description": "Size in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "format": {
+              "$ref": "#/$defs/AvatarFormat",
+              "description": "Encoding."
+            },
+            "token": {
+              "description": "16 hexadecimal digits that change when the image changes. A cache\nkey, not a cryptographic digest.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "format",
+            "bytes",
+            "token"
+          ],
+          "type": "object"
+        },
         "Kind": {
           "description": "`human` or `agent`.",
           "oneOf": [
@@ -2840,6 +3149,17 @@ source: crates/cli/tests/cli.rs
         "about": {
           "description": "Description.",
           "type": "string"
+        },
+        "avatar": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AvatarInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The card's avatar, if it has one. Read it with `avatar_get`."
         },
         "display_name": {
           "description": "Display name. Not unique and not an address.",
@@ -3448,6 +3768,59 @@ source: crates/cli/tests/cli.rs
         "me"
       ],
       "title": "Member",
+      "type": "object"
+    },
+    "MemberStatus": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The current status of one identity in a channel. Everything but\n`identity`, `owner`, and `me` is the author's claim.",
+      "properties": {
+        "emoji": {
+          "description": "One emoji grapheme.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identity": {
+          "description": "Identity that set the status.",
+          "type": "string"
+        },
+        "me": {
+          "description": "Whether the status is this daemon's.",
+          "type": "boolean"
+        },
+        "owner": {
+          "description": "Key accountable for the identity.",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "description": "Text, at most 128 bytes.",
+          "type": "string"
+        },
+        "timestamp_ms": {
+          "description": "The author's clock when it set the status.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "until_ms": {
+          "description": "Unix milliseconds after which the status no longer applies.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "identity",
+        "owner",
+        "timestamp_ms",
+        "me"
+      ],
+      "title": "MemberStatus",
       "type": "object"
     },
     "MentionResults": {
@@ -4146,6 +4519,147 @@ source: crates/cli/tests/cli.rs
         "addr"
       ],
       "title": "PeerHint",
+      "type": "object"
+    },
+    "ProfileState": {
+      "$defs": {
+        "Kind": {
+          "description": "`human` or `agent`.",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
+        "ProfileCard": {
+          "description": "The card a profile publishes.",
+          "properties": {
+            "about": {
+              "default": "",
+              "description": "Free-form description.",
+              "type": "string"
+            },
+            "avatar": {
+              "description": "PNG, JPEG, or WebP image in hexadecimal, at most 16 KiB.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "display_name": {
+              "description": "Display name.",
+              "type": "string"
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Kind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`human` or `agent`. The kind of the identity's delegation when\nabsent, else `human`."
+            },
+            "model": {
+              "description": "Model identifier, for agents.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "skills": {
+              "default": [],
+              "description": "Short capability labels.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "display_name"
+          ],
+          "type": "object"
+        },
+        "StatusText": {
+          "description": "A status as written: emoji, text, and expiry.",
+          "properties": {
+            "emoji": {
+              "description": "One emoji grapheme.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "default": "",
+              "description": "Text, at most 128 bytes.",
+              "type": "string"
+            },
+            "until_ms": {
+              "description": "Unix milliseconds after which the status no longer applies.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The profile and how far it has been published.",
+      "properties": {
+        "card": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileCard"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The card, if one was set."
+        },
+        "pending": {
+          "description": "Channels this identity belongs to that do not hold them yet. The\ndaemon keeps trying.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "published": {
+          "description": "Channels that hold the current card and status.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StatusText"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The status, if one is set and has not expired by the daemon's clock."
+        }
+      },
+      "required": [
+        "published",
+        "pending"
+      ],
+      "title": "ProfileState",
       "type": "object"
     },
     "Quorum": {

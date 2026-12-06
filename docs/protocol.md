@@ -7,7 +7,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 14. An envelope of another version is refused.
+- Envelope format version: 15. An envelope of another version is refused.
 - Sync messages have their own version, 7, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
@@ -43,7 +43,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version, currently 14 |
+| `version` | Envelope format version, currently 15 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -117,7 +117,8 @@ A node bounds what it accepts from peers per owner and channel: a token bucket o
 | `Result` | Final report with success or failure |
 | `Cancel` | Withdraws a request |
 | `Acl` | Membership change (group channels only) |
-| `Card` | The author's self-description: display name, kind, delegation chain, model, skills |
+| `Card` | The author's self-description: display name, kind, delegation chain, model, skills, avatar |
+| `Status` | The author's status, such as "On holiday": an emoji, text, and an optional expiry. A status with neither emoji nor text clears it |
 | `BlobChunk` | Encrypted attachment piece in the referring message's stream |
 | `Reaction` | Adds or removes one Unicode emoji, signed by the reacting identity in the target message's stream |
 | `Quorum` | A vote or lease declaration, request, candidate, or signed quorum evidence |
@@ -140,13 +141,27 @@ referenced piece, then check the reconstructed length and digest. An
 attachment is at most 4 MiB. The content chain and its retention rules
 apply to the message and its pieces.
 
+A card's avatar is a PNG, JPEG, or WebP image of at most 16 KiB, carried in
+the card. Its bytes must begin with the signature of the format the card
+states. (stateless) The image is inside the card, which is a control entry,
+so every member and observer can read it whatever its history access. A new
+card repeats the image.
+
+A status is a separate control entry of at most 128 bytes of text, so changing
+it does not repeat the card. The author's latest status, by its log, replaces
+earlier ones, whatever order they arrive in. An expiry is in the author's
+clock and readers compare it with their own. A status states nothing about
+whether its author is connected, and nothing is published when a participant
+connects or disconnects. Status entries are left out of ordinary reads, as
+reactions are. (node)
+
 Only `Acl` and `KeyRequest` travel unencrypted: the first because membership must be evaluated before any key is held, the second because its author may hold no key. Every other body is carried inside `Sealed`; an envelope with any other body does not verify. (stateless) The rules for a body apply to it after decryption.
 
 Who works on a task is not a body of its own. It is a lease under a coordination contract ([coordination.md](coordination.md)).
 
 ### Control entries
 
-`Acl`, `KeyRequest`, `Card`, `Contract`, `Quorum`, `Subchannel`, and `SubMention` are control entries (`Body::is_control`). An arbiter's grant or extension names its request or renewal by ID, author, and sequence. Readers check the reference against the signed dependency when present. A fork proof invalidates any such dependency at or beyond the fork, including an entry the reader never held. A reader stops advancing derived lease state at an unread dependency whose validity is still possible.
+`Acl`, `KeyRequest`, `Card`, `Status`, `Contract`, `Quorum`, `Subchannel`, and `SubMention` are control entries (`Body::is_control`). An arbiter's grant or extension names its request or renewal by ID, author, and sequence. Readers check the reference against the signed dependency when present. A fork proof invalidates any such dependency at or beyond the fork, including an entry the reader never held. A reader stops advancing derived lease state at an unread dependency whose validity is still possible.
 - Every envelope signs the preceding encrypted control entry in the author's log. A reader can check the continuity of the arbiter's control log across missing content. A missing or inconsistent control link leaves the state incomplete.
 
 - Every member and observer holds every key that protects control entries, whatever its history access (see `crypto.md`, "Read access").
@@ -345,4 +360,6 @@ Details:
 | Delegation chain | 3 links |
 | Channels in a delegation scope | 64 |
 | Names and labels | 64 bytes |
+| Avatar | 16 KiB |
+| Status text | 128 bytes |
 | Card description | 1024 bytes |

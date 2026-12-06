@@ -43,6 +43,8 @@ pub(crate) fn show(
                 apply(ui, input_id, &mut draft.text, edit);
                 draft.error = None;
             }
+            let command_sends = crate::preferences::Preferences::get(ui.ctx()).send
+                == crate::preferences::SendKey::CommandEnter;
             let enter = enabled
                 && ui.memory(|m| m.has_focus(input_id))
                 && ui.input_mut(|i| {
@@ -50,7 +52,7 @@ pub(crate) fn show(
                     i.events.retain(|event| {
                         let submit = matches!(event, egui::Event::Key {
                                 key: Key::Enter, pressed: true, modifiers, ..
-                            } if modifiers.matches_exact(Modifiers::NONE)
+                            } if (!command_sends && modifiers.matches_exact(Modifiers::NONE))
                                 || modifiers.matches_exact(Modifiers::COMMAND));
                         send |= submit;
                         !submit
@@ -68,7 +70,14 @@ pub(crate) fn show(
                             .id(input_id)
                             .desired_width(f32::INFINITY)
                             .desired_rows(1)
-                            .return_key(egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+                            .return_key(egui::KeyboardShortcut::new(
+                                if command_sends {
+                                    Modifiers::NONE
+                                } else {
+                                    Modifiers::SHIFT
+                                },
+                                Key::Enter,
+                            ))
                             .hint_text(if can_write { hint } else { reason })
                             .frame(false),
                     )

@@ -1389,10 +1389,11 @@ fn full_history_is_delivered_however_many_epochs_there_were() {
     for _ in 0..40 {
         world.round();
     }
-    assert_eq!(
-        world.chats(&b, &bob, &channel),
-        ["first epoch", "last epoch"]
-    );
+    // Read positions follow the order in which entries became readable,
+    // which depends on envelope IDs; the set of entries does not.
+    let mut chats = world.chats(&b, &bob, &channel);
+    chats.sort();
+    assert_eq!(chats, ["first epoch", "last epoch"]);
     assert_eq!(world.node(&b).held(&channel), world.node(&a).held(&channel));
 }
 

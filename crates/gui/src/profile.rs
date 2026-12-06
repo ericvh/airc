@@ -1,0 +1,721 @@
+//! The profile window: how others see this identity, its status, local
+//! preferences, and the keys and contact token others need.
+
+use airc_daemon::api::{self, ProfileCard, Request, StatusText};
+use egui::{
+    Align, Context, Frame, Id, Layout, Margin, Modal, RichText, Sense, TextEdit, TextureHandle, Ui,
+    pos2, vec2,
+};
+
+use crate::daemon::Workspace;
+use crate::icons::Icon;
+use crate::people;
+use crate::preferences::{Clock, Preferences, SendKey};
+use crate::theme::{
+    self, ACCENT, BORDER, ERROR, HOVER, MUTED, SELECTED, SURFACE, TEXT, caption, literal, primary,
+    short,
+};
+
+const WIDTH: f32 = 470.0;
+const AVATAR: f32 = 68.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tab {
+    Profile,
+    Status,
+    Preferences,
+    Identity,
+}
+
+/// A change of picture not yet saved.
+enum Picture {
+    Unchanged,
+    New(Vec<u8>, TextureHandle),
+    Removed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClearAfter {
+    Never,
+    Minutes(u64),
+    Today,
+    ThisWeek,
+}
+
+impl ClearAfter {
+    const ALL: [Self; 6] = [
+        Self::Never,
+        Self::Minutes(30),
+        Self::Minutes(60),
+        Self::Minutes(240),
+        Self::Today,
+        Self::ThisWeek,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Never => "Don’t clear",
+            Self::Minutes(30) => "30 minutes",
+            Self::Minutes(60) => "1 hour",
+            Self::Minutes(240) => "4 hours",
+            Self::Minutes(_) => "Later",
+            Self::Today => "Today",
+            Self::ThisWeek => "This week",
+        }
+    }
+
+    /// The moment the status ends, in Unix milliseconds, by the local
+    /// clock and time zone.
+    fn until_ms(self) -> Option<u64> {
+        let now = jiff::ZonedDateTime::now();
+        let end = match self {
+            Self::Never => return None,
+            Self::Minutes(minutes) => now.checked_add(jiff::SignedDuration::from_mins(
+                i64::try_from(minutes).unwrap_or(i64::MAX),
+            )),
+            Self::Today => now.end_of_day(),
+            Self::ThisWeek => {
+                let days = 7 - i64::from(now.weekday().to_monday_zero_offset());
+                now.start_of_day()
+                    .and_then(|day| day.checked_add(jiff::Span::new().days(days)))
+            }
+        };
+        end.ok()
+            .and_then(|end| u64::try_from(end.timestamp().as_millisecond()).ok())
+    }
+}
+
+const PRESETS: [(&str, &str, ClearAfter); 6] = [
+    ("📅", "In a meeting", ClearAfter::Minutes(60)),
+    ("🎧", "Focusing", ClearAfter::Minutes(240)),
+    ("🚌", "Commuting", ClearAfter::Minutes(30)),
+    ("🤒", "Out sick", ClearAfter::Today),
+    ("🏡", "Working remotely", ClearAfter::Today),
+    ("🌴", "On holiday", ClearAfter::Never),
+];
+
+pub(crate) enum ProfileAction {
+    Close,
+    Submit(Request),
+    PickPicture,
+    Preferences(Preferences),
+}
+
+pub(crate) struct ProfilePane {
+    tab: Tab,
+    name: String,
+    about: String,
+    picture: Picture,
+    emoji: Option<String>,
+    status: String,
+    clear_after: ClearAfter,
+    pub error: Option<String>,
+    pub notice: Option<String>,
+    pub preparing: bool,
+}
+
+impl ProfilePane {
+    pub fn new(workspace: &Workspace, tab: Tab) -> Self {
+        let card = workspace.profile.card.as_ref();
+        let status = workspace.profile.status.as_ref();
+        Self {
+            tab,
+            name: card
+                .map(|card| card.display_name.clone())
+                .unwrap_or_default(),
+            about: card.map(|card| card.about.clone()).unwrap_or_default(),
+            picture: Picture::Unchanged,
+            emoji: status.and_then(|status| status.emoji.clone()),
+            status: status.map(|status| status.text.clone()).unwrap_or_default(),
+            clear_after: ClearAfter::Never,
+            error: None,
+            notice: None,
+            preparing: false,
+        }
+    }
+
+    pub fn picture_ready(&mut self, ctx: &Context, result: Result<Vec<u8>, String>) {
+        self.preparing = false;
+        match result.and_then(|bytes| {
+            people::texture(ctx, &bytes)
+                .map(|texture| (bytes, texture))
+                .ok_or_else(|| "This picture cannot be shown.".to_owned())
+        }) {
+            Ok((bytes, texture)) => {
+                self.picture = Picture::New(bytes, texture);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// Takes the result of a profile write.
+    pub fn saved(&mut self, state: &api::ProfileState) {
+        self.picture = Picture::Unchanged;
+        self.error = None;
+        self.notice = Some(if state.pending == 0 {
+            format!(
+                "Saved and published to {} {}.",
+                state.published,
+                plural(state.published, "channel", "channels")
+            )
+        } else {
+            format!(
+                "Saved. {} more {} will receive it once they accept new entries.",
+                state.pending,
+                plural(state.pending, "channel", "channels")
+            )
+        });
+    }
+
+    fn card(&self, workspace: &Workspace) -> ProfileCard {
+        let current = workspace.profile.card.as_ref();
+        ProfileCard {
+            display_name: self.name.trim().to_owned(),
+            kind: current.and_then(|card| card.kind),
+            model: current.and_then(|card| card.model.clone()),
+            skills: current.map(|card| card.skills.clone()).unwrap_or_default(),
+            about: self.about.trim().to_owned(),
+            avatar: match &self.picture {
+                Picture::Unchanged => current.and_then(|card| card.avatar.clone()),
+                Picture::New(bytes, _) => Some(hex::encode(bytes)),
+                Picture::Removed => None,
+            },
+        }
+    }
+
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        workspace: &Workspace,
+        face: Option<&TextureHandle>,
+        preferences: Preferences,
+        pending: bool,
+    ) -> Option<ProfileAction> {
+        let mut action = None;
+        let modal = Modal::new(Id::new("profile-window")).frame(
+            Frame::popup(&ctx.style())
+                .inner_margin(Margin::same(0))
+                .corner_radius(14),
+        );
+        let result = modal.show(ctx, |ui| {
+            ui.set_width(WIDTH.min(ctx.content_rect().width() - 48.0));
+            ui.spacing_mut().item_spacing.y = 0.0;
+            self.header(ui, workspace, face, pending, &mut action);
+            self.tabs(ui);
+            Frame::new()
+                .inner_margin(Margin::symmetric(22, 16))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 7.0;
+                    if let Some(error) = &self.error {
+                        ui.label(RichText::new(error).color(ERROR));
+                        ui.add_space(6.0);
+                    } else if let Some(notice) = &self.notice {
+                        ui.label(RichText::new(notice).color(ACCENT));
+                        ui.add_space(6.0);
+                    }
+                    let section = match self.tab {
+                        Tab::Profile => self.profile(ui, workspace, pending),
+                        Tab::Status => self.status(ui, workspace, pending),
+                        Tab::Preferences => preferences_section(ui, preferences),
+                        Tab::Identity => {
+                            identity_section(ui, &workspace.identity);
+                            None
+                        }
+                    };
+                    if section.is_some() {
+                        action = section;
+                    }
+                    ui.add_space(14.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_sized([72.0, 28.0], egui::Button::new("Done"))
+                            .clicked()
+                        {
+                            action = Some(ProfileAction::Close);
+                        }
+                        if pending || self.preparing {
+                            ui.spinner();
+                        }
+                    });
+                });
+        });
+        let close = !pending
+            && result.is_top_modal
+            && !result.any_popup_open
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if close {
+            action = Some(ProfileAction::Close);
+        }
+        if matches!(action, Some(ProfileAction::Submit(_))) {
+            self.error = None;
+            self.notice = None;
+        }
+        action
+    }
+
+    fn header(
+        &mut self,
+        ui: &mut Ui,
+        workspace: &Workspace,
+        face: Option<&TextureHandle>,
+        pending: bool,
+        action: &mut Option<ProfileAction>,
+    ) {
+        Frame::new()
+            .fill(theme::TOOLBAR)
+            .inner_margin(Margin {
+                left: 22,
+                right: 22,
+                top: 20,
+                bottom: 16,
+            })
+            .corner_radius(egui::CornerRadius {
+                nw: 14,
+                ne: 14,
+                sw: 0,
+                se: 0,
+            })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 7.0;
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(AVATAR, AVATAR), Sense::hover());
+                    let face = match &self.picture {
+                        Picture::Unchanged => face,
+                        Picture::New(_, texture) => Some(texture),
+                        Picture::Removed => None,
+                    };
+                    let name = self.name.trim();
+                    people::paint(
+                        ui,
+                        rect,
+                        face,
+                        &workspace.identity.identity,
+                        (!name.is_empty()).then_some(name),
+                    );
+                    if let Some(emoji) = &self.emoji
+                        && workspace.profile.status.is_some()
+                    {
+                        people::badge(ui, rect.right_bottom() - vec2(4.0, 4.0), emoji, 18.0);
+                    }
+                    ui.add_space(10.0);
+                    ui.vertical(|ui| {
+                        ui.add_space(4.0);
+                        let shown = workspace
+                            .profile
+                            .card
+                            .as_ref()
+                            .map(|card| literal(&card.display_name, false))
+                            .unwrap_or_else(|| "No display name".into());
+                        ui.label(
+                            RichText::new(shown)
+                                .size(21.0)
+                                .family(theme::bold_family())
+                                .color(TEXT),
+                        );
+                        ui.horizontal(|ui| match &workspace.profile.status {
+                            Some(status) => {
+                                if let Some(emoji) = &status.emoji {
+                                    let (rect, _) =
+                                        ui.allocate_exact_size(vec2(17.0, 17.0), Sense::hover());
+                                    crate::emoji::paint(ui, rect, emoji, TEXT);
+                                }
+                                ui.label(RichText::new(literal(&status.text, false)).color(MUTED));
+                            }
+                            None => {
+                                ui.label(RichText::new("No status").color(MUTED));
+                            }
+                        });
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let enabled = !pending && !self.preparing;
+                            if ui
+                                .add_enabled(enabled, egui::Button::new("Choose picture…").small())
+                                .clicked()
+                            {
+                                self.tab = Tab::Profile;
+                                *action = Some(ProfileAction::PickPicture);
+                            }
+                            let has_picture = match &self.picture {
+                                Picture::Unchanged => workspace
+                                    .profile
+                                    .card
+                                    .as_ref()
+                                    .is_some_and(|card| card.avatar.is_some()),
+                                Picture::New(..) => true,
+                                Picture::Removed => false,
+                            };
+                            if has_picture
+                                && ui
+                                    .add_enabled(enabled, egui::Button::new("Remove").small())
+                                    .clicked()
+                            {
+                                self.tab = Tab::Profile;
+                                self.picture = Picture::Removed;
+                            }
+                        });
+                    });
+                });
+            });
+    }
+
+    fn tabs(&mut self, ui: &mut Ui) {
+        Frame::new()
+            .fill(theme::TOOLBAR)
+            .inner_margin(Margin {
+                left: 16,
+                right: 16,
+                top: 0,
+                bottom: 0,
+            })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (tab, label) in [
+                        (Tab::Profile, "Profile"),
+                        (Tab::Status, "Status"),
+                        (Tab::Preferences, "Preferences"),
+                        (Tab::Identity, "Identity"),
+                    ] {
+                        if tab_button(ui, label, self.tab == tab).clicked() && self.tab != tab {
+                            self.tab = tab;
+                            self.notice = None;
+                            self.error = None;
+                        }
+                    }
+                });
+            });
+        let rect = ui.min_rect();
+        ui.painter().hline(
+            rect.x_range(),
+            ui.cursor().top(),
+            egui::Stroke::new(1.0_f32, BORDER),
+        );
+    }
+
+    fn profile(
+        &mut self,
+        ui: &mut Ui,
+        workspace: &Workspace,
+        pending: bool,
+    ) -> Option<ProfileAction> {
+        label(ui, "Display name");
+        ui.add(
+            TextEdit::singleline(&mut self.name)
+                .hint_text("How others see you")
+                .char_limit(64)
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(8.0);
+        label(ui, "About");
+        ui.add(
+            TextEdit::multiline(&mut self.about)
+                .hint_text("What you work on (optional)")
+                .desired_rows(3)
+                .char_limit(1024)
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(6.0);
+        ui.label(caption(
+            "Published to every channel you’re in and to channels you join later. \
+             Names are not unique, so others also see your identity.",
+        ));
+        ui.add_space(10.0);
+        let card = self.card(workspace);
+        let changed = workspace.profile.card.as_ref() != Some(&card);
+        let valid = !card.display_name.is_empty() && card.display_name.len() <= 64;
+        let save = ui
+            .add_enabled(
+                valid && changed && !pending && !self.preparing,
+                primary("Save profile"),
+            )
+            .clicked();
+        save.then_some(ProfileAction::Submit(Request::ProfileSet { card }))
+    }
+
+    fn status(
+        &mut self,
+        ui: &mut Ui,
+        workspace: &Workspace,
+        pending: bool,
+    ) -> Option<ProfileAction> {
+        let mut action = None;
+        ui.horizontal(|ui| {
+            let (rect, response) = ui.allocate_exact_size(vec2(34.0, 30.0), Sense::click());
+            let fill = if response.hovered() { HOVER } else { SURFACE };
+            ui.painter().rect_filled(rect, 7.0, fill);
+            ui.painter().rect_stroke(
+                rect,
+                7.0,
+                egui::Stroke::new(1.0_f32, BORDER),
+                egui::StrokeKind::Inside,
+            );
+            match &self.emoji {
+                Some(emoji) => crate::emoji::paint(
+                    ui,
+                    egui::Rect::from_center_size(rect.center(), vec2(18.0, 18.0)),
+                    emoji,
+                    TEXT,
+                ),
+                None => Icon::React.paint(ui.painter(), rect.center(), 17.0, MUTED),
+            }
+            let response = response
+                .on_hover_text("Choose an emoji")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if let Some(emoji) = crate::emoji::picker(&response) {
+                self.emoji = Some(emoji);
+            }
+            ui.add(
+                TextEdit::singleline(&mut self.status)
+                    .hint_text("What’s your status?")
+                    .char_limit(128)
+                    .desired_width(f32::INFINITY),
+            );
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Clear after").color(MUTED));
+            egui::ComboBox::from_id_salt("status-clear-after")
+                .selected_text(self.clear_after.label())
+                .show_ui(ui, |ui| {
+                    for choice in ClearAfter::ALL {
+                        ui.selectable_value(&mut self.clear_after, choice, choice.label());
+                    }
+                });
+        });
+        ui.add_space(10.0);
+        ui.label(RichText::new("Suggestions").small().color(MUTED));
+        ui.add_space(2.0);
+        for (emoji, text, clear_after) in PRESETS {
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+            if response.hovered() {
+                ui.painter().rect_filled(rect, 6.0, HOVER);
+            }
+            crate::emoji::paint(
+                ui,
+                egui::Rect::from_min_size(
+                    pos2(rect.left() + 8.0, rect.center().y - 8.0),
+                    vec2(16.0, 16.0),
+                ),
+                emoji,
+                TEXT,
+            );
+            ui.painter().text(
+                pos2(rect.left() + 34.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                text,
+                egui::FontId::proportional(14.0),
+                TEXT,
+            );
+            ui.painter().text(
+                pos2(rect.right() - 8.0, rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                clear_after.label(),
+                egui::FontId::proportional(12.0),
+                MUTED,
+            );
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                self.emoji = Some(emoji.to_owned());
+                self.status = text.to_owned();
+                self.clear_after = clear_after;
+            }
+        }
+        ui.add_space(8.0);
+        ui.label(caption(
+            "Shown beside your name in every channel. It does not show whether you are online.",
+        ));
+        ui.add_space(10.0);
+        let status = StatusText {
+            emoji: self.emoji.clone(),
+            text: self.status.trim().to_owned(),
+            until_ms: None,
+        };
+        ui.horizontal(|ui| {
+            let idle = !pending && !self.preparing;
+            if ui
+                .add_enabled(idle && !status.is_clear(), primary("Set status"))
+                .clicked()
+            {
+                action = Some(ProfileAction::Submit(Request::ProfileStatus {
+                    status: StatusText {
+                        until_ms: self.clear_after.until_ms(),
+                        ..status.clone()
+                    },
+                }));
+            }
+            if workspace.profile.status.is_some()
+                && ui
+                    .add_enabled(idle, egui::Button::new("Clear status"))
+                    .clicked()
+            {
+                self.emoji = None;
+                self.status.clear();
+                action = Some(ProfileAction::Submit(Request::ProfileStatus {
+                    status: StatusText::default(),
+                }));
+            }
+        });
+        action
+    }
+}
+
+/// The start and end of a long key, so that two keys are told apart.
+fn abbreviated(key: &str) -> String {
+    let chars: Vec<char> = key.chars().collect();
+    if chars.len() <= 30 {
+        return key.to_owned();
+    }
+    let head: String = chars[..short(key).chars().count().max(13) + 4]
+        .iter()
+        .collect();
+    let tail: String = chars[chars.len() - 10..].iter().collect();
+    format!("{head}…{tail}")
+}
+
+fn plural(count: usize, one: &'static str, many: &'static str) -> &'static str {
+    if count == 1 { one } else { many }
+}
+
+fn label(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).strong());
+}
+
+fn tab_button(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), egui::FontId::proportional(13.5), TEXT);
+    let size = vec2(galley.size().x + 22.0, 36.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let color = if selected || response.hovered() {
+        TEXT
+    } else {
+        MUTED
+    };
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, color);
+    if selected {
+        let line = egui::Rect::from_min_max(
+            pos2(rect.left() + 8.0, rect.bottom() - 2.5),
+            pos2(rect.right() - 8.0, rect.bottom()),
+        );
+        ui.painter().rect_filled(line, 1.5, ACCENT);
+    }
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, text));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn preferences_section(ui: &mut Ui, current: Preferences) -> Option<ProfileAction> {
+    let mut next = current;
+    label(ui, "Time of day");
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut next.clock, Clock::TwentyFour, "24-hour  (14:05)");
+        ui.radio_value(&mut next.clock, Clock::Twelve, "12-hour  (2:05 PM)");
+    });
+    ui.add_space(10.0);
+    label(ui, "Send messages with");
+    let command = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    };
+    ui.radio_value(
+        &mut next.send,
+        SendKey::Enter,
+        "Enter   ·   Shift+Enter starts a new line",
+    );
+    ui.radio_value(
+        &mut next.send,
+        SendKey::CommandEnter,
+        format!("{command}+Enter   ·   Enter starts a new line"),
+    );
+    ui.add_space(10.0);
+    label(ui, "Pictures");
+    ui.checkbox(&mut next.pictures, "Show pictures other members publish");
+    ui.label(caption(
+        "When off, initials are shown and no pictures are downloaded.",
+    ));
+    ui.add_space(8.0);
+    ui.label(caption("Preferences apply to this device only."));
+    (next != current).then_some(ProfileAction::Preferences(next))
+}
+
+fn identity_section(ui: &mut Ui, status: &api::Status) {
+    ui.label("Others need your contact token to invite you or to send you a direct message.");
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if ui.add(primary("Copy contact token")).clicked() {
+            ui.ctx().copy_text(status.contact.clone());
+        }
+        ui.label(
+            RichText::new(abbreviated(&status.contact))
+                .monospace()
+                .color(MUTED),
+        )
+        .on_hover_text(&status.contact);
+    });
+    ui.add_space(14.0);
+    key_row(
+        ui,
+        "Identity",
+        &status.identity,
+        "The key that signs everything you write.",
+    );
+    ui.add_space(10.0);
+    if status.owner == status.identity {
+        label(ui, "Accountable owner");
+        ui.label(caption("This identity is its own owner."));
+    } else {
+        key_row(
+            ui,
+            "Accountable owner",
+            &status.owner,
+            "The key that delegated this identity and answers for it.",
+        );
+    }
+    if let Some(kind) = &status.kind {
+        ui.add_space(10.0);
+        label(ui, "Kind");
+        ui.label(caption(format!(
+            "The owner states this identity is {}.",
+            match kind.as_str() {
+                "agent" => "an agent",
+                "human" => "a person",
+                other => other,
+            }
+        )));
+    }
+}
+
+fn key_row(ui: &mut Ui, title: &str, key: &str, help: &str) {
+    label(ui, title);
+    Frame::new()
+        .fill(SELECTED.gamma_multiply(0.35))
+        .stroke(egui::Stroke::new(1.0_f32, BORDER))
+        .corner_radius(7)
+        .inner_margin(Margin::symmetric(9, 5))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(abbreviated(key)).monospace().color(TEXT))
+                    .on_hover_text(key);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(egui::Button::new("Copy").small())
+                        .on_hover_text(format!("Copy the full {}", title.to_lowercase()))
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(key.to_owned());
+                    }
+                });
+            });
+        });
+    ui.label(caption(help));
+}

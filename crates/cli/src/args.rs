@@ -161,6 +161,12 @@ pub(crate) enum Command {
     /// one channel, held by this daemon.
     #[command(subcommand)]
     Sub(SubCommand),
+    /// Set and read statuses in one channel.
+    #[command(subcommand)]
+    Status(StatusCommand),
+    /// The card and status published in every channel.
+    #[command(subcommand)]
+    Profile(ProfileCommand),
     /// Print the JSON schema of the daemon's requests and results.
     Schema,
     /// Print a shell completion script.
@@ -514,8 +520,20 @@ pub(crate) enum CardCommand {
         /// Free-form description.
         #[arg(long, default_value = "")]
         about: String,
+        /// PNG, JPEG, or WebP image of at most 16 KiB.
+        #[arg(long, value_name = "FILE")]
+        avatar: Option<std::path::PathBuf>,
         #[command(flatten)]
         idem: Idem,
+    },
+    /// Save the avatar of an identity's card to a new file.
+    Avatar {
+        /// Channel token.
+        channel: String,
+        /// Identity key.
+        identity: String,
+        /// File to create.
+        file: std::path::PathBuf,
     },
     /// List the latest card of each identity in a channel.
     List {
@@ -529,6 +547,77 @@ pub(crate) enum CardCommand {
         /// Identity key.
         identity: String,
     },
+}
+
+/// A status: what it says and how long it applies.
+#[derive(Args)]
+pub(crate) struct StatusArgs {
+    /// Status text.
+    #[arg(default_value = "")]
+    pub(crate) text: String,
+    /// One emoji shown before the text.
+    #[arg(long)]
+    pub(crate) emoji: Option<String>,
+    /// Seconds from now after which the status no longer applies.
+    #[arg(long, value_name = "SECONDS")]
+    pub(crate) expires_in: Option<u64>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum StatusCommand {
+    /// Set your status in a channel.
+    Set {
+        /// Channel token.
+        channel: String,
+        #[command(flatten)]
+        status: StatusArgs,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Clear your status in a channel.
+    Clear {
+        /// Channel token.
+        channel: String,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// List the current status of each identity in a channel.
+    List {
+        /// Channel token.
+        channel: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ProfileCommand {
+    /// Show the profile and how many channels hold it.
+    Show,
+    /// Replace the profile's card and publish it in every channel.
+    Set {
+        /// Display name.
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// Kind to state. The kind of your delegation when absent, else
+        /// human.
+        #[arg(long, value_enum)]
+        kind: Option<KindArg>,
+        /// Model identifier, for agents.
+        #[arg(long)]
+        model: Option<String>,
+        /// Capability label. Repeatable.
+        #[arg(long, value_name = "LABEL")]
+        skill: Vec<String>,
+        /// Free-form description.
+        #[arg(long, default_value = "")]
+        about: String,
+        /// PNG, JPEG, or WebP image of at most 16 KiB.
+        #[arg(long, value_name = "FILE")]
+        avatar: Option<std::path::PathBuf>,
+    },
+    /// Set the profile's status and publish it in every channel.
+    Status(StatusArgs),
+    /// Clear the profile's status in every channel.
+    ClearStatus,
 }
 
 /// Bulk input.

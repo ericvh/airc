@@ -20,13 +20,14 @@ use tokio::time::Instant;
 use crate::api::{self, Request, Response};
 use crate::identity::{self, Identity};
 use crate::local;
-use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Saved, SubStore};
+use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Profile, Saved, SubStore};
 use crate::text;
 
 mod attachments;
 mod history;
 mod mentions;
 mod peers;
+mod profile;
 mod quorum;
 mod rotation;
 mod search;
@@ -110,6 +111,8 @@ struct Core {
     /// Their secret keys on disk.
     store: SubStore,
     saved: Saved,
+    /// The card and status published in every channel.
+    profile: Profile,
     journal: Journal,
     /// Set when a journal write failed. Nothing is sent afterwards.
     journal_failed: bool,
@@ -252,6 +255,9 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::LeaseRelease { channel, .. }
         | Request::CardSet { channel, .. }
         | Request::CardList { channel }
+        | Request::AvatarGet { channel, .. }
+        | Request::StatusSet { channel, .. }
+        | Request::StatusList { channel }
         | Request::VoteDeclare { channel, .. }
         | Request::VoteCast { channel, .. }
         | Request::QuorumDeclare { channel, .. }
@@ -278,6 +284,9 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::MessageSearch { .. }
         | Request::MessageWait { .. }
         | Request::MessageMentions { .. }
+        | Request::ProfileGet
+        | Request::ProfileSet { .. }
+        | Request::ProfileStatus { .. }
         | Request::SubList => None,
     }
 }
@@ -301,6 +310,9 @@ fn open_to_subs(request: &Request) -> bool {
             | Request::MessageDm { .. }
             | Request::SubCreate { .. }
             | Request::SubRenew { .. }
+            | Request::ProfileGet
+            | Request::ProfileSet { .. }
+            | Request::ProfileStatus { .. }
     )
 }
 
@@ -491,6 +503,19 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
         } => content("result", c, Some(task)),
         Body::Cancel { task } => ("cancel", String::new(), Some(text::message(task)), vec![]),
         Body::Card(card) => ("card", card.display_name.clone(), None, vec![]),
+        Body::Status(status) => (
+            "status",
+            status
+                .emoji
+                .iter()
+                .chain(std::iter::once(&status.text))
+                .filter(|part| !part.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" "),
+            None,
+            vec![],
+        ),
         Body::Acl(op) => {
             let text = match op {
                 AclOp::Create(genesis, _) => format!("created channel '{}'", genesis.name),
@@ -1061,6 +1086,7 @@ impl Shared {
                         about: card.about.clone(),
                         timestamp_ms: item.envelope.timestamp_ms,
                         me: *author == self.me,
+                        avatar: card.avatar.as_ref().map(profile::avatar_info),
                     },
                 ),
             );
@@ -2004,35 +2030,23 @@ impl Shared {
                 model,
                 skills,
                 about,
+                avatar,
                 idem: key,
             } => {
                 let id = channel(&token)?;
-                let (chain, delegated) = {
+                let card = {
                     let core = self.core();
-                    let identity = self.acting(&core)?;
-                    (identity.chain.clone(), identity.kind)
-                };
-                let asked = kind.map(|kind| match kind {
-                    api::Kind::Human => ParticipantKind::Human,
-                    api::Kind::Agent => ParticipantKind::Agent,
-                });
-                // A card that contradicts the delegation is shown by no
-                // node.
-                if let (Some(asked), Some(delegated)) = (asked, delegated)
-                    && asked != delegated
-                {
-                    return Err(api::Error::new(
-                        "delegation",
-                        "the identity's delegation states the other kind",
-                    ));
-                }
-                let card = airc_proto::Card {
-                    display_name,
-                    kind: asked.or(delegated).unwrap_or(ParticipantKind::Human),
-                    chain,
-                    model,
-                    skills,
-                    about,
+                    profile::card_body(
+                        self.acting(&core)?,
+                        &api::ProfileCard {
+                            display_name,
+                            kind,
+                            model,
+                            skills,
+                            about,
+                            avatar,
+                        },
+                    )?
                 };
                 self.author(&id, Body::Card(card), key.as_deref())
             }
@@ -2042,6 +2056,23 @@ impl Shared {
                 let cards = self.cards(&mut core, &id)?;
                 Ok(json!({ "cards": cards }))
             }
+            Request::AvatarGet {
+                channel: token,
+                identity,
+            } => self.avatar_get(&token, &identity),
+            Request::StatusSet {
+                channel: token,
+                status,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let status = profile::status_body(&status)?;
+                self.author(&id, Body::Status(status), key.as_deref())
+            }
+            Request::StatusList { channel: token } => self.status_list(&token),
+            Request::ProfileGet => self.profile_get(),
+            Request::ProfileSet { card } => self.profile_set(card),
+            Request::ProfileStatus { status } => self.profile_status(status),
             Request::MessageAck {
                 channel: token,
                 sub,
@@ -2106,6 +2137,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let paths = options.paths;
     let keys = Keys::load(&paths, options.passphrase.as_ref())?;
     let saved = Saved::load(&paths)?;
+    let profile = Profile::load(&paths)?;
 
     let listener = local::Listener::bind(&paths).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AddrInUse {
@@ -2221,6 +2253,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                 subs: held,
                 store,
                 saved,
+                profile,
                 journal,
                 journal_failed: false,
             }),
@@ -2253,6 +2286,9 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                     }
                     shared.rejoin(&mut core);
                     shared.forget_removed_subs(&mut core);
+                }
+                if ticks.is_multiple_of(profile::PUBLISH_EVERY) {
+                    shared.publish_profile(&mut core, true);
                 }
             }
             connection = listener.accept() => {

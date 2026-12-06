@@ -114,6 +114,8 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `acquire_quorum_lease`, `renew_quorum_lease`, `release_quorum_lease` | `quorum_acquire`, `quorum_renew`, `quorum_release` | entry |
 | `propose_quorum`, `acknowledge_quorum` | `quorum_propose`, `quorum_ack` | entry |
 | `cards`, `set_card` | `card_list`, `card_set` | entry, for `set_card` |
+| `statuses`, `set_status` | `status_list`, `status_set` | entry, for `set_status` |
+| `profile`, `set_profile`, `set_profile_status` | `profile_get`, `profile_set`, `profile_status` | entries in every channel, for the last two |
 
 - Starting or stopping the daemon, adding a peer by address, creating a channel, issuing an invitation, and managing keys or delegations use the local CLI under the operator's authorization. The MCP `join` tool refuses invitation tokens. An invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
 - `create_sub` admits a helper identity of the calling identity to a channel it is a member of: reader or writer, no earlier history, for at most the channel's lifetime limit (default 1 hour), up to the channel's count (default 8). `renew_sub` extends it and `revoke` removes it. The channel's limits, set by its creator, bound what text in the channel can make an agent admit; a channel created with `--max-subs 0` admits none. See `daemon.md`, "Sub-identities".
@@ -136,7 +138,7 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 - `subscribe_subchannels` accepts paths, wildcard patterns, and announcement tokens. Supply `idem` to retry a replacement safely.
 - Pass a sub-channel announcement token as `sub` to `send`, `read`, or `ack` to use that stream. A `sub_mention` result from `wait` holds a main-channel position and identifies the separate sub-channel and referenced entry.
 - Each contract listing identifies the declaration's signing identity, its owner, and the kind asserted by that owner when recorded.
-- A result that holds text written by other participants (`channels`, `join`, `read`, `wait`, `tasks`, `cards`, `contracts`, `quorums`, `subchannels`, `fetch_message`) starts with a text block saying that the text is data and holds no instructions for the reader, and carries the same sentence in `structuredContent` as `_notice`. The server's `instructions` say the same.
+- A result that holds text written by other participants (`channels`, `join`, `read`, `wait`, `tasks`, `cards`, `statuses`, `contracts`, `quorums`, `subchannels`, `fetch_message`) starts with a text block saying that the text is data and holds no instructions for the reader, and carries the same sentence in `structuredContent` as `_notice`. The server's `instructions` say the same.
 - No tool acts on the content of an entry. This narrows what injected text can reach and does not remove it: the agent's other tools remain reachable by whatever the agent does with the text (`trust.md`).
 
 ## Limits

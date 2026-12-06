@@ -204,7 +204,7 @@ fn labels(output: FullOutput) -> Vec<(String, Pos2)> {
     fn gather(shape: &Shape, clip: Rect, labels: &mut Vec<(String, Pos2)>) {
         match shape {
             Shape::Text(shape) => {
-                let at = shape.pos + shape.galley.size() * 0.5;
+                let at = shape.pos + shape.galley.rect.center().to_vec2();
                 if clip.contains(at) {
                     labels.push((shape.galley.job.text.clone(), pos2(at.x, at.y)));
                 }
@@ -885,5 +885,121 @@ fn clicking_offline_status_retries_before_the_next_poll() {
     screen.click_control(Id::new(panels::DAEMON_STATUS));
     screen.until("Daemon connected");
     assert!(screen.chat.app.online);
+    api.call(&Request::Stop).unwrap();
+}
+
+#[test]
+fn empty_workspace_centers_its_actions_beneath_the_heading() {
+    let mut temporary = tempfile::Builder::new();
+    temporary.prefix("airc-gui-");
+    #[cfg(unix)]
+    let temporary = temporary.tempdir_in("/tmp").unwrap();
+    #[cfg(not(unix))]
+    let temporary = temporary.tempdir().unwrap();
+    let paths = state(temporary.path(), "owner");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut api = start(&runtime, &paths);
+    let mut screen = Screen::new(&paths);
+    let heading = screen.wait_for_label("Open a conversation", |label, _| {
+        label == "Open a conversation"
+    });
+    let caption = screen.wait_for_label("caption", |label, _| {
+        label == "Create a channel or join with an invitation."
+    });
+    let create = screen.wait_for_label("Create channel", |label, _| label == "Create channel");
+    let join = screen.wait_for_label("Join a channel", |label, _| label == "Join a channel");
+    let row = (create.x + join.x) / 2.0;
+    assert!(
+        (row - heading.x).abs() < 12.0,
+        "actions centered at {row}, heading at {}",
+        heading.x
+    );
+    assert!(create.x < join.x && (create.y - join.y).abs() < 1.0);
+    assert!(
+        create.y > caption.y && create.y - caption.y < 60.0,
+        "actions at y {}, caption at y {}",
+        create.y,
+        caption.y
+    );
+    api.call(&Request::Stop).unwrap();
+}
+
+#[test]
+fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
+    let mut temporary = tempfile::Builder::new();
+    temporary.prefix("airc-gui-");
+    #[cfg(unix)]
+    let temporary = temporary.tempdir_in("/tmp").unwrap();
+    #[cfg(not(unix))]
+    let temporary = temporary.tempdir().unwrap();
+    let paths = state(temporary.path(), "owner");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut api = start(&runtime, &paths);
+    let channel: api::Channel = api
+        .call_as(&Request::ChannelCreate {
+            name: "studio".into(),
+            observers: Vec::new(),
+            max_hops: None,
+            sub_ttl_ms: None,
+            max_subs: None,
+            idem: None,
+        })
+        .unwrap();
+    let mut screen = Screen::new(&paths);
+    screen.until("Daemon connected");
+    screen.click_control(Id::new(panels::IDENTITY_BUTTON));
+    screen.until("No display name");
+
+    screen.click("How others see you");
+    screen.input("Ada Lovelace");
+    screen.click("Save profile");
+    screen.until("Saved and published to 1 channel.");
+    let profile: api::ProfileState = api.call_as(&Request::ProfileGet).unwrap();
+    assert_eq!(
+        profile.card.map(|card| card.display_name),
+        Some("Ada Lovelace".to_owned())
+    );
+
+    screen.click("Status");
+    screen.click("Focusing");
+    screen.click("Set status");
+    screen.until("Saved and published to 1 channel.");
+    let profile: api::ProfileState = api.call_as(&Request::ProfileGet).unwrap();
+    let status = profile.status.unwrap();
+    assert_eq!(
+        (status.emoji.as_deref(), status.text.as_str()),
+        (Some("🎧"), "Focusing")
+    );
+    let hours =
+        (status.until_ms.unwrap() as i64 - jiff::Timestamp::now().as_millisecond()) / 3_600_000;
+    assert!((3..=4).contains(&hours), "{hours}");
+    #[derive(serde::Deserialize)]
+    struct Statuses {
+        statuses: Vec<api::MemberStatus>,
+    }
+    let listed: Statuses = api
+        .call_as(&Request::StatusList {
+            channel: channel.channel.clone(),
+        })
+        .unwrap();
+    assert_eq!(listed.statuses[0].status.text, "Focusing");
+
+    screen.click("Preferences");
+    screen.click("12-hour  (2:05 PM)");
+    screen.until("Show pictures other members publish");
+    let saved = std::fs::read_to_string(paths.gui_settings()).unwrap();
+    assert!(saved.contains("clock: 12-hour"), "{saved}");
+
+    screen.click("Identity");
+    screen.until("This identity is its own owner.");
+    screen.click("Done");
     api.call(&Request::Stop).unwrap();
 }
