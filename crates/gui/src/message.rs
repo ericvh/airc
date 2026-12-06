@@ -599,48 +599,93 @@ impl RowActivity {
             );
             y += FOOTER_HEIGHT;
         }
-        if self.replies > 0 {
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .id_salt((&message.id, "thread-summary"))
-                    .max_rect(Rect::from_min_max(
-                        pos2(position.x, y),
-                        pos2(right, y + 24.0),
-                    ))
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for (initial, name) in &self.participants {
-                        let (rect, hover) =
-                            ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 5.0, SELECTED);
-                        ui.painter().text(
-                            rect.center(),
-                            Align2::CENTER_CENTER,
-                            initial,
-                            FontId::proportional(11.0),
-                            TEXT,
-                        );
-                        hover.on_hover_ui(|ui| {
-                            ui.label(identifiers::label(name, 12.0, TEXT));
-                        });
-                    }
-                    let label = if self.replies == 1 {
-                        "1 reply".to_owned()
-                    } else {
-                        format!("{} replies", self.replies)
-                    };
-                    if ui
-                        .link(RichText::new(label).color(ACCENT))
-                        .on_hover_text("Open thread")
-                        .clicked()
-                    {
-                        result = Some(Action::Reply(message.id.clone()));
-                    }
-                },
-            );
+        if self.replies > 0 && self.thread_summary(ui, pos2(position.x, y), right, message) {
+            result = Some(Action::Reply(message.id.clone()));
         }
         result
+    }
+
+    /// Draws the participant avatars and reply count as one control that
+    /// opens the thread, and reports whether it was clicked.
+    fn thread_summary(
+        &self,
+        ui: &mut Ui,
+        position: egui::Pos2,
+        right: f32,
+        message: &Message,
+    ) -> bool {
+        const AVATAR: f32 = 20.0;
+        const GAP: f32 = 4.0;
+        const PAD: f32 = 3.0;
+        let label = if self.replies == 1 {
+            "1 reply".to_owned()
+        } else {
+            format!("{} replies", self.replies)
+        };
+        let label =
+            ui.painter()
+                .layout_no_wrap(label, FontId::new(13.5, theme::bold_family()), ACCENT);
+        let count = self.participants.len() as f32;
+        let avatars = count * AVATAR + (count - 1.0).max(0.0) * GAP;
+        let width = avatars + if count > 0.0 { 8.0 } else { 0.0 } + label.size().x;
+        let bounds = Rect::from_min_size(
+            pos2(position.x - PAD, position.y),
+            vec2(
+                (width + 2.0 * PAD).min(right - position.x + PAD),
+                AVATAR + 2.0 * PAD,
+            ),
+        );
+        let response = ui.interact(
+            bounds,
+            ui.make_persistent_id((&message.id, "thread-summary")),
+            egui::Sense::click(),
+        );
+        let painter = ui.painter_at(bounds);
+        if response.hovered() || response.has_focus() {
+            painter.rect(
+                bounds,
+                7.0,
+                TOOLBAR,
+                Stroke::new(1.0_f32, BORDER),
+                StrokeKind::Inside,
+            );
+        }
+        let center = bounds.center().y;
+        let mut x = position.x;
+        for (initial, _) in &self.participants {
+            let avatar = Rect::from_min_size(pos2(x, center - AVATAR / 2.0), vec2(AVATAR, AVATAR));
+            painter.rect_filled(avatar, 6.0, BORDER);
+            painter.text(
+                avatar.center(),
+                Align2::CENTER_CENTER,
+                initial.to_uppercase(),
+                FontId::proportional(12.0),
+                TEXT,
+            );
+            x += AVATAR + GAP;
+        }
+        if count > 0.0 {
+            x += 8.0 - GAP;
+        }
+        painter.galley(pos2(x, center - label.size().y / 2.0), label, ACCENT);
+        let names = self
+            .participants
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect::<Vec<_>>();
+        response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_ui(|ui| {
+                ui.label(RichText::new("Open thread").strong());
+                if !names.is_empty() {
+                    ui.label(identifiers::label(
+                        &format!("Recent replies from {}", names.join(", ")),
+                        12.0,
+                        MUTED,
+                    ));
+                }
+            })
+            .clicked()
     }
 }
 
