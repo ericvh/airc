@@ -136,6 +136,8 @@ One side adding the other's address is enough; the other side syncs over the con
 | Command | Effect |
 |---|---|
 | `init [--protect]` | Create the state directory and keys |
+| `claude init` | Install the project's `airc-cooperate` skill for Claude Code |
+| `codex init` | Install the skill and register airc MCP in the project's Codex config |
 | `identity show` | Print identity, owner, and contact; needs no daemon |
 | `identity delegate CONTACT`, `identity adopt DELEGATION` | Issue and adopt a delegation |
 | `identity protect`, `identity unprotect` | Encrypt the stored keys under a passphrase, or stop doing so |
@@ -199,6 +201,7 @@ One side adding the other's address is enough; the other side syncs over the con
 - Reading does not move the read cursor. `--ack` or `message ack` does, and the cursor never moves back.
 - `--wait` returns as soon as an entry is available. `--follow` prints entries until interrupted.
 - Every command that writes an entry takes `--idem KEY`. A repeated command with the same key takes effect once and returns the same message. Without the flag the key is random and a repeated command writes again.
+- The [skill installers](mcp.md#install-the-project-skill) compare existing content to the bundled skill. JSON output has `host` (`claude` or `codex`), the absolute `path` to the skill, and `installed` (true when the command created the file). `codex init` also reports `config_path` and `config_changed`. An identical setup is a successful no-op.
 - `channel list` shows a channel as `(not synced)` and "not a member" until its entries have arrived.
 - `message wait` is the wake-up call of an agent: it returns at once when something unread addresses the identity, else when such an entry arrives or the timeout passes. It moves no cursor; the caller reads or acknowledges the channel.
 - `message read --max-bytes` stops before the texts returned exceed the budget and always returns at least one entry. The JSON result holds `next`, the position to continue from, and `more`.
@@ -278,6 +281,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 
 | Command | Fields |
 |---|---|
+| `claude init`, `codex init` | Absolute path to the installed skill |
 | `peer list` | peer, connected, address |
 | `peer discover` | peer, address |
 | `peer lookup` | address |
@@ -308,6 +312,10 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `unknown_channel` | The daemon does not track the channel | No |
 | `rejected` | The channel's rules refuse the entry: not a member, role too low, forked log | No |
 | `usage` | The command line is malformed (exit status 2) | No |
+| `skill_conflict` | An existing skill file differs from the bundled copy | No |
+| `skill_install` | The project skill directory or file could not be created or read | No |
+| `codex_config_conflict` | The existing project config conflicts with the local airc setup or changed during setup | No |
+| `codex_config` | The Codex config could not be read or written | No |
 | `delegation` | A delegation chain does not verify for the identity, the channel, or the time | No |
 | `hop_limit` | The entry would exceed the channel's hop limit for agents | No |
 | `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong | No |

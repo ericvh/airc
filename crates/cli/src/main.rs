@@ -18,6 +18,7 @@ mod args;
 mod attachments;
 mod output;
 mod quorum;
+mod skills;
 
 use args::*;
 use output::*;
@@ -369,6 +370,8 @@ fn follow(
 }
 
 fn execute(cli: Cli) -> Result<Output, Failure> {
+    let explicit_state_dir = cli.state_dir.is_some()
+        || std::env::var_os("AIRC_STATE_DIR").is_some_and(|value| !value.is_empty());
     let paths = Paths::resolve(cli.state_dir);
     let mode = if cli.json {
         Mode::Json
@@ -386,6 +389,10 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
         Ok(Client::connect(&paths)?.call(&request)?)
     };
     match cli.command {
+        Command::Claude(AgentCommand::Init) => skills::install(skills::Host::Claude),
+        Command::Codex(CodexCommand::Init) => skills::install(skills::Host::Codex {
+            state_dir: explicit_state_dir.then_some(paths.dir.as_path()),
+        }),
         Command::Init {
             protect,
             credential_store,

@@ -19,6 +19,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `clap` 4 (derive) | `airc-cli` | Argument parsing, help | — (used from the start) |
 | `clap_complete` 4 | `airc-cli` | `airc completions <shell>` | Nothing; new command |
 | `clap_mangen` 0.3 | `airc-cli` | `airc man` | Nothing; new command |
+| `toml_edit` 0.25 | `airc-cli` | Edit project Codex configuration while preserving comments and other settings | Nothing; new config editing |
 | `rmcp` 3 (`server`, `transport-io`) | `airc-mcp` | MCP: lifecycle, revision negotiation, JSON-RPC framing, concurrency, cancellation | The hand-written JSON-RPC loop, version table, batch handling, ID recovery, and thread pool for waiting calls |
 | `schemars` 1 | `airc-daemon`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
 | `rusqlite` 0.43 (`bundled`) | `airc-store` | Daemon and mailbox checkpoints, durable appends, and compaction | The journal file format: header, length and payload checks, cutting off an interrupted record |

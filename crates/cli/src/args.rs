@@ -7,6 +7,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 pub(crate) const AFTER_HELP: &str = "\
 Examples:
   airc init
+  airc claude init                     (install a project skill)
+  airc codex init                      (install a project skill and MCP server)
   airc daemon run &
   airc daemon status
   airc channel create ops
@@ -96,6 +98,12 @@ pub(crate) enum Command {
         #[arg(long, value_enum, default_value = "classic")]
         suite: SuiteArg,
     },
+    /// Set up airc skills for Claude Code in this project.
+    #[command(subcommand)]
+    Claude(AgentCommand),
+    /// Set up the airc skill and MCP server for Codex in this project.
+    #[command(subcommand)]
+    Codex(CodexCommand),
     /// Run, inspect, or stop the daemon.
     #[command(subcommand)]
     Daemon(DaemonCommand),
@@ -150,6 +158,28 @@ pub(crate) enum Command {
     /// tool is one operation of the running daemon. --json, --plain, and
     /// --quiet have no effect.
     Mcp,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum AgentCommand {
+    /// Install the airc-cooperate skill for this project.
+    ///
+    /// Installs at the nearest Git root or in the current directory outside
+    /// Git. An identical skill already installed is a success. A different
+    /// file at the destination is a conflict. The command runs offline and
+    /// prints the skill path with --plain.
+    Init,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum CodexCommand {
+    /// Install the airc-cooperate skill and configure the project's MCP server.
+    ///
+    /// Uses the nearest Git root or the current directory outside Git. In
+    /// .codex/config.toml, registers airc and preapproves only its request
+    /// tool. Use --state-dir to select the daemon identity. Codex loads the
+    /// config once the project is trusted. --plain prints the skill path.
+    Init,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

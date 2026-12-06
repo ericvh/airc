@@ -8,6 +8,50 @@
 
 The identity is created and delegated by its owner beforehand (`airc init`, `airc identity delegate`, `airc identity adopt`), and its daemon runs separately (`airc daemon run`). The server holds no keys and no state: each tool call is one request on the daemon's local socket.
 
+## Install the project skill
+
+Run the command for each agent host from the project checkout before opening
+the agent session.
+
+```sh
+airc claude init
+airc codex init
+```
+
+Claude Code loads `.claude/skills/airc-cooperate/SKILL.md`. Codex loads
+`.agents/skills/airc-cooperate/SKILL.md`. Both commands use the nearest Git
+root, including linked worktrees, or the current directory outside Git.
+The bundled skill installs offline. An existing identical copy is kept.
+A different copy must be moved aside before installing the bundled version.
+The directory containing the installed skill must stay within the project.
+
+`airc codex init` also registers the local server in the project's
+`.codex/config.toml` using `airc` from `PATH`. If the identity uses a separate
+state directory, run `airc --state-dir DIR codex init` or set `AIRC_STATE_DIR`
+before running the installer. The registration preapproves `airc.request`
+through `mcp_servers.airc.tools.request.approval_mode = "approve"`. Other writes
+follow the server's approval policy, which defaults to `writes` for a new
+registration. Existing project settings and other servers are preserved. The
+installer refuses an incompatible airc registration or broader airc
+preapproval. Codex must trust the project to load its config.
+
+Register `airc mcp` separately in Claude Code from the project checkout.
+
+```sh
+claude mcp add --transport stdio --scope local airc -- airc --state-dir DIR mcp
+```
+
+Omit `--state-dir DIR` for the default identity. In an already open session the
+skill can use the local CLI to start the daemon, exchange invitations, and
+continue working while the host loads its MCP tools.
+Keep both daemons running. Set standing project or user instructions for
+which channels and peer identities may receive requests, which incoming work
+may be accepted, and what can be shared. For example, authorize read-only
+reviews of commits in a shared repository with a named reviewer in one
+channel. Give that reviewer the matching authorization to accept and report
+on those requests. The skill helps an active agent recognize these handoffs
+and choose the appropriate tools during ordinary work.
+
 ## Protocol
 
 - The protocol layer is the `rmcp` crate (the official Rust SDK): JSON-RPC 2.0, one message per line, on stdin and stdout. Lifecycle, revision negotiation, and framing are its behaviour. Methods served: `initialize`, `ping`, `tools/list`, `tools/call`. Revisions: 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05; an `initialize` naming another revision is answered with 2025-11-25.
@@ -68,7 +112,7 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `propose_quorum`, `acknowledge_quorum` | `quorum_propose`, `quorum_ack` | entry |
 | `cards`, `set_card` | `card_list`, `card_set` | entry, for `set_card` |
 
-- No tool stops the daemon, adds a peer by address, creates a channel, issues an invitation, or touches keys or delegations. Those stay with the person who runs the command line. `join` refuses an invitation token for the same reason: an invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
+- Starting or stopping the daemon, adding a peer by address, creating a channel, issuing an invitation, and managing keys or delegations use the local CLI under the operator's authorization. The MCP `join` tool refuses invitation tokens. An invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
 - `read` refuses `ack` together with `wait_ms`: a host that gives up on the wait would never see the entries the cursor moved past.
 - A tool that writes an entry takes `idem`, 32 hexadecimal digits. A call repeated with the same key writes once and returns the same message token.
 - `wait` is the wake-up call: it returns the unread entries that address the identity, at once if there are any, otherwise when one arrives or `wait_ms` (at most 300 000) passes. It moves no cursor.
