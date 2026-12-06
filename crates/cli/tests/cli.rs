@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use predicates::prelude::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 mod common;
 use common::*;
@@ -707,8 +707,12 @@ fn two_daemons_share_a_channel_and_a_direct_message() {
 
     // Failures are reported by code.
     assert_eq!(
-        alice.error(&["message", "read", "nonsense"]),
+        alice.error(&["message", "read", "ch:nonsense"]),
         ("invalid_argument".into(), 1)
+    );
+    assert_eq!(
+        alice.error(&["message", "read", "nonsense"]),
+        ("unknown_channel".into(), 1)
     );
     assert_eq!(
         bob.error(&["channel", "revoke", &channel, &text(&a, "identity")])
@@ -1568,7 +1572,7 @@ fn reading_within_a_budget_bulk_input_and_plain_output() {
         (6, channel.as_str(), "group", "yes", "work")
     );
     let (out, _, _) = bob.plain(&["--plain", "channel", "members", &channel], None);
-    assert!(out.lines().count() == 2 && out.lines().all(|l| l.split('\t').count() == 7));
+    assert!(out.lines().count() == 2 && out.lines().all(|l| l.split('\t').count() == 9));
     let (out, _, _) = bob.plain(&["--plain", "peer", "list"], None);
     assert!(out.lines().count() == 1 && out.split('\t').count() == 3);
     let (out, _, _) = bob.plain(&["--plain", "message", "wait"], None);
@@ -1774,4 +1778,254 @@ fn two_agents_of_different_owners_exchange_a_task_under_an_observer() {
     );
     let tasks = human.json(&["task", "list", &channel]);
     assert_eq!(tasks["tasks"][0]["state"], "succeeded");
+}
+
+#[test]
+fn a_channel_is_addressed_by_its_name_when_one_tracked_channel_has_it() {
+    let mut party = Party::new("names");
+    party.start();
+    let release = text(&party.json(&["channel", "create", "release"]), "channel");
+
+    // A name stands for the token in a write, a read, and an invitation.
+    let sent = party.json(&["message", "send", "release", "by name"]);
+    assert_eq!(sent["channel"], release);
+    assert_eq!(party.chats("release"), ["by name"]);
+    assert_eq!(party.chats(&release), ["by name"]);
+    assert_eq!(
+        party.json(&["channel", "invite", "release"])["channel"],
+        release
+    );
+    let (stdout, stderr, exit) = party.plain(&["--plain", "message", "send", "release", "x"], None);
+    assert!(stdout.starts_with("msg:"), "{stdout:?}");
+    assert_eq!((stderr, exit), (String::new(), 0));
+
+    // No tracked channel has the name.
+    assert_eq!(
+        party.error(&["message", "send", "Release", "x"]),
+        ("unknown_channel".into(), 1)
+    );
+    assert_eq!(
+        party.error(&["message", "read", ""]),
+        ("unknown_channel".into(), 1)
+    );
+    // Text that starts with `ch:` is a token, and `channel join` takes
+    // tokens only.
+    assert_eq!(
+        party.error(&["message", "send", "ch:release", "x"]),
+        ("invalid_argument".into(), 1)
+    );
+    assert_eq!(
+        party.error(&["channel", "join", "release"]),
+        ("invalid_argument".into(), 1)
+    );
+
+    // A second channel of the same name: the name picks neither, and the
+    // error lists both tokens.
+    let second = text(&party.json(&["channel", "create", "release"]), "channel");
+    assert_ne!(second, release);
+    let (value, exit) = party.raw(&["message", "send", "release", "which"]);
+    assert_eq!(
+        (exit, &value["error"]["code"], &value["error"]["retryable"]),
+        (1, &"ambiguous_channel".into(), &false.into())
+    );
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(&release) && message.contains(&second),
+        "{message}"
+    );
+    let failed = party.run(&["message", "send", "release", "which"]);
+    assert_eq!((failed.status.code(), failed.stdout.len()), (Some(1), 0));
+    assert!(String::from_utf8(failed.stderr).unwrap().contains(&second));
+    assert_eq!(party.chats(&release), ["by name", "x"]);
+    assert!(party.chats(&second).is_empty());
+
+    // A party admitted with the default invitation, which gives no earlier
+    // content, addresses the channel by the same name.
+    let mut guest = Party::new("names-guest");
+    guest.start();
+    let invite = text(&party.json(&["channel", "invite", &second]), "invite");
+    guest.json(&["channel", "join", &invite]);
+    guest.until(&["channel", "list"], |r| r["channels"][0]["member"] == true);
+    assert_eq!(
+        guest.json(&["message", "send", "release", "from the guest"])["channel"],
+        second
+    );
+}
+
+#[test]
+fn sub_identities_act_in_one_channel_and_survive_a_restart() {
+    let (mut alice, mut bob, channel) = pair(("sub-a", "sub-b"));
+    alice.json(&["message", "send", &channel, "before the helper"]);
+    let me = text(&alice.json(&["daemon", "status"]), "identity");
+
+    // Nothing yet.
+    assert_eq!(alice.json(&["sub", "list"])["subs"], json!([]));
+    let (out, _, exit) = alice.plain(&["--plain", "sub", "list"], None);
+    assert_eq!((out.as_str(), exit), ("", 0));
+    let (out, _, _) = alice.plain(&["sub", "list"], None);
+    assert!(out.starts_with("No sub-identities"), "{out}");
+
+    // Creation, and a retry with the same key.
+    let key = "000000000000000000000000000000a1";
+    let create = ["sub", "create", "work", "--subscribe", "*", "--idem", key];
+    let made = alice.json(&create);
+    let helper = text(&made, "identity");
+    assert_eq!(made["channel"], channel);
+    assert_eq!(made["issuer"], me);
+    assert_eq!(made["member"], true);
+    let remaining = made["remaining_ms"].as_u64().unwrap();
+    assert!((3_500_000..=3_600_000).contains(&remaining), "{remaining}");
+    assert_eq!(alice.json(&create)["identity"], helper);
+    assert_eq!(items(&alice.json(&["sub", "list"]), "subs").len(), 1);
+    let (out, _, _) = alice.plain(&["--plain", "sub", "list"], None);
+    let row: Vec<&str> = out.trim_end().split('\t').collect();
+    assert_eq!(
+        (row.len(), row[0], row[1], row[5]),
+        (6, helper.as_str(), channel.as_str(), "yes")
+    );
+    let (out, _, _) = alice.plain(&["sub", "list"], None);
+    assert!(out.contains(&helper) && out.contains("until"), "{out}");
+
+    // The members list names the issuer and the end.
+    let members = alice.json(&["channel", "members", &channel]);
+    let row = items(&members, "members")
+        .into_iter()
+        .find(|m| m["identity"] == helper.as_str())
+        .unwrap();
+    assert_eq!(
+        (&row["issuer"], &row["role"], &row["history"]),
+        (&json!(me), &json!("writer"), &json!("new"))
+    );
+    assert_eq!(row["expires_ms"], made["expires_ms"]);
+
+    // The helper acts under its own identity, and reads from its admission.
+    let status = alice.json(&["--as", &helper, "daemon", "status"]);
+    assert_eq!(status["identity"], helper);
+    assert_eq!(status["sub"]["issuer"], me);
+    let (out, _, _) = alice.plain(&["--as", &helper, "daemon", "status"], None);
+    assert!(
+        out.contains("Sub of:") && out.contains("unless renewed"),
+        "{out}"
+    );
+    alice.json(&[
+        "--as",
+        &helper,
+        "message",
+        "send",
+        &channel,
+        "from the helper",
+    ]);
+    bob.sees(&channel, &["before the helper", "from the helper"]);
+    let read = bob.json(&["message", "read", &channel]);
+    let last = items(&read, "items").pop().unwrap();
+    assert_eq!(last["author"], helper);
+    let seen = alice.json(&["--as", &helper, "message", "read", &channel, "--ack"]);
+    let texts: Vec<Value> = items(&seen, "items")
+        .iter()
+        .filter(|m| m["kind"] == "chat")
+        .map(|m| m["text"].clone())
+        .collect();
+    assert_eq!(texts, [json!("from the helper")]);
+
+    // What a sub-identity may not do, and identities the daemon lacks.
+    for refused in [
+        vec!["sub", "create", "work"],
+        vec!["channel", "create", "other"],
+        vec!["channel", "invite", "work"],
+        vec!["daemon", "stop"],
+    ] {
+        let mut args = vec!["--as", helper.as_str()];
+        args.extend(refused);
+        assert_eq!(alice.error(&args), ("sub_identity".into(), 1), "{args:?}");
+    }
+    let other = text(&bob.json(&["daemon", "status"]), "identity");
+    assert_eq!(
+        alice.error(&["--as", &other, "daemon", "status"]),
+        ("unknown_identity".into(), 1)
+    );
+    assert_eq!(
+        alice.error(&["--as", "nonsense", "daemon", "status"]),
+        ("unknown_identity".into(), 1)
+    );
+    assert_eq!(
+        alice.error(&["sub", "create", "work", "--role", "writer", "--ttl", "7200"]),
+        ("sub_limit".into(), 1)
+    );
+    assert_eq!(
+        bob.error(&["sub", "renew", "work", &helper]),
+        ("not_found".into(), 1)
+    );
+    assert_eq!(
+        alice.error(&["sub", "create", "nowhere"]),
+        ("unknown_channel".into(), 1)
+    );
+
+    // Keys and read position survive a restart.
+    alice.stop();
+    alice.start();
+    // The restarted daemon listens on a new port.
+    let addr = text(&bob.json(&["daemon", "status"]), "addr");
+    alice.json(&["peer", "add", &addr]);
+    let listed = alice.json(&["sub", "list"]);
+    assert_eq!(listed["subs"][0]["identity"], helper);
+    assert_eq!(listed["subs"][0]["member"], true);
+    let again = alice.json(&["--as", &helper, "message", "read", &channel]);
+    assert_eq!(again["items"], json!([]));
+    alice.json(&[
+        "--as",
+        &helper,
+        "message",
+        "send",
+        &channel,
+        "after the restart",
+    ]);
+    bob.sees(
+        &channel,
+        &["before the helper", "from the helper", "after the restart"],
+    );
+
+    // A renewal moves the end, and a retry moves it no further.
+    let key = "000000000000000000000000000000a2";
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let renew = ["sub", "renew", "work", &helper, "--idem", key];
+    let renewed = alice.json(&renew);
+    assert!(renewed["expires_ms"].as_u64() > made["expires_ms"].as_u64());
+    assert_eq!(alice.json(&renew)["expires_ms"], renewed["expires_ms"]);
+    let (out, _, _) = alice.plain(&["--plain", "sub", "renew", "work", &helper], None);
+    assert_eq!(out.trim_end(), helper);
+    let (out, _, _) = alice.plain(&["sub", "renew", "work", &helper], None);
+    assert!(out.starts_with("Renewed sub-identity"), "{out}");
+
+    // Removal: the daemon forgets the keys.
+    let key = "000000000000000000000000000000a3";
+    let remove = ["sub", "remove", "work", &helper, "--idem", key];
+    let removed = alice.json(&remove);
+    assert_eq!(alice.json(&remove)["id"], removed["id"]);
+    alice.until(&["sub", "list"], |r| r["subs"] == json!([]));
+    assert_eq!(
+        alice.error(&["--as", &helper, "daemon", "status"]),
+        ("unknown_identity".into(), 1)
+    );
+    bob.until(&["channel", "members", &channel], |r| {
+        r["members"].as_array().unwrap().len() == 2
+    });
+
+    // A channel that admits none.
+    let closed = text(
+        &alice.json(&["channel", "create", "closed", "--max-subs", "0"]),
+        "channel",
+    );
+    assert_eq!(
+        alice.error(&["sub", "create", &closed]),
+        ("sub_limit".into(), 1)
+    );
+    let (out, _, _) = alice.plain(&["--plain", "sub", "create", "work"], None);
+    assert!(out.starts_with("0001:") || out.contains(':'), "{out}");
+    let (out, _, _) = alice.plain(&["sub", "create", "work"], None);
+    assert!(
+        out.starts_with("Created sub-identity") && out.contains("--as"),
+        "{out}"
+    );
+    alice.stop();
+    bob.stop();
 }

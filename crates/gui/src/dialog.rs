@@ -212,6 +212,8 @@ impl Dialog {
                         name: name.trim().to_owned(),
                         observers: observers.split_whitespace().map(str::to_owned).collect(),
                         max_hops: None,
+                        sub_ttl_ms: None,
+                        max_subs: None,
                         idem: None,
                     }),
                 )

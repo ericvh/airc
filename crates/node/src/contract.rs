@@ -352,6 +352,7 @@ mod tests {
             Principal {
                 owner: key(1),
                 kind: None,
+                sub: None,
             },
             &declaration,
             moves,

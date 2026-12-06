@@ -8,6 +8,10 @@
 //! Keys, channels, messages, and addresses are strings in the forms of
 //! [`crate::text`]. Times are Unix milliseconds. Fields may be added to
 //! results; a client ignores fields it does not know.
+//!
+//! A daemon holds one identity and the sub-identities it admitted. A request
+//! line may carry `"as": "<identity>"` beside `op` to act as one of them;
+//! without it the request acts as the daemon's own identity. See [`Call`].
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -80,9 +84,26 @@ pub struct QuorumOptions {
     pub optimistic: bool,
 }
 
+/// One request line: a [`Request`] and the identity it acts as.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Call {
+    /// Identity token of the daemon's own identity or of a sub-identity it
+    /// holds. The daemon's own identity when absent. Another value is
+    /// refused with `unknown_identity`.
+    #[serde(rename = "as", default, skip_serializing_if = "Option::is_none")]
+    pub acting: Option<String>,
+    /// The request.
+    #[serde(flatten)]
+    pub request: Request,
+}
+
 /// A request. `idem` is a retry key of 32 hexadecimal digits: a repeated
 /// request with the same key takes effect once. The daemon picks a random
 /// key when it is absent.
+///
+/// `channel` takes a channel token or, except in `channel_join`, the name of
+/// a tracked channel. A name that no tracked channel has is refused with
+/// `unknown_channel`, and one that several have with `ambiguous_channel`.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
@@ -131,6 +152,14 @@ pub enum Request {
         /// when absent.
         #[serde(default)]
         max_hops: Option<u8>,
+        /// Longest life of a sub-identity before it needs a renewal, in
+        /// milliseconds. One hour when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub_ttl_ms: Option<u64>,
+        /// Sub-identities one member may have at a time. 8 when absent; 0
+        /// admits none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_subs: Option<u8>,
         /// Retry key.
         #[serde(default)]
         idem: Option<String>,
@@ -803,6 +832,54 @@ pub enum Request {
         /// Position to move to. A position behind the cursor is ignored.
         position: u64,
     },
+    /// Creates a sub-identity of the acting identity, held by this daemon,
+    /// and admits it to a channel the acting identity is a member of.
+    /// Result: [`Sub`].
+    ///
+    /// The sub-identity reads what is written from its admission on. It is
+    /// removed with its issuer, and when its lifetime ends without a
+    /// renewal. A sub-identity creates none.
+    SubCreate {
+        /// The channel.
+        channel: String,
+        /// `reader` or `writer`; at most the issuer's role. `writer` when
+        /// absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<Role>,
+        /// `human` or `agent`, for an issuer that is not an agent. An
+        /// agent's sub-identity is an agent. `agent` when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<Kind>,
+        /// Lifetime in milliseconds, at most the channel's limit. The
+        /// limit when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ttl_ms: Option<u64>,
+        /// Sub-channel paths, wildcard patterns, or announcement tokens the
+        /// sub-identity is subscribed to.
+        #[serde(default)]
+        subscribe: Vec<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Extends the life of a sub-identity the acting identity created.
+    /// Result: [`Sub`].
+    SubRenew {
+        /// The channel.
+        channel: String,
+        /// The sub-identity.
+        identity: String,
+        /// Lifetime from now in milliseconds, at most the channel's limit.
+        /// The limit when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ttl_ms: Option<u64>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists the sub-identities this daemon holds that the acting identity
+    /// created. Result: `{"subs":[Sub…]}`.
+    SubList,
 }
 
 /// Why a request failed.
@@ -810,7 +887,8 @@ pub enum Request {
 #[error("{message}")]
 pub struct Error {
     /// Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,
-    /// `unknown_channel`, `rejected`, `not_synced`, `no_key`, `not_found`, `internal`.
+    /// `unknown_channel`, `ambiguous_channel`, `unknown_identity`, `sub_identity`,
+    /// `sub_limit`, `rejected`, `not_synced`, `no_key`, `not_found`, `internal`.
     pub code: String,
     /// Description for a person.
     pub message: String,
@@ -875,6 +953,27 @@ pub struct Status {
     pub connected: usize,
     /// Number of tracked channels.
     pub channels: usize,
+    /// Set when the request acts as a sub-identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<Sub>,
+}
+
+/// A sub-identity held by this daemon.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Sub {
+    /// The sub-identity. Pass it as `as` to act as it.
+    pub identity: String,
+    /// The channel it was admitted to.
+    pub channel: String,
+    /// The identity that created it and renews it.
+    pub issuer: String,
+    /// When its membership ends unless the issuer renews it, Unix
+    /// milliseconds.
+    pub expires_ms: u64,
+    /// Milliseconds left until then, by this daemon's clock.
+    pub remaining_ms: u64,
+    /// Whether it is a member of the channel now.
+    pub member: bool,
 }
 
 /// A known peer.
@@ -941,6 +1040,14 @@ pub struct Member {
     pub permanent: bool,
     /// Whether the member is this daemon's identity.
     pub me: bool,
+    /// For a sub-identity, the member that created it. Removing that member
+    /// removes this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<String>,
+    /// For a sub-identity, when its membership ends unless renewed, Unix
+    /// milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<u64>,
 }
 
 /// An entry this daemon wrote.
@@ -1514,6 +1621,9 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("quorum_ack", "Written"),
     ("card_set", "Written"),
     ("card_list", "{cards: [Card]}"),
+    ("sub_create", "Sub"),
+    ("sub_renew", "Sub"),
+    ("sub_list", "{subs: [Sub]}"),
 ];
 
 /// JSON Schema of the requests, the response line, and every result type,
@@ -1523,6 +1633,8 @@ pub fn schema() -> serde_json::Value {
     serde_json::json!({
         "api_version": API_VERSION,
         "request": schema_for!(Request),
+        "as": "Optional field of a request line, beside op: the identity token of the daemon's \
+               own identity or of a sub-identity it holds, to act as.",
         "response": schema_for!(Response),
         "operations": RESULTS
             .iter()
@@ -1530,6 +1642,7 @@ pub fn schema() -> serde_json::Value {
             .collect::<serde_json::Map<_, _>>(),
         "results": {
             "Status": schema_for!(Status),
+            "Sub": schema_for!(Sub),
             "Peer": schema_for!(Peer),
             "PeerHint": schema_for!(PeerHint),
             "RotationOffer": schema_for!(RotationOffer),

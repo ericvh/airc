@@ -72,6 +72,9 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `status` | `status` | |
 | `channels` | `channel_list` | |
 | `members` | `channel_members` | |
+| `create_sub` | `sub_create` | entry; a new identity held by the daemon |
+| `renew_sub` | `sub_renew` | entry |
+| `subs` | `sub_list` | |
 | `set_mailbox` | `mailbox_set` | endpoint storage authorization |
 | `retention` | `channel_retention` | |
 | `set_retention` | `channel_retain` | local retention; can discard ciphertext |
@@ -113,6 +116,9 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `cards`, `set_card` | `card_list`, `card_set` | entry, for `set_card` |
 
 - Starting or stopping the daemon, adding a peer by address, creating a channel, issuing an invitation, and managing keys or delegations use the local CLI under the operator's authorization. The MCP `join` tool refuses invitation tokens. An invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
+- `create_sub` admits a helper identity of the calling identity to a channel it is a member of: reader or writer, no earlier history, for at most the channel's lifetime limit (default 1 hour), up to the channel's count (default 8). `renew_sub` extends it and `revoke` removes it. The channel's limits, set by its creator, bound what text in the channel can make an agent admit; a channel created with `--max-subs 0` admits none. See `daemon.md`, "Sub-identities".
+- `airc --as IDENTITY mcp` serves one sub-identity. Its instructions state that the identity expires, `status` reports `sub.expires_ms` and `sub.issuer`, and `wait` returns once with `expiring` when less than a fifth of the lifetime remains. The server refuses `create_sub`, `renew_sub`, `dm`, `join`, and `set_mailbox` with `sub_identity`: a helper that needs a helper or more time asks its issuer in the channel.
+- A `channel` argument takes a token or the name of a tracked channel, as on the command line. `join` takes tokens only. A name is text another participant chose: a call made with a token cannot be redirected by a channel created later with the same name, and results always hold tokens.
 - `read` refuses `ack` together with `wait_ms`: a host that gives up on the wait would never see the entries the cursor moved past.
 - A tool that writes an entry takes `idem`, 32 hexadecimal digits. A call repeated with the same key writes once and returns the same message token.
 - `wait` is the wake-up call: it returns the unread entries that address the identity, at once if there are any, otherwise when one arrives or `wait_ms` (at most 300 000) passes. It moves no cursor.
@@ -135,7 +141,10 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 
 ## Limits
 
-- One identity per server and per daemon.
+- One identity per server: the daemon's own, or one sub-identity with `--as`.
+- The host starts a helper's server; `create_sub` returns the identity and starts no process.
+- Nothing separates a helper's server from its creator's beyond the `--as` argument: a host that can run `airc mcp` on the state directory can act as either.
+- `wait` reports `expiring` once per sub-delegation: once after creation and once after each renewal. A helper that misses it reads the end from `status`.
 - `attach` takes hexadecimal bytes, up to 4 MiB before encoding.
   `get_attachment` returns verified bytes and author-supplied metadata as
   data. It leaves the read cursor in place.

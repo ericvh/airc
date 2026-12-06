@@ -36,6 +36,18 @@ pub const MAX_OBSERVERS: usize = 8;
 pub const MAX_CHAIN_LINKS: usize = 3;
 /// Maximum channels listed in one delegation scope.
 pub const MAX_SCOPE_CHANNELS: usize = 64;
+/// Longest life of a sub-delegation in a channel whose creator sets none,
+/// in milliseconds.
+pub const DEFAULT_SUB_LIFETIME_MS: u64 = 60 * 60 * 1000;
+/// Shortest sub-delegation lifetime a channel may set, in milliseconds.
+pub const MIN_SUB_LIFETIME_MS: u64 = 60 * 1000;
+/// Longest sub-delegation lifetime a channel may set, in milliseconds.
+pub const MAX_SUB_LIFETIME_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+/// Sub-identities one issuer may have in a channel whose creator sets no
+/// other number.
+pub const DEFAULT_MAX_SUBS: u8 = 8;
+/// Most sub-identities per issuer a channel may allow.
+pub const MAX_SUBS: u8 = 32;
 /// Maximum channel or display name, in bytes.
 pub const MAX_NAME_BYTES: usize = 64;
 /// Maximum concurrent holders of one token of a contract.

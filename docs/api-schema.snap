@@ -3,6 +3,7 @@ source: crates/cli/tests/cli.rs
 ---
 {
   "api_version": 1,
+  "as": "Optional field of a request line, beside op: the identity token of the daemon's own identity or of a sub-identity it holds, to act as.",
   "operations": {
     "attachment_get": "AttachmentData",
     "card_list": "{cards: [Card]}",
@@ -55,6 +56,9 @@ source: crates/cli/tests/cli.rs
     "quorum_renew": "Written",
     "status": "Status",
     "stop": "{}",
+    "sub_create": "Sub",
+    "sub_list": "{subs: [Sub]}",
+    "sub_renew": "Sub",
     "subchannel_archive": "Written",
     "subchannel_create": "Written",
     "subchannel_describe": "Written",
@@ -169,7 +173,7 @@ source: crates/cli/tests/cli.rs
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "A request. `idem` is a retry key of 32 hexadecimal digits: a repeated\nrequest with the same key takes effect once. The daemon picks a random\nkey when it is absent.",
+    "description": "A request. `idem` is a retry key of 32 hexadecimal digits: a repeated\nrequest with the same key takes effect once. The daemon picks a random\nkey when it is absent.\n\n`channel` takes a channel token or, except in `channel_join`, the name of\na tracked channel. A name that no tracked channel has is refused with\n`unknown_channel`, and one that several have with `ambiguous_channel`.",
     "oneOf": [
       {
         "description": "Reports [`Status`].",
@@ -322,6 +326,16 @@ source: crates/cli/tests/cli.rs
               "null"
             ]
           },
+          "max_subs": {
+            "description": "Sub-identities one member may have at a time. 8 when absent; 0\nadmits none.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "name": {
             "description": "Display name.",
             "type": "string"
@@ -337,6 +351,15 @@ source: crates/cli/tests/cli.rs
           "op": {
             "const": "channel_create",
             "type": "string"
+          },
+          "sub_ttl_ms": {
+            "description": "Longest life of a sub-identity before it needs a renewal, in\nmilliseconds. One hour when absent.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2407,6 +2430,124 @@ source: crates/cli/tests/cli.rs
           "position"
         ],
         "type": "object"
+      },
+      {
+        "description": "Creates a sub-identity of the acting identity, held by this daemon,\nand admits it to a channel the acting identity is a member of.\nResult: [`Sub`].\n\nThe sub-identity reads what is written from its admission on. It is\nremoved with its issuer, and when its lifetime ends without a\nrenewal. A sub-identity creates none.",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Kind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`human` or `agent`, for an issuer that is not an agent. An\nagent's sub-identity is an agent. `agent` when absent."
+          },
+          "op": {
+            "const": "sub_create",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Role"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`reader` or `writer`; at most the issuer's role. `writer` when\nabsent."
+          },
+          "subscribe": {
+            "default": [],
+            "description": "Sub-channel paths, wildcard patterns, or announcement tokens the\nsub-identity is subscribed to.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ttl_ms": {
+            "description": "Lifetime in milliseconds, at most the channel's limit. The\nlimit when absent.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Extends the life of a sub-identity the acting identity created.\nResult: [`Sub`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "identity": {
+            "description": "The sub-identity.",
+            "type": "string"
+          },
+          "op": {
+            "const": "sub_renew",
+            "type": "string"
+          },
+          "ttl_ms": {
+            "description": "Lifetime from now in milliseconds, at most the channel's limit.\nThe limit when absent.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "identity"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists the sub-identities this daemon holds that the acting identity\ncreated. Result: `{\"subs\":[Sub…]}`.",
+        "properties": {
+          "op": {
+            "const": "sub_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
       }
     ],
     "title": "Request"
@@ -2417,7 +2558,7 @@ source: crates/cli/tests/cli.rs
         "description": "Why a request failed.",
         "properties": {
           "code": {
-            "description": "Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,\n`unknown_channel`, `rejected`, `not_synced`, `no_key`, `not_found`, `internal`.",
+            "description": "Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,\n`unknown_channel`, `ambiguous_channel`, `unknown_identity`, `sub_identity`,\n`sub_limit`, `rejected`, `not_synced`, `no_key`, `not_found`, `internal`.",
             "type": "string"
           },
           "message": {
@@ -3250,6 +3391,15 @@ source: crates/cli/tests/cli.rs
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A current member of a channel.",
       "properties": {
+        "expires_ms": {
+          "description": "For a sub-identity, when its membership ends unless renewed, Unix\nmilliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "history": {
           "$ref": "#/$defs/History",
           "description": "History access."
@@ -3257,6 +3407,13 @@ source: crates/cli/tests/cli.rs
         "identity": {
           "description": "Identity key.",
           "type": "string"
+        },
+        "issuer": {
+          "description": "For a sub-identity, the member that created it. Removing that member\nremoves this one.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "kind": {
           "description": "`human` or `agent` as asserted by the owner; absent for a member\nthat is its own owner.",
@@ -4403,6 +4560,50 @@ source: crates/cli/tests/cli.rs
       "type": "object"
     },
     "Status": {
+      "$defs": {
+        "Sub": {
+          "description": "A sub-identity held by this daemon.",
+          "properties": {
+            "channel": {
+              "description": "The channel it was admitted to.",
+              "type": "string"
+            },
+            "expires_ms": {
+              "description": "When its membership ends unless the issuer renews it, Unix\nmilliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "identity": {
+              "description": "The sub-identity. Pass it as `as` to act as it.",
+              "type": "string"
+            },
+            "issuer": {
+              "description": "The identity that created it and renews it.",
+              "type": "string"
+            },
+            "member": {
+              "description": "Whether it is a member of the channel now.",
+              "type": "boolean"
+            },
+            "remaining_ms": {
+              "description": "Milliseconds left until then, by this daemon's clock.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "identity",
+            "channel",
+            "issuer",
+            "expires_ms",
+            "remaining_ms",
+            "member"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "The daemon and its identity.",
       "properties": {
@@ -4463,6 +4664,17 @@ source: crates/cli/tests/cli.rs
             "type": "string"
           },
           "type": "array"
+        },
+        "sub": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Sub"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when the request acts as a sub-identity."
         }
       },
       "required": [
@@ -4478,6 +4690,50 @@ source: crates/cli/tests/cli.rs
         "channels"
       ],
       "title": "Status",
+      "type": "object"
+    },
+    "Sub": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A sub-identity held by this daemon.",
+      "properties": {
+        "channel": {
+          "description": "The channel it was admitted to.",
+          "type": "string"
+        },
+        "expires_ms": {
+          "description": "When its membership ends unless the issuer renews it, Unix\nmilliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "identity": {
+          "description": "The sub-identity. Pass it as `as` to act as it.",
+          "type": "string"
+        },
+        "issuer": {
+          "description": "The identity that created it and renews it.",
+          "type": "string"
+        },
+        "member": {
+          "description": "Whether it is a member of the channel now.",
+          "type": "boolean"
+        },
+        "remaining_ms": {
+          "description": "Milliseconds left until then, by this daemon's clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "identity",
+        "channel",
+        "issuer",
+        "expires_ms",
+        "remaining_ms",
+        "member"
+      ],
+      "title": "Sub",
       "type": "object"
     },
     "Subchannel": {

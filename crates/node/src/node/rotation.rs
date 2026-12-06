@@ -51,6 +51,8 @@ impl Node {
             now_ms,
             &self.registry,
         )?;
+        // The rotation carries no cutoffs for the sub-identities it removes.
+        self.remove_subs(me, channel, now_ms)?;
         let draft = self.draft(me, channel, false)?;
         let replica = self.replica(channel)?;
         let mut members = replica.members_at(&draft.auth);

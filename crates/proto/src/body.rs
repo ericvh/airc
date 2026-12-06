@@ -220,6 +220,12 @@ pub struct Genesis {
     /// Longest chain of agent-authored replies that is delivered to agents.
     /// See [`crate::Envelope::hops`].
     pub max_hops: u8,
+    /// Longest validity window of a sub-delegation admitted here, in
+    /// milliseconds.
+    pub sub_lifetime_ms: u64,
+    /// Sub-identities one issuer may have as members at a time. Zero admits
+    /// none.
+    pub max_subs: u8,
 }
 
 impl Genesis {
@@ -254,6 +260,15 @@ pub struct Grant {
     pub keys: KeyUpdate,
 }
 
+/// A sub-identity removed together with its issuer.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Dependent {
+    /// The sub-identity.
+    pub identity: PublicKey,
+    /// Last position of its log that stays valid, as in a revoke.
+    pub through_seq: Option<u64>,
+}
+
 /// Change to the membership of a group channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum AclOp {
@@ -270,6 +285,10 @@ pub enum AclOp {
         /// after it that do not acknowledge this revoke are void. `None`
         /// voids every such entry.
         through_seq: Option<u64>,
+        /// Sub-identities of the subject, removed with it, strictly
+        /// ascending by identity. One that is a member and is not listed
+        /// has every entry voided that does not acknowledge this revoke.
+        dependents: Vec<Dependent>,
         /// The new epoch, wrapped to the remaining members.
         keys: KeyUpdate,
     },
@@ -726,6 +745,12 @@ impl Body {
                             genesis.creator_chain.len(),
                         )?;
                         check_max("observers", limits::MAX_OBSERVERS, genesis.observers.len())?;
+                        if !(limits::MIN_SUB_LIFETIME_MS..=limits::MAX_SUB_LIFETIME_MS)
+                            .contains(&genesis.sub_lifetime_ms)
+                            || genesis.max_subs > limits::MAX_SUBS
+                        {
+                            return Err(Error::Invalid("sub-identity limits out of range"));
+                        }
                         if !genesis
                             .observers
                             .is_sorted_by(|a, b| a.identity < b.identity)
@@ -769,9 +794,28 @@ impl Body {
                             grant.chain.len(),
                         )?;
                     }
-                    AclOp::Revoke { subject, keys, .. } => {
-                        if subject.suite != suite {
+                    AclOp::Revoke {
+                        subject,
+                        keys,
+                        dependents,
+                        ..
+                    } => {
+                        if subject.suite != suite
+                            || dependents.iter().any(|d| d.identity.suite != suite)
+                        {
                             return Err(Error::Invalid("revoke subject uses another suite"));
+                        }
+                        check_max(
+                            "dependents",
+                            usize::from(limits::MAX_SUBS),
+                            dependents.len(),
+                        )?;
+                        if !dependents.is_sorted_by(|a, b| a.identity < b.identity)
+                            || dependents.iter().any(|d| d.identity == *subject)
+                        {
+                            return Err(Error::Invalid(
+                                "dependents are not strictly ascending and distinct from the subject",
+                            ));
                         }
                         if !keys.fresh {
                             return Err(Error::Invalid("revoke must create an epoch"));

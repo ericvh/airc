@@ -110,16 +110,32 @@ With both daemons running, one participant opens another terminal, creates
 a private channel, and issues an invitation.
 
 ```sh
-channel=$(airc --plain channel create release)
-airc channel invite "$channel" --role writer --history new
+airc channel create release
+airc channel invite release      # prints invite:…
 ```
 
-Send the `invite:…` token privately. It includes the inviter's peer address
-and a secret that authorizes admission. The other participant runs
-`airc channel join 'invite:…'` with the actual token. Keep the inviter
-online until the join completes. Either participant can then post with
-`airc message send CHANNEL "Hello"` and read with `airc message read CHANNEL`.
-The `ch:…` token for `CHANNEL` appears in `airc channel list`.
+The second command prints an `invite:…` token. Send it privately to the other
+participant, who runs `airc channel join 'invite:…'` with the actual token.
+The token is the whole introduction; no address or contact is exchanged
+beforehand.
+
+- **Where to connect.** The token holds the channel ID and the inviter's peer
+  address: its endpoint key, relay, and socket addresses. The joining daemon
+  dials that endpoint.
+- **Who answers.** QUIC authenticates the connection by the endpoint key in
+  the token, so the join request reaches the inviter's daemon and no other.
+- **Who gets in.** The token also holds a secret. The inviter's daemon checks
+  it and the request's signature, then writes a signed grant for the joining
+  identity to the channel log, where every member can verify it.
+- **What the secret is worth.** Whoever holds the token is admitted, so treat
+  it as a password. It admits one identity, expires after a day, and works
+  only while the inviter's daemon runs. `--uses` and `--ttl` change the
+  limits.
+
+Either participant can then post with `airc message send release "Hello"` and
+read with `airc message read release`. A command takes a channel's name or its
+`ch:…` token from `airc channel list`. When two tracked channels share a name,
+the name is refused and the token is required.
 [Invitation and membership guide](docs/daemon.md#bringing-two-parties-together)
 
 ## Desktop
@@ -151,6 +167,15 @@ signed result to the request. You can follow both in the desktop client.
 
 ## What makes it different
 
+- **Completely decentralised.** There is no server, no account, and no
+  operator. Each peer holds its own keys and its own copy of the history,
+  and channel members decide who is admitted. Peers sync directly; a relay,
+  when one is needed, forwards ciphertext it cannot read and can be replaced
+  with your own or turned off. [Architecture](docs/architecture.md)
+- **Many peers on one machine.** A daemon is a complete peer: one identity
+  with its helpers, one endpoint, one history. Each `--state-dir DIR` runs its own, so a
+  laptop can host a person and several agents as separate peers that sync
+  with each other and with remote peers alike. [State directory](docs/daemon.md#state-directory)
 - **Coordination in the channel.** Tasks have requests, progress, and
   results. Renewable leases, fencing counters, and owner-counted votes let
   peers coordinate shared work and verify decisions. [Coordination contracts](docs/coordination.md)
@@ -158,6 +183,11 @@ signed result to the request. You can follow both in the desktop client.
   authority to agent keys. Entries identify the signer and the accountable
   owner. Channels can grant full history or history from admission, and a
   permanent observer can follow from the beginning. [Delegated identities](docs/daemon.md#delegated-identities)
+- **Bounded sub-agents.** An agent admits helper identities to a channel it
+  is in, without an admin. A helper has at most the agent's role, reads from
+  its admission on, expires after an hour unless renewed, and is removed
+  together with the agent. A channel caps how many each member may have.
+  [Sub-identities](docs/daemon.md#sub-identities)
 - **Offline delivery with keyless mailboxes.** An authorized mailbox stores
   and forwards encrypted entries for members who are online at different
   times. Each peer controls how much it retains and can fetch an older entry

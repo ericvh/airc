@@ -27,6 +27,13 @@ pub struct Member {
     pub permanent: bool,
     /// Kind asserted by the member's delegation, if it has one.
     pub kind: Option<ParticipantKind>,
+    /// For a sub-identity, the member that issued its sub-delegation. The
+    /// removal of the issuer removes this member.
+    pub issuer: Option<PublicKey>,
+    /// For a sub-identity, the latest end of the sub-delegations it was
+    /// admitted and renewed under, Unix milliseconds. The membership ends
+    /// when a removal is written, not at this time.
+    pub expires_ms: Option<u64>,
     /// Operation that admitted the member.
     pub(crate) admitted_by: MsgId,
     /// Operation that last raised the member's role.
@@ -55,6 +62,7 @@ pub(crate) enum Op {
         kind: Option<ParticipantKind>,
         creator_kem: KemPublicKey,
         observers: Vec<(PublicKey, KemPublicKey)>,
+        max_subs: u8,
     },
     Grant {
         subject: PublicKey,
@@ -63,10 +71,14 @@ pub(crate) enum Op {
         role: Role,
         history: HistoryAccess,
         kem_key: KemPublicKey,
+        /// Issuer and end of the sub-delegation the subject's chain ends in.
+        sub: Option<(PublicKey, u64)>,
     },
     Revoke {
         subject: PublicKey,
         through: Option<u64>,
+        /// Cutoffs of the subject's sub-identities.
+        dependents: Vec<(PublicKey, Option<u64>)>,
     },
     Leave,
     Rekey,
@@ -100,6 +112,8 @@ pub(crate) type Cutoff = (MsgId, Option<u64>);
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(crate) struct Resolution {
     pub creator: Option<PublicKey>,
+    /// Sub-identities one issuer may have as members at a time.
+    pub max_subs: u8,
     pub members: BTreeMap<PublicKey, Member>,
     pub mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
     pub known_mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
@@ -351,11 +365,13 @@ impl AclGraph {
                         kind,
                         creator_kem,
                         observers,
+                        max_subs,
                     } => {
                         if state.creator.is_some() || entry.seq != 0 {
                             continue;
                         }
                         state.creator = Some(entry.author.clone());
+                        state.max_subs = *max_subs;
                         state.changes.insert(id.clone());
                         state.members.insert(
                             entry.author.clone(),
@@ -366,6 +382,8 @@ impl AclGraph {
                                 owner: owner.clone(),
                                 permanent: true,
                                 kind: *kind,
+                                issuer: None,
+                                expires_ms: None,
                                 admitted_by: id.clone(),
                                 role_by: id.clone(),
                                 prior_identities: BTreeSet::new(),
@@ -381,6 +399,8 @@ impl AclGraph {
                                     owner: observer.clone(),
                                     permanent: true,
                                     kind: None,
+                                    issuer: None,
+                                    expires_ms: None,
                                     admitted_by: id.clone(),
                                     role_by: id.clone(),
                                     prior_identities: BTreeSet::new(),
@@ -396,9 +416,45 @@ impl AclGraph {
                         role: granted,
                         history,
                         kem_key,
+                        sub,
                     } => {
-                        if role != Some(Role::Admin) {
-                            continue;
+                        let held = state.members.get(subject);
+                        match sub {
+                            None => {
+                                // The membership of a sub-identity changes
+                                // through its issuer alone.
+                                if role != Some(Role::Admin)
+                                    || held.is_some_and(|m| m.issuer.is_some())
+                                {
+                                    continue;
+                                }
+                            }
+                            Some((issuer, _)) => {
+                                // The issuer admits its own sub-identity,
+                                // below the admin role and within its own,
+                                // without earlier history, and while it is a
+                                // member that is not itself a sub-identity.
+                                let Some(author) = state.members.get(&entry.author) else {
+                                    continue;
+                                };
+                                if *issuer != entry.author
+                                    || author.issuer.is_some()
+                                    || *granted > author.role.min(Role::Writer)
+                                    || *history != HistoryAccess::FromGrant
+                                    || held
+                                        .is_some_and(|m| m.issuer.as_ref() != Some(&entry.author))
+                                {
+                                    continue;
+                                }
+                                let live = state
+                                    .members
+                                    .values()
+                                    .filter(|m| m.issuer.as_ref() == Some(&entry.author))
+                                    .count();
+                                if held.is_none() && live >= usize::from(state.max_subs) {
+                                    continue;
+                                }
+                            }
                         }
                         let owner = state.owner(owner).clone();
                         // A removal the grant does not acknowledge wins.
@@ -416,6 +472,9 @@ impl AclGraph {
                                     member.role_by = id.clone();
                                 }
                                 member.history = member.history.max(*history);
+                                if let Some((_, end)) = sub {
+                                    member.expires_ms = member.expires_ms.max(Some(*end));
+                                }
                             }
                             None => {
                                 state.changes.insert(id.clone());
@@ -428,6 +487,8 @@ impl AclGraph {
                                         owner,
                                         permanent: false,
                                         kind: *kind,
+                                        issuer: sub.as_ref().map(|(issuer, _)| issuer.clone()),
+                                        expires_ms: sub.as_ref().map(|(_, end)| *end),
                                         admitted_by: id.clone(),
                                         role_by: id.clone(),
                                         prior_identities: BTreeSet::new(),
@@ -437,8 +498,19 @@ impl AclGraph {
                         }
                         None
                     }
-                    Op::Revoke { subject, through } => {
-                        if role != Some(Role::Admin) || permanent(&state, subject) {
+                    Op::Revoke {
+                        subject, through, ..
+                    } => {
+                        // An admin removes anyone. A member removes a
+                        // sub-identity it issued or owns.
+                        let own = state.members.get(subject).is_some_and(|m| {
+                            m.issuer.is_some()
+                                && (m.issuer.as_ref() == Some(&entry.author)
+                                    || m.owner == entry.author)
+                        });
+                        if permanent(&state, subject)
+                            || !(role == Some(Role::Admin) || role.is_some() && own)
+                        {
                             continue;
                         }
                         Some((subject, *through))
@@ -485,7 +557,10 @@ impl AclGraph {
                         let Some(mut previous) = state.members.get(&entry.author).cloned() else {
                             continue;
                         };
-                        if !state.can_rotate_to(&entry.author, successor, owner, *kind) {
+                        // A sub-identity is replaced by a new one, not rotated.
+                        if previous.issuer.is_some()
+                            || !state.can_rotate_to(&entry.author, successor, owner, *kind)
+                        {
                             continue;
                         }
                         if *fresh {
@@ -540,6 +615,33 @@ impl AclGraph {
                         .entry(subject.clone())
                         .or_default()
                         .push((id.clone(), through));
+                    // The sub-identities of a removed member go with it. One
+                    // the removal does not list keeps no entry that does not
+                    // acknowledge the removal.
+                    let listed: &[(PublicKey, Option<u64>)] = match &entry.op {
+                        Op::Revoke { dependents, .. } => dependents,
+                        _ => &[],
+                    };
+                    let subs: Vec<PublicKey> = state
+                        .members
+                        .iter()
+                        .filter(|(_, member)| member.issuer.as_ref() == Some(subject))
+                        .map(|(identity, _)| identity.clone())
+                        .collect();
+                    for sub in subs {
+                        let through = listed
+                            .iter()
+                            .find(|(identity, _)| *identity == sub)
+                            .and_then(|(_, through)| *through);
+                        if let Some(member) = state.members.remove(&sub) {
+                            state.former.insert(sub.clone(), (id.clone(), member.role));
+                        }
+                        state
+                            .cutoffs
+                            .entry(sub)
+                            .or_default()
+                            .push((id.clone(), through));
+                    }
                 }
                 state.valid.insert(id.clone());
                 applied.push(id);
@@ -574,6 +676,7 @@ mod tests {
             role,
             history: HistoryAccess::Full,
             kem_key: kem(subject),
+            sub: None,
         }
     }
 
@@ -583,6 +686,7 @@ mod tests {
             kind: None,
             creator_kem: kem(A),
             observers: Vec::new(),
+            max_subs: 2,
         }
     }
 
@@ -593,6 +697,7 @@ mod tests {
             kind: None,
             creator_kem: kem(A),
             observers: vec![(key(7), kem(7))],
+            max_subs: 2,
         }
     }
 
@@ -633,6 +738,7 @@ mod tests {
                 Op::Revoke {
                     subject: key(B),
                     through: None,
+                    dependents: Vec::new(),
                 },
             ),
         ]);
@@ -657,6 +763,7 @@ mod tests {
                 Op::Revoke {
                     subject: key(B),
                     through: Some(0),
+                    dependents: Vec::new(),
                 },
             ),
         ]);
@@ -679,6 +786,7 @@ mod tests {
                 Op::Revoke {
                     subject: key(C),
                     through: None,
+                    dependents: Vec::new(),
                 },
             ),
             (
@@ -689,6 +797,7 @@ mod tests {
                 Op::Revoke {
                     subject: key(B),
                     through: None,
+                    dependents: Vec::new(),
                 },
             ),
             (
@@ -699,6 +808,7 @@ mod tests {
                 Op::Revoke {
                     subject: key(A),
                     through: None,
+                    dependents: Vec::new(),
                 },
             ),
         ]);
@@ -721,6 +831,7 @@ mod tests {
                 Op::Revoke {
                     subject: key(B),
                     through: None,
+                    dependents: Vec::new(),
                 },
             ),
             (13, A, 3, &[12], grant(B, Role::Reader)),
@@ -742,6 +853,7 @@ mod tests {
                 Op::Revoke {
                     subject: key(7),
                     through: None,
+                    dependents: Vec::new(),
                 },
             ),
             (12, 7, 0, &[11], Op::Leave),
@@ -782,5 +894,150 @@ mod tests {
             (12, B, 0, &[11], grant(C, Role::Writer)),
         ]);
         assert!(!g.current().members.contains_key(&key(C)));
+    }
+
+    fn sub_grant(subject: u8, issuer: u8, role: Role, end: u64) -> Op {
+        Op::Grant {
+            subject: key(subject),
+            owner: key(issuer),
+            kind: Some(ParticipantKind::Agent),
+            role,
+            history: HistoryAccess::FromGrant,
+            kem_key: kem(subject),
+            sub: Some((key(issuer), end)),
+        }
+    }
+
+    const S: u8 = 20;
+
+    #[test]
+    fn a_member_admits_renews_and_removes_its_own_sub_identities_within_the_limits() {
+        let mut g = graph(&[
+            (10, A, 0, &[], create()),
+            (11, A, 1, &[10], grant(B, Role::Writer)),
+            (12, A, 2, &[11], grant(C, Role::Reader)),
+            (13, B, 0, &[12], sub_grant(S, B, Role::Writer, 100)),
+            // Renewal: the later end counts, whatever the order.
+            (14, B, 1, &[13], sub_grant(S, B, Role::Writer, 300)),
+            (15, B, 2, &[14], sub_grant(S, B, Role::Writer, 200)),
+            // Admin role, a role above the issuer's, another issuer's
+            // sub-delegation, an admin's ordinary grant for a
+            // sub-identity, and a sub-identity as issuer.
+            (16, B, 3, &[15], sub_grant(21, B, Role::Admin, 100)),
+            (17, C, 0, &[16], sub_grant(22, C, Role::Writer, 100)),
+            (18, A, 3, &[17], sub_grant(23, B, Role::Reader, 100)),
+            (19, A, 4, &[18], grant(S, Role::Admin)),
+            (30, S, 0, &[19], sub_grant(24, S, Role::Reader, 100)),
+            (31, B, 4, &[30], sub_grant(25, B, Role::Reader, 100)),
+            // Over the count of 2.
+            (32, B, 5, &[31], sub_grant(26, B, Role::Reader, 100)),
+        ]);
+        let state = g.current();
+        let sub = &state.members[&key(S)];
+        assert_eq!(
+            (
+                sub.role,
+                sub.history,
+                &sub.issuer,
+                sub.expires_ms,
+                &sub.owner
+            ),
+            (
+                Role::Writer,
+                HistoryAccess::FromGrant,
+                &Some(key(B)),
+                Some(300),
+                &key(B)
+            )
+        );
+        assert!(state.members.contains_key(&key(25)));
+        for refused in [21, 22, 23, 24, 26] {
+            assert!(!state.members.contains_key(&key(refused)), "{refused}");
+        }
+
+        // C did not issue it; B did.
+        let revoke = |subject: u8| Op::Revoke {
+            subject: key(subject),
+            through: Some(0),
+            dependents: Vec::new(),
+        };
+        let mut g = graph(&[
+            (10, A, 0, &[], create()),
+            (11, A, 1, &[10], grant(B, Role::Writer)),
+            (12, A, 2, &[11], grant(C, Role::Writer)),
+            (13, B, 0, &[12], sub_grant(S, B, Role::Writer, 100)),
+            (14, C, 0, &[13], revoke(S)),
+        ]);
+        assert!(g.current().members.contains_key(&key(S)));
+        g.insert(
+            id(15),
+            AclEntry {
+                author: key(B),
+                seq: 1,
+                auth: vec![id(14)],
+                op: revoke(S),
+            },
+        );
+        let state = g.current();
+        assert!(!state.members.contains_key(&key(S)) && state.valid.contains(&id(15)));
+        // The place is free again.
+        g.insert(
+            id(16),
+            AclEntry {
+                author: key(B),
+                seq: 2,
+                auth: vec![id(15)],
+                op: sub_grant(21, B, Role::Reader, 100),
+            },
+        );
+        assert!(g.current().members.contains_key(&key(21)));
+    }
+
+    #[test]
+    fn removing_an_issuer_removes_its_sub_identities_in_any_arrival_order() {
+        let base: Vec<(u8, u8, u64, &[u8], Op)> = vec![
+            (10, A, 0, &[], create()),
+            (11, A, 1, &[10], grant(B, Role::Writer)),
+            (12, B, 0, &[11], sub_grant(S, B, Role::Writer, 100)),
+        ];
+        // Concurrent: the removal of B naming S, and two more admissions by
+        // B, one at the cutoff and one past it.
+        let concurrent: Vec<(u8, u8, u64, &[u8], Op)> = vec![
+            (
+                13,
+                A,
+                2,
+                &[12],
+                Op::Revoke {
+                    subject: key(B),
+                    through: Some(1),
+                    dependents: vec![(key(S), Some(4))],
+                },
+            ),
+            (14, B, 1, &[12], sub_grant(21, B, Role::Reader, 100)),
+            (15, B, 2, &[14], sub_grant(22, B, Role::Reader, 100)),
+            (16, B, 3, &[13, 15], sub_grant(23, B, Role::Reader, 100)),
+        ];
+        let orders: [&[usize]; 3] = [&[0, 1, 2, 3], &[1, 0, 2, 3], &[1, 2, 0, 3]];
+        let mut states = Vec::new();
+        for order in orders {
+            let mut ops = base.clone();
+            ops.extend(order.iter().map(|i| concurrent[*i].clone()));
+            states.push(graph(&ops).current());
+        }
+        for state in &states {
+            assert_eq!(state, &states[0]);
+        }
+        let state = &states[0];
+        for gone in [B, S, 21, 22, 23] {
+            assert!(!state.members.contains_key(&key(gone)), "{gone}");
+        }
+        assert!(state.members.contains_key(&key(A)));
+        // The listed sub-identity keeps its entries up to its cutoff. An
+        // admission the removal does not acknowledge is not counted, even
+        // at the issuer's cutoff: the issuer is no member when it is placed.
+        assert_eq!(state.cutoffs[&key(S)], vec![(id(13), Some(4))]);
+        assert!(!state.cutoffs.contains_key(&key(21)));
+        assert!(!state.valid.contains(&id(14)) && !state.valid.contains(&id(15)));
     }
 }

@@ -157,6 +157,9 @@ pub(crate) struct Channel {
     /// Hop limit: the genesis value, or the default before it is held and
     /// in direct channels.
     max_hops: u8,
+    /// Longest validity window of a sub-delegation admitted here: the
+    /// genesis value, or the default before it is held.
+    sub_lifetime_ms: u64,
     retention: Retention,
     #[serde(skip)]
     pruned: bool,
@@ -199,6 +202,7 @@ impl Channel {
             subchannel_cache: BTreeMap::new(),
             dirty: BTreeSet::new(),
             max_hops: limits::DEFAULT_MAX_HOPS,
+            sub_lifetime_ms: limits::DEFAULT_SUB_LIFETIME_MS,
             retention: Retention {
                 since_ms: None,
                 epoch_ms: None,
@@ -311,6 +315,16 @@ impl Channel {
     /// The channel's hop limit.
     pub fn max_hops(&self) -> u8 {
         self.max_hops
+    }
+
+    /// Longest validity window of a sub-delegation admitted here.
+    pub fn sub_lifetime_ms(&self) -> u64 {
+        self.sub_lifetime_ms
+    }
+
+    /// Sub-identities one issuer may have as members at a time.
+    pub fn max_subs(&mut self) -> u8 {
+        self.acl.current().max_subs
     }
 
     /// Hops of entry `id` as local identity `reader` can establish them:
@@ -555,8 +569,14 @@ impl Channel {
                         ) else {
                             return Outcome::Rejected(Reject::Chain);
                         };
+                        if principal.sub.is_some() {
+                            // A sub-identity creates no channel.
+                            return Outcome::Rejected(Reject::Chain);
+                        }
                         self.max_hops = genesis.max_hops;
+                        self.sub_lifetime_ms = genesis.sub_lifetime_ms;
                         Op::Create {
+                            max_subs: genesis.max_subs,
                             owner: principal.owner,
                             kind: principal.kind,
                             creator_kem: genesis.creator_kem.clone(),
@@ -579,6 +599,14 @@ impl Channel {
                         ) else {
                             return Outcome::Rejected(Reject::Chain);
                         };
+                        // The window of a sub-delegation is bounded by the
+                        // channel, whatever clock its issuer used.
+                        if principal.sub.as_ref().is_some_and(|terms| {
+                            terms.not_after_ms.saturating_sub(terms.not_before_ms)
+                                > self.sub_lifetime_ms
+                        }) {
+                            return Outcome::Rejected(Reject::Chain);
+                        }
                         Op::Grant {
                             subject: grant.subject.clone(),
                             owner: principal.owner,
@@ -586,15 +614,23 @@ impl Channel {
                             role: grant.role,
                             history: grant.history,
                             kem_key: grant.kem_key.clone(),
+                            sub: principal
+                                .sub
+                                .map(|terms| (terms.issuer, terms.not_after_ms)),
                         }
                     }
                     AclOp::Revoke {
                         subject,
                         through_seq,
+                        dependents,
                         ..
                     } => Op::Revoke {
                         subject: subject.clone(),
                         through: *through_seq,
+                        dependents: dependents
+                            .iter()
+                            .map(|d| (d.identity.clone(), d.through_seq))
+                            .collect(),
                     },
                     AclOp::Leave => Op::Leave,
                     AclOp::Mailbox {
@@ -646,7 +682,14 @@ impl Channel {
                 });
             }
         }
-        if let Err(reject) = self.authorized(envelope) {
+        let sub_issuer = match acl_entry.as_ref().map(|entry| &entry.op) {
+            Some(Op::Grant {
+                sub: Some((issuer, _)),
+                ..
+            }) => Some(issuer.clone()),
+            _ => None,
+        };
+        if let Err(reject) = self.authorized(envelope, sub_issuer.as_ref()) {
             return Outcome::Rejected(reject);
         }
         let replacement = match acl_entry.as_ref().map(|entry| &entry.op) {
@@ -787,6 +830,10 @@ impl Channel {
             AclOp::Revoke { subject, .. } => {
                 if !state.members.get(subject).is_some_and(|m| m.permanent) {
                     expected.remove(subject);
+                    // Its sub-identities are removed with it.
+                    expected.retain(|identity| {
+                        state.members[*identity].issuer.as_ref() != Some(subject)
+                    });
                 }
                 true
             }
@@ -1205,7 +1252,11 @@ impl Channel {
             };
             out.push(resolve(
                 declared,
-                Principal { owner, kind },
+                Principal {
+                    owner,
+                    kind,
+                    sub: None,
+                },
                 declaration,
                 &moves,
                 &logs[arbiter],
@@ -1239,7 +1290,14 @@ impl Channel {
     }
 
     /// Checks the author's standing under the ACL state the entry cites.
-    fn authorized(&mut self, envelope: &Envelope) -> Result<(), Reject> {
+    ///
+    /// `sub_issuer` is the issuer of the sub-delegation a grant's subject
+    /// presents, if it presents one.
+    fn authorized(
+        &mut self,
+        envelope: &Envelope,
+        sub_issuer: Option<&PublicKey>,
+    ) -> Result<(), Reject> {
         if let Some((a, b)) = &self.direct {
             return if envelope.author == *a || envelope.author == *b {
                 Ok(())
@@ -1247,15 +1305,27 @@ impl Channel {
                 Err(Reject::NotMember)
             };
         }
+        let state = self.acl.state_at(&envelope.auth);
         let needed = match &envelope.body {
             Body::Acl(AclOp::Create(..)) => return Ok(()),
+            // Any member admits and removes its own sub-identities. The
+            // remaining conditions are judged by membership resolution.
+            Body::Acl(AclOp::Grant(_)) if sub_issuer == Some(&envelope.author) => Role::Reader,
+            Body::Acl(AclOp::Revoke { subject, .. })
+                if state.members.get(subject).is_some_and(|m| {
+                    m.issuer.is_some()
+                        && (m.issuer.as_ref() == Some(&envelope.author)
+                            || m.owner == envelope.author)
+                }) =>
+            {
+                Role::Reader
+            }
             Body::Acl(
                 AclOp::Grant(_) | AclOp::Revoke { .. } | AclOp::Rekey(_) | AclOp::Mailbox { .. },
             ) => Role::Admin,
             body if body.is_control() => Role::Reader,
             _ => Role::Writer,
         };
-        let state = self.acl.state_at(&envelope.auth);
         match state.members.get(&envelope.author) {
             None => Err(Reject::NotMember),
             Some(member) if member.role < needed => Err(Reject::Role),

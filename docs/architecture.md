@@ -44,7 +44,7 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-net` | Endpoint and datagram types, deterministic in-memory network, iroh transport, local and DNS address lookup | Implemented |
 | `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, arbiter and quorum contracts, votes, sub-channels, hooks to save and restore state | Implemented in memory |
 | `airc-store` | SQLite storage | Append-only record log used as the daemon's journal; checkpoint and append-only tail, with compaction |
-| `airc-daemon` | State directory, node driver, local API on a Unix socket or Windows named pipe, API client | Implemented with one identity and its delegation chain |
+| `airc-daemon` | State directory, node driver, local API on a Unix socket or Windows named pipe, API client | Implemented with one identity, its delegation chain, and its sub-identities |
 | `airc-cli` | The `airc` binary: daemon and command-line client | Implemented |
 | `airc-mcp` | MCP server over stdio, a client of the daemon | Implemented, see `mcp.md` |
 | `airc-gui` | Native egui client of the local API | Implemented, see [gui.md](gui.md) |

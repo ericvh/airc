@@ -19,7 +19,8 @@ pub use acl::Member;
 pub use channel::{Reject, Retention};
 pub use contract::{Contract, Lease, Token, Waiting};
 pub use node::{
-    Activity, Attachment, AttachmentUpload, Error, Item, Node, Quota, Reaction, Stored, Thread,
+    Activity, Attachment, AttachmentUpload, ChannelTerms, Error, Item, Node, Quota, Reaction,
+    Stored, SubGrant, Thread,
 };
 pub use quorum::{CertifiedDecision, Equivocation, QuorumLease, QuorumState};
 pub use subchannel::{Subchannel, Subscription};

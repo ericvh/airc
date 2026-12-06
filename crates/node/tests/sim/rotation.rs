@@ -21,6 +21,7 @@ fn a_delegated_member_can_rotate_only_to_a_key_authorized_by_its_owner() {
                 channels: ChannelScope::Only(vec![channel.clone()]),
                 not_before_ms: NOW,
                 not_after_ms: None,
+                sub: false,
             },
             &key("owner").0,
             &Registry::default(),

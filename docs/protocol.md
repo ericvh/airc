@@ -7,7 +7,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 13. An envelope of another version is refused.
+- Envelope format version: 14. An envelope of another version is refused.
 - Sync messages have their own version, 7, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
@@ -18,6 +18,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - `verify_chain` checks signatures, link continuity, the delegation flag, validity at a given time, and channel scope. (stateless, given the time)
 - The creator's chain is in the genesis, so a channel made by an agent records the agent's owner like a grant does. A chain limited to listed channels cannot name a channel whose ID depends on it; such a delegate creates no channel.
 - A chain presented in a genesis, a grant, or a card is evaluated at that envelope's own timestamp, so every peer reaches the same verdict. A delegation that expires later does not end a membership; removal does. (node)
+- A **sub-delegation** is a delegation with the `sub` flag. It has an end time, does not permit further delegation, and is the last link of its chain. A sub-delegation issued by an agent names an agent. Its subject is a **sub-identity** of the issuer. The signed statement's domain is `airc/delegation/v2`. See "Sub-identities".
 
 ## Channels
 
@@ -42,7 +43,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version, currently 13 |
+| `version` | Envelope format version, currently 14 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -169,12 +170,12 @@ ACL operations in a group channel:
 |---|---|
 | `Create(genesis, keys)` | The creator's entry 0, with the first key epoch. The creator is `Admin`. Each observer named in the genesis is a `Reader` with full history. Neither can be removed or leave. |
 | `Grant { subject, chain, role, history, kem_key, keys }` | Admits the subject with a new key epoch, or raises its role or history access |
-| `Revoke { subject, through_seq, keys }` | Removes the subject, with a new key epoch |
+| `Revoke { subject, through_seq, dependents, keys }` | Removes the subject and its sub-identities, with a new key epoch. `dependents` lists each sub-identity with the last position of its log that the revoker accepts, sorted by identity |
 | `Leave` | Removes the author |
 | `Rekey(keys)` | Creates a key epoch or delivers earlier keys. No effect on membership |
 | `Rotate { consent, keys }` | Delivers earlier keys to a consenting successor. A fresh update also transfers the author's seat and excludes the old key from the new epoch. |
 
-Roles: `Reader` < `Writer` < `Admin`. Only an `Admin` grants and revokes. A grant never lowers a role; lowering takes a revoke followed by a grant.
+Roles: `Reader` < `Writer` < `Admin`. Only an `Admin` grants and revokes, except that a member admits, renews, and removes its own sub-identities. A grant never lowers a role; lowering takes a revoke followed by a grant.
 
 Rotation requires the former member's signed envelope and a detached
 signature from the successor over the channel, former identity, and successor
@@ -192,6 +193,29 @@ A revoke carries `through_seq`, the last position of the subject's log that the 
 
 A removed identity cannot extend its standing by citing old membership state: every such entry lies after the cutoff. Entries up to the cutoff stay valid on every peer.
 
+### Sub-identities
+
+A member of any role admits identities that act for it, without an admin. The genesis states two limits: `sub_lifetime_ms`, the longest validity window of a sub-delegation (60 s to 30 days, default 1 hour), and `max_subs`, the number of sub-identities one member may have at a time (0 to 32, default 8).
+
+A grant whose chain ends in a sub-delegation is valid when all of these hold:
+
+| Rule | Check |
+|---|---|
+| Issuer | The author is the issuer of the sub-delegation and a current member that is not itself a sub-identity |
+| Role | At most the author's role, and at most `Writer` |
+| History | `FromGrant` |
+| Scope | The sub-delegation names this channel only |
+| Lifetime | The window is at most `sub_lifetime_ms` |
+| Count | The author has fewer than `max_subs` sub-identities, or the subject is already one of them |
+
+- **Renewal.** A grant by the issuer to its existing sub-identity, with a sub-delegation that ends later, moves the end of the membership. It creates no key epoch. Another member's sub-delegation does not renew it, and an admin's ordinary grant does not change a sub-identity.
+- **Removal.** The issuer, the sub-identity's owner if it is a member, and an admin remove a sub-identity.
+- **Cascade.** A removal of a member (`Revoke`, `Leave`, or the seat transfer of `Rotate`) removes its sub-identities in the same step and key epoch. The cutoff of each is the position `dependents` gives; for a sub-identity not listed, every entry that does not acknowledge the removal is void. A node removes its own sub-identities before it leaves or rotates.
+- **Expiry.** Timestamps are author-supplied, so the end of a membership is an entry: the issuer's node writes the `Revoke` when the sub-delegation ends, and a node of the owner or of an admin writes it 30 s later if none has arrived. A sub-identity stays a member past its end for as long as none of these nodes runs.
+- A sub-identity admits and removes nobody, has no sub-identities, and cannot rotate. A genesis signed under a sub-delegation is refused.
+- **Limits.** A sub-delegation names one channel; membership in another takes another sub-identity. Envelope version 14 and the delegation domain `airc/delegation/v2` are not readable by earlier versions, and channels and delegations made by earlier versions are refused.
+- There is no rate rule: a rate judged from untrusted timestamps is not deterministic. Entries of a sub-identity count against its owner's quota like any other, and the count limit bounds the members one issuer adds.
+
 ### Resolution (node)
 
 Membership is a deterministic function of a set of ACL operations:
@@ -200,6 +224,7 @@ Membership is a deterministic function of a set of ACL operations:
 2. Apply them in order against the running state. Skip an operation whose author lacks the role, or that a removal of its author voids.
 3. A grant is skipped if a removal of its subject took effect earlier in the order and the grant does not acknowledge it. A removal wins over a concurrent grant.
 4. When a removal takes effect and operations by its subject after the cutoff were already applied, those operations are voided permanently and resolution restarts.
+5. A removal applies to the members whose issuer is its subject, each with its own cutoff. An admission by a member that a concurrent removal already took out is skipped by rule 2.
 
 Consequences: an admin removed concurrently with its own grants loses those grants; of two admins removing each other, the one whose removal has the lower ID prevails. Peers holding the same operations compute the same membership.
 
@@ -314,6 +339,8 @@ Details:
 | Recipients of one key update | 256 |
 | Earlier epochs in one key update (node) | 128 |
 | Hop limit of a channel | 0 to 255, default 8 |
+| Lifetime of a sub-delegation | 60 s to 30 days per channel, default 1 hour |
+| Sub-identities of one member | 0 to 32 per channel, default 8 |
 | Envelopes per sync message | 8 |
 | Delegation chain | 3 links |
 | Channels in a delegation scope | 64 |

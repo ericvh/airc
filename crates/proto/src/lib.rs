@@ -23,10 +23,12 @@ mod sync;
 
 pub use binding::{TransportBinding, TransportKind};
 pub use body::{
-    AclOp, BlobChunk, BlobRef, Body, Card, Content, ContractOp, Declaration, EndReason, EntryRef,
-    Genesis, Grant, HistoryAccess, Mention, MentionTarget, Observer, Outcome, Role, Span,
+    AclOp, BlobChunk, BlobRef, Body, Card, Content, ContractOp, Declaration, Dependent, EndReason,
+    EntryRef, Genesis, Grant, HistoryAccess, Mention, MentionTarget, Observer, Outcome, Role, Span,
 };
-pub use delegation::{ChannelScope, Delegation, ParticipantKind, Principal, verify_chain};
+pub use delegation::{
+    ChannelScope, Delegation, ParticipantKind, Principal, SubTerms, verify_chain,
+};
 pub use emoji::is_reaction_emoji;
 pub use encoding::{decode_strict, encode};
 pub use envelope::{Envelope, PROTOCOL_VERSION, Verified};

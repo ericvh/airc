@@ -461,9 +461,10 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
         file: cli.passphrase_file,
         no_input: cli.no_input,
     };
-    let call = |request: Request| -> Result<Value, Failure> {
-        Ok(Client::connect(&paths)?.call(&request)?)
-    };
+    let acting = cli.acting;
+    let connect =
+        || -> Result<Client, Failure> { Ok(Client::connect(&paths)?.acting(acting.clone())) };
+    let call = |request: Request| -> Result<Value, Failure> { Ok(connect()?.call(&request)?) };
     match cli.command {
         Command::Claude(AgentCommand::Init) => skills::install(skills::Host::Claude),
         Command::Codex(CodexCommand::Init) => skills::install(skills::Host::Codex {
@@ -626,14 +627,21 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             Ok(Output {
                 plain: None,
                 text: format!(
-                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}\nConnected: {} peers\nChannels:  {}\nPID:       {}",
+                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}\nConnected: {} peers\nChannels:  {}\nPID:       {}{}",
                     status.identity,
                     status.contact,
                     status.endpoint,
                     status.addr,
                     status.connected,
                     status.channels,
-                    status.pid
+                    status.pid,
+                    status.sub.as_ref().map_or_else(String::new, |sub| format!(
+                        "\nSub of:    {}\nChannel:   {}\nExpires:   {} (in {} s, unless renewed by its issuer)",
+                        sub.issuer,
+                        sub.channel,
+                        utc(sub.expires_ms),
+                        sub.remaining_ms / 1000
+                    ))
                 ),
                 value,
             })
@@ -744,12 +752,16 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 name,
                 observer,
                 max_hops,
+                sub_ttl,
+                max_subs,
                 idem,
             } => {
                 let value = call(Request::ChannelCreate {
                     name,
                     observers: observer,
                     max_hops: Some(max_hops),
+                    sub_ttl_ms: Some(sub_ttl.saturating_mul(1000)),
+                    max_subs: Some(max_subs),
                     idem: idem.idem,
                 })?;
                 let channel: api::Channel = typed(&value)?;
@@ -839,6 +851,13 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                         if m.permanent {
                             line.push_str("  permanent");
                         }
+                        if let (Some(issuer), Some(end)) = (&m.issuer, m.expires_ms) {
+                            line.push_str(&format!(
+                                "  sub of {} until {}",
+                                short(issuer),
+                                utc(end)
+                            ));
+                        }
                         if m.me {
                             line.push_str("  (you)");
                         }
@@ -855,6 +874,9 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                             format!("{:?}", m.history).to_lowercase(),
                             yes(m.permanent).to_owned(),
                             yes(m.me).to_owned(),
+                            optional(m.issuer.as_deref()),
+                            m.expires_ms
+                                .map_or_else(|| "-".to_owned(), |end| end.to_string()),
                         ]
                     })),
                     text: lines.join("\n"),
@@ -1061,7 +1083,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 if let Some(sub) = sub {
                     fixed["sub"] = sub.into();
                 }
-                batch(&mut Client::connect(&paths)?, &fixed, mode, quiet)
+                batch(&mut connect()?, &fixed, mode, quiet)
             }
             MessageCommand::Send {
                 channel,
@@ -1124,15 +1146,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 ack,
                 follow: true,
                 ..
-            } => follow(
-                &mut Client::connect(&paths)?,
-                channel,
-                sub,
-                after,
-                limit,
-                ack,
-                mode,
-            ),
+            } => follow(&mut connect()?, channel, sub, after, limit, ack, mode),
             MessageCommand::Read {
                 channel,
                 sub,
@@ -1348,7 +1362,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 batch: Batch { batch: true },
                 ..
             } => batch(
-                &mut Client::connect(&paths)?,
+                &mut connect()?,
                 &json!({ "op": "task_request", "channel": channel }),
                 mode,
                 quiet,
@@ -1358,7 +1372,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 batch: Batch { batch: true },
                 ..
             } => batch(
-                &mut Client::connect(&paths)?,
+                &mut connect()?,
                 &json!({ "op": "task_progress", "channel": channel }),
                 mode,
                 quiet,
@@ -1368,7 +1382,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 batch: Batch { batch: true },
                 ..
             } => batch(
-                &mut Client::connect(&paths)?,
+                &mut connect()?,
                 &json!({ "op": "task_result", "channel": channel }),
                 mode,
                 quiet,
@@ -1669,6 +1683,109 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 }
             }
         }
+        Command::Sub(command) => {
+            let created = |what: &str, value: Value| -> Result<Output, Failure> {
+                let sub: api::Sub = typed(&value)?;
+                Ok(Output {
+                    plain: Some(sub.identity.clone()),
+                    text: format!(
+                        "{what} sub-identity {}\nChannel:  {}\nExpires:  {} (in {} s)\nAct as it with --as {}",
+                        sub.identity,
+                        sub.channel,
+                        utc(sub.expires_ms),
+                        sub.remaining_ms / 1000,
+                        sub.identity
+                    ),
+                    value,
+                })
+            };
+            match command {
+                SubCommand::Create {
+                    channel,
+                    role,
+                    kind,
+                    ttl,
+                    subscribe,
+                    idem,
+                } => created(
+                    "Created",
+                    call(Request::SubCreate {
+                        channel,
+                        role: Some(match role {
+                            InviteRoleArg::Reader => api::Role::Reader,
+                            InviteRoleArg::Writer => api::Role::Writer,
+                        }),
+                        kind: Some(match kind {
+                            KindArg::Agent => api::Kind::Agent,
+                            KindArg::Human => api::Kind::Human,
+                        }),
+                        ttl_ms: ttl.map(|seconds| seconds.saturating_mul(1000)),
+                        subscribe,
+                        idem: idem.idem,
+                    })?,
+                ),
+                SubCommand::Renew {
+                    channel,
+                    identity,
+                    ttl,
+                    idem,
+                } => created(
+                    "Renewed",
+                    call(Request::SubRenew {
+                        channel,
+                        identity,
+                        ttl_ms: ttl.map(|seconds| seconds.saturating_mul(1000)),
+                        idem: idem.idem,
+                    })?,
+                ),
+                SubCommand::Remove {
+                    channel,
+                    identity,
+                    idem,
+                } => written(
+                    "Removed the sub-identity with",
+                    call(Request::ChannelRevoke {
+                        channel,
+                        identity,
+                        idem: idem.idem,
+                    })?,
+                ),
+                SubCommand::List => {
+                    let value = call(Request::SubList)?;
+                    let subs: Vec<api::Sub> = list(&value, "subs")?;
+                    Ok(Output {
+                        plain: records(subs.iter().map(|sub| {
+                            vec![
+                                sub.identity.clone(),
+                                sub.channel.clone(),
+                                sub.issuer.clone(),
+                                sub.expires_ms.to_string(),
+                                sub.remaining_ms.to_string(),
+                                yes(sub.member).to_owned(),
+                            ]
+                        })),
+                        text: if subs.is_empty() {
+                            "No sub-identities. Create one with 'airc sub create CHANNEL'."
+                                .to_owned()
+                        } else {
+                            subs.iter()
+                                .map(|sub| {
+                                    format!(
+                                        "{}  {}  until {}{}",
+                                        sub.identity,
+                                        sub.channel,
+                                        utc(sub.expires_ms),
+                                        if sub.member { "" } else { "  (removed)" }
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        },
+                        value,
+                    })
+                }
+            }
+        }
         Command::Mcp | Command::Completions { .. } | Command::Man => {
             unreachable!("handled before a result is formed")
         }
@@ -1742,7 +1859,7 @@ fn main() -> ExitCode {
             .enable_all()
             .build()
             .and_then(|runtime| {
-                let served = runtime.block_on(airc_mcp::serve(&paths));
+                let served = runtime.block_on(airc_mcp::serve(&paths, cli.acting.clone()));
                 // Calls still waiting on the daemon are abandoned.
                 runtime.shutdown_background();
                 served

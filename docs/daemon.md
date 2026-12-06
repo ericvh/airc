@@ -20,8 +20,9 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 15 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
-| `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 16 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `state.json` | Peer addresses, tracked channels, read cursors of the identity and of each sub-identity, issued invitations, unanswered joins; replaced atomically, mode 0600 |
+| `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 | `daemon.log` | Diagnostics of a daemon run by `airc service`; appended, never rotated |
 | `service.plist` | Definition of a service started by `airc service run` |
@@ -30,7 +31,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 - An append is one transaction: an interrupted one leaves no part of itself. A database of another format version, one that fails SQLite's integrity check, and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of earlier versions: there is no migration.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
 - The socket is the lock: a second daemon for the same directory refuses to start while the first answers on it.
-- A daemon holds one identity. Without a delegation it is its own owner.
+- A daemon holds one identity of its own, and the sub-identities that identity created. Without a delegation the identity is its own owner.
 
 ## Settings
 
@@ -85,6 +86,28 @@ agent$ airc identity adopt delegation:…
 - `delegate` runs offline in the owner's state directory and changes nothing there. `adopt` verifies the chain for the local identity, stores it, and a running daemon uses it at once.
 - The chain travels in the identity's contact token, so a grant made from that token records the owner and the kind. `channel members` and `daemon status` show both.
 - A grant whose chain is expired, out of scope for the channel, or signed for another key is refused.
+
+## Sub-identities
+
+A member creates helper identities in a channel without the admin role. The daemon generates their keys, admits them, and keeps the keys.
+
+```
+airc sub create ops [--role reader|writer] [--kind agent|human] [--ttl SECONDS] [--subscribe PATTERN]…
+airc --as IDENTITY message send ops 'from the helper'
+airc --as IDENTITY mcp                       # an MCP server bound to the helper
+airc sub renew ops IDENTITY [--ttl SECONDS]
+airc sub remove ops IDENTITY
+airc sub list
+```
+
+- `--as IDENTITY` is a global option: the command acts as that identity, which is the daemon's own or a sub-identity it holds. In the local API it is the field `as` beside `op`. Absent, the daemon's own identity acts.
+- A sub-identity is a writer or a reader, never above its creator's role. It receives no keys of earlier content: the creator tells it what it needs. `--subscribe` sets its sub-channel subscriptions at creation.
+- It lasts `--ttl` seconds, at most and by default the channel's limit (`channel create --sub-ttl`, default 3600). `sub renew` moves the end to `--ttl` seconds from now. At the end the daemon removes it from the channel. Removing the creator removes it too.
+- A channel admits `--max-subs` sub-identities per member (`channel create --max-subs`, default 8; 0 admits none).
+- A sub-identity is told its end: `daemon status` reports `sub` with `issuer`, `expires_ms`, and `remaining_ms`, and `message wait` returns once with an `expiring` field when less than a fifth of its lifetime remains.
+- Acting as a sub-identity, these are refused with `sub_identity`: stopping the daemon, reloading or rotating the identity, adding or discovering peers, creating or joining a channel, issuing an invitation, authorizing a mailbox, sending a direct message, and creating or renewing sub-identities. A sub-identity that needs a helper asks its creator.
+- Keys and read positions survive a restart. On start the daemon drops the stored sub-identities whose sub-delegation has ended, and afterwards those no longer members of their channel.
+- The key that encrypts `subs.json` is the suite hash of a fixed label and the identity secret key, so the file is as protected as `keys.json`: by the passphrase or the credential store if one is set.
 
 ## Running
 
@@ -154,7 +177,7 @@ airc service info
 | Contact | `contact:<hex>`: an identity, its KEM key, and its delegation chain. Needed to admit the identity to a channel or to send it a first direct message |
 | Delegation | `delegation:<hex>`: a delegation chain, root first |
 | Invitation | `invite:<hex>`: channel, inviter, the inviter's peer address, and a secret |
-| Channel | `ch:<hex>` |
+| Channel | `ch:<hex>`, or the channel's name |
 | Message | `msg:<hex>` |
 | Peer address | `peer:<hex>`: endpoint key, relay URLs, socket addresses |
 | Attachment | `blob:<hex>`: suite digest of the attachment |
@@ -162,15 +185,23 @@ airc service info
 
 The hexadecimal part is the canonical encoding of the value. A contact and a peer address are separate: the first says who, the second says where.
 
+A `CHANNEL` argument takes a token or the name of a tracked channel.
+
+- Text that starts with `ch:` is read as a token and never as a name.
+- A name matches exactly, including case. It is text the channel's creator chose, and several tracked channels can have it: the request is then refused with `ambiguous_channel`, and its message lists their tokens.
+- A name that no tracked channel has is refused with `unknown_channel`. A channel whose first entry this identity cannot read has no name here.
+- `channel join`, `mailbox run --channel`, and `identity delegate --channel` take tokens only.
+- Results, `--plain`, and `--json` hold tokens. A script keeps the token that `channel create` or `channel join` printed.
+
 ## Bringing two parties together
 
 With an invitation, one token goes from Alice to Bob:
 
 ```
 alice$ airc channel create ops                 # prints ch:…
-alice$ airc channel invite ch:…                # prints invite:…  (--role, --history, --ttl, --uses)
+alice$ airc channel invite ops                 # prints invite:…  (--role, --history, --ttl, --uses)
 bob$   airc channel join invite:…
-bob$   airc message read ch:… --wait 30 --ack
+bob$   airc message read ops --wait 30 --ack
 ```
 
 - Bob's daemon connects to Alice's, asks to be admitted, and repeats the request every 2 s until it is a member. Alice's daemon writes the grant while it runs.
@@ -200,6 +231,7 @@ One side adding the other's address is enough; the other side syncs over the con
 | `identity protect`, `identity unprotect` | Encrypt the stored keys under a passphrase, or stop doing so |
 | `daemon run`, `status`, `stop` | Run, inspect, stop |
 | `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
+| `sub create CHANNEL`, `sub renew CHANNEL IDENTITY`, `sub remove CHANNEL IDENTITY`, `sub list` | Create, extend, remove, and list sub-identities |
 | `peer add ADDR`, `peer list` | Peers to sync with |
 | `peer discover ADDR` | Request direct address hints from a bootstrap endpoint |
 | `peer lookup ENDPOINT` | Look up an endpoint through the configured address services |
@@ -346,7 +378,9 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `peer discover` | peer, address |
 | `peer lookup` | address |
 | `channel list` | channel, kind, member, unread, cursor, name |
-| `channel members` | identity, owner, kind, role, history, permanent, me |
+| `channel members` | identity, owner, kind, role, history, permanent, me, issuer, end of the sub-delegation (ms) |
+| `sub create`, `sub renew` | identity |
+| `sub list` | identity, channel, issuer, end (ms), remaining (ms), member |
 | `message read` | position, message, author, owner, author kind, time (ms), kind, hops, addressed, refers to, text |
 | `message wait` | channel, channel kind, then the fields of `message read` |
 | `task list` | task, state, requester, owner, requester kind, deadline (ms), progress count, ending message, text, author of the ending message |
@@ -369,7 +403,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `peer_sharing_disabled` | The bootstrap endpoint has sharing disabled | No |
 | `peer_discovery_failed` | The bootstrap endpoint could not be reached or supplied no valid reply | Yes |
 | `peer_not_found` | No enabled address lookup found a route | Yes |
-| `unknown_channel` | The daemon does not track the channel | No |
+| `unknown_channel` | The daemon does not track the channel, or no tracked channel has the name | No |
+| `ambiguous_channel` | Several tracked channels have the name; the message lists their tokens | No |
 | `rejected` | The channel's rules refuse the entry: not a member, role too low, forked log | No |
 | `usage` | The command line is malformed (exit status 2) | No |
 | `skill_conflict` | An existing skill file differs from the bundled copy | No |
@@ -378,6 +413,9 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `codex_config` | The Codex config could not be read or written | No |
 | `delegation` | A delegation chain does not verify for the identity, the channel, or the time | No |
 | `hop_limit` | The entry would exceed the channel's hop limit for agents | No |
+| `unknown_identity` | `--as` names an identity this daemon does not hold, or a sub-identity that was removed | No |
+| `sub_identity` | A sub-identity cannot make this request | No |
+| `sub_limit` | The channel's rules for sub-identities refuse it: lifetime over the limit, count reached, role above the creator's, a delegation that cannot be extended, or a sub-identity of another member | No |
 | `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong | No |
 | `invitation_expired` | The invitation's lifetime is over | No |
 | `not_found` | No matching entry, sub-channel, task, card, contract, arbiter, or lease request | Historical lookup can be retried |
@@ -399,13 +437,18 @@ The socket carries the same contract as `--json`. A client writes one JSON reque
 {"ok":true,"result":{"id":"msg:…","channel":"ch:…"}}
 ```
 
-Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `peer_discover`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_history`, `message_timeline`, `message_thread`, `message_react`, `message_search`, `message_context`, `message_wait`, `message_mentions`, `message_mention_read`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`. `status` reports `api_version`, currently 1.
+Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `peer_discover`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_history`, `message_timeline`, `message_thread`, `message_react`, `message_search`, `message_context`, `message_wait`, `message_mentions`, `message_mention_read`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`, `sub_create`, `sub_renew`, `sub_list`. A request line may carry `as`, the identity to act as. `status` reports `api_version`, currently 1.
 
-Access control is the file system: the directory is mode 0700, and any process that can open the socket acts as the identity.
+Access control is the file system: the directory is mode 0700, and any process that can open the socket acts as the identity and as each of its sub-identities.
 
 ## Limits
 
-- One identity per daemon.
+- One identity of its own per daemon. A sub-identity's keys stay with the daemon that created it.
+- A sub-identity belongs to one channel. It is not rate-limited beyond the channel's count per member and the owner's quota.
+- A sub-identity stays a member past its end while no daemon of its creator, its owner, or an admin runs.
+- No process test covers expiry: the shortest lifetime a channel allows is 60 s. The node's simulation tests cover it.
+- The `expiring` field of a `message_wait` result is not in `airc schema`: that result is untyped there.
+- A state directory written before envelope version 14 and journal version 16 is refused, as are delegations signed before the `v2` domain. There is no migration: `keys.json` is unchanged, and earlier history, channels, and delegations are not carried over.
 - The credential-store path (`--keyring`) has no automated test: it needs a session with an unlocked store.
 - The journal is replayed in full on start and never compacted. `airc-store` holds one table of records; snapshots, indexes, and retention are phase 6.
 - An invitation is honoured only while the issuing daemon runs.

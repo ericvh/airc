@@ -1,6 +1,6 @@
 //! The daemon process: one node, its endpoint, its files, and the socket.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,7 +20,7 @@ use tokio::time::Instant;
 use crate::api::{self, Request, Response};
 use crate::identity::{self, Identity};
 use crate::local;
-use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Saved};
+use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Saved, SubStore};
 use crate::text;
 
 mod attachments;
@@ -31,6 +31,7 @@ mod quorum;
 mod rotation;
 mod search;
 mod social;
+mod subs;
 
 /// How often the node is advanced.
 const TICK: Duration = Duration::from_millis(500);
@@ -84,24 +85,62 @@ pub enum Error {
     Node(#[from] airc_node::Error),
 }
 
+/// A sub-identity whose keys this daemon holds.
+struct Held {
+    /// Its keys, chain, owner, and kind.
+    identity: Identity,
+    /// The channel it was admitted to.
+    channel: ChannelId,
+    /// The local identity that created it.
+    issuer: PublicKey,
+    /// End of its latest sub-delegation, Unix milliseconds.
+    expires_ms: u64,
+    /// Length of that sub-delegation's validity window, in milliseconds.
+    window_ms: u64,
+    /// Whether a `message_wait` has reported that the end is near.
+    warned: bool,
+}
+
 struct Core {
     node: Node,
     /// The identity's delegation chain, owner, and kind.
     identity: Identity,
+    /// The sub-identities held, by identity.
+    subs: BTreeMap<PublicKey, Held>,
+    /// Their secret keys on disk.
+    store: SubStore,
     saved: Saved,
     journal: Journal,
     /// Set when a journal write failed. Nothing is sent afterwards.
     journal_failed: bool,
 }
 
-struct Shared {
+/// What every request and the daemon's own loop share.
+struct Inner {
     core: Mutex<Core>,
     transport: Transport,
     paths: Paths,
-    me: PublicKey,
+    /// The daemon's own identity.
+    main: PublicKey,
     /// Signalled when envelopes were stored.
     changed: Notify,
     stop: Notify,
+}
+
+/// The daemon as one identity acts in it: its own, or a sub-identity it
+/// holds.
+struct Shared {
+    /// The acting identity.
+    me: PublicKey,
+    inner: Arc<Inner>,
+}
+
+impl std::ops::Deref for Shared {
+    type Target = Inner;
+
+    fn deref(&self) -> &Inner {
+        &self.inner
+    }
 }
 
 fn now() -> u64 {
@@ -121,6 +160,7 @@ impl From<airc_node::Error> for api::Error {
             E::NotSynced => ("not_synced", true),
             E::NoKey => ("no_key", true),
             E::HopLimit => ("hop_limit", false),
+            E::SubLimit(_) => ("sub_limit", false),
             E::UnknownContract
             | E::NoLease
             | E::UnknownSubchannel
@@ -163,6 +203,105 @@ fn idem(given: Option<&str>) -> Result<IdemKey, api::Error> {
 
 fn channel(text: &str) -> Result<ChannelId, api::Error> {
     text::parse_channel(text).ok_or_else(|| api::Error::argument("channel"))
+}
+
+/// The argument of a request that names a channel the daemon tracks. It
+/// holds a channel token or, before [`Daemon::resolve_channel`], a channel
+/// name. `channel_join` is absent: its argument can be a channel the daemon
+/// does not track yet.
+fn channel_argument(request: &mut Request) -> Option<&mut String> {
+    match request {
+        Request::IdentityRotationProof { channel, .. }
+        | Request::ChannelInvite { channel, .. }
+        | Request::ChannelMembers { channel }
+        | Request::ChannelGrant { channel, .. }
+        | Request::ChannelRotate { channel, .. }
+        | Request::ChannelRequestKeys { channel }
+        | Request::ChannelRevoke { channel, .. }
+        | Request::ChannelLeave { channel, .. }
+        | Request::MailboxSet { channel, .. }
+        | Request::ChannelRetention { channel }
+        | Request::ChannelRetain { channel, .. }
+        | Request::SubchannelCreate { channel, .. }
+        | Request::SubchannelList { channel }
+        | Request::SubchannelRename { channel, .. }
+        | Request::SubchannelDescribe { channel, .. }
+        | Request::SubchannelArchive { channel, .. }
+        | Request::SubchannelSubscribe { channel, .. }
+        | Request::SubchannelSubscriptions { channel }
+        | Request::MessageSend { channel, .. }
+        | Request::MessageAttach { channel, .. }
+        | Request::AttachmentGet { channel, .. }
+        | Request::MessageFetch { channel, .. }
+        | Request::MessageRead { channel, .. }
+        | Request::MessageHistory { channel, .. }
+        | Request::MessageTimeline { channel, .. }
+        | Request::MessageThread { channel, .. }
+        | Request::MessageReact { channel, .. }
+        | Request::MessageContext { channel, .. }
+        | Request::MessageMentionRead { channel, .. }
+        | Request::TaskRequest { channel, .. }
+        | Request::TaskProgress { channel, .. }
+        | Request::TaskResult { channel, .. }
+        | Request::TaskCancel { channel, .. }
+        | Request::TaskList { channel, .. }
+        | Request::ContractDeclare { channel, .. }
+        | Request::ContractList { channel }
+        | Request::LeaseRequest { channel, .. }
+        | Request::LeaseRenew { channel, .. }
+        | Request::LeaseRelease { channel, .. }
+        | Request::CardSet { channel, .. }
+        | Request::CardList { channel }
+        | Request::VoteDeclare { channel, .. }
+        | Request::VoteCast { channel, .. }
+        | Request::QuorumDeclare { channel, .. }
+        | Request::QuorumList { channel, .. }
+        | Request::QuorumAcquire { channel, .. }
+        | Request::QuorumRenew { channel, .. }
+        | Request::QuorumRelease { channel, .. }
+        | Request::QuorumPropose { channel, .. }
+        | Request::QuorumAck { channel, .. }
+        | Request::MessageAck { channel, .. }
+        | Request::SubCreate { channel, .. }
+        | Request::SubRenew { channel, .. } => Some(channel),
+        Request::Status
+        | Request::Stop
+        | Request::IdentityReload
+        | Request::PeerAdd { .. }
+        | Request::PeerList
+        | Request::PeerDiscover { .. }
+        | Request::PeerLookup { .. }
+        | Request::ChannelCreate { .. }
+        | Request::ChannelJoin { .. }
+        | Request::ChannelList
+        | Request::MessageDm { .. }
+        | Request::MessageSearch { .. }
+        | Request::MessageWait { .. }
+        | Request::MessageMentions { .. }
+        | Request::SubList => None,
+    }
+}
+
+/// Whether a sub-identity may make the request. It acts in the channel it
+/// was admitted to: it changes neither the daemon, its peers, and its
+/// keys, nor the set of channels and identities.
+fn open_to_subs(request: &Request) -> bool {
+    !matches!(
+        request,
+        Request::Stop
+            | Request::IdentityReload
+            | Request::IdentityRotationProof { .. }
+            | Request::PeerAdd { .. }
+            | Request::PeerDiscover { .. }
+            | Request::ChannelCreate { .. }
+            | Request::ChannelJoin { .. }
+            | Request::ChannelInvite { .. }
+            | Request::ChannelRotate { .. }
+            | Request::MailboxSet { .. }
+            | Request::MessageDm { .. }
+            | Request::SubCreate { .. }
+            | Request::SubRenew { .. }
+    )
 }
 
 fn kind_out(kind: Option<ParticipantKind>) -> Option<String> {
@@ -644,13 +783,57 @@ impl Shared {
         peers
     }
 
-    fn channel_info(&self, core: &mut Core, id: &ChannelId) -> api::Channel {
-        let node = &mut core.node;
-        let first = node.read(&self.me, id, 0, 1).unwrap_or_default();
-        let name = first.first().and_then(|item| match &item.body {
+    /// The name in the channel's first entry, when this identity can read it.
+    fn channel_name(&self, core: &mut Core, id: &ChannelId) -> Option<String> {
+        let first = core.node.read(&self.me, id, 0, 1).unwrap_or_default();
+        first.first().and_then(|item| match &item.body {
             Body::Acl(AclOp::Create(genesis, _)) => Some(genesis.name.clone()),
             _ => None,
-        });
+        })
+    }
+
+    /// Replaces a channel name in the request with the token of the one
+    /// tracked channel that has it. Text that starts with `ch:` is a token
+    /// and is left for the handler to parse. A name is text another
+    /// participant chose: several channels can have it, and then none is
+    /// picked.
+    fn resolve_channel(&self, request: &mut Request) -> Result<(), api::Error> {
+        let Some(given) = channel_argument(request) else {
+            return Ok(());
+        };
+        if given.starts_with("ch:") {
+            return Ok(());
+        }
+        let mut core = self.core();
+        let ids: Vec<ChannelId> = core.node.channels().cloned().collect();
+        let mut named = ids
+            .iter()
+            .filter(|id| self.channel_name(&mut core, id).as_deref() == Some(given.as_str()))
+            .map(text::channel);
+        let Some(token) = named.next() else {
+            return Err(api::Error::new(
+                "unknown_channel",
+                "no tracked channel has this name",
+            ));
+        };
+        let others: Vec<String> = named.collect();
+        if !others.is_empty() {
+            return Err(api::Error::new(
+                "ambiguous_channel",
+                format!(
+                    "{} tracked channels have this name; use a token: {token}, {}",
+                    others.len() + 1,
+                    others.join(", ")
+                ),
+            ));
+        }
+        *given = token;
+        Ok(())
+    }
+
+    fn channel_info(&self, core: &mut Core, id: &ChannelId) -> api::Channel {
+        let name = self.channel_name(core, id);
+        let node = &mut core.node;
         let cursor = node.cursor(&self.me, id);
         api::Channel {
             channel: text::channel(id),
@@ -916,20 +1099,21 @@ impl Shared {
         core.node.ack_in(&self.me, id, sub, position);
         let cursor = core.node.cursor_in(&self.me, id, sub);
         let channel = text::channel(id);
+        let acting = self.sub_token();
+        let (cursors, sub_cursors, mention_reads) = core.saved.reads_mut(acting.as_deref());
         if let Some(sub) = sub {
-            core.saved
-                .sub_cursors
+            sub_cursors
                 .entry(channel)
                 .or_default()
                 .insert(text::message(sub), cursor);
         } else {
-            if let Some(seen) = core.saved.mention_reads.get_mut(&channel) {
+            if let Some(seen) = mention_reads.get_mut(&channel) {
                 seen.retain(|_, position| *position > cursor);
                 if seen.is_empty() {
-                    core.saved.mention_reads.remove(&channel);
+                    mention_reads.remove(&channel);
                 }
             }
-            core.saved.cursors.insert(channel, cursor);
+            cursors.insert(channel, cursor);
         }
         core.saved.store(&self.paths)?;
         Ok(cursor)
@@ -951,9 +1135,19 @@ impl Shared {
         Self::written(&written, &id)
     }
 
-    async fn handle(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
+    async fn handle(self: &Arc<Self>, mut request: Request) -> Result<Value, api::Error> {
+        if self.me != self.main && !open_to_subs(&request) {
+            return Err(api::Error::new(
+                "sub_identity",
+                "a sub-identity cannot make this request",
+            ));
+        }
+        self.resolve_channel(&mut request)?;
         let me = &self.me;
         match request {
+            request @ (Request::SubCreate { .. } | Request::SubRenew { .. } | Request::SubList) => {
+                self.handle_sub(request)
+            }
             request @ (Request::IdentityRotationProof { .. } | Request::ChannelRotate { .. }) => {
                 self.handle_rotation(request)
             }
@@ -968,19 +1162,22 @@ impl Shared {
             }
             Request::Status => {
                 let addr = self.transport.addr();
-                let core = self.core();
+                let mut core = self.core();
+                let sub = self.sub_out(&mut core, me);
+                let identity = self.acting(&core)?;
                 result(api::Status {
                     api_version: api::API_VERSION,
                     pid: std::process::id(),
                     endpoint: text::peer(&addr.peer),
                     identity: text::identity(me),
-                    owner: text::identity(&core.identity.owner),
-                    kind: kind_out(core.identity.kind),
-                    contact: core.identity.contact(),
+                    owner: text::identity(&identity.owner),
+                    kind: kind_out(identity.kind),
+                    contact: identity.contact(),
                     addr: text::peer_addr(&addr),
                     relays: addr.relays,
                     connected: self.transport.connected().len(),
                     channels: core.node.channels().count(),
+                    sub,
                 })
             }
             Request::Stop => {
@@ -1031,6 +1228,8 @@ impl Shared {
                 name,
                 observers,
                 max_hops,
+                sub_ttl_ms,
+                max_subs,
                 idem: key,
             } => {
                 let observers = observers
@@ -1042,12 +1241,18 @@ impl Shared {
                         })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+                let defaults = airc_node::ChannelTerms::default();
+                let terms = airc_node::ChannelTerms {
+                    max_hops: max_hops.unwrap_or(defaults.max_hops),
+                    sub_lifetime_ms: sub_ttl_ms.unwrap_or(defaults.sub_lifetime_ms),
+                    max_subs: max_subs.unwrap_or(defaults.max_subs),
+                };
                 let mut core = self.core();
                 let id = core.node.create_channel_with(
                     me,
                     &name,
                     &observers,
-                    max_hops.unwrap_or(airc_proto::limits::DEFAULT_MAX_HOPS),
+                    terms,
                     idem(key.as_deref())?,
                     now(),
                 )?;
@@ -1186,6 +1391,8 @@ impl Shared {
                         history: history_out(member.history),
                         permanent: member.permanent,
                         me: identity == me,
+                        issuer: member.issuer.as_ref().map(text::identity),
+                        expires_ms: member.expires_ms,
                     })
                     .collect();
                 Ok(json!({ "members": members }))
@@ -1584,14 +1791,27 @@ impl Shared {
                     let changed = self.changed.notified();
                     tokio::pin!(changed);
                     changed.as_mut().enable();
-                    {
+                    let wake = {
                         let mut core = self.core();
                         let items = self.addressed(&mut core, limit, &mut scan, false);
+                        // A sub-identity is told once, when it asks, that
+                        // little of its lifetime is left.
+                        let wake = match self.expiring(&mut core) {
+                            Ok(Some(sub)) => {
+                                return Ok(json!({ "items": items, "expiring": sub }));
+                            }
+                            Ok(None) => deadline,
+                            Err(due_ms) => deadline.min(
+                                Instant::now()
+                                    + Duration::from_millis(due_ms.saturating_sub(now())),
+                            ),
+                        };
                         if !items.is_empty() || Instant::now() >= deadline {
                             return Ok(json!({ "items": items }));
                         }
-                    }
-                    let _ = tokio::time::timeout_at(deadline, changed).await;
+                        wake
+                    };
+                    let _ = tokio::time::timeout_at(wake, changed).await;
                 }
             }
             Request::TaskRequest {
@@ -1789,7 +2009,8 @@ impl Shared {
                 let id = channel(&token)?;
                 let (chain, delegated) = {
                     let core = self.core();
-                    (core.identity.chain.clone(), core.identity.kind)
+                    let identity = self.acting(&core)?;
+                    (identity.chain.clone(), identity.kind)
                 };
                 let asked = kind.map(|kind| match kind {
                     api::Kind::Human => ParticipantKind::Human,
@@ -1843,8 +2064,11 @@ impl Shared {
         let (reader, mut writer) = tokio::io::split(stream);
         let mut lines = BufReader::new(reader).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            let outcome = match serde_json::from_str::<Request>(&line) {
-                Ok(request) => self.handle(request).await,
+            let outcome = match serde_json::from_str::<api::Call>(&line) {
+                Ok(call) => match self.as_identity(call.acting.as_deref()) {
+                    Ok(acting) => acting.handle(call.request).await,
+                    Err(error) => Err(error),
+                },
                 Err(error) => Err(api::Error::new("invalid_request", error.to_string())),
             };
             let outcome = if self.flush() {
@@ -1912,7 +2136,31 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         Box::new(OsEntropy),
     );
     let identity = identity::load(&paths, now())?;
+    let mut store = SubStore::open(&paths, &keys.identity)?;
     let me = node.add_identity(keys.identity, keys.kem, &identity.chain, now())?;
+    // The sub-identities held: those whose keys open and whose
+    // sub-delegation has not ended. The others are dropped from the file;
+    // the node removes from its channel what it issued and has ended.
+    let mut held = BTreeMap::new();
+    for record in &store.records {
+        let Some((secret, kem)) = store.keys(record) else {
+            continue;
+        };
+        let Some((public, sub)) = subs::held(record, &secret, &kem, now()) else {
+            continue;
+        };
+        if node
+            .add_identity(secret, kem, &sub.identity.chain, now())
+            .is_ok()
+        {
+            held.insert(public, sub);
+        }
+    }
+    store.remove(&paths, |token| {
+        !held
+            .keys()
+            .any(|identity| text::identity(identity) == token)
+    })?;
     for token in &saved.channels {
         if let Some(id) = text::parse_channel(token) {
             node.join(&id);
@@ -1939,6 +2187,25 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             }
         }
     }
+    for (identity, reads) in &saved.subs {
+        let Some(identity) = text::parse_identity(identity).filter(|i| held.contains_key(i)) else {
+            continue;
+        };
+        for (token, position) in &reads.cursors {
+            if let Some(id) = text::parse_channel(token) {
+                node.ack(&identity, &id, *position);
+            }
+        }
+        for (token, cursors) in &reads.sub_cursors {
+            if let Some(id) = text::parse_channel(token) {
+                for (sub, position) in cursors {
+                    if let Some(sub) = text::parse_message(sub) {
+                        node.ack_in(&identity, &id, Some(&sub), *position);
+                    }
+                }
+            }
+        }
+    }
     for token in &saved.peers {
         if let Some(addr) = text::parse_peer_addr(token) {
             let _ = transport.add_peer(&addr);
@@ -1946,18 +2213,23 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     }
 
     let shared = Arc::new(Shared {
-        core: Mutex::new(Core {
-            node,
-            identity,
-            saved,
-            journal,
-            journal_failed: false,
+        me: me.clone(),
+        inner: Arc::new(Inner {
+            core: Mutex::new(Core {
+                node,
+                identity,
+                subs: held,
+                store,
+                saved,
+                journal,
+                journal_failed: false,
+            }),
+            transport,
+            paths,
+            main: me,
+            changed: Notify::new(),
+            stop: Notify::new(),
         }),
-        transport,
-        paths,
-        me,
-        changed: Notify::new(),
-        stop: Notify::new(),
     });
     ready();
 
@@ -1980,6 +2252,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                         let _ = core.node.sync(&peer, now());
                     }
                     shared.rejoin(&mut core);
+                    shared.forget_removed_subs(&mut core);
                 }
             }
             connection = listener.accept() => {

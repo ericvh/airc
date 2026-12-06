@@ -40,6 +40,8 @@ fn genesis(creator: &PublicKey, nonce: u8) -> Genesis {
         nonce: [nonce; 16],
         observers: Vec::new(),
         max_hops: airc_proto::limits::DEFAULT_MAX_HOPS,
+        sub_lifetime_ms: airc_proto::limits::DEFAULT_SUB_LIFETIME_MS,
+        max_subs: airc_proto::limits::DEFAULT_MAX_SUBS,
     }
 }
 
@@ -255,6 +257,7 @@ fn delegation(issuer: &PublicKey, subject: &PublicKey) -> Delegation {
         channels: ChannelScope::Any,
         not_before_ms: 1_000,
         not_after_ms: Some(2_000),
+        sub: false,
     }
 }
 
@@ -1082,6 +1085,7 @@ fn key_carrying_operations_are_checked_without_state() {
         Body::Acl(AclOp::Revoke {
             subject: bob.clone(),
             through_seq: None,
+            dependents: Vec::new(),
             keys: KeyUpdate::default(),
         }),
     );

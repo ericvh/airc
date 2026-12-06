@@ -541,6 +541,8 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             name: "Observer workspace".to_owned(),
             observers: Vec::new(),
             max_hops: None,
+            sub_ttl_ms: None,
+            max_subs: None,
             idem: None,
         })
         .unwrap();
@@ -738,6 +740,8 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
             name: "Image review".into(),
             observers: Vec::new(),
             max_hops: None,
+            sub_ttl_ms: None,
+            max_subs: None,
             idem: None,
         })
         .unwrap();

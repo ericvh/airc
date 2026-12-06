@@ -28,6 +28,8 @@ mod rotation;
 mod social;
 #[path = "sim/subchannels.rs"]
 mod subchannels;
+#[path = "sim/subs.rs"]
+mod subs;
 
 const NOW: u64 = 1_000_000;
 
@@ -385,6 +387,7 @@ fn history_is_filtered_per_identity_on_a_shared_node() {
         channels: ChannelScope::Any,
         not_before_ms: 0,
         not_after_ms: Some(NOW + 1),
+        sub: false,
     };
     let chain = vec![Signed::seal(&delegation, &key("alice").0, &Registry::default()).unwrap()];
     world
@@ -426,6 +429,7 @@ fn history_is_filtered_per_identity_on_a_shared_node() {
     let expired = Delegation {
         subject: late.clone(),
         not_after_ms: Some(NOW),
+        sub: false,
         ..delegation
     };
     let expired = vec![Signed::seal(&expired, &key("alice").0, &Registry::default()).unwrap()];
@@ -1182,6 +1186,7 @@ fn add_agent(
         channels: ChannelScope::Any,
         not_before_ms: 0,
         not_after_ms: None,
+        sub: false,
     };
     let chain = vec![Signed::seal(&delegation, &owner_secret, &registry).unwrap()];
     let peer = PeerId(name.as_bytes().to_vec());
@@ -1208,7 +1213,17 @@ fn agents_stop_replying_to_each_other_at_the_hop_limit() {
     let (z, zed, z_chain) = add_agent(&mut world, "zed", false);
     let channel = world
         .node(&a)
-        .create_channel_with(&alice, "ops", &[], 2, idem(1), NOW)
+        .create_channel_with(
+            &alice,
+            "ops",
+            &[],
+            airc_node::ChannelTerms {
+                max_hops: 2,
+                ..Default::default()
+            },
+            idem(1),
+            NOW,
+        )
         .unwrap();
     for (n, (peer, agent, chain)) in [
         (&x, &xavier, &x_chain),
@@ -1722,6 +1737,7 @@ fn a_delegated_creator_is_recorded_under_its_owner() {
         channels: ChannelScope::Any,
         not_before_ms: 1,
         not_after_ms: None,
+        sub: false,
     };
     let renewed =
         vec![Signed::seal(&renewed, &key("owner of maker").0, &Registry::default()).unwrap()];
@@ -1755,6 +1771,7 @@ fn a_delegated_creator_is_recorded_under_its_owner() {
         channels: ChannelScope::Only(vec![channel.clone()]),
         not_before_ms: 0,
         not_after_ms: None,
+        sub: false,
     };
     let chain = vec![Signed::seal(&scoped, &key("owner of maker").0, &registry).unwrap()];
     let c = PeerId(b"limited".to_vec());

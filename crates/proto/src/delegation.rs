@@ -39,10 +39,15 @@ pub struct Delegation {
     pub not_before_ms: u64,
     /// End of validity, Unix milliseconds, exclusive. `None` never expires.
     pub not_after_ms: Option<u64>,
+    /// Whether this is a sub-delegation: the subject is a helper identity of
+    /// the issuer. It ends, it permits no further delegation, and a channel
+    /// bounds the membership it leads to. See `docs/protocol.md`,
+    /// "Sub-identities".
+    pub sub: bool,
 }
 
 impl Signable for Delegation {
-    const DOMAIN: &'static str = "airc/delegation/v1";
+    const DOMAIN: &'static str = "airc/delegation/v2";
 
     fn signer(&self) -> &PublicKey {
         &self.issuer
@@ -60,6 +65,11 @@ impl Signable for Delegation {
             .is_some_and(|end| end <= self.not_before_ms)
         {
             return Err(Error::Invalid("delegation validity window is empty"));
+        }
+        if self.sub && (self.may_delegate || self.not_after_ms.is_none()) {
+            return Err(Error::Invalid(
+                "a sub-delegation ends and permits no further delegation",
+            ));
         }
         if let ChannelScope::Only(channels) = &self.channels {
             if channels.is_empty() {
@@ -83,6 +93,19 @@ pub struct Principal {
     /// Kind asserted by the last link. `None` when the subject is itself a
     /// root key and no chain exists.
     pub kind: Option<ParticipantKind>,
+    /// Terms of the last link when it is a sub-delegation.
+    pub sub: Option<SubTerms>,
+}
+
+/// What a sub-delegation states about its subject.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SubTerms {
+    /// Key that issued the sub-delegation.
+    pub issuer: PublicKey,
+    /// Start of validity, Unix milliseconds.
+    pub not_before_ms: u64,
+    /// End of validity, Unix milliseconds.
+    pub not_after_ms: u64,
 }
 
 /// Resolves the owner of `subject` from `chain`, ordered root first.
@@ -117,6 +140,16 @@ pub fn verify_chain(
                 }
             }
         }
+        // An agent's helper is an agent: otherwise the hop limit would not
+        // bind it.
+        if link.sub
+            && link.kind != ParticipantKind::Agent
+            && previous
+                .as_ref()
+                .is_some_and(|prev| prev.kind == ParticipantKind::Agent)
+        {
+            return Err(Error::Chain("an agent's sub-identity is an agent"));
+        }
         if now_ms < link.not_before_ms {
             return Err(Error::Chain("link not yet valid"));
         }
@@ -135,14 +168,24 @@ pub fn verify_chain(
             if last.subject != *subject {
                 return Err(Error::Chain("chain does not end at the subject"));
             }
+            let sub = match (last.sub, last.not_after_ms) {
+                (true, Some(not_after_ms)) => Some(SubTerms {
+                    issuer: last.issuer.clone(),
+                    not_before_ms: last.not_before_ms,
+                    not_after_ms,
+                }),
+                _ => None,
+            };
             Ok(Principal {
                 owner,
                 kind: Some(last.kind),
+                sub,
             })
         }
         _ => Ok(Principal {
             owner: subject.clone(),
             kind: None,
+            sub: None,
         }),
     }
 }

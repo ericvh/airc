@@ -106,6 +106,7 @@ pub fn delegate(
         },
         not_before_ms: now_ms,
         not_after_ms: terms.not_after_ms,
+        sub: false,
     };
     let mut chain = stored_chain(paths)?;
     chain.push(Signed::seal(&link, &keys.identity, &registry).map_err(chain_error)?);

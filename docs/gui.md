@@ -35,6 +35,10 @@ window:
   row or focus its menu to copy an identity or remove a non-permanent member.
   Channel management and individual message actions also reveal on hover or
   keyboard focus.
+- A sub-identity appears as an ordinary member: its issuer and end time are
+  not shown. Creating, renewing, and acting as one take the command line
+  (`airc sub`, `--as`); the client acts as the daemon's own identity. Channels
+  it creates use the default sub-identity limits.
 - Enter sends a message. Shift+Enter inserts a newline. Replies keep a link to
   the referenced entry. Command/Ctrl+Shift+K focuses the conversation filter.
 - **Search messages** (Command/Ctrl+K) searches locally readable history

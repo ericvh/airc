@@ -13,12 +13,14 @@ Examples:
   airc service start                   (macOS: run the daemon under launchd)
   airc daemon status
   airc channel create ops
-  airc message send ch:… 'hello'
+  airc message send ops 'hello'        (a channel by name, or by ch:… token)
   airc --json message read ch:… --wait 30 --ack
   airc --plain message wait --timeout 60
   airc task request ch:… 'summarise the log' --mention 0001:…
   airc message send ch:… --batch < records.jsonl
   airc --state-dir ~/agents/one mcp     (as an agent host's MCP server)
+  airc sub create ops                  (a helper identity; prints its key)
+  airc --as 0001:… message send ops 'from the helper'
 
 Output:
   Text by default; it may change between versions.
@@ -84,6 +86,10 @@ pub(crate) struct Cli {
     /// Never prompt; fail when input is missing.
     #[arg(long, global = true)]
     pub(crate) no_input: bool,
+    /// Act as this identity: the daemon's own, or a sub-identity it holds
+    /// (see 'airc sub'). The daemon's own when absent.
+    #[arg(long = "as", global = true, value_name = "IDENTITY")]
+    pub(crate) acting: Option<String>,
     #[command(subcommand)]
     pub(crate) command: Command,
 }
@@ -151,6 +157,10 @@ pub(crate) enum Command {
     /// Publish and read self-descriptions.
     #[command(subcommand)]
     Card(CardCommand),
+    /// Create and manage sub-identities: helper identities of this one in
+    /// one channel, held by this daemon.
+    #[command(subcommand)]
+    Sub(SubCommand),
     /// Print the JSON schema of the daemon's requests and results.
     Schema,
     /// Print a shell completion script.
@@ -231,7 +241,7 @@ pub(crate) enum BallotArg {
 pub(crate) enum VoteCommand {
     /// Open a vote on a proposal.
     Declare {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Proposal text.
         name: String,
@@ -245,7 +255,7 @@ pub(crate) enum VoteCommand {
     },
     /// Cast the owner's ballot.
     Cast {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Vote declaration token.
         contract: String,
@@ -257,7 +267,7 @@ pub(crate) enum VoteCommand {
     },
     /// Inspect votes, ballots, and certified outcomes.
     List {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
     },
 }
@@ -266,7 +276,7 @@ pub(crate) enum VoteCommand {
 pub(crate) enum QuorumCommand {
     /// Declare a quorum lease contract.
     Declare {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Contract name.
         name: String,
@@ -286,7 +296,7 @@ pub(crate) enum QuorumCommand {
     },
     /// Inspect quorum contracts, candidate IDs, and evidence.
     List {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
     },
     /// Request a lease of one resource.
@@ -316,7 +326,7 @@ pub(crate) enum QuorumCommand {
 
 #[derive(Args)]
 pub(crate) struct QuorumAction {
-    /// Channel token.
+    /// Channel token or name.
     pub(crate) channel: String,
     /// Contract declaration token.
     pub(crate) contract: String,
@@ -336,7 +346,7 @@ pub(crate) struct QuorumLeaseAction {
 pub(crate) enum ContractCommand {
     /// Declare an arbiter-mode lease contract.
     Declare {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Display name.
         name: String,
@@ -357,7 +367,7 @@ pub(crate) enum ContractCommand {
     },
     /// List contracts and the state of their tokens.
     List {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
     },
 }
@@ -366,7 +376,7 @@ pub(crate) enum ContractCommand {
 pub(crate) enum LeaseCommand {
     /// Ask for a lease of the named token.
     Request {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Declaration token.
         contract: String,
@@ -386,7 +396,7 @@ pub(crate) enum LeaseCommand {
 
 #[derive(Args)]
 pub(crate) struct LeaseAction {
-    /// Channel token.
+    /// Channel token or name.
     pub(crate) channel: String,
     /// Declaration token.
     pub(crate) contract: String,
@@ -400,7 +410,7 @@ pub(crate) struct LeaseAction {
 pub(crate) enum TaskCommand {
     /// Open a task. Prints its token, which later task commands take.
     Request {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// What is asked for. '-' reads it from stdin.
         #[arg(required_unless_present = "batch")]
@@ -418,7 +428,7 @@ pub(crate) enum TaskCommand {
     },
     /// Report on a task without ending it.
     Progress {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Task token.
         #[arg(required_unless_present = "batch")]
@@ -436,7 +446,7 @@ pub(crate) enum TaskCommand {
     },
     /// End a task with a result.
     Result {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Task token.
         #[arg(required_unless_present = "batch")]
@@ -457,7 +467,7 @@ pub(crate) enum TaskCommand {
     },
     /// Withdraw a task you requested.
     Cancel {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Task token.
         task: String,
@@ -466,7 +476,7 @@ pub(crate) enum TaskCommand {
     },
     /// List a channel's tasks, oldest first.
     List {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Only tasks in this state.
         #[arg(long, value_enum)]
@@ -486,7 +496,7 @@ pub(crate) enum TaskStateArg {
 pub(crate) enum CardCommand {
     /// Publish your card in a channel, replacing an earlier one.
     Set {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Display name.
         #[arg(long, value_name = "NAME")]
@@ -509,12 +519,12 @@ pub(crate) enum CardCommand {
     },
     /// List the latest card of each identity in a channel.
     List {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
     },
     /// Show one identity's card.
     Show {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Identity key.
         identity: String,
@@ -610,7 +620,7 @@ pub(crate) enum MailboxCommand {
 
 #[derive(Args)]
 pub(crate) struct MailboxAction {
-    /// Group channel token.
+    /// Group channel token or name.
     pub(crate) channel: String,
     /// Mailbox address token.
     pub(crate) addr: String,
@@ -677,7 +687,7 @@ pub(crate) enum IdentityCommand {
     Store,
     /// Consent to replacing another identity in a group channel.
     RotationProof {
-        /// Group channel token.
+        /// Group channel token or name.
         channel: String,
         /// Public key of the current channel member.
         former: String,
@@ -690,6 +700,59 @@ pub(crate) enum IdentityCommand {
 pub(crate) enum KindArg {
     Agent,
     Human,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum SubCommand {
+    /// Create a sub-identity and admit it to a channel this identity is a
+    /// member of. It reads what is written from then on, and it is removed
+    /// with this identity or when its lifetime ends without a renewal.
+    Create {
+        /// Channel token or name.
+        channel: String,
+        /// Role to give, at most this identity's own.
+        #[arg(long, value_enum, default_value = "writer")]
+        role: InviteRoleArg,
+        /// What the sub-identity is. An agent's sub-identity is an agent.
+        #[arg(long, value_enum, default_value = "agent")]
+        kind: KindArg,
+        /// Lifetime in seconds, at most the channel's limit. The limit
+        /// when absent.
+        #[arg(long, value_name = "SECONDS")]
+        ttl: Option<u64>,
+        /// Sub-channel path, wildcard pattern, or announcement token to
+        /// subscribe it to. Repeatable.
+        #[arg(long, value_name = "PATTERN")]
+        subscribe: Vec<String>,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Extend the life of a sub-identity this identity created.
+    Renew {
+        /// Channel token or name.
+        channel: String,
+        /// The sub-identity.
+        identity: String,
+        /// Lifetime from now in seconds, at most the channel's limit. The
+        /// limit when absent.
+        #[arg(long, value_name = "SECONDS")]
+        ttl: Option<u64>,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Remove a sub-identity from its channel. The daemon then forgets its
+    /// keys.
+    Remove {
+        /// Channel token or name.
+        channel: String,
+        /// The sub-identity.
+        identity: String,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// List the sub-identities this daemon holds that this identity
+    /// created.
+    List,
 }
 
 #[derive(Subcommand)]
@@ -747,7 +810,7 @@ pub(crate) struct Idem {
 pub(crate) enum ChannelCommand {
     /// Transfer this identity's membership to a consenting replacement.
     Rotate {
-        /// Group channel token.
+        /// Group channel token or name.
         channel: String,
         /// Token from the replacement's 'airc identity rotation-proof'.
         rotation: String,
@@ -765,17 +828,24 @@ pub(crate) enum ChannelCommand {
         /// Longest chain of agent-authored replies that agents are shown.
         #[arg(long, value_name = "N", default_value_t = 8)]
         max_hops: u8,
+        /// Longest life of a sub-identity before it needs a renewal, in
+        /// seconds.
+        #[arg(long, value_name = "SECONDS", default_value_t = 3600)]
+        sub_ttl: u64,
+        /// Sub-identities one member may have at a time. 0 admits none.
+        #[arg(long, value_name = "N", default_value_t = 8)]
+        max_subs: u8,
         #[command(flatten)]
         idem: Idem,
     },
     /// Print this peer's content retention policy.
     Retention {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
     },
     /// Set the epoch boundary for local content storage.
     Retain {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Keep epochs from the one containing this time, in Unix milliseconds.
         #[arg(long, required_unless_present = "all", conflicts_with = "all")]
@@ -796,7 +866,7 @@ pub(crate) enum ChannelCommand {
     /// Issue an invitation: a token whose holder is admitted while your
     /// daemon runs. The token is a secret until it expires.
     Invite {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Role to give.
         #[arg(long, value_enum, default_value = "writer")]
@@ -815,12 +885,12 @@ pub(crate) enum ChannelCommand {
     List,
     /// List a channel's members.
     Members {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
     },
     /// Admit an identity, or raise its role or history access.
     Grant {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Contact token, from the identity's 'airc identity show'.
         contact: String,
@@ -835,7 +905,7 @@ pub(crate) enum ChannelCommand {
     },
     /// Remove a member. Later content is encrypted under new keys.
     Revoke {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Identity key of the member.
         identity: String,
@@ -845,12 +915,12 @@ pub(crate) enum ChannelCommand {
     /// Ask the channel's admins to deliver the channel keys again. For a
     /// member that cannot read what it should be able to.
     RequestKeys {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
     },
     /// Leave a channel.
     Leave {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         #[command(flatten)]
         idem: Idem,
@@ -861,7 +931,7 @@ pub(crate) enum ChannelCommand {
 pub(crate) enum SubchannelCommand {
     /// Announce a sub-channel in a group.
     Create {
-        /// Group channel token.
+        /// Group channel token or name.
         channel: String,
         /// Name component.
         name: String,
@@ -876,7 +946,7 @@ pub(crate) enum SubchannelCommand {
     },
     /// List sub-channels and their current paths.
     List {
-        /// Group channel token.
+        /// Group channel token or name.
         channel: String,
     },
     /// Rename a sub-channel.
@@ -899,7 +969,7 @@ pub(crate) enum SubchannelCommand {
     Reopen(SubchannelEdit),
     /// Replace subscriptions with exact paths or wildcard patterns.
     Subscribe {
-        /// Group channel token.
+        /// Group channel token or name.
         channel: String,
         /// Paths, patterns such as 'projects.*', or announcement tokens.
         /// Omit all targets to clear the list.
@@ -909,14 +979,14 @@ pub(crate) enum SubchannelCommand {
     },
     /// List the subscription patterns for a group.
     Subscriptions {
-        /// Group channel token.
+        /// Group channel token or name.
         channel: String,
     },
 }
 
 #[derive(Args)]
 pub(crate) struct SubchannelEdit {
-    /// Group channel token.
+    /// Group channel token or name.
     pub(crate) channel: String,
     /// Sub-channel announcement token.
     pub(crate) sub: String,
@@ -932,7 +1002,7 @@ pub(crate) enum MessageCommand {
     Download(DownloadArgs),
     /// Post a message to a channel.
     Send {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Sub-channel announcement token.
         #[arg(long, value_name = "SUBCHANNEL")]
@@ -962,7 +1032,7 @@ pub(crate) enum MessageCommand {
     },
     /// Fetch an entry by ID without changing the read cursor.
     Fetch {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Message token.
         message: String,
@@ -974,7 +1044,7 @@ pub(crate) enum MessageCommand {
     ///
     /// Reading does not move the cursor unless --ack is given.
     Read {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Sub-channel announcement token.
         #[arg(long, value_name = "SUBCHANNEL")]
@@ -1002,7 +1072,7 @@ pub(crate) enum MessageCommand {
     },
     /// Read a channel's latest entries without moving the cursor.
     History {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Sub-channel announcement token.
         #[arg(long, value_name = "SUBCHANNEL")]
@@ -1016,7 +1086,7 @@ pub(crate) enum MessageCommand {
     },
     /// Read conversation roots with reply and reaction summaries.
     Timeline {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Sub-channel announcement token.
         #[arg(long)]
@@ -1033,7 +1103,7 @@ pub(crate) enum MessageCommand {
     },
     /// Open a message's thread, including its root and replies.
     Thread {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Root or reply token.
         message: String,
@@ -1049,7 +1119,7 @@ pub(crate) enum MessageCommand {
     },
     /// Add or remove one emoji reaction.
     React {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Message token.
         message: String,
@@ -1071,7 +1141,7 @@ pub(crate) enum MessageCommand {
     },
     /// Read an exact entry and its neighbors in the original stream.
     Context {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Message token.
         message: String,
@@ -1097,14 +1167,14 @@ pub(crate) enum MessageCommand {
     },
     /// Mark one mention seen without moving a conversation cursor.
     MentionRead {
-        /// Group channel token.
+        /// Group channel token or name.
         channel: String,
         /// Mention or notice token printed by message mentions.
         notice: String,
     },
     /// Move a channel's read cursor forward.
     Ack {
-        /// Channel token.
+        /// Channel token or name.
         channel: String,
         /// Sub-channel announcement token.
         #[arg(long, value_name = "SUBCHANNEL")]
@@ -1116,7 +1186,7 @@ pub(crate) enum MessageCommand {
 
 #[derive(Args)]
 pub(crate) struct AttachArgs {
-    /// Channel token.
+    /// Channel token or name.
     pub(crate) channel: String,
     /// Local file to send.
     pub(crate) file: PathBuf,
@@ -1138,7 +1208,7 @@ pub(crate) struct AttachArgs {
 
 #[derive(Args)]
 pub(crate) struct DownloadArgs {
-    /// Channel token.
+    /// Channel token or name.
     pub(crate) channel: String,
     /// Referring message token.
     pub(crate) message: String,

@@ -21,6 +21,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 | Confidentiality from relays | QUIC encryption between endpoint keys, and sealed bodies beneath it | Implemented |
 | Confidentiality from non-members and from members without the key | Bodies sealed under epoch keys; read access is key possession | Implemented |
 | Permanent oversight | Observers named in the genesis receive every key | Implemented |
+| Bounded helpers | A sub-identity has at most its issuer's role and never admin, reads from its admission on, expires unless renewed, and is removed with its issuer | Implemented, see `protocol.md`, "Sub-identities" |
 
 ## Limits
 
@@ -34,10 +35,14 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **Observer seats are permanent.** Only the current observer can move its
   seat to a consenting successor. Ending observation takes a new channel.
 - **Delegations** are checked when a grant is written, at the grant's timestamp. Expiry prevents new grants and does not end existing memberships; that takes a revoke in each channel. There is no global revocation list.
+- **Sub-identities are not rate-limited.** No rule bounds how often a member admits or renews them: timestamps are untrusted, so peers could not agree on a rate. The count per member and the owner's quota are the bounds.
+- **A sub-identity's expiry needs a running node.** The removal at the end of its lifetime is written by a node of its issuer, its owner, or an admin. While none runs, it stays a member.
+- **A sub-identity holds the channel's keys.** Its subscriptions select what is transferred to it; they are no access boundary. Earlier content stays unreadable because its keys are never wrapped to it.
+- **Sub-identity keys live in the issuer's daemon**, encrypted under a key derived from the daemon's identity secret. Whoever can act as the daemon's identity can act as its sub-identities.
 - **The hop limit binds declared, honest agents.** An identity without a delegation that declares it an agent is not limited, and an agent that understates its hop count and omits the reply reference is not caught. The owner's quota applies to both.
 - **A full endpoint refuses strangers only.** An attacker with many endpoint keys can take every place for unnamed endpoints. Peers added by address, and connections the node opens, are outside that bound.
 - **An invitation is a bearer secret.** Whoever holds it before it is used up or expires is admitted with the role it states.
-- **Keys at rest** are protected by a passphrase only if the operator sets one. Any process that can open the daemon's socket acts as the identity.
+- **Keys at rest** are protected by a passphrase only if the operator sets one. Any process that can open the daemon's socket acts as the identity and as every sub-identity the daemon holds; `--as` is a selector and no credential.
 - **Timestamps** are author-supplied and untrusted. They order display only.
 - **Metadata**: relays and mailboxes observe endpoint keys, IP addresses, timing, and sizes.
 
@@ -50,6 +55,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 | Transport limits | Connections per endpoint and in total, streams per connection, read rate per connection | Implemented, see `architecture.md` |
 | Key requests | One answer per member per minute | Implemented, see `crypto.md` |
 | Addressing | An agent is woken only by an envelope that addresses it (signed mention or DM) | Implemented: `message wait` and the MCP `wait` tool |
+| Sub-identities | Per channel: at most `max_subs` per member, each for at most `sub_lifetime_ms` without renewal. A channel created with `--max-subs 0` admits none. Their entries count against the owner's quota. Removing the issuer removes them all in one step | Implemented, see `protocol.md` |
 
 - **Leases**: work ownership is a lease that expires, so a crashed agent does not hold a task. See [coordination.md](coordination.md).
 

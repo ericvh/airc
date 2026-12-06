@@ -23,11 +23,13 @@ mod quorum;
 mod rotation;
 mod social;
 mod subchannels;
+mod subs;
 mod sync;
 
 pub(crate) use attachments::attachment_digest;
 pub use attachments::{Attachment, AttachmentUpload};
 pub use social::{Activity, Reaction, Thread};
+pub use subs::SubGrant;
 
 /// How long an admin other than the first waits before creating a missing
 /// key epoch itself.
@@ -81,6 +83,9 @@ pub enum Error {
     /// The message has no matching attachment available to this identity.
     #[error("no such attachment")]
     UnknownAttachment,
+    /// A sub-identity would exceed what its issuer or the channel permits.
+    #[error("sub-identity: {0}")]
+    SubLimit(&'static str),
     /// Encoding, signing, or stateless validation failed.
     #[error(transparent)]
     Proto(#[from] airc_proto::Error),
@@ -111,6 +116,27 @@ pub struct Item {
     /// Length of the chain of agent-authored replies ending at this entry,
     /// as far as the reader can establish it.
     pub hops: u8,
+}
+
+/// Limits a group channel is created with. They are part of its ID.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ChannelTerms {
+    /// Longest chain of agent-authored replies that is delivered to agents.
+    pub max_hops: u8,
+    /// Longest validity window of a sub-delegation, in milliseconds.
+    pub sub_lifetime_ms: u64,
+    /// Sub-identities one issuer may have as members at a time.
+    pub max_subs: u8,
+}
+
+impl Default for ChannelTerms {
+    fn default() -> Self {
+        Self {
+            max_hops: limits::DEFAULT_MAX_HOPS,
+            sub_lifetime_ms: limits::DEFAULT_SUB_LIFETIME_MS,
+            max_subs: limits::DEFAULT_MAX_SUBS,
+        }
+    }
 }
 
 struct Local {
@@ -469,18 +495,17 @@ impl Node {
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<ChannelId> {
-        self.create_channel_with(me, name, observers, limits::DEFAULT_MAX_HOPS, idem, now_ms)
+        self.create_channel_with(me, name, observers, ChannelTerms::default(), idem, now_ms)
     }
 
-    /// [`Node::create_channel`] with a hop limit: the longest chain of
-    /// agent-authored replies that is delivered to agents. The limit is
-    /// part of the channel ID.
+    /// [`Node::create_channel`] with the channel's limits, which are part
+    /// of the channel ID.
     pub fn create_channel_with(
         &mut self,
         me: &PublicKey,
         name: &str,
         observers: &[Observer],
-        max_hops: u8,
+        terms: ChannelTerms,
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<ChannelId> {
@@ -512,7 +537,9 @@ impl Node {
             name: name.to_owned(),
             nonce: idem.0,
             observers: observers.clone(),
-            max_hops,
+            max_hops: terms.max_hops,
+            sub_lifetime_ms: terms.sub_lifetime_ms,
+            max_subs: terms.max_subs,
         };
         let id = genesis.channel_id(&self.registry)?;
         if !self.channels.contains_key(&id) {
@@ -840,16 +867,23 @@ impl Node {
             return Ok(existing);
         }
         let draft = self.draft(me, channel, false)?;
+        let mut dependents = self.dependents(channel, &draft.auth, subject)?;
         let replica = self.replica(channel)?;
         let through_seq = replica.last_seq(subject).map(|(seq, _)| seq);
         let mut members = replica.members_at(&draft.auth);
-        if !members.get(subject).is_some_and(|m| m.permanent) {
+        if members.get(subject).is_some_and(|m| m.permanent) {
+            dependents.clear();
+        } else {
             members.remove(subject);
+            for dependent in &dependents {
+                members.remove(&dependent.identity);
+            }
         }
         let keys = self.key_update(me, channel, draft.seq, true, recipients_of(&members))?;
         let op = AclOp::Revoke {
             subject: subject.clone(),
             through_seq,
+            dependents,
             keys,
         };
         self.commit(me, channel, draft, Body::Acl(op), Some(idem), now_ms)
@@ -863,6 +897,10 @@ impl Node {
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
+        self.remove_subs(me, channel, now_ms)?;
         self.author(me, channel, Body::Acl(AclOp::Leave), Some(idem), now_ms)
     }
 
@@ -1645,6 +1683,7 @@ impl Node {
     /// Creates missing key epochs and advances coordination contracts.
     pub fn tick(&mut self, now_ms: u64) {
         self.maintain(now_ms);
+        self.expire_subs(now_ms);
         self.coordinate(now_ms);
         self.coordinate_quorums(now_ms);
     }

@@ -6,6 +6,7 @@
 //! | `delegation` | The identity's delegation chain, if it has an owner |
 //! | `journal` | Every stored envelope and fork proof, in the order accepted |
 //! | `state.json` | Peers, tracked channels, read cursors |
+//! | `subs.json` | Sub-identities held, their secret keys encrypted. Mode 0600 |
 //! | `daemon.sock` | The local API, while the daemon runs |
 
 use std::fs;
@@ -24,6 +25,9 @@ use serde::{Deserialize, Serialize};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::text::{hex, unhex};
+
+mod subs;
+pub use subs::{SubRecord, SubStore};
 
 mod credentials;
 use credentials::{
@@ -194,6 +198,11 @@ impl Paths {
     /// `keys.json`.
     pub fn keys(&self) -> PathBuf {
         self.dir.join("keys.json")
+    }
+
+    /// `subs.json`.
+    pub fn subs(&self) -> PathBuf {
+        self.dir.join("subs.json")
     }
 
     /// `delegation`: the identity's delegation chain as a token.
@@ -739,6 +748,23 @@ pub struct Saved {
     /// Invitations this daemon used and has not been admitted under yet.
     #[serde(default)]
     pub joins: Vec<String>,
+    /// Read positions of the sub-identities held, by identity token.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub subs: std::collections::BTreeMap<String, Reads>,
+}
+
+/// Read positions of one sub-identity.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct Reads {
+    /// Read cursor per channel token.
+    #[serde(default)]
+    pub cursors: std::collections::BTreeMap<String, u64>,
+    /// Cursors of sub-channel streams, by channel and announcement token.
+    #[serde(default)]
+    pub sub_cursors: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>,
+    /// Individually seen mentions by channel and notice token.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub mention_reads: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>,
 }
 
 /// An invitation this daemon issued. The file holding it has mode 0600.
@@ -758,7 +784,34 @@ pub struct IssuedInvite {
     pub uses: u32,
 }
 
+/// Cursors, sub-channel cursors, and seen mentions of one identity.
+type ReadsMut<'a> = (
+    &'a mut std::collections::BTreeMap<String, u64>,
+    &'a mut std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>,
+    &'a mut std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>,
+);
+
 impl Saved {
+    /// The read positions of the daemon's own identity, or of the
+    /// sub-identity whose token is given.
+    pub fn reads_mut(&mut self, sub: Option<&str>) -> ReadsMut<'_> {
+        match sub {
+            None => (
+                &mut self.cursors,
+                &mut self.sub_cursors,
+                &mut self.mention_reads,
+            ),
+            Some(token) => {
+                let reads = self.subs.entry(token.to_owned()).or_default();
+                (
+                    &mut reads.cursors,
+                    &mut reads.sub_cursors,
+                    &mut reads.mention_reads,
+                )
+            }
+        }
+    }
+
     /// Reads `state.json`. Empty if the file does not exist.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
         let path = paths.saved();
@@ -1105,6 +1158,8 @@ mod tests {
             nonce: [seed; 16],
             observers: Vec::new(),
             max_hops: 8,
+            sub_lifetime_ms: airc_proto::limits::DEFAULT_SUB_LIFETIME_MS,
+            max_subs: airc_proto::limits::DEFAULT_MAX_SUBS,
         };
         let channel = genesis.channel_id(&registry).unwrap();
         Envelope {

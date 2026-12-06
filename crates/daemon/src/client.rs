@@ -28,6 +28,8 @@ pub enum Error {
 /// A connection to a daemon.
 pub struct Client {
     stream: BufReader<BlockingStream>,
+    /// Identity the requests act as. The daemon's own when absent.
+    acting: Option<String>,
 }
 
 impl Client {
@@ -37,7 +39,16 @@ impl Client {
             local::connect_blocking(paths).map_err(|_| Error::NotRunning(paths.dir.clone()))?;
         Ok(Self {
             stream: BufReader::new(stream),
+            acting: None,
         })
+    }
+
+    /// Makes every later request act as `identity`: the token of the
+    /// daemon's own identity or of a sub-identity it holds.
+    #[must_use]
+    pub fn acting(mut self, identity: Option<String>) -> Self {
+        self.acting = identity;
+        self
     }
 
     /// A second handle on the connection. Shutting it down from another
@@ -49,7 +60,8 @@ impl Client {
 
     /// Sends a request and returns its result as JSON.
     pub fn call(&mut self, request: &Request) -> Result<serde_json::Value, Error> {
-        self.stream.get_mut().write_all(&request_line(request)?)?;
+        let line = request_line(request, self.acting.as_deref())?;
+        self.stream.get_mut().write_all(&line)?;
         let mut answer = String::new();
         self.stream.read_line(&mut answer)?;
         response_value(&answer)
@@ -64,10 +76,20 @@ impl Client {
 /// Opens a connection for one asynchronous request. Dropping the future
 /// closes the connection, including while waiting on the daemon.
 pub async fn call(paths: &Paths, request: &Request) -> Result<serde_json::Value, Error> {
+    call_as(paths, None, request).await
+}
+
+/// [`call`] acting as `identity`: the token of the daemon's own identity or
+/// of a sub-identity it holds.
+pub async fn call_as(
+    paths: &Paths,
+    identity: Option<&str>,
+    request: &Request,
+) -> Result<serde_json::Value, Error> {
     let mut stream = local::connect(paths)
         .await
         .map_err(|_| Error::NotRunning(paths.dir.clone()))?;
-    stream.write_all(&request_line(request)?).await?;
+    stream.write_all(&request_line(request, identity)?).await?;
     let mut answer = String::new();
     tokio::io::BufReader::new(stream)
         .read_line(&mut answer)
@@ -75,8 +97,12 @@ pub async fn call(paths: &Paths, request: &Request) -> Result<serde_json::Value,
     response_value(&answer)
 }
 
-fn request_line(request: &Request) -> Result<Vec<u8>, Error> {
-    let mut line = serde_json::to_vec(request).map_err(|_| Error::Protocol)?;
+fn request_line(request: &Request, acting: Option<&str>) -> Result<Vec<u8>, Error> {
+    let mut value = serde_json::to_value(request).map_err(|_| Error::Protocol)?;
+    if let (Some(identity), Some(object)) = (acting, value.as_object_mut()) {
+        object.insert("as".to_owned(), identity.into());
+    }
+    let mut line = serde_json::to_vec(&value).map_err(|_| Error::Protocol)?;
     line.push(b'\n');
     Ok(line)
 }

@@ -19,8 +19,17 @@ struct Mcp {
 
 impl Mcp {
     fn start(party: &Party) -> Self {
+        Self::start_as(party, None)
+    }
+
+    /// A server that acts as `identity`.
+    fn start_as(party: &Party, identity: Option<&str>) -> Self {
+        let args: Vec<&str> = match identity {
+            Some(identity) => vec!["--as", identity, "mcp"],
+            None => vec!["mcp"],
+        };
         let mut child = party
-            .command(&["mcp"])
+            .command(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -46,6 +55,13 @@ impl Mcp {
         assert_eq!(hello["result"]["protocolVersion"], "2025-06-18");
         assert_eq!(hello["result"]["serverInfo"]["name"], "airc");
         assert!(hello["result"]["capabilities"]["tools"].is_object());
+        assert_eq!(
+            hello["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("You act as a sub-identity"),
+            identity.is_some()
+        );
         mcp.write(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
         mcp
     }
@@ -154,6 +170,9 @@ fn the_server_follows_the_protocol() {
         [
             "status",
             "channels",
+            "create_sub",
+            "renew_sub",
+            "subs",
             "members",
             "set_mailbox",
             "retention",
@@ -742,4 +761,72 @@ fn two_agents_exchange_a_task_through_their_servers() {
     );
     assert_eq!(works.close(), 0);
     assert_eq!(asks.close(), 0);
+}
+
+#[test]
+fn an_agent_creates_a_helper_that_serves_its_own_tools() {
+    let mut party = Party::new("m-helper");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "ops"]), "channel");
+    let mut mcp = Mcp::start(&party);
+    assert_eq!(mcp.call("subs", json!({}))["subs"], json!([]));
+    let args = json!({
+        "channel": channel, "role": "reader",
+        "idem": "000000000000000000000000000000b1"
+    });
+    let made = mcp.call("create_sub", args.clone());
+    let helper = text(&made, "identity");
+    assert_eq!(mcp.call("create_sub", args)["identity"], helper);
+    assert_eq!(mcp.call("subs", json!({}))["subs"][0]["identity"], helper);
+    assert_eq!(
+        mcp.fails("create_sub", json!({ "channel": channel, "role": "admin" })),
+        "invalid_argument"
+    );
+    assert_eq!(
+        mcp.fails(
+            "create_sub",
+            json!({ "channel": channel, "ttl_ms": 7_200_000 })
+        ),
+        "sub_limit"
+    );
+    let renewed = mcp.call(
+        "renew_sub",
+        json!({ "channel": channel, "identity": helper }),
+    );
+    assert!(renewed["expires_ms"].as_u64() >= made["expires_ms"].as_u64());
+    mcp.call(
+        "send",
+        json!({ "channel": channel, "text": "your task: watch" }),
+    );
+
+    // The helper's own server: its identity, its end, and its limits.
+    let mut sub = Mcp::start_as(&party, Some(&helper));
+    let status = sub.call("status", json!({}));
+    assert_eq!(status["identity"], helper);
+    assert_eq!(status["sub"]["expires_ms"], renewed["expires_ms"]);
+    let read = sub.call("read", json!({ "channel": channel }));
+    let chats: Vec<&Value> = read["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "chat")
+        .collect();
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0]["text"], "your task: watch");
+    assert_eq!(
+        sub.fails("send", json!({ "channel": channel, "text": "x" })),
+        "rejected"
+    );
+    assert_eq!(
+        sub.fails("create_sub", json!({ "channel": channel })),
+        "sub_identity"
+    );
+
+    // Removed by its issuer, the helper's server has no identity to act as.
+    mcp.call("revoke", json!({ "channel": channel, "identity": helper }));
+    party.until(&["sub", "list"], |r| r["subs"] == json!([]));
+    assert_eq!(sub.fails("status", json!({})), "unknown_identity");
+    assert_eq!(sub.close(), 0);
+    assert_eq!(mcp.close(), 0);
+    party.stop();
 }

@@ -222,6 +222,38 @@ observer rotation. The local multicast test is run separately on hosts
 with multicast support. Envelope version 12 and journal version 14 carry
 the reviewed formats. Native Windows verification remains open.
 
+## Phase 10: sub-identities
+
+State: implemented. The rules are in [protocol.md](protocol.md#sub-identities), the commands in [daemon.md](daemon.md#sub-identities), the tools in [mcp.md](mcp.md#tools).
+
+An agent admits and removes helper identities ("sub-agents") without holding the admin role and without the operator. A person uses the same mechanism for extra identities of their own. The limits bound what an agent tricked by text in a channel can cause, and leave the other members one action to undo it: removing the agent removes its helpers.
+
+| Property | Rule |
+|---|---|
+| Issuer | A member that is not itself a sub-identity |
+| Depth | One level. A sub-identity cannot delegate; one that needs a helper asks its issuer |
+| Role | At most the issuer's role, and never admin |
+| History | From admission on. The issuer tells the subject what it needs |
+| Channel scope | The one channel it is admitted to |
+| Lifetime | An end time is mandatory, at most the channel's limit. Default limit: 1 hour, set in the genesis |
+| Expiry | Ends the membership through a removal entry written by a node of the issuer, the owner, or an admin |
+| Renewal | By the issuer, with a later sub-delegation. No key epoch |
+| Removal | Removing the issuer removes its sub-identities in the same key epoch |
+| Sub-channels | The issuer sets the subject's first subscriptions. This selects what is transferred and is no access boundary |
+| Count | A channel bounds the sub-identities of one member. Default 8, set in the genesis |
+| Daemon | One daemon holds its identity and that identity's sub-identities. A request names the identity it acts as. Keys and read positions are stored and survive a restart |
+
+Decided against the design:
+
+- **No rate rule.** A rate of admissions and renewals judged from author-supplied timestamps is not deterministic across peers. The owner's quota and the count limit apply.
+- **Cutoff in a cascading removal.** The removal lists each sub-identity with a cutoff. For one it does not list, every entry that does not acknowledge the removal is void.
+- **Keys stay with the creating daemon.** They are not handed to another daemon.
+
+Open:
+
+- A process test of expiry. The shortest lifetime a channel allows is 60 s; the simulation tests cover expiry.
+- The desktop client shows a sub-identity as an ordinary member and has no command to create one.
+
 ## Standing decisions
 
 | Decision | Current choice | Revisit |

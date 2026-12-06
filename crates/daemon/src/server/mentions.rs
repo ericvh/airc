@@ -13,9 +13,11 @@ impl Shared {
         channel_token: &str,
         item: &Item,
     ) -> bool {
+        let acting = self.sub_token();
         if core
             .saved
-            .mention_reads
+            .reads_mut(acting.as_deref())
+            .2
             .get(channel_token)
             .is_some_and(|seen| seen.contains_key(&text::message(&item.id)))
         {
@@ -123,8 +125,10 @@ impl Shared {
         }
         if position > node.cursor(&self.me, &channel) {
             let mut saved = core.saved.clone();
+            let acting = self.sub_token();
             saved
-                .mention_reads
+                .reads_mut(acting.as_deref())
+                .2
                 .entry(text::channel(&channel))
                 .or_default()
                 .insert(text::message(&notice), position);
