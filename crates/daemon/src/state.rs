@@ -439,7 +439,7 @@ impl Saved {
 }
 
 /// First bytes of a journal: a name and the format version.
-const JOURNAL_HEADER: &[u8] = b"airc-journal 1\n";
+const JOURNAL_HEADER: &[u8] = b"airc-journal 2\n";
 
 /// Largest record: a fork proof of two envelopes at the payload limit, with
 /// room for signatures and framing.

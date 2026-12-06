@@ -765,11 +765,18 @@ fn an_observer_reads_everything_and_cannot_be_removed() {
         .node(&a)
         .create_channel(&alice, "ops", std::slice::from_ref(&observer), idem(1), NOW)
         .unwrap();
-    let plain = world
+    // A retry with the same key is the same channel; another key makes
+    // another channel.
+    let retried = world
         .node(&a)
-        .create_channel(&alice, "ops", &[], idem(1), NOW)
+        .create_channel(&alice, "ops", std::slice::from_ref(&observer), idem(1), NOW)
         .unwrap();
-    assert_ne!(channel, plain, "observers are part of the channel ID");
+    let other = world
+        .node(&a)
+        .create_channel(&alice, "ops", std::slice::from_ref(&observer), idem(2), NOW)
+        .unwrap();
+    assert_eq!(channel, retried);
+    assert_ne!(channel, other);
 
     world.say(&a, &alice, &channel, "one");
     world.node(&h).join(&channel);
@@ -1689,6 +1696,28 @@ fn a_delegated_creator_is_recorded_under_its_owner() {
     world.node(&b).join(&channel);
     world.say(&a, &agent, &channel, "made by an agent");
     world.settle();
+    // A retried creation finds the channel by its key, even after the
+    // creator's delegation was replaced.
+    let renewed = Delegation {
+        issuer: owner.clone(),
+        subject: agent.clone(),
+        kind: ParticipantKind::Agent,
+        may_delegate: false,
+        channels: ChannelScope::Any,
+        not_before_ms: 1,
+        not_after_ms: None,
+    };
+    let renewed =
+        vec![Signed::seal(&renewed, &key("owner of maker").0, &Registry::default()).unwrap()];
+    world
+        .node(&a)
+        .set_delegation(&agent, &renewed, NOW)
+        .unwrap();
+    let again = world
+        .node(&a)
+        .create_channel(&agent, "ops", &[], idem(1), NOW)
+        .unwrap();
+    assert_eq!(again, channel);
     let member = world.node(&b).members(&channel).unwrap()[&agent].clone();
     assert_eq!(
         (member.owner, member.kind, member.permanent),
@@ -1725,4 +1754,6 @@ fn a_delegated_creator_is_recorded_under_its_owner() {
         node.create_channel(&limited, "mine", &[], idem(2), NOW),
         Err(Error::Rejected(Reject::Chain))
     ));
+    // Nothing is kept of the channel that was not created.
+    assert_eq!(node.channels().count(), 0);
 }

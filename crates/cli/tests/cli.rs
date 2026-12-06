@@ -270,7 +270,7 @@ fn an_agent_acts_under_its_owners_delegation() {
     let forged = airc_daemon::text::contact(&theirs.identity, &theirs.kem, &chain);
     assert_eq!(
         admin.error(&["channel", "grant", &channel, &forged]),
-        ("rejected".into(), 1)
+        ("delegation".into(), 1)
     );
 
     // A running daemon takes up a new delegation at once.
@@ -620,7 +620,12 @@ fn tasks_are_requested_reported_and_listed() {
     let (out, _, _) = alice.plain(&["--plain", "task", "list", &channel], None);
     let rows: Vec<Vec<&str>> = out.lines().map(|line| line.split('\t').collect()).collect();
     assert_eq!(rows.len(), 3);
-    assert!(rows.iter().all(|row| row.len() == 9));
+    assert!(rows.iter().all(|row| row.len() == 10));
+    // Who ended each task: the worker, the requester, the worker.
+    assert_eq!(
+        (rows[0][9], rows[1][9], rows[2][9]),
+        (bob_id.as_str(), alice_id.as_str(), bob_id.as_str())
+    );
     assert_eq!(
         (rows[0][0], rows[0][1], rows[0][2], rows[0][6], rows[0][8]),
         (
@@ -651,7 +656,43 @@ fn tasks_are_requested_reported_and_listed() {
         ("unknown_channel".into(), 1)
     );
     let usage = bob.run(&["task", "request", &channel]);
-    assert_eq!(usage.status.code(), Some(2));
+    assert_eq!((usage.status.code(), usage.stdout.len()), (Some(2), 0));
+    // With --json a usage error is a result object too.
+    assert_eq!(
+        bob.error(&["task", "request", &channel]),
+        ("usage".into(), 2)
+    );
+    assert_eq!(bob.error(&["no-such-command"]), ("usage".into(), 2));
+    // A report needs a task: a chat entry is none.
+    let chat = text(
+        &alice.json(&["message", "send", &channel, "plain talk"]),
+        "id",
+    );
+    bob.until(&["message", "read", &channel, "--after", "0"], |r| {
+        r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == chat.as_str())
+    });
+    assert_eq!(
+        bob.error(&["task", "progress", &channel, &chat, "x"]),
+        ("not_found".into(), 1)
+    );
+    assert_eq!(
+        bob.error(&["task", "result", &channel, &chat, "x"]),
+        ("not_found".into(), 1)
+    );
+    // A reader that closes the pipe early is no failure.
+    let mut child = bob
+        .command(&["schema"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let closed = child.wait_with_output().unwrap();
+    assert_eq!((closed.status.code(), closed.stderr.len()), (Some(0), 0));
     let (_, err, exit) = bob.plain(&["task", "cancel", &channel, &third], None);
     assert!(err.starts_with("airc: ") && exit == 1);
 }
@@ -681,8 +722,10 @@ fn cards_describe_identities() {
     ]);
     bob.json(&[
         "card", "set", &channel, "--name", "Counter", "--kind", "agent", "--model", "m-1",
-        "--skill", "count", "--skill", "sum",
+        "--skill", "count", "--skill", "sum,all",
     ]);
+    let (out, _, _) = bob.plain(&["--plain", "card", "show", &channel, &bob_id], None);
+    assert_eq!(out.trim_end().split('\t').nth(6), Some("count,sum\\,all"));
     // A later card replaces the earlier one.
     bob.json(&[
         "card",
@@ -802,7 +845,9 @@ fn reading_within_a_budget_bulk_input_and_plain_output() {
         &["--plain", "message", "send", &channel, "--batch"],
         Some("{}\n{\"text\":\"four\"}\n"),
     );
-    assert!(out.starts_with("msg:") && out.lines().count() == 1);
+    // A failed record keeps its line.
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines.len() == 2 && lines[0] == "-" && lines[1].starts_with("msg:"));
     assert!(err.starts_with("airc: record 1: ") && exit == 1);
     let tasks = "{\"text\":\"a\"}\n{\"text\":\"b\"}\n";
     let (out, _, exit) = alice.plain(
@@ -900,6 +945,49 @@ fn reading_within_a_budget_bulk_input_and_plain_output() {
     let last = rows.iter().rev().find(|row| row[6] == "chat").unwrap();
     assert_eq!(last[10], "tab\\there\\nnext \\\\ line");
     assert_eq!((last[4], last[8], last[9]), ("-", "no", "-"));
+    // Nothing a terminal or a line reader acts on leaves a field raw.
+    let hostile = "a\u{1b}[2Jb\u{85}c\u{2028}d\u{202e}e\u{7}\rf";
+    alice.plain(&["message", "send", &channel, "-"], Some(hostile));
+    bob.until(&["message", "read", &channel, "--after", "0"], |r| {
+        r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["text"] == hostile)
+    });
+    let (out, _, _) = bob.plain(
+        &["--plain", "message", "read", &channel, "--after", "0"],
+        None,
+    );
+    assert_eq!(
+        out.lines().last().unwrap().split('\t').nth(10),
+        Some("a\\u{1b}[2Jb\\u{85}c\\u{2028}d\\u{202e}e\\u{7}\\rf")
+    );
+    assert!(
+        !out.chars()
+            .any(|c| c != '\t' && c != '\n' && (c.is_control() || c == '\u{2028}'))
+    );
+    // In text output a further line of an entry is marked as one.
+    alice.plain(
+        &["message", "send", &channel, "-"],
+        Some("first\n  999  FORGED\u{1b}[0m"),
+    );
+    bob.until(&["message", "read", &channel, "--after", "0"], |r| {
+        r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["text"].as_str().unwrap().starts_with("first\n"))
+    });
+    let (out, _, _) = bob.plain(&["message", "read", &channel, "--after", "0"], None);
+    assert!(
+        out.contains("first\n      |   999  FORGED\u{fffd}[0m"),
+        "{out}"
+    );
+    assert_eq!(
+        bob.error(&["message", "read", &channel, "--limit", "0"]).0,
+        "invalid_argument"
+    );
     let (out, _, _) = bob.plain(&["--plain", "channel", "list"], None);
     let row: Vec<&str> = out.trim_end().split('\t').collect();
     assert_eq!(

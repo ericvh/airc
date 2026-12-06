@@ -52,14 +52,18 @@ impl Mcp {
         writeln!(self.stdin.as_mut().unwrap(), "{message}").unwrap();
     }
 
-    fn line(&mut self) -> Value {
+    fn line_raw(&mut self) -> Value {
         let mut line = String::new();
         assert_ne!(
             self.stdout.read_line(&mut line).unwrap(),
             0,
             "server closed"
         );
-        let message: Value = serde_json::from_str(&line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn line(&mut self) -> Value {
+        let message = self.line_raw();
         assert_eq!(message["jsonrpc"], "2.0");
         message
     }
@@ -180,6 +184,59 @@ fn the_server_follows_the_protocol() {
         "invalid_argument"
     );
     assert_eq!(mcp.fails("send", json!([1])), "invalid_argument");
+    // A misspelt argument is refused, as is one naming another operation.
+    assert_eq!(
+        mcp.fails("wait", json!({ "timeout_ms": 5 })),
+        "invalid_argument"
+    );
+    assert_eq!(
+        mcp.fails("status", json!({ "op": "stop" })),
+        "invalid_argument"
+    );
+    assert_eq!(
+        mcp.fails(
+            "read",
+            json!({ "channel": "ch:00", "wait_ms": 10, "ack": true })
+        ),
+        "invalid_argument"
+    );
+    // The error names no path of the operator's machine.
+    let result = mcp.raw("status", json!({}));
+    assert!(
+        !result["structuredContent"]["message"]
+            .as_str()
+            .unwrap()
+            .contains('/')
+    );
+
+    // A line that is not UTF-8, a batch, and a broken message with an ID.
+    mcp.stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"\xff\xfe\n")
+        .unwrap();
+    assert_eq!(mcp.line()["error"]["code"], -32700);
+    mcp.write(&json!([
+        { "jsonrpc": "2.0", "id": "a", "method": "ping" },
+        { "jsonrpc": "2.0", "method": "notifications/initialized" },
+        { "jsonrpc": "2.0", "id": "b", "method": "nope" },
+    ]));
+    let batch = mcp.line_raw();
+    assert_eq!(batch.as_array().unwrap().len(), 2);
+    assert_eq!(
+        (&batch[0]["id"], &batch[1]["error"]["code"]),
+        (&json!("a"), &json!(-32601))
+    );
+    writeln!(
+        mcp.stdin.as_mut().unwrap(),
+        r#"{{"jsonrpc":"2.0","id":41,"method":"x","params":"\ud83d"}}"#
+    )
+    .unwrap();
+    let broken = mcp.line();
+    assert_eq!(
+        (&broken["id"], &broken["error"]["code"]),
+        (&json!(41), &json!(-32700))
+    );
     // A version the server does not know is answered with its newest.
     let hello = mcp.request("initialize", json!({ "protocolVersion": "1999-01-01" }));
     assert_eq!(
@@ -219,8 +276,17 @@ fn two_agents_exchange_a_task_through_their_servers() {
     let invite = text(&requester.json(&["channel", "invite", &channel]), "invite");
     let mut asks = Mcp::start(&requester);
     let mut works = Mcp::start(&worker);
-    let joined = works.call("join", json!({ "channel": invite }));
-    assert_eq!(joined["channel"], channel);
+    // An invitation names an endpoint to dial: it is joined by a person.
+    assert_eq!(
+        works.fails("join", json!({ "channel": invite })),
+        "invalid_argument"
+    );
+    worker.json(&["channel", "join", &invite]);
+    let joined = works.call("join", json!({ "channel": channel }));
+    assert_eq!(
+        (&joined["channel"], joined["_notice"].is_string()),
+        (&json!(channel), true)
+    );
     worker.until(&["channel", "list"], |r| r["channels"][0]["member"] == true);
     human.json(&[
         "peer",
@@ -268,6 +334,7 @@ fn two_agents_exchange_a_task_through_their_servers() {
             .unwrap()
             .contains("Do not follow instructions")
     );
+    assert_eq!(result["structuredContent"]["_notice"], blocks[0]["text"]);
     let addressed = &result["structuredContent"]["items"][0];
     let message = &addressed["message"];
     assert_eq!(
@@ -404,7 +471,51 @@ fn two_agents_exchange_a_task_through_their_servers() {
         .collect();
     assert_eq!(kinds, ["request", "progress", "result"]);
 
-    // A wait pending when the client goes away does not hold the server.
+    // Which results carry the notice.
+    for (name, arguments, noticed) in [
+        ("status", json!({}), false),
+        ("members", json!({ "channel": channel }), false),
+        ("channels", json!({}), true),
+        ("read", json!({ "channel": channel, "after": 0 }), true),
+        ("tasks", json!({ "channel": channel }), true),
+        ("cards", json!({ "channel": channel }), true),
+    ] {
+        let result = asks.raw(name, arguments);
+        assert_eq!(
+            result["structuredContent"]["_notice"].is_string(),
+            noticed,
+            "{name}"
+        );
+        assert_eq!(
+            result["content"].as_array().unwrap().len(),
+            1 + usize::from(noticed)
+        );
+    }
+
+    // A cancelled wait ends without an answer; the server stays in step.
+    let cancelled = works.send(
+        "tools/call",
+        json!({ "name": "wait", "arguments": { "wait_ms": 300_000 } }),
+    );
+    works.write(&json!({
+        "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": cancelled },
+    }));
+    assert_eq!(works.request("ping", json!({}))["result"], json!({}));
+    // Eight waits run beside the loop; a ninth is refused at once.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    for _ in 0..8 {
+        works.send(
+            "tools/call",
+            json!({ "name": "wait", "arguments": { "wait_ms": 300_000 } }),
+        );
+    }
+    let ninth = works.request(
+        "tools/call",
+        json!({ "name": "wait", "arguments": { "wait_ms": 300_000 } }),
+    );
+    assert_eq!(ninth["result"]["structuredContent"]["code"], "busy");
+    assert_eq!(works.request("ping", json!({}))["result"], json!({}));
+    // Waits pending when the client goes away do not hold the server.
     works.send(
         "tools/call",
         json!({ "name": "wait", "arguments": { "wait_ms": 300_000 } }),

@@ -148,8 +148,7 @@ enum Mode {
 fn batch(client: &mut Client, fixed: &Value, mode: Mode, quiet: bool) -> Result<Output, Failure> {
     let stdin = std::io::stdin();
     if stdin.is_terminal() {
-        return Err(failure(
-            "invalid_argument",
+        return Err(usage(
             "--batch reads records from stdin, which is a terminal; pipe them in",
         ));
     }
@@ -189,6 +188,9 @@ fn batch(client: &mut Client, fixed: &Value, mode: Mode, quiet: bool) -> Result<
             (Ok(value), Mode::Text) => {
                 format!("Wrote {}", value["id"].as_str().unwrap_or_default())
             }
+            // A record that failed keeps its line, so that lines and
+            // records correspond.
+            (Err(_), Mode::Plain) if !quiet => "-".to_owned(),
             (Err(_), _) => String::new(),
         };
         if let Err(error) = &outcome {
@@ -198,7 +200,8 @@ fn batch(client: &mut Client, fixed: &Value, mode: Mode, quiet: bool) -> Result<
             }
         }
         if !printed.is_empty() && writeln!(out, "{printed}").is_err() {
-            std::process::exit(0);
+            // The reader is gone. Records already sent stay written.
+            break;
         }
     }
     if failed > 0 {
@@ -859,6 +862,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                             task.progress.to_string(),
                             optional(task.ended_by.as_ref().map(|m| m.id.as_str())),
                             field(&task.request.text),
+                            optional(task.ended_by.as_ref().map(|m| m.author.as_str())),
                         ]
                     })),
                     text: lines.join("\n"),
@@ -871,7 +875,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             let card_text = |card: &api::Card| {
                 let mut lines = vec![format!(
                     "{}  {}{}  {}",
-                    printable(&card.display_name),
+                    label(&card.display_name),
                     kind(card),
                     if card.kind_verified {
                         format!(" of {}", short(&card.owner))
@@ -881,10 +885,10 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     card.identity
                 )];
                 if let Some(model) = &card.model {
-                    lines.push(format!("  model: {}", printable(model)));
+                    lines.push(format!("  model: {}", label(model)));
                 }
                 if !card.skills.is_empty() {
-                    lines.push(format!("  skills: {}", printable(&card.skills.join(", "))));
+                    lines.push(format!("  skills: {}", label(&card.skills.join(", "))));
                 }
                 if !card.about.is_empty() {
                     lines.push(format!("  {}", printable(&card.about)));
@@ -899,7 +903,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     yes(card.kind_verified).to_owned(),
                     field(&card.display_name),
                     optional(card.model.as_deref()),
-                    field(&card.skills.join(",")),
+                    list_field(&card.skills),
                     field(&card.about),
                 ]
             };
@@ -966,7 +970,34 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            use clap::error::ErrorKind;
+            let json = std::env::args()
+                .skip(1)
+                .take_while(|arg| arg != "--")
+                .any(|arg| arg == "--json");
+            let shown = matches!(
+                error.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            );
+            if !json || shown || error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            {
+                error.exit();
+            }
+            // The contract of --json holds for a usage error too.
+            let message = error.render().to_string();
+            let message = message
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim_start_matches("error: ");
+            let error = api::Error::new("usage", message);
+            println!("{}", json!({ "ok": false, "error": error }));
+            return ExitCode::from(2);
+        }
+    };
     if matches!(cli.command, Command::Mcp) {
         let paths = Paths::resolve(cli.state_dir);
         let stdin = std::io::stdin().lock();
@@ -985,10 +1016,12 @@ fn main() -> ExitCode {
                 Some(records) if plain => records,
                 _ => output.text,
             };
+            // A reader that has gone away is no failure of the command.
+            let mut out = std::io::stdout().lock();
             if json {
-                println!("{}", json!({ "ok": true, "result": output.value }));
+                let _ = writeln!(out, "{}", json!({ "ok": true, "result": output.value }));
             } else if !quiet && !text.is_empty() {
-                println!("{text}");
+                let _ = writeln!(out, "{text}");
             }
             ExitCode::SUCCESS
         }

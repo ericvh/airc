@@ -5,14 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use airc_crypto::{Entropy, KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey};
 use airc_net::{Datagram, PeerId};
 use airc_proto::{
-    AclOp, Body, Chain, ChannelId, Content, Delegation, Envelope, EpochKeys, Genesis, Grant,
-    HistoryAccess, IdemKey, JoinRequest, KeyBundle, KeyUpdate, MsgId, Observer, ParticipantKind,
-    Role, Sealed, Signed, Slot, Summary, TransportBinding, TransportKind, Wire, Wrap, limits,
-    verify_chain,
+    AclOp, Body, Chain, ChannelId, Content, ContractOp, Declaration, Delegation, EndReason,
+    Envelope, EpochKeys, Genesis, Grant, HistoryAccess, IdemKey, JoinRequest, KeyBundle, KeyUpdate,
+    MsgId, Observer, ParticipantKind, Role, Sealed, Signed, Slot, Summary, TransportBinding,
+    TransportKind, Wire, Wrap, limits, verify_chain,
 };
 
 use crate::acl::Member;
 use crate::channel::{Channel, Locals, Outcome, Reject};
+use crate::contract::Contract;
 
 /// How long an admin other than the first waits before creating a missing
 /// key epoch itself.
@@ -47,6 +48,13 @@ pub enum Error {
     /// of agent-authored entries that is already as long as allowed.
     #[error("hop limit reached")]
     HopLimit,
+    /// The channel has no such contract, or its arbiter was no member when
+    /// it was declared.
+    #[error("unknown contract")]
+    UnknownContract,
+    /// The identity has no such request or lease under the contract.
+    #[error("no such request or lease")]
+    NoLease,
     /// Encoding, signing, or stateless validation failed.
     #[error(transparent)]
     Proto(#[from] airc_proto::Error),
@@ -192,6 +200,9 @@ pub struct Node {
     quota: Option<Quota>,
     buckets: BTreeMap<(ChannelId, PublicKey), Bucket>,
     throttled: u64,
+    /// Requests whose lease the node renews by itself, by local identity
+    /// and channel.
+    renewing: BTreeSet<(PublicKey, ChannelId, MsgId)>,
 }
 
 impl Node {
@@ -223,6 +234,7 @@ impl Node {
             quota: Some(Quota::default()),
             buckets: BTreeMap::new(),
             throttled: 0,
+            renewing: BTreeSet::new(),
         }
     }
 
@@ -363,6 +375,17 @@ impl Node {
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<ChannelId> {
+        // A retry finds the channel by its key, whatever has changed in
+        // the creator's delegation since.
+        let made = self.channels.iter().find(|(_, replica)| {
+            replica
+                .by_idem(me, &idem)
+                .and_then(|id| replica.entry(id))
+                .is_some_and(|entry| matches!(entry.envelope.body, Body::Acl(AclOp::Create(..))))
+        });
+        if let Some((id, _)) = made {
+            return Ok(id.clone());
+        }
         let mut observers = observers.to_vec();
         observers.sort_by(|a, b| a.identity.cmp(&b.identity));
         let creator_kem = self.kem_key(me)?;
@@ -387,15 +410,23 @@ impl Node {
             self.channels.insert(id.clone(), Channel::group(id.clone()));
         }
         if self.channels[&id].awaiting_genesis() {
-            let draft = self.draft(me, &id, true)?;
-            let mut recipients: Vec<Recipient> = observers
-                .into_iter()
-                .map(|o| (o.identity, o.kem_key, Vec::new()))
-                .collect();
-            recipients.push((me.clone(), creator_kem, Vec::new()));
-            let keys = self.key_update(me, &id, draft.seq, true, recipients)?;
-            let body = Body::Acl(AclOp::Create(genesis, keys));
-            self.commit(me, &id, draft, body, Some(idem), now_ms)?;
+            let written = self.draft(me, &id, true).and_then(|draft| {
+                let mut recipients: Vec<Recipient> = observers
+                    .into_iter()
+                    .map(|o| (o.identity, o.kem_key, Vec::new()))
+                    .collect();
+                recipients.push((me.clone(), creator_kem, Vec::new()));
+                let keys = self.key_update(me, &id, draft.seq, true, recipients)?;
+                let body = Body::Acl(AclOp::Create(genesis, keys));
+                self.commit(me, &id, draft, body, Some(idem), now_ms)
+            });
+            if let Err(error) = written {
+                // No replica is kept of a channel that was not created.
+                if self.channels[&id].awaiting_genesis() {
+                    self.channels.remove(&id);
+                }
+                return Err(error);
+            }
         }
         Ok(id)
     }
@@ -776,7 +807,7 @@ impl Node {
             return Ok(existing);
         }
         let mut draft = self.draft(me, channel, false)?;
-        if self.locals[me].agent && !matches!(body, Body::Acl(_)) {
+        if self.locals[me].agent && !matches!(body, Body::Acl(_) | Body::Contract(_)) {
             let registry = self.registry.clone();
             let replica = self.replica(channel)?;
             let answered = body
@@ -1214,6 +1245,260 @@ impl Node {
     /// contracts.
     pub fn tick(&mut self, now_ms: u64) {
         self.maintain(now_ms);
+        self.coordinate(now_ms);
+    }
+
+    /// Derived state of the contracts of `channel` as `me` reads them.
+    pub fn contracts(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+    ) -> crate::Result<Vec<Contract>> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let registry = self.registry.clone();
+        Ok(self.replica(channel)?.contracts(me, &registry))
+    }
+
+    fn contract(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        id: &MsgId,
+    ) -> crate::Result<Contract> {
+        self.contracts(me, channel)?
+            .into_iter()
+            .find(|contract| contract.id == *id)
+            .ok_or(Error::UnknownContract)
+    }
+
+    /// Declares a contract in `channel`. Returns its ID. The arbiter must
+    /// be a member.
+    pub fn declare(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        declaration: Declaration,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        let replica = self.replica(channel)?;
+        if !replica.is_direct() && !replica.members().contains_key(&declaration.arbiter) {
+            return Err(Error::UnknownContract);
+        }
+        let body = Body::Contract(ContractOp::Declare(declaration));
+        self.author(me, channel, body, Some(idem), now_ms)
+    }
+
+    /// Asks for a lease of `token` under `contract`. Returns the request,
+    /// which names the lease in later calls. With `renew`, the node asks
+    /// for the lease to be extended, without being told, for as long as
+    /// the request is not released.
+    #[allow(clippy::too_many_arguments)]
+    pub fn lease_request(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        contract: &MsgId,
+        token: &str,
+        renew: bool,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        self.contract(me, channel, contract)?;
+        let body = Body::Contract(ContractOp::Request {
+            contract: contract.clone(),
+            token: token.to_owned(),
+        });
+        let request = self.author(me, channel, body, Some(idem), now_ms)?;
+        if renew {
+            self.set_renewing(me, channel, &request, true);
+        }
+        Ok(request)
+    }
+
+    /// Asks for the lease granted for `request` to be extended.
+    pub fn lease_renew(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        contract: &MsgId,
+        request: &MsgId,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        let state = self.contract(me, channel, contract)?;
+        let lease = state
+            .tokens
+            .values()
+            .flat_map(|token| &token.leases)
+            .find(|lease| lease.request == *request && lease.holder == *me)
+            .ok_or(Error::NoLease)?;
+        let body = Body::Contract(ContractOp::Renew {
+            contract: contract.clone(),
+            grant: lease.grant.clone(),
+        });
+        self.author(me, channel, body, Some(idem), now_ms)
+    }
+
+    /// Withdraws `request`, or gives up the lease granted for it. An admin
+    /// may release another member's.
+    pub fn lease_release(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        contract: &MsgId,
+        request: &MsgId,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        let state = self.contract(me, channel, contract)?;
+        let named = state.tokens.values().any(|token| {
+            token.leases.iter().any(|lease| lease.request == *request)
+                || token
+                    .waiting
+                    .iter()
+                    .any(|waiting| waiting.request == *request)
+        });
+        if !named {
+            return Err(Error::NoLease);
+        }
+        self.set_renewing(me, channel, request, false);
+        let body = Body::Contract(ContractOp::Release {
+            contract: contract.clone(),
+            request: request.clone(),
+        });
+        self.author(me, channel, body, Some(idem), now_ms)
+    }
+
+    /// Sets whether the node renews the lease of `request` by itself.
+    pub fn set_renewing(&mut self, me: &PublicKey, channel: &ChannelId, request: &MsgId, on: bool) {
+        let key = (me.clone(), channel.clone(), request.clone());
+        if on {
+            self.renewing.insert(key);
+        } else {
+            self.renewing.remove(&key);
+        }
+    }
+
+    /// Requests whose lease the node renews by itself: identity, channel,
+    /// request. A driver stores them and sets them again after a restart.
+    pub fn renewing(&self) -> impl Iterator<Item = &(PublicKey, ChannelId, MsgId)> {
+        self.renewing.iter()
+    }
+
+    /// Writes the entries contracts call for without anyone asking: as
+    /// arbiter, ends leases that were released, have expired, or whose
+    /// holder left, extends those whose holder asked, and grants free
+    /// slots to waiting requests in the order received; as holder, asks
+    /// for an extension once half the lease has passed.
+    fn coordinate(&mut self, now_ms: u64) {
+        let registry = self.registry.clone();
+        let locals: Vec<PublicKey> = self.locals.keys().cloned().collect();
+        let channels: Vec<ChannelId> = self.channels.keys().cloned().collect();
+        for channel in &channels {
+            for me in &locals {
+                let replica = self.channels.get_mut(channel).expect("listed");
+                let states = replica.contracts(me, &registry);
+                if states.is_empty() {
+                    continue;
+                }
+                let members = replica.members();
+                let direct = replica.is_direct();
+                let may_hold = |identity: &PublicKey| {
+                    direct
+                        || members
+                            .get(identity)
+                            .is_some_and(|m| m.role >= Role::Writer)
+                };
+                let mut ops = Vec::new();
+                let mut live = BTreeSet::new();
+                for state in &states {
+                    let contract = &state.id;
+                    let arbiter = state.declaration.arbiter == *me && state.complete;
+                    for token in state.tokens.values() {
+                        let mut holders: Vec<&PublicKey> = Vec::new();
+                        for lease in &token.leases {
+                            if lease.holder == *me {
+                                live.insert(lease.request.clone());
+                                let half = state.declaration.lease_ms / 2;
+                                if self.renewing.contains(&(
+                                    me.clone(),
+                                    channel.clone(),
+                                    lease.request.clone(),
+                                )) && lease.renewal.is_none()
+                                    && lease.released.is_none()
+                                    && now_ms < lease.deadline_ms
+                                    && now_ms.saturating_add(half) >= lease.deadline_ms
+                                {
+                                    ops.push(ContractOp::Renew {
+                                        contract: contract.clone(),
+                                        grant: lease.grant.clone(),
+                                    });
+                                }
+                            }
+                            if !arbiter {
+                                continue;
+                            }
+                            let reason = if !may_hold(&lease.holder) {
+                                Some(EndReason::Removed)
+                            } else if lease.released.is_some() {
+                                lease.released
+                            } else if now_ms >= lease.deadline_ms {
+                                Some(EndReason::Expired)
+                            } else {
+                                None
+                            };
+                            match (reason, &lease.renewal) {
+                                (Some(reason), _) => ops.push(ContractOp::End {
+                                    contract: contract.clone(),
+                                    grant: lease.grant.clone(),
+                                    reason,
+                                }),
+                                (None, renewal) => {
+                                    holders.push(&lease.holder);
+                                    if let Some(renew) = renewal {
+                                        ops.push(ContractOp::Extend {
+                                            contract: contract.clone(),
+                                            grant: lease.grant.clone(),
+                                            renew: renew.clone(),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        for waiting in &token.waiting {
+                            if waiting.identity == *me {
+                                live.insert(waiting.request.clone());
+                            }
+                            if !arbiter
+                                || holders.len() >= usize::from(state.declaration.slots)
+                                || holders.contains(&&waiting.identity)
+                                || !may_hold(&waiting.identity)
+                            {
+                                continue;
+                            }
+                            holders.push(&waiting.identity);
+                            ops.push(ContractOp::Grant {
+                                contract: contract.clone(),
+                                request: waiting.request.clone(),
+                            });
+                        }
+                    }
+                }
+                // A request that is neither waiting nor held is over.
+                if states.iter().all(|state| state.complete) {
+                    self.renewing.retain(|(who, at, request)| {
+                        who != me || at != channel || live.contains(request)
+                    });
+                }
+                for op in ops {
+                    // A failure leaves the move to the next call.
+                    let _ = self.author(me, channel, Body::Contract(op), None, now_ms);
+                }
+            }
+        }
     }
 
     /// Starts an anti-entropy round with `peer`.

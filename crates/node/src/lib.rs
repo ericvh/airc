@@ -10,10 +10,12 @@
 
 mod acl;
 mod channel;
+mod contract;
 mod node;
 
 pub use acl::Member;
 pub use channel::Reject;
+pub use contract::{Contract, Lease, Token, Waiting};
 pub use node::{Error, Item, Node, Quota, Stored};
 
 /// Result alias for this crate.

@@ -269,6 +269,139 @@ pub struct Card {
     pub about: String,
 }
 
+/// Parameters of a leased-token contract. The ID of the envelope that
+/// declares it is the contract's ID.
+///
+/// Any name is a token of the contract. Each token has `slots` leases:
+/// one makes a mutex or a leader role, several a semaphore, and the
+/// requests not yet granted are its queue.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Declaration {
+    /// What the contract is for. Not unique.
+    pub name: String,
+    /// The member whose log decides: its grants, extensions, and ends, in
+    /// the order it wrote them.
+    pub arbiter: PublicKey,
+    /// Concurrent leases of one token.
+    pub slots: u16,
+    /// How long a grant or an extension lasts, from its own timestamp.
+    pub lease_ms: u64,
+    /// How long before a lease's deadline its holder stops acting on it,
+    /// to allow for clocks that disagree.
+    pub margin_ms: u64,
+}
+
+/// Why the arbiter ended a lease.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum EndReason {
+    /// The holder released it.
+    Released,
+    /// Its deadline passed by the arbiter's clock.
+    Expired,
+    /// The holder is no longer a member.
+    Removed,
+    /// An admin of the channel released it.
+    Forced,
+}
+
+/// Move under a coordination contract (see `docs/coordination.md`).
+///
+/// `Grant`, `Extend`, and `End` count only in the log of the contract's
+/// arbiter; the others are requests to it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ContractOp {
+    /// Declares a contract.
+    Declare(Declaration),
+    /// Asks for a lease of a token. The request waits until it is granted
+    /// or released.
+    Request {
+        /// The contract.
+        contract: MsgId,
+        /// The token.
+        token: String,
+    },
+    /// Asks for the author's lease to be extended.
+    Renew {
+        /// The contract.
+        contract: MsgId,
+        /// The grant of the lease.
+        grant: MsgId,
+    },
+    /// Withdraws a request, or gives up the lease granted for it. An admin
+    /// of the channel may release another member's.
+    Release {
+        /// The contract.
+        contract: MsgId,
+        /// The request.
+        request: MsgId,
+    },
+    /// Arbiter: grants the requested token to the request's author. The
+    /// lease runs until the grant's timestamp plus the lease duration.
+    Grant {
+        /// The contract.
+        contract: MsgId,
+        /// The request granted.
+        request: MsgId,
+    },
+    /// Arbiter: extends a lease to this entry's timestamp plus the lease
+    /// duration.
+    Extend {
+        /// The contract.
+        contract: MsgId,
+        /// The grant of the lease.
+        grant: MsgId,
+        /// The renewal answered.
+        renew: MsgId,
+    },
+    /// Arbiter: ends a lease.
+    End {
+        /// The contract.
+        contract: MsgId,
+        /// The grant of the lease.
+        grant: MsgId,
+        /// Why.
+        reason: EndReason,
+    },
+}
+
+impl ContractOp {
+    /// The contract the move belongs to. `None` for a declaration, whose
+    /// envelope ID is the contract.
+    pub fn contract(&self) -> Option<&MsgId> {
+        match self {
+            Self::Declare(_) => None,
+            Self::Request { contract, .. }
+            | Self::Renew { contract, .. }
+            | Self::Release { contract, .. }
+            | Self::Grant { contract, .. }
+            | Self::Extend { contract, .. }
+            | Self::End { contract, .. } => Some(contract),
+        }
+    }
+
+    /// Entries the move refers to, the contract included.
+    pub fn references(&self) -> Vec<&MsgId> {
+        match self {
+            Self::Declare(_) => Vec::new(),
+            Self::Request { contract, .. } => vec![contract],
+            Self::Renew { contract, grant }
+            | Self::End {
+                contract, grant, ..
+            } => {
+                vec![contract, grant]
+            }
+            Self::Release { contract, request } | Self::Grant { contract, request } => {
+                vec![contract, request]
+            }
+            Self::Extend {
+                contract,
+                grant,
+                renew,
+            } => vec![contract, grant, renew],
+        }
+    }
+}
+
 /// Payload of an envelope.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Body {
@@ -325,6 +458,8 @@ pub enum Body {
     /// Any body other than `Acl` and `KeyRequest`, encrypted under a
     /// channel key.
     Sealed(Sealed),
+    /// Move under a coordination contract. A control entry.
+    Contract(ContractOp),
 }
 
 impl Body {
@@ -340,6 +475,7 @@ impl Body {
             | Body::Acl(_)
             | Body::Card(_)
             | Body::KeyRequest { .. }
+            | Body::Contract(_)
             | Body::Sealed(_) => None,
         }
     }
@@ -375,13 +511,13 @@ impl Body {
     /// Whether the body is a control entry.
     ///
     /// Control entries carry channel state that every member needs in order
-    /// to reach the same conclusions: membership, cards, and (planned)
-    /// coordination contracts. Every member holds the keys that protect them,
+    /// to reach the same conclusions: membership, cards, and coordination
+    /// contracts. Every member holds the keys that protect them,
     /// whatever its history access, and they refer to each other explicitly
     /// so that a member holding no conversation can still evaluate them.
     pub fn is_control(&self) -> bool {
         match self {
-            Self::Acl(_) | Self::Card(_) | Self::KeyRequest { .. } => true,
+            Self::Acl(_) | Self::Card(_) | Self::KeyRequest { .. } | Self::Contract(_) => true,
             Self::Sealed(sealed) => sealed.chain == crate::Chain::Control,
             _ => false,
         }
@@ -505,6 +641,30 @@ impl Body {
                         }
                     }
                     AclOp::Leave | AclOp::Rekey(_) => {}
+                }
+            }
+            Self::Contract(op) => {
+                for id in op.references() {
+                    check_ref(id, suite)?;
+                }
+                match op {
+                    ContractOp::Declare(declaration) => {
+                        check_name("contract name", &declaration.name)?;
+                        if declaration.arbiter.suite != suite {
+                            return Err(Error::Invalid("arbiter uses another suite"));
+                        }
+                        if declaration.slots == 0 || declaration.slots > limits::MAX_SLOTS {
+                            return Err(Error::Invalid("slots out of range"));
+                        }
+                        if !(limits::MIN_LEASE_MS..=limits::MAX_LEASE_MS)
+                            .contains(&declaration.lease_ms)
+                            || declaration.margin_ms >= declaration.lease_ms
+                        {
+                            return Err(Error::Invalid("lease duration or margin out of range"));
+                        }
+                    }
+                    ContractOp::Request { token, .. } => check_name("token", token)?,
+                    _ => {}
                 }
             }
             Self::Card(card) => {

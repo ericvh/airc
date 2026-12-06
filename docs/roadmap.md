@@ -55,6 +55,8 @@ Exit criteria:
 - A new party joins a channel from one ticket string.
 - The network test passes and its procedure is in `docs/`.
 
+Later format changes: envelope version 3 (creator's chain in the genesis, contract bodies) and journal version 2, with phase 2. An older state directory is refused at start.
+
 Format changes in this phase: envelope version 2 (plaintext rule, key request, hop limit in the genesis), sync version 2 (join request), journal version 1, key file version 2. No compatibility with earlier state directories is kept; nothing is deployed.
 
 State: implemented, except that the network test has run on one machine only (see [network-test.md](network-test.md)).

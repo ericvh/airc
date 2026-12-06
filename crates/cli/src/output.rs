@@ -60,18 +60,52 @@ pub(crate) fn failure(code: &str, message: impl Into<String>) -> Failure {
     }
 }
 
-/// Replaces control characters, which a terminal would interpret, in text
-/// written by other parties.
+/// Whether a terminal or a line-based reader would act on the character
+/// instead of showing it: controls, line and paragraph separators, and the
+/// characters that change the direction of text.
+fn acts(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{061c}'
+        )
+        || ('\u{202a}'..='\u{202e}').contains(&c)
+        || ('\u{2066}'..='\u{2069}').contains(&c)
+}
+
+/// Text written by another party, for text output: characters a terminal
+/// would act on are replaced, and each further line starts with a bar so
+/// that it cannot pass for a line of the listing.
 pub(crate) fn printable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\n      | "),
+            '\t' => out.push(' '),
+            c if acts(c) => out.push('\u{fffd}'),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// As [`printable`], on one line.
+pub(crate) fn label(text: &str) -> String {
     text.chars()
-        .map(|c| {
-            if c.is_control() && c != '\n' && c != '\t' {
-                '\u{fffd}'
-            } else {
-                c
-            }
+        .map(|c| match c {
+            '\n' | '\t' => ' ',
+            c if acts(c) => '\u{fffd}',
+            c => c,
         })
         .collect()
+}
+
+/// A usage error found after the arguments were parsed.
+pub(crate) fn usage(message: impl Into<String>) -> Failure {
+    Failure {
+        exit: 2,
+        error: api::Error::new("usage", message),
+    }
 }
 
 /// `0001:` and the first eight digits of an identity key.
@@ -117,7 +151,7 @@ pub(crate) fn message_line(message: &api::Message) -> String {
 
 pub(crate) fn channel_line(channel: &api::Channel) -> String {
     let name = match (&channel.name, channel.kind.as_str()) {
-        (Some(name), _) => printable(name),
+        (Some(name), _) => label(name),
         (None, "direct") => "(direct)".to_owned(),
         (None, _) => "(not synced)".to_owned(),
     };
@@ -145,8 +179,7 @@ pub(crate) fn text_argument(text: String) -> Result<String, Failure> {
         return Ok(text);
     }
     if std::io::stdin().is_terminal() {
-        return Err(failure(
-            "invalid_argument",
+        return Err(usage(
             "'-' reads the message from stdin, which is a terminal; pipe the text in",
         ));
     }
@@ -202,8 +235,11 @@ pub(crate) struct Output {
     pub(crate) plain: Option<String>,
 }
 
-/// A field of a `--plain` record. Tabs, newlines, and backslashes are
-/// escaped so that a record is one line and a field holds no tab.
+/// A field of a `--plain` record. Backslash, tab, newline, and carriage
+/// return are written `\\`, `\t`, `\n`, `\r`; any other character a
+/// terminal or a line-based reader would act on is written `\u{…}` with
+/// its code in hexadecimal. A record is thus one line, a field holds no
+/// tab, and nothing in it reaches the terminal as a control sequence.
 pub(crate) fn field(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -212,10 +248,21 @@ pub(crate) fn field(text: &str) -> String {
             '\t' => out.push_str("\\t"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
+            c if acts(c) => out.push_str(&format!("\\u{{{:x}}}", u32::from(c))),
             c => out.push(c),
         }
     }
     out
+}
+
+/// A list in one field: elements separated by commas, a comma inside an
+/// element written `\,`.
+pub(crate) fn list_field(items: &[String]) -> String {
+    let escaped: Vec<String> = items
+        .iter()
+        .map(|item| field(item).replace(',', "\\,"))
+        .collect();
+    escaped.join(",")
 }
 
 pub(crate) fn optional(value: Option<&str>) -> String {

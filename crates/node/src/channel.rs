@@ -4,11 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{KemSecretKey, PublicKey, Registry};
 use airc_proto::{
-    AclOp, AuthorLog, Body, Chain, ChannelId, Envelope, EpochKeys, HistoryAccess, IdemKey,
-    KeyUpdate, MsgId, ParticipantKind, Role, Signed, Slot, Summary, Verified, limits, verify_chain,
+    AclOp, AuthorLog, Body, Chain, ChannelId, ContractOp, Envelope, EpochKeys, HistoryAccess,
+    IdemKey, KeyUpdate, MsgId, ParticipantKind, Role, Signed, Slot, Summary, Verified, limits,
+    verify_chain,
 };
 
 use crate::acl::{AclEntry, AclGraph, Member, Op, is_cut};
+use crate::contract::{ArbiterLog, Contract, Known, Move, resolve};
 
 /// KEM secret keys of the identities held by this node.
 pub(crate) type Locals = BTreeMap<PublicKey, KemSecretKey>;
@@ -85,6 +87,8 @@ pub(crate) struct Fork {
 struct View {
     order: Vec<MsgId>,
     seen: BTreeSet<MsgId>,
+    /// The contract entries among them.
+    contracts: Vec<MsgId>,
 }
 
 pub(crate) struct Channel {
@@ -173,11 +177,13 @@ impl Channel {
             return Some((author, None));
         }
         // The genesis cites no membership: its author is looked up in the
-        // current one.
-        if let Some(member) = self.acl.state_at(&auth).members.get(&author) {
-            return Some((member.owner.clone(), member.kind));
-        }
-        Some(match self.acl.current().members.get(&author) {
+        // membership it creates.
+        let heads = if auth.is_empty() {
+            vec![id.clone()]
+        } else {
+            auth
+        };
+        Some(match self.acl.state_at(&heads).members.get(&author) {
             Some(member) => (member.owner.clone(), member.kind),
             None => (author, None),
         })
@@ -688,9 +694,12 @@ impl Channel {
                 if self.views.get(local).is_some_and(|v| v.seen.contains(&id)) {
                     continue;
                 }
-                if self.body_for(local, &id, registry).is_some() {
+                if let Some(body) = self.body_for(local, &id, registry) {
                     let view = self.views.entry(local.clone()).or_default();
                     view.seen.insert(id.clone());
+                    if matches!(body, Body::Contract(_)) {
+                        view.contracts.push(id.clone());
+                    }
                     view.order.push(id);
                 }
             }
@@ -738,6 +747,140 @@ impl Channel {
         }
         self.opened.insert(id.clone(), body.clone());
         Some(body)
+    }
+
+    /// The contract entry `id` as `reader` reads it, if it is valid.
+    fn contract_move(
+        &mut self,
+        reader: &PublicKey,
+        id: &MsgId,
+        registry: &Registry,
+    ) -> Option<Move> {
+        if !self.is_valid(id) {
+            return None;
+        }
+        let Body::Contract(op) = self.body_for(reader, id, registry)? else {
+            return None;
+        };
+        let envelope = &self.entries.get(id)?.envelope;
+        Some(Move {
+            id: id.clone(),
+            author: envelope.author.clone(),
+            timestamp_ms: envelope.timestamp_ms,
+            op,
+        })
+    }
+
+    /// Whether `reader` holds entry `id` and, if it is sealed, its key.
+    fn known(&self, reader: &PublicKey, id: &MsgId) -> Known {
+        let readable = self
+            .entries
+            .get(id)
+            .is_some_and(|entry| match &entry.envelope.body {
+                Body::Sealed(sealed) => self
+                    .keyring
+                    .get(reader)
+                    .and_then(|ring| ring.get(&sealed.epoch))
+                    .is_some_and(|keys| keys.key(sealed.chain).is_some()),
+                _ => true,
+            });
+        if readable {
+            Known::Readable
+        } else {
+            Known::Not
+        }
+    }
+
+    /// The contract entries in the log of `arbiter`, in log order, up to
+    /// the first position `reader` does not hold or cannot read, and
+    /// whether that is the end of what the arbiter validly wrote.
+    fn arbiter_log(
+        &mut self,
+        reader: &PublicKey,
+        arbiter: &PublicKey,
+        registry: &Registry,
+    ) -> ArbiterLog {
+        let fork = self.forks.get(arbiter).map(|fork| fork.seq);
+        let last = self.last_seq(arbiter).map(|(seq, _)| seq);
+        let mut moves = Vec::new();
+        let mut seq = 0;
+        loop {
+            // Nothing at or after a fork point counts.
+            if fork.is_some_and(|fork| seq >= fork) || last.is_none_or(|last| seq > last) {
+                return (moves, true);
+            }
+            let Some(id) = self.slots.get(&(arbiter.clone(), seq)).cloned() else {
+                return (moves, false);
+            };
+            let control = matches!(
+                &self.entries[&id].envelope.body,
+                Body::Sealed(sealed) if sealed.chain == Chain::Control
+            );
+            if control {
+                if self.known(reader, &id) == Known::Not {
+                    return (moves, false);
+                }
+                moves.extend(self.contract_move(reader, &id, registry));
+            }
+            seq += 1;
+        }
+    }
+
+    /// Derived state of every contract `reader` can read, in the order
+    /// their declarations were received.
+    pub fn contracts(&mut self, reader: &PublicKey, registry: &Registry) -> Vec<Contract> {
+        let ids = self
+            .views
+            .get(reader)
+            .map(|view| view.contracts.clone())
+            .unwrap_or_default();
+        let moves: Vec<Move> = ids
+            .iter()
+            .filter_map(|id| self.contract_move(reader, id, registry))
+            .collect();
+        let current = self.members();
+        let admins: BTreeSet<PublicKey> = current
+            .iter()
+            .filter(|(_, member)| member.role == Role::Admin)
+            .map(|(identity, _)| identity.clone())
+            .collect();
+        let mut logs: BTreeMap<PublicKey, ArbiterLog> = BTreeMap::new();
+        let mut out = Vec::new();
+        for declared in &moves {
+            let ContractOp::Declare(declaration) = &declared.op else {
+                continue;
+            };
+            // The arbiter is a member under the membership the
+            // declaration cites.
+            let auth = self.entries[&declared.id].envelope.auth.clone();
+            let named = match &self.direct {
+                Some((a, b)) => declaration.arbiter == *a || declaration.arbiter == *b,
+                None => self.members_at(&auth).contains_key(&declaration.arbiter),
+            };
+            if !named {
+                continue;
+            }
+            let arbiter = &declaration.arbiter;
+            if !logs.contains_key(arbiter) {
+                let log = self.arbiter_log(reader, arbiter, registry);
+                logs.insert(arbiter.clone(), log);
+            }
+            let present = match &self.direct {
+                Some(_) => true,
+                None => current.contains_key(arbiter),
+            };
+            out.push(resolve(
+                &declared.id,
+                &declared.author,
+                declaration,
+                &moves,
+                &logs[arbiter],
+                &|id| self.known(reader, id),
+                &admins,
+                present,
+            ));
+        }
+        out
     }
 
     /// Records that `author` signed two entries at `seq`. Returns whether

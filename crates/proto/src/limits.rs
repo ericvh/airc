@@ -28,6 +28,12 @@ pub const MAX_CHAIN_LINKS: usize = 3;
 pub const MAX_SCOPE_CHANNELS: usize = 64;
 /// Maximum channel or display name, in bytes.
 pub const MAX_NAME_BYTES: usize = 64;
+/// Maximum concurrent holders of one token of a contract.
+pub const MAX_SLOTS: u16 = 256;
+/// Shortest lease a contract may declare, in milliseconds.
+pub const MIN_LEASE_MS: u64 = 1_000;
+/// Longest lease a contract may declare, in milliseconds.
+pub const MAX_LEASE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// Maximum skills on a card.
 pub const MAX_SKILLS: usize = 32;
 /// Maximum card description, in bytes.

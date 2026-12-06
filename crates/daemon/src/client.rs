@@ -40,6 +40,12 @@ impl Client {
         })
     }
 
+    /// A second handle on the connection. Shutting it down from another
+    /// thread ends a call that is waiting for its answer.
+    pub fn handle(&self) -> std::io::Result<UnixStream> {
+        self.stream.get_ref().try_clone()
+    }
+
     /// Sends a request and returns its result as JSON.
     pub fn call(&mut self, request: &Request) -> Result<serde_json::Value, Error> {
         let mut line = serde_json::to_vec(request).map_err(|_| Error::Protocol)?;

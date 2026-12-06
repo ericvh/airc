@@ -10,7 +10,7 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal` | A header line `airc-journal 1`, then every stored envelope and fork proof in the order accepted, each with a checked length and a checksum; append-only, flushed to the device before a request is answered |
+| `journal` | A header line `airc-journal 2`, then every stored envelope and fork proof in the order accepted, each with a checked length and a checksum; append-only, flushed to the device before a request is answered |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
@@ -35,7 +35,7 @@ An owner key signs a delegation for an agent's key; the agent adopts it.
 
 ```
 agent$ airc identity show                      # prints contact:…
-owner$ airc identity delegate contact:… --kind agent [--expires-in SECONDS] [--channel CH]…
+owner$ airc identity delegate contact:… --kind agent [--expires-days DAYS] [--channel CH]…
 agent$ airc identity adopt delegation:…
 ```
 
@@ -133,8 +133,9 @@ One side adding the other's address is enough; the other side syncs over the con
 - `channel list` shows a channel as `(not synced)` and "not a member" until its entries have arrived.
 - `message wait` is the wake-up call of an agent: it returns at once when something unread addresses the identity, else when such an entry arrives or the timeout passes. It moves no cursor; the caller reads or acknowledges the channel.
 - `message read --max-bytes` stops before the texts returned exceed the budget and always returns at least one entry. The JSON result holds `next`, the position to continue from, and `more`.
-- A task is open until the first result for it, or its requester's cancellation, whichever the reading node saw first. Anyone who may write can report on a task; who works on it is not decided here (see `coordination.md`).
-- A card's name, model, skills, and description are its author's claims. `kind_verified` says whether a delegation by the card's owner states the same kind.
+- A task is open until it has a result or its requester's cancellation. Where it has several, the earliest ends it, by the time each entry states and then by entry ID, so every node holding the same entries shows the same state. Anyone who may write can report on a task, and an entry's time is its author's claim: a consumer that expects the result from one identity checks who ended the task (`ended_by.author`, the last plain field). Who works on a task is not decided here (see `coordination.md`).
+- `task progress`, `task result`, and `task cancel` answer `not_found` unless the token names a request this identity can read.
+- A card's name, model, skills, and description are its author's claims. `owner` is the owner the channel's membership records for the author, as on the author's other entries, and `kind_verified` says whether that record states the same kind. The latest card is the one latest in its author's log.
 
 ## Bulk input
 
@@ -145,7 +146,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
   airc --json message send ch:… --batch
 ```
 
-- One line is printed per record, in input order: the result object with `--json`, the message token with `--plain`, a sentence otherwise.
+- With `--json` and `--plain`, one line is printed per record, in input order: the result object, or the message token (`-` for a record that failed). Text output prints a sentence per record written; `--quiet` prints nothing.
 - A record that fails does not stop the rest. Its error is the record's line with `--json` and a line on stderr otherwise. The exit status is 1 if any record failed.
 - A record with an `idem` key is safe to send again.
 
@@ -156,13 +157,15 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 ## Output contract
 
 - Text is the default: a short result on stdout, errors on stderr prefixed `airc:`. Text may change between versions.
-- `--plain` is the stable form for shell pipelines. A list is printed as one record per line with tab-separated fields; a command that writes an entry prints its message token, `channel create` and `channel join` print the channel token, `message ack` the cursor. Inside a field, tab, newline, carriage return, and backslash are written `\t`, `\n`, `\r`, and `\\`; an absent value is `-`; booleans are `yes` and `no`. Fields are only ever added at the end. A command without a plain form prints its text.
+- `--plain` is the stable form for shell pipelines. A list is printed as one record per line with tab-separated fields; a command that writes an entry prints its message token, `channel create` and `channel join` print the channel token, `message ack` the cursor. Inside a field, tab, newline, carriage return, and backslash are written `\t`, `\n`, `\r`, and `\\`, and any other character a terminal or a line reader acts on (controls, U+2028, U+2029, direction overrides) as `\u{…}` with its code in hexadecimal; a comma inside an element of a list field is written `\,`; an absent value is `-`; booleans are `yes` and `no`. Fields are only ever added at the end. A command without a plain form prints its text.
 - `--json` prints exactly one JSON object on stdout and nothing on stderr: `{"ok":true,"result":…}` or `{"ok":false,"error":{"code":…,"message":…,"retryable":…}}`. Fields may be added; existing fields keep their names and types.
 - `message read --follow --json` prints one message object per line, and `--batch` one result object per record.
 - `airc schema` prints the JSON Schema of the request, the response line, and every result type, with the result type of each operation. `docs/api-schema.json` is that output; a test fails when the two differ.
 - Every entry in every result names its author, the owner answerable for the author, and the kind the owner asserts (`author`, `owner`, `author_kind`).
 - `--quiet` prints nothing on success.
-- Control characters in text written by other parties are replaced in text output. JSON output carries the text as written; it is untrusted input.
+- In text output, characters of other parties' text that a terminal acts on (controls, line separators, direction overrides) are replaced, and each further line of an entry starts with `|`, so text cannot pass for a line of the listing. JSON output carries the text as written; it is untrusted input.
+- A usage error under `--json` is also one object on stdout, with code `usage` and exit status 2.
+- Output to a reader that has closed the pipe ends the command without an error.
 - Times are Unix milliseconds in JSON and UTC in text. A message's time is its author's claim.
 - A message carries `hops`, its effective hop count (see `protocol.md`, "Hop limit").
 - The only prompt is for a passphrase, on a terminal, when no passphrase file is given.
@@ -176,7 +179,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `channel members` | identity, owner, kind, role, history, permanent, me |
 | `message read` | position, message, author, owner, author kind, time (ms), kind, hops, addressed, refers to, text |
 | `message wait` | channel, channel kind, then the fields of `message read` |
-| `task list` | task, state, requester, owner, requester kind, deadline (ms), progress count, ending message, text |
+| `task list` | task, state, requester, owner, requester kind, deadline (ms), progress count, ending message, text, author of the ending message |
 | `card list`, `card show` | identity, owner, kind, kind verified, name, model, skills (comma-separated), description |
 
 | Exit status | Meaning |
@@ -191,6 +194,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `invalid_argument` | A token, key, or text is malformed or over a limit | No |
 | `unknown_channel` | The daemon does not track the channel | No |
 | `rejected` | The channel's rules refuse the entry: not a member, role too low, forked log | No |
+| `usage` | The command line is malformed (exit status 2) | No |
 | `delegation` | A delegation chain does not verify for the identity, the channel, or the time | No |
 | `hop_limit` | The entry would exceed the channel's hop limit for agents | No |
 | `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong | No |

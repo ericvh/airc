@@ -100,11 +100,13 @@ impl From<airc_node::Error> for api::Error {
         use airc_node::Error as E;
         let (code, retryable) = match &error {
             E::UnknownChannel => ("unknown_channel", false),
+            E::Rejected(airc_node::Reject::Chain) => ("delegation", false),
             E::Rejected(_) => ("rejected", false),
             // Both clear once more of the channel has arrived.
             E::NotSynced => ("not_synced", true),
             E::NoKey => ("no_key", true),
             E::HopLimit => ("hop_limit", false),
+            E::UnknownContract | E::NoLease => ("not_found", false),
             E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
             E::Proto(_) => ("invalid_argument", false),
             E::UnknownIdentity | E::Crypto(_) => ("internal", false),
@@ -202,6 +204,10 @@ fn content(text: String, mentions: &[String]) -> Result<Content, api::Error> {
     Ok(content)
 }
 
+/// Per channel: the position one waiting request has read up to, and the
+/// entries addressing the identity it found.
+type Scan = std::collections::BTreeMap<ChannelId, (u64, Vec<api::Addressed>)>;
+
 fn message(text: &str) -> Result<airc_proto::MsgId, api::Error> {
     text::parse_message(text).ok_or_else(|| api::Error::argument("message"))
 }
@@ -266,6 +272,39 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
             None,
             vec![],
         ),
+        Body::Contract(op) => {
+            use airc_proto::{ContractOp, EndReason};
+            let (text, refers) = match op {
+                ContractOp::Declare(d) => (
+                    format!(
+                        "declared contract '{}': {} per token, leases of {} s, arbiter {}",
+                        d.name,
+                        d.slots,
+                        d.lease_ms / 1000,
+                        d.arbiter
+                    ),
+                    None,
+                ),
+                ContractOp::Request { contract, token } => {
+                    (format!("asked for '{token}'"), Some(contract))
+                }
+                ContractOp::Renew { grant, .. } => ("asked to renew".to_owned(), Some(grant)),
+                ContractOp::Release { request, .. } => ("released".to_owned(), Some(request)),
+                ContractOp::Grant { request, .. } => ("granted".to_owned(), Some(request)),
+                ContractOp::Extend { grant, .. } => ("extended".to_owned(), Some(grant)),
+                ContractOp::End { grant, reason, .. } => (
+                    match reason {
+                        EndReason::Released => "ended: released",
+                        EndReason::Expired => "ended: expired",
+                        EndReason::Removed => "ended: holder removed",
+                        EndReason::Forced => "ended: released by an admin",
+                    }
+                    .to_owned(),
+                    Some(grant),
+                ),
+            };
+            ("contract", text, refers.map(text::message), vec![])
+        }
         Body::Sealed(_) => ("sealed", String::new(), None, vec![]),
     }
 }
@@ -480,131 +519,208 @@ impl Shared {
     }
 
     /// Unread entries that address this identity, over all channels.
-    fn addressed(&self, core: &mut Core, limit: usize) -> Vec<api::Addressed> {
+    /// Unread entries that address this identity, at most `limit`, taken
+    /// from the channels in turn so that one busy channel does not hide
+    /// the others.
+    ///
+    /// `scan` carries what earlier calls of one waiting request found, so
+    /// that each wake-up reads only what arrived since. At most `limit`
+    /// entries are kept per channel; a channel is read no further once it
+    /// has that many.
+    fn addressed(&self, core: &mut Core, limit: usize, scan: &mut Scan) -> Vec<api::Addressed> {
+        const CHUNK: usize = 256;
         let channels: Vec<ChannelId> = core.node.channels().cloned().collect();
-        let mut out = Vec::new();
-        for id in channels {
-            let cursor = core.node.cursor(&self.me, &id);
-            let Ok(items) = core.node.read(&self.me, &id, cursor, usize::MAX) else {
-                continue;
-            };
-            for item in items.iter().filter(|item| item.addressed) {
-                if out.len() == limit {
-                    return out;
+        for id in &channels {
+            let cursor = core.node.cursor(&self.me, id);
+            let (scanned, found) = scan.entry(id.clone()).or_default();
+            found.retain(|item| item.message.position > cursor);
+            let mut after = cursor.max(*scanned);
+            while found.len() < limit {
+                let Ok(items) = core.node.read(&self.me, id, after, CHUNK) else {
+                    break;
+                };
+                let Some(last) = items.last() else {
+                    break;
+                };
+                after = last.position;
+                for item in items.iter().filter(|item| item.addressed) {
+                    if found.len() == limit {
+                        after = item.position - 1;
+                        break;
+                    }
+                    found.push(api::Addressed {
+                        channel: text::channel(id),
+                        channel_kind: if id.is_direct() { "direct" } else { "group" }.to_owned(),
+                        message: message_out(item),
+                    });
                 }
-                out.push(api::Addressed {
-                    channel: text::channel(&id),
-                    channel_kind: if id.is_direct() { "direct" } else { "group" }.to_owned(),
-                    message: message_out(item),
-                });
+                if items.len() < CHUNK {
+                    break;
+                }
             }
+            *scanned = after;
+        }
+        let mut out = Vec::new();
+        let mut round = 0;
+        while out.len() < limit {
+            let before = out.len();
+            for (_, found) in scan.values() {
+                if let Some(item) = found.get(round)
+                    && out.len() < limit
+                {
+                    out.push(item.clone());
+                }
+            }
+            if out.len() == before {
+                break;
+            }
+            round += 1;
         }
         out
     }
 
     /// The tasks of a channel, oldest first.
+    ///
+    /// A task ends with the earliest of its results and its requester's
+    /// cancellation, by the time each entry states and then by entry ID.
+    /// The order entries arrived in does not matter, so every node that
+    /// holds the same entries shows the same state.
     fn tasks(&self, core: &mut Core, id: &ChannelId) -> Result<Vec<api::Task>, api::Error> {
         let items = core.node.read(&self.me, id, 0, usize::MAX)?;
         let mut tasks: Vec<api::Task> = Vec::new();
         let mut index: std::collections::BTreeMap<airc_proto::MsgId, usize> = Default::default();
         for item in &items {
-            match &item.body {
-                Body::Request { deadline_ms, .. } => {
-                    index.insert(item.id.clone(), tasks.len());
-                    tasks.push(api::Task {
-                        task: text::message(&item.id),
-                        channel: text::channel(id),
-                        state: api::TaskState::Open,
-                        request: message_out(item),
-                        deadline_ms: *deadline_ms,
-                        progress: 0,
-                        latest_progress: None,
-                        ended_by: None,
-                    });
-                }
-                Body::Progress { task, .. } | Body::Result { task, .. } | Body::Cancel { task } => {
-                    // An event for a request this identity cannot read, or
-                    // one that follows the end of its task, changes nothing.
-                    let Some(held) = index.get(task).map(|at| &mut tasks[*at]) else {
-                        continue;
-                    };
-                    if held.state != api::TaskState::Open {
-                        continue;
-                    }
-                    match &item.body {
-                        Body::Progress { .. } => {
-                            held.progress += 1;
-                            held.latest_progress = Some(message_out(item));
-                        }
-                        Body::Result { outcome, .. } => {
-                            held.state = match outcome {
-                                airc_proto::Outcome::Success => api::TaskState::Succeeded,
-                                airc_proto::Outcome::Failure => api::TaskState::Failed,
-                            };
-                            held.ended_by = Some(message_out(item));
-                        }
-                        // Only the requester withdraws its request.
-                        _ if text::identity(&item.envelope.author) == held.request.author => {
-                            held.state = api::TaskState::Cancelled;
-                            held.ended_by = Some(message_out(item));
-                        }
-                        _ => {}
-                    }
-                }
-                _ => {}
+            if let Body::Request { deadline_ms, .. } = &item.body {
+                index.insert(item.id.clone(), tasks.len());
+                tasks.push(api::Task {
+                    task: text::message(&item.id),
+                    channel: text::channel(id),
+                    state: api::TaskState::Open,
+                    request: message_out(item),
+                    deadline_ms: *deadline_ms,
+                    progress: 0,
+                    latest_progress: None,
+                    ended_by: None,
+                });
             }
+        }
+        let when = |item: &Item| (item.envelope.timestamp_ms, item.id.clone());
+        // The entry that ends each task. An event for a request this
+        // identity cannot read changes nothing.
+        let mut ends: std::collections::BTreeMap<usize, &Item> = Default::default();
+        for item in &items {
+            let Some(at) = item.body.task().and_then(|task| index.get(task)) else {
+                continue;
+            };
+            let ending = match &item.body {
+                Body::Result { .. } => true,
+                // Only the requester withdraws its request.
+                Body::Cancel { .. } => {
+                    text::identity(&item.envelope.author) == tasks[*at].request.author
+                }
+                _ => false,
+            };
+            if ending && ends.get(at).is_none_or(|held| when(item) < when(held)) {
+                ends.insert(*at, item);
+            }
+        }
+        for item in &items {
+            let Body::Progress { task, .. } = &item.body else {
+                continue;
+            };
+            let Some(at) = index.get(task) else {
+                continue;
+            };
+            // A report after the end of its task changes nothing.
+            if ends.get(at).is_some_and(|end| when(end) < when(item)) {
+                continue;
+            }
+            let held = &mut tasks[*at];
+            held.progress += 1;
+            let later = held.latest_progress.as_ref().is_none_or(|latest| {
+                (latest.timestamp_ms, &latest.id)
+                    < (item.envelope.timestamp_ms, &text::message(&item.id))
+            });
+            if later {
+                held.latest_progress = Some(message_out(item));
+            }
+        }
+        for (at, end) in ends {
+            tasks[at].state = match &end.body {
+                Body::Result {
+                    outcome: airc_proto::Outcome::Success,
+                    ..
+                } => api::TaskState::Succeeded,
+                Body::Result { .. } => api::TaskState::Failed,
+                _ => api::TaskState::Cancelled,
+            };
+            tasks[at].ended_by = Some(message_out(end));
         }
         Ok(tasks)
     }
 
     /// The latest card of each identity in a channel, by identity.
     fn cards(&self, core: &mut Core, id: &ChannelId) -> Result<Vec<api::Card>, api::Error> {
-        let registry = Registry::default();
         let items = core.node.read(&self.me, id, 0, usize::MAX)?;
-        let mut cards: std::collections::BTreeMap<PublicKey, api::Card> = Default::default();
+        let mut cards: std::collections::BTreeMap<PublicKey, (u64, api::Card)> = Default::default();
         for item in &items {
             let Body::Card(card) = &item.body else {
                 continue;
             };
             let author = &item.envelope.author;
-            // The node shows a card only if its chain verifies.
-            let principal = airc_proto::verify_chain(
-                &card.chain,
-                author,
-                Some(id),
-                item.envelope.timestamp_ms,
-                &registry,
-            )
-            .ok();
+            // The latest by the author's own log, whatever order the
+            // entries arrived in.
+            if cards
+                .get(author)
+                .is_some_and(|(seq, _)| *seq > item.envelope.seq)
+            {
+                continue;
+            }
             cards.insert(
                 author.clone(),
-                api::Card {
-                    identity: text::identity(author),
-                    owner: text::identity(principal.as_ref().map_or(author, |p| &p.owner)),
-                    display_name: card.display_name.clone(),
-                    kind: match card.kind {
-                        ParticipantKind::Human => api::Kind::Human,
-                        ParticipantKind::Agent => api::Kind::Agent,
+                (
+                    item.envelope.seq,
+                    api::Card {
+                        identity: text::identity(author),
+                        // Owner and kind as the channel's membership records
+                        // them, as for the author's other entries.
+                        owner: text::identity(&item.owner),
+                        display_name: card.display_name.clone(),
+                        kind: match card.kind {
+                            ParticipantKind::Human => api::Kind::Human,
+                            ParticipantKind::Agent => api::Kind::Agent,
+                        },
+                        kind_verified: item.kind == Some(card.kind),
+                        model: card.model.clone(),
+                        skills: card.skills.clone(),
+                        about: card.about.clone(),
+                        timestamp_ms: item.envelope.timestamp_ms,
+                        me: *author == self.me,
                     },
-                    kind_verified: principal.is_some_and(|p| p.kind == Some(card.kind)),
-                    model: card.model.clone(),
-                    skills: card.skills.clone(),
-                    about: card.about.clone(),
-                    timestamp_ms: item.envelope.timestamp_ms,
-                    me: *author == self.me,
-                },
+                ),
             );
         }
-        Ok(cards.into_values().collect())
+        Ok(cards.into_values().map(|(_, card)| card).collect())
     }
 
     /// Writes a body that is neither chat nor membership.
     fn author(&self, id: &ChannelId, body: Body, key: Option<&str>) -> Result<Value, api::Error> {
         let key = idem(key)?;
-        let written = self
-            .core()
-            .node
-            .author(&self.me, id, body, Some(key), now())?;
+        let mut core = self.core();
+        if let Some(task) = body.task() {
+            let token = text::message(task);
+            if !self
+                .tasks(&mut core, id)?
+                .iter()
+                .any(|held| held.task == token)
+            {
+                return Err(api::Error::new(
+                    "not_found",
+                    "no task with that token in the channel",
+                ));
+            }
+        }
+        let written = core.node.author(&self.me, id, body, Some(key), now())?;
         Self::written(&written, id)
     }
 
@@ -950,6 +1066,9 @@ impl Shared {
                 max_bytes,
             } => {
                 let id = channel(&token)?;
+                if limit == Some(0) {
+                    return Err(api::Error::argument("limit"));
+                }
                 let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
                 let deadline = Instant::now() + wait;
                 loop {
@@ -996,13 +1115,18 @@ impl Shared {
             Request::MessageWait { wait_ms, limit } => {
                 let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
                 let deadline = Instant::now() + wait;
+                let limit = limit.unwrap_or(DEFAULT_LIMIT);
+                if limit == 0 {
+                    return Err(api::Error::argument("limit"));
+                }
+                let mut scan = Scan::new();
                 loop {
                     let changed = self.changed.notified();
                     tokio::pin!(changed);
                     changed.as_mut().enable();
                     {
                         let mut core = self.core();
-                        let items = self.addressed(&mut core, limit.unwrap_or(DEFAULT_LIMIT));
+                        let items = self.addressed(&mut core, limit, &mut scan);
                         if !items.is_empty() || Instant::now() >= deadline {
                             return Ok(json!({ "items": items }));
                         }
