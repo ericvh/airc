@@ -1,14 +1,18 @@
 use airc_daemon::api::{History, Invite, Message, Request, Role, Status, Subchannel};
-use egui::{Context, DragValue, Id, Modal, RichText, ScrollArea, TextEdit, Ui};
+use egui::{
+    Align, Context, DragValue, Frame, Id, Layout, Modal, RichText, ScrollArea, TextEdit, Ui,
+};
 
 use crate::daemon::Stream;
-use crate::theme::{ERROR, MUTED, caption, literal, primary, short, time};
+use crate::message::Details;
+use crate::theme::{self, ERROR, MUTED, caption, literal, primary, short, time};
 
 pub(crate) struct Dialog {
     pub content: Content,
     pub error: Option<String>,
     retry: Retry,
     focus: bool,
+    details: Details,
 }
 
 pub(crate) enum Content {
@@ -122,13 +126,29 @@ impl Dialog {
             error: None,
             retry: Retry::default(),
             focus: true,
+            details: Details::default(),
         }
     }
 
     pub fn show(&mut self, ctx: &Context, pending: bool) -> Option<DialogAction> {
-        let result = Modal::new(Id::new(("modal", self.content.title()))).show(ctx, |ui| {
-            ui.set_width(ui.available_width().clamp(300.0, 450.0));
-            ui.label(RichText::new(self.content.title()).size(20.0).strong());
+        let message_details = matches!(&self.content, Content::Message(_));
+        let mut modal = Modal::new(Id::new(("modal", self.content.title())));
+        if message_details {
+            modal = modal.frame(
+                Frame::popup(&ctx.style())
+                    .inner_margin(18)
+                    .corner_radius(14),
+            );
+        }
+        let result = modal.show(ctx, |ui| {
+            let mut title = RichText::new(self.content.title()).size(20.0).strong();
+            if message_details {
+                ui.set_width((ctx.content_rect().width() - 64.0).clamp(280.0, 410.0));
+                title = title.family(theme::bold_family());
+            } else {
+                ui.set_width(ui.available_width().clamp(300.0, 450.0));
+            }
+            ui.label(title);
             ui.add_space(5.0);
             if let Some(error) = &self.error {
                 ui.label(RichText::new(error).color(ERROR));
@@ -156,6 +176,13 @@ impl Dialog {
                         ui.spinner();
                     }
                     ui.add_enabled(!pending, egui::Button::new("Cancel"))
+                        .clicked()
+                        .then_some(DialogAction::Close)
+                })
+                .inner
+            } else if message_details {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_sized([65.0, 28.0], egui::Button::new("Done"))
                         .clicked()
                         .then_some(DialogAction::Close)
                 })
@@ -370,7 +397,7 @@ impl Dialog {
                 return None;
             }
             Content::Message(message) => {
-                crate::message::inspect(ui, message);
+                self.details.show(ui, message);
                 return None;
             }
         };

@@ -1,6 +1,6 @@
 use egui::{
     Align2, Color32, CursorIcon, FontId, Id, Painter, Popup, Pos2, Rect, Response, Sense, Stroke,
-    StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    StrokeKind, Ui, WidgetInfo, WidgetType, epaint::CubicBezierShape, pos2, vec2,
 };
 
 use crate::theme::{ACCENT, BORDER, HOVER, MUTED, SELECTED, SURFACE, TEXT};
@@ -24,6 +24,8 @@ pub(crate) enum Icon {
     Reply,
     React,
     Info,
+    Copy,
+    Check,
     Send,
     Attach,
     Formatting(FormatIcon),
@@ -212,25 +214,43 @@ impl Icon {
                 dot(12., 8., 1.2);
                 line(p(12., 11.), p(12., 16.));
             }
+            Self::Copy => {
+                path(&[(6., 16.), (3.5, 16.), (3.5, 3.5), (16., 3.5), (16., 6.)]);
+                frame(p(8., 8.), p(20.5, 20.5), 1.6);
+            }
+            Self::Check => path(&[(5., 12.), (10., 17.), (19., 7.)]),
             Self::Attach => {
-                path(&[
-                    (10., 5.),
-                    (16., 5.),
-                    (19., 8.),
-                    (19., 17.),
-                    (16., 20.),
-                    (10., 20.),
-                    (7., 17.),
-                    (7., 9.),
-                    (10., 6.),
-                    (14., 6.),
-                    (16., 8.),
-                    (16., 16.),
-                    (14., 18.),
-                    (12., 18.),
-                    (10., 16.),
-                    (10., 10.),
-                ]);
+                let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+                let point = |across: f32, down: f32| {
+                    p(
+                        12. + (across - down) * diagonal,
+                        12. + (across + down) * diagonal,
+                    )
+                };
+                let bend = |from, to, y, depth| {
+                    CubicBezierShape::from_points_stroke(
+                        [
+                            point(from, y),
+                            point(from, y + depth),
+                            point(to, y + depth),
+                            point(to, y),
+                        ],
+                        false,
+                        Color32::TRANSPARENT,
+                        Stroke::NONE,
+                    )
+                    .flatten(None)
+                };
+                let start = point(5., -4.5);
+                let end = point(-2., -3.5);
+                let mut points = vec![start];
+                points.extend(bend(5., -5., 4.5, 6.67));
+                points.extend(bend(-5., 2., -6., -4.67));
+                points.extend(bend(2., -2., 4.3, 2.67));
+                points.push(end);
+                painter.line(points, stroke);
+                painter.circle_filled(start, stroke.width * 0.5, color);
+                painter.circle_filled(end, stroke.width * 0.5, color);
             }
             Self::Formatting(kind) => match kind {
                 FormatIcon::Bold => {

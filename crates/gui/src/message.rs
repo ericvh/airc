@@ -1,3 +1,5 @@
+mod details;
+
 use std::{collections::HashMap, sync::Arc};
 
 use airc_daemon::api::{EmojiReaction, Message, MessageActivity};
@@ -11,6 +13,7 @@ use crate::theme::{
     self, ACCENT, BORDER, MESSAGE_HOVER, MESSAGE_MARK, MESSAGE_TARGET, MUTED, SELECTED, SURFACE,
     TEXT, TOOLBAR, WARNING, caption, literal, short,
 };
+pub(crate) use details::Details;
 
 pub(crate) const INSET: f32 = 20.0;
 const TEXT_LEFT: f32 = 60.0;
@@ -683,42 +686,4 @@ fn single_line(ui: &Ui, text: String, size: f32, color: Color32, width: f32) -> 
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     ui.painter().layout_job(job)
-}
-
-pub(crate) fn inspect(ui: &mut Ui, message: &Message) {
-    let presentation = Kind::of(message).presentation();
-    if !presentation.label.is_empty() {
-        ui.label(
-            RichText::new(presentation.label)
-                .strong()
-                .color(presentation.tone),
-        );
-    }
-    ui.label(caption(theme::time(
-        message.timestamp_ms,
-        "%Y-%m-%d %H:%M:%S UTC",
-    )));
-    ui.label(caption("Author"));
-    ui.monospace(&message.author);
-    ui.label(caption("Accountable owner"));
-    ui.monospace(&message.owner);
-    if let Some(kind) = &message.author_kind {
-        ui.label(caption(format!("Owner claims {}", literal(kind, false))));
-    }
-    ui.separator();
-    ui.label(crate::markdown::layout(
-        &literal(&message.text, true),
-        ui.available_width(),
-    ));
-    for attachment in &message.attachments {
-        if let Some(name) = &attachment.name {
-            ui.label(literal(name, false));
-        }
-        ui.monospace(&attachment.blob);
-    }
-    ui.label(caption("Message ID"));
-    ui.monospace(&message.id);
-    if ui.button("Copy message ID").clicked() {
-        ui.ctx().copy_text(message.id.clone());
-    }
 }

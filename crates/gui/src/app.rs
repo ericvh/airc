@@ -1180,6 +1180,7 @@ impl Chat {
         self.header(ui, &stream, &heading, role, actions);
 
         TopBottomPanel::bottom("compose")
+            .show_separator_line(false)
             .frame(theme::panel(BACKGROUND, 19, 12))
             .show_inside(ui, |ui| {
                 if self.app.anchor == Anchor::Latest && !self.app.timeline.at_end {

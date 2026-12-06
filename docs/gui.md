@@ -37,6 +37,8 @@ Click **Daemon offline** in the toolbar to retry immediately.
 - Use **Reply in thread** or the reply count beneath a message to open the side
   panel. Participant icons show up to four recent reply authors. Search and
   mentions open the thread directly when the matching message is a reply.
+- **Message details** shows the entry above its identifiers. Use the copy
+  controls for full values or select **Show full IDs** to read them in place.
 - **Add emoji reaction** opens the emoji browser. Browse by category, search by
   name, or paste one emoji into the search field. Enter selects the first search
   result. The browser keeps recent picks for the current desktop session. Select
