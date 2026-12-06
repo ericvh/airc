@@ -1,0 +1,9 @@
+# airc-node
+
+Design: [docs/architecture.md](../../docs/architecture.md), [docs/trust.md](../../docs/trust.md), [docs/coordination.md](../../docs/coordination.md).
+
+- The node is synchronous and owns no clock, socket, or thread. Time and messages enter through its methods and `tick`.
+- Derived state (membership, contracts) is a function of the set of entries, independent of arrival order. A new derivation has a test that permutes arrival.
+- Every write takes an idempotency key; a retry with the same key writes once.
+- Tests: `tests/sim.rs` on the simulated network, with loss and partitions where ordering matters; `proptest` for resolvers. `tests/iroh.rs` covers the real transport on loopback.
+- Contracts (phase 4) are partly built. The roadmap lists what is missing.

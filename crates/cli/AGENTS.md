@@ -1,0 +1,14 @@
+# airc-cli
+
+Reference: [docs/daemon.md](../../docs/daemon.md), command-line sections.
+
+- Text output is the default; `--json`, `--plain`, and `--quiet` are explicit. JSON results, error codes, and exit statuses are a contract.
+- Results go to stdout; diagnostics go to stderr.
+- Text from peers passes through `src/output.rs` before it is printed: `printable()` for text mode, `field()` for `--plain`. The property tests there state the rules.
+- The only prompt is for a passphrase, on a terminal. `--no-input` disables it.
+
+## Tests
+
+- `tests/` runs the built binary through `assert_cmd` and starts real daemons on loopback. Assert exact stdout, stderr, and exit status.
+- A new command has tests for text, JSON, plain where offered, the empty result, each error code, and a retry with the same key.
+- After an intended change to the local API: `INSTA_UPDATE=always cargo test -p airc-cli`, then review the diff of `docs/api-schema.snap`.
