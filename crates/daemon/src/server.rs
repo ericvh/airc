@@ -1,0 +1,709 @@
+//! The daemon process: one node, its endpoint, its files, and the socket.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use airc_crypto::{Entropy, KemPublicKey, OsEntropy, PublicKey, Registry};
+use airc_net::PeerId;
+use airc_net::iroh::{Config, Relays, Transport};
+use airc_node::Node;
+use airc_proto::{
+    AclOp, Body, ChannelId, Content, HistoryAccess, IdemKey, Mention, MentionTarget, Observer,
+    TransportKind,
+};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+use crate::api::{self, Request, Response};
+use crate::state::{self, Journal, Keys, Paths, Saved};
+use crate::text;
+
+/// How often the node is advanced.
+const TICK: Duration = Duration::from_millis(500);
+/// Ticks between sync rounds with every known peer.
+const SYNC_EVERY: u32 = 4;
+/// Longest time one datagram may take to send.
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longest wait of one `message_read`.
+const MAX_WAIT: Duration = Duration::from_secs(300);
+/// Entries returned by `message_read` when no limit is given.
+const DEFAULT_LIMIT: usize = 100;
+/// How long startup waits for a relay connection before serving anyway.
+const ONLINE_WAIT: Duration = Duration::from_secs(5);
+
+/// How to run a daemon.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// The state directory. Must hold keys.
+    pub paths: Paths,
+    /// Relays to be reachable through.
+    pub relays: Relays,
+    /// Whether to use IP paths.
+    pub direct: bool,
+}
+
+/// Why the daemon could not start or had to stop.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The state directory is unusable.
+    #[error(transparent)]
+    State(#[from] state::Error),
+    /// Another daemon serves this state directory.
+    #[error("a daemon is already running for {0}")]
+    Running(std::path::PathBuf),
+    /// The socket could not be created.
+    #[error("socket: {0}")]
+    Socket(std::io::Error),
+    /// The endpoint could not be created.
+    #[error(transparent)]
+    Transport(#[from] airc_net::iroh::Error),
+    /// The stored keys or envelopes were refused by the node.
+    #[error(transparent)]
+    Node(#[from] airc_node::Error),
+}
+
+struct Core {
+    node: Node,
+    saved: Saved,
+    journal: Journal,
+}
+
+struct Shared {
+    core: Mutex<Core>,
+    transport: Transport,
+    paths: Paths,
+    me: PublicKey,
+    kem: KemPublicKey,
+    /// Signalled when envelopes were stored.
+    changed: Notify,
+    stop: Notify,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+impl From<airc_node::Error> for api::Error {
+    fn from(error: airc_node::Error) -> Self {
+        use airc_node::Error as E;
+        let (code, retryable) = match &error {
+            E::UnknownChannel => ("unknown_channel", false),
+            E::Rejected(_) => ("rejected", false),
+            // Both clear once more of the channel has arrived.
+            E::NotSynced => ("not_synced", true),
+            E::NoKey => ("no_key", true),
+            E::Proto(_) => ("invalid_argument", false),
+            E::UnknownIdentity | E::Crypto(_) => ("internal", false),
+        };
+        Self {
+            code: code.to_owned(),
+            message: error.to_string(),
+            retryable,
+        }
+    }
+}
+
+impl From<state::Error> for api::Error {
+    fn from(error: state::Error) -> Self {
+        Self::new("internal", error.to_string())
+    }
+}
+
+fn idem(given: Option<&str>) -> Result<IdemKey, api::Error> {
+    match given {
+        Some(text) => text::parse_idem(text).ok_or_else(|| api::Error::argument("retry key")),
+        None => {
+            let mut bytes = [0u8; 16];
+            OsEntropy
+                .fill(&mut bytes)
+                .map_err(|e| api::Error::new("internal", e.to_string()))?;
+            Ok(IdemKey(bytes))
+        }
+    }
+}
+
+fn channel(text: &str) -> Result<ChannelId, api::Error> {
+    text::parse_channel(text).ok_or_else(|| api::Error::argument("channel"))
+}
+
+fn contact(text: &str) -> Result<(PublicKey, KemPublicKey), api::Error> {
+    text::parse_contact(text).ok_or_else(|| api::Error::argument("contact"))
+}
+
+fn role_out(role: airc_proto::Role) -> api::Role {
+    match role {
+        airc_proto::Role::Reader => api::Role::Reader,
+        airc_proto::Role::Writer => api::Role::Writer,
+        airc_proto::Role::Admin => api::Role::Admin,
+    }
+}
+
+fn history_out(history: HistoryAccess) -> api::History {
+    match history {
+        HistoryAccess::FromGrant => api::History::New,
+        HistoryAccess::Full => api::History::Full,
+    }
+}
+
+fn result<T: serde::Serialize>(value: T) -> Result<Value, api::Error> {
+    serde_json::to_value(value).map_err(|e| api::Error::new("internal", e.to_string()))
+}
+
+fn mentions(content: &Content) -> Vec<String> {
+    content
+        .mentions
+        .iter()
+        .filter_map(|m| match &m.target {
+            MentionTarget::Identity(key) | MentionTarget::Owner(key) => Some(text::identity(key)),
+            MentionTarget::Everyone => None,
+        })
+        .collect()
+}
+
+/// Kind, text, reference, and mentions of a decrypted body.
+fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) {
+    let content = |kind, c: &Content, refers: Option<&airc_proto::MsgId>| {
+        (kind, c.text.clone(), refers.map(text::message), mentions(c))
+    };
+    match body {
+        Body::Chat {
+            content: c,
+            reply_to,
+        } => content("chat", c, reply_to.as_ref()),
+        Body::Request { content: c, .. } => content("request", c, None),
+        Body::Progress { task, content: c } => content("progress", c, Some(task)),
+        Body::Result {
+            task, content: c, ..
+        } => content("result", c, Some(task)),
+        Body::Cancel { task } => ("cancel", String::new(), Some(text::message(task)), vec![]),
+        Body::Card(card) => ("card", card.display_name.clone(), None, vec![]),
+        Body::Acl(op) => {
+            let text = match op {
+                AclOp::Create(genesis, _) => format!("created channel '{}'", genesis.name),
+                AclOp::Grant(grant) => format!(
+                    "granted {:?} with {} history to {}",
+                    role_out(grant.role),
+                    match grant.history {
+                        HistoryAccess::Full => "full",
+                        HistoryAccess::FromGrant => "new",
+                    },
+                    grant.subject
+                )
+                .to_lowercase(),
+                AclOp::Revoke { subject, .. } => format!("removed {subject}"),
+                AclOp::Leave => "left".to_owned(),
+                AclOp::Rekey(_) => "changed keys".to_owned(),
+            };
+            ("membership", text, None, vec![])
+        }
+        Body::Sealed(_) => ("sealed", String::new(), None, vec![]),
+    }
+}
+
+impl Shared {
+    fn core(&self) -> MutexGuard<'_, Core> {
+        self.core.lock().expect("lock")
+    }
+
+    /// Writes what the node stored to the journal and sends what it queued.
+    fn flush(self: &Arc<Self>) {
+        let outbox = {
+            let mut core = self.core();
+            let stored = core.node.take_stored();
+            if let Err(error) = core.journal.append(&stored) {
+                // Continuing would acknowledge entries that a restart loses.
+                eprintln!("airc: {error}; stopping");
+                self.stop.notify_one();
+            }
+            if !stored.is_empty() {
+                self.changed.notify_waiters();
+            }
+            core.node.take_outbox()
+        };
+        for datagram in outbox {
+            let shared = Arc::clone(self);
+            tokio::spawn(async move {
+                let send = shared.transport.send(&datagram.to, &datagram.bytes);
+                let _ = tokio::time::timeout(SEND_TIMEOUT, send).await;
+            });
+        }
+    }
+
+    /// Endpoints to sync with: those added by address and those connected.
+    fn peers(&self, core: &Core) -> BTreeSet<PeerId> {
+        let mut peers: BTreeSet<PeerId> = self.transport.connected().into_iter().collect();
+        peers.extend(
+            core.saved
+                .peers
+                .iter()
+                .filter_map(|token| text::parse_peer_addr(token))
+                .map(|addr| addr.peer),
+        );
+        peers
+    }
+
+    fn channel_info(&self, core: &mut Core, id: &ChannelId) -> api::Channel {
+        let node = &mut core.node;
+        let first = node.read(&self.me, id, 0, 1).unwrap_or_default();
+        let name = first.first().and_then(|item| match &item.body {
+            Body::Acl(AclOp::Create(genesis, _)) => Some(genesis.name.clone()),
+            _ => None,
+        });
+        let cursor = node.cursor(&self.me, id);
+        api::Channel {
+            channel: text::channel(id),
+            kind: if id.is_direct() { "direct" } else { "group" }.to_owned(),
+            name,
+            member: id.is_direct()
+                || node
+                    .members(id)
+                    .is_ok_and(|members| members.contains_key(&self.me)),
+            cursor,
+            unread: node
+                .read(&self.me, id, cursor, usize::MAX)
+                .map_or(0, |items| items.len()),
+        }
+    }
+
+    fn written(id: &airc_proto::MsgId, channel: &ChannelId) -> Result<Value, api::Error> {
+        result(api::Written {
+            id: text::message(id),
+            channel: text::channel(channel),
+        })
+    }
+
+    fn read(
+        &self,
+        core: &mut Core,
+        id: &ChannelId,
+        after: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<api::Message>, api::Error> {
+        let after = after.unwrap_or_else(|| core.node.cursor(&self.me, id));
+        let items = core.node.read(&self.me, id, after, limit)?;
+        Ok(items
+            .into_iter()
+            .map(|item| {
+                let (kind, text, refers_to, mentions) = describe(&item.body);
+                api::Message {
+                    position: item.position,
+                    id: text::message(&item.id),
+                    author: text::identity(&item.envelope.author),
+                    timestamp_ms: item.envelope.timestamp_ms,
+                    kind: kind.to_owned(),
+                    text,
+                    refers_to,
+                    mentions,
+                    addressed: item.addressed,
+                }
+            })
+            .collect())
+    }
+
+    fn ack(&self, core: &mut Core, id: &ChannelId, position: u64) -> Result<u64, api::Error> {
+        core.node.ack(&self.me, id, position);
+        let cursor = core.node.cursor(&self.me, id);
+        core.saved.cursors.insert(text::channel(id), cursor);
+        core.saved.store(&self.paths)?;
+        Ok(cursor)
+    }
+
+    async fn handle(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
+        let me = &self.me;
+        match request {
+            Request::Status => {
+                let addr = self.transport.addr();
+                let core = self.core();
+                result(api::Status {
+                    api_version: api::API_VERSION,
+                    pid: std::process::id(),
+                    identity: text::identity(me),
+                    contact: text::contact(me, &self.kem),
+                    addr: text::peer_addr(&addr),
+                    relays: addr.relays,
+                    connected: self.transport.connected().len(),
+                    channels: core.node.channels().count(),
+                })
+            }
+            Request::Stop => {
+                self.stop.notify_one();
+                Ok(json!({}))
+            }
+            Request::PeerAdd { addr } => {
+                let parsed =
+                    text::parse_peer_addr(&addr).ok_or_else(|| api::Error::argument("address"))?;
+                self.transport
+                    .add_peer(&parsed)
+                    .map_err(|_| api::Error::argument("address"))?;
+                let mut core = self.core();
+                core.saved.peers.retain(|held| {
+                    text::parse_peer_addr(held).is_none_or(|a| a.peer != parsed.peer)
+                });
+                core.saved.peers.push(addr.clone());
+                core.saved.store(&self.paths)?;
+                core.node.sync(&parsed.peer, now())?;
+                result(api::Peer {
+                    peer: text::peer(&parsed.peer),
+                    addr: Some(addr),
+                    connected: self.transport.connected().contains(&parsed.peer),
+                })
+            }
+            Request::PeerList => {
+                let core = self.core();
+                let connected = self.transport.connected();
+                let peers: Vec<api::Peer> = self
+                    .peers(&core)
+                    .into_iter()
+                    .map(|peer| api::Peer {
+                        addr: core
+                            .saved
+                            .peers
+                            .iter()
+                            .find(|t| text::parse_peer_addr(t).is_some_and(|a| a.peer == peer))
+                            .cloned(),
+                        connected: connected.contains(&peer),
+                        peer: text::peer(&peer),
+                    })
+                    .collect();
+                Ok(json!({ "peers": peers }))
+            }
+            Request::ChannelCreate {
+                name,
+                observers,
+                idem: key,
+            } => {
+                let observers = observers
+                    .iter()
+                    .map(|token| {
+                        contact(token).map(|(identity, kem_key)| Observer { identity, kem_key })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut core = self.core();
+                let id = core.node.create_channel(
+                    me,
+                    &name,
+                    &observers,
+                    idem(key.as_deref())?,
+                    now(),
+                )?;
+                result(self.channel_info(&mut core, &id))
+            }
+            Request::ChannelJoin { channel: token } => {
+                let id = channel(&token)?;
+                if id.is_direct() {
+                    return Err(api::Error::argument("channel: not a group channel"));
+                }
+                let mut core = self.core();
+                core.node.join(&id);
+                if !core.saved.channels.contains(&token) {
+                    core.saved.channels.push(token);
+                    core.saved.store(&self.paths)?;
+                }
+                for peer in self.peers(&core) {
+                    core.node.sync(&peer, now())?;
+                }
+                result(self.channel_info(&mut core, &id))
+            }
+            Request::ChannelList => {
+                let mut core = self.core();
+                let ids: Vec<ChannelId> = core.node.channels().cloned().collect();
+                let channels: Vec<api::Channel> = ids
+                    .iter()
+                    .map(|id| self.channel_info(&mut core, id))
+                    .collect();
+                Ok(json!({ "channels": channels }))
+            }
+            Request::ChannelMembers { channel: token } => {
+                let id = channel(&token)?;
+                let members: Vec<api::Member> = self
+                    .core()
+                    .node
+                    .members(&id)?
+                    .iter()
+                    .map(|(identity, member)| api::Member {
+                        identity: text::identity(identity),
+                        owner: text::identity(&member.owner),
+                        role: role_out(member.role),
+                        history: history_out(member.history),
+                        permanent: member.permanent,
+                        me: identity == me,
+                    })
+                    .collect();
+                Ok(json!({ "members": members }))
+            }
+            Request::ChannelGrant {
+                channel: token,
+                contact: subject,
+                role,
+                history,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let (subject, kem) = contact(&subject)?;
+                let role = match role {
+                    api::Role::Reader => airc_proto::Role::Reader,
+                    api::Role::Writer => airc_proto::Role::Writer,
+                    api::Role::Admin => airc_proto::Role::Admin,
+                };
+                let history = match history {
+                    api::History::New => HistoryAccess::FromGrant,
+                    api::History::Full => HistoryAccess::Full,
+                };
+                let key = idem(key.as_deref())?;
+                let written = self.core().node.grant(
+                    me,
+                    &id,
+                    &subject,
+                    &kem,
+                    &[],
+                    role,
+                    history,
+                    key,
+                    now(),
+                )?;
+                Self::written(&written, &id)
+            }
+            Request::ChannelRevoke {
+                channel: token,
+                identity,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let subject = text::parse_identity(&identity)
+                    .ok_or_else(|| api::Error::argument("identity"))?;
+                let key = idem(key.as_deref())?;
+                let written = self.core().node.revoke(me, &id, &subject, key, now())?;
+                Self::written(&written, &id)
+            }
+            Request::ChannelLeave {
+                channel: token,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let key = idem(key.as_deref())?;
+                let written = self.core().node.leave(me, &id, key, now())?;
+                Self::written(&written, &id)
+            }
+            Request::MessageSend {
+                channel: token,
+                text: body,
+                mentions,
+                reply_to,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let mut content = Content::text(body);
+                for mention in &mentions {
+                    let target = text::parse_identity(mention)
+                        .ok_or_else(|| api::Error::argument("mention"))?;
+                    content.mentions.push(Mention {
+                        target: MentionTarget::Identity(target),
+                        span: None,
+                    });
+                }
+                let reply_to = reply_to
+                    .map(|t| text::parse_message(&t).ok_or_else(|| api::Error::argument("message")))
+                    .transpose()?;
+                let key = idem(key.as_deref())?;
+                let written = self
+                    .core()
+                    .node
+                    .send(me, &id, content, reply_to, key, now())?;
+                Self::written(&written, &id)
+            }
+            Request::MessageDm {
+                contact: to,
+                text: body,
+                idem: key,
+            } => {
+                let (to, kem) = contact(&to)?;
+                let key = idem(key.as_deref())?;
+                let (id, written) =
+                    self.core()
+                        .node
+                        .dm(me, &to, Some(&kem), Content::text(body), key, now())?;
+                Self::written(&written, &id)
+            }
+            Request::MessageRead {
+                channel: token,
+                after,
+                limit,
+                wait_ms,
+                ack,
+            } => {
+                let id = channel(&token)?;
+                let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
+                let deadline = Instant::now() + wait;
+                loop {
+                    let changed = self.changed.notified();
+                    tokio::pin!(changed);
+                    changed.as_mut().enable();
+                    {
+                        let mut core = self.core();
+                        let items =
+                            self.read(&mut core, &id, after, limit.unwrap_or(DEFAULT_LIMIT))?;
+                        if !items.is_empty() || Instant::now() >= deadline {
+                            let cursor = match items.last() {
+                                Some(last) if ack => self.ack(&mut core, &id, last.position)?,
+                                _ => core.node.cursor(me, &id),
+                            };
+                            return result(api::Messages { items, cursor });
+                        }
+                    }
+                    let _ = tokio::time::timeout_at(deadline, changed).await;
+                }
+            }
+            Request::MessageAck {
+                channel: token,
+                position,
+            } => {
+                let id = channel(&token)?;
+                let mut core = self.core();
+                core.node.members(&id)?;
+                let cursor = self.ack(&mut core, &id, position)?;
+                Ok(json!({ "cursor": cursor }))
+            }
+        }
+    }
+
+    async fn serve(self: Arc<Self>, stream: UnixStream) {
+        let (reader, mut writer) = stream.into_split();
+        let mut lines = BufReader::new(reader).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let outcome = match serde_json::from_str::<Request>(&line) {
+                Ok(request) => self.handle(request).await,
+                Err(error) => Err(api::Error::new("invalid_request", error.to_string())),
+            };
+            self.flush();
+            let response = match outcome {
+                Ok(value) => Response {
+                    ok: true,
+                    result: Some(value),
+                    error: None,
+                },
+                Err(error) => Response {
+                    ok: false,
+                    result: None,
+                    error: Some(error),
+                },
+            };
+            let mut bytes = serde_json::to_vec(&response).expect("response serializes");
+            bytes.push(b'\n');
+            if writer.write_all(&bytes).await.is_err() {
+                break;
+            }
+        }
+    }
+}
+
+/// Runs a daemon until it is asked to stop, by `stop` on the API or by
+/// SIGINT or SIGTERM. `ready` is called once the socket accepts requests.
+pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
+    let paths = options.paths;
+    let keys = Keys::load(&paths)?;
+    let saved = Saved::load(&paths)?;
+
+    // The socket is the lock: a daemon that answers on it owns the directory.
+    let socket = paths.socket();
+    if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+        return Err(Error::Running(paths.dir.clone()));
+    }
+    let _ = std::fs::remove_file(&socket);
+    let (journal, envelopes) = Journal::open(&paths)?;
+
+    let transport = Transport::bind(Config {
+        secret: Some(keys.endpoint),
+        relays: options.relays,
+        direct: options.direct,
+        ..Config::default()
+    })
+    .await?;
+    let _ = tokio::time::timeout(ONLINE_WAIT, transport.online()).await;
+
+    let registry = Registry::default();
+    let mut node = Node::new(
+        registry,
+        transport.peer_id(),
+        TransportKind::Iroh,
+        Box::new(OsEntropy),
+    );
+    let me = node.add_identity(keys.identity, keys.kem, &[], now())?;
+    let kem = node.kem_key(&me)?;
+    for token in &saved.channels {
+        if let Some(id) = text::parse_channel(token) {
+            node.join(&id);
+        }
+    }
+    for envelope in envelopes {
+        node.restore(envelope);
+    }
+    for (token, position) in &saved.cursors {
+        if let Some(id) = text::parse_channel(token) {
+            node.ack(&me, &id, *position);
+        }
+    }
+    for token in &saved.peers {
+        if let Some(addr) = text::parse_peer_addr(token) {
+            let _ = transport.add_peer(&addr);
+        }
+    }
+
+    let listener = UnixListener::bind(&socket).map_err(Error::Socket)?;
+    let shared = Arc::new(Shared {
+        core: Mutex::new(Core {
+            node,
+            saved,
+            journal,
+        }),
+        transport,
+        paths,
+        me,
+        kem,
+        changed: Notify::new(),
+        stop: Notify::new(),
+    });
+    ready();
+
+    let mut timer = tokio::time::interval(TICK);
+    let mut ticks = 0u32;
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(Error::Socket)?;
+    loop {
+        tokio::select! {
+            datagram = shared.transport.recv() => match datagram {
+                Some(datagram) => shared.core().node.handle(&datagram, now()),
+                None => break,
+            },
+            _ = timer.tick() => {
+                let mut core = shared.core();
+                core.node.tick(now());
+                ticks += 1;
+                if ticks.is_multiple_of(SYNC_EVERY) {
+                    for peer in shared.peers(&core) {
+                        let _ = core.node.sync(&peer, now());
+                    }
+                }
+            }
+            connection = listener.accept() => {
+                if let Ok((stream, _)) = connection {
+                    tokio::spawn(Arc::clone(&shared).serve(stream));
+                }
+            }
+            _ = shared.stop.notified() => break,
+            _ = tokio::signal::ctrl_c() => break,
+            _ = terminate.recv() => break,
+        }
+        shared.flush();
+    }
+    shared.flush();
+    drop(listener);
+    let _ = std::fs::remove_file(&socket);
+    shared.transport.close().await;
+    Ok(())
+}

@@ -1029,3 +1029,57 @@ fn an_old_epoch_is_not_reused_when_membership_returns_to_its_recipients() {
     world.inject(&b, &c, &Wire::Envelopes(vec![sealed]));
     assert!(world.chats(&c, &carol, &channel).is_empty());
 }
+
+#[test]
+fn a_node_restored_from_its_stored_envelopes_reads_the_same() {
+    let mut world = World::new(17);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let ((a, alice), (b, bob)) = (parties[0].clone(), parties[1].clone());
+    world.say(&a, &alice, &channel, "one");
+    world
+        .node(&b)
+        .dm(
+            &bob,
+            &alice,
+            Some(&kem("alice").1),
+            Content::text("psst"),
+            idem(9),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    world.say(&b, &bob, &channel, "two");
+    world.settle();
+    let direct = ChannelId::direct(&alice, &bob, &Registry::default()).unwrap();
+
+    let journal = world.node(&b).take_stored();
+    assert!(world.node(&b).take_stored().is_empty());
+    let mut restored = Node::new(
+        Registry::default(),
+        b.clone(),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(b"restored")),
+    );
+    restored
+        .add_identity(key("bob").0, kem("bob").0, &[], NOW)
+        .unwrap();
+    for signed in journal {
+        restored.restore(signed);
+    }
+    assert!(restored.take_outbox().is_empty() && restored.take_stored().is_empty());
+    for id in [&channel, &direct] {
+        assert_eq!(
+            restored.read(&bob, id, 0, usize::MAX).unwrap(),
+            world.node(&b).read(&bob, id, 0, usize::MAX).unwrap()
+        );
+    }
+    // The restored node continues its own log where it stopped.
+    let next = restored
+        .send(&bob, &channel, Content::text("three"), None, idem(10), NOW)
+        .unwrap();
+    assert_eq!(restored.take_stored().len(), 1);
+    world.nodes.insert(b.clone(), restored);
+    world.settle();
+    assert_eq!(world.chats(&a, &alice, &channel), ["one", "two", "three"]);
+    assert!(world.valid(&a, &channel).contains(&next));
+}

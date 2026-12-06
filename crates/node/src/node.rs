@@ -113,6 +113,8 @@ pub struct Node {
     peers: BTreeMap<PeerId, BTreeSet<PublicKey>>,
     cursors: BTreeMap<(PublicKey, ChannelId), u64>,
     outbox: Vec<Datagram>,
+    /// Envelopes stored since the last [`Node::take_stored`].
+    stored: Vec<Signed<Envelope>>,
 }
 
 impl Node {
@@ -136,6 +138,7 @@ impl Node {
             peers: BTreeMap::new(),
             cursors: BTreeMap::new(),
             outbox: Vec::new(),
+            stored: Vec::new(),
         }
     }
 
@@ -234,6 +237,50 @@ impl Node {
             self.commit(me, &id, draft, body, Some(idem), now_ms)?;
         }
         Ok(id)
+    }
+
+    /// Envelopes stored since the last call, in the order they were
+    /// accepted. A driver that appends them to durable storage and passes
+    /// them to [`Node::restore`] in the same order after a restart gets the
+    /// same replicas and the same read positions.
+    ///
+    /// Fork proofs are not included: an author's fork is found again only
+    /// when a peer shows the conflicting entry again.
+    pub fn take_stored(&mut self) -> Vec<Signed<Envelope>> {
+        std::mem::take(&mut self.stored)
+    }
+
+    /// Loads an envelope saved from [`Node::take_stored`]. The identities
+    /// the node held when the envelope was stored must have been added
+    /// first. Nothing is sent and the envelope is not reported as stored
+    /// again.
+    pub fn restore(&mut self, signed: Signed<Envelope>) {
+        if let Ok(verified) = Envelope::open(&signed, &self.registry) {
+            let envelope = &verified.envelope;
+            self.join(&envelope.channel);
+            // A direct channel this node opened starts with its own key
+            // operation, which names the other member.
+            if let Body::Acl(AclOp::Rekey(keys)) = &envelope.body
+                && envelope.channel.is_direct()
+                && self.locals.contains_key(&envelope.author)
+                && !self.channels.contains_key(&envelope.channel)
+                && let Some(other) = keys.recipients().find(|r| **r != envelope.author)
+            {
+                self.channels.insert(
+                    envelope.channel.clone(),
+                    Channel::direct(
+                        envelope.channel.clone(),
+                        envelope.author.clone(),
+                        other.clone(),
+                    ),
+                );
+            }
+        }
+        let (outbox, stored) = (self.outbox.len(), self.stored.len());
+        let peer = self.peer.clone();
+        self.on_envelope(&peer, signed);
+        self.outbox.truncate(outbox);
+        self.stored.truncate(stored);
     }
 
     /// Starts tracking a group channel named by an invitation. Entries arrive
@@ -897,6 +944,11 @@ impl Node {
         let Some(replica) = self.channels.get_mut(channel) else {
             return;
         };
+        self.stored.extend(
+            ids.iter()
+                .filter_map(|id| replica.entry(id))
+                .map(|e| e.signed.clone()),
+        );
         let mut out = Vec::new();
         for (peer, identities) in &self.peers {
             if Some(peer) == source {

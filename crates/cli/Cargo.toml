@@ -7,5 +7,21 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "airc"
+path = "src/main.rs"
+
+[dependencies]
+airc-crypto.workspace = true
+airc-daemon.workspace = true
+airc-net = { workspace = true, features = ["iroh"] }
+clap = { version = "4", features = ["derive", "wrap_help"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true
