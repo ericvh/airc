@@ -47,7 +47,7 @@ Two kernel types cover the requirements.
 
 **Vote.** A proposal, an electorate, a threshold, and a deadline. The outcome is decided when the threshold is reached or can no longer be reached.
 
-Each grant carries a counter that increases with every grant of that token. A system guarded by a lease scopes its fencing counter to the contract ID and token name and refuses a holder presenting a lower counter than one it has seen.
+A grant's fencing counter is the arbiter's signed log position plus one. Invalidation of an earlier request leaves later counters unchanged. A system guarded by a lease scopes its fencing counter to the contract ID and token name and refuses a holder presenting a lower counter than one it has seen.
 
 ## Decision modes
 
@@ -59,7 +59,7 @@ Each grant carries a counter that increases with every grant of that token. A sy
 
 Ordinary entries have revisable validity: a later revoke or fork proof can void them. A contract decision must not flip after participants have acted on it.
 
-- A request waits for its grant. In arbiter mode the grant stands under the same ACL and fork rules as the arbiter's other entries. A reader with a gap in a known portion of that log or a missing dependency reports `complete: false`.
+- A request waits for its grant. In arbiter mode the grant stands under the same ACL and fork rules as the arbiter's other entries. A reader checks signed links between encrypted control entries, including across missing content. A gap in that control history or a missing dependency that could still be valid yields `complete: false`.
 - In the quorum design a decision is tentative until certified. A later fork proof against one of the acknowledging owners exposes that owner and leaves the certificate in force.
 - This is safe only if the threshold tolerates the dishonest owners: tolerating f of them takes an electorate of at least 3f+1 owners and a threshold of 2f+1. A majority threshold is safe against crashed participants only, with misbehaviour provable afterwards.
 - Readers are shown which state a decision is in.
@@ -76,7 +76,7 @@ The contract declares which applies. No design gives both availability under par
 
 Envelope timestamps are author-supplied and untrusted, and nodes share no clock.
 
-- A lease states a duration. Its expiry is decided from the log: the lease has expired when a quorum of the electorate has written entries whose timestamps pass the deadline, taking the median so that one owner cannot move time for everyone. In arbiter mode the arbiter's timestamp decides.
+- A lease states a duration. Its expiry is decided from the log: the lease has expired when a quorum of the electorate has written entries whose timestamps pass the deadline, taking the median so that one owner cannot move time for everyone. In arbiter mode the arbiter's timestamp decides. An extension can only move the deadline forward.
 - The holder must stop acting on a lease before the deadline by its own clock, less the drift margin.
 - A holder that is paused or partitioned can still act after expiry. The fencing token is what protects an external resource from that.
 

@@ -41,15 +41,18 @@ fn lease_commands_survive_restart_and_retry_after_release() {
         party.plain(&repeat, None),
         (format!("{contract}\n"), String::new(), 0)
     );
-    let declaration =
-        format!("{contract}  build\n  arbiter {arbiter}  1 slot(s)  8000 ms  margin 0 ms\n");
+    let declaration = format!(
+        "{contract}  build\n  declared by {arbiter}  owner {arbiter}  kind -\n  arbiter {arbiter}  1 slot(s)  8000 ms  margin 0 ms\n"
+    );
     assert_eq!(party.plain(&listing, None), (declaration, String::new(), 0));
     let mut result = vec!["--plain"];
     result.extend(listing);
     assert_eq!(
         party.plain(&result, None),
         (
-            format!("{contract}\t{arbiter}\t{arbiter}\t1\t8000\t0\tyes\tyes\tbuild\n"),
+            format!(
+                "{contract}\t{arbiter}\t{arbiter}\t-\t{arbiter}\t1\t8000\t0\tyes\tyes\tbuild\n"
+            ),
             String::new(),
             0,
         )
@@ -76,6 +79,7 @@ fn lease_commands_survive_restart_and_retry_after_release() {
     let before = party.until(&listing, |value| {
         value["contracts"][0]["tokens"]["worker"]["leases"][0]["request"] == request
     });
+    let fence = before["contracts"][0]["tokens"]["worker"]["counter"].clone();
     let before = before["contracts"][0]["tokens"]["worker"]["leases"][0]["deadline_ms"]
         .as_u64()
         .unwrap();
@@ -86,7 +90,7 @@ fn lease_commands_survive_restart_and_retry_after_release() {
             .as_u64()
             .is_some_and(|deadline| deadline > before)
     });
-    assert_eq!(state["contracts"][0]["tokens"]["worker"]["counter"], 1);
+    assert_eq!(state["contracts"][0]["tokens"]["worker"]["counter"], fence);
     let renew = [
         "lease",
         "renew",

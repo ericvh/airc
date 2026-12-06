@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{KemSecretKey, PublicKey, Registry};
 use airc_proto::{
-    AclOp, AuthorLog, Body, Chain, ChannelId, ContractOp, Envelope, EpochKeys, HistoryAccess,
-    IdemKey, KeyUpdate, MsgId, ParticipantKind, Role, Signed, Slot, Summary, Verified, limits,
-    verify_chain,
+    AclOp, AuthorLog, Body, Chain, ChannelId, ContractOp, EntryRef, Envelope, EpochKeys,
+    HistoryAccess, IdemKey, KeyUpdate, MsgId, ParticipantKind, Principal, Role, Signed, Slot,
+    Summary, Verified, limits, verify_chain,
 };
 
 use crate::acl::{AclEntry, AclGraph, Member, Op, is_cut};
@@ -778,10 +778,34 @@ impl Channel {
         Some(Move {
             id: id.clone(),
             author: envelope.author.clone(),
+            seq: envelope.seq,
             timestamp_ms: envelope.timestamp_ms,
             admin: role == Role::Admin,
             op,
         })
+    }
+
+    /// An authenticated position for a held dependency.
+    pub fn entry_ref(&self, id: &MsgId) -> Option<EntryRef> {
+        let entry = self.entries.get(id)?;
+        Some(EntryRef {
+            id: id.clone(),
+            author: entry.envelope.author.clone(),
+            seq: entry.envelope.seq,
+        })
+    }
+
+    /// Whether the dependency is available or can be ruled out by a fork.
+    fn dependency_known(&self, reader: &PublicKey, entry: &EntryRef) -> Known {
+        if self
+            .forks
+            .get(&entry.author)
+            .is_some_and(|fork| entry.seq >= fork.seq)
+        {
+            Known::Settled
+        } else {
+            self.known(reader, &entry.id)
+        }
     }
 
     /// Whether `reader` holds entry `id` and, if it is sealed, its key.
@@ -797,16 +821,11 @@ impl Channel {
                     .is_some_and(|keys| keys.key(sealed.chain).is_some()),
                 _ => true,
             });
-        if readable {
-            Known::Readable
-        } else {
-            Known::Not
-        }
+        if readable { Known::Settled } else { Known::Not }
     }
 
-    /// The contract entries in the log of `arbiter`, in log order, up to
-    /// the first position `reader` does not hold or cannot read, and
-    /// whether that is the end of what the arbiter validly wrote.
+    /// The readable prefix of the arbiter's encrypted control log, and
+    /// whether it reaches the latest known entry before any fork.
     fn arbiter_log(
         &mut self,
         reader: &PublicKey,
@@ -814,29 +833,32 @@ impl Channel {
         registry: &Registry,
     ) -> ArbiterLog {
         let fork = self.forks.get(arbiter).map(|fork| fork.seq);
-        let last = self.last_seq(arbiter).map(|(seq, _)| seq);
-        let mut moves = Vec::new();
-        let mut seq = 0;
-        loop {
-            // Nothing at or after a fork point counts.
-            if fork.is_some_and(|fork| seq >= fork) || last.is_none_or(|last| seq > last) {
-                return (moves, true);
+        let mut control_ids = Vec::new();
+        let mut previous = None;
+        let mut complete = true;
+        for (_, id) in self
+            .slots
+            .range((arbiter.clone(), 0)..=(arbiter.clone(), u64::MAX))
+            .take_while(|((_, seq), _)| fork.is_none_or(|fork| *seq < fork))
+        {
+            let envelope = &self.entries[id].envelope;
+            if envelope.control_prev.as_ref() != previous {
+                complete = false;
+                break;
             }
-            let Some(id) = self.slots.get(&(arbiter.clone(), seq)).cloned() else {
-                return (moves, false);
-            };
-            let control = matches!(
-                &self.entries[&id].envelope.body,
-                Body::Sealed(sealed) if sealed.chain == Chain::Control
-            );
-            if control {
-                if self.known(reader, &id) == Known::Not {
-                    return (moves, false);
-                }
-                moves.extend(self.contract_move(reader, &id, registry));
+            if envelope.is_sealed_control() {
+                control_ids.push(id.clone());
+                previous = Some(id);
             }
-            seq += 1;
         }
+        let mut moves = Vec::new();
+        for id in &control_ids {
+            if self.known(reader, id) == Known::Not {
+                return (moves, false);
+            }
+            moves.extend(self.contract_move(reader, id, registry));
+        }
+        (moves, complete)
     }
 
     /// Readable contract entries and their local order of receipt.
@@ -887,13 +909,16 @@ impl Channel {
                 Some(_) => true,
                 None => current.contains_key(arbiter),
             };
+            let Some((owner, kind)) = self.principal(&declared.id) else {
+                continue;
+            };
             out.push(resolve(
-                &declared.id,
-                &declared.author,
+                declared,
+                Principal { owner, kind },
                 declaration,
                 &moves,
                 &logs[arbiter],
-                &|id| self.known(reader, id),
+                &|entry| self.dependency_known(reader, entry),
                 present,
             ));
         }
@@ -1127,6 +1152,11 @@ impl Channel {
         Summary {
             channel: self.id.clone(),
             have,
+            forks: self
+                .forks
+                .iter()
+                .map(|(author, fork)| (author.clone(), fork.seq))
+                .collect(),
         }
     }
 
@@ -1135,6 +1165,7 @@ impl Channel {
         Summary {
             channel: self.id.clone(),
             have: Vec::new(),
+            forks: BTreeMap::new(),
         }
     }
 

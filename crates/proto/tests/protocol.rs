@@ -354,6 +354,20 @@ fn log_position_rules() {
     second.prev = Some(first.id.clone());
     second.seal(&secret, &registry).unwrap();
 
+    let mut invalid_first = first.envelope;
+    invalid_first.control_prev = Some(first.id.clone());
+    assert_eq!(
+        invalid(invalid_first.seal(&secret, &registry)),
+        "control_prev must be absent at seq 0"
+    );
+
+    second.seq = u64::MAX;
+    assert_eq!(
+        invalid(second.seal(&secret, &registry)),
+        "log position is too large"
+    );
+    second.seq = 1;
+
     second.parents = vec![first.id.clone()];
     assert_eq!(
         invalid(second.seal(&secret, &registry)),
@@ -779,6 +793,7 @@ fn wire_messages_round_trip() {
                     ranges: vec![(0, 3), (7, 7)],
                     head: MsgId(channel.digest().clone()),
                 }],
+                forks: [(alice.clone(), 9)].into(),
             }],
             reply: true,
         },

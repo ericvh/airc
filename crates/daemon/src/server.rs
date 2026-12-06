@@ -217,6 +217,8 @@ fn contract_out(contract: airc_node::Contract) -> api::Contract {
     api::Contract {
         id: text::message(&contract.id),
         declared_by: text::identity(&contract.declared_by),
+        declared_owner: text::identity(&contract.declared_owner),
+        declared_kind: kind_out(contract.declared_kind),
         name: declaration.name,
         arbiter: text::identity(&declaration.arbiter),
         slots: declaration.slots,
@@ -347,7 +349,7 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
                 }
                 ContractOp::Renew { grant, .. } => ("asked to renew".to_owned(), Some(grant)),
                 ContractOp::Release { request, .. } => ("released".to_owned(), Some(request)),
-                ContractOp::Grant { request, .. } => ("granted".to_owned(), Some(request)),
+                ContractOp::Grant { request, .. } => ("granted".to_owned(), Some(&request.id)),
                 ContractOp::Extend { grant, .. } => ("extended".to_owned(), Some(grant)),
                 ContractOp::End { grant, reason, .. } => (
                     match reason {

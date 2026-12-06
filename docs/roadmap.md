@@ -105,7 +105,7 @@ State: implemented as `airc mcp`, with `tasks`, `cards`, and `set_card` in addit
 
 ## Phase 4: coordination contracts, arbiter mode
 
-Design: [coordination.md](coordination.md), "To build" steps 1 to 3.
+Reference: [coordination.md](coordination.md).
 
 | Item | Change |
 |---|---|
@@ -117,7 +117,7 @@ Design: [coordination.md](coordination.md), "To build" steps 1 to 3.
 
 Exit criteria: in simulation, with loss and partitions, at most one holder per token is final at any log state, a crashed holder's lease expires and the next in the queue is granted, and every member and observer derives the same state.
 
-State: implemented. The node simulation covers expiry, loss and partition recovery, restart, and convergence with an observer. The daemon exposes contracts and lease operations through the CLI and MCP. Journal format 4 stores local renewal policies in the same transactions as their requests.
+State: implemented. The node simulation covers expiry, loss and partition recovery, restart, and convergence with an observer. The daemon exposes contracts and lease operations through the CLI and MCP. Journal format 5 stores local renewal policies in the same transactions as their requests. Envelope version 4 links encrypted control entries and identifies lease dependencies by signed log position. Sync version 3 exchanges fork summaries.
 
 ## Phase 5: sub-channels
 

@@ -955,6 +955,8 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                         vec![
                             contract.id.clone(),
                             contract.declared_by.clone(),
+                            contract.declared_owner.clone(),
+                            optional(contract.declared_kind.as_deref()),
                             contract.arbiter.clone(),
                             contract.slots.to_string(),
                             contract.lease_ms.to_string(),

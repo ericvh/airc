@@ -143,9 +143,12 @@ pub(crate) fn message_line(message: &api::Message) -> String {
 pub(crate) fn contract_text(contract: &api::Contract) -> String {
     use std::fmt::Write as _;
     let mut text = format!(
-        "{}  {}\n  arbiter {}  {} slot(s)  {} ms  margin {} ms",
+        "{}  {}\n  declared by {}  owner {}  kind {}\n  arbiter {}  {} slot(s)  {} ms  margin {} ms",
         contract.id,
         label(&contract.name),
+        contract.declared_by,
+        contract.declared_owner,
+        contract.declared_kind.as_deref().unwrap_or("-"),
         contract.arbiter,
         contract.slots,
         contract.lease_ms,

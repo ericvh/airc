@@ -3,11 +3,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::encoding::check_max;
 use crate::{
-    AclOp, Body, ChannelId, Error, IdemKey, MentionTarget, MsgId, Result, Signable, Signed, limits,
+    AclOp, Body, Chain, ChannelId, Error, IdemKey, MentionTarget, MsgId, Result, Signable, Signed,
+    limits,
 };
 
 /// Wire version of [`Envelope`].
-pub const PROTOCOL_VERSION: u8 = 3;
+pub const PROTOCOL_VERSION: u8 = 4;
 
 /// One entry in an author's log of one channel.
 ///
@@ -26,6 +27,9 @@ pub struct Envelope {
     pub seq: u64,
     /// The author's entry `seq - 1`. `None` exactly when `seq` is 0.
     pub prev: Option<MsgId>,
+    /// The author's latest encrypted control entry before this position.
+    /// A reader uses this to check the control log across omitted content.
+    pub control_prev: Option<MsgId>,
     /// Latest entries by other authors that the author had seen, strictly
     /// ascending.
     pub parents: Vec<MsgId>,
@@ -86,6 +90,12 @@ impl Signable for Envelope {
         if (self.seq == 0) != self.prev.is_none() {
             return Err(Error::Invalid("prev must be absent exactly at seq 0"));
         }
+        if self.seq == 0 && self.control_prev.is_some() {
+            return Err(Error::Invalid("control_prev must be absent at seq 0"));
+        }
+        if self.seq == u64::MAX {
+            return Err(Error::Invalid("log position is too large"));
+        }
         check_max("parents", limits::MAX_PARENTS, self.parents.len())?;
         if !self.parents.is_sorted_by(|a, b| a < b) {
             return Err(Error::Invalid("parents are not strictly ascending"));
@@ -124,6 +134,7 @@ impl Signable for Envelope {
         if self
             .prev
             .iter()
+            .chain(&self.control_prev)
             .chain(&self.parents)
             .chain(&self.auth)
             .chain(&self.sub)
@@ -158,6 +169,7 @@ impl Envelope {
             author,
             seq,
             prev,
+            control_prev: None,
             parents: Vec::new(),
             auth: Vec::new(),
             sub: None,
@@ -180,6 +192,11 @@ impl Envelope {
             id: MsgId(opened.id),
             envelope: opened.value,
         })
+    }
+
+    /// Whether this envelope carries an encrypted control entry.
+    pub fn is_sealed_control(&self) -> bool {
+        matches!(&self.body, Body::Sealed(sealed) if sealed.chain == Chain::Control)
     }
 
     /// Whether the envelope is addressed to `identity`, whose owner key is

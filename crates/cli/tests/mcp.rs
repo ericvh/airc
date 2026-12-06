@@ -289,7 +289,11 @@ fn contracts_are_read_and_leases_written_through_mcp() {
     });
     let listed = mcp.call("contracts", json!({ "channel": channel }));
     assert!(listed["_notice"].is_string());
-    assert_eq!(listed["contracts"][0]["tokens"]["worker"]["counter"], 1);
+    assert_eq!(listed["contracts"][0]["declared_owner"], arbiter);
+    assert_eq!(listed["contracts"][0]["declared_kind"], Value::Null);
+    let token = &listed["contracts"][0]["tokens"]["worker"];
+    assert!(token["counter"].as_u64().is_some_and(|fence| fence > 0));
+    assert_eq!(token["counter"], token["leases"][0]["counter"]);
     let args = json!({ "channel": channel, "contract": contract, "request": request });
     assert!(mcp.call("renew_lease", args.clone())["id"].is_string());
     assert!(mcp.call("release_lease", args)["id"].is_string());

@@ -1489,7 +1489,7 @@ source: crates/cli/tests/cli.rs
           "description": "The state of one resource in a lease contract.",
           "properties": {
             "counter": {
-              "description": "Last fencing counter issued for this token.",
+              "description": "Fencing counter of the latest valid grant for this token.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -1551,6 +1551,17 @@ source: crates/cli/tests/cli.rs
           "description": "Identity that declared the contract.",
           "type": "string"
         },
+        "declared_kind": {
+          "description": "Kind asserted by the declarer's owner, if recorded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "declared_owner": {
+          "description": "Owner accountable for the declarer.",
+          "type": "string"
+        },
         "id": {
           "description": "Message token of its declaration.",
           "type": "string"
@@ -1589,6 +1600,7 @@ source: crates/cli/tests/cli.rs
       "required": [
         "id",
         "declared_by",
+        "declared_owner",
         "name",
         "arbiter",
         "slots",

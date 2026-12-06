@@ -12,13 +12,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
-use airc_proto::{ContractOp, Declaration, EndReason, MsgId};
+use airc_proto::{ContractOp, Declaration, EndReason, EntryRef, MsgId, ParticipantKind, Principal};
 
 /// A valid contract entry as a reader holds it.
 #[derive(Clone, Debug)]
 pub(crate) struct Move {
     pub id: MsgId,
     pub author: PublicKey,
+    pub seq: u64,
     pub timestamp_ms: u64,
     pub admin: bool,
     pub op: ContractOp,
@@ -29,8 +30,8 @@ pub(crate) struct Move {
 pub(crate) enum Known {
     /// Not held, or held without the key to read it.
     Not,
-    /// Held and readable. It may still be no valid contract entry.
-    Readable,
+    /// Readable or known to be invalid.
+    Settled,
 }
 
 /// A lease of a token.
@@ -42,9 +43,8 @@ pub struct Lease {
     pub request: MsgId,
     /// The holder.
     pub holder: PublicKey,
-    /// Fencing counter: the number of this grant among the grants of its
-    /// token. A system guarded by the lease refuses a holder that presents
-    /// a lower counter than one it has seen.
+    /// Fencing counter: the arbiter's signed log position plus one.
+    /// A guarded resource refuses counters below one it has accepted.
     pub counter: u64,
     /// When the lease ends by the arbiter's clock unless extended.
     pub deadline_ms: u64,
@@ -69,7 +69,7 @@ pub struct Waiting {
 /// State of one token.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Token {
-    /// Grants so far.
+    /// Fencing counter of the latest valid grant, or zero if none.
     pub counter: u64,
     /// Current leases, oldest grant first. Final: they are in the
     /// arbiter's log.
@@ -85,6 +85,10 @@ pub struct Contract {
     pub id: MsgId,
     /// Who declared it.
     pub declared_by: PublicKey,
+    /// Owner accountable for the declarer under the cited membership.
+    pub declared_owner: PublicKey,
+    /// Kind asserted by the declarer's owner, if recorded.
+    pub declared_kind: Option<ParticipantKind>,
     /// Its parameters.
     pub declaration: Declaration,
     /// False while part of the arbiter's log, or an entry it refers to,
@@ -105,28 +109,29 @@ pub(crate) type ArbiterLog = (Vec<Move>, bool);
 /// `moves` are the valid contract entries the reader can read. `log` is the
 /// arbiter's. `known` says what the reader holds of an entry.
 pub(crate) fn resolve(
-    id: &MsgId,
-    declared_by: &PublicKey,
+    declared: &Move,
+    principal: Principal,
     declaration: &Declaration,
     moves: &[Move],
     log: &ArbiterLog,
-    known: &dyn Fn(&MsgId) -> Known,
+    known: &dyn Fn(&EntryRef) -> Known,
     arbiter_present: bool,
 ) -> Contract {
+    let id = &declared.id;
     let mine = |op: &ContractOp| op.contract() == Some(id);
     // Requests, releases, and renewals, whoever wrote them.
-    let mut requests: BTreeMap<&MsgId, (&PublicKey, &str)> = BTreeMap::new();
+    let mut requests: BTreeMap<&MsgId, (&Move, &str)> = BTreeMap::new();
     let mut releases: BTreeMap<&MsgId, Vec<&Move>> = BTreeMap::new();
-    let mut renewals: Vec<(&MsgId, &PublicKey, &MsgId)> = Vec::new();
+    let mut renewals: Vec<(&Move, &MsgId)> = Vec::new();
     for entry in moves.iter().filter(|entry| mine(&entry.op)) {
         match &entry.op {
             ContractOp::Request { token, .. } => {
-                requests.insert(&entry.id, (&entry.author, token));
+                requests.insert(&entry.id, (entry, token));
             }
             ContractOp::Release { request, .. } => {
                 releases.entry(request).or_default().push(entry);
             }
-            ContractOp::Renew { grant, .. } => renewals.push((&entry.id, &entry.author, grant)),
+            ContractOp::Renew { grant, .. } => renewals.push((entry, grant)),
             _ => {}
         }
     }
@@ -138,26 +143,32 @@ pub(crate) fn resolve(
     for entry in log.0.iter().filter(|entry| mine(&entry.op)) {
         match &entry.op {
             ContractOp::Grant { request, .. } => {
-                let Some((author, token)) = requests.get(request) else {
+                let Some((asked, token)) = requests.get(&request.id) else {
                     if known(request) == Known::Not {
                         complete = false;
                         break;
                     }
                     continue;
                 };
+                if asked.author != request.author || asked.seq != request.seq {
+                    continue;
+                }
                 let state = tokens.entry((*token).to_owned()).or_default();
-                if granted.contains(request)
+                if granted.contains(&request.id)
                     || state.leases.len() >= usize::from(declaration.slots)
-                    || state.leases.iter().any(|lease| lease.holder == **author)
+                    || state
+                        .leases
+                        .iter()
+                        .any(|lease| lease.holder == asked.author)
                 {
                     continue;
                 }
-                granted.insert(request);
-                state.counter += 1;
+                granted.insert(&request.id);
+                state.counter = entry.seq + 1;
                 state.leases.push(Lease {
                     grant: entry.id.clone(),
-                    request: (*request).clone(),
-                    holder: (*author).clone(),
+                    request: request.id.clone(),
+                    holder: asked.author.clone(),
                     counter: state.counter,
                     deadline_ms: entry.timestamp_ms.saturating_add(declaration.lease_ms),
                     extensions: 0,
@@ -173,8 +184,12 @@ pub(crate) fn resolve(
                 else {
                     continue;
                 };
-                let asked = renewals.iter().any(|(id, author, of)| {
-                    *id == renew && **author == lease.holder && *of == grant
+                let asked = renewals.iter().any(|(asked, of)| {
+                    asked.id == renew.id
+                        && asked.author == lease.holder
+                        && asked.author == renew.author
+                        && asked.seq == renew.seq
+                        && *of == grant
                 });
                 if !asked {
                     if known(renew) == Known::Not {
@@ -184,12 +199,14 @@ pub(crate) fn resolve(
                     continue;
                 }
                 // A lease past its deadline by the arbiter's clock is over.
-                if answered.contains(renew) || entry.timestamp_ms >= lease.deadline_ms {
+                if entry.timestamp_ms >= lease.deadline_ms || !answered.insert(&renew.id) {
                     continue;
                 }
-                answered.insert(renew);
-                lease.deadline_ms = entry.timestamp_ms.saturating_add(declaration.lease_ms);
-                lease.extensions += 1;
+                let deadline = entry.timestamp_ms.saturating_add(declaration.lease_ms);
+                if deadline > lease.deadline_ms {
+                    lease.deadline_ms = deadline;
+                    lease.extensions += 1;
+                }
             }
             ContractOp::End { grant, .. } => {
                 for token in tokens.values_mut() {
@@ -204,11 +221,14 @@ pub(crate) fn resolve(
         for lease in &mut token.leases {
             lease.renewal = renewals
                 .iter()
-                .filter(|(id, author, of)| {
-                    **author == lease.holder && **of == lease.grant && !answered.contains(id)
+                .filter(|(entry, of)| {
+                    entry.author == lease.holder
+                        && **of == lease.grant
+                        && !answered.contains(&entry.id)
                 })
-                .min_by_key(|(id, ..)| *id)
-                .map(|(id, ..)| (*id).clone());
+                .map(|(entry, _)| &entry.id)
+                .min()
+                .cloned();
             lease.released = releases.get(&lease.request).and_then(|entries| {
                 if entries.iter().any(|entry| entry.author == lease.holder) {
                     Some(EndReason::Released)
@@ -220,11 +240,11 @@ pub(crate) fn resolve(
             });
         }
     }
-    for (request, (author, token)) in requests {
+    for (request, (asked, token)) in requests {
         let withdrawn = releases.get(request).is_some_and(|entries| {
             entries
                 .iter()
-                .any(|entry| &entry.author == author || entry.admin)
+                .any(|entry| entry.author == asked.author || entry.admin)
         });
         if granted.contains(request) || withdrawn {
             continue;
@@ -235,7 +255,7 @@ pub(crate) fn resolve(
             .waiting
             .push(Waiting {
                 request: request.clone(),
-                identity: author.clone(),
+                identity: asked.author.clone(),
             });
     }
     tokens.retain(|_, token| {
@@ -243,7 +263,9 @@ pub(crate) fn resolve(
     });
     Contract {
         id: id.clone(),
-        declared_by: declared_by.clone(),
+        declared_by: declared.author.clone(),
+        declared_owner: principal.owner,
+        declared_kind: principal.kind,
         declaration: declaration.clone(),
         complete,
         arbiter_present,
@@ -270,6 +292,7 @@ mod tests {
         Move {
             id: id(n),
             author: key(author),
+            seq: u64::from(n),
             timestamp_ms: at,
             admin: author == 9,
             op,
@@ -284,10 +307,18 @@ mod tests {
         entry(n, author, 0, op)
     }
 
+    fn reference(n: u8, author: u8) -> EntryRef {
+        EntryRef {
+            id: id(n),
+            author: key(author),
+            seq: u64::from(n),
+        }
+    }
+
     fn grant(n: u8, at: u64, request: u8) -> Move {
         let op = ContractOp::Grant {
             contract: id(0),
-            request: id(request),
+            request: reference(request, request),
         };
         entry(n, ARBITER, at, op)
     }
@@ -309,16 +340,19 @@ mod tests {
             lease_ms: 1000,
             margin_ms: 100,
         };
-        let known = |wanted: &MsgId| {
-            if moves.iter().any(|m| m.id == *wanted) || held.iter().any(|n| id(*n) == *wanted) {
-                Known::Readable
+        let known = |wanted: &EntryRef| {
+            if moves.iter().any(|m| m.id == wanted.id) || held.iter().any(|n| id(*n) == wanted.id) {
+                Known::Settled
             } else {
                 Known::Not
             }
         };
         resolve(
-            &id(0),
-            &key(1),
+            &entry(0, 1, 0, ContractOp::Declare(declaration.clone())),
+            Principal {
+                owner: key(1),
+                kind: None,
+            },
             &declaration,
             moves,
             &(log, true),
@@ -335,7 +369,10 @@ mod tests {
         let state = run(1, &moves, log.clone(), &[]);
         let token = &state.tokens["lock"];
         assert_eq!(token.leases.len(), 1);
-        assert_eq!((token.leases[0].holder.clone(), token.counter), (key(1), 1));
+        assert_eq!(
+            (token.leases[0].holder.clone(), token.counter),
+            (key(1), 12)
+        );
         assert_eq!(token.waiting.len(), 2);
 
         let token = &run(2, &moves, log, &[]).tokens["lock"];
@@ -344,7 +381,7 @@ mod tests {
             .iter()
             .map(|l| (l.holder.clone(), l.counter))
             .collect();
-        assert_eq!(holders, [(key(1), 1), (key(2), 2)]);
+        assert_eq!(holders, [(key(1), 12), (key(2), 13)]);
         assert_eq!(token.waiting[0].identity, key(3));
     }
 
@@ -363,7 +400,7 @@ mod tests {
         assert_eq!(token.leases.len(), 1);
         assert_eq!(
             (token.leases[0].holder.clone(), token.leases[0].counter),
-            (key(2), 2)
+            (key(2), 14)
         );
         assert_eq!(token.leases[0].deadline_ms, 1005);
         assert_eq!(token.waiting.len(), 1);
@@ -382,7 +419,7 @@ mod tests {
             let op = ContractOp::Extend {
                 contract: id(0),
                 grant: id(11),
-                renew: id(renew),
+                renew: reference(renew, if renew == 3 { 2 } else { 1 }),
             };
             entry(n, ARBITER, at, op)
         };
@@ -410,11 +447,53 @@ mod tests {
         let state = run(1, &moves, log.clone(), &[]);
         assert!(!state.complete);
         assert_eq!(state.tokens["lock"].leases.len(), 0);
-        assert_eq!(state.tokens["lock"].counter, 1);
+        assert_eq!(state.tokens["lock"].counter, 12);
         // Held, and no request of this contract: skipped by everyone.
         let state = run(1, &moves, log, &[2]);
         assert!(state.complete);
-        assert_eq!(state.tokens["lock"].counter, 1);
+        assert_eq!(state.tokens["lock"].counter, 12);
+    }
+
+    #[test]
+    fn invalidating_an_earlier_request_keeps_the_next_grants_fence() {
+        let first = request(1, 1);
+        let second = request(2, 2);
+        let log = vec![grant(11, 100, 1), end(12, 11), grant(13, 200, 2)];
+        let before = run(1, &[first, second.clone()], log.clone(), &[]);
+        let after = run(1, &[second], log, &[1]);
+        assert!(after.complete);
+        assert_eq!(before.tokens["lock"], after.tokens["lock"]);
+    }
+
+    #[test]
+    fn a_regressing_arbiter_clock_does_not_shorten_a_lease() {
+        let renewal = entry(
+            2,
+            1,
+            50,
+            ContractOp::Renew {
+                contract: id(0),
+                grant: id(11),
+            },
+        );
+        let extension = entry(
+            12,
+            ARBITER,
+            50,
+            ContractOp::Extend {
+                contract: id(0),
+                grant: id(11),
+                renew: reference(2, 1),
+            },
+        );
+        let result = run(
+            1,
+            &[request(1, 1), renewal],
+            vec![grant(11, 100, 1), extension],
+            &[],
+        );
+        let lease = &result.tokens["lock"].leases[0];
+        assert_eq!((lease.deadline_ms, lease.extensions), (1100, 0));
     }
 
     #[test]
@@ -473,7 +552,7 @@ mod tests {
             members: &[(u8, u8, u8)],
             arbiter: &[(u8, u8, u8, u64)],
         ) -> (Vec<Move>, Vec<Move>) {
-            let moves = members
+            let moves: Vec<Move> = members
                 .iter()
                 .enumerate()
                 .map(|(n, (kind, author, target))| {
@@ -494,6 +573,13 @@ mod tests {
                     entry(1 + n as u8, *author, 0, op)
                 })
                 .collect();
+            let referenced = |n| {
+                let mut result = reference(n, 0);
+                if let Some(entry) = moves.get(usize::from(n - 1)) {
+                    result.author = entry.author.clone();
+                }
+                result
+            };
             let log = arbiter
                 .iter()
                 .enumerate()
@@ -501,12 +587,12 @@ mod tests {
                     let op = match kind {
                         0 => ContractOp::Grant {
                             contract: id(0),
-                            request: id(1 + first % 20),
+                            request: referenced(1 + first % 20),
                         },
                         1 => ContractOp::Extend {
                             contract: id(0),
                             grant: id(100 + first % 20),
-                            renew: id(1 + second % 20),
+                            renew: referenced(1 + second % 20),
                         },
                         _ => ContractOp::End {
                             contract: id(0),

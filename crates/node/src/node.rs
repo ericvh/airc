@@ -123,6 +123,7 @@ struct Draft {
     hops: u8,
     seq: u64,
     prev: Option<MsgId>,
+    control_prev: Option<MsgId>,
     parents: Vec<MsgId>,
     auth: Vec<MsgId>,
 }
@@ -892,6 +893,14 @@ impl Node {
         }
         let replica = self.channels.get(channel).ok_or(Error::UnknownChannel)?;
         let last = replica.last_seq(me);
+        let control_prev = last.and_then(|(_, id)| {
+            let envelope = &replica.entry(id)?.envelope;
+            if envelope.is_sealed_control() {
+                Some(id.clone())
+            } else {
+                envelope.control_prev.clone()
+            }
+        });
         let mut auth = replica.acl_heads();
         auth.truncate(limits::MAX_AUTH);
         if channel.is_direct() || genesis {
@@ -905,6 +914,7 @@ impl Node {
             hops: 0,
             seq: last.map_or(0, |(seq, _)| seq + 1),
             prev: last.map(|(_, id)| id.clone()),
+            control_prev,
             parents: replica.parents(&skip),
             auth,
         })
@@ -925,6 +935,7 @@ impl Node {
             hops: draft.hops,
             seq: draft.seq,
             prev: draft.prev,
+            control_prev: draft.control_prev,
             parents: draft.parents,
             auth: draft.auth,
             timestamp_ms: now_ms,
@@ -1517,11 +1528,13 @@ impl Node {
                                 }),
                                 (None, renewal) => {
                                     holders.push(&lease.holder);
-                                    if let Some(renew) = renewal {
+                                    if let Some(renew) =
+                                        renewal.as_ref().and_then(|id| replica.entry_ref(id))
+                                    {
                                         ops.push(ContractOp::Extend {
                                             contract: contract.clone(),
                                             grant: lease.grant.clone(),
-                                            renew: renew.clone(),
+                                            renew,
                                         });
                                     }
                                 }
@@ -1543,10 +1556,13 @@ impl Node {
                             {
                                 continue;
                             }
+                            let Some(request) = replica.entry_ref(&waiting.request) else {
+                                continue;
+                            };
                             holders.push(&waiting.identity);
                             ops.push(ContractOp::Grant {
                                 contract: contract.clone(),
-                                request: waiting.request.clone(),
+                                request,
                             });
                         }
                     }
@@ -1663,10 +1679,7 @@ impl Node {
             );
             if replica.shared_with(&identities) {
                 for (author, fork) in replica.forks() {
-                    let stale = summary.have.iter().any(|log| {
-                        log.author == *author && log.ranges.iter().any(|(_, end)| *end >= fork.seq)
-                    });
-                    if stale {
+                    if summary.forks.get(author).is_none_or(|seq| *seq > fork.seq) {
                         out.push(Wire::Fork {
                             first: fork.first.clone(),
                             second: fork.second.clone(),

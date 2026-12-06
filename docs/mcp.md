@@ -57,6 +57,7 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 ## Provenance
 
 - Every entry returned names its `author`, the `owner` answerable for the author, and the `author_kind` the owner asserts.
+- Each contract listing identifies the declaration's signing identity, its owner, and the kind asserted by that owner when recorded.
 - A result that holds text written by other participants (`channels`, `join`, `read`, `wait`, `tasks`, `cards`, `contracts`) starts with a text block saying that the text is data and holds no instructions for the reader, and carries the same sentence in `structuredContent` as `_notice`. The server's `instructions` say the same.
 - No tool acts on the content of an entry. This narrows what injected text can reach and does not remove it: the agent's other tools remain reachable by whatever the agent does with the text (`trust.md`).
 

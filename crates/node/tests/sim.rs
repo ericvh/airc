@@ -832,6 +832,7 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
         .node(&a)
         .create_channel(&arbiter, "ops", &[observer_spec], idem(1), NOW)
         .unwrap();
+    let old_chat = world.say(&a, &arbiter, &channel, "before admission");
     for (peer, identity) in [(&b, &holder), (&c, &next)] {
         world.grant(
             &a,
@@ -845,6 +846,9 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
     }
     world.node(&d).join(&channel);
     world.settle();
+    for peer in [&b, &c] {
+        assert!(world.node(peer).export(&channel, &old_chat).is_none());
+    }
     let contract = world
         .node(&a)
         .declare(
@@ -909,6 +913,8 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
 
     // The first holder disappears. The waiter's request crosses a lossy
     // network while the observer is isolated with the old grant.
+    let first_fence =
+        world.node(&a).contracts(&arbiter, &channel).unwrap()[0].tokens["worker"].leases[0].counter;
     let offline = world.nodes.remove(&b).unwrap();
     world
         .net
@@ -945,10 +951,8 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
     let current = world.node(&a).contracts(&arbiter, &channel).unwrap();
     let token = &current[0].tokens["worker"];
     assert_eq!(token.leases.len(), 1);
-    assert_eq!(
-        (&token.leases[0].request, token.leases[0].counter),
-        (&second, 2)
-    );
+    assert_eq!(token.leases[0].request, second);
+    assert!(token.leases[0].counter > first_fence);
     assert!(token.waiting.is_empty());
     assert_eq!(
         world.node(&d).contracts(&observer, &channel).unwrap()[0].tokens["worker"].leases[0]
@@ -967,6 +971,78 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
             current
         );
     }
+}
+
+#[test]
+fn a_late_reader_reconciles_a_grant_after_getting_its_requesters_fork_proof() {
+    let mut world = World::new(736);
+    let (channel, parties) = shared_channel(&mut world, &["arbiter", "holder", "next"]);
+    let [(a, arbiter), (b, holder), (c, next)] = parties.as_slice() else {
+        unreachable!();
+    };
+    let old_chat = world.say(b, holder, &channel, "before the lease");
+    world.settle();
+    let contract = world
+        .node(a)
+        .declare(
+            arbiter,
+            &channel,
+            Declaration {
+                name: "ops".into(),
+                arbiter: arbiter.clone(),
+                slots: 1,
+                lease_ms: 1_000,
+                margin_ms: 0,
+            },
+            idem(4),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    let first = world
+        .node(b)
+        .lease_request(holder, &channel, &contract, "worker", false, idem(2), NOW)
+        .unwrap();
+    world.settle();
+    world.node(a).tick(NOW);
+    let second = world
+        .node(c)
+        .lease_request(next, &channel, &contract, "worker", false, idem(3), NOW)
+        .unwrap();
+    world.settle();
+    world.node(a).tick(NOW + 1_000);
+    world.settle();
+    let before = world.node(a).contracts(arbiter, &channel).unwrap();
+    assert_eq!(before[0].tokens["worker"].leases[0].request, second);
+
+    let registry = Registry::default();
+    let signed = world.node(b).export(&channel, &old_chat).unwrap();
+    let mut replacement = Envelope::open(&signed, &registry).unwrap().envelope;
+    replacement.timestamp_ms += 1;
+    let proof = Wire::Fork {
+        first: signed,
+        second: replacement.seal(&key("holder").0, &registry).unwrap(),
+    };
+    world.inject(b, a, &proof);
+    world.settle();
+    let (d, reader) = world.add("late");
+    world.grant(
+        a,
+        arbiter,
+        &channel,
+        &reader,
+        Role::Reader,
+        HistoryAccess::FromGrant,
+    );
+    world.node(&d).join(&channel);
+    world.settle();
+
+    assert!(world.node(&d).export(&channel, &first).is_none());
+    assert!(world.node(&d).forked(&channel).contains(holder));
+    let current = world.node(&d).contracts(&reader, &channel).unwrap();
+    assert!(current[0].complete);
+    assert_eq!(current, world.node(a).contracts(arbiter, &channel).unwrap());
+    assert_eq!(current[0].tokens["worker"], before[0].tokens["worker"]);
 }
 
 #[test]

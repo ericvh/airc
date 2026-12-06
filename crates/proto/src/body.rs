@@ -304,6 +304,17 @@ pub enum EndReason {
     Forced,
 }
 
+/// An envelope and its position in a channel author's log.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct EntryRef {
+    /// Hash of the signed entry's payload.
+    pub id: MsgId,
+    /// Author of the entry.
+    pub author: PublicKey,
+    /// Position in the author's log.
+    pub seq: u64,
+}
+
 /// Move under a coordination contract (see `docs/coordination.md`).
 ///
 /// `Grant`, `Extend`, and `End` count only in the log of the contract's
@@ -341,7 +352,7 @@ pub enum ContractOp {
         /// The contract.
         contract: MsgId,
         /// The request granted.
-        request: MsgId,
+        request: EntryRef,
     },
     /// Arbiter: extends a lease to this entry's timestamp plus the lease
     /// duration.
@@ -351,7 +362,7 @@ pub enum ContractOp {
         /// The grant of the lease.
         grant: MsgId,
         /// The renewal answered.
-        renew: MsgId,
+        renew: EntryRef,
     },
     /// Arbiter: ends a lease.
     End {
@@ -390,14 +401,13 @@ impl ContractOp {
             } => {
                 vec![contract, grant]
             }
-            Self::Release { contract, request } | Self::Grant { contract, request } => {
-                vec![contract, request]
-            }
+            Self::Release { contract, request } => vec![contract, request],
+            Self::Grant { contract, request } => vec![contract, &request.id],
             Self::Extend {
                 contract,
                 grant,
                 renew,
-            } => vec![contract, grant, renew],
+            } => vec![contract, grant, &renew.id],
         }
     }
 }
@@ -664,6 +674,12 @@ impl Body {
                         }
                     }
                     ContractOp::Request { token, .. } => check_name("token", token)?,
+                    ContractOp::Grant { request: entry, .. }
+                    | ContractOp::Extend { renew: entry, .. }
+                        if entry.author.suite != suite || entry.seq == u64::MAX =>
+                    {
+                        return Err(Error::Invalid("invalid contract entry position"));
+                    }
                     _ => {}
                 }
             }

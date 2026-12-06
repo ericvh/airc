@@ -650,6 +650,10 @@ pub struct Contract {
     pub id: String,
     /// Identity that declared the contract.
     pub declared_by: String,
+    /// Owner accountable for the declarer.
+    pub declared_owner: String,
+    /// Kind asserted by the declarer's owner, if recorded.
+    pub declared_kind: Option<String>,
     /// Display name.
     pub name: String,
     /// Identity whose log decides leases.
@@ -671,7 +675,7 @@ pub struct Contract {
 /// The state of one resource in a lease contract.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct LeaseToken {
-    /// Last fencing counter issued for this token.
+    /// Fencing counter of the latest valid grant for this token.
     pub counter: u64,
     /// Grants still active in the part of the arbiter's log held here.
     pub leases: Vec<Lease>,
