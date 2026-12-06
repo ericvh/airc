@@ -232,6 +232,71 @@ fn subchannel_commands_preserve_subscriptions_and_independent_cursors() {
         })
     });
     assert_eq!(bob.json(&tagged)["items"], serde_json::json!([]));
+    assert_eq!(
+        bob.json(&["message", "search", "ready"])["items"],
+        serde_json::json!([])
+    );
+    let main_mention = text(
+        &alice.json(&[
+            "message",
+            "send",
+            &channel,
+            "Main mention",
+            "--mention",
+            &bob_key,
+        ]),
+        "id",
+    );
+    let bob_contact = text(&bob.json(&["identity", "show"]), "contact");
+    alice.json(&[
+        "message",
+        "dm",
+        &bob_contact,
+        "Direct messages belong in DMs",
+    ]);
+    let mentions = ["message", "mentions"];
+    let unseen = bob.until(&mentions, |value| {
+        value["items"]
+            .as_array()
+            .is_some_and(|items| items.len() == 2)
+    });
+    let nested = unseen["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["target"]["message"] == written)
+        .unwrap();
+    let notice = text(nested, "notice");
+    assert_ne!(notice, written);
+    assert_eq!(nested["target"]["sub"], sub);
+    assert_eq!(nested["target"]["sub_path"], "proj.build");
+    assert_eq!(nested["target"]["preview"], "Mention in a sub-channel");
+    assert_eq!(
+        bob.json(&["message", "mentions", "--limit", "1"])["more"],
+        true
+    );
+    assert_eq!(
+        bob.error(&["message", "mentions", "--limit", "0"]).0,
+        "invalid_argument"
+    );
+    let (out, stderr, status) = bob.plain(&["--plain", "message", "mentions"], None);
+    assert_eq!((stderr, status), (String::new(), 0));
+    assert!(
+        out.lines().any(|line| line
+            == format!("{channel}\t{sub}\t{notice}\t{written}\tMention in a sub-channel"))
+    );
+    assert_eq!(
+        bob.error(&["message", "mention-read", &channel, &written])
+            .0,
+        "not_found"
+    );
+    let mark = ["message", "mention-read", &channel, &notice];
+    assert_eq!(bob.json(&mark), serde_json::json!({}));
+    assert_eq!(bob.json(&mark), serde_json::json!({}));
+    let remaining = bob.json(&mentions);
+    assert_eq!(remaining["items"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["items"][0]["target"]["message"], main_mention);
+    assert_eq!(bob.json(&["message", "read", &channel])["cursor"], 0);
     let subscribe = [
         "subchannel",
         "subscribe",
@@ -253,6 +318,9 @@ fn subchannel_commands_preserve_subscriptions_and_independent_cursors() {
     assert_eq!(bob.json(&["message", "read", &channel])["cursor"], 0);
     bob.stop();
     bob.start();
+    let remaining = bob.json(&mentions);
+    assert_eq!(remaining["items"].as_array().unwrap().len(), 1);
+    assert_eq!(remaining["items"][0]["target"]["message"], main_mention);
     assert_eq!(bob.json(&tagged)["cursor"], 1);
     assert_eq!(bob.json(&tagged)["items"], serde_json::json!([]));
     assert_eq!(

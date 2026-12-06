@@ -26,6 +26,7 @@ const PAGE_REFRESH: Duration = Duration::from_millis(1200);
 const WORKSPACE_REFRESH: Duration = Duration::from_secs(4);
 const GROUP_REFRESH: Duration = Duration::from_secs(5);
 const DETAIL_REFRESH: Duration = Duration::from_secs(3);
+const MENTIONS_REFRESH: Duration = Duration::from_secs(6);
 
 /// Composable chat workspace. All socket I/O runs outside the egui frame.
 pub struct Chat {
@@ -37,6 +38,7 @@ pub struct Chat {
     page_poll: Poll,
     detail_poll: Poll,
     lookup_serial: u64,
+    mentions_poll: Poll,
 }
 
 #[derive(Default)]
@@ -135,6 +137,7 @@ impl Chat {
             page_poll: Poll::default(),
             detail_poll: Poll::default(),
             lookup_serial: 0,
+            mentions_poll: Poll::default(),
         }
     }
 
@@ -198,6 +201,10 @@ impl Chat {
                     ui,
                     self.app.scope,
                     self.app.sidebar.unread(),
+                    (
+                        self.app.finder.showing_mentions(),
+                        self.app.finder.unread_mentions(),
+                    ),
                     self.app.online,
                     self.app.workspace.is_some(),
                 ) {
@@ -240,17 +247,21 @@ impl Chat {
         if !self.app.online {
             return;
         }
+        if self.app.finder.showing_mentions() || self.mentions_poll.due.is_none() {
+            self.mentions_poll
+                .run(ctx, self.now, MENTIONS_REFRESH, &worker.lookups, || {
+                    Query::Mentions
+                });
+        }
         let Some(stream) = self.app.stream.as_ref() else {
             return;
         };
-        if self.app.anchor != Anchor::Detached {
-            self.page_poll.run(ctx, self.now, PAGE_REFRESH, sender, || {
-                Query::Page(PageKey {
-                    stream: stream.clone(),
-                    anchor: self.app.anchor.clone(),
-                })
-            });
-        }
+        self.page_poll.run(ctx, self.now, PAGE_REFRESH, sender, || {
+            Query::Page(PageKey {
+                stream: stream.clone(),
+                anchor: self.app.anchor.clone(),
+            })
+        });
         if self.app.is_group() {
             self.group_poll
                 .run(ctx, self.now, GROUP_REFRESH, sender, || {
@@ -288,6 +299,7 @@ impl Chat {
                             self.page_poll.invalidate();
                             self.group_poll.invalidate();
                             self.detail_poll.invalidate();
+                            self.mentions_poll.invalidate();
                         }
                         self.app.online = true;
                         self.app.connection_error = None;
@@ -296,6 +308,9 @@ impl Chat {
                             .workspace
                             .as_ref()
                             .is_none_or(|old| old.channels != workspace.channels);
+                        if channels_changed {
+                            self.mentions_poll.invalidate();
+                        }
                         self.app.workspace = Some(workspace);
                         if self.app.stream.is_none()
                             && let Some(channel) = self.app.workspace.as_ref().and_then(|w| {
@@ -322,6 +337,12 @@ impl Chat {
                     Ok(page) => {
                         self.app.page_error = None;
                         self.app.newer = page.newer;
+                        if let Anchor::Detached(target) = &self.app.anchor {
+                            let target = target.clone();
+                            self.history(Anchor::Around(target.clone()));
+                            self.app.newer = page.newer;
+                            self.app.timeline.jump_to(target);
+                        }
                         let page = page.history;
                         if !self.app.is_group()
                             && let Some(identity) =
@@ -337,6 +358,9 @@ impl Chat {
                         }
                         self.app.timeline.accept(page);
                     }
+                    Err(airc_daemon::client::Error::Api(error))
+                        if matches!(key.anchor, Anchor::Detached(_))
+                            && error.code == "not_found" => {}
                     Err(error) => {
                         if matches!(key.anchor, Anchor::Around(_)) {
                             self.app.timeline.reset(false);
@@ -401,6 +425,7 @@ impl Chat {
                             page.cursor = page.cursor.max(position);
                         }
                         self.workspace_poll.invalidate();
+                        self.mentions_poll.invalidate();
                     }
                     Err(error) => {
                         self.app.ack_retry = Some(self.now + WORKSPACE_REFRESH);
@@ -419,6 +444,24 @@ impl Chat {
                     &self.app.dm_labels,
                 );
             }
+            Event::Mentions(result) => {
+                self.mentions_poll.busy = false;
+                self.app.finder.receive_mentions(
+                    result.map_err(|error| error_text(&error)),
+                    self.app
+                        .workspace
+                        .as_ref()
+                        .map_or(&[][..], |workspace| workspace.channels.as_slice()),
+                    &self.app.dm_labels,
+                );
+            }
+            Event::MentionRead(notice, result) => {
+                match result {
+                    Ok(()) => self.app.finder.remove_mention(&notice),
+                    Err(error) => self.app.note = Some((error_text(&error), true)),
+                }
+                self.mentions_poll.invalidate();
+            }
             Event::Jump(serial, target, result) => {
                 if self.app.pending_jump != Some(serial) {
                     return;
@@ -430,7 +473,7 @@ impl Chat {
                         self.app.scope = Scope::Home;
                         self.app.filter.clear();
                         self.select(Stream {
-                            channel: target.channel,
+                            channel: target.channel.clone(),
                             sub: context.sub,
                         });
                         self.app.rebuild_sidebar();
@@ -440,13 +483,16 @@ impl Chat {
                             .first()
                             .is_some_and(|item| item.position == 0);
                         self.history(if detached {
-                            Anchor::Detached
+                            Anchor::Detached(target.message.clone())
                         } else {
                             Anchor::Around(target.message.clone())
                         });
                         self.app.newer = context.newer;
                         self.app.timeline.accept(context.page);
                         self.app.timeline.jump_to(target.message);
+                        if let Some(notice) = target.notice {
+                            self.lookup(Query::MentionRead(target.channel, notice));
+                        }
                     }
                     Err(error) => {
                         let note = error_text(&error);
@@ -585,6 +631,10 @@ impl Chat {
                 }
             }
             Action::Rail(RailAction::Conversation(action)) => self.act(Action::Navigation(action)),
+            Action::Rail(RailAction::Mentions) => {
+                self.app.finder.open_mentions();
+                self.mentions_poll.invalidate();
+            }
             Action::Rail(RailAction::Identity) => {
                 if let Some(workspace) = &self.app.workspace {
                     self.app.open(Content::Identity(workspace.identity.clone()));
@@ -700,6 +750,7 @@ impl Chat {
                         channel: stream.channel.clone(),
                         message: id,
                         fetch: true,
+                        notice: None,
                     });
                 }
             }
@@ -916,7 +967,7 @@ impl Chat {
         {
             ui.label(RichText::new(error).color(WARNING));
         }
-        if self.app.anchor == Anchor::Detached {
+        if matches!(self.app.anchor, Anchor::Detached(_)) {
             ui.label(caption(
                 "Surrounding history is unavailable on this device.",
             ));
@@ -948,8 +999,8 @@ impl Chat {
                 ("Loading conversation", "Waiting for the daemon…")
             } else if self.app.anchor != Anchor::Latest {
                 (
-                    "No older messages",
-                    "Use Newer to return to more recent history.",
+                    "No messages on this page",
+                    "Use Back to latest to return to the conversation.",
                 )
             } else {
                 (

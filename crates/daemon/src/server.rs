@@ -25,6 +25,7 @@ use crate::text;
 
 mod attachments;
 mod history;
+mod mentions;
 mod peers;
 mod quorum;
 mod rotation;
@@ -686,10 +687,20 @@ impl Shared {
     /// that each wake-up reads only what arrived since. At most `limit`
     /// entries are kept per channel; a channel is read no further once it
     /// has that many.
-    fn addressed(&self, core: &mut Core, limit: usize, scan: &mut Scan) -> Vec<api::Addressed> {
+    fn addressed(
+        &self,
+        core: &mut Core,
+        limit: usize,
+        scan: &mut Scan,
+        mentions_only: bool,
+    ) -> Vec<api::Addressed> {
         const CHUNK: usize = 256;
         let channels: Vec<ChannelId> = core.node.channels().cloned().collect();
         for id in &channels {
+            if mentions_only && id.is_direct() {
+                continue;
+            }
+            let channel = text::channel(id);
             let cursor = core.node.cursor(&self.me, id);
             let (scanned, found) = scan.entry(id.clone()).or_default();
             found.retain(|item| item.message.position > cursor);
@@ -703,12 +714,15 @@ impl Shared {
                 };
                 after = last.position;
                 for item in items.iter().filter(|item| item.addressed) {
+                    if mentions_only && !self.unread_mention(core, id, &channel, item) {
+                        continue;
+                    }
                     if found.len() == limit {
                         after = item.position - 1;
                         break;
                     }
                     found.push(api::Addressed {
-                        channel: text::channel(id),
+                        channel: channel.clone(),
                         channel_kind: if id.is_direct() { "direct" } else { "group" }.to_owned(),
                         message: message_out(item),
                     });
@@ -900,6 +914,12 @@ impl Shared {
                 .or_default()
                 .insert(text::message(sub), cursor);
         } else {
+            if let Some(seen) = core.saved.mention_reads.get_mut(&channel) {
+                seen.retain(|_, position| *position > cursor);
+                if seen.is_empty() {
+                    core.saved.mention_reads.remove(&channel);
+                }
+            }
             core.saved.cursors.insert(channel, cursor);
         }
         core.saved.store(&self.paths)?;
@@ -1508,6 +1528,8 @@ impl Shared {
                 message: target,
                 radius,
             } => result(self.message_context(&channel(&token)?, &message(&target)?, radius)?),
+            Request::MessageMentions { limit } => self.mentions(limit),
+            Request::MessageMentionRead { channel, notice } => self.mention_read(&channel, &notice),
             Request::MessageWait { wait_ms, limit } => {
                 let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
                 let deadline = Instant::now() + wait;
@@ -1522,7 +1544,7 @@ impl Shared {
                     changed.as_mut().enable();
                     {
                         let mut core = self.core();
-                        let items = self.addressed(&mut core, limit, &mut scan);
+                        let items = self.addressed(&mut core, limit, &mut scan, false);
                         if !items.is_empty() || Instant::now() >= deadline {
                             return Ok(json!({ "items": items }));
                         }

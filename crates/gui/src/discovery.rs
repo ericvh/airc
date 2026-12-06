@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use airc_daemon::api::{Channel, SearchResults};
+use airc_daemon::api::{Channel, MentionResults, SearchHit, SearchResults};
 use egui::{
     Align2, Context, FontId, Id, Key, KeyboardShortcut, Modal, Modifiers, Rect, RichText,
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
@@ -20,6 +20,10 @@ pub(crate) struct Finder {
     submitted: String,
     pending: Option<u64>,
     results: Option<Result<Matches, String>>,
+    mentions_open: bool,
+    mentions: Option<MentionResults>,
+    mention_rows: Vec<ResultRow>,
+    mention_error: Option<String>,
 }
 
 pub(crate) enum FinderAction {
@@ -44,7 +48,61 @@ impl Finder {
     pub fn open(&mut self) {
         self.open = true;
         self.focus = true;
+        self.mentions_open = false;
         self.jump_error = None;
+    }
+
+    pub fn open_mentions(&mut self) {
+        self.open = true;
+        self.mentions_open = true;
+        self.jump_error = None;
+    }
+
+    pub fn showing_mentions(&self) -> bool {
+        self.open && self.mentions_open
+    }
+
+    pub fn unread_mentions(&self) -> usize {
+        self.mentions.as_ref().map_or(0, |mentions| {
+            mentions.items.len() + usize::from(mentions.more)
+        })
+    }
+
+    pub fn receive_mentions(
+        &mut self,
+        result: Result<MentionResults, String>,
+        channels: &[Channel],
+        dms: &HashMap<String, String>,
+    ) {
+        match result {
+            Ok(mentions) => {
+                self.mention_error = None;
+                if self.mentions.as_ref() != Some(&mentions) {
+                    self.mention_rows = mentions
+                        .items
+                        .iter()
+                        .map(|item| {
+                            ResultRow::from_hit(
+                                &item.target,
+                                channels,
+                                dms,
+                                Some(item.notice.clone()),
+                            )
+                        })
+                        .collect();
+                    self.mentions = Some(mentions);
+                }
+            }
+            Err(error) => self.mention_error = Some(error),
+        }
+    }
+
+    pub fn remove_mention(&mut self, notice: &str) {
+        if let Some(mentions) = &mut self.mentions {
+            mentions.items.retain(|item| item.notice != notice);
+        }
+        self.mention_rows
+            .retain(|row| row.target.notice.as_deref() != Some(notice));
     }
 
     pub fn begin(&mut self, serial: u64, query: String) {
@@ -70,17 +128,8 @@ impl Finder {
                 more: results.more,
                 rows: results
                     .items
-                    .into_iter()
-                    .map(|hit| ResultRow {
-                        location: location(channels, dms, &hit.channel, hit.sub_path.as_deref()),
-                        timestamp: theme::time(hit.timestamp_ms, "%b %d, %H:%M"),
-                        target: Target {
-                            channel: hit.channel,
-                            message: hit.message,
-                            fetch: false,
-                        },
-                        preview: literal(&hit.preview, false),
-                    })
+                    .iter()
+                    .map(|hit| ResultRow::from_hit(hit, channels, dms, None))
                     .collect(),
             }
         }));
@@ -92,8 +141,13 @@ impl Finder {
         }
         let modal = Modal::new(Id::new("global-message-search")).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 60.0).clamp(280.0, 630.0));
+            let title = if self.mentions_open {
+                "Unread mentions"
+            } else {
+                "Search messages"
+            };
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Search messages").strong().size(19.0));
+                ui.label(RichText::new(title).strong().size(19.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if Icon::Close
                         .button(ui, Id::new("close-search"), "Close search", true, false)
@@ -106,13 +160,48 @@ impl Finder {
                 .inner
             })
             .inner
-            .or_else(|| self.content(ui, ctx, jumping))
+            .or_else(|| {
+                if self.mentions_open {
+                    self.mention_content(ui, ctx, jumping)
+                } else {
+                    self.search_content(ui, ctx, jumping)
+                }
+            })
         });
         let close = modal.should_close();
         modal.inner.or(close.then_some(FinderAction::Close))
     }
 
-    fn content(&mut self, ui: &mut Ui, ctx: &Context, jumping: bool) -> Option<FinderAction> {
+    fn mention_content(&self, ui: &mut Ui, ctx: &Context, jumping: bool) -> Option<FinderAction> {
+        ui.add_space(7.0);
+        self.jump_status(ui, jumping);
+        if let Some(error) = &self.mention_error {
+            ui.label(RichText::new(error).color(ERROR));
+        }
+        if let Some(mentions) = &self.mentions {
+            if mentions.items.is_empty() {
+                ui.label(caption("No unread mentions."));
+            }
+            if mentions.more {
+                ui.label(caption(
+                    "More unread mentions will appear as you open these.",
+                ));
+            }
+            show_rows(ui, ctx, "mention-results", &self.mention_rows)
+        } else if self.mention_error.is_none() {
+            ui.spinner();
+            None
+        } else {
+            None
+        }
+    }
+
+    fn search_content(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &Context,
+        jumping: bool,
+    ) -> Option<FinderAction> {
         ui.add_space(7.0);
         let submit = ui
             .horizontal(|ui| {
@@ -135,14 +224,7 @@ impl Finder {
         if submit {
             return Some(FinderAction::Search(self.text.trim().to_owned()));
         }
-        if jumping {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(caption("Opening message…"));
-            });
-        } else if let Some(error) = &self.jump_error {
-            ui.label(RichText::new(error).color(ERROR));
-        }
+        self.jump_status(ui, jumping);
         if self.text.trim() != self.submitted {
             return None;
         }
@@ -170,6 +252,39 @@ impl Finder {
             None => {}
         }
         None
+    }
+
+    fn jump_status(&self, ui: &mut Ui, jumping: bool) {
+        if jumping {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(caption("Opening message…"));
+            });
+        } else if let Some(error) = &self.jump_error {
+            ui.label(RichText::new(error).color(ERROR));
+        }
+    }
+}
+
+impl ResultRow {
+    fn from_hit(
+        hit: &SearchHit,
+        channels: &[Channel],
+        dms: &HashMap<String, String>,
+        notice: Option<String>,
+    ) -> Self {
+        let path = hit.sub_path.as_deref().or(hit.sub.as_deref().map(short));
+        Self {
+            location: location(channels, dms, &hit.channel, path),
+            timestamp: theme::time(hit.timestamp_ms, "%b %d, %H:%M"),
+            target: Target {
+                channel: hit.channel.clone(),
+                message: hit.message.clone(),
+                fetch: notice.is_some(),
+                notice,
+            },
+            preview: literal(&hit.preview, false),
+        }
     }
 }
 
@@ -212,7 +327,11 @@ fn show_rows(
                     MUTED,
                 );
                 paint_line(ui, inner.min + vec2(0.0, 23.0), inner.width(), &row.preview);
-                if response.on_hover_text(&row.preview).clicked() {
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(&row.preview)
+                    .clicked()
+                {
                     action = Some(FinderAction::Open(row.target.clone()));
                 }
             }

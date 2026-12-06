@@ -46,6 +46,8 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `message_context` | `message_context` | open a message with its neighbors |
 | `ack` | `message_ack` | cursor |
 | `wait` | `message_wait` | |
+| `mentions` | `message_mentions` | list unread group mentions and exact destinations |
+| `mention_read` | `message_mention_read` | mark one mention seen |
 | `send` | `message_send` | entry |
 | `attach` | `message_attach` | entry |
 | `dm` | `message_dm` | entry |

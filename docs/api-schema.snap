@@ -33,6 +33,8 @@ source: crates/cli/tests/cli.rs
     "message_dm": "Written",
     "message_fetch": "Message",
     "message_history": "HistoryPage",
+    "message_mention_read": "{}",
+    "message_mentions": "MentionResults",
     "message_read": "Messages",
     "message_search": "SearchResults",
     "message_send": "Written",
@@ -1306,6 +1308,52 @@ source: crates/cli/tests/cli.rs
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists unread group mentions, including original sub-channel destinations. Result: [`MentionResults`].",
+        "properties": {
+          "limit": {
+            "default": null,
+            "description": "Number of notices to return, from 1 through 100. Defaults to 100.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "message_mentions",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Marks one mention seen without advancing a conversation cursor. Result: `{}`.",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "notice": {
+            "description": "Token of the unread mention or the main-stream notice for a sub-channel mention.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_mention_read",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "notice"
         ],
         "type": "object"
       },
@@ -3083,6 +3131,98 @@ source: crates/cli/tests/cli.rs
         "me"
       ],
       "title": "Member",
+      "type": "object"
+    },
+    "MentionResults": {
+      "$defs": {
+        "MentionHit": {
+          "description": "An unread mention with its main-stream notice and its exact destination.",
+          "properties": {
+            "notice": {
+              "description": "ID to pass when marking this mention seen.",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/SearchHit",
+              "description": "Original destination. The preview reports when its text is unavailable locally."
+            }
+          },
+          "required": [
+            "notice",
+            "target"
+          ],
+          "type": "object"
+        },
+        "SearchHit": {
+          "description": "A search match with the fields needed to preview and open it.",
+          "properties": {
+            "author": {
+              "description": "Author identity.",
+              "type": "string"
+            },
+            "channel": {
+              "description": "Channel token.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Matched message token.",
+              "type": "string"
+            },
+            "preview": {
+              "description": "Excerpt of the untrusted message text surrounding the match.",
+              "type": "string"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token, when tagged.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sub_path": {
+              "description": "Dotted sub-channel path, when available.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timestamp_ms": {
+              "description": "Timestamp stated by the author.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "author",
+            "timestamp_ms",
+            "preview"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Unread group mentions. A sub-channel mention is represented once, by its notice.",
+      "properties": {
+        "items": {
+          "description": "Unread mentions, most recent first within the returned batch.",
+          "items": {
+            "$ref": "#/$defs/MentionHit"
+          },
+          "type": "array"
+        },
+        "more": {
+          "description": "Whether there are additional unread mentions.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
+        "more"
+      ],
+      "title": "MentionResults",
       "type": "object"
     },
     "Message": {

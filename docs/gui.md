@@ -28,6 +28,11 @@ daemon built from the same revision. Without `--state-dir`, the GUI uses the dae
   original stream, with nearby messages and the exact match outlined. Use
   **Load earlier messages**, **Newer**, or **Back to latest** to keep reading.
   Searching and opening context leave the read cursors in place.
+- **Mentions** shows unread group mentions and a badge in the rail. Open a
+  mention to go to the original message with nearby history. This marks that
+  mention seen without moving either stream's read cursor. If the original
+  sub-channel message has not synced, the desktop requests it from a peer.
+  The surrounding timeline fills in when that stream becomes available.
 - The timeline shows local dates with separators and groups adjacent messages
   from the same identity within five minutes. A change of day, sender, or attributed
   owner starts a new group. Hover or focus a grouped message to see

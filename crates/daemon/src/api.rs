@@ -456,6 +456,19 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Lists unread group mentions, including original sub-channel destinations. Result: [`MentionResults`].
+    MessageMentions {
+        /// Number of notices to return, from 1 through 100. Defaults to 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Marks one mention seen without advancing a conversation cursor. Result: `{}`.
+    MessageMentionRead {
+        /// Group channel token.
+        channel: String,
+        /// Token of the unread mention or the main-stream notice for a sub-channel mention.
+        notice: String,
+    },
     /// Opens a task. The entry's message token is the task. Result:
     /// [`Written`].
     TaskRequest {
@@ -952,6 +965,24 @@ pub struct SearchHit {
     pub preview: String,
 }
 
+/// Unread group mentions. A sub-channel mention is represented once, by its notice.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MentionResults {
+    /// Unread mentions, most recent first within the returned batch.
+    pub items: Vec<MentionHit>,
+    /// Whether there are additional unread mentions.
+    pub more: bool,
+}
+
+/// An unread mention with its main-stream notice and its exact destination.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MentionHit {
+    /// ID to pass when marking this mention seen.
+    pub notice: String,
+    /// Original destination. The preview reports when its text is unavailable locally.
+    pub target: SearchHit,
+}
+
 /// An entry that addresses this identity.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Addressed {
@@ -1349,6 +1380,8 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("message_search", "SearchResults"),
     ("message_context", "MessageContext"),
     ("message_wait", "{items: [Addressed]}"),
+    ("message_mentions", "MentionResults"),
+    ("message_mention_read", "{}"),
     ("message_ack", "{cursor: integer}"),
     ("task_request", "Written"),
     ("task_progress", "Written"),
@@ -1400,6 +1433,7 @@ pub fn schema() -> serde_json::Value {
             "HistoryPage": schema_for!(HistoryPage),
             "SearchResults": schema_for!(SearchResults),
             "MessageContext": schema_for!(MessageContext),
+            "MentionResults": schema_for!(MentionResults),
             "Message": schema_for!(Message),
             "AttachmentData": schema_for!(AttachmentData),
             "Retention": schema_for!(Retention),

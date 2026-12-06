@@ -629,6 +629,9 @@ pub struct Saved {
     /// Cursors for each group's sub-channel streams, by announcement token.
     #[serde(default)]
     pub sub_cursors: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>,
+    /// Individually seen mentions by channel and notice token, with their main-stream positions.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub mention_reads: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>,
     /// Invitations this daemon issued and still honours.
     #[serde(default)]
     pub invites: Vec<IssuedInvite>,

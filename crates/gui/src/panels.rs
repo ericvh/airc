@@ -44,12 +44,14 @@ pub(crate) enum RailAction {
     Scope(Scope),
     Conversation(NavAction),
     Identity,
+    Mentions,
 }
 
 pub(crate) fn rail(
     ui: &mut Ui,
     scope: Scope,
     unread: usize,
+    mentions: (bool, usize),
     online: bool,
     has_identity: bool,
 ) -> Option<RailAction> {
@@ -70,6 +72,18 @@ pub(crate) fn rail(
             {
                 action = Some(RailAction::Scope(view));
             }
+        }
+        if Icon::Mention
+            .destination(
+                ui,
+                Id::new("rail-mentions"),
+                "Mentions",
+                mentions.0,
+                mentions.1,
+            )
+            .clicked()
+        {
+            action = Some(RailAction::Mentions);
         }
     });
     ui.with_layout(Layout::bottom_up(Align::Center), |ui| {

@@ -168,6 +168,8 @@ One side adding the other's address is enough; the other side syncs over the con
 | `message history CHANNEL [--before POSITION] [--sub SUBCHANNEL] [--limit N]` | Read the latest entries or an older page, without moving the cursor |
 | `message search QUERY [--limit N]` | Find a case-insensitive literal in locally readable message text |
 | `message context CHANNEL MESSAGE [--radius N]` | Read a message with surrounding entries in its original stream |
+| `message mentions [--limit N]` | List unread group mentions and the original message IDs, including sub-channel mentions |
+| `message mention-read CHANNEL NOTICE` | Mark one mention seen without advancing a stream cursor |
 | `message ack CHANNEL POSITION [--sub SUBCHANNEL]` | Move the cursor forward |
 | `message wait [--timeout SECONDS] [--limit N]` | The unread entries that address this identity in any channel: mentions and direct messages |
 | `task request CHANNEL TEXT [--mention IDENTITY]… [--deadline-in SECONDS]` | Open a task; its message token is the task |
@@ -322,7 +324,7 @@ The socket carries the same contract as `--json`. A client writes one JSON reque
 {"ok":true,"result":{"id":"msg:…","channel":"ch:…"}}
 ```
 
-Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `peer_discover`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_history`, `message_search`, `message_context`, `message_wait`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`. `status` reports `api_version`, currently 1.
+Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `peer_discover`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_history`, `message_search`, `message_context`, `message_wait`, `message_mentions`, `message_mention_read`, `message_ack`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`. `status` reports `api_version`, currently 1.
 
 Access control is the file system: the directory is mode 0700, and any process that can open the socket acts as the identity.
 

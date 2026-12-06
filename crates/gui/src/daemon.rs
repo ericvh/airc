@@ -36,7 +36,7 @@ pub(crate) enum Anchor {
     Before(u64),
     After(u64),
     Around(String),
-    Detached,
+    Detached(String),
 }
 
 #[derive(Clone, Debug)]
@@ -44,6 +44,7 @@ pub(crate) struct Target {
     pub channel: String,
     pub message: String,
     pub fetch: bool,
+    pub notice: Option<String>,
 }
 
 pub(crate) struct Page {
@@ -90,6 +91,8 @@ pub(crate) enum Query {
     Ack(Stream, u64),
     Search(u64, String),
     Jump(u64, Target),
+    Mentions,
+    MentionRead(String, String),
 }
 
 pub(crate) enum WriteResult {
@@ -108,6 +111,8 @@ pub(crate) enum Event {
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
+    Mentions(Result<api::MentionResults, Error>),
+    MentionRead(String, Result<(), Error>),
 }
 
 pub(crate) struct Worker {
@@ -168,6 +173,19 @@ impl Worker {
                                     })
                                 }),
                             ),
+                            Query::Mentions => Event::Mentions(on(client, |c| {
+                                c.call_as(&Request::MessageMentions { limit: Some(60) })
+                            })),
+                            Query::MentionRead(channel, notice) => {
+                                let result = on(client, |c| {
+                                    c.call(&Request::MessageMentionRead {
+                                        channel,
+                                        notice: notice.clone(),
+                                    })
+                                    .map(drop)
+                                });
+                                Event::MentionRead(notice, result)
+                            }
                             Query::Jump(serial, target) => {
                                 let result = on(client, |c| jump(c, &target));
                                 Event::Jump(serial, target, result)
@@ -268,8 +286,7 @@ fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
                 newer: page.more,
             })
         }
-        Anchor::Detached => Err(Error::Protocol),
-        Anchor::Around(message) => {
+        Anchor::Around(message) | Anchor::Detached(message) => {
             let context = context(client, channel, message)?;
             if &context.sub != sub {
                 return Err(Error::Protocol);

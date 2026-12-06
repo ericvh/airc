@@ -424,6 +424,65 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     );
     screen.click("Back to latest");
 
+    let elsewhere: api::Channel = observer_api
+        .call_as(&Request::ChannelCreate {
+            name: "Observer workspace".to_owned(),
+            observers: Vec::new(),
+            max_hops: None,
+            idem: None,
+        })
+        .unwrap();
+    reader.chat.select(Stream::main(elsewhere.channel));
+    reader.until("Message #Observer workspace");
+    let send_mention = |client: &mut Client, text: &str, destination: Option<String>| -> Written {
+        client
+            .call_as(&Request::MessageSend {
+                channel: channel.clone(),
+                sub: destination,
+                text: text.to_owned(),
+                mentions: vec![observer_status.identity.clone()],
+                reply_to: None,
+                idem: None,
+            })
+            .unwrap()
+    };
+    let incoming = send_mention(
+        &mut owner_api,
+        "Can you check this build?",
+        Some(sub.clone()),
+    );
+    reader.click_control(Id::new("rail-mentions"));
+    reader.until("Mention in a sub-channel");
+    reader.click_control(Id::new(("mention-results", incoming.id.as_str())));
+    reader.until("Can you check this build?");
+    assert_eq!(
+        reader.chat.app.stream.as_ref().unwrap().sub.as_ref(),
+        Some(&sub)
+    );
+    assert_eq!(
+        reader.chat.app.anchor,
+        Anchor::Detached(incoming.id.clone())
+    );
+    assert!(reader.chat.app.timeline.item(&incoming.id).is_some());
+
+    observer_api
+        .call(&Request::SubchannelSubscribe {
+            channel: channel.clone(),
+            patterns: vec![sub.clone()],
+            idem: None,
+        })
+        .unwrap();
+    let after_mention = send_context(&mut owner_api, "Ready for installation");
+    reader.until("Ready for installation");
+    assert_eq!(reader.chat.app.anchor, Anchor::Around(incoming.id.clone()));
+    for id in [&next.id, &incoming.id, &after_mention.id] {
+        assert!(reader.chat.app.timeline.item(id).is_some());
+    }
+    reader.click_control(Id::new("rail-mentions"));
+    reader.until("No unread mentions.");
+    reader.key(Key::Escape, Modifiers::NONE);
+    reader.paint(Vec::new());
+
     let task: Written = owner_api
         .call_as(&Request::TaskRequest {
             channel: channel.clone(),

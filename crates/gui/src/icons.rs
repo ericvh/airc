@@ -11,6 +11,7 @@ pub(crate) enum Icon {
     Home,
     Direct,
     Unread,
+    Mention,
     Compose,
     Person,
     Search,
@@ -103,6 +104,15 @@ impl Icon {
                     (16., 14.),
                     (21., 14.),
                 ]);
+            }
+            Self::Mention => {
+                painter.text(
+                    center,
+                    Align2::CENTER_CENTER,
+                    "@",
+                    FontId::proportional(size),
+                    color,
+                );
             }
             Self::Compose => {
                 path(&[(12., 5.), (4., 5.), (4., 20.), (19., 20.), (19., 12.)]);

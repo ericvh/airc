@@ -973,6 +973,19 @@ pub(crate) enum MessageCommand {
         #[arg(long, default_value_t = 100)]
         limit: usize,
     },
+    /// List unread group mentions and their message destinations.
+    Mentions {
+        /// Largest number of mentions, from 1 to 100.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// Mark one mention seen without moving a conversation cursor.
+    MentionRead {
+        /// Group channel token.
+        channel: String,
+        /// Mention or notice token printed by message mentions.
+        notice: String,
+    },
     /// Move a channel's read cursor forward.
     Ack {
         /// Channel token.

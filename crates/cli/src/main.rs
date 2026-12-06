@@ -1098,7 +1098,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                             hit.channel.clone(),
                             hit.sub.clone().unwrap_or_default(),
                             hit.message.clone(),
-                            hit.preview.clone(),
+                            field(&hit.preview),
                         ]
                     })),
                     text: found
@@ -1109,7 +1109,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                                 "{}  {}  {}",
                                 hit.channel,
                                 hit.message,
-                                printable(&hit.preview)
+                                printable(&hit.preview).replace('\n', " ")
                             )
                         })
                         .collect::<Vec<_>>()
@@ -1147,6 +1147,44 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                         row
                     })),
                     text: lines.join("\n"),
+                    value,
+                })
+            }
+            MessageCommand::Mentions { limit } => {
+                let value = call(Request::MessageMentions { limit: Some(limit) })?;
+                let mentions: api::MentionResults = typed(&value)?;
+                Ok(Output {
+                    plain: records(mentions.items.iter().map(|item| {
+                        vec![
+                            item.target.channel.clone(),
+                            item.target.sub.clone().unwrap_or_default(),
+                            item.notice.clone(),
+                            item.target.message.clone(),
+                            field(&item.target.preview),
+                        ]
+                    })),
+                    text: mentions
+                        .items
+                        .iter()
+                        .map(|item| {
+                            format!(
+                                "{}  {}  {}  {}",
+                                item.target.channel,
+                                item.notice,
+                                item.target.message,
+                                printable(&item.target.preview).replace('\n', " ")
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    value,
+                })
+            }
+            MessageCommand::MentionRead { channel, notice } => {
+                let value = call(Request::MessageMentionRead { channel, notice })?;
+                Ok(Output {
+                    plain: None,
+                    text: "Mention marked read".to_owned(),
                     value,
                 })
             }

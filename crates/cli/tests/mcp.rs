@@ -173,6 +173,8 @@ fn the_server_follows_the_protocol() {
             "message_context",
             "ack",
             "wait",
+            "mentions",
+            "mention_read",
             "send",
             "attach",
             "dm",

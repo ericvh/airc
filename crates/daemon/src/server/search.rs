@@ -93,7 +93,7 @@ impl Shared {
 
 /// Starts shortly before the match, translating the folded byte offset back
 /// to a position in the original text before truncating by Unicode scalar.
-fn excerpt(text: &str, offset: usize) -> String {
+pub(super) fn excerpt(text: &str, offset: usize) -> String {
     let matched = text
         .chars()
         .scan(0, |folded, ch| {

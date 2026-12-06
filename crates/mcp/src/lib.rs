@@ -243,6 +243,20 @@ const TOOLS: &[Tool] = &[
          `wait_ms` (at most 300000) passes. Moves no cursor: `ack` the entries handled.",
     ),
     tool(
+        "mentions",
+        "message_mentions",
+        true,
+        Effect::Reads,
+        "Lists unread group mentions and the original message destinations.",
+    ),
+    tool(
+        "mention_read",
+        "message_mention_read",
+        false,
+        Effect::Cursor,
+        "Marks an individual mention seen without advancing a read cursor.",
+    ),
+    tool(
         "send",
         "message_send",
         false,
