@@ -193,7 +193,7 @@ impl Service {
                 .join(format!("{label}.plist")),
             session: dir.join("service.plist"),
             log: dir.join("daemon.log"),
-            paths: Paths { dir },
+            paths: Paths::at(dir),
             label,
         })
     }

@@ -47,7 +47,11 @@ from an argument or an environment variable. 'identity protect --keyring'
 keeps a random one in the operating system's credential store instead. --no-input disables prompts.
 
 State directory: --state-dir, else $AIRC_STATE_DIR, else
-$XDG_STATE_HOME/airc, else ~/.local/state/airc.
+~/Library/Application Support/airc on macOS, %APPDATA%\\airc on Windows,
+and $XDG_STATE_HOME/airc (~/.local/state/airc) elsewhere.
+Settings: daemon.yaml holds defaults for the options of 'daemon run'. It
+is in the state directory, or in $XDG_CONFIG_HOME/airc (~/.config/airc)
+when the state directory is the default one outside macOS and Windows.
 Documentation: docs/daemon.md";
 
 #[derive(Parser)]
@@ -531,7 +535,8 @@ pub(crate) struct Batch {
 pub(crate) enum DaemonCommand {
     /// Run the daemon in the foreground until it is stopped.
     ///
-    /// Without relay options the public iroh relays are used.
+    /// Options take the place of the settings in daemon.yaml. Without
+    /// either, the public iroh relays are used.
     Run(DaemonRunArgs),
     /// Show the daemon's identity, address, and connections.
     Status,

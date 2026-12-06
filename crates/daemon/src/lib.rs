@@ -11,6 +11,7 @@ pub mod client;
 pub mod identity;
 mod local;
 mod server;
+pub mod settings;
 pub mod state;
 pub mod text;
 

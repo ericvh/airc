@@ -45,6 +45,7 @@ impl From<state::Error> for Failure {
             state::Error::CredentialStore(_) => "keyring",
             state::Error::Initialized(_) => "already_initialized",
             state::Error::Uninitialized(_) => "not_initialized",
+            state::Error::Settings { .. } => "invalid_settings",
             _ => "state_directory",
         };
         Self {

@@ -4,7 +4,17 @@ One binary, `airc`, is both the daemon and its command-line client. The daemon (
 
 ## State directory
 
-Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, else `~/.local/state/airc`. Created with mode 0700 by `airc init`.
+Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else by platform. A directory chosen by the option or the variable also holds the settings files.
+
+| Platform | State | Settings |
+|---|---|---|
+| macOS | `~/Library/Application Support/airc` | The state directory |
+| Linux and other Unix | `$XDG_STATE_HOME/airc`, else `~/.local/state/airc` | `$XDG_CONFIG_HOME/airc`, else `~/.config/airc` |
+| Windows | `%APPDATA%\airc` | The state directory |
+
+Created with mode 0700 by `airc init`.
+
+Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the default directory moves a directory with keys from there to the platform's directory when that one is absent or empty. The move is one rename and prints nothing. While a daemon serves the earlier directory the command fails with `state_directory` and names the command that stops it. A directory chosen by `--state-dir` or `$AIRC_STATE_DIR` is never moved. A launchd service registered for the earlier directory keeps naming it: run `airc --state-dir DIR service stop` before the move and `airc service start` after it.
 
 | File | Content |
 |---|---|
@@ -21,6 +31,27 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
 - The socket is the lock: a second daemon for the same directory refuses to start while the first answers on it.
 - A daemon holds one identity. Without a delegation it is its own owner.
+
+## Settings
+
+Settings files are YAML. Each states `version: 1`; a file with another version, without one, or with an unknown key is refused with `invalid_settings`. A missing file stands for the defaults.
+
+`daemon.yaml` is read by `airc daemon run`. No command writes it.
+
+```yaml
+version: 1
+relays: public            # public, none, or a list of relay URLs
+direct: true              # false: all traffic through relays
+share_known_peers: false
+discover_lan: false
+dns_discovery: null       # DNS zone for endpoint lookups
+```
+
+- An option of `daemon run` takes the place of its setting: `--relay` and `--no-relay` replace `relays`, `--relay-only` sets `direct: false`, `--share-known-peers` and `--discover-lan` set theirs to true, `--dns-discovery` replaces `dns_discovery`. `--no-relay` also sets `direct: true`. No option turns a true setting off.
+- `relays: none` with `direct: false`, and `discover_lan: true` with `direct: false`, are refused, whether they come from the file or from the file and the options together.
+- A daemon run by `airc service` reads the file at each start. Options given to `service start` are recorded in the service definition and take precedence as above.
+
+`gui.yaml` is read and written by the desktop client; see [gui.md](gui.md).
 
 ## Keys at rest
 
@@ -356,6 +387,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `service_unsupported` | `airc service` on a system other than macOS | No |
 | `service_loaded` | The service is loaded with another definition | No |
 | `service_failed` | `launchctl` refused, a definition could not be written, or the daemon did not start | No |
+| `invalid_settings` | A settings file is malformed, of another version, or does not combine with the options given | No |
 | `not_initialized`, `already_initialized`, `state_directory`, `daemon_failed`, `invalid_request`, `internal` | Setup and internal failures | No |
 
 ## Local API

@@ -2,6 +2,7 @@
 
 use airc_daemon::state::Paths;
 use airc_gui::Chat;
+use airc_gui::settings::{Settings, Window};
 
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
@@ -18,22 +19,31 @@ fn main() -> eframe::Result {
         usage::<()>();
     }
 
+    let paths = Paths::resolve(explicit).unwrap_or_else(|error| fail(&error));
+    let settings = Settings::load(&paths).unwrap_or_else(|error| fail(&error));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1180.0, 780.0])
-            .with_min_inner_size([650.0, 480.0]),
+            .with_inner_size(settings.window.size())
+            .with_min_inner_size(Window::MIN.size()),
         ..Default::default()
     };
     eframe::run_native(
         "airc",
         options,
         Box::new(move |cc| {
-            Ok(Box::new(Native(Chat::connect(
-                &cc.egui_ctx,
-                Paths::resolve(explicit),
-            ))))
+            Ok(Box::new(Native {
+                chat: Chat::connect(&cc.egui_ctx, paths.clone()),
+                paths,
+                saved: settings,
+                window: settings.window,
+            }))
         }),
     )
+}
+
+fn fail<T>(error: &dyn std::fmt::Display) -> T {
+    eprintln!("airc-gui: {error}");
+    std::process::exit(1)
 }
 
 fn usage<T>() -> T {
@@ -41,10 +51,41 @@ fn usage<T>() -> T {
     std::process::exit(2)
 }
 
-struct Native(Chat);
+struct Native {
+    chat: Chat,
+    paths: Paths,
+    /// The settings as `gui.yaml` holds them.
+    saved: Settings,
+    /// Size of the window when it last was neither maximized nor full
+    /// screen.
+    window: Window,
+}
 
 impl eframe::App for Native {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        self.0.show(ctx);
+        let size = ctx.input(|input| {
+            let viewport = input.viewport();
+            let filled = viewport.maximized == Some(true) || viewport.fullscreen == Some(true);
+            viewport
+                .inner_rect
+                .filter(|_| !filled)
+                .map(|rect| rect.size())
+        });
+        if let Some(size) = size {
+            self.window = Window::of([size.x, size.y]);
+        }
+        self.chat.show(ctx);
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        let settings = Settings {
+            window: self.window,
+            ..self.saved
+        };
+        if settings != self.saved
+            && let Err(error) = settings.save(&self.paths)
+        {
+            eprintln!("airc-gui: {error}");
+        }
     }
 }

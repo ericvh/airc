@@ -13,6 +13,7 @@ mod markdown;
 mod message;
 mod panels;
 mod previews;
+pub mod settings;
 mod theme;
 mod thread;
 mod timeline;
