@@ -66,6 +66,7 @@ fn main() -> eframe::Result {
                     frames: 0,
                     causes: Default::default(),
                 }),
+                last_frame: None,
             }))
         }),
     )
@@ -91,6 +92,19 @@ struct Native {
     window: Window,
     /// Frames drawn since the last report, with `AIRC_GUI_FRAMES` set.
     frames: Option<FrameCount>,
+    /// When the last frame began.
+    last_frame: Option<std::time::Instant>,
+}
+
+/// Shortest time between the starts of two frames: at most 120 a second,
+/// whatever the display's refresh rate.
+const FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_nanos(1_000_000_000 / 120);
+
+/// How long a frame must wait to begin `FRAME_INTERVAL` after the last.
+fn frame_wait(since_last: Option<std::time::Duration>) -> std::time::Duration {
+    since_last.map_or(std::time::Duration::ZERO, |elapsed| {
+        FRAME_INTERVAL.saturating_sub(elapsed)
+    })
 }
 
 /// Counts drawn frames and what asked for them, and reports both on
@@ -162,6 +176,11 @@ impl Native {
 
 impl eframe::App for Native {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let wait = frame_wait(self.last_frame.map(|last| last.elapsed()));
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
+        self.last_frame = Some(std::time::Instant::now());
         let size = ui.input(|input| {
             let viewport = input.viewport();
             let filled = viewport.maximized == Some(true) || viewport.fullscreen == Some(true);
@@ -187,5 +206,22 @@ impl eframe::App for Native {
     #[cfg(target_os = "macos")]
     fn on_exit(&mut self) {
         self.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn frames_begin_at_most_120_times_a_second() {
+        assert_eq!(frame_wait(None), Duration::ZERO);
+        assert_eq!(frame_wait(Some(Duration::from_millis(20))), Duration::ZERO);
+        assert_eq!(
+            frame_wait(Some(Duration::from_millis(2))),
+            FRAME_INTERVAL - Duration::from_millis(2)
+        );
+        assert!(FRAME_INTERVAL >= Duration::from_micros(8_333));
     }
 }

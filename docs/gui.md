@@ -183,7 +183,8 @@ frame with its causes. An idle window draws no frames; a window hidden behind
 others draws none.
 
 On macOS the client draws through Metal (wgpu) with a frame latency of one;
-elsewhere through OpenGL.
+elsewhere through OpenGL. A frame begins at most 1/120 s after the one before, so
+the client draws at most 120 frames a second on any display.
 
 The client does not poll from its frames. Worker threads keep one
 connection to the daemon each and re-read the views the window shows: the
