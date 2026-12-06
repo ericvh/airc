@@ -642,14 +642,11 @@ impl RowActivity {
 }
 
 fn pick_reaction(response: &egui::Response, message: &Message) -> Option<Action> {
-    egui::Popup::menu(response)
-        .show(|ui| emoji_picker(ui, response.id))
-        .and_then(|popup| popup.inner)
-        .map(|emoji| Action::React {
-            id: message.id.clone(),
-            emoji,
-            active: true,
-        })
+    emoji::picker(response).map(|emoji| Action::React {
+        id: message.id.clone(),
+        emoji,
+        active: true,
+    })
 }
 
 fn reaction_button(
@@ -666,7 +663,7 @@ fn reaction_button(
             reaction.emoji.as_str(),
         )),
         &reaction.emoji,
-        Some(reaction.count),
+        reaction.count,
         reaction.mine,
         can_react,
     )
@@ -678,48 +675,6 @@ fn reaction_action(message: &Message, reaction: &EmojiReaction) -> Action {
         emoji: reaction.emoji.clone(),
         active: !reaction.mine,
     }
-}
-
-fn emoji_picker(ui: &mut Ui, id: egui::Id) -> Option<String> {
-    const PICKS: [&str; 24] = [
-        "👍", "👎", "❤️", "😂", "🎉", "🙌", "👀", "✅", "🔥", "🚀", "💯", "🤔", "🙏", "👏", "💡",
-        "⚠️", "🙂", "😅", "✨", "💪", "🫡", "🎯", "👌", "👋",
-    ];
-    let mut chosen = None;
-    for group in PICKS.chunks(8) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for emoji in group {
-                if crate::emoji::button(ui, id.with(("pick", emoji)), emoji, None, false, true)
-                    .on_hover_text(*emoji)
-                    .clicked()
-                {
-                    chosen = Some((*emoji).to_owned());
-                }
-            }
-        });
-    }
-    let input_id = id.with("emoji-input");
-    let mut text = ui.data_mut(|data| data.get_temp::<String>(input_id).unwrap_or_default());
-    ui.horizontal(|ui| {
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut text)
-                .id(input_id)
-                .desired_width(150.0)
-                .hint_text("One emoji"),
-        );
-        let enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        let valid = airc_proto::is_reaction_emoji(text.trim());
-        if ui.add_enabled(valid, egui::Button::new("Add")).clicked() || (valid && enter) {
-            chosen = Some(text.trim().to_owned());
-        }
-    });
-    if chosen.is_some() {
-        text.clear();
-        ui.close();
-    }
-    ui.data_mut(|data| data.insert_temp(input_id, text));
-    chosen
 }
 
 fn single_line(ui: &Ui, text: String, size: f32, color: Color32, width: f32) -> Arc<Galley> {

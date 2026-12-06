@@ -1,12 +1,15 @@
 //! Native color glyphs for emoji controls, with a text fallback.
 
+mod picker;
+
 use egui::{
-    Align2, FontId, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
-    WidgetType, vec2,
+    Align2, CursorIcon, FontId, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    WidgetInfo, WidgetType, vec2,
 };
 
 use crate::icons::Icon;
 use crate::theme::{ACCENT, BORDER, HOVER, SURFACE, TEXT};
+pub(crate) use picker::show as picker;
 
 const ICON_SIZE: f32 = 17.0;
 const PILL_HEIGHT: f32 = 25.0;
@@ -15,52 +18,38 @@ pub(crate) fn button(
     ui: &mut Ui,
     id: Id,
     emoji: &str,
-    count: Option<usize>,
+    count: usize,
     selected: bool,
     enabled: bool,
 ) -> Response {
     ui.add_enabled_ui(enabled, |ui| {
-        let count_text = count.map(|count| count.to_string());
-        let font = FontId::proportional(13.0);
-        let count_galley = count_text
-            .as_ref()
-            .map(|text| ui.painter().layout_no_wrap(text.clone(), font, TEXT));
-        let width = ICON_SIZE
-            + count_galley
-                .as_ref()
-                .map_or(0.0, |count| count.size().x + 5.0);
-        let (_, rect) = ui.allocate_space(vec2(width + 12.0, PILL_HEIGHT));
+        let count_galley =
+            ui.painter()
+                .layout_no_wrap(count.to_string(), FontId::proportional(13.0), TEXT);
+        let width = ICON_SIZE + 5.0 + count_galley.size().x + 12.0;
+        let (_, rect) = ui.allocate_space(vec2(width, PILL_HEIGHT));
         let response = ui.interact(rect, id, Sense::click());
         response.widget_info(|| {
-            let label = count_text
-                .as_ref()
-                .map_or_else(|| emoji.to_owned(), |count| format!("{emoji} {count}"));
-            WidgetInfo::selected(WidgetType::Button, enabled, selected, label)
+            WidgetInfo::selected(
+                WidgetType::Button,
+                enabled,
+                selected,
+                format!("{emoji} {count}"),
+            )
         });
-        let color = if count.is_some() {
-            paint_pill(ui, &response, selected)
-        } else {
-            let visuals = ui.style().interact_selectable(&response, selected);
-            ui.painter().rect(
-                rect,
-                visuals.corner_radius,
-                visuals.weak_bg_fill,
-                visuals.bg_stroke,
-                StrokeKind::Inside,
-            );
-            visuals.fg_stroke.color
-        };
+        let color = paint_pill(ui, &response, selected);
         let icon = Rect::from_center_size(
             Pos2::new(rect.left() + 6.0 + ICON_SIZE * 0.5, rect.center().y),
             vec2(ICON_SIZE, ICON_SIZE),
         );
         paint(ui, icon, emoji, color);
-        if let Some(count) = count_galley {
-            let position = Pos2::new(icon.right() + 5.0, rect.center().y - count.size().y * 0.5);
-            ui.painter()
-                .galley_with_override_text_color(position, count, color);
-        }
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        let position = Pos2::new(
+            icon.right() + 5.0,
+            rect.center().y - count_galley.size().y * 0.5,
+        );
+        ui.painter()
+            .galley_with_override_text_color(position, count_galley, color);
+        response.on_hover_cursor(CursorIcon::PointingHand)
     })
     .inner
 }
@@ -140,7 +129,7 @@ fn paint(ui: &Ui, rect: Rect, emoji: &str, text_color: egui::Color32) {
         rect.center(),
         Align2::CENTER_CENTER,
         emoji,
-        FontId::proportional(ICON_SIZE),
+        FontId::proportional(rect.height()),
         text_color,
     );
 }

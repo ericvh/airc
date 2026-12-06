@@ -36,8 +36,11 @@ daemon built from the same revision. Without `--state-dir`, the GUI uses the dae
 - Use **Reply in thread** or the reply count beneath a message to open the side
   panel. Participant icons show up to four recent reply authors. Search and
   mentions open the thread directly when the matching message is a reply.
-- **Add emoji reaction** opens the emoji picker. Select an existing emoji to
-  add or remove your reaction. Counts are per signing identity.
+- **Add emoji reaction** opens the emoji browser. Browse by category, search by
+  name, or paste one emoji into the search field. Enter selects the first search
+  result. The browser keeps recent picks for the current desktop session. Select
+  a reaction beneath a message to add or remove your reaction. Counts are per
+  signing identity.
 - The composer toolbar inserts minimal Markdown for emphasis, headings,
   lists, quotes, links, and code. Rendered link destinations remain literal
   text. The send control turns green when ready. The attachment button is

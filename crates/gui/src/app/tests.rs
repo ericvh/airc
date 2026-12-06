@@ -18,6 +18,8 @@ use egui::{
 
 use super::*;
 
+const CONVERSATION_LEFT: f32 = 300.0;
+
 fn state(base: &Path, name: &str) -> Paths {
     let paths = Paths::resolve(Some(base.join(name)));
     Keys::create(&paths, None).unwrap();
@@ -82,29 +84,39 @@ impl Screen {
         self.labels = labels(out);
     }
 
-    fn wait_for_label(&mut self, text: &str, matches: impl Fn(&str) -> bool) -> Pos2 {
+    fn wait_for<T>(&mut self, expected: &str, find: impl Fn(&Self) -> Option<T>) -> T {
         let timeout = Instant::now() + Duration::from_secs(20);
         loop {
             self.paint(Vec::new());
-            if let Some((_, position)) = self.labels.iter().rev().find(|(label, _)| matches(label))
-            {
-                return *position;
+            if let Some(found) = find(self) {
+                return found;
             }
             assert!(
                 Instant::now() < timeout,
-                "expected {text:?}; seen {:?}",
+                "expected {expected:?}; seen {:?}",
                 self.labels
             );
             std::thread::sleep(Duration::from_millis(30));
         }
     }
 
+    fn wait_for_label(&mut self, text: &str, matches: impl Fn(&str, Pos2) -> bool) -> Pos2 {
+        self.wait_for(text, |screen| {
+            screen
+                .labels
+                .iter()
+                .rev()
+                .find(|(label, position)| matches(label, *position))
+                .map(|(_, position)| *position)
+        })
+    }
+
     fn until(&mut self, text: &str) {
-        self.wait_for_label(text, |label| label.contains(text));
+        self.wait_for_label(text, |label, _| label.contains(text));
     }
 
     fn click(&mut self, text: &str) {
-        let position = self.wait_for_label(text, |label| label == text);
+        let position = self.wait_for_label(text, |label, _| label == text);
         self.click_at(position);
     }
 
@@ -366,7 +378,18 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.click("Message #release.build");
     screen.input("Smoke tests passed");
     screen.key(Key::Enter, Modifiers::NONE);
-    screen.until("Smoke tests passed");
+    screen.wait_for("smoke test message in the timeline", |screen| {
+        screen
+            .chat
+            .app
+            .timeline
+            .page
+            .as_ref()?
+            .items
+            .iter()
+            .any(|item| item.text == "Smoke tests passed")
+            .then_some(())
+    });
     let nested: api::HistoryPage = owner_api
         .call_as(&Request::MessageHistory {
             channel: channel.clone(),
@@ -381,7 +404,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let main = screen
         .labels
         .iter()
-        .find(|(label, pos)| pos.x < 300.0 && label.starts_with("Release workflow"))
+        .find(|(label, pos)| pos.x < CONVERSATION_LEFT && label.starts_with("Release workflow"))
         .unwrap()
         .1;
     screen.click_at(main);
@@ -483,7 +506,10 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             idem: None,
         })
         .unwrap();
-    screen.click("1");
+    let reaction = screen.wait_for_label("reaction count in the conversation", |label, pos| {
+        label == "1" && pos.x >= CONVERSATION_LEFT
+    });
+    screen.click_at(reaction);
     let deadline = Instant::now() + Duration::from_secs(6);
     loop {
         screen.paint(Vec::new());
