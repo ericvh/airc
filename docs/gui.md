@@ -36,6 +36,29 @@ typography:
   group_gap: 14.0     # points above an author's first message, 0 to 48
 ```
 
+### macOS application and disk image
+
+```sh
+cargo install cargo-packager --locked   # once
+scripts/package-macos.sh
+```
+
+- The script builds the release client and writes `airc.app` and
+  `airc_VERSION_ARCH.dmg` to `target/packager`. The bundle holds the client
+  only; the `airc` command and its daemon are installed separately.
+- It signs with the first "Developer ID Application" identity of the
+  keychain, else the first identity valid for code signing, else ad hoc.
+  `AIRC_SIGNING_IDENTITY` names another. The identity is read at each run
+  and is written only under `target/`.
+- An image opens on other machines without a warning only when it is signed
+  with a "Developer ID Application" identity and notarized. cargo-packager
+  notarizes when `APPLE_KEYCHAIN_PROFILE`, or `APPLE_ID`, `APPLE_PASSWORD`,
+  and `APPLE_TEAM_ID`, or `APPLE_API_KEY`, `APPLE_API_ISSUER`, and
+  `APPLE_API_KEY_PATH` are set.
+- Finder lays out the image's window and needs the Automation permission
+  for the terminal. Without it the image has Finder's default layout.
+- The bundle has no icon.
+
 ### Typography
 
 - Message text is set in Lato 2 (SIL Open Font License 1.1), bundled in
