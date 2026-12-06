@@ -21,6 +21,13 @@ fn main() -> eframe::Result {
 
     let paths = Paths::resolve(explicit).unwrap_or_else(|error| fail(&error));
     let settings = Settings::load(&paths).unwrap_or_else(|error| fail(&error));
+    if let Some(version) = Settings::newer(&paths) {
+        eprintln!(
+            "airc-gui: {} is version {version}, written by a newer build; using the defaults and \
+             leaving the file unchanged",
+            paths.gui_settings().display()
+        );
+    }
     let viewport = egui::ViewportBuilder::default()
         .with_inner_size(settings.window.size())
         .with_min_inner_size(Window::MIN.size());
@@ -85,6 +92,9 @@ impl eframe::App for Native {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        if Settings::newer(&self.paths).is_some() {
+            return;
+        }
         // The profile window may have changed the preferences since start.
         let current = Settings::load(&self.paths).unwrap_or(self.saved);
         let settings = Settings {

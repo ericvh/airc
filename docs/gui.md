@@ -12,7 +12,8 @@ The client keeps its settings in `gui.yaml` in the
 [settings directory](daemon.md#settings). It writes the file when the window
 closes with another size than the file holds. The size of a maximized or
 full-screen window is not recorded. A file it cannot read stops the client
-with a message on stderr.
+with a message on stderr; a file of another version is handled as
+[Versions of `gui.yaml`](#versions-of-guiyaml) describes.
 
 It also writes the file when **Preferences** change.
 
@@ -51,8 +52,25 @@ typography:
 - A value outside its range is brought to the nearest bound. An unknown key
   or font stops the client, like the rest of the file.
 - The values are read at start. The **Preferences** tab does not edit them.
-- `gui.yaml` of version 2 is refused: change `version` to 3 or delete the
-  file.
+
+### Versions of `gui.yaml`
+
+Builds of different ages can share one settings directory, so the client
+reads versions other than its own. `daemon.yaml` has no such rule.
+
+| The file states | The client |
+|---|---|
+| Its own version | Reads it. An unknown key stops the client. |
+| An older version, back to 1 | Reads it with the defaults for the keys added since. The file is rewritten in the current version the next time the client saves: on a change in **Preferences**, or on closing with another window size. Until then it is unchanged, and the older build still reads it. |
+| A newer version | Starts on the defaults, says so on stderr, and never writes the file. A change in **Preferences** lasts for the session and reports that it was not saved. |
+| No version, or one that is no number | Stops with a message on stderr. |
+
+- A build made before this rule (version 2 or earlier) stops on a file of
+  version 3. Run it with its own `--state-dir`, or delete `gui.yaml`.
+- A version that renames or removes a key adds a step to
+  `Settings::UPGRADES` in `crates/gui/src/settings.rs`; a version that only
+  adds a key with a default adds an empty step.
+- No copy of the older file is kept when it is rewritten.
 
 - The navigation rail switches the conversation list between **Home**, **DMs**,
   and **Unread**. Switching lists keeps the open conversation in view.

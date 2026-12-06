@@ -1,6 +1,6 @@
 //! `gui.yaml`: what the desktop client keeps between runs.
 
-use airc_daemon::settings;
+use airc_daemon::settings::{self, Loaded, Upgrade};
 use airc_daemon::state::{Error, Paths};
 use serde::{Deserialize, Serialize};
 
@@ -87,14 +87,48 @@ impl Settings {
     /// Version of `gui.yaml`.
     pub const VERSION: u32 = 3;
 
-    /// Reads `gui.yaml`. The defaults when there is none.
+    /// One step per earlier version, from 1 on. Versions 2 and 3 each
+    /// added a key that has a default (`preferences`, `typography`), so
+    /// neither step changes a key.
+    const UPGRADES: &[Upgrade] = &[|_| {}, |_| {}];
+
+    /// Reads `gui.yaml`: the defaults when there is none, and an older
+    /// version as this build reads it. A file of a newer version gives the
+    /// defaults; [`Settings::newer`] tells that case apart.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
-        settings::load(&paths.gui_settings(), Self::VERSION)
+        Ok(
+            match settings::load_upgrading(&paths.gui_settings(), Self::VERSION, Self::UPGRADES)? {
+                Loaded::Current(settings) | Loaded::Upgraded(settings, _) => settings,
+                Loaded::Newer(_) => Self::default(),
+            },
+        )
     }
 
-    /// Replaces `gui.yaml`.
+    /// The version of `gui.yaml` when a newer build wrote it. This build
+    /// then runs on the defaults and leaves the file as it is.
+    pub fn newer(paths: &Paths) -> Option<u32> {
+        match settings::load_upgrading::<Self>(&paths.gui_settings(), Self::VERSION, Self::UPGRADES)
+        {
+            Ok(Loaded::Newer(version)) => Some(version),
+            _ => None,
+        }
+    }
+
+    /// Replaces `gui.yaml`, which upgrades a file of an older version.
+    /// A file of a newer version is kept and the call fails.
     pub fn save(&self, paths: &Paths) -> Result<(), Error> {
-        settings::save(&paths.gui_settings(), self)
+        let path = paths.gui_settings();
+        if let Some(version) = Self::newer(paths) {
+            return Err(Error::Settings {
+                path,
+                reason: format!(
+                    "version {version} was written by a newer build; this build reads up to \
+                     version {} and leaves the file unchanged",
+                    Self::VERSION
+                ),
+            });
+        }
+        settings::save(&path, self)
     }
 }
 
@@ -134,11 +168,56 @@ mod tests {
     }
 
     #[test]
-    fn refuses_another_version_and_unknown_keys() {
+    fn older_versions_are_read_and_upgraded_when_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let first = "version: 1\nwindow:\n  width: 900\n  height: 700\n";
+        let second = "version: 2\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n";
+        for (text, pictures) in [(first, true), (second, false)] {
+            std::fs::write(paths.gui_settings(), text).unwrap();
+            let settings = Settings::load(&paths).unwrap();
+            assert_eq!(settings.version, Version(Settings::VERSION));
+            assert_eq!(settings.window, Window::of([900.0, 700.0]));
+            assert_eq!(settings.preferences.pictures, pictures);
+            assert_eq!(settings.typography, Typography::default());
+            assert_eq!(Settings::newer(&paths), None);
+            // Reading changes nothing on disk.
+            assert_eq!(std::fs::read_to_string(paths.gui_settings()).unwrap(), text);
+            settings.save(&paths).unwrap();
+            let saved = std::fs::read_to_string(paths.gui_settings()).unwrap();
+            assert!(saved.starts_with("version: 3\n"), "{saved}");
+            assert_eq!(Settings::load(&paths).unwrap(), settings);
+        }
+        // A key the older version did not have is still refused.
+        std::fs::write(paths.gui_settings(), "version: 2\ntheme: light\n").unwrap();
+        assert!(matches!(
+            Settings::load(&paths),
+            Err(Error::Settings { .. })
+        ));
+    }
+
+    #[test]
+    fn a_newer_version_gives_the_defaults_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let text = "version: 4\nwindow:\n  width: 900\nlayout: wide\n";
+        std::fs::write(paths.gui_settings(), text).unwrap();
+        assert_eq!(Settings::load(&paths).unwrap(), Settings::default());
+        assert_eq!(Settings::newer(&paths), Some(4));
+        assert!(matches!(
+            Settings::default().save(&paths),
+            Err(Error::Settings { .. })
+        ));
+        assert_eq!(std::fs::read_to_string(paths.gui_settings()).unwrap(), text);
+    }
+
+    #[test]
+    fn refuses_an_unreadable_version_and_unknown_keys() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
         for text in [
-            "version: 2\n",
+            "version: 0\n",
+            "version: two\n",
             "window:\n  width: 900\n",
             "version: 3\ntheme: light\n",
             "version: 3\npreferences:\n  clock: 13-hour\n",

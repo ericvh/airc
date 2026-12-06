@@ -3,6 +3,10 @@
 //! A file carries the version of its format in `version` and is refused
 //! when the version or a key is not one this build knows. A missing file
 //! stands for the defaults.
+//!
+//! [`load_upgrading`] is for a file a program also writes, which builds of
+//! several ages may share: it reads older versions and reports a newer one
+//! without refusing it.
 
 use std::fs;
 use std::io;
@@ -48,6 +52,82 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path, version: u32) -> Result<
     }
     // Reading the text again gives errors that name the line.
     serde_yaml_ng::from_str(&text).map_err(|e| refused(path, e))
+}
+
+/// A step that turns the keys of one version of a file into those of the
+/// next. `version` is set by the caller.
+pub type Upgrade = fn(&mut serde_yaml_ng::Mapping);
+
+/// What [`load_upgrading`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loaded<T> {
+    /// The settings of a file of this build's version, or the defaults
+    /// when there is no file.
+    Current(T),
+    /// The settings of a file of the older version given, as this build
+    /// reads them. The file is unchanged.
+    Upgraded(T, u32),
+    /// The file states the newer version given. Its content is not read.
+    Newer(u32),
+}
+
+/// Reads the settings at `path`, of `version` or an older one.
+///
+/// `upgrades` ends with the step from `version - 1` to `version`, so a
+/// build reads the `upgrades.len()` versions before its own. A version
+/// before those, a missing version, and an unknown key are refused. A newer
+/// version is reported and not read.
+pub fn load_upgrading<T: DeserializeOwned + Default>(
+    path: &Path,
+    version: u32,
+    upgrades: &[Upgrade],
+) -> Result<Loaded<T>, Error> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Loaded::Current(T::default())),
+        Err(source) => {
+            return Err(Error::Io {
+                path: path.to_owned(),
+                source,
+            });
+        }
+    };
+    let value: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(&text).map_err(|e| refused(path, e))?;
+    let found = value
+        .get("version")
+        .and_then(serde_yaml_ng::Value::as_u64)
+        .ok_or_else(|| refused(path, format!("'version: {version}' is missing")))?;
+    let oldest = version.saturating_sub(upgrades.len().try_into().unwrap_or(u32::MAX));
+    let found = match u32::try_from(found) {
+        Ok(found) if found > version => return Ok(Loaded::Newer(found)),
+        Ok(found) if found >= oldest => found,
+        Ok(_) => {
+            return Err(refused(
+                path,
+                format!(
+                    "version {found} is not supported; this build reads versions {oldest} to {version}"
+                ),
+            ));
+        }
+        Err(_) => return Ok(Loaded::Newer(u32::MAX)),
+    };
+    if found == version {
+        // Reading the text again gives errors that name the line.
+        return serde_yaml_ng::from_str(&text)
+            .map(Loaded::Current)
+            .map_err(|e| refused(path, e));
+    }
+    let serde_yaml_ng::Value::Mapping(mut keys) = value else {
+        return Err(refused(path, "the file is not a mapping of keys"));
+    };
+    for upgrade in &upgrades[(found - oldest) as usize..] {
+        upgrade(&mut keys);
+    }
+    keys.insert("version".into(), version.into());
+    serde_yaml_ng::from_value(serde_yaml_ng::Value::Mapping(keys))
+        .map(|settings| Loaded::Upgraded(settings, found))
+        .map_err(|e| refused(path, e))
 }
 
 /// Replaces the settings at `path`, creating its directory.

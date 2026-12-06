@@ -53,7 +53,7 @@ dns_discovery: null       # DNS zone for endpoint lookups
 - `relays: none` with `direct: false`, and `discover_lan: true` with `direct: false`, are refused, whether they come from the file or from the file and the options together.
 - A daemon run by `airc service` reads the file at each start. Options given to `service start` are recorded in the service definition and take precedence as above.
 
-`gui.yaml` is read and written by the desktop client; see [gui.md](gui.md).
+`gui.yaml` is read and written by the desktop client, which also reads older versions of it and tolerates newer ones; see [gui.md](gui.md#versions-of-guiyaml).
 
 ## Keys at rest
 
