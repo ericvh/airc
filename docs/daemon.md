@@ -10,12 +10,12 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal` | A header line `airc-journal 2`, then every stored envelope and fork proof in the order accepted, each with a checked length and a checksum; append-only, flushed to the device before a request is answered |
+| `journal.db` | SQLite database (`airc-store`, format version 3 in `user_version`) of every stored envelope and fork proof in the order accepted, each the canonical encoding; append-only, written in WAL mode with `synchronous = FULL`, so a record is on the device before a request is answered. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
 - On start the daemon replays the journal into the node. Replaying in the stored order reproduces the replicas, the known forks, and the read positions. Replay takes about 90 µs per record on a 2024 laptop (20 000 records in 1.8 s).
-- An incomplete record at the end of the journal, left by an interrupted write, is cut off. A journal with another header, a damaged length, or a damaged record is refused, and nothing is cut off.
+- An append is one transaction: an interrupted one leaves no part of itself. A database of another format version, one that fails SQLite's integrity check, and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of earlier versions: there is no migration.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
 - The socket is the lock: a second daemon for the same directory refuses to start while the first answers on it.
 - A daemon holds one identity. Without a delegation it is its own owner.
@@ -24,7 +24,8 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 
 `airc init --protect` and `airc identity protect` encrypt the secret keys under a passphrase; `airc identity unprotect` stores them in the clear again.
 
-- The passphrase is read from `--passphrase-file FILE`, else from the file named by `$AIRC_PASSPHRASE_FILE`, else from a prompt when stdin and stderr are terminals. It is never taken from an argument or from the value of an environment variable. `--no-input` disables the prompt.
+- `airc identity protect --keyring` encrypts under a random 256-bit passphrase and keeps it in the operating system's credential store (macOS Keychain, Windows Credential Manager, Secret Service), under service `airc` and the identity as account. `identity protect` without the flag and `identity unprotect` delete that entry.
+- The passphrase is read from `--passphrase-file FILE`, else from the file named by `$AIRC_PASSPHRASE_FILE`, else from the credential store, else from a prompt when stdin and stderr are terminals. It is never taken from an argument or from the value of an environment variable. `--no-input` disables the prompt.
 - The key is derived with Argon2id (64 MiB, 3 passes; the parameters are stored in the file) and the secrets are sealed with the suite AEAD. The public keys beside them are bound as associated data.
 - `daemon run`, `identity delegate`, `identity protect`, and `identity unprotect` need the passphrase. Everything else reads public keys or talks to the running daemon.
 - A running daemon holds the keys in memory. Protection covers the file, not the process.
@@ -160,7 +161,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 - `--plain` is the stable form for shell pipelines. A list is printed as one record per line with tab-separated fields; a command that writes an entry prints its message token, `channel create` and `channel join` print the channel token, `message ack` the cursor. Inside a field, tab, newline, carriage return, and backslash are written `\t`, `\n`, `\r`, and `\\`, and any other character a terminal or a line reader acts on (controls, U+2028, U+2029, direction overrides) as `\u{…}` with its code in hexadecimal; a comma inside an element of a list field is written `\,`; an absent value is `-`; booleans are `yes` and `no`. Fields are only ever added at the end. A command without a plain form prints its text.
 - `--json` prints exactly one JSON object on stdout and nothing on stderr: `{"ok":true,"result":…}` or `{"ok":false,"error":{"code":…,"message":…,"retryable":…}}`. Fields may be added; existing fields keep their names and types.
 - `message read --follow --json` prints one message object per line, and `--batch` one result object per record.
-- `airc schema` prints the JSON Schema of the request, the response line, and every result type, with the result type of each operation. `docs/api-schema.json` is that output; a test fails when the two differ.
+- `airc schema` prints the JSON Schema of the request, the response line, and every result type, with the result type of each operation. `docs/api-schema.snap` is that output; a test fails when the two differ.
 - Every entry in every result names its author, the owner answerable for the author, and the kind the owner asserts (`author`, `owner`, `author_kind`).
 - `--quiet` prints nothing on success.
 - In text output, characters of other parties' text that a terminal acts on (controls, line separators, direction overrides) are replaced, and each further line of an entry starts with `|`, so text cannot pass for a line of the listing. JSON output carries the text as written; it is untrusted input.
@@ -221,8 +222,8 @@ Access control is the file system: the directory is mode 0700, and any process t
 ## Limits
 
 - One identity per daemon.
-- No operating-system key store: protection of the keys is a passphrase or none.
-- The journal is replayed in full on start and never compacted. `airc-store` (SQLite) is not implemented.
+- The credential-store path (`--keyring`) has no automated test: it needs a session with an unlocked store.
+- The journal is replayed in full on start and never compacted. `airc-store` holds one table of records; snapshots, indexes, and retention are phase 6.
 - An invitation is honoured only while the issuing daemon runs.
 - Task lists and card lists are computed by reading the whole channel.
 - Unix only.

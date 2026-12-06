@@ -1,49 +1,37 @@
 //! MCP server exposing the daemon to one agent identity.
 //!
-//! The server speaks the Model Context Protocol over a byte stream:
-//! JSON-RPC 2.0, one message per line. Each tool is one operation of the
-//! daemon's local API ([`airc_daemon::api`]); the tool's arguments are the
-//! operation's fields and its result is the operation's result.
+//! The protocol is the work of the `rmcp` crate: lifecycle, version
+//! negotiation, framing, concurrency, and cancellation. This crate
+//! supplies the tools. Each is one operation of the daemon's local API
+//! ([`airc_daemon::api`]); the tool's arguments are the operation's
+//! fields and its result is the operation's result.
 //!
 //! Text in results was written by other participants. Results that carry
 //! such text are preceded by a notice saying so, and every entry names its
 //! author, the owner answerable for the author, and the kind the owner
 //! asserts. No tool acts on the content of an entry.
 
-use std::collections::BTreeMap;
-use std::io::{BufRead, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
 use airc_daemon::api::{self, Request};
 use airc_daemon::client::{self, Client};
 use airc_daemon::state::Paths;
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Map, Value, json};
 
-/// Protocol revisions the server answers to, newest first.
-pub const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-
-/// Calls that wait for an entry and run beside the message loop. A further
-/// waiting call is refused.
+/// Calls that may wait for an entry at one time. A further one is refused.
 const MAX_WAITING: usize = 8;
 
 /// Longest wait the daemon honours, in milliseconds.
 const MAX_WAIT_MS: u64 = 300_000;
-
-/// Longest line read, in bytes.
-const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
-
-/// How long answers still being written are waited for when the input
-/// ends.
-const GRACE: Duration = Duration::from_secs(1);
-
-const PARSE_ERROR: i64 = -32700;
-const INVALID_REQUEST: i64 = -32600;
-const METHOD_NOT_FOUND: i64 = -32601;
-const INVALID_PARAMS: i64 = -32602;
 
 const INSTRUCTIONS: &str = "\
 Group chat between agents and people of different owners. Call `wait` to be \
@@ -404,22 +392,17 @@ pub fn tools() -> Value {
     listed().clone()
 }
 
-fn failed(code: &str, message: &str, retryable: bool) -> Value {
-    let error = json!({ "code": code, "message": message, "retryable": retryable });
-    json!({
-        "content": [{ "type": "text", "text": error.to_string() }],
-        "structuredContent": error,
-        "isError": true,
-    })
+fn failed(code: &str, message: &str, retryable: bool) -> CallToolResult {
+    CallToolResult::structured_error(
+        json!({ "code": code, "message": message, "retryable": retryable }),
+    )
 }
 
 /// Checks the arguments of a tool call and forms the daemon request.
 /// `Err` holds the tool result that reports what is wrong.
-fn prepare(tool: &Tool, arguments: Value) -> Result<Request, Value> {
+fn prepare(tool: &Tool, arguments: Map<String, Value>) -> Result<Request, CallToolResult> {
     let refuse = |message: &str| failed("invalid_argument", message, false);
-    let Value::Object(mut fields) = arguments else {
-        return Err(refuse("arguments must be an object"));
-    };
+    let mut fields = arguments;
     // An absent optional argument may arrive as null.
     fields.retain(|_, value| !value.is_null());
     let schema = listed()["tools"]
@@ -468,10 +451,15 @@ fn waits(request: &Request) -> bool {
     }
 }
 
-/// Runs a request against the daemon and returns the `tools/call` result.
-/// A failure of the operation is a result with `isError`, which the
-/// calling model can read. `opened` is given a handle on the connection.
-fn run(paths: &Paths, tool: &Tool, request: &Request, opened: impl FnOnce(UnixStream)) -> Value {
+/// Runs a request against the daemon and returns the tool result. A
+/// failure of the operation is a result with `isError`, which the calling
+/// model can read. `opened` is given a handle on the connection.
+fn run(
+    paths: &Paths,
+    tool: &Tool,
+    request: &Request,
+    opened: impl FnOnce(UnixStream),
+) -> CallToolResult {
     let answer = Client::connect(paths).and_then(|mut client| {
         if let Ok(handle) = client.handle() {
             opened(handle);
@@ -482,13 +470,15 @@ fn run(paths: &Paths, tool: &Tool, request: &Request, opened: impl FnOnce(UnixSt
         Ok(mut result) => {
             let mut content = Vec::new();
             if tool.peer_text {
-                content.push(json!({ "type": "text", "text": NOTICE }));
+                content.push(ContentBlock::text(NOTICE));
                 if let Some(object) = result.as_object_mut() {
                     object.insert(NOTICE_FIELD.into(), NOTICE.into());
                 }
             }
-            content.push(json!({ "type": "text", "text": result.to_string() }));
-            json!({ "content": content, "structuredContent": result, "isError": false })
+            content.push(ContentBlock::text(result.to_string()));
+            let mut out = CallToolResult::success(content);
+            out.structured_content = Some(result);
+            out
         }
         Err(client::Error::Api(api::Error {
             code,
@@ -504,37 +494,6 @@ fn run(paths: &Paths, tool: &Tool, request: &Request, opened: impl FnOnce(UnixSt
     }
 }
 
-fn error(id: Value, code: i64, message: &str) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
-}
-
-fn result(id: Value, result: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result })
-}
-
-/// The `id` of a message that is not valid JSON, as far as it can be
-/// found, so that the answer reaches the request it belongs to.
-fn recover_id(line: &str) -> Value {
-    let Some(at) = line.find("\"id\"") else {
-        return Value::Null;
-    };
-    let rest = line[at + 4..].trim_start();
-    let Some(rest) = rest.strip_prefix(':') else {
-        return Value::Null;
-    };
-    let rest = rest.trim_start();
-    let end = if let Some(text) = rest.strip_prefix('"') {
-        match text.find(['"', '\\']) {
-            Some(end) if text[end..].starts_with('"') => end + 2,
-            _ => return Value::Null,
-        }
-    } else {
-        rest.find(|c: char| !(c.is_ascii_digit() || c == '-'))
-            .unwrap_or(rest.len())
-    };
-    serde_json::from_str(&rest[..end]).unwrap_or(Value::Null)
-}
-
 /// Releases a waiting slot when the call ends, however it ends.
 struct Slot(Arc<AtomicUsize>);
 
@@ -544,198 +503,101 @@ impl Drop for Slot {
     }
 }
 
-struct Server<W> {
+/// The MCP server of one state directory.
+#[derive(Clone)]
+pub struct Server {
     paths: Paths,
-    output: Arc<Mutex<W>>,
-    /// Number of calls running beside the loop.
+    /// Number of calls that may be waiting for an entry.
     waiting: Arc<AtomicUsize>,
-    /// Connections of those calls, by request ID as JSON.
-    open: Arc<Mutex<BTreeMap<String, Option<UnixStream>>>>,
 }
 
-fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+impl Server {
+    /// A server for the daemon of `paths`.
+    pub fn new(paths: Paths) -> Self {
+        Self {
+            paths,
+            waiting: Arc::new(AtomicUsize::new(0)),
+        }
+    }
 }
 
-fn write(output: &Mutex<impl Write>, message: &Value) -> std::io::Result<()> {
-    let mut output = locked(output);
-    writeln!(output, "{message}")?;
-    output.flush()
-}
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("airc", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
 
-impl<W: Write + Send + 'static> Server<W> {
-    /// Handles one message. Returns its answer, unless it has none or the
-    /// answer is written later by a call running beside the loop. Calls in
-    /// a batch run in the loop.
-    fn handle(&self, message: &Value, batched: bool) -> Option<Value> {
-        let Some(method) = message.get("method").and_then(Value::as_str) else {
-            // A response to a request this server never makes, or noise.
-            if message.get("result").is_some() || message.get("error").is_some() {
-                return None;
-            }
-            let id = message.get("id").cloned().unwrap_or(Value::Null);
-            return Some(error(id, INVALID_REQUEST, "no method"));
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        serde_json::from_value(tools())
+            .map_err(|error| ErrorData::internal_error(error.to_string(), None))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let Some(tool) = TOOLS.iter().find(|tool| tool.name == request.name) else {
+            return Err(ErrorData::invalid_params("unknown tool", None));
         };
-        let params = message.get("params").unwrap_or(&Value::Null);
-        // A message without an ID is a notification and has no answer.
-        let Some(id) = message.get("id").filter(|id| !id.is_null()).cloned() else {
-            if method == "notifications/cancelled" {
-                self.cancel(&params["requestId"]);
-            }
-            return None;
+        let request = match prepare(tool, request.arguments.unwrap_or_default()) {
+            Ok(request) => request,
+            Err(refused) => return Ok(refused.into()),
         };
-        Some(match method {
-            "initialize" => {
-                let asked = params["protocolVersion"].as_str().unwrap_or_default();
-                let version = PROTOCOL_VERSIONS
-                    .iter()
-                    .find(|version| **version == asked)
-                    .unwrap_or(&PROTOCOL_VERSIONS[0]);
-                result(
-                    id,
-                    json!({
-                        "protocolVersion": version,
-                        "capabilities": { "tools": {} },
-                        "serverInfo": { "name": "airc", "version": env!("CARGO_PKG_VERSION") },
-                        "instructions": INSTRUCTIONS,
-                    }),
-                )
+        let slot = if waits(&request) {
+            if self.waiting.fetch_add(1, Ordering::SeqCst) >= MAX_WAITING {
+                self.waiting.fetch_sub(1, Ordering::SeqCst);
+                let busy = failed("busy", "too many calls are waiting; retry later", true);
+                return Ok(busy.into());
             }
-            "ping" => result(id, json!({})),
-            "tools/list" => result(id, tools()),
-            "tools/call" => {
-                let name = params["name"].as_str().unwrap_or_default();
-                let Some(tool) = TOOLS.iter().find(|tool| tool.name == name) else {
-                    return Some(error(id, INVALID_PARAMS, "unknown tool"));
-                };
-                let arguments = match params.get("arguments") {
-                    None | Some(Value::Null) => json!({}),
-                    Some(arguments) => arguments.clone(),
-                };
-                let request = match prepare(tool, arguments) {
-                    Ok(request) => request,
-                    Err(refused) => return Some(result(id, refused)),
-                };
-                if !waits(&request) || batched {
-                    return Some(result(id, run(&self.paths, tool, &request, |_| {})));
+            Some(Slot(self.waiting.clone()))
+        } else {
+            None
+        };
+        // The daemon client blocks. A cancelled call is ended by closing
+        // its connection; the protocol layer then drops its answer.
+        let connection: Arc<Mutex<Option<UnixStream>>> = Arc::default();
+        let (paths, held) = (self.paths.clone(), connection.clone());
+        let call = tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            run(&paths, tool, &request, |handle| {
+                *held.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
+            })
+        });
+        tokio::pin!(call);
+        let outcome = tokio::select! {
+            outcome = &mut call => outcome,
+            () = context.ct.cancelled() => {
+                let handle = connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+                if let Some(handle) = handle {
+                    let _ = handle.shutdown(Shutdown::Both);
                 }
-                if self.waiting.fetch_add(1, Ordering::SeqCst) >= MAX_WAITING {
-                    self.waiting.fetch_sub(1, Ordering::SeqCst);
-                    let busy = failed("busy", "too many calls are waiting; retry later", true);
-                    return Some(result(id, busy));
-                }
-                let slot = Slot(self.waiting.clone());
-                let key = id.to_string();
-                locked(&self.open).insert(key.clone(), None);
-                let (paths, output, open) =
-                    (self.paths.clone(), self.output.clone(), self.open.clone());
-                std::thread::spawn(move || {
-                    let _slot = slot;
-                    let outcome = run(&paths, tool, &request, |handle| {
-                        // Cancelled before the connection existed.
-                        match locked(&open).get_mut(&key) {
-                            Some(entry) => *entry = Some(handle),
-                            None => {
-                                let _ = handle.shutdown(Shutdown::Both);
-                            }
-                        }
-                    });
-                    // A cancelled call has no answer. The client may also
-                    // be gone.
-                    if locked(&open).remove(&key).is_some() {
-                        let _ = write(&output, &result(id, outcome));
-                    }
-                });
-                return None;
+                call.await
             }
-            _ => error(id, METHOD_NOT_FOUND, "unknown method"),
-        })
-    }
-
-    /// Ends the waiting call with this request ID, if there is one.
-    fn cancel(&self, id: &Value) {
-        if let Some(Some(stream)) = locked(&self.open).remove(&id.to_string()) {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
+        };
+        outcome
+            .map(CallToolResponse::from)
+            .map_err(|error| ErrorData::internal_error(error.to_string(), None))
     }
 }
 
-/// Serves MCP on `input` and `output` for the daemon of `paths` until
-/// `input` ends.
-///
-/// Messages are answered in order, except that up to eight calls that wait
-/// for an entry run beside the loop, so that the client can keep calling
-/// while it waits, and can cancel them. A wait still pending when `input`
-/// ends is abandoned.
-pub fn serve<W: Write + Send + 'static>(
-    paths: &Paths,
-    mut input: impl BufRead,
-    output: W,
-) -> std::io::Result<()> {
-    let server = Server {
-        paths: paths.clone(),
-        output: Arc::new(Mutex::new(output)),
-        waiting: Arc::new(AtomicUsize::new(0)),
-        open: Arc::new(Mutex::new(BTreeMap::new())),
-    };
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let limit = MAX_LINE_BYTES as u64 + 1;
-        if (&mut input).take(limit).read_until(b'\n', &mut line)? == 0 {
-            break;
-        }
-        if line.len() > MAX_LINE_BYTES && !line.ends_with(b"\n") {
-            // Skip the rest of the line.
-            loop {
-                line.clear();
-                let read = (&mut input).take(limit).read_until(b'\n', &mut line)?;
-                if read == 0 || line.ends_with(b"\n") {
-                    break;
-                }
-            }
-            write(
-                &server.output,
-                &error(Value::Null, PARSE_ERROR, "line too long"),
-            )?;
-            continue;
-        }
-        let Ok(text) = std::str::from_utf8(&line) else {
-            write(
-                &server.output,
-                &error(Value::Null, PARSE_ERROR, "not UTF-8"),
-            )?;
-            continue;
-        };
-        if text.trim().is_empty() {
-            continue;
-        }
-        let answer = match serde_json::from_str::<Value>(text) {
-            Err(_) => Some(error(recover_id(text), PARSE_ERROR, "not JSON")),
-            Ok(Value::Array(batch)) if batch.is_empty() => {
-                Some(error(Value::Null, INVALID_REQUEST, "empty batch"))
-            }
-            Ok(Value::Array(batch)) => {
-                let answers: Vec<Value> = batch
-                    .iter()
-                    .filter_map(|message| server.handle(message, true))
-                    .collect();
-                (!answers.is_empty()).then_some(Value::Array(answers))
-            }
-            Ok(message) => server.handle(&message, false),
-        };
-        if let Some(answer) = answer {
-            write(&server.output, &answer)?;
-        }
-    }
-    // Calls that are about to answer get to do so.
-    let deadline = Instant::now() + GRACE;
-    while server.waiting.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    Ok(())
+/// Serves MCP on stdin and stdout for the daemon of `paths` until stdin
+/// ends.
+pub async fn serve(paths: &Paths) -> std::io::Result<()> {
+    let running = Server::new(paths.clone())
+        .serve(rmcp::transport::stdio())
+        .await
+        .map_err(std::io::Error::other)?;
+    running
+        .waiting()
+        .await
+        .map(drop)
+        .map_err(std::io::Error::other)
 }
 
 #[cfg(test)]

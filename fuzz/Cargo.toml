@@ -1,0 +1,38 @@
+[package]
+name = "airc-fuzz"
+description = "Fuzz targets for what a node decodes from peers and from text."
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+airc-daemon = { path = "../crates/daemon" }
+airc-proto = { path = "../crates/proto" }
+libfuzzer-sys = "0.4"
+
+# Outside the main workspace: the targets need a nightly toolchain.
+[workspace]
+
+[[bin]]
+name = "wire"
+path = "fuzz_targets/wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "envelope"
+path = "fuzz_targets/envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tokens"
+path = "fuzz_targets/tokens.rs"
+test = false
+doc = false
+bench = false

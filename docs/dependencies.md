@@ -1,0 +1,71 @@
+# Dependencies
+
+Which libraries the workspace uses for work that is not specific to it, what each replaced, and what stays written here.
+
+Rule: code that implements a published standard, a platform convention, or a common testing technique comes from a maintained library. Code that defines this system's own contracts stays here.
+
+## Libraries
+
+### Runtime
+
+| Library | Used in | For | Replaced |
+|---|---|---|---|
+| `clap` 4 (derive) | `airc-cli` | Argument parsing, help | — (used from the start) |
+| `clap_complete` 4 | `airc-cli` | `airc completions <shell>` | Nothing; new command |
+| `clap_mangen` 0.3 | `airc-cli` | `airc man` | Nothing; new command |
+| `rmcp` 3 (`server`, `transport-io`) | `airc-mcp` | MCP: lifecycle, revision negotiation, JSON-RPC framing, concurrency, cancellation | The hand-written JSON-RPC loop, version table, batch handling, ID recovery, and thread pool for waiting calls |
+| `schemars` 1 | `airc-daemon`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
+| `rusqlite` 0.43 (`bundled`) | `airc-store` | The daemon's journal: atomic, durable appends | The journal file format: header, length and payload checks, cutting off an interrupted record |
+| `tempfile` 3 | `airc-daemon` | Atomic replacement of `keys.json`, `state.json`, `delegation` (temporary file, fsync, rename) | Hand-written temporary names and renames |
+| `etcetera` 0.11 | `airc-daemon` | Default state directory by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
+| `secrecy` 0.10 | `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
+| `keyring` 4 | `airc-cli` | `identity protect --keyring`: the passphrase in the macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; new option |
+| `hex` 0.4 | `airc-daemon` | Hex in tokens | A hand-written encoder and decoder |
+| `jiff` 1 | `airc-cli` | UTC timestamps in text output | Hand-written civil-date arithmetic |
+| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-daemon`, `airc-cli` | Daemon diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
+| `tokio` | `airc-net`, `airc-daemon`, `airc-mcp` | Runtime for iroh and for `rmcp` | — |
+| `iroh` | `airc-net` | Transport: QUIC, hole punching, relays | — |
+| `serde`, `serde_json`, `postcard`, `thiserror` | several | Encoding, errors | — |
+
+Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `chacha20poly1305`, `blake3`, `getrandom`, `zeroize`) are used only inside `airc-crypto`, behind the suite registry. `argon2` is used by `airc-daemon` for the key file.
+
+### Tests
+
+| Library | Used in | For | Replaced |
+|---|---|---|---|
+| `assert_cmd` 2 | `airc-cli` tests | Locating and running the built binary, asserting on status and output | Hand-written `Command` plumbing |
+| `predicates` 3 | `airc-cli` tests | Output assertions | Substring checks |
+| `tempfile` 3 | `airc-cli`, `airc-store` tests | State directories removed after the test | Hand-written scratch directories |
+| `insta` 1 | `airc-cli` tests | Snapshot of the API schema, `docs/api-schema.snap` | A comparison against `docs/api-schema.json` with a hand-written update switch |
+| `proptest` 1 | `airc-node`, `airc-cli` | Properties of the lease resolver (slot limit, independence of arrival order) and of output escaping (inert and reversible) | Nothing; new tests |
+| `cargo-fuzz`, `libfuzzer-sys` 0.4 | `fuzz/` | Targets `wire`, `envelope`, `tokens`: decoders of peer input and of pasted tokens | Nothing; new tests |
+
+- Update the schema snapshot after an intended API change with `INSTA_UPDATE=always cargo test -p airc-cli`.
+- Run a fuzz target with `cargo +nightly fuzz run <target>` in `fuzz/`. `fuzz/` is its own workspace and is not built by `cargo build --workspace`.
+
+## Behaviour that changed with a library
+
+| Library | Change |
+|---|---|
+| `rmcp` | Calls are answered as they end, not in the order received. JSON-RPC batches are not served. A line that is no message gets error `-32600` without an `id`, or none, in place of `-32700`. Revision 2026-07-28 is added. An `initialize` naming an unknown revision is answered with 2025-11-25 |
+| `rusqlite` | The journal is `journal.db`. A state directory with the earlier `journal` file is refused; there is no migration |
+| `insta` | The schema file is `docs/api-schema.snap`, with insta's header before the JSON |
+| `keyring` | A protected identity looks in the credential store before prompting |
+
+## Written here
+
+| Component | Where | Reason |
+|---|---|---|
+| Simulated network | `airc_net::sim` | Deterministic delivery, loss, partitions, and clocks under a seed, against the same `Transport` trait as iroh. General simulators (`turmoil`, `madsim`) simulate sockets and a runtime; the node is synchronous and needs neither |
+| Per-peer quota | `airc-node` | A token bucket of about forty lines over the node's own clock, which the simulation drives. `governor` reads its own clock |
+| Local API | `airc-daemon` | JSON lines on a Unix socket, with the schema as the contract. It is the interface every frontend and script uses; a framework (JSON-RPC, gRPC) would add a dependency to each client for no property the API needs |
+| Terminal and plain-field escaping | `airc-cli` `output.rs` | The rules are this command's output contract: which characters of peer text may reach a terminal, and how a `--plain` field is reversed. No library states them; the property tests check them |
+| Key-file encryption | `airc-daemon` `state.rs` | Argon2id and the suite AEAD from `airc-crypto`, with the public keys as associated data. Using `age` or a keystore format would add a second set of primitives outside the suite registry |
+| Canonical encoding, envelopes, delegation chains | `airc-proto` | The protocol |
+| Membership, key epochs, contracts, sync | `airc-node` | The protocol |
+
+## Not verified
+
+- `identity protect --keyring` has no automated test and was not run by hand: it writes to the credential store of the session.
+- The fuzz targets have run for 30 seconds each without a finding. No corpus is kept in the repository.
+- `keyring` on Linux uses the Secret Service over D-Bus; a host without one (a container) gets the error `keyring` and uses a passphrase file.

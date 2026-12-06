@@ -4,6 +4,7 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use predicates::prelude::*;
 use serde_json::Value;
 
 mod common;
@@ -1000,26 +1001,41 @@ fn reading_within_a_budget_bulk_input_and_plain_output() {
     assert!(out.lines().count() == 1 && out.split('\t').count() == 3);
     let (out, _, _) = bob.plain(&["--plain", "message", "wait"], None);
     assert!(out.lines().count() == 1 && out.split('\t').count() == 13);
-    let conflict = bob.run(&["--plain", "--json", "channel", "list"]);
-    assert_eq!(conflict.status.code(), Some(2));
+    // Usage errors: exit status 2, nothing on stdout, a hint on stderr.
+    bob.assert(&["--plain", "--json", "channel", "list"], None)
+        .code(2)
+        .stdout(
+            predicates::str::contains("\"code\":\"usage\"")
+                .and(predicates::str::contains("cannot be used with")),
+        )
+        .stderr(predicates::str::is_empty());
+    bob.assert(&["message", "send"], None)
+        .code(2)
+        .stdout(predicates::str::is_empty())
+        .stderr(predicates::str::contains("Usage:"));
+    // Completion scripts and the manual page come from the same grammar.
+    bob.assert(&["completions", "bash"], None)
+        .success()
+        .stdout(predicates::str::contains("airc"));
+    bob.assert(&["man"], None)
+        .success()
+        .stdout(predicates::str::starts_with(".ie"));
 }
 
 #[test]
 fn the_schema_matches_its_fixture_and_names_every_operation() {
     let party = Party::new("schema");
     let schema = party.json(&["schema"]);
-    let fixture =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/api-schema.json");
-    if std::env::var_os("AIRC_UPDATE_FIXTURES").is_some() {
-        let mut pretty = serde_json::to_string_pretty(&schema).unwrap();
-        pretty.push('\n');
-        std::fs::write(&fixture, pretty).unwrap();
-    }
-    let stored: Value = serde_json::from_str(&std::fs::read_to_string(&fixture).unwrap()).unwrap();
-    assert_eq!(
-        schema, stored,
-        "the API changed: review it, then run the tests with AIRC_UPDATE_FIXTURES=1"
-    );
+    // The reviewed schema is docs/api-schema.snap. After a change to the
+    // API, `cargo insta review` shows the difference and accepts it.
+    insta::with_settings!({
+        snapshot_path => "../../../docs",
+        prepend_module_to_snapshot => false,
+        omit_expression => true,
+    }, {
+        insta::assert_snapshot!("api-schema", serde_json::to_string_pretty(&schema).unwrap());
+    });
+    let stored = schema.clone();
 
     // Every operation a request can name has a result type, and every
     // result type named is defined.

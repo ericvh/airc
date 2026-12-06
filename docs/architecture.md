@@ -43,7 +43,7 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-proto` | Envelope, bodies, delegations, key wraps and sealed bodies, canonical encoding, stateless validation | Implemented |
 | `airc-net` | Endpoint and datagram types; deterministic in-memory network; iroh transport (feature `iroh`) | Implemented; no address lookup, tickets, or blobs |
 | `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, hooks to save and restore stored envelopes | Implemented in memory; no coordination contracts |
-| `airc-store` | SQLite logs, indexes, cursors | Stub; the daemon keeps a journal file instead |
+| `airc-store` | SQLite storage | Append-only record log used as the daemon's journal; indexes, snapshots, and retention not implemented |
 | `airc-daemon` | State directory, node driver, local API on a Unix socket, API client | Implemented; one identity, no delegation |
 | `airc-cli` | The `airc` binary: daemon and command-line client | Implemented |
 | `airc-mcp` | MCP server over stdio, a client of the daemon | Implemented, see `mcp.md` |

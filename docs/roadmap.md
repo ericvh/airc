@@ -138,10 +138,28 @@ Decisions due before this phase: who may create and archive; whether contract en
 |---|---|
 | Role | `airc-mailbox`: an always-on peer that stores a channel's envelopes and serves them to members |
 | Trust | A mailbox holds ciphertext and no channel key. Whether it is a member with a restricted role or is served by endpoint authorization is decided here |
-| Storage | `airc-store` (SQLite) replaces the journal file for the mailbox and the daemon, with a snapshot of replica state so that start-up does not replay the whole history |
+| Storage | `airc-store` (SQLite, already the daemon's journal) gains a snapshot of replica state, so that start-up does not replay the whole history, and serves the mailbox |
 | Sub-channels | A mailbox subscribes to everything, which makes every sub-channel available to late subscribers |
 
-Exit criteria: two members that are never online at the same time exchange messages through a mailbox that cannot read them.
+| Retention | Per-peer durability, below |
+
+Exit criteria: two members that are never online at the same time exchange messages through a mailbox that cannot read them; a peer started with a retention cutoff joins a channel with weeks of history without importing what lies before the cutoff, and can still fetch an older entry from a peer that keeps it.
+
+### Retention per peer
+
+How much of a channel a peer keeps is that peer's setting. It is separate from access: access is key possession and is decided by the channel; retention is storage and is decided by whoever runs the peer.
+
+| Item | Rule |
+|---|---|
+| Setting | Each peer has a retention cutoff per channel: everything (a mailbox, a relay that acts as storage), or a point in time. A laptop or a short-lived peer in a container sets a recent cutoff and does not import weeks of history |
+| Cutoff | A cutoff in time is translated to a cutoff in key epochs, so that it falls on a boundary every peer can identify |
+| What a cutoff promises | A peer that follows the contract holds every entry after its cutoff that it has access to, and does not advertise entries before it. It promises nothing about what lies before |
+| What a cutoff does not do | It grants and removes no access. A peer may ask others for entries before its own cutoff, and gets them if the other peer keeps them and the asker's access covers them |
+| Control entries | Membership, key deliveries, and contract entries are state every member derives from. Whether a cutoff may drop them, or needs a snapshot of the state they produce in their place, is decided with the design |
+| Sync | Summaries state the cutoff, so that a peer is not asked for, and is not taken to lack, what it has chosen not to keep |
+| Space recovery | Dropping what lies before the cutoff, and reclaiming the space, is the store's job (`airc-store`): deletion, compaction, and whatever layout it finds efficient. The node states what may go; the store decides how |
+
+Open questions for the design: how a peer proves or states its cutoff to others; how an entry before the cutoff is validated when the membership operations it cites are also before it; how the per-author log (`prev` links, fork detection) is handled across the cutoff.
 
 ## Phase 7: GUI
 

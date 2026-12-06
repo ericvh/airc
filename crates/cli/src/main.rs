@@ -12,6 +12,7 @@ use airc_daemon::{Options, text};
 use airc_net::iroh::Relays;
 use airc_proto::ParticipantKind;
 use clap::Parser;
+use secrecy::{ExposeSecret, SecretString};
 
 mod args;
 mod output;
@@ -27,7 +28,7 @@ struct Input {
 }
 
 impl Input {
-    fn read(file: &std::path::Path) -> Result<String, Failure> {
+    fn read(file: &std::path::Path) -> Result<SecretString, Failure> {
         let text = std::fs::read_to_string(file)
             .map_err(|e| failure("invalid_argument", format!("{}: {e}", file.display())))?;
         let passphrase = text.trim_end_matches(['\n', '\r']);
@@ -37,20 +38,21 @@ impl Input {
                 format!("{} holds no passphrase", file.display()),
             ));
         }
-        Ok(passphrase.to_owned())
+        Ok(passphrase.into())
     }
 
     fn can_prompt(&self) -> bool {
         !self.no_input && std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
     }
 
-    fn prompt(text: &str) -> Result<String, Failure> {
+    fn prompt(text: &str) -> Result<SecretString, Failure> {
         rpassword::prompt_password(text)
+            .map(SecretString::from)
             .map_err(|e| failure("invalid_argument", format!("passphrase: {e}")))
     }
 
     /// The passphrase of the keys in `paths`, if they are protected.
-    fn unlock(&self, paths: &Paths) -> Result<Option<String>, Failure> {
+    fn unlock(&self, paths: &Paths) -> Result<Option<SecretString>, Failure> {
         if !Keys::public(paths)?.protected {
             return Ok(None);
         }
@@ -60,8 +62,18 @@ impl Input {
             .or_else(|| std::env::var_os("AIRC_PASSPHRASE_FILE").map(PathBuf::from));
         match file {
             Some(file) => Self::read(&file).map(Some),
-            None if self.can_prompt() => Self::prompt("Passphrase: ").map(Some),
-            None => Err(failure(
+            None => match keyring_entry(paths).and_then(|entry| entry.get_password().ok()) {
+                Some(stored) => Ok(Some(stored.into())),
+                None => self.ask(),
+            },
+        }
+    }
+
+    /// The passphrase from a prompt, where one is possible.
+    fn ask(&self) -> Result<Option<SecretString>, Failure> {
+        match () {
+            () if self.can_prompt() => Self::prompt("Passphrase: ").map(Some),
+            () => Err(failure(
                 "keys_locked",
                 "the keys are protected by a passphrase; pass --passphrase-file FILE",
             )),
@@ -69,7 +81,7 @@ impl Input {
     }
 
     /// A new passphrase: from `file`, or typed twice.
-    fn choose(&self, file: Option<&PathBuf>) -> Result<String, Failure> {
+    fn choose(&self, file: Option<&PathBuf>) -> Result<SecretString, Failure> {
         if let Some(file) = file {
             return Self::read(file);
         }
@@ -80,7 +92,8 @@ impl Input {
             ));
         }
         let first = Self::prompt("New passphrase: ")?;
-        if first.is_empty() || first != Self::prompt("Repeat passphrase: ")? {
+        let second = Self::prompt("Repeat passphrase: ")?;
+        if first.expose_secret().is_empty() || first.expose_secret() != second.expose_secret() {
             return Err(failure(
                 "invalid_argument",
                 "the passphrases are empty or differ",
@@ -90,11 +103,33 @@ impl Input {
     }
 }
 
+/// The entry of this identity's passphrase in the operating system's
+/// credential store. `None` where there is no store or no identity.
+fn keyring_entry(paths: &Paths) -> Option<keyring::Entry> {
+    let identity = text::identity(&Keys::public(paths).ok()?.identity);
+    keyring::Entry::new("airc", &identity).ok()
+}
+
 fn terms_end(expires_days: Option<u64>, now: u64) -> Option<u64> {
     expires_days.map(|days| now + days.saturating_mul(86_400_000))
 }
 
-fn run_daemon(paths: Paths, args: RunArgs, passphrase: Option<String>) -> Result<Output, Failure> {
+fn run_daemon(
+    paths: Paths,
+    args: RunArgs,
+    passphrase: Option<SecretString>,
+) -> Result<Output, Failure> {
+    // Diagnostics of the daemon and the transport go to stderr, from the
+    // level $AIRC_LOG names (error, warn, info, debug, trace); warn when
+    // unset.
+    let level = std::env::var("AIRC_LOG")
+        .ok()
+        .and_then(|level| level.parse().ok())
+        .unwrap_or(tracing_subscriber::filter::LevelFilter::WARN);
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_max_level(level)
+        .try_init();
     let relays = if args.no_relay {
         Relays::Disabled
     } else if args.relay.is_empty() {
@@ -273,7 +308,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             } else {
                 None
             };
-            Keys::create(&paths, passphrase.as_deref())?;
+            Keys::create(&paths, passphrase.as_ref())?;
             let value = identity_value(&paths, &identity::load(&paths, now_ms())?);
             Ok(Output {
                 plain: None,
@@ -318,7 +353,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             };
             let passphrase = input.unlock(&paths)?;
             let chain =
-                identity::delegate(&paths, passphrase.as_deref(), &subject.identity, terms, now)?;
+                identity::delegate(&paths, passphrase.as_ref(), &subject.identity, terms, now)?;
             let token = text::delegation(&chain);
             Ok(Output {
                 plain: None,
@@ -355,10 +390,28 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
         }
         Command::Identity(IdentityCommand::Protect {
             new_passphrase_file,
+            keyring,
         }) => {
             let current = input.unlock(&paths)?;
-            let new = input.choose(new_passphrase_file.as_ref())?;
-            Keys::protect(&paths, current.as_deref(), Some(&new))?;
+            let new = if keyring {
+                // 256 random bits; nobody has to remember or type them.
+                let mut bytes = [0u8; 32];
+                airc_crypto::Entropy::fill(&mut airc_crypto::OsEntropy, &mut bytes)
+                    .map_err(|e| failure("internal", e.to_string()))?;
+                let generated = text::hex(&bytes);
+                keyring_entry(&paths)
+                    .ok_or_else(|| failure("keyring", "no credential store is available"))?
+                    .set_password(&generated)
+                    .map_err(|e| failure("keyring", format!("credential store: {e}")))?;
+                SecretString::from(generated)
+            } else {
+                input.choose(new_passphrase_file.as_ref())?
+            };
+            Keys::protect(&paths, current.as_ref(), Some(&new))?;
+            if !keyring && let Some(entry) = keyring_entry(&paths) {
+                // An earlier stored passphrase no longer opens the keys.
+                let _ = entry.delete_credential();
+            }
             Ok(Output {
                 plain: None,
                 value: json!({ "protected": true }),
@@ -367,7 +420,10 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
         }
         Command::Identity(IdentityCommand::Unprotect) => {
             let current = input.unlock(&paths)?;
-            Keys::protect(&paths, current.as_deref(), None)?;
+            Keys::protect(&paths, current.as_ref(), None)?;
+            if let Some(entry) = keyring_entry(&paths) {
+                let _ = entry.delete_credential();
+            }
             Ok(Output {
                 plain: None,
                 value: json!({ "protected": false }),
@@ -957,7 +1013,9 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 }
             }
         }
-        Command::Mcp => unreachable!("served before a result is formed"),
+        Command::Mcp | Command::Completions { .. } | Command::Man => {
+            unreachable!("handled before a result is formed")
+        }
         Command::Schema => {
             let value = api::schema();
             Ok(Output {
@@ -998,10 +1056,36 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    match &cli.command {
+        Command::Completions { shell } => {
+            let mut command = <Cli as clap::CommandFactory>::command();
+            let mut script = Vec::new();
+            clap_complete::generate(*shell, &mut command, "airc", &mut script);
+            // A reader that has gone away is no failure.
+            let _ = std::io::stdout().write_all(&script);
+            return ExitCode::SUCCESS;
+        }
+        Command::Man => {
+            let command = <Cli as clap::CommandFactory>::command();
+            let mut page = Vec::new();
+            let rendered = clap_mangen::Man::new(command).render(&mut page);
+            let _ = std::io::stdout().write_all(&page);
+            return ExitCode::from(u8::from(rendered.is_err()));
+        }
+        _ => {}
+    }
     if matches!(cli.command, Command::Mcp) {
         let paths = Paths::resolve(cli.state_dir);
-        let stdin = std::io::stdin().lock();
-        return match airc_mcp::serve(&paths, stdin, std::io::stdout()) {
+        let served = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .and_then(|runtime| {
+                let served = runtime.block_on(airc_mcp::serve(&paths));
+                // Calls still waiting on the daemon are abandoned.
+                runtime.shutdown_background();
+                served
+            });
+        return match served {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("airc: {error}");

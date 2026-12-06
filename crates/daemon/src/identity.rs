@@ -84,7 +84,7 @@ pub struct Terms {
 /// the new link. Protected keys need their passphrase.
 pub fn delegate(
     paths: &Paths,
-    passphrase: Option<&str>,
+    passphrase: Option<&secrecy::SecretString>,
     subject: &PublicKey,
     terms: Terms,
     now_ms: u64,
@@ -120,13 +120,6 @@ pub fn adopt(paths: &Paths, chain: &[Signed<Delegation>], now_ms: u64) -> Result
     let registry = Registry::default();
     let public = Keys::public(paths)?.identity;
     verify_chain(chain, &public, None, now_ms, &registry).map_err(chain_error)?;
-    let path = paths.delegation();
-    let temporary = paths.dir.join("delegation.tmp");
-    let io_at = |path: &std::path::Path| {
-        let path = path.to_owned();
-        move |source| Error::Io { path, source }
-    };
-    fs::write(&temporary, text::delegation(chain)).map_err(io_at(&temporary))?;
-    fs::rename(&temporary, &path).map_err(io_at(&path))?;
+    crate::state::replace(&paths.delegation(), text::delegation(chain).as_bytes())?;
     load(paths, now_ms)
 }

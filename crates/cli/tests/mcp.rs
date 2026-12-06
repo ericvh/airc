@@ -14,6 +14,7 @@ struct Mcp {
     stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
     next: u64,
+    aside: Vec<Value>,
 }
 
 impl Mcp {
@@ -32,6 +33,7 @@ impl Mcp {
             stdin,
             stdout,
             next: 0,
+            aside: Vec::new(),
         };
         let hello = mcp.request(
             "initialize",
@@ -52,20 +54,27 @@ impl Mcp {
         writeln!(self.stdin.as_mut().unwrap(), "{message}").unwrap();
     }
 
-    fn line_raw(&mut self) -> Value {
-        let mut line = String::new();
-        assert_ne!(
-            self.stdout.read_line(&mut line).unwrap(),
-            0,
-            "server closed"
-        );
-        serde_json::from_str(&line).unwrap()
-    }
-
-    fn line(&mut self) -> Value {
-        let message = self.line_raw();
-        assert_eq!(message["jsonrpc"], "2.0");
-        message
+    /// The answer to request `id`. Answers come in the order the calls
+    /// end, and a line the server could not attribute carries no ID:
+    /// other lines are set aside.
+    fn answer(&mut self, id: u64) -> Value {
+        if let Some(at) = self.aside.iter().position(|held| held["id"] == id) {
+            return self.aside.remove(at);
+        }
+        loop {
+            let mut line = String::new();
+            assert_ne!(
+                self.stdout.read_line(&mut line).unwrap(),
+                0,
+                "server closed"
+            );
+            let message: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(message["jsonrpc"], "2.0");
+            if message["id"] == id {
+                return message;
+            }
+            self.aside.push(message);
+        }
     }
 
     /// Sends a request without reading its answer; returns its ID.
@@ -78,9 +87,7 @@ impl Mcp {
 
     fn request(&mut self, method: &str, params: Value) -> Value {
         let id = self.send(method, params);
-        let answer = self.line();
-        assert_eq!(answer["id"], id);
-        answer
+        self.answer(id)
     }
 
     /// Calls a tool and returns its result object.
@@ -168,14 +175,15 @@ fn the_server_follows_the_protocol() {
     );
     let unknown = mcp.request("tools/call", json!({ "name": "stop", "arguments": {} }));
     assert_eq!(unknown["error"]["code"], -32602);
+    // Lines that are no requests do not end the server or its stream.
     mcp.write(&json!("not an object"));
-    assert_eq!(mcp.line()["error"]["code"], -32600);
     writeln!(mcp.stdin.as_mut().unwrap(), "{{not json").unwrap();
-    let parse = mcp.line();
-    assert_eq!(
-        (&parse["error"]["code"], &parse["id"]),
-        (&json!(-32700), &Value::Null)
-    );
+    mcp.stdin
+        .as_mut()
+        .unwrap()
+        .write_all(b"\xff\xfe\n")
+        .unwrap();
+    assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
     // No daemon runs yet; an argument of the wrong type; an argument that
     // would name another operation.
     assert_eq!(mcp.fails("status", json!({})), "no_daemon");
@@ -183,7 +191,9 @@ fn the_server_follows_the_protocol() {
         mcp.fails("read", json!({ "channel": 7 })),
         "invalid_argument"
     );
-    assert_eq!(mcp.fails("send", json!([1])), "invalid_argument");
+    // Arguments that are no object are refused by the protocol layer.
+    let listed = mcp.request("tools/call", json!({ "name": "send", "arguments": [1] }));
+    assert!(listed["error"]["code"].is_i64());
     // A misspelt argument is refused, as is one naming another operation.
     assert_eq!(
         mcp.fails("wait", json!({ "timeout_ms": 5 })),
@@ -209,40 +219,17 @@ fn the_server_follows_the_protocol() {
             .contains('/')
     );
 
-    // A line that is not UTF-8, a batch, and a broken message with an ID.
-    mcp.stdin
-        .as_mut()
-        .unwrap()
-        .write_all(b"\xff\xfe\n")
-        .unwrap();
-    assert_eq!(mcp.line()["error"]["code"], -32700);
-    mcp.write(&json!([
-        { "jsonrpc": "2.0", "id": "a", "method": "ping" },
-        { "jsonrpc": "2.0", "method": "notifications/initialized" },
-        { "jsonrpc": "2.0", "id": "b", "method": "nope" },
-    ]));
-    let batch = mcp.line_raw();
-    assert_eq!(batch.as_array().unwrap().len(), 2);
-    assert_eq!(
-        (&batch[0]["id"], &batch[1]["error"]["code"]),
-        (&json!("a"), &json!(-32601))
+    // A version the server does not know is answered with one it does.
+    let hello = mcp.request(
+        "initialize",
+        json!({
+            "protocolVersion": "1999-01-01",
+            "capabilities": {},
+            "clientInfo": { "name": "test", "version": "0" },
+        }),
     );
-    writeln!(
-        mcp.stdin.as_mut().unwrap(),
-        r#"{{"jsonrpc":"2.0","id":41,"method":"x","params":"\ud83d"}}"#
-    )
-    .unwrap();
-    let broken = mcp.line();
-    assert_eq!(
-        (&broken["id"], &broken["error"]["code"]),
-        (&json!(41), &json!(-32700))
-    );
-    // A version the server does not know is answered with its newest.
-    let hello = mcp.request("initialize", json!({ "protocolVersion": "1999-01-01" }));
-    assert_eq!(
-        hello["result"]["protocolVersion"],
-        airc_mcp::PROTOCOL_VERSIONS[0]
-    );
+    let offered = hello["result"]["protocolVersion"].as_str().unwrap();
+    assert!(offered.starts_with("20") && offered != "1999-01-01");
     // Unanswered notifications leave the stream in step.
     mcp.write(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {} }));
     assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
@@ -322,8 +309,7 @@ fn two_agents_exchange_a_task_through_their_servers() {
     assert_eq!(tasks["tasks"].as_array().unwrap().len(), 1);
 
     // The worker is woken with the entry and where it came from.
-    let woken = works.line();
-    assert_eq!(woken["id"], waiting);
+    let woken = works.answer(waiting);
     let result = &woken["result"];
     assert_eq!(result["isError"], false);
     let blocks = result["content"].as_array().unwrap();
@@ -501,7 +487,7 @@ fn two_agents_exchange_a_task_through_their_servers() {
         "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": cancelled },
     }));
     assert_eq!(works.request("ping", json!({}))["result"], json!({}));
-    // Eight waits run beside the loop; a ninth is refused at once.
+    // Eight calls may wait at a time; a ninth is refused at once.
     std::thread::sleep(std::time::Duration::from_millis(300));
     for _ in 0..8 {
         works.send(
@@ -509,6 +495,8 @@ fn two_agents_exchange_a_task_through_their_servers() {
             json!({ "name": "wait", "arguments": { "wait_ms": 300_000 } }),
         );
     }
+    // Calls are handled concurrently: let the eight take their slots.
+    std::thread::sleep(std::time::Duration::from_millis(500));
     let ninth = works.request(
         "tools/call",
         json!({ "name": "wait", "arguments": { "wait_ms": 300_000 } }),

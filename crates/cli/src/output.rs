@@ -115,24 +115,15 @@ pub(crate) fn short(identity: &str) -> &str {
 
 /// Unix milliseconds as UTC `YYYY-MM-DDTHH:MM:SSZ`.
 pub(crate) fn utc(ms: u64) -> String {
-    let secs = ms / 1000;
-    let (days, rest) = ((secs / 86_400) as i64, secs % 86_400);
-    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
+    // A time beyond the calendar's range is an author's claim like any
+    // other: it is shown as the number it is.
+    i64::try_from(ms)
+        .ok()
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map_or_else(
+            || format!("{ms}ms"),
+            |at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        )
 }
 
 pub(crate) fn message_line(message: &api::Message) -> String {
@@ -305,4 +296,85 @@ pub(crate) fn written(what: &str, value: Value) -> Result<Output, Failure> {
         text: format!("{what} {}", entry.id),
         value,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Undoes [`field`].
+    fn unfield(text: &str) -> String {
+        let mut out = String::new();
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            if c != '\\' {
+                out.push(c);
+                continue;
+            }
+            match chars.next() {
+                Some('t') => out.push('\t'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('\\') => out.push('\\'),
+                Some('u') => {
+                    let code: String = chars.by_ref().skip(1).take_while(|c| *c != '}').collect();
+                    out.push(char::from_u32(u32::from_str_radix(&code, 16).unwrap()).unwrap());
+                }
+                other => panic!("unknown escape {other:?}"),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn times_are_utc() {
+        assert_eq!(utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(utc(1_709_210_096_789), "2024-02-29T12:34:56Z");
+        assert_eq!(utc(u64::MAX), format!("{}ms", u64::MAX));
+    }
+
+    proptest! {
+        /// A field is one line without a tab or anything a terminal acts
+        /// on, and the text can be recovered from it.
+        #[test]
+        fn a_field_is_inert_and_reversible(text in any::<String>()) {
+            let escaped = field(&text);
+            prop_assert!(!escaped.chars().any(acts));
+            prop_assert_eq!(unfield(&escaped), text);
+        }
+
+        /// Text output holds nothing a terminal acts on but the newlines
+        /// it marks.
+        #[test]
+        fn printable_text_is_inert(text in any::<String>()) {
+            prop_assert!(!printable(&text).chars().any(|c| c != '\n' && acts(c)));
+            prop_assert!(!label(&text).chars().any(acts));
+        }
+
+        /// A list field splits back into its elements at the commas that
+        /// are not escaped.
+        #[test]
+        fn a_list_field_keeps_its_elements(items in prop::collection::vec("[^\\\\]{1,8}", 1..5)) {
+            let joined = list_field(&items);
+            let mut parts = vec![String::new()];
+            let mut chars = joined.chars().peekable();
+            while let Some(c) = chars.next() {
+                match (c, chars.peek()) {
+                    ('\\', Some(',')) => {
+                        parts.last_mut().unwrap().push(',');
+                        chars.next();
+                    }
+                    ('\\', Some(_)) => {
+                        parts.last_mut().unwrap().push(c);
+                        parts.last_mut().unwrap().push(chars.next().unwrap());
+                    }
+                    (',', _) => parts.push(String::new()),
+                    _ => parts.last_mut().unwrap().push(c),
+                }
+            }
+            let parts: Vec<String> = parts.iter().map(|part| unfield(part)).collect();
+            prop_assert_eq!(parts, items);
+        }
+    }
 }

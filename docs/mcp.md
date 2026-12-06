@@ -10,12 +10,12 @@ The identity is created and delegated by its owner beforehand (`airc init`, `air
 
 ## Protocol
 
-- JSON-RPC 2.0, one message per line. Methods: `initialize`, `ping`, `tools/list`, `tools/call`. Notifications are accepted and ignored. Revisions answered: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05; another revision is answered with the newest.
+- The protocol layer is the `rmcp` crate (the official Rust SDK): JSON-RPC 2.0, one message per line, on stdin and stdout. Lifecycle, revision negotiation, and framing are its behaviour. Methods served: `initialize`, `ping`, `tools/list`, `tools/call`. Revisions: 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05; an `initialize` naming another revision is answered with 2025-11-25.
 - Capabilities: `tools`. No resources, prompts, sampling, or server-initiated requests.
-- Messages are answered in order. Up to eight calls that wait for an entry (`wait`, or `read` with `wait_ms`) run beside the others, so the client can keep calling while a wait is open; a ninth is refused at once with the retryable tool error `busy`. `notifications/cancelled` ends such a call, which then has no answer.
-- A JSON-RPC batch is answered with a batch; calls in it run in order, waits included.
-- A line that is not UTF-8 or not JSON, or is longer than 4 MiB, is answered with error `-32700` and the server reads on. Where the `id` of a broken message can be found, the error carries it.
-- The server exits with status 0 when its input ends. Answers about to be written get one second; a wait still open is abandoned.
+- Calls run concurrently and are answered as they end; match answers by `id`. Up to eight calls may wait for an entry (`wait`, or `read` with `wait_ms`) at a time; a ninth is refused at once with the retryable tool error `busy`. `notifications/cancelled` ends a call by closing its connection to the daemon; the call then has no answer.
+- A line that is no JSON-RPC message (not UTF-8, not JSON, a batch) is answered with error `-32600` without an `id`, or skipped, and the server reads on. JSON-RPC batches are not served; MCP removed them in 2025-06-18.
+- `arguments` that are no object fail as a JSON-RPC error. An unknown tool is error `-32602`.
+- The server exits with status 0 when its input ends. A call still waiting on the daemon is abandoned.
 - Input schemas use plain types and `enum`, no nullable types or `format`, and set `additionalProperties: false`. An argument the schema does not list is refused.
 - Annotations: `readOnlyHint` on tools that change nothing, `destructiveHint` on `grant`, `revoke`, and `leave`, `idempotentHint` on `read` and `ack`.
 

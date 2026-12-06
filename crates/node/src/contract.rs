@@ -459,4 +459,122 @@ mod tests {
             Some(EndReason::Forced)
         );
     }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        /// A non-arbiter move: a request, release, or renewal by one of
+        /// four identities, referring to small entry numbers.
+        fn member_move() -> impl Strategy<Value = (u8, u8, u8)> {
+            (0u8..3, 1u8..5, 0u8..40)
+        }
+
+        /// An arbiter move: grant, extend, or end, referring likewise.
+        fn arbiter_move() -> impl Strategy<Value = (u8, u8, u8, u64)> {
+            (0u8..3, 0u8..40, 0u8..40, 0u64..3000)
+        }
+
+        fn build(
+            members: &[(u8, u8, u8)],
+            arbiter: &[(u8, u8, u8, u64)],
+        ) -> (Vec<Move>, Vec<Move>) {
+            let moves = members
+                .iter()
+                .enumerate()
+                .map(|(n, (kind, author, target))| {
+                    let op = match kind {
+                        0 => ContractOp::Request {
+                            contract: id(0),
+                            token: if target % 2 == 0 { "a" } else { "b" }.into(),
+                        },
+                        1 => ContractOp::Release {
+                            contract: id(0),
+                            request: id(1 + target % 20),
+                        },
+                        _ => ContractOp::Renew {
+                            contract: id(0),
+                            grant: id(100 + target % 20),
+                        },
+                    };
+                    entry(1 + n as u8, *author, 0, op)
+                })
+                .collect();
+            let log = arbiter
+                .iter()
+                .enumerate()
+                .map(|(n, (kind, first, second, at))| {
+                    let op = match kind {
+                        0 => ContractOp::Grant {
+                            contract: id(0),
+                            request: id(1 + first % 20),
+                        },
+                        1 => ContractOp::Extend {
+                            contract: id(0),
+                            grant: id(100 + first % 20),
+                            renew: id(1 + second % 20),
+                        },
+                        _ => ContractOp::End {
+                            contract: id(0),
+                            grant: id(100 + first % 20),
+                            reason: EndReason::Expired,
+                        },
+                    };
+                    entry(100 + n as u8, ARBITER, *at, op)
+                })
+                .collect();
+            (moves, log)
+        }
+
+        proptest! {
+            /// Whatever the arbiter writes, a token never has more leases
+            /// than slots, no identity holds two of one token, and the
+            /// fencing counters of a token rise with each grant.
+            #[test]
+            fn leases_respect_the_contract(
+                slots in 1u16..4,
+                members in prop::collection::vec(member_move(), 0..20),
+                arbiter in prop::collection::vec(arbiter_move(), 0..20),
+            ) {
+                let (moves, log) = build(&members, &arbiter);
+                let state = run(slots, &moves, log, &[]);
+                for token in state.tokens.values() {
+                    prop_assert!(token.leases.len() <= usize::from(slots));
+                    let holders: BTreeSet<_> = token.leases.iter().map(|l| &l.holder).collect();
+                    prop_assert_eq!(holders.len(), token.leases.len());
+                    let counters: Vec<u64> = token.leases.iter().map(|l| l.counter).collect();
+                    prop_assert!(counters.windows(2).all(|pair| pair[0] < pair[1]));
+                    prop_assert!(counters.iter().all(|c| *c >= 1 && *c <= token.counter));
+                    for waiting in &token.waiting {
+                        prop_assert!(token.leases.iter().all(|l| l.request != waiting.request));
+                    }
+                }
+            }
+
+            /// The leases do not depend on the order in which a reader
+            /// received the members' entries, only on the arbiter's log.
+            #[test]
+            fn leases_do_not_depend_on_arrival_order(
+                members in prop::collection::vec(member_move(), 0..20),
+                arbiter in prop::collection::vec(arbiter_move(), 0..20),
+                seed in any::<u64>(),
+            ) {
+                let (moves, log) = build(&members, &arbiter);
+                let mut shuffled = moves.clone();
+                let mut state = seed;
+                for i in (1..shuffled.len()).rev() {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    shuffled.swap(i, (state >> 33) as usize % (i + 1));
+                }
+                let leases = |moves: &[Move]| -> Vec<Vec<(MsgId, u64, u64)>> {
+                    run(2, moves, log.clone(), &[])
+                        .tokens
+                        .values()
+                        .map(|t| t.leases.iter().map(|l| (l.grant.clone(), l.counter, l.deadline_ms)).collect())
+                        .collect()
+                };
+                prop_assert_eq!(leases(&moves), leases(&shuffled));
+            }
+        }
+    }
 }

@@ -40,7 +40,8 @@ Exit status:
 Keys: 'airc init --protect' or 'airc identity protect' encrypts the secret
 keys under a passphrase. It is then read from --passphrase-file, else
 $AIRC_PASSPHRASE_FILE, else a terminal prompt. A passphrase is never taken
-from an argument or an environment variable. --no-input disables prompts.
+from an argument or an environment variable. 'identity protect --keyring'
+keeps a random one in the operating system's credential store instead. --no-input disables prompts.
 
 State directory: --state-dir, else $AIRC_STATE_DIR, else
 $XDG_STATE_HOME/airc, else ~/.local/state/airc.
@@ -112,6 +113,13 @@ pub(crate) enum Command {
     Card(CardCommand),
     /// Print the JSON schema of the daemon's requests and results.
     Schema,
+    /// Print a shell completion script.
+    Completions {
+        /// The shell.
+        shell: clap_complete::Shell,
+    },
+    /// Print the manual page, in roff.
+    Man,
     /// Serve the Model Context Protocol on stdin and stdout.
     ///
     /// Started by an agent's host, one server per agent identity. Each
@@ -314,8 +322,13 @@ pub(crate) enum IdentityCommand {
     /// effect for the next daemon start.
     Protect {
         /// File holding the new passphrase. A prompt when absent.
-        #[arg(long, value_name = "FILE")]
+        #[arg(long, value_name = "FILE", conflicts_with = "keyring")]
         new_passphrase_file: Option<PathBuf>,
+        /// Encrypt under a random passphrase kept in the operating
+        /// system's credential store (Keychain, Credential Manager,
+        /// Secret Service). Commands then find it there.
+        #[arg(long)]
+        keyring: bool,
     },
     /// Store the secret keys unencrypted.
     Unprotect,

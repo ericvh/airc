@@ -1,3 +1,6 @@
+---
+source: crates/cli/tests/cli.rs
+---
 {
   "api_version": 1,
   "operations": {

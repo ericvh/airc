@@ -46,7 +46,7 @@ pub struct Options {
     /// Whether to use IP paths.
     pub direct: bool,
     /// Passphrase of the keys, if they are protected.
-    pub passphrase: Option<String>,
+    pub passphrase: Option<secrecy::SecretString>,
 }
 
 /// Why the daemon could not start or had to stop.
@@ -329,7 +329,7 @@ impl Shared {
             if let Err(error) = core.journal.append(&stored) {
                 // An entry sent and not recorded would be written again
                 // at the same log position after a restart: a fork.
-                eprintln!("airc: {error}; stopping");
+                tracing::error!(%error, "the journal cannot be written; stopping");
                 core.journal_failed = true;
                 core.node.take_outbox();
                 self.stop.notify_one();
@@ -423,7 +423,7 @@ impl Shared {
                 .invites
                 .retain(|i| i.uses > 0 && i.expires_ms > at);
             if let Err(error) = core.saved.store(&self.paths) {
-                eprintln!("airc: {error}");
+                tracing::warn!(%error);
             }
         }
     }
@@ -460,7 +460,7 @@ impl Shared {
         let changed = pending.len() != before;
         core.saved.joins = pending;
         if changed && let Err(error) = core.saved.store(&self.paths) {
-            eprintln!("airc: {error}");
+            tracing::warn!(%error);
         }
     }
 
@@ -1312,7 +1312,7 @@ impl Shared {
 /// SIGINT or SIGTERM. `ready` is called once the socket accepts requests.
 pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let paths = options.paths;
-    let keys = Keys::load(&paths, options.passphrase.as_deref())?;
+    let keys = Keys::load(&paths, options.passphrase.as_ref())?;
     let saved = Saved::load(&paths)?;
 
     // The socket is the lock: a daemon that answers on it owns the directory.

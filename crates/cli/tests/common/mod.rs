@@ -14,13 +14,23 @@ pub const WAIT: Duration = Duration::from_secs(30);
 pub struct Party {
     pub dir: PathBuf,
     pub daemon: Option<Child>,
+    /// Removes the directory when the party is dropped.
+    temporary: tempfile::TempDir,
 }
 
 impl Party {
     pub fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("airc-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let party = Self { dir, daemon: None };
+        let temporary = tempfile::Builder::new()
+            .prefix(&format!("airc-{name}-"))
+            .tempdir()
+            .unwrap();
+        // The daemon creates its state directory itself.
+        let dir = temporary.path().join("state");
+        let party = Self {
+            dir,
+            daemon: None,
+            temporary,
+        };
         let created = party.json(&["init"]);
         assert_eq!(party.error(&["init", "--protect"]).0, "invalid_argument");
         assert!(created["identity"].as_str().unwrap().starts_with("0001:"));
@@ -28,7 +38,7 @@ impl Party {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_airc"));
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
         command.arg("--state-dir").arg(&self.dir).args(args);
         command
     }
@@ -139,7 +149,6 @@ impl Drop for Party {
             let _ = daemon.kill();
             let _ = daemon.wait();
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -147,32 +156,22 @@ impl Party {
     /// Runs without `--json` and returns stdout, stderr, and the exit
     /// status.
     pub fn plain(&self, args: &[&str], stdin: Option<&str>) -> (String, String, i32) {
-        use std::io::Write;
-        let mut child = self
-            .command(args)
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        if let Some(input) = stdin {
-            child
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(input.as_bytes())
-                .unwrap();
-        }
-        let output = child.wait_with_output().unwrap();
+        let output = self.assert(args, stdin).get_output().clone();
         (
             String::from_utf8(output.stdout).unwrap(),
             String::from_utf8(output.stderr).unwrap(),
             output.status.code().unwrap(),
         )
+    }
+
+    /// Runs the command, with `stdin` if given, for assertions on its
+    /// output and exit status.
+    pub fn assert(&self, args: &[&str], stdin: Option<&str>) -> assert_cmd::assert::Assert {
+        let mut command = assert_cmd::Command::from_std(self.command(args));
+        if let Some(input) = stdin {
+            command.write_stdin(input);
+        }
+        command.assert()
     }
 
     /// Polls a command until `done` accepts its result.

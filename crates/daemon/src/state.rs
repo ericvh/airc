@@ -8,9 +8,9 @@
 //! | `state.json` | Peers, tracked channels, read cursors |
 //! | `daemon.sock` | The local API, while the daemon runs |
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::fs;
+use std::io::{self, Write};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use airc_crypto::suites::Classic;
@@ -20,6 +20,7 @@ use airc_crypto::{
 };
 use airc_node::Stored;
 use airc_proto::{decode_strict, encode};
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
 use crate::text::{hex, unhex};
@@ -44,6 +45,9 @@ pub enum Error {
     /// A file does not have the expected content.
     #[error("{0} is malformed")]
     Malformed(PathBuf),
+    /// The journal database could not be opened, read, or written.
+    #[error(transparent)]
+    Store(#[from] airc_store::Error),
     /// The keys are encrypted and no passphrase was given.
     #[error("the keys in {0} are protected by a passphrase")]
     Locked(PathBuf),
@@ -65,6 +69,19 @@ fn io_at(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
     }
 }
 
+/// Replaces the file at `path` with `bytes`: written to a temporary file
+/// beside it that only the user can read, flushed to the device, and
+/// renamed over it. A reader sees the old content or the new.
+pub fn replace(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(io_at(dir))?;
+    file.write_all(bytes).map_err(io_at(file.path()))?;
+    file.as_file().sync_all().map_err(io_at(file.path()))?;
+    file.persist(path)
+        .map(drop)
+        .map_err(|e| io_at(path)(e.error))
+}
+
 /// Locations inside a state directory.
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -76,13 +93,21 @@ impl Paths {
     /// The directory given, or `$AIRC_STATE_DIR`, or `$XDG_STATE_HOME/airc`,
     /// or `~/.local/state/airc`.
     pub fn resolve(explicit: Option<PathBuf>) -> Self {
+        use etcetera::BaseStrategy;
         let env = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
         let dir = explicit
             .or_else(|| env("AIRC_STATE_DIR").map(PathBuf::from))
-            .or_else(|| env("XDG_STATE_HOME").map(|d| PathBuf::from(d).join("airc")))
-            .unwrap_or_else(|| {
-                PathBuf::from(env("HOME").unwrap_or_default()).join(".local/state/airc")
-            });
+            .or_else(|| {
+                // The platform's state directory, or its data directory
+                // where it has none.
+                let base = etcetera::choose_base_strategy().ok()?;
+                Some(
+                    base.state_dir()
+                        .unwrap_or_else(|| base.data_dir())
+                        .join("airc"),
+                )
+            })
+            .unwrap_or_else(|| PathBuf::from("airc-state"));
         Self { dir }
     }
 
@@ -96,9 +121,9 @@ impl Paths {
         self.dir.join("delegation")
     }
 
-    /// `journal`.
+    /// `journal.db`.
     pub fn journal(&self) -> PathBuf {
-        self.dir.join("journal")
+        self.dir.join("journal.db")
     }
 
     /// `state.json`.
@@ -183,7 +208,7 @@ pub struct Keys {
 }
 
 fn passphrase_key(
-    passphrase: &str,
+    passphrase: &SecretString,
     sealed: &SealedSecrets,
     path: &Path,
 ) -> Result<SymmetricKey, Error> {
@@ -206,7 +231,7 @@ fn passphrase_key(
     .map_err(|_| malformed())?;
     let mut key = [0u8; 32];
     argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
-        .hash_password_into(passphrase.as_bytes(), &salt, &mut key)
+        .hash_password_into(passphrase.expose_secret().as_bytes(), &salt, &mut key)
         .map_err(|_| malformed())?;
     Ok(SymmetricKey::new(Classic::ID, key.to_vec()))
 }
@@ -225,7 +250,7 @@ impl Keys {
     /// Creates the directory with mode 0700 and writes fresh keys of suite
     /// `0x0001` with mode 0600, encrypted if a passphrase is given. Fails
     /// if keys exist.
-    pub fn create(paths: &Paths, passphrase: Option<&str>) -> Result<Self, Error> {
+    pub fn create(paths: &Paths, passphrase: Option<&SecretString>) -> Result<Self, Error> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -254,7 +279,7 @@ impl Keys {
     fn write(
         &self,
         paths: &Paths,
-        passphrase: Option<&str>,
+        passphrase: Option<&SecretString>,
         cost: (u32, u32, u32),
     ) -> Result<(), Error> {
         let registry = Registry::default();
@@ -294,18 +319,8 @@ impl Keys {
                 file.sealed = Some(sealed);
             }
         }
-        let temporary = paths.dir.join("keys.json.tmp");
-        let _ = fs::remove_file(&temporary);
-        let mut out = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
-            .map_err(io_at(&temporary))?;
         let json = serde_json::to_vec_pretty(&file).expect("keys serialize");
-        out.write_all(&json).map_err(io_at(&temporary))?;
-        out.sync_all().map_err(io_at(&temporary))?;
-        fs::rename(&temporary, &path).map_err(io_at(&path))
+        replace(&path, &json)
     }
 
     fn read_file(paths: &Paths) -> Result<KeyFile, Error> {
@@ -335,7 +350,7 @@ impl Keys {
     }
 
     /// Reads the secret keys. Protected keys need their passphrase.
-    pub fn load(paths: &Paths, passphrase: Option<&str>) -> Result<Self, Error> {
+    pub fn load(paths: &Paths, passphrase: Option<&SecretString>) -> Result<Self, Error> {
         let file = Self::read_file(paths)?;
         let path = paths.keys();
         let malformed = || Error::Malformed(path.clone());
@@ -366,7 +381,11 @@ impl Keys {
     }
 
     /// Rewrites the key file under another passphrase, or under none.
-    pub fn protect(paths: &Paths, current: Option<&str>, new: Option<&str>) -> Result<(), Error> {
+    pub fn protect(
+        paths: &Paths,
+        current: Option<&SecretString>,
+        new: Option<&SecretString>,
+    ) -> Result<(), Error> {
         Self::load(paths, current)?.write(paths, new, KDF_COST)
     }
 }
@@ -422,99 +441,42 @@ impl Saved {
     /// Replaces `state.json` atomically.
     pub fn store(&self, paths: &Paths) -> Result<(), Error> {
         let path = paths.saved();
-        let temporary = paths.dir.join("state.json.tmp");
         let json = serde_json::to_vec_pretty(self).expect("state serializes");
         // The file holds invitation secrets.
-        let _ = fs::remove_file(&temporary);
-        let mut out = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)
-            .map_err(io_at(&temporary))?;
-        out.write_all(&json).map_err(io_at(&temporary))?;
-        out.sync_all().map_err(io_at(&temporary))?;
-        fs::rename(&temporary, &path).map_err(io_at(&path))
+        replace(&path, &json)
     }
 }
 
-/// First bytes of a journal: a name and the format version.
-const JOURNAL_HEADER: &[u8] = b"airc-journal 2\n";
-
-/// Largest record: a fork proof of two envelopes at the payload limit, with
-/// room for signatures and framing.
-const MAX_RECORD_BYTES: usize = 4 * airc_proto::limits::MAX_PAYLOAD_BYTES;
-
-/// Bytes before a record's payload: length, length check, payload check.
-const RECORD_HEADER_BYTES: usize = 12;
-
-/// First four bytes of the BLAKE3 hash of `parts`.
-fn check(parts: &[&[u8]]) -> [u8; 4] {
-    let registry = Registry::default();
-    let suite = registry.get(Classic::ID).expect("built-in suite");
-    let digest = suite.hash(parts);
-    digest.bytes[..4].try_into().expect("four bytes")
-}
-
-/// The append-only file of what the node stored: envelopes and fork proofs.
+/// What the node stored: envelopes and fork proofs, in the order
+/// accepted.
 ///
-/// After [`JOURNAL_HEADER`], a record is a little-endian `u32` payload
-/// length, a check of the length, a check of the payload, and the payload:
-/// the canonical encoding of a [`Stored`]. The checks tell an interrupted
-/// write, which leaves a valid length and too few bytes at the end of the
-/// file, from corruption, which is refused.
+/// The records are kept in the SQLite database `journal.db`
+/// ([`airc_store::Log`]), each the canonical encoding of a [`Stored`]. An
+/// append is one transaction, flushed to the device before it returns, so
+/// an interrupted one leaves no part of itself.
 pub struct Journal {
     path: PathBuf,
-    file: File,
+    log: airc_store::Log,
 }
 
 impl Journal {
-    /// Opens the journal and returns its records. An incomplete record at
-    /// the end, left by an interrupted write, is cut off. A file of another
-    /// version and a file with a damaged record are refused.
+    /// Opens the journal and returns its records. A database of another
+    /// format version, a damaged one, and one holding a record that does
+    /// not decode are refused.
     pub fn open(paths: &Paths) -> Result<(Self, Vec<Stored>), Error> {
         let path = paths.journal();
-        let mut file = OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(io_at(&path))?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).map_err(io_at(&path))?;
-        if bytes.len() < JOURNAL_HEADER.len() && JOURNAL_HEADER.starts_with(&bytes) {
-            // New, or interrupted while the header was written.
-            file.set_len(0).map_err(io_at(&path))?;
-            file.write_all(JOURNAL_HEADER).map_err(io_at(&path))?;
-            file.sync_data().map_err(io_at(&path))?;
-            return Ok((Self { path, file }, Vec::new()));
+        // The journal file of earlier versions. Starting without its
+        // entries would write new ones at log positions already used.
+        let earlier = paths.dir.join("journal");
+        if earlier.exists() {
+            return Err(Error::Malformed(earlier));
         }
-        if !bytes.starts_with(JOURNAL_HEADER) {
-            return Err(Error::Malformed(path));
-        }
-        let mut records = Vec::new();
-        let mut at = JOURNAL_HEADER.len();
-        while let Some(header) = bytes.get(at..at + RECORD_HEADER_BYTES) {
-            let malformed = || Error::Malformed(path.clone());
-            let len = u32::from_le_bytes(header[..4].try_into().expect("four bytes")) as usize;
-            if header[4..8] != check(&[b"length", &header[..4]]) || len > MAX_RECORD_BYTES {
-                return Err(malformed());
-            }
-            let start = at + RECORD_HEADER_BYTES;
-            let Some(record) = bytes.get(start..start + len) else {
-                break;
-            };
-            if header[8..12] != check(&[b"record", record]) {
-                return Err(malformed());
-            }
-            records.push(decode_strict(record).map_err(|_| malformed())?);
-            at = start + len;
-        }
-        if at < bytes.len() {
-            file.set_len(at as u64).map_err(io_at(&path))?;
-        }
-        Ok((Self { path, file }, records))
+        let (log, held) = airc_store::Log::open(&path)?;
+        let records = held
+            .iter()
+            .map(|record| decode_strict(record).map_err(|_| Error::Malformed(path.clone())))
+            .collect::<Result<Vec<Stored>, Error>>()?;
+        Ok((Self { path, log }, records))
     }
 
     /// Appends records and flushes them to the device.
@@ -522,17 +484,11 @@ impl Journal {
         if records.is_empty() {
             return Ok(());
         }
-        let mut out = Vec::new();
-        for record in records {
-            let bytes = encode(record).map_err(|_| Error::Malformed(self.path.clone()))?;
-            let len = (bytes.len() as u32).to_le_bytes();
-            out.extend(len);
-            out.extend(check(&[b"length", &len]));
-            out.extend(check(&[b"record", &bytes]));
-            out.extend(bytes);
-        }
-        self.file.write_all(&out).map_err(io_at(&self.path))?;
-        self.file.sync_data().map_err(io_at(&self.path))
+        let encoded = records
+            .iter()
+            .map(|record| encode(record).map_err(|_| Error::Malformed(self.path.clone())))
+            .collect::<Result<Vec<Vec<u8>>, Error>>()?;
+        Ok(self.log.append(encoded.iter().map(Vec::as_slice))?)
     }
 }
 
@@ -559,7 +515,7 @@ mod tests {
 
         // A cheap cost keeps the test fast; the file records it.
         created
-            .write(&paths, Some("correct horse"), (64, 1, 1))
+            .write(&paths, Some(&"correct horse".into()), (64, 1, 1))
             .unwrap();
         let text = fs::read_to_string(paths.keys()).unwrap();
         assert!(!text.contains(&hex(created.identity.expose())));
@@ -571,10 +527,10 @@ mod tests {
         );
         assert!(matches!(Keys::load(&paths, None), Err(Error::Locked(_))));
         assert!(matches!(
-            Keys::load(&paths, Some("wrong")),
+            Keys::load(&paths, Some(&"wrong".into())),
             Err(Error::Passphrase)
         ));
-        let opened = Keys::load(&paths, Some("correct horse")).unwrap();
+        let opened = Keys::load(&paths, Some(&"correct horse".into())).unwrap();
         assert_eq!(opened.identity.expose(), created.identity.expose());
         assert_eq!(opened.kem.expose(), created.kem.expose());
         assert_eq!(opened.endpoint, created.endpoint);
@@ -585,7 +541,7 @@ mod tests {
         assert_ne!(hostile, text);
         fs::write(paths.keys(), hostile).unwrap();
         assert!(matches!(
-            Keys::load(&paths, Some("correct horse")),
+            Keys::load(&paths, Some(&"correct horse".into())),
             Err(Error::Malformed(_))
         ));
         fs::write(paths.keys(), &text).unwrap();
@@ -600,7 +556,7 @@ mod tests {
         );
         fs::write(paths.keys(), swapped).unwrap();
         assert!(matches!(
-            Keys::load(&paths, Some("correct horse")),
+            Keys::load(&paths, Some(&"correct horse".into())),
             Err(Error::Passphrase)
         ));
         let _ = fs::remove_dir_all(&paths.dir);
@@ -639,64 +595,31 @@ mod tests {
     }
 
     #[test]
-    fn journal_keeps_complete_records_and_refuses_damage_and_other_versions() {
+    fn journal_keeps_what_is_appended_and_refuses_what_it_cannot_read() {
         let paths = scratch("journal");
         fs::create_dir_all(&paths.dir).unwrap();
-        let (journal, records) = Journal::open(&paths).unwrap();
+        let (mut journal, records) = Journal::open(&paths).unwrap();
         assert!(records.is_empty());
-        drop(journal);
-        assert_eq!(fs::read(paths.journal()).unwrap(), JOURNAL_HEADER);
-
-        let framed = |payload: &[u8]| {
-            let len = (payload.len() as u32).to_le_bytes();
-            let mut out = len.to_vec();
-            out.extend(check(&[b"length", &len]));
-            out.extend(check(&[b"record", payload]));
-            out.extend(payload);
-            out
-        };
-        let record = encode(&Stored::Fork(envelope(1), envelope(2))).unwrap();
-        let mut good = JOURNAL_HEADER.to_vec();
-        good.extend(framed(&record));
-        good.extend(framed(&record));
-
-        // An interrupted record at the end is cut off, wherever it stops.
-        for cut in [1, 5, RECORD_HEADER_BYTES, RECORD_HEADER_BYTES + 3] {
-            let mut bytes = good.clone();
-            bytes.extend(&framed(&record)[..cut]);
-            fs::write(paths.journal(), &bytes).unwrap();
-            let (_, records) = Journal::open(&paths).unwrap();
-            assert_eq!(records.len(), 2);
-            assert_eq!(fs::read(paths.journal()).unwrap(), good);
-        }
-
-        // Damage is refused and nothing is cut off: a changed length, a
-        // changed payload, and a record that does not decode.
-        let first = JOURNAL_HEADER.len();
-        for (at, flip) in [(first, 0x40), (first + 2, 0x01), (first + 20, 0x01)] {
-            let mut bytes = good.clone();
-            bytes[at] ^= flip;
-            fs::write(paths.journal(), &bytes).unwrap();
-            assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));
-            assert_eq!(fs::read(paths.journal()).unwrap(), bytes);
-        }
-        let mut bytes = JOURNAL_HEADER.to_vec();
-        bytes.extend(framed(&[0xff, 0xff, 0xff]));
-        fs::write(paths.journal(), &bytes).unwrap();
-        assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));
-
-        // What is appended is read back.
-        fs::write(paths.journal(), JOURNAL_HEADER).unwrap();
-        let (mut journal, _) = Journal::open(&paths).unwrap();
         let stored = [
             Stored::Envelope(envelope(1)),
             Stored::Fork(envelope(1), envelope(2)),
         ];
         journal.append(&stored).unwrap();
+        journal.append(&[]).unwrap();
         drop(journal);
-        assert_eq!(Journal::open(&paths).unwrap().1, stored);
+        let (mut journal, held) = Journal::open(&paths).unwrap();
+        assert_eq!(held, stored);
 
-        fs::write(paths.journal(), b"airc-journal 9\nrest").unwrap();
+        // A record that does not decode is refused, not skipped.
+        journal.log.append([[0xff, 0xff, 0xff].as_slice()]).unwrap();
+        drop(journal);
+        assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));
+
+        // A journal of the earlier file format is no database.
+        fs::write(paths.journal(), b"airc-journal 2\n".repeat(64)).unwrap();
+        assert!(matches!(Journal::open(&paths), Err(Error::Store(_))));
+        fs::remove_file(paths.journal()).unwrap();
+        fs::write(paths.dir.join("journal"), b"airc-journal 2\n").unwrap();
         assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));
         let _ = fs::remove_dir_all(&paths.dir);
     }
