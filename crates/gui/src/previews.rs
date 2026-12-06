@@ -179,7 +179,7 @@ pub(crate) fn load(
     Ok(ctx.load_texture("verified image attachment", image, TextureOptions::LINEAR))
 }
 
-fn decode(bytes: &[u8]) -> Option<ColorImage> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<ColorImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;

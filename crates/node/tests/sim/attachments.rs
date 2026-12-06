@@ -16,6 +16,7 @@ fn a_checkpoint_preserves_attachments_without_exposing_the_plaintext_digest() {
             &channel,
             AttachmentUpload {
                 sub: None,
+                reply_to: None,
                 content: Content::text("private attachment"),
                 bytes: &bytes,
                 media_type: "application/octet-stream".into(),

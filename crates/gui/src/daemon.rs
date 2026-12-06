@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 #[cfg(unix)]
 use std::time::Duration;
@@ -9,7 +10,7 @@ use airc_daemon::{
 };
 use serde::Deserialize;
 
-use crate::previews;
+use crate::{attachment, previews};
 
 pub(crate) const PAGE_SIZE: usize = 80;
 
@@ -100,6 +101,8 @@ pub(crate) enum Query {
     Thread(ThreadKey),
     Detail(String, Detail),
     Write(Request),
+    LoadAttachment(attachment::Destination, PathBuf),
+    Upload(attachment::Upload),
     Ack(Stream, u64),
     Search(u64, String),
     Jump(u64, Target),
@@ -121,6 +124,7 @@ pub(crate) enum Event {
     Thread(ThreadKey, Result<Box<api::ThreadPage>, Error>),
     Detail(String, Detail, Result<Details, Error>),
     Write(Result<WriteResult, Error>),
+    AttachmentLoaded(attachment::Destination, Result<attachment::Staged, String>),
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
@@ -153,19 +157,19 @@ impl Worker {
                 .name(name.into())
                 .spawn(move || {
                     while let Ok(query) = jobs.recv() {
-                        let client = Client::connect(&paths).and_then(configure);
+                        let client = || Client::connect(&paths).and_then(configure);
                         let event = match query {
-                            Query::Workspace => Event::Workspace(on(client, workspace)),
+                            Query::Workspace => Event::Workspace(on(client(), workspace)),
                             Query::Group(channel) => {
-                                let result = on(client, |c| group(c, &channel));
+                                let result = on(client(), |c| group(c, &channel));
                                 Event::Group(channel, result)
                             }
                             Query::Page(key) => {
-                                let result = on(client, |c| page(c, &key));
+                                let result = on(client(), |c| page(c, &key));
                                 Event::Page(key, result)
                             }
                             Query::Thread(key) => {
-                                let result = on(client, |client| {
+                                let result = on(client(), |client| {
                                     client.call_as(&Request::MessageThread {
                                         channel: key.stream.channel.clone(),
                                         message: key.message.clone(),
@@ -177,14 +181,20 @@ impl Worker {
                                 Event::Thread(key, result.map(Box::new))
                             }
                             Query::Detail(channel, detail) => {
-                                let result = on(client, |c| details(c, &channel, detail));
+                                let result = on(client(), |c| details(c, &channel, detail));
                                 Event::Detail(channel, detail, result)
                             }
                             Query::Write(request) => {
-                                Event::Write(on(client, |c| write(c, &request)))
+                                Event::Write(on(client(), |c| write(c, &request)))
+                            }
+                            Query::LoadAttachment(destination, path) => {
+                                Event::AttachmentLoaded(destination, attachment::read(&path))
+                            }
+                            Query::Upload(upload) => {
+                                Event::Write(on(client(), |c| write(c, &upload.request())))
                             }
                             Query::Ack(stream, position) => {
-                                let result = on(client, |c| {
+                                let result = on(client(), |c| {
                                     c.call(&Request::MessageAck {
                                         channel: stream.channel.clone(),
                                         sub: stream.sub.clone(),
@@ -196,18 +206,18 @@ impl Worker {
                             }
                             Query::Search(serial, query) => Event::Search(
                                 serial,
-                                on(client, |c| {
+                                on(client(), |c| {
                                     c.call_as(&Request::MessageSearch {
                                         query,
                                         limit: Some(60),
                                     })
                                 }),
                             ),
-                            Query::Mentions => Event::Mentions(on(client, |c| {
+                            Query::Mentions => Event::Mentions(on(client(), |c| {
                                 c.call_as(&Request::MessageMentions { limit: Some(60) })
                             })),
                             Query::MentionRead(channel, notice) => {
-                                let result = on(client, |c| {
+                                let result = on(client(), |c| {
                                     c.call(&Request::MessageMentionRead {
                                         channel,
                                         notice: notice.clone(),
@@ -217,7 +227,7 @@ impl Worker {
                                 Event::MentionRead(notice, result)
                             }
                             Query::Jump(serial, target) => {
-                                let result = on(client, |c| jump(c, &target));
+                                let result = on(client(), |c| jump(c, &target));
                                 Event::Jump(serial, target, result)
                             }
                         };
@@ -437,6 +447,7 @@ fn write(client: &mut Client, request: &Request) -> Result<WriteResult, Error> {
         }
         Request::ChannelInvite { .. } => client.call_as(request).map(WriteResult::Invite),
         Request::MessageSend { .. }
+        | Request::MessageAttach { .. }
         | Request::MessageDm { .. }
         | Request::SubchannelCreate { .. } => client.call_as(request).map(WriteResult::Written),
         _ => client.call(request).map(|_| WriteResult::Updated),

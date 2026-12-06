@@ -43,8 +43,10 @@ daemon built from the same revision. Without `--state-dir`, the GUI uses the dae
   signing identity.
 - The composer toolbar inserts minimal Markdown for emphasis, headings,
   lists, quotes, links, and code. Rendered link destinations remain literal
-  text. The send control turns green when ready. The attachment button is
-  visible while file selection and the desktop attachment workflow are deferred.
+  text. Use **Attach an image** to choose one image up to 4 MiB. The composer
+  shows the selected filename. Remove it with **Remove attachment**, or send it
+  with an optional caption in a channel, sub-channel, or thread. The send
+  control turns green once the draft has text or a loaded image.
 - Signed image attachments preview inline in the timeline and in threads.
   The renderer supports PNG, JPEG, GIF, WebP, BMP, ICO, and TIFF thumbnails.
   Animated image previews show their first frame.

@@ -343,6 +343,9 @@ pub enum Request {
         /// Message text.
         #[serde(default)]
         text: String,
+        /// Message this one replies to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<String>,
         /// File content in hexadecimal.
         data: String,
         /// File media type. Defaults to `application/octet-stream`.

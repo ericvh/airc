@@ -6,7 +6,12 @@ use egui::{
 
 use crate::app::Draft;
 use crate::icons::{Control, FormatIcon, Icon};
-use crate::theme::{BORDER, MUTED, SURFACE, TEXT, caption};
+use crate::theme::{BORDER, ERROR, MUTED, SURFACE, TEXT, caption, literal};
+
+pub(crate) enum Action {
+    PickImage,
+    Send,
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn show(
@@ -18,10 +23,13 @@ pub(crate) fn show(
     reason: &str,
     focus: bool,
     id: Id,
-) -> bool {
-    if !can_write && draft.text.is_empty() {
+) -> Option<Action> {
+    if let Some(error) = &draft.error {
+        ui.label(egui::RichText::new(literal(error, true)).color(ERROR));
+    }
+    if !can_write && draft.text.is_empty() && draft.image.is_none() && !draft.loading_image {
         ui.label(caption(reason));
-        return false;
+        return None;
     }
     egui::Frame::new()
         .fill(SURFACE)
@@ -66,19 +74,60 @@ pub(crate) fn show(
                     )
                 })
                 .inner;
-            if (focus || formatting.is_some()) && enabled {
+            if enabled && (std::mem::take(&mut draft.focus) || focus || formatting.is_some()) {
                 response.request_focus();
             }
             if response.changed() {
                 draft.error = None;
             }
-            let valid = !draft.text.trim().is_empty();
+            if let Some(staged) = &draft.image {
+                let name = literal(&staged.image.name, false);
+                let remove = ui
+                    .horizontal(|ui| {
+                        let remove = ui
+                            .add_enabled_ui(enabled && !draft.loading_image, |ui| {
+                                Icon::Close.button(
+                                    ui,
+                                    id.with("remove-image"),
+                                    "Remove attachment",
+                                    true,
+                                    false,
+                                )
+                            })
+                            .inner
+                            .clicked();
+                        ui.add(egui::Label::new(caption(&name)).truncate())
+                            .on_hover_text(name);
+                        remove
+                    })
+                    .inner;
+                if remove {
+                    draft.image = None;
+                    draft.error = None;
+                    response.request_focus();
+                }
+            }
+            if draft.loading_image {
+                ui.label(caption("Loading image…"));
+            }
+            let valid =
+                !draft.loading_image && (draft.image.is_some() || !draft.text.trim().is_empty());
             ui.horizontal(|ui| {
-                ui.add_enabled_ui(false, |ui| {
-                    Icon::Attach.button(ui, id.with("attach"), "Attach a file", true, false)
-                })
-                .inner
-                .on_disabled_hover_text("File attachment workflow is coming later");
+                let pick = ui
+                    .add_enabled_ui(
+                        enabled && !draft.loading_image && cfg!(feature = "native"),
+                        |ui| {
+                            Icon::Attach.button(
+                                ui,
+                                id.with("attach"),
+                                "Attach an image",
+                                true,
+                                false,
+                            )
+                        },
+                    )
+                    .inner
+                    .clicked();
                 let hovered = response.hovered() || response.has_focus();
                 let hint = if can_write {
                     "Shift + Enter for a new line"
@@ -90,10 +139,16 @@ pub(crate) fn show(
                 } else {
                     ui.allocate_space(egui::vec2(0.0, 17.0));
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    send(ui, id, enabled && valid) || (enter && valid)
-                })
-                .inner
+                let send = ui
+                    .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        send(ui, id, enabled && valid) || (enter && valid)
+                    })
+                    .inner;
+                if pick {
+                    Some(Action::PickImage)
+                } else {
+                    send.then_some(Action::Send)
+                }
             })
             .inner
         })

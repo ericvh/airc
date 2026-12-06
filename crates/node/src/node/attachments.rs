@@ -18,6 +18,8 @@ pub struct Attachment {
 pub struct AttachmentUpload<'a> {
     /// Sub-channel announcement ID. None selects the main stream.
     pub sub: Option<&'a MsgId>,
+    /// Optional message answered by the enclosing chat entry.
+    pub reply_to: Option<MsgId>,
     /// The text and mentions of the message.
     pub content: Content,
     /// Raw file contents.
@@ -47,7 +49,13 @@ impl Node {
         if let Some(existing) = self.existing(me, channel, Some(upload.idem))? {
             return Ok(existing);
         }
-        if upload.bytes.len() > limits::MAX_BLOB_BYTES || !upload.content.attachments.is_empty() {
+        if upload.bytes.len() > limits::MAX_BLOB_BYTES
+            || !upload.content.attachments.is_empty()
+            || upload
+                .reply_to
+                .as_ref()
+                .is_some_and(|parent| parent.0.suite != channel.suite())
+        {
             return Err(airc_proto::Error::Invalid("invalid attachment upload").into());
         }
         let registry = self.registry.clone();
@@ -99,7 +107,7 @@ impl Node {
             upload.sub,
             Body::Chat {
                 content: upload.content,
-                reply_to: None,
+                reply_to: upload.reply_to,
             },
             Some(upload.idem),
             now_ms,

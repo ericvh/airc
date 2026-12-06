@@ -1,6 +1,7 @@
 //! Native and headless egui views backed by the local airc daemon API.
 
 mod app;
+mod attachment;
 mod composer;
 mod daemon;
 mod dialog;

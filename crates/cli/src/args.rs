@@ -1087,6 +1087,9 @@ pub(crate) struct AttachArgs {
     /// Optional message text.
     #[arg(long, default_value = "")]
     pub(crate) text: String,
+    /// Message this attachment replies to.
+    #[arg(long, value_name = "MESSAGE")]
+    pub(crate) reply_to: Option<String>,
     /// IANA media type.
     #[arg(long)]
     pub(crate) media_type: Option<String>,

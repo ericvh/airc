@@ -29,7 +29,7 @@ pub(crate) enum Action {
     },
     Latest,
     Message(message::Action),
-    Send,
+    Composer(composer::Action),
 }
 
 impl Thread {
@@ -95,18 +95,15 @@ impl Thread {
             ui.label(RichText::new(error).color(theme::WARNING));
         }
         if let Some(draft) = draft {
-            let mut send = false;
+            let mut action = None;
             TopBottomPanel::bottom("thread-composer")
                 .frame(theme::panel(theme::BACKGROUND, 0, 5))
                 .show_inside(ui, |ui| {
-                    if let Some(error) = &draft.error {
-                        ui.label(RichText::new(error).color(theme::ERROR));
-                    }
                     let focus = self.focus && can_write && !pending;
                     if focus {
                         self.focus = false;
                     }
-                    send = composer::show(
+                    action = composer::show(
                         ui,
                         draft,
                         can_write && !pending,
@@ -117,8 +114,8 @@ impl Thread {
                         Id::new("send-thread-reply"),
                     );
                 });
-            if send {
-                return Some(Action::Send);
+            if let Some(action) = action {
+                return Some(Action::Composer(action));
             }
         }
         if let Some(page) = &self.timeline.page {

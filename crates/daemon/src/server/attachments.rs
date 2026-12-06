@@ -25,6 +25,7 @@ impl Shared {
                 channel: token,
                 sub,
                 text,
+                reply_to,
                 data,
                 media_type,
                 name,
@@ -35,12 +36,14 @@ impl Shared {
                 }
                 let channel = channel(&token)?;
                 let sub = sub.as_deref().map(message).transpose()?;
+                let reply_to = reply_to.as_deref().map(message).transpose()?;
                 let bytes = text::unhex(&data).ok_or_else(|| api::Error::argument("attachment"))?;
                 let id = self.core().node.attach(
                     &self.me,
                     &channel,
                     AttachmentUpload {
                         sub: sub.as_ref(),
+                        reply_to,
                         content: Content::text(text),
                         bytes: &bytes,
                         media_type: media_type.unwrap_or_else(|| "application/octet-stream".into()),

@@ -218,7 +218,8 @@ One side adding the other's address is enough; the other side syncs over the con
 ## Attachments
 
 `airc message attach CHANNEL FILE --text "summary"` sends a file up to
-4 MiB. The `--sub` argument selects an existing sub-channel. The returned
+4 MiB. Use `--sub` for a sub-channel and `--reply-to` to reply to a message
+in the selected stream. The returned
 chat entry lists its attachment token in `message read`. Run
 `airc message download CHANNEL MESSAGE BLOB FILE` to verify it and save it
 to a caller-selected path. Download fails if that path already exists.

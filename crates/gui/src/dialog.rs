@@ -408,9 +408,27 @@ fn token_value(ui: &mut Ui, label: &str, token: &str) {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Retry {
-    last: Option<(Request, String)>,
+pub(crate) struct Retry<T = Request> {
+    last: Option<(T, String)>,
+}
+
+impl<T> Default for Retry<T> {
+    fn default() -> Self {
+        Self { last: None }
+    }
+}
+
+impl<T: PartialEq> Retry<T> {
+    pub fn key(&mut self, value: T) -> Result<String, String> {
+        if let Some((_, key)) = self.last.as_ref().filter(|(last, _)| last == &value) {
+            return Ok(key.clone());
+        }
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|_| "Could not generate a retry key.".to_owned())?;
+        let key = airc_daemon::text::hex(&bytes);
+        self.last = Some((value, key.clone()));
+        Ok(key)
+    }
 }
 
 impl Retry {
@@ -428,13 +446,7 @@ impl Retry {
             | Request::MessageDm { idem, .. } => idem,
             _ => return Ok(sent),
         };
-        if self.last.as_ref().is_none_or(|(last, _)| last != &request) {
-            let mut bytes = [0u8; 16];
-            getrandom::fill(&mut bytes)
-                .map_err(|_| "Could not generate a retry key.".to_owned())?;
-            self.last = Some((request, airc_daemon::text::hex(&bytes)));
-        }
-        *key = self.last.as_ref().map(|(_, key)| key.clone());
+        *key = Some(self.key(request)?);
         Ok(sent)
     }
 }

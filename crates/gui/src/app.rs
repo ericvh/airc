@@ -7,6 +7,7 @@ use airc_daemon::{
 };
 use egui::{Align, Context, Id, Layout, RichText, TopBottomPanel};
 
+use crate::attachment::{self, Destination};
 use crate::composer;
 use crate::daemon::{
     Anchor, Detail, Details, Event, Group, PageKey, Query, Stream, Target, Worker, Workspace,
@@ -20,8 +21,7 @@ use crate::message;
 use crate::panels::{self, InfoAction, Inspector, NavAction, RailAction, Scope, Sidebar};
 use crate::previews;
 use crate::theme::{
-    self, ACCENT, BACKGROUND, BORDER, ERROR, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal,
-    short,
+    self, ACCENT, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal, short,
 };
 use crate::thread::{self, Thread};
 use crate::timeline::Timeline;
@@ -68,9 +68,8 @@ struct App {
     filter: String,
     scope: Scope,
     sidebar: Sidebar,
-    drafts: HashMap<Stream, Draft>,
+    drafts: HashMap<Destination, Draft>,
     thread: Option<Thread>,
-    thread_drafts: HashMap<(Stream, String), Draft>,
     focus_composer: bool,
     modal: Option<Dialog>,
     pending_write: Option<PendingWrite>,
@@ -116,13 +115,15 @@ impl Poll {
 #[derive(Default)]
 pub(crate) struct Draft {
     pub(crate) text: String,
-    pub(crate) retry: Retry,
     pub(crate) error: Option<String>,
+    pub(crate) image: Option<attachment::Staged>,
+    pub(crate) loading_image: bool,
+    pub(crate) focus: bool,
+    retry: Retry,
 }
 
 enum PendingWrite {
-    Send(Stream),
-    ThreadSend(Stream, String),
+    Send(Destination),
     Reaction,
     Dialog,
     Subchannel(String),
@@ -485,6 +486,16 @@ impl Chat {
                 }
             }
             Event::Write(result) => self.finish_write(result),
+            Event::AttachmentLoaded(destination, result) => {
+                if let Some(draft) = self.app.drafts.get_mut(&destination) {
+                    draft.loading_image = false;
+                    draft.focus = true;
+                    match result {
+                        Ok(image) => draft.image = Some(image),
+                        Err(error) => draft.error = Some(error),
+                    }
+                }
+            }
             Event::Ack(stream, position, result) => {
                 self.app.pending_ack = None;
                 match result {
@@ -633,7 +644,11 @@ impl Chat {
     }
 
     fn begin_write(&mut self, request: Request, target: PendingWrite) {
-        if self.app.pending_write.is_none() && self.enqueue(Query::Write(request)) {
+        self.begin_operation(Query::Write(request), target);
+    }
+
+    fn begin_operation(&mut self, query: Query, target: PendingWrite) {
+        if self.app.pending_write.is_none() && self.enqueue(query) {
             self.app.pending_write = Some(target);
         }
     }
@@ -642,31 +657,12 @@ impl Chat {
         let Some(target) = self.app.pending_write.take() else {
             return;
         };
-        if let PendingWrite::ThreadSend(stream, root) = target {
+        if let PendingWrite::Send(destination) = target {
             match result {
-                Ok(_) => {
-                    self.app
-                        .thread_drafts
-                        .remove(&(stream.clone(), root.clone()));
-                    if let Some(thread) = &mut self.app.thread
-                        && thread.key.stream == stream
-                        && thread.root.as_ref() == Some(&root)
-                    {
-                        thread.key.message = root;
-                        thread.key.before = None;
-                        thread.key.after = None;
-                        thread.focus = true;
-                        thread.timeline.jump_latest();
-                    }
-                    self.thread_poll.invalidate();
-                    self.page_poll.invalidate();
-                }
+                Ok(_) => self.finish_send(destination),
                 Err(error) => {
-                    self.app
-                        .thread_drafts
-                        .entry((stream, root))
-                        .or_default()
-                        .error = Some(error_text(&error));
+                    self.app.drafts.entry(destination).or_default().error =
+                        Some(error_text(&error));
                 }
             }
             return;
@@ -685,28 +681,13 @@ impl Chat {
             Ok(result) => result,
             Err(error) => {
                 let error = error_text(&error);
-                if let PendingWrite::Send(stream) = target
-                    && let Some(draft) = self.app.drafts.get_mut(&stream)
-                {
-                    draft.error = Some(error);
-                } else if let Some(dialog) = &mut self.app.modal {
+                if let Some(dialog) = &mut self.app.modal {
                     dialog.error = Some(error);
                 }
                 return;
             }
         };
-        if let PendingWrite::Send(stream) = &target {
-            self.app.drafts.remove(stream);
-            if self.app.stream.as_ref() == Some(stream) {
-                if self.app.anchor != Anchor::Latest {
-                    self.history(Anchor::Latest);
-                }
-                self.app.timeline.jump_latest();
-                self.app.focus_composer = true;
-            }
-        } else {
-            self.app.modal = None;
-        }
+        self.app.modal = None;
         match result {
             WriteResult::Channel(channel) => {
                 let stream = Stream::main(channel.channel.clone());
@@ -905,7 +886,19 @@ impl Chat {
                     self.thread_poll.invalidate();
                 }
             }
-            Action::Thread(thread::Action::Send) => self.send_thread_reply(),
+            Action::Thread(thread::Action::Composer(action)) => {
+                if let Some(thread) = &self.app.thread
+                    && let Some(root) = &thread.root
+                {
+                    self.compose(
+                        Destination {
+                            stream: thread.key.stream.clone(),
+                            reply_to: Some(root.clone()),
+                        },
+                        action,
+                    );
+                }
+            }
             Action::Message(message::Action::Reference { id }) => {
                 if let Some(stream) = &self.app.stream {
                     self.jump(Target {
@@ -930,26 +923,7 @@ impl Chat {
                     self.app.finder.begin(serial, query);
                 }
             }
-            Action::Send => {
-                let Some(stream) = self.app.stream.clone() else {
-                    return;
-                };
-                let Some(draft) = self.app.drafts.get_mut(&stream) else {
-                    return;
-                };
-                draft.error = None;
-                match draft.retry.prepare(Request::MessageSend {
-                    channel: stream.channel.clone(),
-                    sub: stream.sub.clone(),
-                    text: draft.text.clone(),
-                    mentions: Vec::new(),
-                    reply_to: None,
-                    idem: None,
-                }) {
-                    Ok(request) => self.begin_write(request, PendingWrite::Send(stream)),
-                    Err(error) => draft.error = Some(error),
-                }
-            }
+            Action::Composer(destination, action) => self.compose(destination, action),
             Action::Ack(position) => {
                 if let Some(stream) = self.app.stream.clone()
                     && self.app.pending_ack.is_none()
@@ -970,28 +944,92 @@ impl Chat {
         }
     }
 
-    fn send_thread_reply(&mut self) {
-        let Some(thread) = &self.app.thread else {
+    fn compose(&mut self, destination: Destination, action: composer::Action) {
+        if !self.app.can_write() || self.app.pending_write.is_some() {
+            return;
+        }
+        let Some(draft) = self.app.drafts.get_mut(&destination) else {
             return;
         };
-        let Some(root) = &thread.root else {
+        if draft.loading_image {
             return;
-        };
-        let key = (thread.key.stream.clone(), root.clone());
-        let Some(draft) = self.app.thread_drafts.get_mut(&key) else {
-            return;
-        };
-        draft.error = None;
-        match draft.retry.prepare(Request::MessageSend {
-            channel: key.0.channel.clone(),
-            sub: key.0.sub.clone(),
-            text: draft.text.clone(),
-            mentions: Vec::new(),
-            reply_to: Some(key.1.clone()),
-            idem: None,
-        }) {
-            Ok(request) => self.begin_write(request, PendingWrite::ThreadSend(key.0, key.1)),
-            Err(error) => draft.error = Some(error),
+        }
+        match action {
+            composer::Action::PickImage => {
+                draft.focus = true;
+                if let Some(path) = attachment::pick() {
+                    self.stage_image(destination, path);
+                }
+            }
+            composer::Action::Send => {
+                draft.error = None;
+                let query = if let Some(staged) = &mut draft.image {
+                    staged.retry.key(draft.text.clone()).map(|idem| {
+                        Query::Upload(attachment::Upload {
+                            destination: destination.clone(),
+                            image: staged.image.clone(),
+                            text: draft.text.clone(),
+                            idem,
+                        })
+                    })
+                } else if !draft.text.trim().is_empty() {
+                    draft
+                        .retry
+                        .prepare(Request::MessageSend {
+                            channel: destination.stream.channel.clone(),
+                            sub: destination.stream.sub.clone(),
+                            text: draft.text.clone(),
+                            mentions: Vec::new(),
+                            reply_to: destination.reply_to.clone(),
+                            idem: None,
+                        })
+                        .map(Query::Write)
+                } else {
+                    return;
+                };
+                match query {
+                    Ok(query) => self.begin_operation(query, PendingWrite::Send(destination)),
+                    Err(error) => draft.error = Some(error),
+                }
+            }
+        }
+    }
+
+    fn stage_image(&mut self, destination: Destination, path: std::path::PathBuf) {
+        let queued = self.lookup(Query::LoadAttachment(destination.clone(), path));
+        if let Some(draft) = self.app.drafts.get_mut(&destination) {
+            draft.loading_image = queued;
+            draft.error = (!queued).then(|| "Could not load the image.".to_owned());
+            draft.focus = true;
+        }
+    }
+
+    fn finish_send(&mut self, destination: Destination) {
+        self.app.drafts.remove(&destination);
+        self.page_poll.invalidate();
+        if let Some(root) = destination.reply_to {
+            if let Some(thread) = &mut self.app.thread
+                && thread.key.stream == destination.stream
+                && thread.root.as_ref() == Some(&root)
+            {
+                thread.key.message = root;
+                thread.key.before = None;
+                thread.key.after = None;
+                thread.focus = true;
+                thread.timeline.jump_latest();
+            }
+            self.thread_poll.invalidate();
+        } else {
+            if self.app.stream.as_ref() == Some(&destination.stream) {
+                if self.app.anchor != Anchor::Latest {
+                    self.history(Anchor::Latest);
+                }
+                self.app.timeline.jump_latest();
+                self.app.focus_composer = true;
+            }
+            self.workspace_poll.invalidate();
+            self.group_poll.invalidate();
+            self.detail_poll.invalidate();
         }
     }
 
@@ -1000,8 +1038,11 @@ impl Chat {
         if let Some(thread) = &mut self.app.thread {
             let draft = thread.root.as_ref().map(|root| {
                 self.app
-                    .thread_drafts
-                    .entry((thread.key.stream.clone(), root.clone()))
+                    .drafts
+                    .entry(Destination {
+                        stream: thread.key.stream.clone(),
+                        reply_to: Some(root.clone()),
+                    })
                     .or_default()
             });
             if let Some(action) = thread.show(
@@ -1164,13 +1205,14 @@ impl Chat {
                 } else {
                     "This conversation is read only."
                 };
-                let draft = self.app.drafts.entry(stream.clone()).or_default();
-                if let Some(error) = &draft.error {
-                    ui.label(RichText::new(error).color(ERROR));
-                }
+                let destination = Destination {
+                    stream: stream.clone(),
+                    reply_to: None,
+                };
+                let draft = self.app.drafts.entry(destination.clone()).or_default();
                 let enabled = can_write && self.app.pending_write.is_none();
                 let focus = std::mem::take(&mut self.app.focus_composer);
-                if composer::show(
+                if let Some(action) = composer::show(
                     ui,
                     draft,
                     enabled,
@@ -1180,7 +1222,7 @@ impl Chat {
                     focus,
                     Id::new("send-message"),
                 ) {
-                    actions.push(Action::Send);
+                    actions.push(Action::Composer(destination, action));
                 }
             });
 
@@ -1554,7 +1596,7 @@ enum Action {
     Earlier,
     Newer,
     Latest,
-    Send,
+    Composer(Destination, composer::Action),
     Ack(u64),
     Reconnect,
 }

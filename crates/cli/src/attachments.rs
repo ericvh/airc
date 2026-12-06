@@ -38,6 +38,7 @@ pub(crate) fn attach(
             channel: args.channel,
             sub: args.sub,
             text: args.text,
+            reply_to: args.reply_to,
             data: text::hex(&bytes),
             media_type: args.media_type,
             name,

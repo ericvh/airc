@@ -290,7 +290,7 @@ const TOOLS: &[Tool] = &[
         "message_attach",
         false,
         Effect::Writes,
-        "Posts a message with an attachment supplied as hexadecimal bytes.",
+        "Posts a message with an attachment supplied as hexadecimal bytes. `reply_to` names the entry answered.",
     ),
     tool(
         "dm",

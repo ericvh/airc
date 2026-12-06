@@ -609,6 +609,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             channel: channel.clone(),
             sub: Some(sub.clone()),
             text: "Build report attachment".to_owned(),
+            reply_to: None,
             data: hex::encode(file.into_inner()),
             media_type: Some("image/png".to_owned()),
             name: Some("build-report.png".to_owned()),
@@ -715,4 +716,136 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     for api in [&mut observer_api, &mut agent_api, &mut owner_api] {
         api.call(&Request::Stop).unwrap();
     }
+}
+
+#[test]
+fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
+    let mut temporary = tempfile::Builder::new();
+    temporary.prefix("airc-gui-");
+    #[cfg(unix)]
+    let root = temporary.tempdir_in("/tmp").unwrap();
+    #[cfg(not(unix))]
+    let root = temporary.tempdir().unwrap();
+    let paths = state(root.path(), "owner");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut api = start(&runtime, &paths);
+    let channel: api::Channel = api
+        .call_as(&Request::ChannelCreate {
+            name: "Image review".into(),
+            observers: Vec::new(),
+            max_hops: None,
+            idem: None,
+        })
+        .unwrap();
+    let channel = channel.channel;
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #Image review");
+    let sub = screen.create_subchannel("builds", "Image review  /  builds");
+
+    let image_path = root.path().join("build-report.png");
+    image::RgbaImage::from_pixel(90, 48, image::Rgba([18, 108, 184, 255]))
+        .save(&image_path)
+        .unwrap();
+    let stream = Stream {
+        channel: channel.clone(),
+        sub: Some(sub.clone()),
+    };
+    let destination = Destination {
+        stream: stream.clone(),
+        reply_to: None,
+    };
+    let send_button = Id::new("send-message");
+    screen.until("Message #");
+    assert!(!screen.ctx.read_response(send_button).unwrap().enabled());
+
+    // Headless input starts at the path a native picker would return.
+    screen
+        .chat
+        .stage_image(destination.clone(), image_path.clone());
+    screen.until("build-report.png");
+    screen.click_control(send_button.with("remove-image"));
+    assert!(screen.chat.app.drafts[&destination].image.is_none());
+    assert!(!screen.ctx.read_response(send_button).unwrap().enabled());
+    let invalid_path = root.path().join("invalid.png");
+    std::fs::write(&invalid_path, b"not a PNG").unwrap();
+    screen.chat.stage_image(destination.clone(), invalid_path);
+    screen.until("Choose a PNG");
+    assert!(!screen.ctx.read_response(send_button).unwrap().enabled());
+
+    screen
+        .chat
+        .stage_image(destination.clone(), image_path.clone());
+    screen.until("build-report.png");
+    screen.click_control(send_button);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let attached = loop {
+        screen.paint(Vec::new());
+        if let Some(item) = screen.chat.app.timeline.page.as_ref().and_then(|page| {
+            page.items.iter().find(|item| {
+                item.attachments
+                    .iter()
+                    .any(|file| file.name.as_deref() == Some("build-report.png"))
+            })
+        }) && screen.chat.app.previews.ready_for_message(&item.id)
+        {
+            assert_eq!(item.text, "");
+            assert_eq!(item.sub.as_ref(), Some(&sub));
+            assert_eq!(item.attachments[0].media_type, "image/png");
+            break item.id.clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "sent image should preview in its stream"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(screen.chat.app.drafts[&destination].image.is_none());
+
+    screen.chat.open_thread(attached.clone(), true, None);
+    screen.until("Reply in thread");
+    let thread_destination = Destination {
+        stream,
+        reply_to: Some(attached.clone()),
+    };
+    let reply_path = root.path().join("thread-image.png");
+    std::fs::copy(image_path, &reply_path).unwrap();
+    screen
+        .chat
+        .stage_image(thread_destination.clone(), reply_path);
+    screen.until("thread-image.png");
+    screen.input("Image with a caption");
+    screen.click_control(Id::new("send-thread-reply"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        screen.paint(Vec::new());
+        let thread = screen.chat.app.thread.as_ref().unwrap();
+        if let Some(item) = thread.timeline.page.as_ref().and_then(|page| {
+            page.items
+                .iter()
+                .find(|item| item.text == "Image with a caption")
+        }) && screen.chat.app.previews.ready_for_message(&item.id)
+        {
+            assert_eq!(item.refers_to.as_ref(), Some(&attached));
+            assert_eq!(item.sub.as_ref(), Some(&sub));
+            assert_eq!(
+                item.attachments[0].name.as_deref(),
+                Some("thread-image.png")
+            );
+            assert!(screen.chat.app.timeline.item(&item.id).is_none());
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "sent image should preview in its thread"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(screen.chat.app.drafts[&thread_destination].image.is_none());
+    screen.click_control(Id::new("close-thread"));
+
+    api.call(&Request::Stop).unwrap();
 }
