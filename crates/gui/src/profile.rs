@@ -297,7 +297,7 @@ impl ProfilePane {
                     if let Some(emoji) = &self.emoji
                         && workspace.profile.status.is_some()
                     {
-                        people::badge(ui, rect.right_bottom() - vec2(4.0, 4.0), emoji, 18.0);
+                        people::status_badge(ui, rect, emoji);
                     }
                     ui.add_space(10.0);
                     ui.vertical(|ui| {

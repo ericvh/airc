@@ -13,7 +13,7 @@ use egui::{
 };
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
 
-use crate::theme::{BACKGROUND, TEXT};
+use crate::theme::{BACKGROUND, MUTED, TEXT};
 
 /// Side of the square avatar that is published, in pixels.
 const AVATAR_SIDE: u32 = 128;
@@ -202,16 +202,68 @@ pub(crate) fn status_line(status: &StatusText) -> String {
     }
 }
 
-/// Paints a status emoji at `at` with a small backing disc, for the corner
-/// of an avatar.
-pub(crate) fn badge(ui: &Ui, center: Pos2, emoji: &str, size: f32) {
-    ui.painter().circle_filled(center, size * 0.62, BACKGROUND);
+/// Paints `emoji` at the lower-right corner of the avatar in `avatar`, on a
+/// disc of the background color. Its size follows the avatar's.
+pub(crate) fn status_badge(ui: &Ui, avatar: Rect, emoji: &str) {
+    let side = (avatar.width() * 0.38).clamp(12.0, 19.0).round();
+    let center = avatar.right_bottom() - vec2(side * 0.18, side * 0.18);
+    ui.painter().circle_filled(center, side * 0.62, BACKGROUND);
     crate::emoji::paint(
         ui,
-        Rect::from_center_size(center, vec2(size, size)),
+        Rect::from_center_size(center, vec2(side, side)),
         emoji,
         TEXT,
     );
+}
+
+/// Where [`byline`] placed its parts.
+pub(crate) struct Byline {
+    /// The square left for the avatar; empty without one.
+    pub avatar: Rect,
+    /// The title as painted.
+    pub title: Rect,
+}
+
+/// Gap between an avatar and the text beside it.
+const BYLINE_GAP: f32 = 10.0;
+/// Gap between the title and the detail line.
+const BYLINE_LEADING: f32 = 2.0;
+
+/// Lays out an avatar of side `avatar` (0 for none) beside a title and one
+/// detail line, each cut to one line, and centres both vertically in
+/// `rect`. Paints the text and returns where the avatar and title go; the
+/// caller paints the avatar, so it chooses the picture and the badge.
+pub(crate) fn byline(
+    ui: &Ui,
+    rect: Rect,
+    avatar: f32,
+    title: &str,
+    title_font: FontId,
+    detail: &str,
+) -> Byline {
+    let face = Rect::from_min_size(
+        egui::pos2(rect.left(), rect.center().y - avatar / 2.0),
+        vec2(avatar, avatar),
+    );
+    let left = rect.left()
+        + if avatar > 0.0 {
+            avatar + BYLINE_GAP
+        } else {
+            0.0
+        };
+    let width = rect.right() - left;
+    let title = crate::theme::single_line(ui, title, title_font, TEXT, width);
+    let detail = crate::theme::single_line(ui, detail, FontId::proportional(12.0), MUTED, width);
+    let height = title.size().y + BYLINE_LEADING + detail.size().y;
+    let top = rect.center().y - height / 2.0;
+    let title_rect = Rect::from_min_size(egui::pos2(left, top), title.size());
+    let detail_at = egui::pos2(left, title_rect.bottom() + BYLINE_LEADING);
+    ui.painter().galley(title_rect.min, title, TEXT);
+    ui.painter().galley(detail_at, detail, MUTED);
+    Byline {
+        avatar: face,
+        title: title_rect,
+    }
 }
 
 /// Width taken by a status emoji painted after a name.

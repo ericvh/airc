@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use airc_daemon::api::{self, Contract, Member, Subchannel, Task, TaskState};
 use egui::{
-    Align, Align2, Button, CursorIcon, FontId, Id, Layout, Rect, RichText, ScrollArea, Sense,
-    TextEdit, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Align, Align2, CursorIcon, FontId, Id, Layout, Rect, RichText, ScrollArea, Sense, TextEdit, Ui,
+    WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::daemon::{Detail, Details, Group, Stream};
@@ -16,6 +16,12 @@ pub(crate) const CREATE_MENU: &str = "new-conversation";
 pub(crate) const DAEMON_STATUS: &str = "daemon-status";
 pub(crate) const IDENTITY_BUTTON: &str = "rail-identity";
 pub(crate) const RAIL_WIDTH: f32 = 65.0;
+/// Height of a row in the channel details.
+const INFO_ROW: f32 = 54.0;
+/// Width kept at a row's right edge for its actions menu.
+const MENU: f32 = 34.0;
+/// Side of a member's avatar in the member list.
+const MEMBER_AVATAR: f32 = 36.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -149,7 +155,7 @@ fn identity_button(ui: &mut Ui, me: Option<(&str, Option<&str>)>) -> egui::Respo
         );
     }
     if let Some(emoji) = crate::people::status(ui.ctx(), identity).and_then(|s| s.emoji) {
-        crate::people::badge(ui, face.right_bottom() - vec2(1.0, 1.0), &emoji, 13.0);
+        crate::people::status_badge(ui, face, &emoji);
     }
     response.on_hover_text("Profile and preferences")
 }
@@ -612,65 +618,57 @@ impl Inspector {
         ScrollArea::vertical()
             .id_salt(self.tab as u8)
             .auto_shrink([false, false])
-            .show_rows(ui, 59.0, self.rows.len(), |ui, range| {
+            .show_rows(ui, INFO_ROW, self.rows.len(), |ui, range| {
                 for index in range {
                     let row = &self.rows[index];
                     ui.push_id(index, |ui| {
-                        let top_left = ui.next_widget_position();
-                        let rect =
-                            egui::Rect::from_min_size(top_left, vec2(ui.available_width(), 59.0));
-                        let content = if let Some((identity, name, emoji)) = &row.person {
-                            let face = Rect::from_min_size(
-                                pos2(rect.left(), rect.top() + 6.0),
-                                vec2(34.0, 34.0),
-                            );
-                            crate::people::avatar(ui, face, identity, name.as_deref());
-                            if let Some(emoji) = emoji {
-                                crate::people::badge(
-                                    ui,
-                                    face.right_bottom() - vec2(1.0, 1.0),
-                                    emoji,
-                                    13.0,
-                                );
-                            }
-                            rect.with_min_x(rect.left() + 44.0)
+                        let (rect, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), INFO_ROW),
+                            Sense::hover(),
+                        );
+                        let has_menu = row.remove.is_some() || row.copy.is_some();
+                        let text =
+                            rect.with_max_x(rect.right() - if has_menu { MENU } else { 0.0 });
+                        let side = if row.person.is_some() {
+                            MEMBER_AVATAR
                         } else {
-                            rect
+                            0.0
                         };
-                        let width = content.width();
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(content), |ui| {
-                            ui.set_width(width);
-                            ui.set_min_height(59.0);
-                            ui.horizontal(|ui| {
-                                let has_menu = row.remove.is_some() || row.copy.is_some();
-                                let menu = if has_menu { 34.0 } else { 0.0 };
-                                let title = ui
-                                    .allocate_ui_with_layout(
-                                        vec2(width - menu, 24.0),
-                                        Layout::left_to_right(Align::Center),
-                                        |ui| {
-                                            ui.add(
-                                                Button::new(identifiers::styled(
-                                                    &row.title,
-                                                    FontId::new(13.0, theme::bold_family()),
-                                                    TEXT,
-                                                ))
-                                                .frame(false)
-                                                .truncate(),
-                                            )
-                                        },
-                                    )
-                                    .inner;
-                                if title.clicked() {
-                                    action = Some(InfoAction::Inspect(
-                                        row.title.clone(),
-                                        row.full.clone(),
-                                    ));
-                                }
-                                if has_menu {
+                        let placed = crate::people::byline(
+                            ui,
+                            text,
+                            side,
+                            &row.title,
+                            FontId::new(13.0, theme::bold_family()),
+                            &row.summary,
+                        );
+                        if let Some((identity, name, emoji)) = &row.person {
+                            crate::people::avatar(ui, placed.avatar, identity, name.as_deref());
+                            if let Some(emoji) = emoji {
+                                crate::people::status_badge(ui, placed.avatar, emoji);
+                            }
+                        }
+                        let title = ui
+                            .interact(placed.title, ui.id().with("title"), Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        title.widget_info(|| {
+                            WidgetInfo::labeled(WidgetType::Button, true, &row.title)
+                        });
+                        if title.clicked() {
+                            action = Some(InfoAction::Inspect(row.title.clone(), row.full.clone()));
+                        }
+                        if has_menu {
+                            let menu = Rect::from_center_size(
+                                pos2(rect.right() - MENU / 2.0, rect.center().y),
+                                vec2(MENU, 28.0),
+                            );
+                            let reveal = ui.rect_contains_pointer(rect.intersect(ui.clip_rect()));
+                            ui.scope_builder(
+                                egui::UiBuilder::new()
+                                    .max_rect(menu)
+                                    .layout(Layout::right_to_left(Align::Center)),
+                                |ui| {
                                     let id = Id::new(("member-options", row.copy.as_deref()));
-                                    let reveal =
-                                        ui.rect_contains_pointer(rect.intersect(ui.clip_rect()));
                                     Icon::More.menu(ui, id, "Member actions", reveal, |ui| {
                                         if let Some(key) = &row.copy
                                             && ui.button("Copy identity").clicked()
@@ -688,13 +686,9 @@ impl Inspector {
                                             ui.close();
                                         }
                                     });
-                                }
-                            });
-                            ui.add(
-                                egui::Label::new(identifiers::label(&row.summary, 12.0, MUTED))
-                                    .truncate(),
+                                },
                             );
-                        });
+                        }
                     });
                 }
             });

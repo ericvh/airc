@@ -201,7 +201,8 @@ fn baseline(galley: &Galley, size: f32) -> f32 {
 }
 
 struct RowActivity {
-    participants: Vec<(char, String)>,
+    /// Identity and display name of each recent reply author.
+    participants: Vec<(String, String)>,
     replies: usize,
     reactions: Vec<EmojiReaction>,
 }
@@ -219,9 +220,9 @@ impl Row {
         let presentation = kind.presentation();
         let author_name = name.unwrap_or_else(|| short(&message.author));
         let author = (!continued).then(|| {
-            single_line(
+            theme::single_line(
                 ui,
-                author_name.to_owned(),
+                author_name,
                 FontId::new(AUTHOR_SIZE, theme::bold_family()),
                 TEXT,
                 (width - 235.0).max(54.0),
@@ -326,12 +327,7 @@ impl Row {
                     .iter()
                     .map(|id| {
                         let name = names.get(id).map_or_else(|| short(id), String::as_str);
-                        let initial = names
-                            .get(id)
-                            .and_then(|name| name.chars().next())
-                            .or_else(|| id.split_once(':').and_then(|(_, key)| key.chars().next()))
-                            .unwrap_or('•');
-                        (initial, name.to_owned())
+                        (id.clone(), name.to_owned())
                     })
                     .collect(),
                 replies: activity.replies,
@@ -695,9 +691,9 @@ impl RowActivity {
         }
         let center = bounds.center().y;
         let mut x = position.x;
-        for (initial, _) in &self.participants {
+        for (identity, name) in &self.participants {
             let avatar = Rect::from_min_size(pos2(x, center - AVATAR / 2.0), vec2(AVATAR, AVATAR));
-            paint_avatar(&painter, avatar, Some(*initial), BORDER, TEXT);
+            crate::people::avatar(ui, avatar, identity, Some(name));
             x += AVATAR + GAP;
         }
         if count > 0.0 {
@@ -759,37 +755,4 @@ fn reaction_action(message: &Message, reaction: &EmojiReaction) -> Action {
         emoji: reaction.emoji.clone(),
         active: !reaction.mine,
     }
-}
-
-/// Paints an author avatar: a rounded square with the author's initial, or
-/// a person icon without one. Corner radius and glyph size scale with the
-/// square, so avatars of any size share one style.
-fn paint_avatar(
-    painter: &egui::Painter,
-    rect: Rect,
-    initial: Option<char>,
-    fill: Color32,
-    tone: Color32,
-) {
-    let size = rect.width();
-    painter.rect_filled(rect, (size * 0.22).round(), fill);
-    if let Some(initial) = initial {
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            initial.to_uppercase(),
-            FontId::proportional((size * 0.46).round()),
-            tone,
-        );
-    } else {
-        Icon::Person.paint(painter, rect.center(), (size * 0.6).round(), tone);
-    }
-}
-
-fn single_line(ui: &Ui, text: String, font: FontId, color: Color32, width: f32) -> Arc<Galley> {
-    let mut job = identifiers::styled(&text, font, color);
-    job.wrap.max_width = width;
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    ui.painter().layout_job(job)
 }

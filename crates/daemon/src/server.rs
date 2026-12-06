@@ -871,9 +871,7 @@ impl Shared {
                     .members(id)
                     .is_ok_and(|members| members.contains_key(&self.me)),
             cursor,
-            unread: node
-                .read(&self.me, id, cursor, usize::MAX)
-                .map_or(0, |items| items.len()),
+            unread: node.unread(&self.me, id),
         }
     }
 

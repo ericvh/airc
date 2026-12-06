@@ -172,3 +172,32 @@ fn the_latest_status_by_log_position_holds_whatever_the_arrival_order() {
     restored.restored();
     assert_eq!(summarize(restored, author), original);
 }
+
+#[test]
+fn an_identity_s_own_entries_are_never_unread_to_it() {
+    let mut world = World::new(723);
+    let (channel, parties) = shared_channel(&mut world, &["author", "reviewer"]);
+    let [(a, author), (b, reviewer)] = parties.as_slice() else {
+        unreachable!();
+    };
+    world.settle();
+    let mine = |world: &mut World| world.node(a).unread(author, &channel);
+    let before = mine(&mut world);
+    world.say(a, author, &channel, "Mine");
+    world.settle();
+    assert_eq!(mine(&mut world), before, "own messages add nothing");
+    world.say(b, reviewer, &channel, "Theirs");
+    world.settle();
+    assert_eq!(mine(&mut world), before + 1);
+    let position = world
+        .node(a)
+        .read(author, &channel, 0, usize::MAX)
+        .unwrap()
+        .last()
+        .unwrap()
+        .position;
+    world.node(a).ack(author, &channel, position);
+    assert_eq!(mine(&mut world), 0);
+    // The reviewer counts the author's message and not its own.
+    assert!(world.node(b).unread(reviewer, &channel) >= 1);
+}

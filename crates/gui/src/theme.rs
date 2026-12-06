@@ -167,6 +167,22 @@ pub(crate) fn time(ms: u64, format: &str) -> String {
     timestamp(ms).map_or_else(|| format!("{ms} ms"), |at| at.strftime(format).to_string())
 }
 
+/// `text` laid out on one line of at most `width` points, cut with an
+/// ellipsis. Keys and tokens in it are set in the monospace font.
+pub(crate) fn single_line(
+    ui: &egui::Ui,
+    text: &str,
+    font: FontId,
+    color: Color,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = crate::identifiers::styled(text, font, color);
+    job.wrap.max_width = width.max(1.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    ui.painter().layout_job(job)
+}
+
 #[cfg(test)]
 mod tests {
     use super::literal;

@@ -1065,7 +1065,8 @@ pub struct Channel {
     pub member: bool,
     /// The read cursor.
     pub cursor: u64,
-    /// Number of readable entries after the cursor.
+    /// Number of readable entries after the cursor written by other
+    /// identities.
     pub unread: usize,
 }
 

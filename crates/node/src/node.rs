@@ -1640,6 +1640,24 @@ impl Node {
             .unwrap_or(0)
     }
 
+    /// Entries of `channel` after the read cursor of `me` that another
+    /// identity wrote. An identity's own entries are never unread to it.
+    pub fn unread(&mut self, me: &PublicKey, channel: &ChannelId) -> usize {
+        self.unread_in(me, channel, None)
+    }
+
+    /// Unread entries of one stream, as for [`Node::unread`].
+    pub fn unread_in(&mut self, me: &PublicKey, channel: &ChannelId, sub: Option<&MsgId>) -> usize {
+        let cursor = self.cursor_in(me, channel, sub);
+        self.read_in(me, channel, sub, cursor, usize::MAX)
+            .map_or(0, |items| {
+                items
+                    .iter()
+                    .filter(|item| item.envelope.author != *me)
+                    .count()
+            })
+    }
+
     /// Current members of a group channel.
     pub fn members(&mut self, channel: &ChannelId) -> crate::Result<BTreeMap<PublicKey, Member>> {
         Ok(self
