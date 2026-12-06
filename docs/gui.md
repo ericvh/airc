@@ -186,11 +186,12 @@ On macOS the client draws through Metal (wgpu) with a frame latency of one;
 elsewhere through OpenGL. A frame begins at most 1/120 s after the one before, so
 the client draws at most 120 frames a second on any display.
 
-The client does not poll from its frames. Worker threads keep one
-connection to the daemon each and re-read the views the window shows: the
-workspace every 4 s, the open page and thread every 1.2 s, members every
-5 s, details every 3 s, and mentions every 6 s. A worker wakes the window
-only when an answer differs from the one before.
+The client does not poll from its frames. One thread waits on the daemon's
+change counter (`changes`); when it moves, worker threads re-read the views
+the window shows, each over one kept connection, and wake the window only
+when an answer differs from the one before. Without a change they re-read
+the workspace every 15 s and the other views every 30 s, for what changes
+with time alone.
 
 A view at the end of a stream stays at the end when entries arrive. Before it
 draws a new page, the client measures the rows the end shows and places the

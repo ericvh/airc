@@ -9,6 +9,7 @@ source: crates/cli/tests/cli.rs
     "avatar_get": "AvatarData",
     "card_list": "{cards: [Card]}",
     "card_set": "Written",
+    "changes": "Changes",
     "channel_create": "Channel",
     "channel_grant": "Written",
     "channel_invite": "Invite",
@@ -187,6 +188,33 @@ source: crates/cli/tests/cli.rs
           "op": {
             "const": "status",
             "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Waits until what clients read changes: entries stored, or local\nstate such as read cursors. Answers at once when the daemon's change\ncounter differs from `after`, else when it changes or `wait_ms`\npasses. Result: [`Changes`].",
+        "properties": {
+          "after": {
+            "default": 0,
+            "description": "The counter from an earlier answer; 0 for none.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "op": {
+            "const": "changes",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": 0,
+            "description": "Longest wait in milliseconds, at most 300 000.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -3218,6 +3246,23 @@ source: crates/cli/tests/cli.rs
         "me"
       ],
       "title": "Card",
+      "type": "object"
+    },
+    "Changes": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The daemon's change counter. It counts from 1 each time the daemon\nstarts, so a counter that differs from the last one, larger or smaller,\nmeans a change.",
+      "properties": {
+        "generation": {
+          "description": "The counter.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "generation"
+      ],
+      "title": "Changes",
       "type": "object"
     },
     "Channel": {

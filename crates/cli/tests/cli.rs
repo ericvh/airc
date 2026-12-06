@@ -2029,3 +2029,67 @@ fn sub_identities_act_in_one_channel_and_survive_a_restart() {
     alice.stop();
     bob.stop();
 }
+
+#[test]
+fn the_change_counter_moves_with_entries_and_read_cursors() {
+    let (alice, bob, channel) = pair(("changes-a", "changes-b"));
+    let counter = |party: &Party, args: &[&str]| {
+        let mut all = vec!["daemon", "changes"];
+        all.extend_from_slice(args);
+        party.json(&all)["generation"].as_u64().unwrap()
+    };
+    let first = counter(&alice, &[]);
+    assert!(first >= 1);
+    let (out, _, code) = alice.plain(&["daemon", "changes"], None);
+    assert_eq!((out, code), (format!("Change counter: {first}\n"), 0));
+    let (out, _, _) = alice.plain(&["--plain", "daemon", "changes"], None);
+    assert_eq!(out, format!("{first}\n"));
+
+    // Nothing changes: the wait runs out and the counter is the same.
+    let started = std::time::Instant::now();
+    let after = first.to_string();
+    assert_eq!(counter(&alice, &["--after", &after, "--wait", "1"]), first);
+    assert!(started.elapsed() >= std::time::Duration::from_millis(900));
+
+    // A stored entry moves it, and so does a read cursor.
+    alice.json(&["message", "send", &channel, "hello"]);
+    let sent = counter(&alice, &[]);
+    assert!(sent > first, "{sent} after {first}");
+    let position = alice.json(&["message", "read", &channel])["items"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["position"]
+        .as_u64()
+        .unwrap();
+    alice.json(&["message", "ack", &channel, &position.to_string()]);
+    assert!(counter(&alice, &[]) > sent);
+
+    // A waiting call returns when a peer's entry arrives.
+    let current = counter(&bob, &[]).to_string();
+    let waiter = {
+        let dir = bob.dir.clone();
+        let current = current.clone();
+        std::thread::spawn(move || {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_airc"))
+                .args([
+                    "--state-dir",
+                    dir.to_str().unwrap(),
+                    "--plain",
+                    "daemon",
+                    "changes",
+                    "--after",
+                    &current,
+                    "--wait",
+                    "30",
+                ])
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout).unwrap()
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    alice.json(&["message", "send", &channel, "wake up"]);
+    let woke: u64 = waiter.join().unwrap().trim().parse().unwrap();
+    assert_ne!(woke.to_string(), current);
+}

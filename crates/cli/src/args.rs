@@ -639,6 +639,17 @@ pub(crate) enum DaemonCommand {
     Run(DaemonRunArgs),
     /// Show the daemon's identity, address, and connections.
     Status,
+    /// Print the daemon's change counter, waiting for it to differ from
+    /// --after. It changes when entries are stored and when local state
+    /// such as a read cursor changes.
+    Changes {
+        /// Counter from an earlier call; 0 for none.
+        #[arg(long, default_value_t = 0)]
+        after: u64,
+        /// Longest wait in seconds.
+        #[arg(long, default_value_t = 0, value_name = "SECONDS")]
+        wait: u64,
+    },
     /// Stop the daemon.
     Stop,
 }

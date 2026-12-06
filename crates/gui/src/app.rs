@@ -31,11 +31,14 @@ use crate::timeline::Timeline;
 
 /// Width the macOS window controls take at the toolbar's left edge.
 const WINDOW_CONTROLS_GUTTER: f32 = 76.0;
-const PAGE_REFRESH: Duration = Duration::from_millis(1200);
-const WORKSPACE_REFRESH: Duration = Duration::from_secs(4);
-const GROUP_REFRESH: Duration = Duration::from_secs(5);
-const DETAIL_REFRESH: Duration = Duration::from_secs(3);
-const MENTIONS_REFRESH: Duration = Duration::from_secs(6);
+// Watches are read again when the daemon reports a change; these
+// intervals catch what changes with time alone, such as an expired status
+// or a peer that connected.
+const PAGE_REFRESH: Duration = Duration::from_secs(30);
+const WORKSPACE_REFRESH: Duration = Duration::from_secs(15);
+const GROUP_REFRESH: Duration = Duration::from_secs(30);
+const DETAIL_REFRESH: Duration = Duration::from_secs(30);
+const MENTIONS_REFRESH: Duration = Duration::from_secs(30);
 
 /// Composable chat workspace. All socket I/O runs outside the egui frame.
 pub struct Chat {

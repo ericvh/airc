@@ -620,6 +620,18 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             let passphrase = input.unlock(&paths)?;
             run_daemon(paths, args, passphrase)
         }
+        Command::Daemon(DaemonCommand::Changes { after, wait }) => {
+            let value = call(Request::Changes {
+                after,
+                wait_ms: wait.saturating_mul(1000),
+            })?;
+            let changes: api::Changes = typed(&value)?;
+            Ok(Output {
+                plain: Some(changes.generation.to_string()),
+                text: format!("Change counter: {}", changes.generation),
+                value,
+            })
+        }
         Command::Daemon(DaemonCommand::Status) => {
             let value = call(Request::Status)?;
             let status: api::Status = typed(&value)?;

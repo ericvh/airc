@@ -129,6 +129,9 @@ struct Inner {
     main: PublicKey,
     /// Signalled when envelopes were stored.
     changed: Notify,
+    /// Counts changes of what clients read: stored entries and local state
+    /// such as read cursors. Reported by `changes`.
+    generation: std::sync::atomic::AtomicU64,
     stop: Notify,
 }
 
@@ -273,6 +276,7 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::SubCreate { channel, .. }
         | Request::SubRenew { channel, .. } => Some(channel),
         Request::Status
+        | Request::Changes { .. }
         | Request::Stop
         | Request::IdentityReload
         | Request::PeerAdd { .. }
@@ -291,6 +295,23 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::ProfileStatus { .. }
         | Request::SubList => None,
     }
+}
+
+/// Whether a successful request changes what clients read without storing
+/// an entry, so that `changes` reports it.
+fn changes_local_state(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::MessageAck { .. }
+            | Request::MessageMentionRead { .. }
+            | Request::ChannelJoin { .. }
+            | Request::PeerAdd { .. }
+            | Request::SubchannelSubscribe { .. }
+            | Request::ChannelRetain { .. }
+            | Request::IdentityReload
+            | Request::ProfileSet { .. }
+            | Request::ProfileStatus { .. }
+    )
 }
 
 /// Whether a sub-identity may make the request. It acts in the channel it
@@ -628,6 +649,19 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
     }
 }
 
+impl Inner {
+    /// Records a change of what clients read and wakes those waiting.
+    fn touch(&self) {
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        self.changed.notify_waiters();
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
 impl Shared {
     fn core(&self) -> MutexGuard<'_, Core> {
         self.core.lock().expect("lock")
@@ -670,7 +704,7 @@ impl Shared {
                 tracing::warn!(%error, "database compaction failed");
             }
             if !stored.is_empty() {
-                self.changed.notify_waiters();
+                self.touch();
             }
             core.node.take_outbox()
         };
@@ -1805,6 +1839,19 @@ impl Shared {
             } => result(self.message_context(&channel(&token)?, &message(&target)?, radius)?),
             Request::MessageMentions { limit } => self.mentions(limit),
             Request::MessageMentionRead { channel, notice } => self.mention_read(&channel, &notice),
+            Request::Changes { after, wait_ms } => {
+                let deadline = Instant::now() + Duration::from_millis(wait_ms).min(MAX_WAIT);
+                loop {
+                    let changed = self.changed.notified();
+                    tokio::pin!(changed);
+                    changed.as_mut().enable();
+                    let generation = self.generation();
+                    if generation != after || Instant::now() >= deadline {
+                        return result(api::Changes { generation });
+                    }
+                    let _ = tokio::time::timeout_at(deadline, changed).await;
+                }
+            }
             Request::MessageWait { wait_ms, limit } => {
                 let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
                 let deadline = Instant::now() + wait;
@@ -2097,7 +2144,14 @@ impl Shared {
         while let Ok(Some(line)) = lines.next_line().await {
             let outcome = match serde_json::from_str::<api::Call>(&line) {
                 Ok(call) => match self.as_identity(call.acting.as_deref()) {
-                    Ok(acting) => acting.handle(call.request).await,
+                    Ok(acting) => {
+                        let local = changes_local_state(&call.request);
+                        let outcome = acting.handle(call.request).await;
+                        if local && outcome.is_ok() {
+                            self.touch();
+                        }
+                        outcome
+                    }
                     Err(error) => Err(error),
                 },
                 Err(error) => Err(api::Error::new("invalid_request", error.to_string())),
@@ -2262,6 +2316,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             paths,
             main: me,
             changed: Notify::new(),
+            generation: std::sync::atomic::AtomicU64::new(1),
             stop: Notify::new(),
         }),
     });

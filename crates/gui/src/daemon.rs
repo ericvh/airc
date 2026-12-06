@@ -126,6 +126,8 @@ pub(crate) enum Query {
     /// Reads the watch in a slot now and delivers its answer even if it
     /// did not change.
     Refresh(Slot),
+    /// The daemon's state changed: reads every watch now.
+    Changed,
     Write(Request),
     LoadAttachment(attachment::Destination, PathBuf),
     Upload(attachment::Upload),
@@ -194,6 +196,12 @@ impl Worker {
                 .name(name.into())
                 .spawn(move || serve(&ctx, Connection::new(paths), &jobs, &results))?;
         }
+        {
+            let (paths, workers) = (paths.clone(), [commands.clone(), lookups.clone()]);
+            std::thread::Builder::new()
+                .name("airc-gui changes".into())
+                .spawn(move || watch_changes(paths, &workers))?;
+        }
         let (previews, image_requests) = mpsc::channel();
         std::thread::Builder::new()
             .name("airc-gui image previews".into())
@@ -252,6 +260,57 @@ impl Connection {
             self.client = None;
         }
         result
+    }
+}
+
+/// Longest wait of one `changes` request.
+const CHANGES_WAIT: Duration = Duration::from_secs(25);
+
+/// Waits on the daemon's change counter and tells the workers to read
+/// their watches when it moves, and when the daemon goes away or comes
+/// back. Ends when the workers are gone.
+fn watch_changes(paths: Paths, workers: &[Sender<Query>]) {
+    let mut client: Option<Client> = None;
+    let mut generation = 0;
+    let mut reachable = true;
+    loop {
+        let answer = client
+            .take()
+            .map_or_else(
+                || Client::connect(&paths).and_then(|c| timeout(c, CHANGES_WAIT * 2)),
+                Ok,
+            )
+            .and_then(|mut connected| {
+                let changes: api::Changes = connected.call_as(&Request::Changes {
+                    after: generation,
+                    wait_ms: CHANGES_WAIT.as_millis() as u64,
+                })?;
+                client = Some(connected);
+                Ok(changes.generation)
+            });
+        let changed = match answer {
+            Ok(next) => {
+                let changed = next != generation || !reachable;
+                generation = next;
+                reachable = true;
+                changed
+            }
+            Err(_) => {
+                let changed = reachable;
+                reachable = false;
+                changed
+            }
+        };
+        if changed
+            && workers
+                .iter()
+                .any(|worker| worker.send(Query::Changed).is_err())
+        {
+            return;
+        }
+        if !reachable {
+            std::thread::sleep(Duration::from_secs(1));
+        }
     }
 }
 
@@ -405,6 +464,12 @@ fn serve(
             Ok(Query::Watch(slot, None)) => {
                 watches.remove(&slot);
             }
+            Ok(Query::Changed) => {
+                let now = Instant::now();
+                for watched in watches.values_mut() {
+                    watched.due = now;
+                }
+            }
             Ok(Query::Refresh(slot)) => {
                 if let Some(watched) = watches.get_mut(&slot) {
                     watched.due = Instant::now();
@@ -452,7 +517,9 @@ fn serve(
 /// Answers a one-off query.
 fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Event {
     match query {
-        Query::Watch(..) | Query::Refresh(_) => unreachable!("watches are kept by the caller"),
+        Query::Watch(..) | Query::Refresh(_) | Query::Changed => {
+            unreachable!("watches are kept by the caller")
+        }
         Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),
         Query::LoadAttachment(destination, path) => {
             Event::AttachmentLoaded(destination, attachment::read(&path))
@@ -597,12 +664,18 @@ fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
 }
 
 fn configure(client: Client) -> Result<Client, Error> {
+    timeout(client, Duration::from_secs(6))
+}
+
+/// Bounds each read and write on the connection by `limit`.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn timeout(client: Client, limit: Duration) -> Result<Client, Error> {
     // Unix streams support blocking I/O timeouts. The Windows local
     // transport provides its own named-pipe implementation.
     #[cfg(unix)]
     {
         let socket = client.handle()?;
-        let timeout = Some(Duration::from_secs(6));
+        let timeout = Some(limit);
         socket.set_read_timeout(timeout)?;
         socket.set_write_timeout(timeout)?;
     }

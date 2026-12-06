@@ -109,6 +109,18 @@ pub struct Call {
 pub enum Request {
     /// Reports [`Status`].
     Status,
+    /// Waits until what clients read changes: entries stored, or local
+    /// state such as read cursors. Answers at once when the daemon's change
+    /// counter differs from `after`, else when it changes or `wait_ms`
+    /// passes. Result: [`Changes`].
+    Changes {
+        /// The counter from an earlier answer; 0 for none.
+        #[serde(default)]
+        after: u64,
+        /// Longest wait in milliseconds, at most 300 000.
+        #[serde(default)]
+        wait_ms: u64,
+    },
     /// Stops the daemon. Result: `{}`.
     Stop,
     /// Reads the identity's delegation chain from the state directory
@@ -1304,6 +1316,15 @@ pub struct Task {
     pub ended_by: Option<Message>,
 }
 
+/// The daemon's change counter. It counts from 1 each time the daemon
+/// starts, so a counter that differs from the last one, larger or smaller,
+/// means a change.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Changes {
+    /// The counter.
+    pub generation: u64,
+}
+
 /// A card: what an identity says about itself in a channel. Everything
 /// but `identity`, `owner`, and `kind_verified` is the author's claim.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
@@ -1720,6 +1741,7 @@ pub struct QuorumProof {
 /// braces is an object with that one field holding a list of the type.
 pub const RESULTS: &[(&str, &str)] = &[
     ("status", "Status"),
+    ("changes", "Changes"),
     ("stop", "{}"),
     ("identity_reload", "Status"),
     ("identity_rotation_proof", "RotationOffer"),
@@ -1811,6 +1833,7 @@ pub fn schema() -> serde_json::Value {
             .collect::<serde_json::Map<_, _>>(),
         "results": {
             "Status": schema_for!(Status),
+            "Changes": schema_for!(Changes),
             "Sub": schema_for!(Sub),
             "Peer": schema_for!(Peer),
             "PeerHint": schema_for!(PeerHint),
