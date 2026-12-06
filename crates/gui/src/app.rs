@@ -46,6 +46,8 @@ pub struct Chat {
     ctx: Context,
     paths: Paths,
     preferences: Preferences,
+    /// Whether the window could be seen when last asked.
+    visible: bool,
     worker: Option<Worker>,
     now: Instant,
     workspace_poll: Poll,
@@ -181,6 +183,7 @@ impl Chat {
             ctx: ctx.clone(),
             paths,
             preferences,
+            visible: true,
             worker,
             now: Instant::now(),
             workspace_poll: Poll::default(),
@@ -190,6 +193,20 @@ impl Chat {
             lookup_serial: 0,
             mentions_poll: Poll::default(),
             thread_poll: Poll::default(),
+        }
+    }
+
+    /// Tells the workers whether the window can be seen. A hidden window's
+    /// views are not read; they are read once when it shows again.
+    pub fn set_visible(&mut self, visible: bool) {
+        if visible == self.visible {
+            return;
+        }
+        self.visible = visible;
+        if let Some(worker) = &self.worker {
+            for sender in [&worker.commands, &worker.lookups] {
+                let _ = sender.send(Query::Visible(visible));
+            }
         }
     }
 

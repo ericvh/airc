@@ -128,6 +128,9 @@ pub(crate) enum Query {
     Refresh(Slot),
     /// The daemon's state changed: reads every watch now.
     Changed,
+    /// The window can be seen again, or no longer: a hidden window's
+    /// watches are not read.
+    Visible(bool),
     Write(Request),
     LoadAttachment(attachment::Destination, PathBuf),
     Upload(attachment::Upload),
@@ -443,8 +446,14 @@ fn serve(
     results: &Sender<Event>,
 ) {
     let mut watches: BTreeMap<Slot, Watched> = BTreeMap::new();
+    let mut visible = true;
     loop {
-        let received = match watches.values().map(|watched| watched.due).min() {
+        let next = watches
+            .values()
+            .map(|watched| watched.due)
+            .min()
+            .filter(|_| visible);
+        let received = match next {
             Some(due) => jobs.recv_timeout(due.saturating_duration_since(Instant::now())),
             None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
@@ -469,6 +478,17 @@ fn serve(
                 for watched in watches.values_mut() {
                     watched.due = now;
                 }
+            }
+            Ok(Query::Visible(now_visible)) => {
+                // What changed while the window was hidden is read once,
+                // when it shows again.
+                if now_visible && !visible {
+                    let now = Instant::now();
+                    for watched in watches.values_mut() {
+                        watched.due = now;
+                    }
+                }
+                visible = now_visible;
             }
             Ok(Query::Refresh(slot)) => {
                 if let Some(watched) = watches.get_mut(&slot) {
@@ -502,7 +522,7 @@ fn serve(
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        if !read_due(&mut watches, &mut connection, results) {
+        if visible && !read_due(&mut watches, &mut connection, results) {
             return;
         }
         if watches.values().any(|watched| watched.delivered) {
@@ -517,7 +537,7 @@ fn serve(
 /// Answers a one-off query.
 fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Event {
     match query {
-        Query::Watch(..) | Query::Refresh(_) | Query::Changed => {
+        Query::Watch(..) | Query::Refresh(_) | Query::Changed | Query::Visible(_) => {
             unreachable!("watches are kept by the caller")
         }
         Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),

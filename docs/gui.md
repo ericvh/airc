@@ -191,7 +191,8 @@ change counter (`changes`); when it moves, worker threads re-read the views
 the window shows, each over one kept connection, and wake the window only
 when an answer differs from the one before. Without a change they re-read
 the workspace every 15 s and the other views every 30 s, for what changes
-with time alone.
+with time alone. While the window is minimised or covered, its views are
+not read at all; they are read once when it shows again.
 
 A view at the end of a stream stays at the end when entries arrive. Before it
 draws a new page, the client measures the rows the end shows and places the

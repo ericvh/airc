@@ -1018,3 +1018,61 @@ fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
     screen.click("Done");
     api.call(&Request::Stop).unwrap();
 }
+
+#[test]
+fn a_hidden_window_reads_nothing_until_it_shows_again() {
+    let mut temporary = tempfile::Builder::new();
+    temporary.prefix("airc-gui-");
+    #[cfg(unix)]
+    let temporary = temporary.tempdir_in("/tmp").unwrap();
+    #[cfg(not(unix))]
+    let temporary = temporary.tempdir().unwrap();
+    let paths = state(temporary.path(), "owner");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut api = start(&runtime, &paths);
+    let channel: api::Channel = api
+        .call_as(&Request::ChannelCreate {
+            name: "quiet".into(),
+            observers: Vec::new(),
+            max_hops: None,
+            sub_ttl_ms: None,
+            max_subs: None,
+            idem: None,
+        })
+        .unwrap();
+    let mut screen = Screen::new(&paths);
+    screen.until("Message #quiet");
+
+    screen.chat.set_visible(false);
+    screen.paint(Vec::new());
+    std::thread::sleep(Duration::from_millis(100));
+    api.call(&Request::MessageSend {
+        channel: channel.channel.clone(),
+        sub: None,
+        text: "sent while hidden".into(),
+        mentions: Vec::new(),
+        reply_to: None,
+        idem: None,
+    })
+    .unwrap();
+    let until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < until {
+        screen.paint(Vec::new());
+        assert!(
+            !screen
+                .labels
+                .iter()
+                .any(|(label, _)| label.contains("sent while hidden")),
+            "a hidden window read the new message"
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    screen.chat.set_visible(true);
+    screen.until("sent while hidden");
+    api.call(&Request::Stop).unwrap();
+}

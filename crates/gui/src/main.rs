@@ -175,6 +175,16 @@ impl Native {
 }
 
 impl eframe::App for Native {
+    /// Runs before each frame and, while the window is hidden, in place of
+    /// it.
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let visible = ctx.input(|input| {
+            let viewport = input.viewport();
+            viewport.minimized != Some(true) && viewport.occluded != Some(true)
+        });
+        self.chat.set_visible(visible);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let wait = frame_wait(self.last_frame.map(|last| last.elapsed()));
         if !wait.is_zero() {
