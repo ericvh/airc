@@ -41,6 +41,7 @@ impl Channel {
             })
             .map(|(id, _)| id.clone())
             .collect();
+        self.pruned |= !pruned.is_empty();
         for id in pruned {
             let entry = self.entries.get_mut(&id).expect("held");
             entry.signed = None;
@@ -49,6 +50,10 @@ impl Channel {
             }
             self.opened.remove(&id);
         }
+    }
+
+    pub(crate) fn take_pruned(&mut self) -> bool {
+        std::mem::take(&mut self.pruned)
     }
 
     pub(crate) fn retention_floor(&mut self, since_ms: Option<u64>) -> Option<u64> {

@@ -276,6 +276,35 @@ fn the_server_follows_the_protocol() {
 }
 
 #[test]
+fn retention_and_explicit_message_reads_are_available_through_mcp() {
+    let mut party = Party::new("m-retention");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "history"]), "channel");
+    let mut mcp = Mcp::start(&party);
+    let write = mcp.call("send", json!({ "channel": channel, "text": "retained" }));
+    let policy = mcp.call(
+        "set_retention",
+        json!({
+            "channel": channel, "since_ms": 1,
+            "idem": "0000000000000000000000000000002f"
+        }),
+    );
+    assert_eq!(policy["since_ms"], 1);
+    assert_eq!(policy, mcp.call("retention", json!({ "channel": channel })));
+    let fetched = mcp.call(
+        "fetch_message",
+        json!({
+            "channel": channel, "message": write["id"], "wait_ms": 0
+        }),
+    );
+    assert_eq!(fetched["position"], 0);
+    assert_eq!(fetched["text"], "retained");
+    assert!(fetched["_notice"].is_string());
+    assert_eq!(mcp.close(), 0);
+    party.stop();
+}
+
+#[test]
 fn subchannel_tools_share_the_command_lines_streams() {
     let mut party = Party::new("m-sub");
     party.start();

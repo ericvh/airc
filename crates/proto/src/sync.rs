@@ -10,7 +10,7 @@ use crate::{
 
 /// Version of the peer-to-peer message format. It is the first byte of every
 /// datagram.
-pub const WIRE_VERSION: u8 = 5;
+pub const WIRE_VERSION: u8 = 6;
 
 /// What a peer holds of one author's log in one channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -59,6 +59,8 @@ pub struct Summary {
     pub subscribed: std::collections::BTreeSet<MsgId>,
     /// Requested content retention cutoff in Unix milliseconds.
     pub retain_since_ms: Option<u64>,
+    /// Effective retention floor already established by the receiver.
+    pub retain_from_ms: Option<u64>,
     /// Part of the log covered by this summary.
     pub window: LogWindow,
     /// Whether this page requests the main stream in addition to tagged content.

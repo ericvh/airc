@@ -158,7 +158,7 @@ How much of a channel a peer keeps is that peer's setting. It is separate from a
 | Sync | Summaries state the cutoff and page sparse histories and subscription IDs within the transport limit |
 | Space recovery | Dropping what lies before the cutoff, and reclaiming the space, is the store's job (`airc-store`): deletion, compaction, and whatever layout it finds efficient. The node states what may go; the store decides how |
 
-State: implemented. The mailbox process and simulated replicas exchange entries across non-overlapping member sessions. The retention test omits content from a three-week-old epoch, fetches one old message on demand, and restores a checkpoint without importing it. Signed ACL and control entries remain available. Envelope version 6 adds mailbox authorization. Sync version 5 carries retention, paged summaries, and explicit fetches. Journal version 8 contains checkpoints with an append-only tail. See [mailbox.md](mailbox.md).
+State: implemented. The mailbox process and simulated replicas exchange entries across non-overlapping member sessions. The retention test omits content from a three-week-old epoch, fetches one old message on demand, and restores a checkpoint without importing it. Signed ACL and control entries remain available. Envelope version 6 adds mailbox authorization. Sync version 6 carries retention, paged summaries, and explicit fetches. Journal version 8 contains checkpoints with an append-only tail. See [mailbox.md](mailbox.md).
 
 ## Phase 7: GUI
 

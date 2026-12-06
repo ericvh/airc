@@ -89,6 +89,20 @@ fn a_mailbox_forwards_ciphertext_between_non_overlapping_members() {
             .is_err()
     );
 
+    world.inject(
+        &stranger,
+        &m,
+        &Wire::Sync {
+            bindings: Vec::new(),
+            summaries: Vec::new(),
+            reply: false,
+        },
+    );
+    assert!(world.node(&m).take_outbox().iter().all(|packet| {
+        matches!(Wire::from_bytes(&packet.bytes).unwrap(),
+            Wire::Sync { summaries, .. } if summaries.is_empty())
+    }));
+
     let offline_alice = world.nodes.remove(&a).unwrap();
     offline_bob
         .set_subscriptions(
@@ -117,12 +131,16 @@ fn a_mailbox_forwards_ciphertext_between_non_overlapping_members() {
     world.settle();
     assert_eq!(world.chats(&a, &alice, &channel), ["from offline Bob"]);
 
-    world
+    let offline_mailbox = world.nodes.remove(&m).unwrap();
+    let removal = world
         .node(&a)
         .set_mailbox(&alice, &channel, &m, false, idem(6), NOW)
         .unwrap();
     let revoked = world.say(&a, &alice, &channel, "after mailbox removal");
+    world.run();
+    world.nodes.insert(m.clone(), offline_mailbox);
     world.settle();
+    assert!(world.node(&m).export(&channel, &removal).is_some());
     assert!(world.node(&m).export(&channel, &revoked).is_none());
 }
 
@@ -191,6 +209,44 @@ fn history_cutoff_omits_old_epochs_but_can_fetch_a_single_older_entry() {
     world.inject(&a, &b, &Wire::Envelopes(vec![old_signed]));
     assert!(world.node(&b).export(&channel, &old).is_none());
 
+    // The established floor protects the response budget even without the original cutoff request.
+    world.node(&b).sync(&a, NOW).unwrap();
+    let requests = world.node(&b).take_outbox();
+    let mut batches = Vec::new();
+    for packet in requests {
+        if let Wire::Sync {
+            bindings,
+            mut summaries,
+            ..
+        } = Wire::from_bytes(&packet.bytes).unwrap()
+            && let Some(summary) = summaries.first_mut()
+        {
+            assert_eq!(summary.retain_from_ms, Some(recent));
+            summary.retain_since_ms = None;
+            summary.have.clear();
+            world.inject(
+                &b,
+                &a,
+                &Wire::Sync {
+                    bindings,
+                    summaries,
+                    reply: true,
+                },
+            );
+            batches.extend(world.node(&a).take_outbox());
+        }
+    }
+    let sent: Vec<_> = batches
+        .into_iter()
+        .flat_map(|packet| match Wire::from_bytes(&packet.bytes).unwrap() {
+            Wire::Envelopes(items) => items,
+            _ => Vec::new(),
+        })
+        .map(|signed| Envelope::open(&signed, &Registry::default()).unwrap().id)
+        .collect();
+    assert!(sent.contains(&new));
+    assert!(!sent.contains(&old));
+
     world
         .node(&b)
         .fetch_history(&a, &channel, &old, NOW)
@@ -255,4 +311,49 @@ fn history_cutoff_omits_old_epochs_but_can_fetch_a_single_older_entry() {
     let recovered = world.node(&b).read(&bob, &channel, 0, 20).unwrap();
     assert_eq!(recovered.last().unwrap().position, last);
     assert_eq!(recovered.last().unwrap().id, old);
+}
+
+#[test]
+fn sync_proves_a_fork_after_more_than_one_transfer_batch_of_shared_history() {
+    let mut world = World::new(628);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let [(a, alice), (b, bob)] = parties.as_slice() else {
+        unreachable!()
+    };
+    for _ in 0..270 {
+        world.say(a, alice, &channel, "shared");
+    }
+    world.settle();
+    assert_eq!(world.chats(b, bob, &channel).len(), 270);
+    let snapshot = world.node(a).checkpoint().unwrap();
+    let mut alternate = Node::new(
+        Registry::default(),
+        PeerId(b"alternate".to_vec()),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(b"alternate")),
+    );
+    alternate
+        .add_identity(key("alice").0, kem("alice").0, &[], NOW)
+        .unwrap();
+    alternate.restore_checkpoint(&snapshot).unwrap();
+    let first = world.say(a, alice, &channel, "original branch");
+    world.node(a).take_outbox();
+    let second = alternate
+        .send(
+            alice,
+            &channel,
+            Content::text("alternate branch"),
+            None,
+            idem(15),
+            NOW,
+        )
+        .unwrap();
+    let signed = alternate.export(&channel, &second).unwrap();
+    world.inject(a, b, &Wire::Envelopes(vec![signed]));
+    assert!(world.valid(b, &channel).contains(&second));
+    assert!(world.valid(a, &channel).contains(&first));
+    world.settle();
+    assert!(world.node(a).forked(&channel).contains(alice));
+    assert!(world.node(b).forked(&channel).contains(alice));
+    assert_eq!(world.valid(a, &channel), world.valid(b, &channel));
 }

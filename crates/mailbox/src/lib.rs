@@ -142,9 +142,7 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
         node.restore(record);
     }
     node.restored();
-    for channel in options.channels {
-        node.join(&channel);
-    }
+    node.set_mailbox_scope(options.channels.into_iter().collect())?;
     let _ = tokio::time::timeout(Duration::from_secs(5), transport.online()).await;
     ready(transport.addr());
 

@@ -16,9 +16,10 @@ members and observers. A mailbox has no application identity or KEM key.
    address is a route; the signed mailbox authorization controls data transfer.
 3. Stop the mailbox through SIGINT or SIGTERM. It flushes its checkpoint
    and recovers its endpoint and stored history when restarted in the same
-   directory. Keep using the configured peer addresses to find members.
+   directory. Keep using the configured peer addresses to find members. Restored channels absent from the run command are dormant.
 4. `airc mailbox remove CHANNEL MAILBOX_ADDR` ends authorization. A concurrent
-   removal wins over an authorization that did not acknowledge it.
+   removal wins over an authorization that did not acknowledge it. A returning
+   mailbox can receive ACL updates that it missed while offline.
 
 Mailbox endpoints may receive all stored sub-channel content. When a mailbox
 answers a member, the usual subscription and history transfer filters apply.

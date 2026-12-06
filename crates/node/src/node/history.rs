@@ -31,7 +31,17 @@ impl Node {
         self.history.retain(|_, fetch| fetch.until > now_ms);
         let key = (channel.clone(), message.clone());
         if !self.history.contains_key(&key) && self.history.len() >= MAX_HISTORY_FETCHES {
-            return Err(airc_proto::Error::Invalid("too many pending history requests").into());
+            let finished = self
+                .history
+                .iter()
+                .filter(|(_, fetch)| fetch.envelope.is_some())
+                .min_by_key(|(_, fetch)| fetch.until)
+                .map(|(key, _)| key.clone());
+            if let Some(finished) = finished {
+                self.history.remove(&finished);
+            } else {
+                return Err(airc_proto::Error::Invalid("too many pending history requests").into());
+            }
         }
         self.history.entry(key).or_insert(Fetch {
             until: now_ms.saturating_add(FETCH_LIFETIME_MS),
@@ -44,6 +54,18 @@ impl Node {
                 message: message.clone(),
             },
         )
+    }
+
+    /// Removes an unanswered request so a timed-out caller frees its slot.
+    pub fn cancel_history(&mut self, channel: &ChannelId, message: &MsgId) {
+        let key = (channel.clone(), message.clone());
+        if self
+            .history
+            .get(&key)
+            .is_some_and(|fetch| fetch.envelope.is_none())
+        {
+            self.history.remove(&key);
+        }
     }
 
     /// Reads an entry already held or returned by a peer after a history request.
@@ -92,6 +114,9 @@ impl Node {
         channel: &ChannelId,
         message: &MsgId,
     ) -> crate::Result<()> {
+        if !self.mailbox_tracks(channel) {
+            return Ok(());
+        }
         let Some(replica) = self.channels.get_mut(channel) else {
             return Ok(());
         };

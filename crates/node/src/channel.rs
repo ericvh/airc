@@ -103,6 +103,13 @@ struct View {
     tagged: BTreeMap<MsgId, Vec<MsgId>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MailboxAccess {
+    None,
+    Active,
+    Revoked,
+}
+
 pub(crate) struct Reader<'a> {
     pub identity: &'a PublicKey,
     pub owner: &'a PublicKey,
@@ -145,6 +152,8 @@ pub(crate) struct Channel {
     /// in direct channels.
     max_hops: u8,
     retention: Retention,
+    #[serde(skip)]
+    pruned: bool,
     /// Key requests no later delivery has answered, with their authors.
     requests: BTreeMap<MsgId, PublicKey>,
     /// Operations whose wrap for a local identity did not open.
@@ -188,6 +197,7 @@ impl Channel {
                 since_ms: None,
                 epoch_ms: None,
             },
+            pruned: false,
             requests: BTreeMap::new(),
             failed: Vec::new(),
         }
@@ -488,15 +498,7 @@ impl Channel {
             }
             return Outcome::Fork;
         }
-        if let Some(before) = envelope.seq.checked_sub(1) {
-            let held = self.slots.get(&(author.clone(), before));
-            if held.is_some_and(|held| Some(held) != envelope.prev.as_ref()) {
-                return Outcome::Rejected(Reject::BrokenChain);
-            }
-        }
-        if let Some(after) = self.slots.get(&(author.clone(), envelope.seq + 1))
-            && self.entries[after].envelope.prev.as_ref() != Some(id)
-        {
+        if !self.links_held(id, envelope) {
             return Outcome::Rejected(Reject::BrokenChain);
         }
 
@@ -672,6 +674,19 @@ impl Channel {
         Outcome::Accepted
     }
 
+    fn links_held(&self, id: &MsgId, envelope: &Envelope) -> bool {
+        let author = &envelope.author;
+        if let Some(before) = envelope.seq.checked_sub(1)
+            && let Some(held) = self.slots.get(&(author.clone(), before))
+            && Some(held) != envelope.prev.as_ref()
+        {
+            return false;
+        }
+        self.slots
+            .get(&(author.clone(), envelope.seq + 1))
+            .is_none_or(|after| self.entries[after].envelope.prev.as_ref() == Some(id))
+    }
+
     /// Checks that a key update is wrapped to exactly the identities the
     /// operation must deliver keys to, under the membership it cites.
     ///
@@ -828,26 +843,88 @@ impl Channel {
             seq: envelope.seq,
         };
         let body = sealed.open(slot, keys, registry).ok()?;
-        if let Body::Card(card) = &body {
-            let principal = verify_chain(
+        if !self.valid_decrypted(envelope, &body, registry) {
+            return None;
+        }
+        self.opened.insert(id.clone(), body.clone());
+        Some(body)
+    }
+
+    fn valid_decrypted(&self, envelope: &Envelope, body: &Body, registry: &Registry) -> bool {
+        match body {
+            Body::Card(card) => verify_chain(
                 &card.chain,
                 &envelope.author,
                 Some(&self.id),
                 envelope.timestamp_ms,
                 registry,
             )
-            .ok()?;
-            if principal.kind.is_some_and(|kind| kind != card.kind) {
-                return None;
+            .is_ok_and(|owner| owner.kind.is_none_or(|kind| kind == card.kind)),
+            Body::SubMention { source, .. } => envelope.prev.as_ref() == Some(source),
+            _ => true,
+        }
+    }
+
+    fn visible_hops(
+        &mut self,
+        reader: &Reader<'_>,
+        envelope: &Envelope,
+        body: &Body,
+        kind: Option<ParticipantKind>,
+        registry: &Registry,
+    ) -> Option<u8> {
+        let hops = match body {
+            Body::Subchannel(_) => {
+                if self
+                    .acl
+                    .state_at(&envelope.auth)
+                    .members
+                    .get(&envelope.author)
+                    .is_none_or(|member| member.role != Role::Admin)
+                {
+                    return None;
+                }
+                envelope
+                    .hops
+                    .max(u8::from(kind == Some(ParticipantKind::Agent)))
             }
-        }
-        if let Body::SubMention { source, .. } = &body
-            && envelope.prev.as_ref() != Some(source)
-        {
-            return None;
-        }
-        self.opened.insert(id.clone(), body.clone());
-        Some(body)
+            Body::SubMention { sub, source, .. } => {
+                let Body::Sealed(sealed) = &envelope.body else {
+                    return None;
+                };
+                let has_content = self
+                    .keyring
+                    .get(reader.identity)
+                    .and_then(|keys| keys.get(&sealed.epoch))
+                    .is_some_and(|keys| keys.content.is_some());
+                if !has_content
+                    || !envelope.addresses(body, reader.identity, reader.owner)
+                    || self
+                        .entries
+                        .get(source)
+                        .is_some_and(|entry| entry.envelope.sub.as_ref() != Some(sub))
+                    || self
+                        .acl
+                        .state_at(&envelope.auth)
+                        .members
+                        .get(&envelope.author)
+                        .is_none_or(|member| member.role < Role::Writer)
+                {
+                    return None;
+                }
+                envelope
+                    .hops
+                    .max(self.hops(reader.identity, source, registry))
+            }
+            _ if kind == Some(ParticipantKind::Agent) => {
+                let answered = body
+                    .refers_to()
+                    .map_or(0, |id| self.hops(reader.identity, id, registry));
+                envelope.hops.max(answered.saturating_add(1))
+            }
+            _ => envelope.hops,
+        };
+        (!reader.agent || hops <= self.max_hops).then_some(hops)
     }
 
     /// Administratively announced sub-channels visible to this reader.
@@ -1176,6 +1253,7 @@ impl Channel {
             .slots
             .get(&(envelope.author.clone(), envelope.seq))
             .is_some_and(|held| held != &id)
+            || !self.links_held(&id, &envelope)
             || !self.valid_envelope(&id, &envelope)
         {
             return None;
@@ -1192,19 +1270,11 @@ impl Channel {
             }
             _ => self.body_for(reader.identity, &id, registry)?,
         };
-        let (owner, kind) = self.principal_for(envelope.clone(), &id);
-        let hops = envelope.hops.max(
-            body.refers_to()
-                .map(|target| {
-                    self.hops(reader.identity, target, registry)
-                        .saturating_add(1)
-                })
-                .filter(|_| kind == Some(ParticipantKind::Agent))
-                .unwrap_or(0),
-        );
-        if reader.agent && hops > self.max_hops {
+        if !self.valid_decrypted(&envelope, &body, registry) {
             return None;
         }
+        let (owner, kind) = self.principal_for(envelope.clone(), &id);
+        let hops = self.visible_hops(&reader, &envelope, &body, kind, registry)?;
         Some(crate::Item {
             position: 0,
             id,
@@ -1225,11 +1295,27 @@ impl Channel {
 
     /// Whether this transport endpoint is authorized to store the channel.
     pub fn allows_mailbox(&mut self, transport: TransportKind, endpoint: &[u8]) -> bool {
-        self.acl
-            .current()
+        self.mailbox_access(transport, endpoint) == MailboxAccess::Active
+    }
+
+    /// Former mailbox endpoints can still obtain the ACL, including revocations.
+    pub fn mailbox_access(&mut self, transport: TransportKind, endpoint: &[u8]) -> MailboxAccess {
+        let state = self.acl.current();
+        if state
             .mailboxes
             .get(&transport)
             .is_some_and(|allowed| allowed.contains(endpoint))
+        {
+            MailboxAccess::Active
+        } else if state
+            .known_mailboxes
+            .get(&transport)
+            .is_some_and(|known| known.contains(endpoint))
+        {
+            MailboxAccess::Revoked
+        } else {
+            MailboxAccess::None
+        }
     }
 
     /// Whether any of `identities` is a member.
@@ -1402,6 +1488,7 @@ impl Channel {
                 .map(|(author, fork)| (author.clone(), fork.seq))
                 .collect(),
             retain_since_ms: self.retention.since_ms,
+            retain_from_ms: self.retention.epoch_ms,
             subscribed: BTreeSet::new(),
             window: LogWindow::default(),
             main: true,
@@ -1459,6 +1546,7 @@ impl Channel {
         });
         for page in &mut windows {
             page.retain_since_ms = self.retention.since_ms;
+            page.retain_from_ms = self.retention.epoch_ms;
         }
         windows[0].forks = advertised_forks;
         windows
@@ -1471,6 +1559,7 @@ impl Channel {
             have: Vec::new(),
             forks: BTreeMap::new(),
             retain_since_ms: None,
+            retain_from_ms: None,
             subscribed: BTreeSet::new(),
             window: LogWindow::default(),
             main: true,
@@ -1509,43 +1598,47 @@ impl Channel {
         &mut self,
         theirs: &Summary,
         readers: &BTreeSet<PublicKey>,
-        mailbox: bool,
+        mailbox: MailboxAccess,
     ) -> Vec<Signed<Envelope>> {
+        let floor = self
+            .retention_floor(theirs.retain_since_ms)
+            .max(theirs.retain_from_ms);
         let have: BTreeMap<&PublicKey, &AuthorLog> =
             theirs.have.iter().map(|log| (&log.author, log)).collect();
-        let disputed: BTreeSet<&PublicKey> = have
+        // Offer witnesses first even if the common prefix would fill the batch.
+        let disputed: BTreeMap<&PublicKey, &MsgId> = have
             .iter()
-            .filter(|(author, log)| {
-                log.ranges.last().is_some_and(|(_, end)| {
-                    self.slots
-                        .get(&((**author).clone(), *end))
-                        .is_some_and(|held| *held != log.head)
-                })
+            .filter_map(|(&author, log)| {
+                let (_, end) = log.ranges.last()?;
+                let held = self.slots.get(&(author.clone(), *end))?;
+                (*held != log.head).then_some((author, held))
             })
-            .map(|(author, _)| *author)
             .collect();
+        let heads: BTreeSet<MsgId> = disputed.values().map(|&id| id.clone()).collect();
         let holds = |author: &PublicKey, seq: u64| {
-            !disputed.contains(author)
+            !disputed.contains_key(author)
                 && have.get(author).is_some_and(|log| {
                     log.ranges
                         .iter()
                         .any(|(start, end)| *start <= seq && seq <= *end)
                 })
         };
-        let floor = self.retention_floor(theirs.retain_since_ms);
-        let candidates: Vec<MsgId> = self
-            .order
+        let candidates: Vec<MsgId> = heads
             .iter()
+            .chain(self.order.iter().filter(|id| !heads.contains(*id)))
             .filter(|id| {
                 let envelope = &self.entries[*id].envelope;
                 theirs.window.contains(&envelope.author, envelope.seq)
                     && !holds(&envelope.author, envelope.seq)
                     && self.retains_at(envelope, floor)
-                    && (mailbox
-                        || envelope
+                    && match mailbox {
+                        MailboxAccess::Active => true,
+                        MailboxAccess::Revoked => is_acl(envelope),
+                        MailboxAccess::None => envelope
                             .sub
                             .as_ref()
-                            .map_or(theirs.main, |sub| theirs.subscribed.contains(sub)))
+                            .map_or(theirs.main, |sub| theirs.subscribed.contains(sub)),
+                    }
                     && !self
                         .forks
                         .get(&envelope.author)
@@ -1555,9 +1648,9 @@ impl Channel {
             .collect();
         let mut missing = Vec::new();
         for id in candidates {
-            if (mailbox || readers.iter().any(|reader| self.sent_to(reader, &id)))
-                && let Some(signed) = &self.entries[&id].signed
-            {
+            let allowed = mailbox != MailboxAccess::None
+                || readers.iter().any(|reader| self.sent_to(reader, &id));
+            if allowed && let Some(signed) = &self.entries[&id].signed {
                 missing.push(signed.clone());
                 if missing.len() >= 256 {
                     break;
@@ -1597,37 +1690,9 @@ impl Channel {
                 continue;
             }
             if let Some(body) = self.body_for(reader.identity, &id, registry) {
-                if matches!(body, Body::Subchannel(_)) && self.author_role(&id) != Some(Role::Admin)
-                    || matches!(body, Body::SubMention { .. })
-                        && self.author_role(&id).is_none_or(|role| role < Role::Writer)
-                {
-                    continue;
-                }
-                let envelope = &self.entries[&id].envelope;
-                let hops = if let Body::SubMention { sub, source, .. } = &body {
-                    let has_content = match &envelope.body {
-                        Body::Sealed(sealed) => self
-                            .keyring
-                            .get(reader.identity)
-                            .and_then(|keys| keys.get(&sealed.epoch))
-                            .is_some_and(|keys| keys.content.is_some()),
-                        _ => false,
-                    };
-                    let claim = envelope.hops;
-                    if !has_content
-                        || !envelope.addresses(&body, reader.identity, reader.owner)
-                        || self
-                            .entries
-                            .get(source)
-                            .is_some_and(|entry| entry.envelope.sub.as_ref() != Some(sub))
-                    {
-                        continue;
-                    }
-                    claim.max(self.hops(reader.identity, source, registry))
-                } else {
-                    self.hops(reader.identity, &id, registry)
-                };
-                if !reader.agent || hops <= self.max_hops {
+                let envelope = self.entries[&id].envelope.clone();
+                let (_, kind) = self.principal_for(envelope.clone(), &id);
+                if let Some(hops) = self.visible_hops(&reader, &envelope, &body, kind, registry) {
                     out.push((index as u64, id, body, hops));
                 }
             }

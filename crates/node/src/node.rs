@@ -223,6 +223,7 @@ pub struct Node {
     peer: PeerId,
     transport: TransportKind,
     mailbox: bool,
+    mailbox_scope: Option<BTreeSet<ChannelId>>,
     locals: BTreeMap<PublicKey, Local>,
     kem_secrets: Locals,
     entropy: Box<dyn Entropy + Send>,
@@ -270,6 +271,7 @@ impl Node {
             peer,
             transport,
             mailbox: false,
+            mailbox_scope: None,
             locals: BTreeMap::new(),
             kem_secrets: BTreeMap::new(),
             entropy,
@@ -305,6 +307,25 @@ impl Node {
         let mut node = Self::new(registry, peer, transport, entropy);
         node.mailbox = true;
         node
+    }
+
+    /// Sets the mailbox's active channels. A restored replica outside this list
+    /// stays on disk and does not exchange envelopes.
+    pub fn set_mailbox_scope(&mut self, channels: BTreeSet<ChannelId>) -> crate::Result<()> {
+        if !self.mailbox || channels.is_empty() || channels.iter().any(ChannelId::is_direct) {
+            return Err(airc_proto::Error::Invalid("invalid mailbox channel list").into());
+        }
+        for channel in &channels {
+            self.join(channel);
+        }
+        self.mailbox_scope = Some(channels);
+        Ok(())
+    }
+
+    fn mailbox_tracks(&self, channel: &ChannelId) -> bool {
+        self.mailbox_scope
+            .as_ref()
+            .is_none_or(|scope| scope.contains(channel))
     }
 
     /// Transport endpoint of this node.
@@ -595,6 +616,15 @@ impl Node {
     /// read positions.
     pub fn take_stored(&mut self) -> Vec<Stored> {
         std::mem::take(&mut self.stored)
+    }
+
+    /// Whether new retention information discarded content since the last flush.
+    pub fn take_compaction_request(&mut self) -> bool {
+        let mut discarded = false;
+        for channel in self.channels.values_mut() {
+            discarded |= channel.take_pruned();
+        }
+        discarded
     }
 
     /// Loads something saved from [`Node::take_stored`]. The identities the

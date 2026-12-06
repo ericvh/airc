@@ -40,6 +40,9 @@ pub enum Error {
         /// The version found.
         found: u32,
     },
+    /// A live reader is preventing write-ahead log truncation.
+    #[error("{0} is busy during compaction")]
+    Busy(PathBuf),
     /// The database fails SQLite's integrity check.
     #[error("{path} is damaged: {detail}")]
     Damaged {
@@ -84,7 +87,7 @@ impl Log {
                 source,
             })?;
         }
-        let connection = Connection::open_with_flags(
+        let mut connection = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
@@ -128,8 +131,9 @@ impl Log {
                 detail,
             });
         }
+        let transaction = connection.transaction().map_err(sqlite)?;
         let records = {
-            let mut statement = connection
+            let mut statement = transaction
                 .prepare("SELECT record FROM records ORDER BY position")
                 .map_err(sqlite)?;
             let rows = statement
@@ -137,12 +141,13 @@ impl Log {
                 .map_err(sqlite)?;
             rows.collect::<Result<Vec<_>, _>>().map_err(sqlite)?
         };
-        let checkpoint = connection
+        let checkpoint = transaction
             .query_row("SELECT contents FROM checkpoint WHERE id = 1", [], |row| {
                 row.get(0)
             })
             .optional()
             .map_err(sqlite)?;
+        transaction.commit().map_err(sqlite)?;
         let log = Self {
             path: path.to_owned(),
             connection,
@@ -200,12 +205,26 @@ impl Log {
 
     /// Reclaims unused database pages and truncates its write-ahead log.
     pub fn compact(&self) -> Result<(), Error> {
-        self.connection
-            .execute_batch("PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);")
-            .map_err(|source| Error::Sqlite {
-                path: self.path.clone(),
-                source,
-            })
+        let sqlite = |source| Error::Sqlite {
+            path: self.path.clone(),
+            source,
+        };
+        {
+            let mut vacuum = self
+                .connection
+                .prepare("PRAGMA incremental_vacuum")
+                .map_err(&sqlite)?;
+            let mut pages = vacuum.query([]).map_err(&sqlite)?;
+            while pages.next().map_err(&sqlite)?.is_some() {}
+        }
+        let busy: bool = self
+            .connection
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .map_err(sqlite)?;
+        if busy {
+            return Err(Error::Busy(self.path.clone()));
+        }
+        Ok(())
     }
 }
 
@@ -261,6 +280,23 @@ mod tests {
             Some(b"checkpoint 2".as_slice())
         );
         assert!(contents.records.is_empty());
+    }
+
+    #[test]
+    fn compact_reclaims_pages_after_history_is_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("compact.db");
+        let (mut log, _) = Log::open(&path).unwrap();
+        let old = vec![0x55; 512 * 1024];
+        log.checkpoint(&old).unwrap();
+        log.compact().unwrap();
+        let before = std::fs::metadata(&path).unwrap().len();
+        log.checkpoint(b"retained").unwrap();
+        log.compact().unwrap();
+        let after = std::fs::metadata(&path).unwrap().len();
+        assert!(before >= (old.len() as u64));
+        assert!(after < before / 4, "{before} bytes before, {after} after");
+        assert_eq!(Log::open(&path).unwrap().1.checkpoint.unwrap(), b"retained");
     }
 
     #[test]

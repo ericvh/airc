@@ -9,7 +9,7 @@ use airc_proto::{
 };
 
 use super::{BINDING_TTL_MS, MAX_JOIN_REQUESTS, Node, Stored};
-use crate::channel::Channel;
+use crate::channel::{Channel, MailboxAccess};
 
 const PAGE_RANGES: usize = 128;
 const PAGE_SUBSCRIPTIONS: usize = 128;
@@ -19,6 +19,7 @@ const BINDINGS_PER_FRAME: usize = 32;
 pub(super) struct PeerInterest {
     subscribed: BTreeSet<MsgId>,
     retain_since_ms: Option<u64>,
+    retain_from_ms: Option<u64>,
 }
 
 struct ChannelPages {
@@ -131,14 +132,17 @@ impl Node {
             }
         }
         for summary in summaries.iter().chain(&unopened) {
+            if !self.mailbox_tracks(&summary.channel) {
+                continue;
+            }
             let Some(replica) = self.channels.get_mut(&summary.channel) else {
                 continue;
             };
             if self.mailbox && !replica.allows_mailbox(self.transport, &self.peer.0) {
                 continue;
             }
-            let mailbox = replica.allows_mailbox(self.transport, &from.0);
-            if mailbox {
+            let mailbox = replica.mailbox_access(self.transport, &from.0);
+            if mailbox == MailboxAccess::Active {
                 self.peers.entry(from.clone()).or_default();
             }
             let missing = replica.missing_for(summary, &identities, mailbox);
@@ -147,7 +151,7 @@ impl Node {
                     .chunks(limits::MAX_BATCH)
                     .map(|c| Wire::Envelopes(c.to_vec())),
             );
-            if (mailbox || replica.shared_with(&identities))
+            if (mailbox == MailboxAccess::Active || replica.shared_with(&identities))
                 && summary.main
                 && summary.window.after.is_none()
             {
@@ -156,6 +160,7 @@ impl Node {
                     PeerInterest {
                         subscribed: summary.subscribed.clone(),
                         retain_since_ms: summary.retain_since_ms,
+                        retain_from_ms: summary.retain_from_ms,
                     },
                 );
                 for (author, fork) in replica.forks() {
@@ -186,6 +191,9 @@ impl Node {
             return;
         };
         let channel = verified.envelope.channel.clone();
+        if metered.is_some() && !self.mailbox_tracks(&channel) {
+            return;
+        }
         if metered.is_some() {
             if self.mailbox {
                 let Some(replica) = self.channels.get_mut(&channel) else {
@@ -269,6 +277,9 @@ impl Node {
         if a.id == b.id || x.channel != y.channel || x.author != y.author || x.seq != y.seq {
             return;
         }
+        if !self.mailbox_tracks(&x.channel) {
+            return;
+        }
         let Some(replica) = self.channels.get_mut(&x.channel) else {
             return;
         };
@@ -283,6 +294,9 @@ impl Node {
     /// Forwards newly stored entries to every connected endpoint that may
     /// read them, except `source`.
     pub(super) fn push(&mut self, channel: &ChannelId, ids: &[MsgId], source: Option<&PeerId>) {
+        if !self.mailbox_tracks(channel) {
+            return;
+        }
         let Some(replica) = self.channels.get_mut(channel) else {
             return;
         };
@@ -305,7 +319,9 @@ impl Node {
                 .peer_interest
                 .get(peer)
                 .and_then(|channels| channels.get(channel));
-            let floor = replica.retention_floor(interest.and_then(|policy| policy.retain_since_ms));
+            let floor = replica
+                .retention_floor(interest.and_then(|policy| policy.retain_since_ms))
+                .max(interest.and_then(|policy| policy.retain_from_ms));
             let mut readable: Vec<Signed<Envelope>> = Vec::new();
             for id in ids {
                 let Some(entry) = replica.entry(id) else {
@@ -349,6 +365,9 @@ impl Node {
         };
         self.stored
             .push(Stored::Fork(fork.first.clone(), fork.second.clone()));
+        if self.mailbox && !replica.allows_mailbox(self.transport, &self.peer.0) {
+            return;
+        }
         let targets: Vec<PeerId> = self
             .peers
             .iter()
@@ -392,29 +411,30 @@ impl Node {
             bindings.extend(local.binding.as_ref().map(|(_, signed)| signed.clone()));
         }
         let identities = self.peers.get(peer).cloned().unwrap_or_default();
+        let mailbox_scope = self.mailbox_scope.as_ref();
         let pages: Vec<_> = self
             .channels
             .iter_mut()
+            .filter(|(channel, _)| mailbox_scope.is_none_or(|scope| scope.contains(*channel)))
             .filter_map(|(channel, replica)| {
-                (replica.awaiting_genesis()
+                ((replica.awaiting_genesis() && (!self.mailbox || !reply))
                     || replica.shared_with(&identities)
-                    || replica.allows_mailbox(self.transport, &peer.0)
-                    || (self.mailbox && replica.allows_mailbox(self.transport, &self.peer.0)))
-                .then(|| {
-                    let subscriptions = self
-                        .subscriptions
-                        .get(channel)
-                        .map(|settings| {
-                            Self::interest(settings, replica, &self.registry)
-                                .into_iter()
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    ChannelPages {
-                        windows: replica.summary_windows(PAGE_RANGES),
-                        subscriptions,
-                    }
-                })
+                    || replica.mailbox_access(self.transport, &peer.0) != MailboxAccess::None)
+                    .then(|| {
+                        let subscriptions = self
+                            .subscriptions
+                            .get(channel)
+                            .map(|settings| {
+                                Self::interest(settings, replica, &self.registry)
+                                    .into_iter()
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        ChannelPages {
+                            windows: replica.summary_windows(PAGE_RANGES),
+                            subscriptions,
+                        }
+                    })
             })
             .collect();
         let total = pages.iter().map(ChannelPages::len).sum::<usize>();

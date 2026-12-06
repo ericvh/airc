@@ -796,6 +796,7 @@ fn wire_messages_round_trip() {
                 forks: [(alice.clone(), 9)].into(),
                 subscribed: Default::default(),
                 retain_since_ms: Some(1_000),
+                retain_from_ms: Some(950),
                 window: Default::default(),
                 main: true,
             }],

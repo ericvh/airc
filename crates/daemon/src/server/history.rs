@@ -25,6 +25,7 @@ impl Shared {
                     return result(message_out(&item));
                 }
                 if Instant::now() >= deadline {
+                    core.node.cancel_history(channel, message);
                     return Err(api::Error {
                         code: "not_found".into(),
                         message: "no reachable peer returned a readable entry".into(),

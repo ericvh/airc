@@ -81,6 +81,7 @@ pub(crate) struct Resolution {
     pub creator: Option<PublicKey>,
     pub members: BTreeMap<PublicKey, Member>,
     pub mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
+    pub known_mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
     /// Effective removals, per subject.
     pub cutoffs: BTreeMap<PublicKey, Vec<Cutoff>>,
     /// Operations that took effect.
@@ -379,6 +380,11 @@ impl AclGraph {
                                 continue;
                             }
                             allowed.insert(endpoint.clone());
+                            state
+                                .known_mailboxes
+                                .entry(*transport)
+                                .or_default()
+                                .insert(endpoint.clone());
                         } else {
                             removed.insert(id);
                             allowed.remove(endpoint);

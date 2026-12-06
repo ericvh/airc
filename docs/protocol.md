@@ -8,7 +8,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
 - Envelope format version: 6. An envelope of another version is refused.
-- Sync messages have their own version, 5, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
+- Sync messages have their own version, 6, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
 
@@ -205,7 +205,7 @@ members using the normal transfer rules.
 
 ## Sync
 
-Six messages (`Wire`), each sent as one datagram: the version byte (currently 5), then the canonical encoding.
+Six messages (`Wire`), each sent as one datagram: the version byte (currently 6), then the canonical encoding.
 
 | Message | Content |
 |---|---|
@@ -216,10 +216,10 @@ Six messages (`Wire`), each sent as one datagram: the version byte (currently 5)
 | `Fork` | Two envelopes signed for one log position |
 | `Join` | A signed `JoinRequest`: channel, identity, KEM key, delegation chain, invitation secret, timestamp |
 
-- Sync pages cover bounded contiguous ranges of the slot key space and carry batches of selected sub-channel IDs. The receiver rotates through its pages, including intervals where it holds nothing. A summary carries the requested retention time. Both ends use signed epoch creation times to skip expired content.
+- Sync pages cover bounded contiguous ranges of the slot key space and carry batches of selected sub-channel IDs. The receiver rotates through its pages, including intervals where it holds nothing. A summary carries the requested retention time and the effective floor known to its sender. Both ends use signed epoch creation times to skip expired content.
 - A summary lists the sub-channel announcement IDs the sender wants to receive and, per author, the held positions as ranges and the ID at the highest held position. It lists the earliest proven fork position for each forked author. Peers send an earlier proof or one the recipient lacks.
 - On `Sync`, a peer records the identities whose bindings name the sending endpoint and are unexpired, sends the envelopes the sender lacks and may read, and answers with its own `Sync` unless `reply` is set. One exchange brings two peers that know each other's identities up to date; first contact takes two.
-- Where the sender's highest entry for an author differs from the entry held at that position, the whole held log of that author is sent, so the fork is found at its lowest position.
+- If an advertised head differs from the envelope held at that position, the response prioritizes the conflicting envelope before backfill so that a shared prefix cannot delay fork evidence.
 - A newly stored envelope is forwarded at once to connected endpoints that may read it and requested its sub-channel if tagged.
 - What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. This saves transfer and is not a confidentiality mechanism.
 - A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node. This reveals interest in the channel ID.
