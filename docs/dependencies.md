@@ -10,13 +10,13 @@ Rule: code that implements a published standard, a platform convention, or a com
 
 | Library | Used in | For | Replaced |
 |---|---|---|---|
-| `egui` and `eframe` 0.36 (Glow, AccessKit) | `airc-gui` | Layout, drawing, input, and the native window | New client |
+| `egui` and `eframe` 0.38 (Glow, AccessKit) | `airc-gui` | Layout, drawing, input, and the native window | New client |
 | `logicraft-ui` (git, `hugoferreira/logicraft` at `c010758`, `neutral-palette`; MIT AND GPL-2.0-or-later) | `airc-gui` | Segmented choices, switches, and settings cards in the profile window | Radio buttons, a checkbox, and a hand-drawn tab row |
 | `unicode-properties` 0.1.5 and `unicode-segmentation` 1.13.3 | `airc-proto` | Unicode emoji properties and grapheme boundaries for reactions | Nothing; new reaction validation |
 | Rust bindings to Core Foundation, Core Graphics, and Core Text | `airc-gui` on macOS | Rasterize native color emoji for reaction chips and the picker | Monochrome emoji in these controls |
 | `image` 0.25 and `hex` 0.4 | `airc-gui` | Decode bounded, signed image attachments off the UI thread | Nothing; new inline previews |
 | `pulldown-cmark` 0.13 | `airc-gui` | Parse CommonMark and Markdown extensions for the chat UI | Hand-written Markdown parser |
-| `rfd` 0.17 | `airc-gui` | Native image file picker | Nothing; new attachment workflow |
+| `rfd` 0.18 | `airc-gui` | Native image file picker | Nothing; new attachment workflow |
 | `getrandom` 0.4 | `airc-gui` | Retry keys for GUI writes | New client |
 | `clap` 4 (derive) | `airc-cli` | Argument parsing, help | — (used from the start) |
 | `clap_complete` 4 | `airc-cli` | `airc completions <shell>` | Nothing; new command |

@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use airc_daemon::api::{Channel, MentionResults, SearchHit, SearchResults};
 use egui::{
-    Align2, Context, FontId, Id, Key, KeyboardShortcut, Modal, Modifiers, Rect, RichText,
-    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
+    Align2, Context, FontId, Id, Key, KeyboardShortcut, Modal, Modifiers, Rect, RichText, Role,
+    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
 };
 
 use crate::daemon::Target;
@@ -139,7 +139,7 @@ impl Finder {
         if !self.open {
             return None;
         }
-        let modal = Modal::new(Id::new("global-message-search")).show(ctx, |ui| {
+        let modal = Modal::new(Id::unique("global-message-search")).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 60.0).clamp(280.0, 630.0));
             let title = if self.mentions_open {
                 "Unread mentions"
@@ -150,7 +150,7 @@ impl Finder {
                 ui.label(RichText::new(title).strong().size(19.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if Icon::Close
-                        .button(ui, Id::new("close-search"), "Close search", true, false)
+                        .button(ui, Id::unique("close-search"), "Close search", true, false)
                         .clicked()
                     {
                         return Some(FinderAction::Close);
@@ -207,7 +207,7 @@ impl Finder {
             .horizontal(|ui| {
                 let field = ui.add(
                     TextEdit::singleline(&mut self.text)
-                        .id(Id::new("global-search-query"))
+                        .id(Id::unique("global-search-query"))
                         .desired_width((ui.available_width() - 76.0).max(120.0))
                         .hint_text("Search across conversations…"),
                 );
@@ -304,11 +304,10 @@ fn show_rows(
                 let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 56.0));
                 let response = ui.interact(
                     rect,
-                    Id::new((id, row.target.message.as_str())),
+                    Id::unique((id, row.target.message.as_str())),
                     Sense::click(),
                 );
-                response
-                    .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &row.location));
+                response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &row.location));
                 if response.hovered() || response.has_focus() {
                     ui.painter().rect_filled(rect, 6.0, SELECTED);
                 }
@@ -377,8 +376,8 @@ pub(crate) fn search_button(ui: &mut Ui, bar: Rect, shortcut: bool) -> bool {
         bar.center() - vec2(18.0, 0.0),
         vec2((bar.width() - 330.0).clamp(128.0, 525.0), bar.height()),
     );
-    let response = ui.interact(button, Id::new("global-search"), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Search messages"));
+    let response = ui.interact(button, Id::unique("global-search"), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Search messages"));
     let fill = if response.hovered() || response.has_focus() {
         HOVER
     } else {

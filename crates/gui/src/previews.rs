@@ -98,7 +98,7 @@ impl Cache {
     fn image(&mut self, ui: &Ui, frame: Rect, key: Key) {
         let (label, retry) = match self.items.get(&key) {
             Some(Cached::Ready(texture)) => {
-                let original = texture.size_vec2();
+                let original = texture.resolution_vec2();
                 let image = Rect::from_min_size(frame.min, fit_image(original, frame.size()));
                 egui::Image::new((texture.id(), original))
                     .corner_radius(7)
@@ -281,11 +281,12 @@ impl Layout {
             }
             let key = key(view.channel, message, attachment);
             let height = match view.cache.items.get(&key) {
-                Some(Cached::Ready(texture)) => {
-                    fit_image(texture.size_vec2(), vec2(self.width, slot.max_image_height))
-                        .y
-                        .max(14.0)
-                }
+                Some(Cached::Ready(texture)) => fit_image(
+                    texture.resolution_vec2(),
+                    vec2(self.width, slot.max_image_height),
+                )
+                .y
+                .max(14.0),
                 Some(Cached::Unsupported) => 32.0,
                 _ => slot.max_image_height,
             };
@@ -388,8 +389,8 @@ mod tests {
             image::Rgba([40, 120, 215, 255]),
         ));
         let thumbnail = decode(&png(image)).unwrap();
-        assert_eq!(thumbnail.size, [768, 384]);
-        assert_eq!(thumbnail.pixels[0], egui::Color32::from_rgb(40, 120, 215));
+        assert_eq!(thumbnail.resolution(), [768, 384]);
+        assert_eq!(thumbnail.pixels()[0], egui::Color32::from_rgb(40, 120, 215));
         assert!(decode(&png(DynamicImage::new_rgba8(4097, 1))).is_none());
         assert!(decode(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_none());
     }

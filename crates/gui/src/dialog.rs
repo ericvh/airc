@@ -130,7 +130,7 @@ impl Dialog {
 
     pub fn show(&mut self, ctx: &Context, pending: bool) -> Option<DialogAction> {
         let message_details = matches!(&self.content, Content::Message(_));
-        let mut modal = Modal::new(Id::new(("modal", self.content.title())));
+        let mut modal = Modal::new(Id::unique(("modal", self.content.title())));
         if message_details {
             modal = modal.frame(
                 Frame::popup(&ctx.global_style())

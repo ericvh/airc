@@ -54,7 +54,7 @@ impl Default for Preferences {
 
 impl Preferences {
     fn id() -> Id {
-        Id::new("preferences")
+        Id::unique("preferences")
     }
 
     /// Makes these the preferences that later frames follow.

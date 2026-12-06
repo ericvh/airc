@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.100.1"
 license = "MIT"
 publish = false
 
@@ -26,6 +26,23 @@ tokio = { version = "1", default-features = false }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+
+# Everyday builds keep file and line for backtraces and no other debug
+# information: the target directory and each linked binary stay small.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Full debug information for a debugger session, in target/debugging:
+#   cargo build --profile debugging -p airc-cli
+[profile.debugging]
+inherits = "dev"
+debug = "full"
+
+[profile.debugging.package."*"]
+debug = "full"
 
 # Argon2 at the key file's cost is too slow unoptimized.
 [profile.dev.package.argon2]

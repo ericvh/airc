@@ -82,7 +82,7 @@ impl Thread {
                 ui.label(RichText::new("Thread").size(18.0).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     Icon::Close
-                        .button(ui, Id::new("close-thread"), "Close thread", true, false)
+                        .button(ui, Id::unique("close-thread"), "Close thread", true, false)
                         .clicked()
                 })
                 .inner
@@ -111,7 +111,7 @@ impl Thread {
                         "Reply in thread",
                         "This thread is read only.",
                         focus,
-                        Id::new("send-thread-reply"),
+                        Id::unique("send-thread-reply"),
                     );
                 });
             if let Some(action) = action {

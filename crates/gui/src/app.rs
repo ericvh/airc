@@ -207,7 +207,7 @@ impl Chat {
             });
         if self.app.thread.is_some() && width < 900.0 {
             egui::Window::new("Thread")
-                .id(Id::new("floating-thread"))
+                .id(Id::unique("floating-thread"))
                 .title_bar(false)
                 .default_width((width - 90.0).clamp(285.0, 425.0))
                 .default_height((ctx.content_rect().height() - 96.0).max(360.0))
@@ -216,7 +216,7 @@ impl Chat {
         }
         if self.app.thread.is_none() && self.app.details_open && !wide_inspector {
             egui::Window::new("Channel details")
-                .id(Id::new("floating-inspector"))
+                .id(Id::unique("floating-inspector"))
                 .title_bar(false)
                 .default_width(292.0)
                 .default_height(420.0)
@@ -1314,7 +1314,7 @@ impl Chat {
                 } else {
                     egui::Sense::hover()
                 };
-                let handle = ui.interact(bar, Id::new("toolbar-drag"), sense);
+                let handle = ui.interact(bar, Id::unique("toolbar-drag"), sense);
                 if handle.drag_started_by(egui::PointerButton::Primary) {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
@@ -1458,7 +1458,7 @@ impl Chat {
                     &hint,
                     reply_disabled,
                     focus,
-                    Id::new("send-message"),
+                    Id::unique("send-message"),
                 ) {
                     actions.push(Action::Composer(destination, action));
                 }
@@ -1598,7 +1598,7 @@ impl Chat {
                             if Icon::Details
                                 .button(
                                     ui,
-                                    Id::new("conversation-details"),
+                                    Id::unique("conversation-details"),
                                     label,
                                     true,
                                     self.app.details_open,
@@ -1610,7 +1610,7 @@ impl Chat {
                             if self.app.online && role.is_some() {
                                 Icon::More.menu(
                                     ui,
-                                    Id::new("conversation-options"),
+                                    Id::unique("conversation-options"),
                                     "Channel actions",
                                     reveal,
                                     |ui| {

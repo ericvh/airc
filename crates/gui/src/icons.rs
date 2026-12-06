@@ -1,6 +1,6 @@
 use egui::{
-    Align2, Color32, CursorIcon, FontId, Id, Painter, Popup, Pos2, Rect, Response, Sense, Stroke,
-    StrokeKind, Ui, WidgetInfo, WidgetType, epaint::CubicBezierShape, pos2, vec2,
+    Align2, Color32, CursorIcon, FontId, Id, Painter, Popup, Pos2, Rect, Response, Role, Sense,
+    Stroke, StrokeKind, Ui, WidgetInfo, epaint::CubicBezierShape, pos2, vec2,
 };
 
 use crate::theme::{ACCENT, BORDER, HOVER, MUTED, SELECTED, SURFACE, TEXT};
@@ -400,12 +400,7 @@ impl Icon {
         };
         let response = ui.interact(rect, style.id, sense);
         response.widget_info(|| {
-            WidgetInfo::selected(
-                WidgetType::Button,
-                ui.is_enabled(),
-                style.selected,
-                style.label,
-            )
+            WidgetInfo::selected(Role::Button, ui.is_enabled(), style.selected, style.label)
         });
         if exposed {
             if style.selected || response.hovered() || focused {
@@ -459,9 +454,7 @@ impl Icon {
     ) -> Response {
         let (_, rect) = ui.allocate_space(vec2(52.0, 50.0));
         let response = ui.interact(rect, id, Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label)
-        });
+        response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, label));
         let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 17.), vec2(33., 30.));
         if selected || response.hovered() {
             ui.painter()

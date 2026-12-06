@@ -50,6 +50,7 @@ fn frame(ctx: &Context, timeline: &mut Timeline, index: usize, wheel: f32) {
         vec![
             Event::PointerMoved(pos2(300.0, 300.0)),
             Event::MouseWheel {
+                source: egui::MouseWheelSource::Unknown,
                 unit: MouseWheelUnit::Point,
                 delta: vec2(0.0, wheel),
                 phase: egui::TouchPhase::Move,
@@ -184,9 +185,9 @@ fn opening_and_repainting_a_stream_only_builds_nearby_rows() {
 
     timeline.jump_to("message-1".into());
     frame(&ctx, &mut timeline, 24, 0.0);
-    let first = timeline.state.unwrap().offset.y;
+    let first = timeline.state.unwrap().unclamped_offset().y;
     frame(&ctx, &mut timeline, 25, 0.0);
-    let next = timeline.state.unwrap().offset.y;
+    let next = timeline.state.unwrap().unclamped_offset().y;
     assert!(
         next > 0.0 && next < first,
         "jump interpolates from {first} to {next}"
@@ -195,7 +196,7 @@ fn opening_and_repainting_a_stream_only_builds_nearby_rows() {
         frame(&ctx, &mut timeline, i, 0.0);
     }
     assert!(timeline.rows.contains_key(&1));
-    assert!(timeline.state.unwrap().offset.y < ESTIMATE);
+    assert!(timeline.state.unwrap().unclamped_offset().y < ESTIMATE);
 }
 
 #[test]

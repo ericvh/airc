@@ -149,7 +149,7 @@ impl Suite for Insecure {
         let nonce: [u8; 12] = fixed("nonce", nonce)?;
         ChaCha20Poly1305::new((&key).into())
             .encrypt(
-                Nonce::from_slice(&nonce),
+                &Nonce::from(nonce),
                 Payload {
                     msg: plaintext,
                     aad,
@@ -170,7 +170,7 @@ impl Suite for Insecure {
         let nonce: [u8; 12] = fixed("nonce", nonce)?;
         ChaCha20Poly1305::new((&key).into())
             .decrypt(
-                Nonce::from_slice(&nonce),
+                &Nonce::from(nonce),
                 Payload {
                     msg: ciphertext,
                     aad,

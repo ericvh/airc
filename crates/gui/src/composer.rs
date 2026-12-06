@@ -1,5 +1,5 @@
 use egui::{
-    Align, Color32, Id, Key, Layout, Modifiers, Sense, TextEdit, Ui, WidgetInfo, WidgetType,
+    Align, Color32, Id, Key, Layout, Modifiers, Role, Sense, TextEdit, Ui, WidgetInfo,
     text::{CCursor, CCursorRange},
     vec2,
 };
@@ -326,7 +326,7 @@ fn send(ui: &mut Ui, id: Id, enabled: bool) -> bool {
     ui.add_enabled_ui(enabled, |ui| {
         let (_, rect) = ui.allocate_space(vec2(42.0, 27.0));
         let response = ui.interact(rect, id, Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, "Send message"));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, "Send message"));
         let green = Color32::from_rgb(22, 106, 72);
         let fill = if !enabled {
             SURFACE

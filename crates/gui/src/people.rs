@@ -30,7 +30,7 @@ pub(crate) struct People {
 
 impl People {
     fn id() -> Id {
-        Id::new("people")
+        Id::unique("people")
     }
 
     /// Makes `people` what later frames paint.

@@ -193,7 +193,7 @@ impl ProfilePane {
         pending: bool,
     ) -> Option<ProfileAction> {
         let mut action = None;
-        let modal = Modal::new(Id::new("profile-window")).frame(
+        let modal = Modal::new(Id::unique("profile-window")).frame(
             Frame::popup(&ctx.global_style())
                 .inner_margin(Margin::same(0))
                 .corner_radius(14),

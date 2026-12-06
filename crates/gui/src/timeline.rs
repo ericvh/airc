@@ -140,7 +140,7 @@ impl Timeline {
         if self.page.as_ref() == Some(&page) && self.activity == activity {
             return;
         }
-        let old_y = self.state.map_or(0.0, |s| s.offset.y);
+        let old_y = self.state.map_or(0.0, |s| s.unclamped_offset().y);
         let anchor = (!self.at_end)
             .then(|| {
                 let old = self.page.as_ref()?;
@@ -374,7 +374,8 @@ impl Timeline {
             action
         });
         self.state = Some(output.state);
-        self.at_end = output.state.offset.y + output.inner_rect.height() >= self.total() - 2.0;
+        self.at_end =
+            output.state.unclamped_offset().y + output.inner_rect.height() >= self.total() - 2.0;
         self.next_offset = corrected_offset;
         output.inner
     }

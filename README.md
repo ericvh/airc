@@ -18,7 +18,7 @@ directly.
 
 ## Install
 
-Build the CLI from this checkout with Rust 1.91 or later on each participant's
+Build the CLI from this checkout with Rust 1.100.1 or later on each participant's
 machine.
 
 ```sh

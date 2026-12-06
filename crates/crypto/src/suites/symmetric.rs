@@ -40,7 +40,7 @@ pub(super) fn seal(
     let nonce = fixed::<NONCE_BYTES>("nonce", nonce)?;
     cipher(suite, key)?
         .encrypt(
-            Nonce::from_slice(&nonce),
+            &Nonce::from(nonce),
             Payload {
                 msg: plaintext,
                 aad,
@@ -59,7 +59,7 @@ pub(super) fn open(
     let nonce = fixed::<NONCE_BYTES>("nonce", nonce)?;
     cipher(suite, key)?
         .decrypt(
-            Nonce::from_slice(&nonce),
+            &Nonce::from(nonce),
             Payload {
                 msg: ciphertext,
                 aad,

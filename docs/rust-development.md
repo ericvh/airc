@@ -1,9 +1,28 @@
 # Rust development best practices
 
 Use stable Rust supported by the workspace. `Cargo.toml` sets edition 2024
-and a minimum Rust version of 1.91. Keep `unsafe` forbidden and document public
+and a minimum Rust version of 1.100.1. Keep `unsafe` forbidden and document public
 items. Follow the owning crate's `AGENTS.md` and the workspace's
 [architecture](architecture.md) and [trust model](trust.md).
+
+## Build profiles
+
+| Profile | Debug information | Output | Use |
+|---|---|---|---|
+| `dev` (default) | File and line for workspace crates, none for dependencies | `target/debug` | Everyday builds and tests. Backtraces name file and line |
+| `debugging` | Full, for every crate | `target/debugging` | A debugger session that inspects variables |
+| `release` | Cargo's default | `target/release` | Measurements and installs |
+
+```sh
+cargo build --profile debugging -p airc-cli
+cargo test --profile debugging -p airc-node -- --nocapture
+```
+
+- `debugging` inherits `dev`, including the optimized Argon2 and BLAKE2.
+- A profile keeps its own copy of every artifact. Remove `target/debugging`
+  when the session is over.
+- Cargo never deletes artifacts of earlier dependency versions, toolchains,
+  and feature sets. Run `cargo clean` when `target` has grown.
 
 ## Responsibilities, dependencies, and control flow
 

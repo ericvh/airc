@@ -2,8 +2,8 @@ use std::sync::LazyLock;
 
 use egui::{
     Align, Color32, CursorIcon, FontId, Frame, Id, Key, Label, Layout, Margin, Popup,
-    PopupCloseBehavior, Rect, RectAlign, Response, RichText, ScrollArea, Sense, Separator, Stroke,
-    StrokeKind, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
+    PopupCloseBehavior, Rect, RectAlign, Response, RichText, Role, ScrollArea, Sense, Separator,
+    Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
 };
 
 use crate::icons::{Control, Icon};
@@ -143,8 +143,8 @@ pub(crate) fn show(anchor: &Response) -> Option<String> {
 }
 
 fn contents(ui: &mut Ui, id: Id, opening: bool) -> Option<String> {
-    let state_id = Id::new("emoji-picker-state");
-    let recent_id = Id::new("recent-reaction-emoji");
+    let state_id = Id::unique("emoji-picker-state");
+    let recent_id = Id::unique("recent-reaction-emoji");
     let (mut state, mut recent) = ui.data_mut(|data| {
         (
             if opening {
@@ -358,7 +358,7 @@ fn category_button(
 fn tile(ui: &mut Ui, id: Id, size: egui::Vec2, name: &str, selected: bool) -> Response {
     let (_, rect) = ui.allocate_space(size);
     let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, selected, name));
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
     let fill = if selected || response.is_pointer_button_down_on() {
         SELECTED
     } else if response.hovered() || response.has_focus() {
@@ -403,7 +403,7 @@ mod tests {
     fn browser_supports_search_paste_categories_and_recent_picks() {
         let ctx = Context::default();
         crate::theme::install(&ctx);
-        let id = Id::new("test-emoji-picker");
+        let id = Id::unique("test-emoji-picker");
         let popup_id = id.with("popup");
         let input_id = id.with("emoji-search");
         let frame = |events| {

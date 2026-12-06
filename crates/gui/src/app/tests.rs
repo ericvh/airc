@@ -167,7 +167,7 @@ impl Screen {
     }
 
     fn create_subchannel(&mut self, name: &str, heading: &str) -> String {
-        self.click_control(Id::new("conversation-options"));
+        self.click_control(Id::unique("conversation-options"));
         self.click("Create sub-channel here…");
         self.until("Create a sub-channel");
         self.input(name);
@@ -182,7 +182,7 @@ impl Screen {
     }
 
     fn invite(&mut self, observer: bool) -> Invite {
-        self.click_control(Id::new("conversation-options"));
+        self.click_control(Id::unique("conversation-options"));
         self.click("Invite participant…");
         if observer {
             self.click("Read only");
@@ -302,7 +302,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
 
     let mut screen = Screen::new(&owner);
     screen.until("Daemon connected");
-    screen.click_control(Id::new(panels::CREATE_MENU));
+    screen.click_control(Id::unique(panels::CREATE_MENU));
     screen.click("New channel");
     screen.until("Create a channel");
     screen.input("Release workflow");
@@ -311,11 +311,11 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.click("Create channel");
     screen.until("Message #Release workflow");
 
-    screen.click_control(Id::new("rail-direct"));
+    screen.click_control(Id::unique("rail-direct"));
     screen.until("No direct messages yet");
-    screen.click_control(Id::new("rail-unread"));
+    screen.click_control(Id::unique("rail-unread"));
     assert!(screen.chat.app.scope == Scope::Unread);
-    screen.click_control(Id::new("rail-home"));
+    screen.click_control(Id::unique("rail-home"));
     assert!(screen.chat.app.scope == Scope::Home);
     assert!(
         screen
@@ -338,7 +338,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let observer_invite = screen.invite(true);
     let mut reader = Screen::new(&observer);
     reader.until("Daemon connected");
-    reader.click_control(Id::new(panels::CREATE_MENU));
+    reader.click_control(Id::unique(panels::CREATE_MENU));
     reader.click("Join by invitation");
     reader.until("Join a channel");
     reader.input(&loopback_ticket(&observer_invite));
@@ -349,7 +349,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.input("First line");
     screen.key(Key::Enter, Modifiers::SHIFT);
     screen.input("Second line");
-    screen.click_control(Id::new("send-message"));
+    screen.click_control(Id::unique("send-message"));
     screen.until("Second line");
     reader.until("Second line");
     let sent: api::HistoryPage = owner_api
@@ -419,12 +419,12 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             .is_some_and(|stream| stream.sub.is_none())
     );
 
-    screen.click_control(Id::new("global-search"));
+    screen.click_control(Id::unique("global-search"));
     screen.until("Search across conversations");
     screen.input("SMOKE TESTS PASSED");
     screen.key(Key::Enter, Modifiers::NONE);
     screen.until("Smoke tests passed");
-    screen.click_control(Id::new(("search-results", nested.items[0].id.as_str())));
+    screen.click_control(Id::unique(("search-results", nested.items[0].id.as_str())));
     screen.until("Release workflow  /  release  /  build");
     assert_eq!(
         screen.chat.app.stream.as_ref().unwrap().sub.as_ref(),
@@ -467,12 +467,12 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         Some(&nested.items[0].id)
     );
     screen.click("Reply in thread");
-    screen.click_control(Id::new("send-thread-reply").with(("format", "Bold")));
+    screen.click_control(Id::unique("send-thread-reply").with(("format", "Bold")));
     screen.input("Verified");
     screen.key(Key::ArrowRight, Modifiers::NONE);
     screen.key(Key::ArrowRight, Modifiers::NONE);
     screen.input(" from the discussion");
-    screen.click_control(Id::new("send-thread-reply"));
+    screen.click_control(Id::unique("send-thread-reply"));
     screen.until("Verified from the discussion");
     assert!(
         screen
@@ -497,7 +497,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         .unwrap();
     assert_eq!(thread.replies.len(), 2);
     assert_eq!(thread.replies[1].text, "**Verified** from the discussion");
-    screen.click_control(Id::new("close-thread"));
+    screen.click_control(Id::unique("close-thread"));
 
     owner_api
         .call(&Request::MessageReact {
@@ -567,9 +567,9 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         "Can you check this build?",
         Some(sub.clone()),
     );
-    reader.click_control(Id::new("rail-mentions"));
+    reader.click_control(Id::unique("rail-mentions"));
     reader.until("Mention in a sub-channel");
-    reader.click_control(Id::new(("mention-results", incoming.id.as_str())));
+    reader.click_control(Id::unique(("mention-results", incoming.id.as_str())));
     reader.until("Can you check this build?");
     assert_eq!(
         reader.chat.app.stream.as_ref().unwrap().sub.as_ref(),
@@ -594,7 +594,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     for id in [&next.id, &incoming.id, &after_mention.id] {
         assert!(reader.chat.app.timeline.item(id).is_some());
     }
-    reader.click_control(Id::new("rail-mentions"));
+    reader.click_control(Id::unique("rail-mentions"));
     reader.until("No unread mentions.");
     reader.key(Key::Escape, Modifiers::NONE);
     reader.paint(Vec::new());
@@ -686,7 +686,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         })
         .unwrap();
 
-    screen.click_control(Id::new("conversation-details"));
+    screen.click_control(Id::unique("conversation-details"));
     screen.click("Tasks");
     screen.until("Review the release fixture");
     screen.click("Leases");
@@ -695,7 +695,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.until("Permanent observer");
     let agent = agent_key.to_string();
     screen.until(short(&agent));
-    screen.click_control(Id::new(("member-options", Some(agent.as_str()))));
+    screen.click_control(Id::unique(("member-options", Some(agent.as_str()))));
     screen.click("Remove member…");
     screen.until("Remove a member");
     screen.click("Remove member");
@@ -764,7 +764,7 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
         stream: stream.clone(),
         reply_to: None,
     };
-    let send_button = Id::new("send-message");
+    let send_button = Id::unique("send-message");
     screen.until("Message #");
     assert!(!screen.ctx.read_response(send_button).unwrap().enabled());
 
@@ -824,7 +824,7 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
         .stage_image(thread_destination.clone(), reply_path);
     screen.until("thread-image.png");
     screen.input("Image with a caption");
-    screen.click_control(Id::new("send-thread-reply"));
+    screen.click_control(Id::unique("send-thread-reply"));
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         screen.paint(Vec::new());
@@ -851,7 +851,7 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(screen.chat.app.drafts[&thread_destination].image.is_none());
-    screen.click_control(Id::new("close-thread"));
+    screen.click_control(Id::unique("close-thread"));
 
     api.call(&Request::Stop).unwrap();
 }
@@ -884,7 +884,7 @@ fn clicking_offline_status_retries_before_the_next_poll() {
     screen.chat.workspace_poll.due = Some(Instant::now() + Duration::from_secs(60));
     let mut api = start(&runtime, &paths);
     assert!(!screen.chat.app.online);
-    screen.click_control(Id::new(panels::DAEMON_STATUS));
+    screen.click_control(Id::unique(panels::DAEMON_STATUS));
     screen.until("Daemon connected");
     assert!(screen.chat.app.online);
     api.call(&Request::Stop).unwrap();
@@ -957,7 +957,7 @@ fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
         .unwrap();
     let mut screen = Screen::new(&paths);
     screen.until("Daemon connected");
-    screen.click_control(Id::new(panels::IDENTITY_BUTTON));
+    screen.click_control(Id::unique(panels::IDENTITY_BUTTON));
     screen.until("No display name");
 
     screen.click("How others see you");

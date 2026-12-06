@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use airc_daemon::api::{self, Contract, Member, Subchannel, Task, TaskState};
 use egui::{
-    Align, Align2, CursorIcon, FontId, Id, Layout, Rect, RichText, ScrollArea, Sense, TextEdit, Ui,
-    WidgetInfo, WidgetType, pos2, vec2,
+    Align, Align2, CursorIcon, FontId, Id, Layout, Rect, RichText, Role, ScrollArea, Sense,
+    TextEdit, Ui, WidgetInfo, pos2, vec2,
 };
 
 use crate::daemon::{Detail, Details, Group, Stream};
@@ -76,7 +76,7 @@ pub(crate) fn rail(
             (Scope::Unread, Icon::Unread, "Unread", "rail-unread", unread),
         ] {
             if icon
-                .destination(ui, Id::new(id), label, scope == view, badge)
+                .destination(ui, Id::unique(id), label, scope == view, badge)
                 .clicked()
             {
                 action = Some(RailAction::Scope(view));
@@ -85,7 +85,7 @@ pub(crate) fn rail(
         if Icon::Mention
             .destination(
                 ui,
-                Id::new("rail-mentions"),
+                Id::unique("rail-mentions"),
                 "Mentions",
                 mentions.0,
                 mentions.1,
@@ -103,19 +103,25 @@ pub(crate) fn rail(
         if let Some(next) = ui
             .add_enabled_ui(online, |ui| {
                 Icon::Compose
-                    .menu(ui, Id::new(CREATE_MENU), "New conversation", true, |ui| {
-                        for (label, next) in [
-                            ("New channel", NavAction::Create),
-                            ("Join by invitation", NavAction::Join),
-                            ("New direct message", NavAction::Direct),
-                        ] {
-                            if ui.button(label).clicked() {
-                                ui.close();
-                                return Some(next);
+                    .menu(
+                        ui,
+                        Id::unique(CREATE_MENU),
+                        "New conversation",
+                        true,
+                        |ui| {
+                            for (label, next) in [
+                                ("New channel", NavAction::Create),
+                                ("Join by invitation", NavAction::Join),
+                                ("New direct message", NavAction::Direct),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    ui.close();
+                                    return Some(next);
+                                }
                             }
-                        }
-                        None
-                    })
+                            None
+                        },
+                    )
                     .flatten()
             })
             .inner
@@ -135,11 +141,10 @@ fn identity_button(ui: &mut Ui, me: Option<(&str, Option<&str>)>) -> egui::Respo
         Sense::hover()
     };
     let response = ui
-        .interact(rect, Id::new(IDENTITY_BUTTON), sense)
+        .interact(rect, Id::unique(IDENTITY_BUTTON), sense)
         .on_hover_cursor(CursorIcon::PointingHand);
-    response.widget_info(|| {
-        WidgetInfo::labeled(WidgetType::Button, me.is_some(), "Profile and preferences")
-    });
+    response
+        .widget_info(|| WidgetInfo::labeled(Role::Button, me.is_some(), "Profile and preferences"));
     let Some((identity, name)) = me else {
         Icon::Person.paint(ui.painter(), rect.center(), 19.0, MUTED);
         return response;
@@ -172,7 +177,7 @@ pub(crate) fn filter_field(ui: &mut Ui, filter: &mut String, shortcuts: bool) ->
                 let remaining = if clear { 29.0 } else { 1.0 };
                 let field = ui.add(
                     TextEdit::singleline(filter)
-                        .id(Id::new(FILTER_ID))
+                        .id(Id::unique(FILTER_ID))
                         .frame(egui::Frame::NONE)
                         .desired_width((ui.available_width() - remaining).max(20.0))
                         .hint_text("Find a conversation…"),
@@ -193,7 +198,7 @@ pub(crate) fn filter_field(ui: &mut Ui, filter: &mut String, shortcuts: bool) ->
                         || Icon::Close
                             .button(
                                 ui,
-                                Id::new("clear-filter"),
+                                Id::unique("clear-filter"),
                                 "Clear conversation filter",
                                 true,
                                 false,
@@ -414,12 +419,7 @@ impl Sidebar {
                             let id = ui.make_persistent_id(("conversation", target));
                             let response = ui.interact(rect, id, Sense::click());
                             response.widget_info(|| {
-                                WidgetInfo::selected(
-                                    WidgetType::SelectableLabel,
-                                    true,
-                                    active,
-                                    title,
-                                )
+                                WidgetInfo::selected(Role::Button, true, active, title)
                             });
                             if active || response.hovered() || response.has_focus() {
                                 ui.painter().rect_filled(
@@ -649,11 +649,9 @@ impl Inspector {
                             }
                         }
                         let title = ui
-                            .interact(placed.title, ui.id().with("title"), Sense::click())
+                            .interact(placed.title, ui.scope_id().with("title"), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand);
-                        title.widget_info(|| {
-                            WidgetInfo::labeled(WidgetType::Button, true, &row.title)
-                        });
+                        title.widget_info(|| WidgetInfo::labeled(Role::Button, true, &row.title));
                         if title.clicked() {
                             action = Some(InfoAction::Inspect(row.title.clone(), row.full.clone()));
                         }
@@ -668,7 +666,7 @@ impl Inspector {
                                     .max_rect(menu)
                                     .layout(Layout::right_to_left(Align::Center)),
                                 |ui| {
-                                    let id = Id::new(("member-options", row.copy.as_deref()));
+                                    let id = Id::unique(("member-options", row.copy.as_deref()));
                                     Icon::More.menu(ui, id, "Member actions", reveal, |ui| {
                                         if let Some(key) = &row.copy
                                             && ui.button("Copy identity").clicked()
@@ -918,7 +916,7 @@ pub(crate) fn empty(ui: &mut Ui, heading: &str, description: &str) {
 /// The row is offset by its width in the previous frame; a frame whose width
 /// differs is discarded and laid out again.
 pub(crate) fn centered_actions(ui: &mut Ui, primary: &str, secondary: &str) -> (bool, bool) {
-    let id = ui.id().with("centered-actions");
+    let id = ui.scope_id().with("centered-actions");
     let previous = ui.ctx().data(|data| data.get_temp::<f32>(id));
     ui.horizontal(|ui| {
         ui.add_space(((ui.available_width() - previous.unwrap_or(0.0)) / 2.0).max(0.0));
@@ -951,9 +949,9 @@ pub(crate) fn status(ui: &Ui, rect: Rect, online: bool) -> bool {
             pos2(origin.x - 7.0, rect.center().y - 11.0),
             pos2(rect.right() + 3.0, rect.center().y + 11.0),
         );
-        let response = ui.interact(hit, Id::new(DAEMON_STATUS), Sense::click());
+        let response = ui.interact(hit, Id::unique(DAEMON_STATUS), Sense::click());
         response.widget_info(|| {
-            WidgetInfo::labeled(WidgetType::Button, true, "Daemon offline. Retry connection")
+            WidgetInfo::labeled(Role::Button, true, "Daemon offline. Retry connection")
         });
         if response.hovered() || response.has_focus() {
             painter.rect_filled(hit, 5.0, HOVER);

@@ -3,8 +3,8 @@
 mod picker;
 
 use egui::{
-    Align2, CursorIcon, FontId, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
-    WidgetInfo, WidgetType, vec2,
+    Align2, CursorIcon, FontId, Id, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui,
+    WidgetInfo, vec2,
 };
 
 use crate::icons::Icon;
@@ -30,12 +30,7 @@ pub(crate) fn button(
         let (_, rect) = ui.allocate_space(vec2(width, PILL_HEIGHT));
         let response = ui.interact(rect, id, Sense::click());
         response.widget_info(|| {
-            WidgetInfo::selected(
-                WidgetType::Button,
-                enabled,
-                selected,
-                format!("{emoji} {count}"),
-            )
+            WidgetInfo::selected(Role::Button, enabled, selected, format!("{emoji} {count}"))
         });
         let color = paint_pill(ui, &response, selected);
         let icon = Rect::from_center_size(
@@ -57,8 +52,7 @@ pub(crate) fn button(
 pub(crate) fn add(ui: &mut Ui, id: Id) -> Response {
     let (_, rect) = ui.allocate_space(vec2(31.0, PILL_HEIGHT));
     let response = ui.interact(rect, id, Sense::click());
-    response
-        .widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "Add reaction"));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), "Add reaction"));
     let selected = egui::Popup::is_id_open(ui.ctx(), id.with("popup"));
     let color = paint_pill(ui, &response, selected);
     Icon::React.paint(ui.painter(), rect.center(), ICON_SIZE, color);
@@ -75,8 +69,7 @@ pub(crate) fn overflow(ui: &mut Ui, hidden: usize) -> Response {
         ui.make_persistent_id("more-reactions"),
         Sense::click(),
     );
-    response
-        .widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "More reactions"));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), "More reactions"));
     let color = paint_pill(ui, &response, false);
     ui.painter().text(
         rect.center(),
@@ -161,7 +154,7 @@ mod macos {
     }
 
     pub(super) fn texture(ctx: &Context, value: &str) -> Option<TextureHandle> {
-        let id = Id::new("color-emoji-cache");
+        let id = Id::unique("color-emoji-cache");
         if let Some(cached) = ctx.data_mut(|data| {
             data.get_temp_mut_or_default::<EmojiCache>(id)
                 .entries
@@ -237,9 +230,9 @@ mod macos {
         fn native_emoji_raster_retains_color_and_alpha() {
             for emoji in ["🎉", "👍", "❤", "👩‍💻"] {
                 let image = rasterize(emoji).unwrap_or_else(|| panic!("missing glyph for {emoji}"));
-                assert!(image.pixels.iter().any(|pixel| pixel.a() == 0), "{emoji}");
+                assert!(image.pixels().iter().any(|pixel| pixel.a() == 0), "{emoji}");
                 assert!(
-                    image.pixels.iter().any(|pixel| {
+                    image.pixels().iter().any(|pixel| {
                         pixel.a() > 160
                             && (pixel.r().abs_diff(pixel.g()) > 12
                                 || pixel.r().abs_diff(pixel.b()) > 12)
