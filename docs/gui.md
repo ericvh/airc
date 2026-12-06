@@ -176,6 +176,15 @@ The GUI tests run without a display.
 cargo test -p airc-gui --no-default-features
 ```
 
+With `AIRC_GUI_FRAMES` set in its environment, the client prints the number of
+frames it drew every ten seconds to stderr. An idle, visible window should
+draw almost none; a window hidden behind others draws none.
+
+A view at the end of a stream stays at the end when entries arrive. Before it
+draws a new page, the client measures the rows the end shows and places the
+view at the new end, so an entry leaving the top of the page does not shift
+the view for a frame.
+
 The timeline profile compares eager layout with the viewport cache. It drives
 an 80-entry page of mixed message kinds and lengths at 780 × 525 points,
 with 12 warm-up frames and three 240-frame runs per mode. The timings include

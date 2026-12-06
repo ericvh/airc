@@ -275,3 +275,67 @@ fn profile_timeline() {
         }
     }
 }
+
+/// Draws a frame and returns where text containing `needle` was painted:
+/// the top of its first line, if it is on screen.
+fn painted_at(ctx: &Context, timeline: &mut Timeline, index: usize, needle: &str) -> Option<f32> {
+    let mut output = ctx.run_ui(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(780.0, 525.0))),
+            time: Some(index as f64 / 60.0),
+            ..Default::default()
+        },
+        |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                timeline.show(ui, &HashMap::new(), true, None);
+            });
+        },
+    );
+    output.textures_delta.clear();
+    fn find(shape: &egui::Shape, needle: &str) -> Option<f32> {
+        match shape {
+            egui::Shape::Text(text) if text.galley.job.text.contains(needle) => Some(text.pos.y),
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, needle)),
+            _ => None,
+        }
+    }
+    output
+        .shapes
+        .iter()
+        .find_map(|clipped| find(&clipped.shape, needle))
+}
+
+#[test]
+fn an_arriving_message_is_drawn_at_its_final_place_from_its_first_frame() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    let mut page = fixture(40);
+    timeline.accept(page.clone());
+    for i in 0..12 {
+        frame(&ctx, &mut timeline, i, 0.0);
+    }
+    assert!(timeline.at_end);
+
+    let mut arrived = page.items.last().unwrap().clone();
+    arrived.position += 1;
+    arrived.id = "message-arrived".into();
+    arrived.author = "another identity".into();
+    arrived.text = "A long report line.\n".repeat(6);
+    page.items.push(arrived);
+    // The page keeps the latest entries: the oldest leaves its top.
+    page.items.remove(0);
+    timeline.accept(page);
+    let places: Vec<Option<f32>> = (12..20)
+        .map(|i| painted_at(&ctx, &mut timeline, i, "A long report line."))
+        .collect();
+    assert!(timeline.at_end);
+    assert!(
+        places[0].is_some(),
+        "the new message is on screen: {places:?}"
+    );
+    assert!(
+        places.windows(2).all(|pair| pair[0] == pair[1]),
+        "the new message moved after its first frame: {places:?}"
+    );
+}

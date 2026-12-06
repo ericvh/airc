@@ -29,6 +29,10 @@ pub(crate) struct Timeline {
     jump: Option<Jump>,
     highlight: Option<String>,
     start_at_end: bool,
+    /// Set when a new page arrives while the view is at the end: the next
+    /// frame places the view at the new end before drawing, so rows that
+    /// leave the top of the page do not shift it for a frame.
+    pin_end: bool,
     #[cfg(test)]
     eager: bool,
     #[cfg(test)]
@@ -100,6 +104,7 @@ impl Default for Timeline {
             jump: None,
             highlight: None,
             start_at_end: true,
+            pin_end: false,
             #[cfg(test)]
             eager: false,
             #[cfg(test)]
@@ -169,6 +174,7 @@ impl Timeline {
         self.activity = activity;
         self.chronology = chronology;
         self.reindex();
+        self.pin_end = self.at_end && self.jump.is_none();
         if let Some((position, intra)) = anchor {
             let index = self.page.as_ref().map_or(0, |page| {
                 page.items.partition_point(|m| m.position < position)
@@ -213,6 +219,77 @@ impl Timeline {
         }
     }
 
+    /// Lays out the row at `index` if it has no layout yet, and fits its
+    /// image previews. True if its height may have changed.
+    fn measure(
+        &mut self,
+        ui: &Ui,
+        index: usize,
+        names: &HashMap<String, String>,
+        previews: Option<&previews::View<'_>>,
+    ) -> bool {
+        let Some(page) = &self.page else {
+            return false;
+        };
+        let message = &page.items[index];
+        let mut measured = false;
+        if let Entry::Vacant(row) = self.rows.entry(message.position) {
+            let name = names.get(&message.author).map(String::as_str);
+            row.insert(
+                Row::layout(
+                    ui,
+                    message,
+                    name,
+                    self.width,
+                    self.chronology[index].continued,
+                    &self.zone,
+                )
+                .with_activity(self.activity.get(&message.id), names),
+            );
+            measured = true;
+            #[cfg(test)]
+            {
+                self.builds += 1;
+            }
+        }
+        if let Some(view) = previews {
+            measured |= self
+                .rows
+                .get_mut(&message.position)
+                .is_some_and(|row| row.fit_previews(message, view));
+        }
+        measured
+    }
+
+    /// Measures the rows a view pinned to the end shows, from the last
+    /// upwards, so that the end it sticks to is exact before it moves.
+    fn measure_end(
+        &mut self,
+        ui: &Ui,
+        height: f32,
+        names: &HashMap<String, String>,
+        previews: Option<&previews::View<'_>>,
+    ) {
+        let count = self.page.as_ref().map_or(0, |page| page.items.len());
+        let mut measured = false;
+        let mut filled = 0.0;
+        for index in (0..count).rev() {
+            measured |= self.measure(ui, index, names, previews);
+            filled += self.chronology[index].divider_height()
+                + self
+                    .page
+                    .as_ref()
+                    .and_then(|page| self.rows.get(&page.items[index].position))
+                    .map_or(ESTIMATE, |row| row.height);
+            if filled > height + OVERSCAN {
+                break;
+            }
+        }
+        if measured {
+            self.reindex();
+        }
+    }
+
     fn row_top(&self, index: usize) -> f32 {
         self.offsets[index]
             + self
@@ -246,6 +323,9 @@ impl Timeline {
             self.names_changed();
         }
         let viewport_height = ui.available_height();
+        if (self.at_end && self.jump.is_none()) || self.start_at_end {
+            self.measure_end(ui, viewport_height, names, previews.as_ref());
+        }
         let mut scroll = ScrollArea::vertical()
             .id_salt("timeline")
             .auto_shrink([false, false])
@@ -259,6 +339,9 @@ impl Timeline {
             };
             scroll = scroll.vertical_scroll_offset(offset);
             self.start_at_end = self.page.is_none();
+        } else if std::mem::take(&mut self.pin_end) {
+            self.next_offset = None;
+            scroll = scroll.vertical_scroll_offset((self.total() - viewport_height).max(0.0));
         } else if let Some(offset) = self.next_offset.take() {
             scroll = scroll.vertical_scroll_offset(offset.max(0.0));
         }
@@ -280,35 +363,8 @@ impl Timeline {
                 visible
             };
             let mut measured = false;
-            if let Some(page) = &self.page {
-                for index in visible.clone() {
-                    let message = &page.items[index];
-                    if let Entry::Vacant(row) = self.rows.entry(message.position) {
-                        let name = names.get(&message.author).map(String::as_str);
-                        row.insert(
-                            Row::layout(
-                                ui,
-                                message,
-                                name,
-                                width,
-                                self.chronology[index].continued,
-                                &self.zone,
-                            )
-                            .with_activity(self.activity.get(&message.id), names),
-                        );
-                        measured = true;
-                        #[cfg(test)]
-                        {
-                            self.builds += 1;
-                        }
-                    }
-                    if let Some(view) = previews.as_ref() {
-                        measured |= self
-                            .rows
-                            .get_mut(&message.position)
-                            .is_some_and(|row| row.fit_previews(message, view));
-                    }
-                }
+            for index in visible.clone() {
+                measured |= self.measure(ui, index, names, previews.as_ref());
             }
             if measured {
                 self.reindex();

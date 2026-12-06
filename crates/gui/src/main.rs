@@ -50,6 +50,10 @@ fn main() -> eframe::Result {
                 paths,
                 saved: settings,
                 window: settings.window,
+                frames: std::env::var_os("AIRC_GUI_FRAMES").map(|_| FrameCount {
+                    since: std::time::Instant::now(),
+                    frames: 0,
+                }),
             }))
         }),
     )
@@ -73,6 +77,32 @@ struct Native {
     /// Size of the window when it last was neither maximized nor full
     /// screen.
     window: Window,
+    /// Frames drawn since the last report, with `AIRC_GUI_FRAMES` set.
+    frames: Option<FrameCount>,
+}
+
+/// Counts drawn frames and reports them on stderr every ten seconds.
+struct FrameCount {
+    since: std::time::Instant,
+    frames: u64,
+}
+
+impl FrameCount {
+    const PERIOD: std::time::Duration = std::time::Duration::from_secs(10);
+
+    fn tick(&mut self) {
+        self.frames += 1;
+        let elapsed = self.since.elapsed();
+        if elapsed >= Self::PERIOD {
+            eprintln!(
+                "airc-gui: {} frames in {:.1} s",
+                self.frames,
+                elapsed.as_secs_f64()
+            );
+            self.frames = 0;
+            self.since = std::time::Instant::now();
+        }
+    }
 }
 
 impl eframe::App for Native {
@@ -89,6 +119,9 @@ impl eframe::App for Native {
             self.window = Window::of([size.x, size.y]);
         }
         self.chat.show(ui);
+        if let Some(frames) = &mut self.frames {
+            frames.tick();
+        }
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
