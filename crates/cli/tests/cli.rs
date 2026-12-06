@@ -86,8 +86,16 @@ fn subchannel_commands_preserve_subscriptions_and_independent_cursors() {
         })
     });
     assert_eq!(bob.json(&tagged)["items"], serde_json::json!([]));
+    let subscribe = [
+        "subchannel",
+        "subscribe",
+        &channel,
+        "proj.*",
+        "--idem",
+        "00000000000000000000000000000012",
+    ];
     assert_eq!(
-        bob.json(&["subchannel", "subscribe", &channel, "proj.*"])["patterns"],
+        bob.json(&subscribe)["patterns"],
         serde_json::json!(["proj.*"])
     );
     let received = bob.until(&tagged, |value| value["items"][0]["id"] == written);
@@ -116,7 +124,18 @@ fn subchannel_commands_preserve_subscriptions_and_independent_cursors() {
     alice.json(&["subchannel", "reopen", &channel, &root]);
     alice.json(&["message", "send", &channel, "new", "--sub", &sub]);
     bob.until(&tagged, |value| value["items"][0]["text"] == "new");
+    bob.json(&["subchannel", "subscribe", &channel, &sub]);
+    assert_eq!(
+        bob.json(&["subchannel", "subscriptions", &channel])["patterns"],
+        serde_json::json!([sub])
+    );
     bob.json(&["subchannel", "subscribe", &channel]);
+    bob.stop();
+    bob.start();
+    assert_eq!(
+        bob.json(&subscribe)["patterns"],
+        serde_json::json!(["proj.*"])
+    );
     assert_eq!(
         bob.json(&["subchannel", "subscriptions", &channel])["patterns"],
         serde_json::json!([])

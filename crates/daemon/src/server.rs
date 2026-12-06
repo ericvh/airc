@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use airc_crypto::{Entropy, OsEntropy, PublicKey, Registry};
 use airc_net::PeerId;
 use airc_net::iroh::{Config, Relays, Transport};
-use airc_node::{Item, Node};
+use airc_node::{Item, Node, Subscription};
 use airc_proto::{
     AclOp, Body, ChannelId, Content, HistoryAccess, IdemKey, Mention, MentionTarget, MsgId,
     Observer, ParticipantKind, SubChange, SubOp, TransportKind,
@@ -209,6 +209,18 @@ type Scan = std::collections::BTreeMap<ChannelId, (u64, Vec<api::Addressed>)>;
 
 fn message(text: &str) -> Result<airc_proto::MsgId, api::Error> {
     text::parse_message(text).ok_or_else(|| api::Error::argument("message"))
+}
+
+fn subscription_out(patterns: BTreeSet<Subscription>) -> api::Subscriptions {
+    api::Subscriptions {
+        patterns: patterns
+            .into_iter()
+            .map(|pattern| match pattern {
+                Subscription::Pattern(path) => path,
+                Subscription::Exact(id) => text::message(&id),
+            })
+            .collect(),
+    }
 }
 
 fn contract_out(contract: airc_node::Contract) -> api::Contract {
@@ -1218,22 +1230,30 @@ impl Shared {
             Request::SubchannelSubscribe {
                 channel: token,
                 patterns,
+                idem: key,
             } => {
                 let id = channel(&token)?;
-                let mut core = self.core();
-                core.node
-                    .set_subscriptions(me, &id, patterns.into_iter().collect())?;
-                result(api::Subscriptions {
-                    patterns: core.node.subscriptions(me, &id),
-                })
+                let patterns = patterns
+                    .into_iter()
+                    .map(|pattern| {
+                        if pattern.starts_with("msg:") {
+                            message(&pattern).map(Subscription::Exact)
+                        } else {
+                            Ok(Subscription::Pattern(pattern))
+                        }
+                    })
+                    .collect::<Result<_, _>>()?;
+                let accepted =
+                    self.core()
+                        .node
+                        .set_subscriptions(me, &id, idem(key.as_deref())?, patterns)?;
+                result(subscription_out(accepted))
             }
             Request::SubchannelSubscriptions { channel: token } => {
                 let id = channel(&token)?;
                 let mut core = self.core();
                 core.node.members(&id)?;
-                result(api::Subscriptions {
-                    patterns: core.node.subscriptions(me, &id),
-                })
+                result(subscription_out(core.node.subscriptions(me, &id)))
             }
             Request::MessageSend {
                 channel: token,

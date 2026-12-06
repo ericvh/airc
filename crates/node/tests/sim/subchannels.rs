@@ -1,0 +1,448 @@
+use super::*;
+use airc_node::Subscription;
+
+#[test]
+fn subchannel_patterns_notify_unsubscribed_readers_and_allow_late_catch_up() {
+    let mut world = World::new(221);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol", "dan"]);
+    let [(a, alice), (b, bob), (c, carol), (d, dan)] = parties.as_slice() else {
+        unreachable!();
+    };
+    world
+        .node(b)
+        .set_subscriptions(
+            bob,
+            &channel,
+            idem(20),
+            [Subscription::Pattern("project.*".into())].into(),
+        )
+        .unwrap();
+    let parent = world
+        .node(a)
+        .create_subchannel(
+            alice,
+            &channel,
+            None,
+            "project".into(),
+            String::new(),
+            idem(30),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    assert!(
+        world
+            .node(b)
+            .subchannels(bob, &channel)
+            .unwrap()
+            .iter()
+            .any(|s| s.id == parent)
+    );
+    let sub = world
+        .node(a)
+        .create_subchannel(
+            alice,
+            &channel,
+            Some(parent.clone()),
+            "build".into(),
+            "Build logs".into(),
+            idem(31),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+
+    let message = Body::Chat {
+        content: Content {
+            text: "Build complete".into(),
+            mentions: vec![Mention {
+                target: MentionTarget::Identity(carol.clone()),
+                span: None,
+            }],
+            attachments: Vec::new(),
+        },
+        reply_to: None,
+    };
+    let first = world
+        .node(a)
+        .author_in(
+            alice,
+            &channel,
+            Some(&sub),
+            message.clone(),
+            Some(idem(32)),
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(
+        world
+            .node(a)
+            .author_in(alice, &channel, Some(&sub), message, Some(idem(32)), NOW,)
+            .unwrap(),
+        first
+    );
+    world.settle();
+    assert_eq!(
+        world
+            .node(b)
+            .read_in(bob, &channel, Some(&sub), 0, 10)
+            .unwrap()[0]
+            .id,
+        first
+    );
+    assert!(world.node(c).export(&channel, &first).is_none());
+    assert!(world.node(d).export(&channel, &first).is_none());
+    let notices: Vec<_> = world
+        .node(c)
+        .read(carol, &channel, 0, 20)
+        .unwrap()
+        .into_iter()
+        .filter(|item| matches!(item.body, Body::SubMention { .. }))
+        .collect();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].addressed);
+    assert_eq!(notices[0].body.refers_to(), Some(&first));
+    assert_eq!(world.node(c).subchannels(carol, &channel).unwrap().len(), 2);
+    assert!(
+        world
+            .node(d)
+            .read(dan, &channel, 0, 20)
+            .unwrap()
+            .into_iter()
+            .all(|item| !matches!(item.body, Body::SubMention { .. }))
+    );
+
+    world
+        .node(d)
+        .set_subscriptions(
+            dan,
+            &channel,
+            idem(21),
+            [Subscription::Pattern("project.build".into())].into(),
+        )
+        .unwrap();
+    world.settle();
+    let items = world
+        .node(d)
+        .read_in(dan, &channel, Some(&sub), 0, 10)
+        .unwrap();
+    assert_eq!(items[0].id, first);
+    world
+        .node(d)
+        .ack_in(dan, &channel, Some(&sub), items[0].position);
+    assert_eq!(world.node(d).cursor(dan, &channel), 0);
+    assert_eq!(world.node(d).cursor_in(dan, &channel, Some(&sub)), 1);
+
+    world
+        .node(a)
+        .edit_subchannel(
+            alice,
+            &channel,
+            &parent,
+            airc_proto::SubChange::Archive(true),
+            idem(33),
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(
+        world.node(a).author_in(
+            alice,
+            &channel,
+            Some(&sub),
+            Body::Chat {
+                content: Content::text("no"),
+                reply_to: None
+            },
+            Some(idem(34)),
+            NOW,
+        ),
+        Err(Error::ArchivedSubchannel)
+    );
+    world.settle();
+    let state = world.node(a).subchannels(alice, &channel).unwrap();
+    assert_eq!(world.node(d).subchannels(dan, &channel).unwrap(), state);
+    assert!(state.iter().all(|s| s.archived));
+}
+
+#[test]
+fn exact_subscriptions_fetch_a_pathless_subchannel_and_its_child() {
+    let mut world = World::new(556);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let [(a, alice), (b, bob)] = parties.as_slice() else {
+        unreachable!()
+    };
+    for n in 20..22 {
+        world
+            .node(a)
+            .create_subchannel(
+                alice,
+                &channel,
+                None,
+                "ops".into(),
+                String::new(),
+                idem(n),
+                NOW,
+            )
+            .unwrap();
+    }
+    world.settle();
+    let subs = world.node(a).subchannels(alice, &channel).unwrap();
+    let winner = &subs.iter().find(|s| s.path.is_some()).unwrap().id;
+    let loser = &subs.iter().find(|s| s.path.is_none()).unwrap().id;
+    let child = world
+        .node(a)
+        .create_subchannel(
+            alice,
+            &channel,
+            Some(loser.clone()),
+            "ci".into(),
+            String::new(),
+            idem(22),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    assert!(
+        world
+            .node(b)
+            .subchannel(bob, &channel, &child)
+            .unwrap()
+            .path
+            .is_none()
+    );
+
+    let mut messages = Vec::new();
+    for (n, sub) in [winner, loser, &child].into_iter().enumerate() {
+        let message = Body::Chat {
+            content: Content::text("ready"),
+            reply_to: None,
+        };
+        messages.push(
+            world
+                .node(a)
+                .author_in(
+                    alice,
+                    &channel,
+                    Some(sub),
+                    message,
+                    Some(idem(23 + n as u64)),
+                    NOW,
+                )
+                .unwrap(),
+        );
+    }
+    world
+        .node(b)
+        .set_subscriptions(
+            bob,
+            &channel,
+            idem(26),
+            [
+                Subscription::Exact(loser.clone()),
+                Subscription::Exact(child.clone()),
+            ]
+            .into(),
+        )
+        .unwrap();
+    world.settle();
+    assert!(world.node(b).export(&channel, &messages[0]).is_none());
+    assert_eq!(
+        world
+            .node(b)
+            .read_in(bob, &channel, Some(loser), 0, 10)
+            .unwrap()[0]
+            .id,
+        messages[1]
+    );
+    assert_eq!(
+        world
+            .node(b)
+            .read_in(bob, &channel, Some(&child), 0, 10)
+            .unwrap()[0]
+            .id,
+        messages[2]
+    );
+}
+
+#[test]
+fn pending_key_deliveries_preserve_tagged_positions_on_replay() {
+    let mut world = World::new(557);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let (_, carol) = world.add("carol");
+    let channel = world
+        .node(&a)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
+        .unwrap();
+    let genesis = world.node(&a).read(&alice, &channel, 0, 1).unwrap()[0]
+        .id
+        .clone();
+    let sub = world
+        .node(&a)
+        .create_subchannel(
+            &alice,
+            &channel,
+            None,
+            "ops".into(),
+            String::new(),
+            idem(2),
+            NOW,
+        )
+        .unwrap();
+    let write = |world: &mut World, n, text| {
+        world
+            .node(&a)
+            .author_in(
+                &alice,
+                &channel,
+                Some(&sub),
+                Body::Chat {
+                    content: Content::text(text),
+                    reply_to: None,
+                },
+                Some(idem(n)),
+                NOW,
+            )
+            .unwrap()
+    };
+    let older = write(&mut world, 3, "older");
+    let next_epoch = world.grant(
+        &a,
+        &alice,
+        &channel,
+        &carol,
+        Role::Reader,
+        HistoryAccess::FromGrant,
+    );
+    let newer = write(&mut world, 4, "newer");
+    world.grant(
+        &a,
+        &alice,
+        &channel,
+        &bob,
+        Role::Reader,
+        HistoryAccess::FromGrant,
+    );
+    world.node(&b).join(&channel);
+    world.settle();
+    world
+        .node(&b)
+        .set_subscriptions(
+            &bob,
+            &channel,
+            idem(5),
+            [Subscription::Exact(sub.clone())].into(),
+        )
+        .unwrap();
+    for id in [&older, &newer] {
+        let signed = world.node(&a).export(&channel, id).unwrap();
+        world.inject(&a, &b, &Wire::Envelopes(vec![signed]));
+        assert!(world.node(&b).export(&channel, id).is_some());
+    }
+    assert!(
+        world
+            .node(&b)
+            .read_in(&bob, &channel, Some(&sub), 0, 10)
+            .unwrap()
+            .is_empty()
+    );
+
+    let registry = Registry::default();
+    let anchor = world.grant(
+        &a,
+        &alice,
+        &channel,
+        &bob,
+        Role::Writer,
+        HistoryAccess::FromGrant,
+    );
+    let anchor = world.node(&a).export(&channel, &anchor).unwrap();
+    let anchor_seq = Envelope::open(&anchor, &registry).unwrap().envelope.seq;
+    let mut entropy = SeededEntropy::new(b"key deliveries");
+    for (seq, epoch) in (anchor_seq + 1..).zip([&next_epoch, &genesis]) {
+        let signed = world.node(&a).export(&channel, epoch).unwrap();
+        let envelope = Envelope::open(&signed, &registry).unwrap().envelope;
+        let Body::Acl(op) = envelope.body else {
+            unreachable!()
+        };
+        let wrap = op
+            .keys()
+            .unwrap()
+            .wraps
+            .iter()
+            .find(|wrap| wrap.recipient == alice)
+            .unwrap();
+        let original_slot = Slot {
+            channel: &channel,
+            author: &alice,
+            seq: envelope.seq,
+        };
+        let keys = wrap
+            .open(original_slot, &kem("alice").0, &registry)
+            .unwrap()
+            .fresh
+            .unwrap();
+        let delivery_slot = Slot {
+            channel: &channel,
+            author: &alice,
+            seq,
+        };
+        let update = KeyUpdate {
+            fresh: false,
+            wraps: vec![
+                Wrap::seal(
+                    delivery_slot,
+                    &bob,
+                    &kem("bob").1,
+                    &KeyBundle {
+                        fresh: None,
+                        earlier: vec![(epoch.clone(), keys)],
+                    },
+                    &registry,
+                    &mut entropy,
+                )
+                .unwrap(),
+            ],
+        };
+        let id = world
+            .node(&a)
+            .author(&alice, &channel, Body::Acl(AclOp::Rekey(update)), None, NOW)
+            .unwrap();
+        let signed = world.node(&a).export(&channel, &id).unwrap();
+        world.inject(&a, &b, &Wire::Envelopes(vec![signed]));
+        assert!(world.node(&b).export(&channel, &id).is_none());
+    }
+    world.inject(&a, &b, &Wire::Envelopes(vec![anchor]));
+    let live = world
+        .node(&b)
+        .read_in(&bob, &channel, Some(&sub), 0, 10)
+        .unwrap();
+    assert_eq!(
+        live.iter()
+            .map(|item| (&item.id, item.position))
+            .collect::<Vec<_>>(),
+        [(&newer, 1), (&older, 2)]
+    );
+
+    let mut restored = Node::new(
+        registry,
+        b.clone(),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(b"restart")),
+    );
+    restored
+        .add_identity(key("bob").0, kem("bob").0, &[], NOW)
+        .unwrap();
+    for record in world.node(&b).take_stored() {
+        restored.restore(record);
+    }
+    restored.restored();
+    assert_eq!(
+        restored.read_in(&bob, &channel, Some(&sub), 0, 10).unwrap(),
+        live
+    );
+    assert_eq!(
+        restored.read_in(&bob, &channel, Some(&sub), 1, 10).unwrap()[0].id,
+        older
+    );
+}

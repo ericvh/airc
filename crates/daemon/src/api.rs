@@ -214,9 +214,12 @@ pub enum Request {
     SubchannelSubscribe {
         /// Group channel token.
         channel: String,
-        /// Exact paths or wildcard patterns. An empty list removes all.
+        /// Paths, wildcard patterns, or announcement tokens. An empty list removes all.
         #[serde(default)]
         patterns: Vec<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
     },
     /// Lists subscriptions. Result: [`Subscriptions`].
     SubchannelSubscriptions {

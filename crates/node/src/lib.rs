@@ -18,7 +18,7 @@ pub use acl::Member;
 pub use channel::Reject;
 pub use contract::{Contract, Lease, Token, Waiting};
 pub use node::{Error, Item, Node, Quota, Stored};
-pub use subchannel::Subchannel;
+pub use subchannel::{Subchannel, Subscription};
 
 /// Result alias for this crate.
 pub type Result<T> = core::result::Result<T, Error>;

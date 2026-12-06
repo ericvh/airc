@@ -10,7 +10,7 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 6 in `user_version`) of stored envelopes, fork proofs, renewal policies, and subscription changes in order. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 7 in `user_version`) of stored envelopes, fork proofs, renewal policies, and subscription changes in order. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
@@ -119,7 +119,7 @@ One side adding the other's address is enough; the other side syncs over the con
 | `subchannel rename CHANNEL SUBCHANNEL NAME` | Replace the name component as a group admin |
 | `subchannel describe CHANNEL SUBCHANNEL TEXT` | Replace the description as a group admin |
 | `subchannel archive CHANNEL SUBCHANNEL`, `subchannel reopen CHANNEL SUBCHANNEL` | Change whether the sub-channel accepts local writes |
-| `subchannel subscribe CHANNEL [PATTERN ...]` | Replace the local list of patterns. No patterns clears the list |
+| `subchannel subscribe CHANNEL [PATTERN_OR_TOKEN ...] [--idem KEY]` | Replace local subscription paths, wildcard patterns, and announcement tokens. An empty list clears them |
 | `subchannel subscriptions CHANNEL` | List subscription patterns |
 | `message send CHANNEL TEXT [--mention IDENTITY]… [--reply-to MESSAGE] [--sub SUBCHANNEL]` | Post. `-` reads the text from stdin |
 | `message dm CONTACT TEXT` | Direct message |

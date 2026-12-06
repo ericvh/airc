@@ -7,6 +7,34 @@ use airc_proto::{MsgId, SubChange, SubOp};
 pub(crate) const MAX_DEPTH: usize = 8;
 pub(crate) const MAX_PATTERNS: usize = 64;
 
+/// Selects which sub-channel traffic a local identity receives.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Subscription {
+    /// An exact path, a dotted prefix ending in `.*`, or `*`.
+    Pattern(String),
+    /// A sub-channel announcement ID, independent of its path.
+    Exact(MsgId),
+}
+
+impl Subscription {
+    pub(crate) fn validate(&self, suite: airc_crypto::SuiteId) -> airc_proto::Result<()> {
+        match self {
+            Self::Pattern(pattern) => validate_pattern(pattern),
+            Self::Exact(id) if id.0.suite != suite => Err(airc_proto::Error::Invalid(
+                "subscription ID uses another suite",
+            )),
+            Self::Exact(_) => Ok(()),
+        }
+    }
+
+    pub(crate) fn matches(&self, sub: &Subchannel) -> bool {
+        match self {
+            Self::Pattern(pattern) => matches_pattern(pattern, sub),
+            Self::Exact(id) => id == &sub.id,
+        }
+    }
+}
+
 /// Resolved metadata of a sub-channel.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Subchannel {
@@ -150,7 +178,7 @@ pub(crate) fn resolve(ops: &[(MsgId, SubOp)]) -> BTreeMap<MsgId, Subchannel> {
     resolved
 }
 
-pub(crate) fn validate_pattern(pattern: &str) -> airc_proto::Result<()> {
+fn validate_pattern(pattern: &str) -> airc_proto::Result<()> {
     if pattern == "*" {
         return Ok(());
     }
@@ -161,7 +189,7 @@ pub(crate) fn validate_pattern(pattern: &str) -> airc_proto::Result<()> {
     path.split('.').try_for_each(airc_proto::validate_sub_name)
 }
 
-pub(crate) fn matches_pattern(pattern: &str, sub: &Subchannel) -> bool {
+fn matches_pattern(pattern: &str, sub: &Subchannel) -> bool {
     pattern == "*"
         || sub.path.as_deref().is_some_and(|path| {
             pattern == path

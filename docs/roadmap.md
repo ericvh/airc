@@ -132,7 +132,7 @@ Design: [subchannels.md](subchannels.md).
 
 Exit criteria: a member subscribed to `name.*` receives a sub-channel created afterwards; an unsubscribed member receives none of its entries and all of its announcements; a member subscribing later reads every earlier entry its keys cover.
 
-State: implemented. Only channel admins manage sub-channel metadata. Coordination entries and sub-channel announcements stay on the main channel. Node simulation and CLI process tests cover future wildcard matches, unsubscribed mention notices, and late history. Envelope version 5 defines sub-channel control bodies. Sync version 4 carries subscription IDs. Journal version 6 stores local subscriptions.
+State: implemented. Only channel admins manage sub-channel metadata. Coordination entries and sub-channel announcements stay on the main channel. Node simulation and CLI process tests cover future wildcard matches, unsubscribed mention notices, and late history. Envelope version 5 defines sub-channel control bodies. Sync version 4 carries subscription IDs. Journal version 7 stores local subscriptions and their retry results.
 
 ## Phase 6: mailbox
 
@@ -157,7 +157,7 @@ How much of a channel a peer keeps is that peer's setting. It is separate from a
 | What a cutoff promises | A peer that follows the contract holds every entry after its cutoff that it has access to, and does not advertise entries before it. It promises nothing about what lies before |
 | What a cutoff does not do | It grants and removes no access. A peer may ask others for entries before its own cutoff, and gets them if the other peer keeps them and the asker's access covers them |
 | Control entries | Membership, key deliveries, and contract entries are state every member derives from. Whether a cutoff may drop them, or needs a snapshot of the state they produce in their place, is decided with the design |
-| Sync | Summaries state the cutoff, so that a peer is not asked for, and is not taken to lack, what it has chosen not to keep |
+| Sync | Summaries state the cutoff and page sparse histories and subscription IDs within the transport limit |
 | Space recovery | Dropping what lies before the cutoff, and reclaiming the space, is the store's job (`airc-store`): deletion, compaction, and whatever layout it finds efficient. The node states what may go; the store decides how |
 
 Open questions for the design: how a peer proves or states its cutoff to others; how an entry before the cutoff is validated when the membership operations it cites are also before it; how the per-author log (`prev` links, fork detection) is handled across the cutoff.

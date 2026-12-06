@@ -623,13 +623,21 @@ source: crates/cli/tests/cli.rs
             "description": "Group channel token.",
             "type": "string"
           },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "op": {
             "const": "subchannel_subscribe",
             "type": "string"
           },
           "patterns": {
             "default": [],
-            "description": "Exact paths or wildcard patterns. An empty list removes all.",
+            "description": "Paths, wildcard patterns, or announcement tokens. An empty list removes all.",
             "items": {
               "type": "string"
             },

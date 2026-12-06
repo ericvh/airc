@@ -1,0 +1,232 @@
+//! Sub-channel management and subscription interest.
+
+use super::Node;
+use std::collections::{BTreeMap, BTreeSet};
+
+use airc_crypto::{PublicKey, Registry};
+use airc_proto::{Body, ChannelId, IdemKey, MsgId, Role, SubChange, SubOp};
+
+use super::{Error, Stored};
+use crate::channel::{Channel, Reject};
+use crate::subchannel::{self, Subchannel, Subscription};
+
+pub(super) type ChannelSubscriptions = BTreeMap<PublicKey, Preferences>;
+
+#[derive(Default)]
+pub(super) struct Preferences {
+    active: BTreeSet<Subscription>,
+    retries: BTreeMap<IdemKey, BTreeSet<Subscription>>,
+}
+
+impl Node {
+    /// Lists sub-channels visible to this local identity.
+    pub fn subchannels(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+    ) -> crate::Result<Vec<Subchannel>> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let registry = self.registry.clone();
+        Ok(self
+            .replica(channel)?
+            .subchannels(me, &registry)
+            .values()
+            .cloned()
+            .collect())
+    }
+
+    /// Looks up one sub-channel visible to this local identity.
+    pub fn subchannel(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: &MsgId,
+    ) -> crate::Result<Subchannel> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let registry = self.registry.clone();
+        self.replica(channel)?
+            .subchannels(me, &registry)
+            .get(sub)
+            .cloned()
+            .ok_or(Error::UnknownSubchannel)
+    }
+
+    fn sub_admin(&mut self, me: &PublicKey, channel: &ChannelId) -> crate::Result<()> {
+        if self
+            .replica(channel)?
+            .members()
+            .get(me)
+            .is_some_and(|m| m.role == Role::Admin)
+        {
+            Ok(())
+        } else {
+            Err(Reject::Role.into())
+        }
+    }
+
+    /// Announces a sub-channel. Only a group channel administrator may write it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_subchannel(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        parent: Option<MsgId>,
+        name: String,
+        description: String,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
+        self.sub_admin(me, channel)?;
+        if let Some(parent) = &parent {
+            let parent = self.subchannel(me, channel, parent)?;
+            if parent.archived {
+                return Err(Error::ArchivedSubchannel);
+            }
+            if parent.depth >= subchannel::MAX_DEPTH {
+                return Err(airc_proto::Error::Invalid("sub-channel is too deeply nested").into());
+            }
+        }
+        let body = Body::Subchannel(SubOp::Create {
+            parent,
+            name,
+            description,
+        });
+        self.author(me, channel, body, Some(idem), now_ms)
+    }
+
+    /// Changes one sub-channel field under the current membership.
+    pub fn edit_subchannel(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: &MsgId,
+        change: SubChange,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
+        self.sub_admin(me, channel)?;
+        let state = self.subchannel(me, channel, sub)?;
+        let body = Body::Subchannel(SubOp::Edit {
+            sub: sub.clone(),
+            previous: state.revision(&change).clone(),
+            change,
+        });
+        self.author(me, channel, body, Some(idem), now_ms)
+    }
+
+    /// Replaces the local identity's subscriptions for a group channel.
+    /// A retry returns the original result without changing current settings.
+    pub fn set_subscriptions(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        idem: IdemKey,
+        patterns: BTreeSet<Subscription>,
+    ) -> crate::Result<BTreeSet<Subscription>> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        if self.replica(channel)?.is_direct() {
+            return Err(airc_proto::Error::Invalid("subscription in a direct channel").into());
+        }
+        if let Some(result) = self
+            .subscriptions
+            .get(channel)
+            .and_then(|readers| readers.get(me))
+            .and_then(|prefs| prefs.retries.get(&idem))
+        {
+            return Ok(result.clone());
+        }
+        if patterns.len() > subchannel::MAX_PATTERNS {
+            return Err(airc_proto::Error::Invalid("too many subscription patterns").into());
+        }
+        for pattern in &patterns {
+            pattern.validate(channel.suite())?;
+        }
+        self.store_subscription(me.clone(), channel.clone(), idem, patterns.clone());
+        Ok(patterns)
+    }
+
+    pub(super) fn store_subscription(
+        &mut self,
+        identity: PublicKey,
+        channel: ChannelId,
+        idem: IdemKey,
+        patterns: BTreeSet<Subscription>,
+    ) {
+        let prefs = self
+            .subscriptions
+            .entry(channel.clone())
+            .or_default()
+            .entry(identity.clone())
+            .or_default();
+        if let std::collections::btree_map::Entry::Vacant(request) = prefs.retries.entry(idem) {
+            request.insert(patterns.clone());
+            prefs.active.clone_from(&patterns);
+            self.stored.push(Stored::Subscription {
+                identity,
+                channel,
+                idem,
+                patterns,
+            });
+        }
+    }
+
+    /// Stored subscription patterns for this identity and group channel.
+    pub fn subscriptions(&self, me: &PublicKey, channel: &ChannelId) -> BTreeSet<Subscription> {
+        self.subscriptions
+            .get(channel)
+            .and_then(|readers| readers.get(me))
+            .map(|prefs| prefs.active.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn interested_in(&mut self, channel: &ChannelId, sub: &MsgId) -> bool {
+        let Some(readers) = self.subscriptions.get(channel) else {
+            return false;
+        };
+        let Some(replica) = self.channels.get_mut(channel) else {
+            return false;
+        };
+        readers.iter().any(|(reader, prefs)| {
+            !prefs.active.is_empty()
+                && replica.has_member(reader)
+                && replica
+                    .subchannels(reader, &self.registry)
+                    .get(sub)
+                    .is_some_and(|stream| {
+                        prefs.active.iter().any(|pattern| pattern.matches(stream))
+                    })
+        })
+    }
+
+    pub(super) fn interest(
+        subscriptions: &ChannelSubscriptions,
+        replica: &mut Channel,
+        registry: &Registry,
+    ) -> BTreeSet<MsgId> {
+        let mut subscribed = BTreeSet::new();
+        for (reader, prefs) in subscriptions {
+            if !prefs.active.is_empty() && replica.has_member(reader) {
+                subscribed.extend(
+                    replica
+                        .subchannels(reader, registry)
+                        .values()
+                        .filter(|sub| prefs.active.iter().any(|pattern| pattern.matches(sub)))
+                        .map(|sub| sub.id.clone()),
+                );
+            }
+        }
+        subscribed
+    }
+}

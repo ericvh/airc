@@ -121,6 +121,8 @@ pub(crate) struct Channel {
     /// Decrypted bodies.
     opened: BTreeMap<MsgId, Body>,
     views: BTreeMap<PublicKey, View>,
+    /// Resolved sub-channel metadata, invalidated when controls change.
+    subchannel_cache: BTreeMap<PublicKey, BTreeMap<MsgId, Subchannel>>,
     /// Local identities whose view must be rebuilt from every held entry.
     dirty: BTreeSet<PublicKey>,
     /// Hop limit: the genesis value, or the default before it is held and
@@ -161,6 +163,7 @@ impl Channel {
             keyring: BTreeMap::new(),
             opened: BTreeMap::new(),
             views: BTreeMap::new(),
+            subchannel_cache: BTreeMap::new(),
             dirty: BTreeSet::new(),
             max_hops: limits::DEFAULT_MAX_HOPS,
             requests: BTreeMap::new(),
@@ -370,7 +373,10 @@ impl Channel {
         };
         result.outcome = self.offer(&verified, &signed, registry, locals, &mut result.forked);
         match result.outcome {
-            Outcome::Accepted => result.accepted.push(verified.id.clone()),
+            Outcome::Accepted => {
+                self.refresh(locals, &verified.id, registry);
+                result.accepted.push(verified.id);
+            }
             Outcome::Pending => {
                 if self.pending.len() == MAX_PENDING {
                     self.pending.remove(0);
@@ -387,6 +393,7 @@ impl Channel {
                 match self.offer(&verified, &signed, registry, locals, &mut result.forked) {
                     Outcome::Accepted => {
                         progress = true;
+                        self.refresh(locals, &verified.id, registry);
                         result.accepted.push(verified.id);
                     }
                     Outcome::Pending => self.pending.push((verified, signed)),
@@ -394,7 +401,6 @@ impl Channel {
                 }
             }
         }
-        self.refresh(locals, &result.accepted, registry);
         result
     }
 
@@ -570,6 +576,7 @@ impl Channel {
         }
         if let Some(entry) = acl_entry {
             self.acl.insert(id.clone(), entry);
+            self.subchannel_cache.clear();
         }
         if let Some(keys) = op.and_then(AclOp::keys) {
             self.absorb(id, envelope, keys, locals, registry);
@@ -691,13 +698,13 @@ impl Channel {
         }
     }
 
-    /// Adds to each local identity's view the entries it can now read.
-    fn refresh(&mut self, locals: &Locals, accepted: &[MsgId], registry: &Registry) {
+    /// Extends reader views at the same per-entry boundary used by journal replay.
+    fn refresh(&mut self, locals: &Locals, accepted: &MsgId, registry: &Registry) {
         for local in locals.keys() {
             let candidates = if self.dirty.remove(local) {
                 self.order.clone()
             } else {
-                accepted.to_vec()
+                vec![accepted.clone()]
             };
             for id in candidates {
                 if self.views.get(local).is_some_and(|v| v.seen.contains(&id)) {
@@ -708,7 +715,10 @@ impl Channel {
                     view.seen.insert(id.clone());
                     match body {
                         Body::Contract(_) => view.contracts.push(id.clone()),
-                        Body::Subchannel(_) => view.announcements.push(id.clone()),
+                        Body::Subchannel(_) => {
+                            view.announcements.push(id.clone());
+                            self.subchannel_cache.remove(local);
+                        }
                         _ => {}
                     }
                     if let Some(sub) = &self.entries[&id].envelope.sub {
@@ -761,12 +771,8 @@ impl Channel {
             }
         }
         if let Body::SubMention { source, .. } = &body
-            && (envelope.prev.as_ref() != Some(source)
-                || self.author_role(id).is_none_or(|role| role < Role::Writer))
+            && envelope.prev.as_ref() != Some(source)
         {
-            return None;
-        }
-        if matches!(body, Body::Subchannel(_)) && self.author_role(id) != Some(Role::Admin) {
             return None;
         }
         self.opened.insert(id.clone(), body.clone());
@@ -775,6 +781,18 @@ impl Channel {
 
     /// Administratively announced sub-channels visible to this reader.
     pub fn subchannels(
+        &mut self,
+        reader: &PublicKey,
+        registry: &Registry,
+    ) -> &BTreeMap<MsgId, Subchannel> {
+        if !self.subchannel_cache.contains_key(reader) {
+            let resolved = self.resolve_subchannels(reader, registry);
+            self.subchannel_cache.insert(reader.clone(), resolved);
+        }
+        &self.subchannel_cache[reader]
+    }
+
+    fn resolve_subchannels(
         &mut self,
         reader: &PublicKey,
         registry: &Registry,
@@ -993,6 +1011,7 @@ impl Channel {
             return false;
         }
         self.acl.remove_from(&author, seq);
+        self.subchannel_cache.clear();
         self.forks.insert(author, Fork { seq, first, second });
         true
     }
@@ -1335,6 +1354,12 @@ impl Channel {
                 continue;
             }
             if let Some(body) = self.body_for(reader.identity, &id, registry) {
+                if matches!(body, Body::Subchannel(_)) && self.author_role(&id) != Some(Role::Admin)
+                    || matches!(body, Body::SubMention { .. })
+                        && self.author_role(&id).is_none_or(|role| role < Role::Writer)
+                {
+                    continue;
+                }
                 let envelope = &self.entries[&id].envelope;
                 let hops = if let Body::SubMention { sub, source, .. } = &body {
                     let has_content = match &envelope.body {

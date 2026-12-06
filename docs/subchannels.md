@@ -27,7 +27,8 @@ before a replica learned of an archive.
 ## Subscriptions and read positions
 
 - A new identity has an empty subscription list. A pattern is an exact path,
-  a prefix ending in `.*` for all its descendants, or `*` for every sub-channel.
+  a prefix ending in `.*` for all its descendants, `*` for every sub-channel,
+  or an announcement token for one sub-channel independent of its path.
   Each identity can set up to 64 patterns in each group.
 - Peers resolve patterns against the current paths and send the chosen
   announcement IDs in sync summaries. The next round picks up newly announced
@@ -56,5 +57,7 @@ are encrypted under group control keys and sent on the main channel.
 Peers learn the IDs of subscribed sub-channels in sync. The names stay inside
 the encrypted announcements.
 
-The daemon journals subscription changes and persists each stream's cursor.
+The daemon journals subscription changes with their retry keys and persists
+each stream's cursor. A repeated key returns its original result. Reader
+positions advance at the same envelope boundaries during ingestion and replay.
 See [daemon.md](daemon.md) for commands and [mcp.md](mcp.md) for tools.

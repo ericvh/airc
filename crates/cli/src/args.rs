@@ -585,8 +585,11 @@ pub(crate) enum SubchannelCommand {
     Subscribe {
         /// Group channel token.
         channel: String,
-        /// Patterns such as 'projects.*'. Omit all patterns to clear the list.
+        /// Paths, patterns such as 'projects.*', or announcement tokens.
+        /// Omit all targets to clear the list.
         patterns: Vec<String>,
+        #[command(flatten)]
+        idem: Idem,
     },
     /// List the subscription patterns for a group.
     Subscriptions {

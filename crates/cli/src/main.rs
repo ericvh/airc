@@ -763,9 +763,15 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             }
             SubchannelCommand::Subscribe { .. } | SubchannelCommand::Subscriptions { .. } => {
                 let request = match command {
-                    SubchannelCommand::Subscribe { channel, patterns } => {
-                        Request::SubchannelSubscribe { channel, patterns }
-                    }
+                    SubchannelCommand::Subscribe {
+                        channel,
+                        patterns,
+                        idem,
+                    } => Request::SubchannelSubscribe {
+                        channel,
+                        patterns,
+                        idem: idem.idem,
+                    },
                     SubchannelCommand::Subscriptions { channel } => {
                         Request::SubchannelSubscriptions { channel }
                     }
