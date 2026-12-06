@@ -12,6 +12,8 @@ pub(crate) const MESSAGE_MARK: Color = Color::from_rgb(78, 94, 91);
 pub(crate) const BORDER: Color = Color::from_rgb(58, 58, 66);
 pub(crate) const TEXT: Color = Color::from_rgb(237, 237, 241);
 pub(crate) const MUTED: Color = Color::from_rgb(174, 174, 185);
+/// Text that stands in for content, such as the hint of an empty field.
+pub(crate) const PLACEHOLDER: Color = Color::from_rgb(122, 122, 134);
 pub(crate) const ACCENT: Color = Color::from_rgb(151, 219, 195);
 pub(crate) const ON_ACCENT: Color = Color::from_rgb(18, 36, 31);
 pub(crate) const SELECTED: Color = Color::from_rgb(39, 61, 56);
@@ -30,7 +32,7 @@ pub(crate) fn install(ctx: &Context) {
     let mut style = (*ctx.global_style()).clone();
     let mut visuals = egui::Visuals::dark();
     visuals.override_text_color = Some(TEXT);
-    visuals.weak_text_color = Some(MUTED);
+    visuals.weak_text_color = Some(PLACEHOLDER);
     visuals.panel_fill = BACKGROUND;
     visuals.window_fill = SURFACE;
     visuals.window_stroke = Stroke::new(1.0_f32, BORDER);

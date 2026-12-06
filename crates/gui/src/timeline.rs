@@ -447,7 +447,15 @@ fn day_divider(ui: &Ui, rect: Rect, label: &str) {
     );
     let text = painter.layout_no_wrap(label.to_owned(), FontId::proportional(11.5), MUTED);
     let text_rect = Align2::CENTER_CENTER.anchor_size(rect.center(), text.size());
-    painter.rect_filled(text_rect.expand2(vec2(9.0, 4.0)), 8.0, theme::BACKGROUND);
+    // The date sits in a pill on the line.
+    let pill = text_rect.expand2(vec2(12.0, 5.0));
+    painter.rect(
+        pill,
+        pill.height() / 2.0,
+        theme::BACKGROUND,
+        Stroke::new(1.0_f32, BORDER),
+        egui::StrokeKind::Inside,
+    );
     painter.galley(text_rect.min, text, MUTED);
 }
 

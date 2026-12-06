@@ -179,10 +179,13 @@ impl Dialog {
                 })
                 .inner
             } else if message_details {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_sized([65.0, 28.0], egui::Button::new("Done"))
-                        .clicked()
-                        .then_some(DialogAction::Close)
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_sized([65.0, 28.0], egui::Button::new("Done"))
+                            .clicked()
+                            .then_some(DialogAction::Close)
+                    })
+                    .inner
                 })
                 .inner
             } else {

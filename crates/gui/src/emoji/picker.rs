@@ -298,9 +298,13 @@ fn search_field(ui: &mut Ui, id: Id, query: &mut String, opening: bool) -> (bool
                     TextEdit::singleline(query)
                         .id(input_id)
                         .font(FontId::proportional(13.0))
-                        .hint_text(RichText::new("Search or paste an emoji").color(MUTED))
+                        .hint_text(
+                            RichText::new("Search or paste an emoji")
+                                .color(crate::theme::PLACEHOLDER),
+                        )
                         .desired_width(WIDTH - 2.0 - 14.0 - 44.0 - 2.0 * GAP)
                         .margin(Margin::ZERO)
+                        .align(egui::Align2::LEFT_CENTER)
                         .frame(egui::Frame::NONE),
                 );
                 let (_, clear) = ui.allocate_space(vec2(22.0, 26.0));

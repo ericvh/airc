@@ -157,18 +157,33 @@ reads versions other than its own. `daemon.yaml` has no such rule.
   a reaction beneath a message to add or remove your reaction. Counts are per
   signing identity.
 - The composer toolbar inserts minimal Markdown for emphasis, headings,
-  lists, quotes, links, and code. Rendered link destinations remain literal
-  text. Use **Attach an image** to choose one image up to 4 MiB. The composer
+  lists, quotes, links, and code. A rendered link shows its destination
+  as literal text beside its label. Use **Attach an image** to choose one image up to 4 MiB. The composer
   shows the selected filename. Remove it with **Remove attachment**, or send it
   with an optional caption in a channel, sub-channel, or thread. The send
   control turns green once the draft has text or a loaded image.
+- An attached image is sent as its file, unchanged. A preview is at most
+  six tenths of the message pane wide and three quarters of that tall, and
+  never larger than the image. The client decodes images of up to 16 384
+  pixels a side that take at most 256 MiB while decoded; a larger one is
+  refused when chosen and shows no preview when received.
+- Clicking a preview shows the image over the window, as large as the
+  window allows and no larger than the image. A click or Escape closes it.
+  The viewer's texture is at most 4096 pixels a side, or what the graphics
+  device takes if that is less.
 - Signed image attachments preview inline in the timeline and in threads.
   The renderer supports PNG, JPEG, GIF, WebP, BMP, ICO, and TIFF thumbnails.
   Animated image previews show their first frame.
 - Message text supports CommonMark with nested lists and emphasis, quotes,
   fenced code, task markers, tables, and the composer's underline syntax.
-  Keys, fingerprints, and hashes use a monospaced font. HTML and links are
+  Keys, fingerprints, and hashes use a monospaced font. HTML is
   presented as text, and Markdown image URLs do not load remote images.
+- A link in a message of the timeline or of a thread opens in the system's
+  browser when its label is clicked. Only `http` and `https` destinations
+  open; any other scheme stays text, and hovering says so. Nothing is
+  fetched or opened before the click. The destination is written beside the
+  label whenever the two differ, and hovering the label shows it. Links in
+  the message details panel do not open.
 - The timeline shows local dates with separators and groups adjacent messages
   from the same identity within five minutes. A change of day, sender, or attributed
   owner starts a new group. Hover or focus a grouped message to see

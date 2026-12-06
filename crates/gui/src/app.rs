@@ -29,8 +29,6 @@ use crate::theme::{
 use crate::thread::{self, Thread};
 use crate::timeline::Timeline;
 
-/// Width the macOS window controls take at the toolbar's left edge.
-const WINDOW_CONTROLS_GUTTER: f32 = 76.0;
 // Watches are read again when the daemon reports a change; these
 // intervals catch what changes with time alone, such as an expired status
 // or a peer that connected.
@@ -286,6 +284,7 @@ impl Chat {
         for action in actions {
             self.act(action);
         }
+        self.app.previews.viewer(ctx);
         if let Some(worker) = &self.worker {
             self.app.previews.dispatch(&worker.previews);
         }
@@ -1343,11 +1342,7 @@ impl Chat {
     fn top_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         // On macOS the window has no title bar: its controls sit at the
         // toolbar's left edge.
-        let (gutter, margin) = if cfg!(target_os = "macos") {
-            (WINDOW_CONTROLS_GUTTER, 4)
-        } else {
-            (0.0, 7)
-        };
+        let margin = if cfg!(target_os = "macos") { 4 } else { 7 };
         Panel::top("toolbar")
             .frame(theme::panel(TOOLBAR, 14, margin))
             .show(ui, |ui| {
@@ -1372,13 +1367,6 @@ impl Chat {
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::Maximized(!zoomed));
                 }
-                ui.painter().text(
-                    rect.left_center() + egui::vec2(gutter, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    "airc",
-                    egui::FontId::proportional(16.0),
-                    theme::TEXT,
-                );
                 if crate::discovery::search_button(
                     ui,
                     rect,
@@ -1475,10 +1463,14 @@ impl Chat {
             .frame(theme::panel(BACKGROUND, 19, 12))
             .show(ui, |ui| {
                 if self.app.anchor == Anchor::Latest && !self.app.timeline.at_end {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Jump to latest").clicked() {
-                            actions.push(Action::Latest);
-                        }
+                    // A right-to-left layout takes all the height it is
+                    // offered; the row bounds it to the button's.
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Jump to latest").clicked() {
+                                actions.push(Action::Latest);
+                            }
+                        });
                     });
                 }
                 let reply_disabled = if !self.app.online {

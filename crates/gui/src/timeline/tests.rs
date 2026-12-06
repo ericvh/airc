@@ -106,6 +106,62 @@ fn identity_time_and_local_day_bound_message_runs() {
 }
 
 #[test]
+fn a_click_on_a_link_opens_its_web_address_and_nothing_else_does() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    let mut page = fixture(1);
+    page.items[0].kind = "chat".to_owned();
+    page.items[0].text =
+        "[build](https://example.test/a) or [local](file:///etc/passwd)".to_owned();
+    timeline.accept(page);
+    let run = |timeline: &mut Timeline, events: Vec<Event>| {
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(780.0, 525.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    timeline.show(ui, &HashMap::new(), true, None);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        output
+    };
+    let click = |at: egui::Pos2, pressed: bool| Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    run(&mut timeline, Vec::new());
+    // Every point of the window is clicked on a coarse grid: only the label
+    // of the web link opens anything.
+    let mut opened = Vec::new();
+    for y in (0..525).step_by(6) {
+        for x in (0..780).step_by(12) {
+            let at = pos2(x as f32, y as f32);
+            run(&mut timeline, vec![Event::PointerMoved(at)]);
+            run(&mut timeline, vec![click(at, true)]);
+            let output = run(&mut timeline, vec![click(at, false)]);
+            for command in output.platform_output.commands {
+                if let egui::OutputCommand::OpenUrl(open) = command {
+                    opened.push(open.url);
+                }
+            }
+        }
+    }
+    assert!(!opened.is_empty());
+    assert!(
+        opened.iter().all(|url| url == "https://example.test/a"),
+        "{opened:?}"
+    );
+}
+
+#[test]
 fn first_and_continued_rows_wrap_at_one_width() {
     let ctx = Context::default();
     theme::install(&ctx);

@@ -136,6 +136,9 @@ impl Screen {
 
     fn click_control(&mut self, id: Id) {
         let until = Instant::now() + Duration::from_secs(10);
+        // A panel that has just grown moves its controls for a frame, so
+        // the place is taken once two frames agree on it.
+        let mut last = None;
         let position = loop {
             self.paint(Vec::new());
             if let Some(response) = self
@@ -143,7 +146,11 @@ impl Screen {
                 .read_response(id)
                 .filter(|response| response.enabled())
             {
-                break response.rect.center();
+                let center = response.rect.center();
+                if last == Some(center) {
+                    break center;
+                }
+                last = Some(center);
             }
             assert!(Instant::now() < until, "missing control {id:?}");
             std::thread::sleep(Duration::from_millis(10));

@@ -10,9 +10,9 @@ Rule: code that implements a published standard, a platform convention, or a com
 
 | Library | Used in | For | Replaced |
 |---|---|---|---|
-| `egui` and `eframe` 0.38 (wgpu on macOS, Glow elsewhere; AccessKit; the system clipboard through `arboard`) | `airc-gui` | Layout, drawing, input, the clipboard, and the native window | New client |
+| `egui` and `eframe` 0.38 (wgpu on macOS, Glow elsewhere; AccessKit; the system clipboard through `arboard`; links through `webbrowser`) | `airc-gui` | Layout, drawing, input, the clipboard, opening a clicked link in the browser, and the native window | New client |
 | `wgpu` 30 (Metal and WGSL only) | `airc-gui` on macOS | Present frames through Metal: three window buffers in place of five | OpenGL presentation on macOS, which kept 70 MB of window buffers |
-| `logicraft-ui` (git, `hugoferreira/logicraft` at `8fb9e3e`, `neutral-palette`; MIT AND GPL-2.0-or-later) | `airc-gui` | Segmented choices, switches, and settings cards in the profile window | Radio buttons, a checkbox, and a hand-drawn tab row |
+| `logicraft-ui` (git, `hugoferreira/logicraft` at `0a4eec3`, `neutral-palette`; MIT AND GPL-2.0-or-later) | `airc-gui` | Segmented choices, switches, and settings cards in the profile window | Radio buttons, a checkbox, and a hand-drawn tab row |
 | `unicode-properties` 0.1.5 and `unicode-segmentation` 1.13.3 | `airc-proto` | Unicode emoji properties and grapheme boundaries for reactions | Nothing; new reaction validation |
 | Rust bindings to Core Foundation, Core Graphics, and Core Text | `airc-gui` on macOS | Rasterize native color emoji for reaction chips and the picker | Monochrome emoji in these controls |
 | `image` 0.25 and `hex` 0.4 | `airc-gui` | Decode bounded, signed image attachments off the UI thread | Nothing; new inline previews |

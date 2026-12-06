@@ -17,8 +17,9 @@ use crate::theme::{
 pub(crate) use details::Details;
 
 pub(crate) const INSET: f32 = 20.0;
-const TEXT_LEFT: f32 = 60.0;
+const TEXT_LEFT: f32 = 66.0;
 const ACTION_GUTTER: f32 = 96.0;
+const AVATAR_OVERSHOOT: f32 = 1.0;
 const ACTION_WIDTH: f32 = 28.0;
 const ACTION_HEIGHT: f32 = 25.0;
 const FOOTER_HEIGHT: f32 = 29.0;
@@ -152,6 +153,9 @@ pub(crate) struct Row {
     author: Option<Arc<Galley>>,
     at: Arc<Galley>,
     body: Arc<Galley>,
+    /// Where the labels of the body's links are, relative to the body. A
+    /// label that wraps has one rectangle per line.
+    links: Vec<(Rect, crate::markdown::Link)>,
     /// The author's display name, for initials when it has no picture.
     name: Option<String>,
     header: Option<Header>,
@@ -180,12 +184,58 @@ impl Header {
         let author_baseline = baseline(author, author_size);
         let avatar = (author_baseline - CAP_HEIGHT * author_size).round();
         let body_baseline = typography.author_line() + baseline(&probe, typography.size);
+        // The avatar reaches a point past the top of the name and past
+        // the baseline of the text: its round corners make it look shorter
+        // than the two lines.
+        let size = (body_baseline - avatar).round() + 2.0 * AVATAR_OVERSHOOT;
         Self {
             at: author_baseline - baseline(at, typography.time_size()),
-            avatar,
-            size: (body_baseline - avatar).round(),
+            avatar: avatar - AVATAR_OVERSHOOT,
+            size,
         }
     }
+}
+
+/// The area of each link's label in `galley`, one rectangle per line the
+/// label is on.
+fn link_rects(
+    galley: &Galley,
+    links: Vec<crate::markdown::Link>,
+) -> Vec<(Rect, crate::markdown::Link)> {
+    use egui::text::CCursor;
+    let text = galley.text();
+    let mut areas = Vec::new();
+    for link in links {
+        let Some(before) = text.get(..link.label.start) else {
+            continue;
+        };
+        let Some(label) = text.get(link.label.clone()) else {
+            continue;
+        };
+        let first = before.chars().count();
+        let mut line: Option<Rect> = None;
+        for index in first..first + label.chars().count() {
+            let from = galley.pos_from_cursor(CCursor::new(index));
+            let to = galley.pos_from_cursor(CCursor::new(index + 1));
+            // The cursor after a line's last character is on the next line.
+            if to.top() != from.top() || to.left() <= from.left() {
+                continue;
+            }
+            let glyph = Rect::from_min_max(from.left_top(), to.left_bottom());
+            match &mut line {
+                Some(area) if area.top() == glyph.top() => *area = area.union(glyph),
+                _ => {
+                    if let Some(area) = line.replace(glyph) {
+                        areas.push((area, link.clone()));
+                    }
+                }
+            }
+        }
+        if let Some(area) = line {
+            areas.push((area, link));
+        }
+    }
+    areas
 }
 
 /// Offset of the first line's baseline from the top of the galley.
@@ -274,9 +324,12 @@ impl Row {
             ui,
             (width - TEXT_LEFT - INSET - ACTION_GUTTER - if card { 24.0 } else { 0.0 }).max(40.0),
         );
+        let mut links = Vec::new();
         let body = if markdown {
-            ui.painter()
-                .layout_job(crate::markdown::layout(&body, text_width, &typography))
+            let (job, targets) = crate::markdown::layout_with_links(&body, text_width, &typography);
+            let galley = ui.painter().layout_job(job);
+            links = link_rects(&galley, targets);
+            galley
         } else {
             let event = matches!(presentation.style, RowStyle::Event);
             let mut job = egui::text::LayoutJob::default();
@@ -315,6 +368,7 @@ impl Row {
             author,
             at,
             body,
+            links,
             name: name.map(str::to_owned),
             header,
             reference,
@@ -365,7 +419,20 @@ impl Row {
     ) -> Option<Action> {
         let id = ui.make_persistent_id(&message.id);
         let continued = self.author.is_none();
-        let hover = ui.rect_contains_pointer(rect.intersect(ui.clip_rect()));
+        // The toolbar of a row sits on the row's top edge, half over the
+        // row above. That half belongs to this row: the row above gives up
+        // the same place at its own bottom edge.
+        let toolbar = |edge: f32, columns: f32| {
+            let size = vec2(columns * ACTION_WIDTH + 6.0, ACTION_HEIGHT + 8.0);
+            Rect::from_min_size(
+                pos2(rect.right() - 22.0 - size.x, (edge - size.y / 2.0).round()),
+                size,
+            )
+        };
+        let clip = ui.clip_rect();
+        let hover = (ui.rect_contains_pointer(rect.intersect(clip))
+            && !ui.rect_contains_pointer(toolbar(rect.bottom(), 3.0)))
+            || ui.rect_contains_pointer(toolbar(rect.top(), 3.0).intersect(clip));
         let keyboard = ui.memory(|memory| {
             memory.has_focus(id.with("info"))
                 || memory.has_focus(id.with("reply"))
@@ -510,6 +577,32 @@ impl Row {
                 egui::Label::new(self.body.clone()).selectable(true),
             );
         });
+        // A link opens when the reader clicks it, and only a web address
+        // does. The destination is shown before the click.
+        for (index, (area, link)) in self.links.iter().enumerate() {
+            let response = ui.interact(
+                area.translate(start.to_vec2()),
+                id.with(("link", index)),
+                egui::Sense::click(),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Link, link.opens(), literal(&link.url, false))
+            });
+            if link.opens() {
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(format!("Open {}", literal(&link.url, false)))
+                    .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(&link.url));
+                }
+            } else {
+                response.on_hover_text(format!(
+                    "{} is not opened: only http and https addresses are",
+                    literal(&link.url, false)
+                ));
+            }
+        }
 
         let mut action = None;
         if let Some((label, target)) = self.reference.zip(message.refers_to.as_ref()) {
@@ -547,13 +640,7 @@ impl Row {
         }
 
         let columns = if can_show_reply { 3.0 } else { 1.0 };
-        let strip = Rect::from_min_size(
-            pos2(
-                rect.right() - 13.0 - columns * ACTION_WIDTH - 6.0,
-                rect.top() - 3.0,
-            ),
-            vec2(columns * ACTION_WIDTH + 6.0, ACTION_HEIGHT + 8.0),
-        );
+        let strip = toolbar(rect.top(), columns);
         if reveal {
             ui.painter().rect(
                 strip,

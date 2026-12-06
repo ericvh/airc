@@ -401,7 +401,7 @@ pub(crate) fn search_button(ui: &mut Ui, bar: Rect, shortcut: bool) -> bool {
         Align2::LEFT_CENTER,
         "Search messages…",
         FontId::proportional(13.0),
-        TEXT,
+        crate::theme::PLACEHOLDER,
     );
     response
         .on_hover_text("Search messages · Command/Ctrl+K")

@@ -454,7 +454,8 @@ impl Icon {
     ) -> Response {
         let (_, rect) = ui.allocate_space(vec2(52.0, 50.0));
         let response = ui.interact(rect, id, Sense::click());
-        response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, label));
+        let enabled = ui.is_enabled();
+        response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, selected, label));
         let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 17.), vec2(33., 30.));
         if selected || response.hovered() {
             ui.painter()
@@ -464,7 +465,9 @@ impl Icon {
             ui.painter()
                 .rect_stroke(icon, 8.0, Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
         }
-        let color = if selected {
+        let color = if !enabled {
+            MUTED.gamma_multiply(0.45)
+        } else if selected {
             ACCENT
         } else if response.hovered() {
             TEXT

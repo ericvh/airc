@@ -19,7 +19,17 @@ use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
 use crate::{identifiers, theme};
 
-const IMAGE_WIDTH: f32 = 460.0;
+/// Share of the message pane's width an image preview may take.
+const IMAGE_SHARE: f32 = 0.6;
+/// Most height of an image preview, as a share of its most width.
+const IMAGE_ASPECT: f32 = 0.75;
+/// Sides of the texture a preview keeps, in pixels. An image is sent and
+/// stored as its file; only the preview is scaled.
+const TEXTURE: (u32, u32) = (1280, 960);
+/// Longest side of the texture the viewer shows, in pixels.
+const VIEWER: u32 = 4096;
+/// Space kept around the image in the viewer, in points.
+const VIEWER_MARGIN: f32 = 40.0;
 const HEADER: f32 = 25.0;
 const GAP: f32 = 7.0;
 const CACHE_SIZE: usize = 24;
@@ -32,6 +42,8 @@ pub(crate) struct Key {
     message: String,
     blob: String,
     size: u64,
+    /// The texture of the viewer, where the preview's is not enough.
+    large: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +65,8 @@ pub(crate) struct Cache {
     outstanding: HashSet<Key>,
     queued: Vec<Key>,
     revision: u64,
+    /// The preview whose image the viewer shows.
+    viewed: Option<Key>,
 }
 
 pub(crate) struct View<'a> {
@@ -88,11 +102,77 @@ impl Cache {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// Shows the image of a clicked preview over the window, as large as
+    /// the window and the image allow. A click or Escape closes it.
+    pub(crate) fn viewer(&mut self, ctx: &Context) {
+        let Some(preview) = self.viewed.clone() else {
+            return;
+        };
+        let Some(Cached::Ready(small)) = self.items.get(&preview) else {
+            self.viewed = None;
+            return;
+        };
+        let small = small.clone();
+        let large = Key {
+            large: true,
+            ..preview
+        };
+        // A preview that was not scaled down already holds every pixel.
+        let [width, height] = small.resolution();
+        let scaled = width as u32 >= TEXTURE.0 || height as u32 >= TEXTURE.1;
+        let texture = match self.items.get(&large) {
+            Some(Cached::Ready(texture)) => texture.clone(),
+            Some(_) => small,
+            None => {
+                if scaled && self.outstanding.insert(large.clone()) {
+                    self.queued.push(large.clone());
+                }
+                small
+            }
+        };
+        let space = ctx.content_rect().size() - egui::Vec2::splat(2.0 * VIEWER_MARGIN);
+        let pixels = texture.resolution_vec2();
+        // While the large texture loads, the preview stands in at the same
+        // place, so the image sharpens without moving.
+        let most = if scaled {
+            f32::INFINITY
+        } else {
+            1.0 / ctx.pixels_per_point()
+        };
+        let size = pixels
+            * (space.x / pixels.x)
+                .min(space.y / pixels.y)
+                .min(most)
+                .max(0.01);
+        let modal = egui::Modal::new(egui::Id::unique("image-viewer"))
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| {
+                let (area, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                egui::Image::new((texture.id(), size))
+                    .corner_radius(7)
+                    .paint_at(ui, area);
+                response.clicked()
+            });
+        if modal.inner || modal.should_close() {
+            self.viewed = None;
+            // The large texture is held only while it is shown.
+            self.items.remove(&large);
+            self.order.retain(|key| key != &large);
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Whether the viewer is open.
+    #[cfg(test)]
+    pub(crate) fn viewing(&self) -> bool {
+        self.viewed.is_some()
+    }
+
     #[cfg(test)]
     pub(crate) fn ready_for_message(&self, message: &str) -> bool {
-        self.items
-            .iter()
-            .any(|(key, state)| key.message == message && matches!(state, Cached::Ready(_)))
+        self.items.iter().any(|(key, state)| {
+            key.message == message && !key.large && matches!(state, Cached::Ready(_))
+        })
     }
 
     fn image(&mut self, ui: &Ui, frame: Rect, key: Key) {
@@ -109,6 +189,19 @@ impl Cache {
                     Stroke::new(1.0_f32, theme::BORDER),
                     StrokeKind::Inside,
                 );
+                let response = ui
+                    .interact(
+                        image,
+                        ui.make_persistent_id((&key.message, &key.blob, "view")),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, "View the image")
+                });
+                if response.clicked() {
+                    self.viewed = Some(key);
+                }
                 return;
             }
             Some(Cached::RetryAt(due)) if *due > Instant::now() => {
@@ -175,14 +268,29 @@ pub(crate) fn load(
         return Err(ErrorKind::Unsupported);
     }
     let bytes = hex::decode(&attachment.data).map_err(|_| ErrorKind::Unsupported)?;
-    let image = decode(&bytes).ok_or(ErrorKind::Unsupported)?;
+    let bounds = if key.large {
+        // No texture may exceed what the graphics device takes.
+        let side = ctx
+            .input(|input| input.max_texture_side)
+            .try_into()
+            .map_or(VIEWER, |most: u32| most.min(VIEWER));
+        (side, side)
+    } else {
+        TEXTURE
+    };
+    let image = decode_within(&bytes, bounds).ok_or(ErrorKind::Unsupported)?;
     Ok(ctx.load_texture("verified image attachment", image, TextureOptions::LINEAR))
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Option<ColorImage> {
+    decode_within(bytes, TEXTURE)
+}
+
+/// Decodes an untrusted image and scales it down to fit `bounds` pixels.
+fn decode_within(bytes: &[u8], bounds: (u32, u32)) -> Option<ColorImage> {
     let image = decode_full(bytes)?;
     let image = image
-        .thumbnail(image.width().min(768), image.height().min(576))
+        .thumbnail(image.width().min(bounds.0), image.height().min(bounds.1))
         .into_rgba8();
     Some(ColorImage::from_rgba_unmultiplied(
         [image.width() as usize, image.height() as usize],
@@ -190,10 +298,48 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<ColorImage> {
     ))
 }
 
-/// Decodes an untrusted image of at most 4096 pixels a side, oriented as
-/// its metadata says.
+/// Longest side of an image that is decoded, in pixels.
+const MAX_SIDE: u32 = 16_384;
+/// Most bytes an image may take while it is decoded. A file of 4 MiB can
+/// state any size, so this bounds what a received image costs.
+const MAX_DECODED: u64 = 256 * 1024 * 1024;
+
+/// Decodes an untrusted image of at most [`MAX_SIDE`] pixels a side,
+/// oriented as its metadata says.
 pub(crate) fn decode_full(bytes: &[u8]) -> Option<DynamicImage> {
-    decode_bounded(bytes, 4096)
+    decode_bounded(bytes, MAX_SIDE)
+}
+
+/// Why [`decode`] refuses `bytes`, for the person who chose the file.
+pub(crate) fn refusal(bytes: &[u8]) -> String {
+    let decoder = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| error.to_string())
+        .and_then(|reader| reader.into_decoder().map_err(|error| error.to_string()));
+    let decoder = match decoder {
+        Ok(decoder) => decoder,
+        Err(error) => return format!("This image could not be read: {error}."),
+    };
+    let (width, height) = decoder.dimensions();
+    if width > MAX_SIDE || height > MAX_SIDE {
+        return format!(
+            "This image is {width} × {height} pixels. An image of up to {MAX_SIDE} pixels a \
+             side can be shown."
+        );
+    }
+    if decoder.total_bytes() > MAX_DECODED {
+        return format!(
+            "This image takes {} MiB once decoded ({width} × {height} pixels, {:?}). The \
+             limit is {} MiB.",
+            decoder.total_bytes() / 1_048_576,
+            decoder.color_type(),
+            MAX_DECODED / 1_048_576
+        );
+    }
+    match DynamicImage::from_decoder(decoder) {
+        Ok(_) => "This image could not be prepared for a preview.".into(),
+        Err(error) => format!("This image could not be decoded: {error}."),
+    }
 }
 
 /// Decodes an untrusted image of at most `side` pixels a side, oriented as
@@ -205,10 +351,10 @@ pub(crate) fn decode_bounded(bytes: &[u8], side: u32) -> Option<DynamicImage> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(side);
     limits.max_image_height = Some(side);
-    limits.max_alloc = Some(64 * 1024 * 1024);
+    limits.max_alloc = Some(MAX_DECODED + 64 * 1024 * 1024);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().ok()?;
-    if decoder.total_bytes() > 48 * 1024 * 1024 {
+    if decoder.total_bytes() > MAX_DECODED {
         return None;
     }
     let orientation = decoder.orientation().ok();
@@ -234,7 +380,7 @@ struct Item {
 
 impl Layout {
     pub(crate) fn new(ui: &Ui, attachments: &[AttachmentRef], width: f32) -> Self {
-        let width = width.clamp(70.0, IMAGE_WIDTH);
+        let width = (width * IMAGE_SHARE).max(70.0);
         let mut height = 0.0;
         let entries = attachments
             .iter()
@@ -249,7 +395,7 @@ impl Layout {
                 label.wrap.max_rows = 1;
                 label.wrap.break_anywhere = true;
                 let image_height = if is_image(attachment) {
-                    (width * 0.57).clamp(76.0, 246.0)
+                    (width * IMAGE_ASPECT).max(76.0)
                 } else {
                     0.0
                 };
@@ -347,6 +493,7 @@ fn key(channel: &str, message: &airc_daemon::api::Message, attachment: &Attachme
         message: message.id.clone(),
         blob: attachment.blob.clone(),
         size: attachment.size,
+        large: false,
     }
 }
 
@@ -377,6 +524,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_viewer_loads_a_large_texture_and_drops_it_when_closed() {
+        let ctx = Context::default();
+        let texture = |side: [usize; 2]| {
+            ctx.load_texture(
+                "test",
+                ColorImage::filled(side, egui::Color32::WHITE),
+                TextureOptions::LINEAR,
+            )
+        };
+        let frame = |cache: &mut Cache, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| cache.viewer(ui.ctx()),
+            );
+            output.textures_delta.clear();
+        };
+        let preview = Key {
+            channel: "ch".into(),
+            message: "m".into(),
+            blob: "b".into(),
+            size: 1,
+            large: false,
+        };
+        let large = Key {
+            large: true,
+            ..preview.clone()
+        };
+        let mut cache = Cache::default();
+        cache.outstanding.insert(preview.clone());
+        cache.complete(preview.clone(), Ok(texture([1280, 369])));
+
+        // A preview that was scaled down asks for the large texture once.
+        cache.viewed = Some(preview.clone());
+        frame(&mut cache, Vec::new());
+        frame(&mut cache, Vec::new());
+        assert_eq!(cache.queued, std::slice::from_ref(&large));
+        cache.queued.clear();
+        cache.complete(large.clone(), Ok(texture([2048, 590])));
+        frame(&mut cache, Vec::new());
+        assert!(cache.viewing() && cache.items.contains_key(&large));
+
+        let escape = |pressed| egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut cache, vec![escape(true)]);
+        frame(&mut cache, vec![escape(false)]);
+        assert!(!cache.viewing());
+        assert!(!cache.items.contains_key(&large) && cache.items.contains_key(&preview));
+
+        // A preview that holds every pixel of its image asks for nothing.
+        let small = Key {
+            message: "n".into(),
+            ..preview
+        };
+        cache.outstanding.insert(small.clone());
+        cache.complete(small.clone(), Ok(texture([300, 200])));
+        cache.viewed = Some(small);
+        frame(&mut cache, Vec::new());
+        assert!(cache.viewing() && cache.queued.is_empty());
+    }
+
+    #[test]
     fn decoding_is_bounded_and_preserves_image_pixels() {
         let png = |image: DynamicImage| {
             let mut png = Cursor::new(Vec::new());
@@ -389,9 +606,17 @@ mod tests {
             image::Rgba([40, 120, 215, 255]),
         ));
         let thumbnail = decode(&png(image)).unwrap();
-        assert_eq!(thumbnail.resolution(), [768, 384]);
+        assert_eq!(thumbnail.resolution(), [900, 450]);
         assert_eq!(thumbnail.pixels()[0], egui::Color32::from_rgb(40, 120, 215));
-        assert!(decode(&png(DynamicImage::new_rgba8(4097, 1))).is_none());
+        // A wide capture is kept whole and scaled for the preview.
+        let wide = decode(&png(DynamicImage::new_rgba8(7979, 2298))).unwrap();
+        assert_eq!(wide.resolution(), [1280, 369]);
+        assert!(decode(&png(DynamicImage::new_rgba8(16_385, 1))).is_none());
+        assert_eq!(
+            refusal(&png(DynamicImage::new_rgba8(16_385, 1))),
+            "This image is 16385 × 1 pixels. An image of up to 16384 pixels a side can be shown."
+        );
+        assert!(refusal(b"\x89PNG\r\n\x1a\nbroken").starts_with("This image could not be"));
         assert!(decode(b"<svg xmlns='http://www.w3.org/2000/svg'/>").is_none());
     }
 }

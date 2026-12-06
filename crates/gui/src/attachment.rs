@@ -90,7 +90,7 @@ pub(crate) fn read(path: &Path) -> Result<Staged, String> {
         .filter(image::ImageFormat::reading_enabled)
         .ok_or("Choose a PNG, JPEG, GIF, WebP, BMP, ICO, or TIFF image.")?;
     if crate::previews::decode(&bytes).is_none() {
-        return Err("This image is damaged or too large to preview.".into());
+        return Err(crate::previews::refusal(&bytes));
     }
     let name = path.file_name().map_or_else(
         || "Image".to_owned(),

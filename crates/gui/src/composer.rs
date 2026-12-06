@@ -6,7 +6,7 @@ use egui::{
 
 use crate::app::Draft;
 use crate::icons::{Control, FormatIcon, Icon};
-use crate::theme::{BORDER, ERROR, MUTED, SURFACE, TEXT, caption, literal};
+use crate::theme::{BACKGROUND, BORDER, ERROR, MUTED, SURFACE, TEXT, caption, literal};
 
 pub(crate) enum Action {
     PickImage,
@@ -91,25 +91,40 @@ pub(crate) fn show(
             }
             if let Some(staged) = &draft.image {
                 let name = literal(&staged.image.name, false);
-                let remove = ui
-                    .horizontal(|ui| {
-                        let remove = ui
-                            .add_enabled_ui(enabled && !draft.loading_image, |ui| {
-                                Icon::Close.button(
-                                    ui,
-                                    id.with("remove-image"),
-                                    "Remove attachment",
-                                    true,
-                                    false,
-                                )
-                            })
-                            .inner
-                            .clicked();
-                        ui.add(egui::Label::new(caption(&name)).truncate())
-                            .on_hover_text(name);
-                        remove
+                ui.add_space(4.0);
+                let remove = egui::Frame::new()
+                    .fill(BACKGROUND)
+                    .corner_radius(8)
+                    .stroke(egui::Stroke::new(1.0_f32, BORDER))
+                    .inner_margin(egui::Margin {
+                        left: 3,
+                        right: 10,
+                        top: 2,
+                        bottom: 2,
+                    })
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            let remove = ui
+                                .add_enabled_ui(enabled && !draft.loading_image, |ui| {
+                                    Icon::Close.button(
+                                        ui,
+                                        id.with("remove-image"),
+                                        "Remove attachment",
+                                        true,
+                                        false,
+                                    )
+                                })
+                                .inner
+                                .clicked();
+                            ui.add(egui::Label::new(caption(&name)).truncate())
+                                .on_hover_text(name);
+                            remove
+                        })
+                        .inner
                     })
                     .inner;
+                ui.add_space(4.0);
                 if remove {
                     draft.image = None;
                     draft.error = None;
@@ -122,6 +137,8 @@ pub(crate) fn show(
             let valid =
                 !draft.loading_image && (draft.image.is_some() || !draft.text.trim().is_empty());
             ui.horizontal(|ui| {
+                // The attach icon sits a point deeper in its wider cell.
+                ui.add_space(-ICON_INSET - 1.0);
                 let pick = ui
                     .add_enabled_ui(
                         enabled && !draft.loading_image && cfg!(feature = "native"),
@@ -241,13 +258,20 @@ const FORMATS: [Format; 11] = [
     },
 ];
 
+/// Space between the left edge of an icon's cell and its glyph. The rows of
+/// icons start that far left of the text, so that glyphs and text share an
+/// edge.
+const ICON_INSET: f32 = 7.0;
+
 fn toolbar(ui: &mut Ui, id: Id, enabled: bool) -> Option<Format> {
     ui.add_enabled_ui(enabled, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             let mut edit = None;
             for format in FORMATS {
+                // A wrapping row takes no negative space, so each cell moves.
                 let (_, rect) = ui.allocate_space(vec2(25.0, 24.0));
+                let rect = rect.translate(vec2(-ICON_INSET, 0.0));
                 if Icon::Formatting(format.icon)
                     .control(
                         ui,

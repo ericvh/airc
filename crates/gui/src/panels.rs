@@ -102,27 +102,27 @@ pub(crate) fn rail(
         ui.add_space(3.0);
         if let Some(next) = ui
             .add_enabled_ui(online, |ui| {
-                Icon::Compose
-                    .menu(
-                        ui,
-                        Id::unique(CREATE_MENU),
-                        "New conversation",
-                        true,
-                        |ui| {
-                            for (label, next) in [
-                                ("New channel", NavAction::Create),
-                                ("Join by invitation", NavAction::Join),
-                                ("New direct message", NavAction::Direct),
-                            ] {
-                                if ui.button(label).clicked() {
-                                    ui.close();
-                                    return Some(next);
-                                }
+                // Drawn as the destinations above it are, with a menu.
+                let id = Id::unique(CREATE_MENU);
+                let open = egui::Popup::is_id_open(ui.ctx(), id.with("popup"));
+                let response = Icon::Compose
+                    .destination(ui, id, "New", open, 0)
+                    .on_hover_text("New conversation");
+                egui::Popup::menu(&response)
+                    .show(|ui| {
+                        for (label, next) in [
+                            ("New channel", NavAction::Create),
+                            ("Join by invitation", NavAction::Join),
+                            ("New direct message", NavAction::Direct),
+                        ] {
+                            if ui.button(label).clicked() {
+                                ui.close();
+                                return Some(next);
                             }
-                            None
-                        },
-                    )
-                    .flatten()
+                        }
+                        None
+                    })
+                    .and_then(|response| response.inner)
             })
             .inner
         {
@@ -179,6 +179,7 @@ pub(crate) fn filter_field(ui: &mut Ui, filter: &mut String, shortcuts: bool) ->
                     TextEdit::singleline(filter)
                         .id(Id::unique(FILTER_ID))
                         .frame(egui::Frame::NONE)
+                        .align(egui::Align2::LEFT_CENTER)
                         .desired_width((ui.available_width() - remaining).max(20.0))
                         .hint_text("Find a conversation…"),
                 );

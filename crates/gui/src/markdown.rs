@@ -1,4 +1,5 @@
-//! CommonMark presentation. Links and HTML are inert and images are handled only as signed attachments.
+//! CommonMark presentation. HTML is inert, a link opens only when the reader
+//! clicks it, and images are handled only as signed attachments.
 
 use egui::{Color32, FontFamily, FontId, Stroke, TextFormat, text::LayoutJob};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -7,7 +8,38 @@ use crate::typography::Typography;
 use crate::{identifiers, theme};
 use theme::{ACCENT, MUTED, SURFACE, TEXT};
 
+/// The label of a link in the text of a laid-out message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Link {
+    /// Bytes of the label in the job's text.
+    pub label: std::ops::Range<usize>,
+    /// The destination as the author wrote it.
+    pub url: String,
+}
+
+impl Link {
+    /// Whether a click opens the destination: web addresses only. Any other
+    /// scheme could start a program on the reader's machine.
+    pub(crate) fn opens(&self) -> bool {
+        ["http://", "https://"].iter().any(|scheme| {
+            self.url
+                .get(..scheme.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+                && self.url.len() > scheme.len()
+        })
+    }
+}
+
 pub(crate) fn layout(text: &str, width: f32, typography: &Typography) -> LayoutJob {
+    layout_with_links(text, width, typography).0
+}
+
+/// [`layout`], and where the labels of its links are.
+pub(crate) fn layout_with_links(
+    text: &str,
+    width: f32,
+    typography: &Typography,
+) -> (LayoutJob, Vec<Link>) {
     let mut view = Renderer {
         typography: *typography,
         ..Renderer::default()
@@ -48,7 +80,7 @@ pub(crate) fn layout(text: &str, width: f32, typography: &Typography) -> LayoutJ
             }
         }
     }
-    view.job
+    (view.job, view.targets)
 }
 
 #[derive(Default)]
@@ -62,6 +94,8 @@ struct Renderer<'a> {
     quote: usize,
     lists: Vec<Option<u64>>,
     links: Vec<(pulldown_cmark::CowStr<'a>, usize)>,
+    /// The links closed so far.
+    targets: Vec<Link>,
     block_code: bool,
     table_header: bool,
     table_cell: usize,
@@ -149,9 +183,16 @@ impl<'a> Renderer<'a> {
             TagEnd::Strong => self.strong -= 1,
             TagEnd::Strikethrough => self.strike -= 1,
             TagEnd::Link => {
-                if let Some((url, offset)) = self.links.pop()
-                    && self.job.text.get(offset..) != Some(url.as_ref())
-                {
+                let Some((url, offset)) = self.links.pop() else {
+                    return;
+                };
+                if offset < self.job.text.len() {
+                    self.targets.push(Link {
+                        label: offset..self.job.text.len(),
+                        url: url.to_string(),
+                    });
+                }
+                if self.job.text.get(offset..) != Some(url.as_ref()) {
                     let style = TextFormat {
                         font_id: FontId::proportional(self.typography.link_target_size()),
                         ..self.typography.body(MUTED)
@@ -278,7 +319,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_nested_emphasis_lists_code_and_inert_links() {
+    fn links_name_their_labels_and_only_web_addresses_open() {
+        let source = "See the [build](https://example.test/a), <HTTPS://b.test>, \
+                      [file](file:///etc/passwd), [script](javascript:alert(1)), \
+                      [mail](mailto:a@b.test), [bare](https://) and [none]().";
+        let (job, links) = layout_with_links(source, 600.0, &Typography::default());
+        let found: Vec<(&str, &str, bool)> = links
+            .iter()
+            .map(|link| {
+                (
+                    &job.text[link.label.clone()],
+                    link.url.as_str(),
+                    link.opens(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("build", "https://example.test/a", true),
+                ("HTTPS://b.test", "HTTPS://b.test", true),
+                ("file", "file:///etc/passwd", false),
+                ("script", "javascript:alert(1)", false),
+                ("mail", "mailto:a@b.test", false),
+                ("bare", "https://", false),
+                ("none", "", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn renders_nested_emphasis_lists_code_and_link_destinations() {
         let source = "> **review *now*** the [build](https://example.test)\n\n3. First\n4. Second\n\n~~~rust\na * b\n~~~";
         let job = layout(source, 300.0, &Typography::default());
         assert!(
