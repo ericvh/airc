@@ -14,6 +14,8 @@ pub const MAX_PARENTS: usize = 16;
 pub const MAX_AUTH: usize = 8;
 /// Maximum envelopes in one sync message.
 pub const MAX_BATCH: usize = 8;
+/// Maximum observers of a channel.
+pub const MAX_OBSERVERS: usize = 8;
 /// Maximum links in a delegation chain.
 pub const MAX_CHAIN_LINKS: usize = 3;
 /// Maximum channels listed in one delegation scope.

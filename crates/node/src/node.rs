@@ -6,8 +6,8 @@ use airc_crypto::{PublicKey, Registry, SecretKey};
 use airc_net::{Datagram, PeerId};
 use airc_proto::{
     AclOp, Body, ChannelId, Content, Delegation, Envelope, Genesis, Grant, HistoryAccess, IdemKey,
-    MsgId, Role, Signed, Summary, TransportBinding, TransportKind, Wire, decode_strict, encode,
-    limits, verify_chain,
+    MsgId, Observer, Role, Signed, Summary, TransportBinding, TransportKind, Wire, decode_strict,
+    encode, limits, verify_chain,
 };
 
 use crate::acl::Member;
@@ -124,20 +124,27 @@ impl Node {
 
     // ---- local operations -------------------------------------------------
 
-    /// Creates a group channel. Repeating the call with the same `idem`
+    /// Creates a group channel. Repeating the call with the same arguments
     /// returns the same channel and writes nothing.
+    ///
+    /// `observers` read everything in the channel for its whole life and
+    /// cannot be changed later.
     pub fn create_channel(
         &mut self,
         me: &PublicKey,
         name: &str,
+        observers: &[Observer],
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<ChannelId> {
+        let mut observers = observers.to_vec();
+        observers.sort_by(|a, b| a.identity.cmp(&b.identity));
         let genesis = Genesis {
             suite: me.suite,
             creator: me.clone(),
             name: name.to_owned(),
             nonce: idem.0,
+            observers,
         };
         let id = genesis.channel_id(&self.registry)?;
         if !self.channels.contains_key(&id) {

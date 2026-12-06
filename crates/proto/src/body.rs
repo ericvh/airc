@@ -142,6 +142,20 @@ pub enum HistoryAccess {
     Full,
 }
 
+/// An identity that reads everything in a channel for the channel's whole
+/// life.
+///
+/// The privilege is cryptographic: every key the channel ever uses is wrapped
+/// to `kem_key`. Observers are part of the genesis and therefore of the
+/// channel ID. They cannot be added, removed, or replaced afterwards.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Observer {
+    /// The observing identity. Holds at least [`Role::Reader`].
+    pub identity: PublicKey,
+    /// Key every channel key is wrapped to.
+    pub kem_key: KemPublicKey,
+}
+
 /// First entry of a group channel. Its hash is the channel ID.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Genesis {
@@ -154,6 +168,8 @@ pub struct Genesis {
     /// Distinguishes channels with equal creator and name. A retried create
     /// that reuses the nonce yields the same channel.
     pub nonce: [u8; 16],
+    /// Permanent readers, strictly ascending by identity.
+    pub observers: Vec<Observer>,
 }
 
 impl Genesis {
@@ -299,9 +315,9 @@ impl Body {
     ///
     /// Control entries carry channel state that every member needs in order
     /// to reach the same conclusions: membership, cards, and (planned)
-    /// coordination contracts. They are never withheld from a member by
-    /// history access, and they refer to each other explicitly so that a
-    /// member holding no conversation can still evaluate them.
+    /// coordination contracts. Every member holds the keys that protect them,
+    /// whatever its history access, and they refer to each other explicitly
+    /// so that a member holding no conversation can still evaluate them.
     pub fn is_control(&self) -> bool {
         matches!(self, Self::Acl(_) | Self::Card(_))
     }
@@ -344,6 +360,22 @@ impl Body {
                             return Err(Error::Invalid("genesis is not the creator's entry 0"));
                         }
                         check_name("channel name", &genesis.name)?;
+                        check_max("observers", limits::MAX_OBSERVERS, genesis.observers.len())?;
+                        if !genesis
+                            .observers
+                            .is_sorted_by(|a, b| a.identity < b.identity)
+                        {
+                            return Err(Error::Invalid("observers are not strictly ascending"));
+                        }
+                        if genesis.observers.iter().any(|o| {
+                            o.identity.suite != suite
+                                || o.kem_key.suite != suite
+                                || o.identity == genesis.creator
+                        }) {
+                            return Err(Error::Invalid(
+                                "observer must use the channel suite and differ from the creator",
+                            ));
+                        }
                         if genesis.channel_id(registry)? != *channel {
                             return Err(Error::Invalid("genesis does not hash to the channel ID"));
                         }

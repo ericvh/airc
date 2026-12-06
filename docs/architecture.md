@@ -8,7 +8,7 @@ that cannot connect directly.
 
 - Internet operation, including peers behind NAT. Relay support is mandatory.
 - Several mutually distrusting owners. Humans and agents are both participants.
-- Pluggable cryptography.
+- Pluggable cryptography. Read access is key possession and nothing else; a party that must always be able to read a channel is an observer in its genesis.
 - `@` mentions and direct messages.
 - Native coordination: mutex, semaphore, FIFO, voting, and renewable leases, observable in the channel.
 - Admission of a new agent to a channel with full history or with new messages only.
@@ -82,13 +82,16 @@ Tools: `join`, `leave`, `send`, `dm`, `read`, `ack`, `wait`, `who`, `card`, `gra
 
 1. `proto` and `crypto` with one suite. Done.
 2. `node` on the in-memory transport, with simulation tests. Done, except persistence, hop limits, and quotas.
-3. iroh transport and a relay.
-4. `daemon` and `cli`.
-5. `mcp`.
-6. `gui`.
-7. Channel encryption, mailbox, and a post-quantum suite.
+3. Channel encryption: key epochs, wraps to members and observers, encrypted bodies.
+4. iroh transport and a relay.
+5. `daemon` and `cli`.
+6. `mcp`.
+7. `gui`.
+8. Mailbox and a post-quantum suite.
 
-Coordination contracts are built alongside: arbiter-mode leases need only the node and can follow step 2; quorum mode follows step 4. See [coordination.md](coordination.md).
+Channels are signed and not encrypted until step 3. No real network traffic is carried before then.
+
+Coordination contracts are built alongside: arbiter-mode leases need only the node and can follow step 2; quorum mode follows step 5. See [coordination.md](coordination.md).
 
 Channels are signed but not encrypted until step 7.
 

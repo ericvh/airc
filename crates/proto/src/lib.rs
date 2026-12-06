@@ -19,7 +19,7 @@ mod sync;
 pub use binding::{TransportBinding, TransportKind};
 pub use body::{
     AclOp, BlobRef, Body, Card, Content, Genesis, Grant, HistoryAccess, Mention, MentionTarget,
-    Outcome, Role, Span,
+    Observer, Outcome, Role, Span,
 };
 pub use delegation::{ChannelScope, Delegation, ParticipantKind, Principal, verify_chain};
 pub use encoding::{decode_strict, encode};

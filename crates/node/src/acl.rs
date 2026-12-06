@@ -22,6 +22,9 @@ pub struct Member {
     pub boundary: Option<MsgId>,
     /// Root key accountable for the member.
     pub owner: PublicKey,
+    /// Whether the member is the creator or an observer named in the
+    /// genesis. A permanent member cannot be removed and cannot leave.
+    pub permanent: bool,
     /// Kind asserted by the member's delegation, if it has one.
     pub kind: Option<ParticipantKind>,
     /// Operation that admitted the member.
@@ -33,7 +36,9 @@ pub struct Member {
 /// An ACL operation with everything resolution needs.
 #[derive(Clone, Debug)]
 pub(crate) enum Op {
-    Create,
+    Create {
+        observers: Vec<PublicKey>,
+    },
     Grant {
         subject: PublicKey,
         owner: PublicKey,
@@ -87,6 +92,10 @@ pub(crate) fn is_cut(
     })
 }
 
+fn permanent(state: &Resolution, identity: &PublicKey) -> bool {
+    state.members.get(identity).is_some_and(|m| m.permanent)
+}
+
 #[derive(Default)]
 pub(crate) struct AclGraph {
     ops: BTreeMap<MsgId, AclEntry>,
@@ -121,7 +130,7 @@ impl AclGraph {
             ancestors.insert(parent.clone());
             self.heads.remove(parent);
         }
-        self.has_genesis |= matches!(entry.op, Op::Create);
+        self.has_genesis |= matches!(entry.op, Op::Create { .. });
         self.ancestors.insert(id.clone(), Arc::new(ancestors));
         self.heads.insert(id.clone());
         self.ops.insert(id, entry);
@@ -139,7 +148,7 @@ impl AclGraph {
             .filter(|id| !referenced.contains(id))
             .cloned()
             .collect();
-        self.has_genesis = self.ops.values().any(|e| matches!(e.op, Op::Create));
+        self.has_genesis = self.ops.values().any(|e| matches!(e.op, Op::Create { .. }));
         self.memo.clear();
     }
 
@@ -246,7 +255,7 @@ impl AclGraph {
                             .map(|(_, role)| *role)
                     });
                 let removal = match &entry.op {
-                    Op::Create => {
+                    Op::Create { observers } => {
                         if state.creator.is_some() || entry.seq != 0 {
                             continue;
                         }
@@ -258,11 +267,27 @@ impl AclGraph {
                                 history: HistoryAccess::Full,
                                 boundary: None,
                                 owner: entry.author.clone(),
+                                permanent: true,
                                 kind: None,
                                 admitted_by: id.clone(),
                                 role_by: id.clone(),
                             },
                         );
+                        for observer in observers {
+                            state.members.insert(
+                                observer.clone(),
+                                Member {
+                                    role: Role::Reader,
+                                    history: HistoryAccess::Full,
+                                    boundary: None,
+                                    owner: observer.clone(),
+                                    permanent: true,
+                                    kind: None,
+                                    admitted_by: id.clone(),
+                                    role_by: id.clone(),
+                                },
+                            );
+                        }
                         None
                     }
                     Op::Grant {
@@ -272,7 +297,7 @@ impl AclGraph {
                         role: granted,
                         history,
                     } => {
-                        if role != Some(Role::Admin) || state.creator.as_ref() == Some(subject) {
+                        if role != Some(Role::Admin) {
                             continue;
                         }
                         // A removal the grant does not acknowledge wins.
@@ -303,6 +328,7 @@ impl AclGraph {
                                         boundary: (*history == HistoryAccess::FromGrant)
                                             .then(|| id.clone()),
                                         owner: owner.clone(),
+                                        permanent: false,
                                         kind: *kind,
                                         admitted_by: id.clone(),
                                         role_by: id.clone(),
@@ -313,13 +339,13 @@ impl AclGraph {
                         None
                     }
                     Op::Revoke { subject, through } => {
-                        if role != Some(Role::Admin) || state.creator.as_ref() == Some(subject) {
+                        if role != Some(Role::Admin) || permanent(&state, subject) {
                             continue;
                         }
                         Some((subject, *through))
                     }
                     Op::Leave => {
-                        if role.is_none() || state.creator.as_ref() == Some(&entry.author) {
+                        if role.is_none() || permanent(&state, &entry.author) {
                             continue;
                         }
                         Some((&entry.author, Some(entry.seq)))
@@ -382,6 +408,19 @@ mod tests {
         }
     }
 
+    fn create() -> Op {
+        Op::Create {
+            observers: Vec::new(),
+        }
+    }
+
+    /// Genesis naming key 7 as observer.
+    fn watched() -> Op {
+        Op::Create {
+            observers: vec![key(7)],
+        }
+    }
+
     fn graph(ops: &[(u8, u8, u64, &[u8], Op)]) -> AclGraph {
         let mut graph = AclGraph::default();
         for (n, author, seq, auth, op) in ops {
@@ -407,7 +446,7 @@ mod tests {
         // B's grant of C has the lower ID and so sorts before the revoke's
         // predecessor; it is voided when the revoke takes effect.
         let mut g = graph(&[
-            (10, A, 0, &[], Op::Create),
+            (10, A, 0, &[], create()),
             (11, A, 1, &[10], grant(B, Role::Admin)),
             (12, B, 0, &[11], grant(C, Role::Writer)),
             (13, A, 2, &[11], grant(9, Role::Reader)),
@@ -432,7 +471,7 @@ mod tests {
     #[test]
     fn operations_up_to_the_cutoff_survive_a_revoke() {
         let mut g = graph(&[
-            (10, A, 0, &[], Op::Create),
+            (10, A, 0, &[], create()),
             (11, A, 1, &[10], grant(B, Role::Admin)),
             (12, B, 0, &[11], grant(C, Role::Writer)),
             (
@@ -454,7 +493,7 @@ mod tests {
     #[test]
     fn mutual_revocation_has_one_winner_and_the_creator_is_immune() {
         let mut g = graph(&[
-            (10, A, 0, &[], Op::Create),
+            (10, A, 0, &[], create()),
             (11, A, 1, &[10], grant(B, Role::Admin)),
             (12, A, 2, &[11], grant(C, Role::Admin)),
             (
@@ -497,7 +536,7 @@ mod tests {
     #[test]
     fn regrant_after_revoke_restores_membership() {
         let mut g = graph(&[
-            (10, A, 0, &[], Op::Create),
+            (10, A, 0, &[], create()),
             (11, A, 1, &[10], grant(B, Role::Writer)),
             (
                 12,
@@ -517,9 +556,43 @@ mod tests {
     }
 
     #[test]
+    fn observers_are_permanent_readers_whose_role_can_be_raised() {
+        let mut g = graph(&[
+            (10, A, 0, &[], watched()),
+            (
+                11,
+                A,
+                1,
+                &[10],
+                Op::Revoke {
+                    subject: key(7),
+                    through: None,
+                },
+            ),
+            (12, 7, 0, &[11], Op::Leave),
+        ]);
+        let state = g.current();
+        let observer = &state.members[&key(7)];
+        assert_eq!(
+            (observer.role, observer.history),
+            (Role::Reader, HistoryAccess::Full)
+        );
+        assert!(
+            observer.permanent && !state.valid.contains(&id(11)) && !state.valid.contains(&id(12))
+        );
+
+        let mut g = graph(&[
+            (10, A, 0, &[], watched()),
+            (11, A, 1, &[10], grant(7, Role::Writer)),
+        ]);
+        let observer = &g.current().members[&key(7)];
+        assert!(observer.role == Role::Writer && observer.permanent);
+    }
+
+    #[test]
     fn grants_raise_and_never_lower() {
         let mut g = graph(&[
-            (10, A, 0, &[], Op::Create),
+            (10, A, 0, &[], create()),
             (11, A, 1, &[10], grant(B, Role::Writer)),
             (12, A, 2, &[11], grant(B, Role::Reader)),
         ]);
@@ -529,7 +602,7 @@ mod tests {
     #[test]
     fn non_admins_cannot_grant() {
         let mut g = graph(&[
-            (10, A, 0, &[], Op::Create),
+            (10, A, 0, &[], create()),
             (11, A, 1, &[10], grant(B, Role::Writer)),
             (12, B, 0, &[11], grant(C, Role::Writer)),
         ]);

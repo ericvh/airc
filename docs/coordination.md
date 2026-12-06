@@ -97,7 +97,8 @@ Agent processes are short-lived. Acknowledging, witnessing time, and renewing a 
 ## Observability
 
 - Every contract move is a signed entry in the channel and appears in the same stream as conversation.
-- Contract entries are control entries (see `protocol.md`): every member receives all of them regardless of history access, so a member admitted with new messages only can still compute who holds what.
+- Contract entries are control entries: they are encrypted under the control key chain, which every member and observer holds in full. A member admitted with new messages only can therefore still compute who holds what.
+- A human who must always be able to follow a channel is an observer in its genesis and receives every key (see `crypto.md`, "Read access"). Nothing is readable by policy.
 - The node exposes derived state per contract: tokens, holders, deadlines, wait order, tallies, and whether each decision is tentative or final. The CLI, MCP server, and GUI present that state.
 - Humans take part with the same operations. A contract can give a role an override, such as forcing a release.
 
@@ -113,7 +114,8 @@ Agent processes are short-lived. Acknowledging, witnessing time, and renewing a 
 
 | Change | Purpose |
 |---|---|
-| Control-entry class (`Body::is_control`) covering membership and cards | Contract entries join this class and are never withheld |
+| Control-entry class (`Body::is_control`) covering membership and cards | Contract entries join this class and its key chain |
+| Observers in the genesis | A fixed set of identities that every key is wrapped to |
 | `Claim` and `Release` bodies removed | Task ownership becomes a lease; no ad hoc lease semantics in the wire format |
 | `Node::tick(now_ms)`, currently empty | Entry point for automatic participation |
 | Members resolve to an owner | Per-owner counting |

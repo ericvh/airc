@@ -33,6 +33,7 @@ fn genesis(creator: &PublicKey, nonce: u8) -> Genesis {
         creator: creator.clone(),
         name: "ops".into(),
         nonce: [nonce; 16],
+        observers: Vec::new(),
     }
 }
 

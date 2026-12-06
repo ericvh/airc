@@ -21,7 +21,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 
 | Kind | ID | Members |
 |---|---|---|
-| Group | Hash of the `Genesis` (suite, creator, name, nonce) | Defined by ACL operations in the log |
+| Group | Hash of the `Genesis` (suite, creator, name, nonce, observers) | Defined by ACL operations in the log, plus the creator and observers, who are permanent |
 | Direct | Hash of the two member keys in sorted order | Exactly those two keys |
 
 The suite tag of the ID is the channel's pinned suite.
@@ -101,9 +101,9 @@ Who works on a task is not a body of its own. It is a lease under a coordination
 
 `Acl` and `Card` are control entries (`Body::is_control`): channel state that every member needs in order to reach the same conclusions. Coordination contract entries will join this class.
 
-- A control entry is never withheld from a member by history access.
+- Every member and observer holds every key that protects control entries, whatever its history access (see `crypto.md`, "Read access").
 - Control entries refer to each other explicitly (ACL operations through `auth`), and a replica holds one back until the entries it refers to are present. A member that holds no conversation can therefore still evaluate them.
-- Everything else is content: subject to history access, and accepted with gaps.
+- Everything else is content: readable with the content keys a member's history access covers, and accepted with gaps.
 
 ## Mentions
 
@@ -120,7 +120,7 @@ ACL operations in a group channel:
 
 | Operation | Effect |
 |---|---|
-| `Create(genesis)` | The creator's entry 0. The creator is `Admin` and cannot be removed. |
+| `Create(genesis)` | The creator's entry 0. The creator is `Admin`. Each observer named in the genesis is a `Reader` with full history. Neither can be removed or leave. |
 | `Grant { subject, chain, role, history }` | Admits the subject, or raises its role or history access |
 | `Revoke { subject, through_seq }` | Removes the subject |
 | `Leave` | Removes the author |
@@ -148,28 +148,24 @@ Known limits: an envelope cites at most 8 ACL heads, so a channel with more conc
 
 ### History access for a new member
 
-A grant states how much existing history the subject may read.
+A grant states which existing history the subject receives keys for.
 
-| Mode | The subject may read |
+| Mode | The subject can read |
 |---|---|
-| `FromGrant` | Every envelope that is not a causal ancestor of the grant envelope |
-| `Full` | Every envelope in the channel |
+| `FromGrant` | Every content entry that is not a causal ancestor of the grant envelope |
+| `Full` | Every entry in the channel |
 
-- The boundary is the grant envelope's causal past through `prev`, `parents`, and `auth`. It is determined by the log, involves no clock, and peers holding the same entries compute the same set.
-- Envelopes concurrent with the grant are readable under `FromGrant`.
-- Control entries are always readable, so every member can verify membership back to the genesis.
-- References to withheld envelopes (in `prev`, `parents`, and `reply_to`) remain visible as IDs. A replica does not require them to be present.
-- A later grant to a current member raises history access to the greater of the two modes and never lowers it. Raising to `Full` releases the withheld entries.
-- The filter applies per identity, including between identities on one node.
-- A grant lists at most 16 parents. If the granting node held more unreferenced entries than that, the boundary misses the branches left out.
-- A grant after a revoke starts fresh: under `FromGrant` the boundary is the new grant.
+- Access is by key: `Full` wraps every earlier content key to the subject and `FromGrant` wraps none. Both wrap every control key. See `crypto.md`, "Read access".
+- The boundary is the grant envelope's causal past through `prev`, `parents`, and `auth`. It is determined by the log, involves no clock, and peers holding the same entries compute the same set. The grant starts a new key epoch, and entries after the boundary are written under it.
+- Entries concurrent with the grant are written under the earlier epoch by authors that had not yet seen it. Their authors re-wrap those keys to the new member once they see the grant. (planned)
+- References to entries the subject has no key for (in `prev`, `parents`, and `reply_to`) remain visible as IDs. A replica does not require them to be present.
+- A later grant to a current member raises history access to the greater of the two modes and never lowers it. Raising to `Full` wraps the earlier keys.
+- Observers and the creator always have full history.
 - Direct channels have no modes.
 
-Enforcement:
+Current state (node): encryption is not implemented. A peer sends a `FromGrant` member only the entries its keys will cover, per identity, including between identities on one node. This is transfer scheduling and protects nothing: bodies are plaintext, so the channel has no confidentiality until key epochs exist.
 
-- Before channel encryption, a peer serves a `FromGrant` member only the readable set. This relies on every serving peer being honest. (node)
-- With channel encryption, a grant starts a new key epoch. A `FromGrant` subject receives keys from that epoch on. A `Full` subject also receives the earlier epoch keys, wrapped to its KEM key.
-- In both cases a member that already read an envelope can forward it.
+A grant lists at most 16 parents. If the granting node held more unreferenced entries than that, the boundary misses the branches left out.
 
 ## Sync
 
@@ -185,7 +181,7 @@ Three messages (`Wire`):
 - On `Sync`, a peer records the identities whose bindings name the sending endpoint and are unexpired, sends the envelopes the sender lacks and may read, and answers with its own `Sync` unless `reply` is set. One exchange brings two peers that know each other's identities up to date; first contact takes two.
 - Where the sender's highest entry for an author differs from the entry held at that position, the whole held log of that author is sent, so the fork is found at its lowest position.
 - A newly stored envelope is forwarded at once to every connected endpoint that may read it.
-- What an endpoint may be given is decided per proven identity: members get what their history access allows, removed identities get ACL operations only, everyone else gets nothing.
+- What an endpoint is sent is decided per proven identity: members are sent what their keys cover, removed identities ACL operations only, everyone else nothing. This saves transfer and is not a confidentiality mechanism.
 - A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node. This reveals interest in the channel ID.
 - A direct channel is offered to the other member without being summarized by it, since that member cannot know of the channel before the first envelope.
 - Malformed, unverifiable, and unauthorized input is dropped without reply.
@@ -224,6 +220,7 @@ Details:
 | Attachments per message | 16 |
 | Parents | 16 |
 | ACL references (`auth`) | 8 |
+| Observers per channel | 8 |
 | Envelopes per sync message | 8 |
 | Delegation chain | 3 links |
 | Channels in a delegation scope | 64 |

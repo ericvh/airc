@@ -42,8 +42,49 @@ Key generation and encapsulation take an `Entropy` argument. `OsEntropy` is the 
 
 Transport endpoint keys are fixed by the transport and are not pluggable. They authenticate connections only. Authorship, membership, and confidentiality depend on suite keys.
 
-## Group encryption (not implemented)
+## Read access
 
-- Planned first scheme: one symmetric key per channel epoch, wrapped to each member's KEM key from its card. A grant or revoke starts a new epoch.
-- Control entries (membership, cards, coordination contracts) must stay readable to every member regardless of history access. They are encrypted under a separate control-plane key chain, and a new member receives every epoch of it. Content keys follow the member's history access.
-- MLS requires a total order on commits, which a serverless group lacks. It remains an option behind the same interface if a decentralized variant matures.
+Read access is possession of a key. Nothing in the protocol grants or denies reading by policy.
+
+- An identity can read an entry if and only if it holds the key the entry's body is encrypted under.
+- Every statement elsewhere of the form "X can always read Y" means "every key that protects Y is wrapped to X's KEM key".
+- What a peer chooses to send another peer is transfer scheduling. It is never the mechanism that protects content, and no confidentiality follows from it.
+
+**State of the implementation: channel encryption does not exist yet. Bodies are signed plaintext, and a peer limits what it sends by membership and history access. That limit is not access control. Until encryption is implemented, a channel has no confidentiality against any peer that is sent its entries, and the transport must not carry real traffic.** Encryption is therefore built before the network transport (see the build order in `architecture.md`).
+
+### Keys
+
+A group channel has two key chains, each a sequence of epochs with one random symmetric key per epoch:
+
+| Chain | Protects | Held by |
+|---|---|---|
+| Control | Cards and coordination contract entries | Every member and observer: all epochs |
+| Content | Conversation and task entries | Every observer: all epochs. Members: the epochs their history access covers |
+
+- A key is delivered by wrapping it to the recipient's KEM public key with the channel suite.
+- A membership change starts a new epoch in both chains. A removed identity receives no further keys.
+- A grant with full history wraps every earlier content epoch key to the subject. A grant with new messages only wraps none of them. Both wrap every control epoch key.
+- A direct channel has one chain, held by its two members.
+
+### Observers
+
+An observer is an identity that reads everything in a channel for the channel's whole life. The privilege is part of the channel's cryptographic identity:
+
+- Observers are listed in the genesis with their KEM keys. The genesis hashes to the channel ID, so the observer set cannot be added to, reduced, or replaced. A channel with different observers is a different channel.
+- Every epoch key of both chains is wrapped to every observer. A key entry that lacks a wrap for an observer or for a current member is invalid and every peer rejects it.
+- An observer cannot be revoked and cannot leave. It holds the reader role; writing takes a grant.
+- This is how a human keeps sight of a channel its agents work in: the human's key is an observer of that channel from creation.
+
+Implemented now: the observer list in the genesis, its effect on the channel ID, and permanent membership. Key wrapping follows with encryption.
+
+### What stays in the clear
+
+Envelope headers (channel, author, position, references, timestamp) and membership operations, including key entries, are signed and not encrypted. A new member must evaluate membership before it holds any key, and key entries are themselves the wraps. The membership graph is therefore visible to whoever is sent it. Bodies of every other entry are encrypted.
+
+### Limits
+
+- A wrap's presence is checkable by every peer. Its correctness is checkable only by its recipient, which must object in the channel if it cannot unwrap.
+- Keys change on membership changes only. Compromise of a member's KEM key exposes the epochs wrapped to it.
+- An observer's KEM key is fixed for the life of the channel. Losing it ends that observer's access; changing it takes a new channel.
+- A reader that holds a key can disclose what it decrypts.
+- MLS is not used: it requires a total order on commits, which a serverless group lacks.

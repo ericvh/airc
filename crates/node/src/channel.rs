@@ -274,7 +274,13 @@ impl Channel {
             }
             if let Body::Acl(op) = &envelope.body {
                 let op = match op {
-                    AclOp::Create(_) => Op::Create,
+                    AclOp::Create(genesis) => Op::Create {
+                        observers: genesis
+                            .observers
+                            .iter()
+                            .map(|o| o.identity.clone())
+                            .collect(),
+                    },
                     AclOp::Grant(grant) => {
                         // Evaluated at the grant's own timestamp so that every
                         // peer reaches the same verdict.
@@ -459,7 +465,11 @@ impl Channel {
         self.direct.is_none() && !self.acl.has_genesis()
     }
 
-    /// Whether `identity` may be given the entry.
+    /// Whether `identity` is sent the entry.
+    ///
+    /// This schedules transfer to match the keys an identity will hold. It is
+    /// not access control: bodies are plaintext until channel encryption
+    /// exists.
     ///
     /// Members always receive control entries. Removed identities receive ACL
     /// operations only. Other entries are

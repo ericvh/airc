@@ -9,7 +9,7 @@ use airc_net::{Datagram, PeerId};
 use airc_node::{Error, Node, Reject};
 use airc_proto::{
     Body, ChannelId, ChannelScope, Content, Delegation, Envelope, HistoryAccess, IdemKey, Mention,
-    MentionTarget, MsgId, ParticipantKind, Role, Signed, TransportKind, Wire, encode,
+    MentionTarget, MsgId, Observer, ParticipantKind, Role, Signed, TransportKind, Wire, encode,
 };
 
 const NOW: u64 = 1_000_000;
@@ -156,7 +156,7 @@ fn shared_channel(world: &mut World, names: &[&str]) -> (ChannelId, Vec<(PeerId,
     let (creator_peer, creator) = parties[0].clone();
     let channel = world
         .node(&creator_peer)
-        .create_channel(&creator, "ops", idem(1), NOW)
+        .create_channel(&creator, "ops", &[], idem(1), NOW)
         .unwrap();
     for (peer, identity) in &parties[1..] {
         world.grant(
@@ -256,7 +256,7 @@ fn a_new_member_gets_full_history_or_new_messages_only() {
     let (c, veteran) = world.add("full-history");
     let channel = world
         .node(&a)
-        .create_channel(&alice, "ops", idem(1), NOW)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
         .unwrap();
     world.say(&a, &alice, &channel, "one");
     world.say(&a, &alice, &channel, "two");
@@ -336,7 +336,7 @@ fn history_is_filtered_per_identity_on_a_shared_node() {
 
     let channel = world
         .node(&a)
-        .create_channel(&alice, "ops", idem(1), NOW)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
         .unwrap();
     world.say(&a, &alice, &channel, "before");
     world
@@ -392,11 +392,11 @@ fn repeated_operations_take_effect_once() {
 
     let channel = world
         .node(&a)
-        .create_channel(&alice, "ops", idem(1), NOW)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
         .unwrap();
     let again = world
         .node(&a)
-        .create_channel(&alice, "ops", idem(1), NOW + 5)
+        .create_channel(&alice, "ops", &[], idem(1), NOW + 5)
         .unwrap();
     assert_eq!(channel, again);
     assert_eq!(world.node(&a).held(&channel), 1);
@@ -570,7 +570,7 @@ fn a_revoke_beats_a_concurrent_grant_by_the_revoked_admin() {
     let (c, carol) = world.add("carol");
     let channel = world
         .node(&a)
-        .create_channel(&alice, "ops", idem(1), NOW)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
         .unwrap();
     world.grant(&a, &alice, &channel, &bob, Role::Admin, HistoryAccess::Full);
     world.node(&b).join(&channel);
@@ -722,4 +722,66 @@ fn outsiders_receive_nothing_and_cannot_write() {
     world.node(&a).handle(&garbage, NOW);
     assert!(world.node(&a).take_outbox().is_empty());
     assert_eq!(world.chats(&a, &alice, &channel), ["secret"]);
+}
+
+#[test]
+fn an_observer_reads_everything_and_cannot_be_removed() {
+    let mut world = World::new(11);
+    let (a, alice) = world.add("alice");
+    let (h, human) = world.add("supervisor");
+    let (_, kem_key) = Registry::default()
+        .get(Classic::ID)
+        .unwrap()
+        .kem_keygen(&mut SeededEntropy::new(b"supervisor kem"))
+        .unwrap();
+    let observer = Observer {
+        identity: human.clone(),
+        kem_key,
+    };
+    let channel = world
+        .node(&a)
+        .create_channel(&alice, "ops", std::slice::from_ref(&observer), idem(1), NOW)
+        .unwrap();
+    let plain = world
+        .node(&a)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
+        .unwrap();
+    assert_ne!(channel, plain, "observers are part of the channel ID");
+
+    world.say(&a, &alice, &channel, "one");
+    world.node(&h).join(&channel);
+    world.settle();
+    assert_eq!(world.chats(&h, &human, &channel), ["one"]);
+
+    // A revoke of the observer is written and has no effect.
+    let key = world.fresh();
+    world
+        .node(&a)
+        .revoke(&alice, &channel, &human, key, NOW)
+        .unwrap();
+    world.say(&a, &alice, &channel, "two");
+    world.settle();
+    assert_eq!(world.chats(&h, &human, &channel), ["one", "two"]);
+    for peer in [&a, &h] {
+        let member = &world.node(peer).members(&channel).unwrap()[&human];
+        assert!(member.permanent && member.role == Role::Reader);
+    }
+
+    // Observing is reading. Writing takes a grant.
+    assert_eq!(
+        world.say_result(&h, &human, &channel, "hello"),
+        Err(Error::Rejected(Reject::Role))
+    );
+    world.grant(
+        &a,
+        &alice,
+        &channel,
+        &human,
+        Role::Writer,
+        HistoryAccess::Full,
+    );
+    world.settle();
+    world.say(&h, &human, &channel, "hello");
+    world.settle();
+    assert_eq!(world.chats(&a, &alice, &channel), ["one", "two", "hello"]);
 }
