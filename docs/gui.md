@@ -176,9 +176,17 @@ The GUI tests run without a display.
 cargo test -p airc-gui --no-default-features
 ```
 
-With `AIRC_GUI_FRAMES` set in its environment, the client prints the number of
-frames it drew every ten seconds to stderr. An idle, visible window should
-draw almost none; a window hidden behind others draws none.
+With `AIRC_GUI_FRAMES` set in its environment, the client prints to stderr,
+every ten seconds, the number of frames it drew and the source locations
+that asked for them most. With `AIRC_GUI_FRAMES=verbose` it also prints each
+frame with its causes. An idle window draws no frames; a window hidden behind
+others draws none.
+
+The client does not poll from its frames. Worker threads keep one
+connection to the daemon each and re-read the views the window shows: the
+workspace every 4 s, the open page and thread every 1.2 s, members every
+5 s, details every 3 s, and mentions every 6 s. A worker wakes the window
+only when an answer differs from the one before.
 
 A view at the end of a stream stays at the end when entries arrive. Before it
 draws a new page, the client measures the rows the end shows and places the

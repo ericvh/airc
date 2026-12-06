@@ -53,6 +53,7 @@ fn main() -> eframe::Result {
                 frames: std::env::var_os("AIRC_GUI_FRAMES").map(|_| FrameCount {
                     since: std::time::Instant::now(),
                     frames: 0,
+                    causes: Default::default(),
                 }),
             }))
         }),
@@ -81,17 +82,35 @@ struct Native {
     frames: Option<FrameCount>,
 }
 
-/// Counts drawn frames and reports them on stderr every ten seconds.
+/// Counts drawn frames and what asked for them, and reports both on
+/// stderr every ten seconds.
 struct FrameCount {
     since: std::time::Instant,
     frames: u64,
+    causes: std::collections::BTreeMap<String, u64>,
 }
 
 impl FrameCount {
     const PERIOD: std::time::Duration = std::time::Duration::from_secs(10);
 
-    fn tick(&mut self) {
+    fn tick(&mut self, ctx: &egui::Context) {
         self.frames += 1;
+        if std::env::var("AIRC_GUI_FRAMES").as_deref() == Ok("verbose") {
+            eprintln!(
+                "frame {:.3} {:?}",
+                self.since.elapsed().as_secs_f64(),
+                ctx.repaint_causes()
+                    .iter()
+                    .map(|cause| format!("{}:{}", cause.file, cause.line))
+                    .collect::<Vec<_>>()
+            );
+        }
+        for cause in ctx.repaint_causes() {
+            *self
+                .causes
+                .entry(format!("{}:{} {}", cause.file, cause.line, cause.reason))
+                .or_default() += 1;
+        }
         let elapsed = self.since.elapsed();
         if elapsed >= Self::PERIOD {
             eprintln!(
@@ -99,6 +118,11 @@ impl FrameCount {
                 self.frames,
                 elapsed.as_secs_f64()
             );
+            let mut causes: Vec<_> = std::mem::take(&mut self.causes).into_iter().collect();
+            causes.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+            for (cause, count) in causes.iter().take(6) {
+                eprintln!("airc-gui:   {count:>5} {cause}");
+            }
             self.frames = 0;
             self.since = std::time::Instant::now();
         }
@@ -120,7 +144,7 @@ impl eframe::App for Native {
         }
         self.chat.show(ui);
         if let Some(frames) = &mut self.frames {
-            frames.tick();
+            frames.tick(ui.ctx());
         }
     }
 

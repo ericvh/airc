@@ -151,10 +151,10 @@ fn placeholder(ui: &Ui, frame: Rect, label: &str) {
 
 pub(crate) fn load(
     ctx: &Context,
-    client: Result<Client, Error>,
+    client: Result<&mut Client, Error>,
     key: &Key,
 ) -> Result<TextureHandle, ErrorKind> {
-    let mut client = client.map_err(|_| ErrorKind::Temporary)?;
+    let client = client.map_err(|_| ErrorKind::Temporary)?;
     let attachment: AttachmentData = client
         .call_as(&Request::AttachmentGet {
             channel: key.channel.clone(),

@@ -10,8 +10,8 @@ use egui::{Align, Context, Id, Layout, Panel, RichText, Ui};
 use crate::attachment::{self, Destination};
 use crate::composer;
 use crate::daemon::{
-    Anchor, Detail, Details, Event, Group, PageKey, Query, Stream, Target, Worker, Workspace,
-    WriteResult,
+    Anchor, Detail, Details, Event, Group, PageKey, Query, Slot, Stream, Target, Watch, Worker,
+    Workspace, WriteResult,
 };
 use crate::dialog::{Content, Dialog, DialogAction, InviteForm, Retry, SubEdit};
 use crate::discovery::{Finder, FinderAction};
@@ -94,35 +94,51 @@ struct App {
     own_face: Option<(String, egui::TextureHandle)>,
 }
 
+/// One view the worker keeps fresh. The worker re-reads the watch on its
+/// own and wakes the window only when the answer changes.
 #[derive(Default)]
 struct Poll {
-    due: Option<Instant>,
+    /// The watch the worker holds for this view.
+    declared: Option<Watch>,
+    /// Waiting for the first answer since the watch was declared or
+    /// refreshed.
     busy: bool,
+    /// A refresh is wanted at the end of this frame.
+    stale: bool,
 }
 
 impl Poll {
     fn invalidate(&mut self) {
-        self.due = None;
+        self.stale = true;
     }
 
-    fn run(
+    /// Declares the watch the view wants now. Sends nothing when it is the
+    /// one declared already and no refresh is wanted.
+    fn watch(
         &mut self,
-        ctx: &Context,
-        now: Instant,
-        interval: Duration,
         sender: &std::sync::mpsc::Sender<Query>,
-        query: impl FnOnce() -> Query,
+        slot: Slot,
+        wanted: Option<Watch>,
+        every: Duration,
     ) {
-        if self.busy {
-            return;
+        if wanted != self.declared {
+            self.stale = false;
+            if sender
+                .send(Query::Watch(
+                    slot,
+                    wanted.clone().map(|watch| (watch, every)),
+                ))
+                .is_ok()
+            {
+                self.busy = wanted.is_some();
+                self.declared = wanted;
+            }
+        } else if std::mem::take(&mut self.stale)
+            && self.declared.is_some()
+            && sender.send(Query::Refresh(slot)).is_ok()
+        {
+            self.busy = true;
         }
-        if let Some(due) = self.due.filter(|due| *due > now) {
-            ctx.request_repaint_after(due - now);
-            return;
-        }
-        self.due = Some(now + interval);
-        self.busy = sender.send(query()).is_ok();
-        ctx.request_repaint_after(interval);
     }
 }
 
@@ -253,7 +269,7 @@ impl Chat {
         if let Some(worker) = &self.worker {
             self.app.previews.dispatch(&worker.previews);
         }
-        self.poll(ctx);
+        self.poll();
     }
 
     fn left_navigation(&mut self, ui: &mut Ui, width: f32, actions: &mut Vec<Action>) {
@@ -309,52 +325,65 @@ impl Chat {
             });
     }
 
-    fn poll(&mut self, ctx: &Context) {
+    /// Declares what the worker keeps fresh for the current view.
+    fn poll(&mut self) {
         let Some(worker) = &self.worker else {
             return;
         };
-        let sender = &worker.commands;
-        self.workspace_poll
-            .run(ctx, self.now, WORKSPACE_REFRESH, sender, || {
-                Query::Workspace
-            });
-        if !self.app.online {
-            return;
-        }
-        if self.app.finder.showing_mentions() || self.mentions_poll.due.is_none() {
-            self.mentions_poll
-                .run(ctx, self.now, MENTIONS_REFRESH, &worker.lookups, || {
-                    Query::Mentions
-                });
-        }
-        let Some(stream) = self.app.stream.as_ref() else {
-            return;
-        };
-        self.page_poll.run(ctx, self.now, PAGE_REFRESH, sender, || {
-            Query::Page(PageKey {
-                stream: stream.clone(),
-                anchor: self.app.anchor.clone(),
-            })
-        });
-        if let Some(thread) = &self.app.thread {
-            self.thread_poll
-                .run(ctx, self.now, PAGE_REFRESH, sender, || {
-                    Query::Thread(thread.key.clone())
-                });
-        }
-        if self.app.is_group() {
-            self.group_poll
-                .run(ctx, self.now, GROUP_REFRESH, sender, || {
-                    Query::Group(stream.channel.clone())
-                });
-            if self.app.details_open && self.app.inspector.tab != Detail::Members {
-                let tab = self.app.inspector.tab;
-                self.detail_poll
-                    .run(ctx, self.now, DETAIL_REFRESH, sender, || {
-                        Query::Detail(stream.channel.clone(), tab)
-                    });
-            }
-        }
+        let online = self.app.online;
+        let stream = self.app.stream.clone().filter(|_| online);
+        let group = stream
+            .as_ref()
+            .filter(|_| self.app.is_group())
+            .map(|stream| stream.channel.clone());
+        self.workspace_poll.watch(
+            &worker.commands,
+            Slot::Workspace,
+            Some(Watch::Workspace),
+            WORKSPACE_REFRESH,
+        );
+        self.mentions_poll.watch(
+            &worker.lookups,
+            Slot::Mentions,
+            online.then_some(Watch::Mentions),
+            MENTIONS_REFRESH,
+        );
+        self.page_poll.watch(
+            &worker.commands,
+            Slot::Page,
+            stream.clone().map(|stream| {
+                Watch::Page(PageKey {
+                    stream,
+                    anchor: self.app.anchor.clone(),
+                })
+            }),
+            PAGE_REFRESH,
+        );
+        self.thread_poll.watch(
+            &worker.commands,
+            Slot::Thread,
+            self.app
+                .thread
+                .as_ref()
+                .filter(|_| online)
+                .map(|thread| Watch::Thread(thread.key.clone())),
+            PAGE_REFRESH,
+        );
+        self.group_poll.watch(
+            &worker.commands,
+            Slot::Group,
+            group.clone().map(Watch::Group),
+            GROUP_REFRESH,
+        );
+        let tab = self.app.inspector.tab;
+        self.detail_poll.watch(
+            &worker.commands,
+            Slot::Detail,
+            group
+                .filter(|_| self.app.details_open && tab != Detail::Members)
+                .map(|channel| Watch::Detail(channel, tab)),
+            DETAIL_REFRESH,
+        );
     }
 
     fn enqueue(&self, query: Query) -> bool {

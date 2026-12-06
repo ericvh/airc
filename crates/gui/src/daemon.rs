@@ -1,7 +1,7 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
-#[cfg(unix)]
-use std::time::Duration;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
 
 use airc_daemon::{
     api::{self, Request},
@@ -50,6 +50,7 @@ pub(crate) struct Target {
     pub notice: Option<String>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Page {
     pub history: api::HistoryPage,
     pub newer: bool,
@@ -63,14 +64,14 @@ pub(crate) enum Detail {
     Leases,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Workspace {
     pub identity: api::Status,
     pub channels: Vec<api::Channel>,
     pub profile: api::ProfileState,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Group {
     pub members: Vec<api::Member>,
     pub cards: Vec<api::Card>,
@@ -79,7 +80,7 @@ pub(crate) struct Group {
     pub subscriptions: api::Subscriptions,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Details {
     Tasks(Vec<api::Task>),
     Leases {
@@ -96,19 +97,41 @@ pub(crate) struct ThreadKey {
     pub after: Option<u64>,
 }
 
-pub(crate) enum Query {
+/// What a worker re-reads on its own while the window shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Watch {
     Workspace,
     Group(String),
     Page(PageKey),
     Thread(ThreadKey),
     Detail(String, Detail),
+    Mentions,
+}
+
+/// One watched view: a worker holds at most one watch per slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Slot {
+    Workspace,
+    Group,
+    Page,
+    Thread,
+    Detail,
+    Mentions,
+}
+
+pub(crate) enum Query {
+    /// Starts, replaces, or (with `None`) ends the watch in a slot. A new
+    /// watch is read at once and its first answer always delivered.
+    Watch(Slot, Option<(Watch, Duration)>),
+    /// Reads the watch in a slot now and delivers its answer even if it
+    /// did not change.
+    Refresh(Slot),
     Write(Request),
     LoadAttachment(attachment::Destination, PathBuf),
     Upload(attachment::Upload),
     Ack(Stream, u64),
     Search(u64, String),
     Jump(u64, Target),
-    Mentions,
     MentionRead(String, String),
     /// Fetches the avatar with this token from an identity's card.
     Avatar {
@@ -169,116 +192,18 @@ impl Worker {
             let (ctx, paths, results) = (ctx.clone(), paths.clone(), results.clone());
             std::thread::Builder::new()
                 .name(name.into())
-                .spawn(move || {
-                    while let Ok(query) = jobs.recv() {
-                        let client = || Client::connect(&paths).and_then(configure);
-                        let event = match query {
-                            Query::Workspace => Event::Workspace(Box::new(on(client(), workspace))),
-                            Query::Group(channel) => {
-                                let result = on(client(), |c| group(c, &channel));
-                                Event::Group(channel, result)
-                            }
-                            Query::Page(key) => {
-                                let result = on(client(), |c| page(c, &key));
-                                Event::Page(key, result)
-                            }
-                            Query::Thread(key) => {
-                                let result = on(client(), |client| {
-                                    client.call_as(&Request::MessageThread {
-                                        channel: key.stream.channel.clone(),
-                                        message: key.message.clone(),
-                                        before: key.before,
-                                        after: key.after,
-                                        limit: Some(PAGE_SIZE - 1),
-                                    })
-                                });
-                                Event::Thread(key, result.map(Box::new))
-                            }
-                            Query::Detail(channel, detail) => {
-                                let result = on(client(), |c| details(c, &channel, detail));
-                                Event::Detail(channel, detail, result)
-                            }
-                            Query::Write(request) => {
-                                Event::Write(on(client(), |c| write(c, &request)))
-                            }
-                            Query::LoadAttachment(destination, path) => {
-                                Event::AttachmentLoaded(destination, attachment::read(&path))
-                            }
-                            Query::Upload(upload) => {
-                                Event::Write(on(client(), |c| write(c, &upload.request())))
-                            }
-                            Query::Ack(stream, position) => {
-                                let result = on(client(), |c| {
-                                    c.call(&Request::MessageAck {
-                                        channel: stream.channel.clone(),
-                                        sub: stream.sub.clone(),
-                                        position,
-                                    })
-                                    .map(drop)
-                                });
-                                Event::Ack(stream, position, result)
-                            }
-                            Query::Search(serial, query) => Event::Search(
-                                serial,
-                                on(client(), |c| {
-                                    c.call_as(&Request::MessageSearch {
-                                        query,
-                                        limit: Some(60),
-                                    })
-                                }),
-                            ),
-                            Query::Mentions => Event::Mentions(on(client(), |c| {
-                                c.call_as(&Request::MessageMentions { limit: Some(60) })
-                            })),
-                            Query::MentionRead(channel, notice) => {
-                                let result = on(client(), |c| {
-                                    c.call(&Request::MessageMentionRead {
-                                        channel,
-                                        notice: notice.clone(),
-                                    })
-                                    .map(drop)
-                                });
-                                Event::MentionRead(notice, result)
-                            }
-                            Query::Avatar {
-                                channel,
-                                identity,
-                                token,
-                            } => {
-                                let face = on(client(), |c| {
-                                    c.call_as::<api::AvatarData>(&Request::AvatarGet {
-                                        channel,
-                                        identity,
-                                    })
-                                })
-                                .ok()
-                                .filter(|avatar| avatar.info.token == token)
-                                .and_then(|avatar| hex::decode(avatar.data).ok())
-                                .and_then(|bytes| people::texture(&ctx, &bytes));
-                                Event::Avatar(token, face)
-                            }
-                            Query::PrepareAvatar(path) => {
-                                Event::AvatarPrepared(people::prepare(&path))
-                            }
-                            Query::Jump(serial, target) => {
-                                let result = on(client(), |c| jump(c, &target));
-                                Event::Jump(serial, target, result)
-                            }
-                        };
-                        if results.send(event).is_err() {
-                            break;
-                        }
-                        ctx.request_repaint();
-                    }
-                })?;
+                .spawn(move || serve(&ctx, Connection::new(paths), &jobs, &results))?;
         }
         let (previews, image_requests) = mpsc::channel();
         std::thread::Builder::new()
             .name("airc-gui image previews".into())
             .spawn(move || {
+                let mut connection = Connection::new(paths);
                 while let Ok(key) = image_requests.recv() {
-                    let result =
-                        previews::load(&ctx, Client::connect(&paths).and_then(configure), &key);
+                    let result = previews::load(&ctx, connection.client(), &key);
+                    if matches!(result, Err(previews::ErrorKind::Temporary)) {
+                        connection.client = None;
+                    }
                     if results.send(Event::Preview(key, result)).is_err() {
                         break;
                     }
@@ -291,6 +216,231 @@ impl Worker {
             lookups,
             previews,
         })
+    }
+}
+
+/// A connection to the daemon that one thread keeps between requests. It
+/// is opened when first needed and again after it fails.
+struct Connection {
+    paths: Paths,
+    client: Option<Client>,
+}
+
+impl Connection {
+    fn new(paths: Paths) -> Self {
+        Self {
+            paths,
+            client: None,
+        }
+    }
+
+    /// The open connection, or a new one.
+    fn client(&mut self) -> Result<&mut Client, Error> {
+        if self.client.is_none() {
+            self.client = Some(Client::connect(&self.paths).and_then(configure)?);
+        }
+        Ok(self.client.as_mut().expect("connected above"))
+    }
+
+    fn call<T>(&mut self, call: impl FnOnce(&mut Client) -> Result<T, Error>) -> Result<T, Error> {
+        let result = self.client().and_then(call);
+        // After a transport failure the stream may hold half an answer.
+        if matches!(
+            result,
+            Err(Error::Io(_) | Error::Protocol | Error::NotRunning(_))
+        ) {
+            self.client = None;
+        }
+        result
+    }
+}
+
+/// The last answer of a watch, kept to tell whether the next one changed.
+#[derive(Clone, PartialEq)]
+enum Answer {
+    Workspace(Box<Workspace>),
+    Group(Group),
+    Page(Page),
+    Thread(Box<api::ThreadPage>),
+    Detail(Details),
+    Mentions(api::MentionResults),
+}
+
+impl Watch {
+    fn read(&self, connection: &mut Connection) -> Result<Answer, Error> {
+        connection.call(|client| {
+            Ok(match self {
+                Self::Workspace => Answer::Workspace(Box::new(workspace(client)?)),
+                Self::Group(channel) => Answer::Group(group(client, channel)?),
+                Self::Page(key) => Answer::Page(page(client, key)?),
+                Self::Thread(key) => {
+                    Answer::Thread(Box::new(client.call_as(&Request::MessageThread {
+                        channel: key.stream.channel.clone(),
+                        message: key.message.clone(),
+                        before: key.before,
+                        after: key.after,
+                        limit: Some(PAGE_SIZE - 1),
+                    })?))
+                }
+                Self::Detail(channel, detail) => Answer::Detail(details(client, channel, *detail)?),
+                Self::Mentions => {
+                    Answer::Mentions(client.call_as(&Request::MessageMentions { limit: Some(60) })?)
+                }
+            })
+        })
+    }
+
+    /// The event that reports `result` for this watch.
+    fn event(&self, result: Result<Answer, Error>) -> Event {
+        macro_rules! take {
+            ($variant:ident) => {
+                result.map(|answer| match answer {
+                    Answer::$variant(value) => value,
+                    _ => unreachable!("a watch answers with its own kind"),
+                })
+            };
+        }
+        match self {
+            Self::Workspace => Event::Workspace(Box::new(take!(Workspace).map(|w| *w))),
+            Self::Group(channel) => Event::Group(channel.clone(), take!(Group)),
+            Self::Page(key) => Event::Page(key.clone(), take!(Page)),
+            Self::Thread(key) => Event::Thread(key.clone(), take!(Thread)),
+            Self::Detail(channel, detail) => Event::Detail(channel.clone(), *detail, take!(Detail)),
+            Self::Mentions => Event::Mentions(take!(Mentions)),
+        }
+    }
+}
+
+struct Watched {
+    watch: Watch,
+    every: Duration,
+    due: Instant,
+    /// The last answer delivered; `None` delivers the next one whatever it
+    /// holds.
+    last: Option<Answer>,
+}
+
+/// Answers the queries of one thread and re-reads its watches when they
+/// fall due. A watch whose answer did not change sends nothing and leaves
+/// the window asleep.
+fn serve(
+    ctx: &egui::Context,
+    mut connection: Connection,
+    jobs: &Receiver<Query>,
+    results: &Sender<Event>,
+) {
+    let mut watches: BTreeMap<Slot, Watched> = BTreeMap::new();
+    loop {
+        let received = match watches.values().map(|watched| watched.due).min() {
+            Some(due) => jobs.recv_timeout(due.saturating_duration_since(Instant::now())),
+            None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match received {
+            Ok(Query::Watch(slot, Some((watch, every)))) => {
+                watches.insert(
+                    slot,
+                    Watched {
+                        watch,
+                        every,
+                        due: Instant::now(),
+                        last: None,
+                    },
+                );
+            }
+            Ok(Query::Watch(slot, None)) => {
+                watches.remove(&slot);
+            }
+            Ok(Query::Refresh(slot)) => {
+                if let Some(watched) = watches.get_mut(&slot) {
+                    watched.due = Instant::now();
+                    watched.last = None;
+                }
+            }
+            Ok(query) => {
+                let event = answer(ctx, &mut connection, query);
+                if results.send(event).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        let now = Instant::now();
+        for watched in watches.values_mut().filter(|watched| watched.due <= now) {
+            watched.due = now + watched.every;
+            let result = watched.watch.read(&mut connection);
+            if let (Ok(answer), Some(last)) = (&result, &watched.last)
+                && answer == last
+            {
+                continue;
+            }
+            watched.last = result.as_ref().ok().cloned();
+            if results.send(watched.watch.event(result)).is_err() {
+                return;
+            }
+            ctx.request_repaint();
+        }
+    }
+}
+
+/// Answers a one-off query.
+fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Event {
+    match query {
+        Query::Watch(..) | Query::Refresh(_) => unreachable!("watches are kept by the caller"),
+        Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),
+        Query::LoadAttachment(destination, path) => {
+            Event::AttachmentLoaded(destination, attachment::read(&path))
+        }
+        Query::Upload(upload) => Event::Write(connection.call(|c| write(c, &upload.request()))),
+        Query::Ack(stream, position) => {
+            let result = connection.call(|c| {
+                c.call(&Request::MessageAck {
+                    channel: stream.channel.clone(),
+                    sub: stream.sub.clone(),
+                    position,
+                })
+                .map(drop)
+            });
+            Event::Ack(stream, position, result)
+        }
+        Query::Search(serial, query) => Event::Search(
+            serial,
+            connection.call(|c| {
+                c.call_as(&Request::MessageSearch {
+                    query,
+                    limit: Some(60),
+                })
+            }),
+        ),
+        Query::MentionRead(channel, notice) => {
+            let result = connection.call(|c| {
+                c.call(&Request::MessageMentionRead {
+                    channel,
+                    notice: notice.clone(),
+                })
+                .map(drop)
+            });
+            Event::MentionRead(notice, result)
+        }
+        Query::Avatar {
+            channel,
+            identity,
+            token,
+        } => {
+            let face = connection
+                .call(|c| c.call_as::<api::AvatarData>(&Request::AvatarGet { channel, identity }))
+                .ok()
+                .filter(|avatar| avatar.info.token == token)
+                .and_then(|avatar| hex::decode(avatar.data).ok())
+                .and_then(|bytes| people::texture(ctx, &bytes));
+            Event::Avatar(token, face)
+        }
+        Query::PrepareAvatar(path) => Event::AvatarPrepared(people::prepare(&path)),
+        Query::Jump(serial, target) => {
+            let result = connection.call(|c| jump(c, &target));
+            Event::Jump(serial, target, result)
+        }
     }
 }
 
@@ -392,13 +542,6 @@ fn configure(client: Client) -> Result<Client, Error> {
         socket.set_write_timeout(timeout)?;
     }
     Ok(client)
-}
-
-fn on<T>(
-    client: Result<Client, Error>,
-    call: impl FnOnce(&mut Client) -> Result<T, Error>,
-) -> Result<T, Error> {
-    client.and_then(|mut client| call(&mut client))
 }
 
 fn workspace(client: &mut Client) -> Result<Workspace, Error> {

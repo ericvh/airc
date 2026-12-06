@@ -881,7 +881,20 @@ fn clicking_offline_status_retries_before_the_next_poll() {
         screen.paint(Vec::new());
         std::thread::sleep(Duration::from_millis(10));
     }
-    screen.chat.workspace_poll.due = Some(Instant::now() + Duration::from_secs(60));
+    // The worker re-reads the workspace only after a minute from now on,
+    // so the click alone can bring the daemon back within the test.
+    let worker = screen.chat.worker.as_ref().unwrap();
+    worker
+        .commands
+        .send(crate::daemon::Query::Watch(
+            crate::daemon::Slot::Workspace,
+            Some((crate::daemon::Watch::Workspace, Duration::from_secs(60))),
+        ))
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    for _ in 0..5 {
+        screen.paint(Vec::new());
+    }
     let mut api = start(&runtime, &paths);
     assert!(!screen.chat.app.online);
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
