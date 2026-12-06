@@ -12,6 +12,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 |---|---|---|---|
 | `egui` and `eframe` 0.33 (Glow, AccessKit) | `airc-gui` | Layout, drawing, input, and the native window | New client |
 | `unicode-properties` 0.1.5 and `unicode-segmentation` 1.13.3 | `airc-proto` | Unicode emoji properties and grapheme boundaries for reactions | Nothing; new reaction validation |
+| Rust bindings to Core Foundation, Core Graphics, and Core Text | `airc-gui` on macOS | Rasterize native color emoji for reaction chips and the picker | Monochrome emoji in these controls |
 | `getrandom` 0.4 | `airc-gui` | Retry keys for GUI writes | New client |
 | `clap` 4 (derive) | `airc-cli` | Argument parsing, help | — (used from the start) |
 | `clap_complete` 4 | `airc-cli` | `airc completions <shell>` | Nothing; new command |

@@ -82,12 +82,13 @@ impl Screen {
         self.labels = labels(out);
     }
 
-    fn until(&mut self, text: &str) {
+    fn wait_for_label(&mut self, text: &str, matches: impl Fn(&str) -> bool) -> Pos2 {
         let timeout = Instant::now() + Duration::from_secs(20);
         loop {
             self.paint(Vec::new());
-            if self.labels.iter().any(|(label, _)| label.contains(text)) {
-                return;
+            if let Some((_, position)) = self.labels.iter().rev().find(|(label, _)| matches(label))
+            {
+                return *position;
             }
             assert!(
                 Instant::now() < timeout,
@@ -98,16 +99,13 @@ impl Screen {
         }
     }
 
+    fn until(&mut self, text: &str) {
+        self.wait_for_label(text, |label| label.contains(text));
+    }
+
     fn click(&mut self, text: &str) {
-        self.until(text);
-        let (label, pos) = self
-            .labels
-            .iter()
-            .rev()
-            .find(|(label, _)| label == text)
-            .unwrap_or_else(|| panic!("expected exact label {text:?}; seen {:?}", self.labels));
-        assert_eq!(label, text);
-        self.click_at(*pos);
+        let position = self.wait_for_label(text, |label| label == text);
+        self.click_at(position);
     }
 
     fn click_at(&mut self, pos: Pos2) {
@@ -481,8 +479,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             idem: None,
         })
         .unwrap();
-    screen.until("🎉 1");
-    screen.click("🎉 1");
+    screen.click("1");
     let deadline = Instant::now() + Duration::from_secs(6);
     loop {
         screen.paint(Vec::new());

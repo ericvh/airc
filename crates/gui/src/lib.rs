@@ -5,6 +5,7 @@ mod composer;
 mod daemon;
 mod dialog;
 mod discovery;
+mod emoji;
 mod icons;
 mod markdown;
 mod message;

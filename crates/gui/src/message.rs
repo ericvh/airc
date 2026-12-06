@@ -3,6 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use airc_daemon::api::{EmojiReaction, Message, MessageActivity};
 use jiff::tz::TimeZone;
 
+use crate::emoji;
 use crate::icons::{Control, Icon};
 use egui::{Align2, Color32, FontId, Galley, Rect, RichText, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -524,9 +525,7 @@ impl RowActivity {
                 |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     for reaction in self.reactions.iter().take(limit) {
-                        let label = format!("{} {}", reaction.emoji, reaction.count);
-                        let response = ui
-                            .add_enabled(can_react, egui::Button::selectable(reaction.mine, label));
+                        let response = reaction_button(ui, message, reaction, can_react);
                         let tooltip = if reaction.mine {
                             "Remove your reaction"
                         } else {
@@ -541,14 +540,7 @@ impl RowActivity {
                         if let Some(choice) = egui::Popup::menu(&response)
                             .show(|ui| {
                                 self.reactions[limit..].iter().find(|reaction| {
-                                    ui.add_enabled(
-                                        can_react,
-                                        egui::Button::selectable(
-                                            reaction.mine,
-                                            format!("{} {}", reaction.emoji, reaction.count),
-                                        ),
-                                    )
-                                    .clicked()
+                                    reaction_button(ui, message, reaction, can_react).clicked()
                                 })
                             })
                             .and_then(|popup| popup.inner)
@@ -603,6 +595,26 @@ impl RowActivity {
     }
 }
 
+fn reaction_button(
+    ui: &mut Ui,
+    message: &Message,
+    reaction: &EmojiReaction,
+    can_react: bool,
+) -> egui::Response {
+    emoji::button(
+        ui,
+        ui.make_persistent_id((
+            "emoji-reaction",
+            message.id.as_str(),
+            reaction.emoji.as_str(),
+        )),
+        &reaction.emoji,
+        Some(reaction.count),
+        reaction.mine,
+        can_react,
+    )
+}
+
 fn reaction_action(message: &Message, reaction: &EmojiReaction) -> Action {
     Action::React {
         id: message.id.clone(),
@@ -621,7 +633,10 @@ fn emoji_picker(ui: &mut Ui, id: egui::Id) -> Option<String> {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for emoji in group {
-                if ui.button(*emoji).clicked() {
+                if crate::emoji::button(ui, id.with(("pick", emoji)), emoji, None, false, true)
+                    .on_hover_text(*emoji)
+                    .clicked()
+                {
                     chosen = Some((*emoji).to_owned());
                 }
             }
