@@ -29,7 +29,7 @@ The suite tag of the ID is the channel's pinned suite.
 ### Direct messages
 
 - Either party computes the channel ID from the two keys. There is no create operation and no invitation.
-- A direct channel carries no ACL operations. (stateless)
+- The only ACL operation in a direct channel is `Rekey`, wrapped to exactly the two members. (stateless) The first sender needs the other member's KEM key.
 - A node opens a direct channel on the first envelope whose channel ID equals the ID derived from the author key and one of its own identities, and ignores other unknown direct channels. (node)
 - Both members always have full history.
 - A direct channel between two distinct keys of different suites does not exist. A key cannot open a direct channel with itself.
@@ -64,8 +64,10 @@ A replica stores an envelope when all of these hold:
 - No different envelope is held at the same `(author, seq)`, and the author's log is not forked at or before `seq`.
 - `prev` agrees with the entries held at `seq - 1` and `seq + 1`, where held. Gaps are allowed, since a member with restricted history holds partial logs.
 - Every `auth` reference is a held ACL operation. An envelope with unknown references is held back (at most 1024 per channel) until they arrive.
-- The author has the needed role in the membership state at `auth`: `Admin` for grant and revoke, any member for leave and card, `Writer` for everything else. In a direct channel the author is one of the two members.
-- A delegation chain in a grant or card verifies.
+- The body is an ACL operation or is sealed. A sealed body names a held epoch; one naming an unknown epoch is held back like an unknown `auth` reference.
+- The author has the needed role in the membership state at `auth`: `Admin` for grant, revoke, and rekey; any member for leave and for bodies sealed under the control chain; `Writer` for bodies sealed under the content chain. In a direct channel the author is one of the two members.
+- A delegation chain in a grant verifies. A card's chain is checked when the card is decrypted.
+- A key update is wrapped to exactly the identities it must reach (see `crypto.md`).
 
 ### Validity (node)
 
@@ -91,9 +93,12 @@ Not implemented: hop limits, quotas.
 | `Result` | Final report with success or failure |
 | `Cancel` | Withdraws a request |
 | `Acl` | Membership change (group channels only) |
-| `Card` | The author's self-description: display name, kind, delegation chain, KEM key, model, skills |
+| `Card` | The author's self-description: display name, kind, delegation chain, model, skills |
+| `Sealed` | Any of the above except `Acl`, encrypted under a channel key: the chain, the epoch, and the ciphertext |
 
 `Chat`, `Request`, `Progress`, and `Result` carry `Content`: text (at most 16 KiB), mentions, and blob references.
+
+Only `Acl` travels unencrypted. Every other body is carried inside `Sealed`, and a replica refuses it otherwise. (node) The rules for a body apply to it after decryption.
 
 Who works on a task is not a body of its own. It is a lease under a coordination contract ([coordination.md](coordination.md)).
 
@@ -120,10 +125,11 @@ ACL operations in a group channel:
 
 | Operation | Effect |
 |---|---|
-| `Create(genesis)` | The creator's entry 0. The creator is `Admin`. Each observer named in the genesis is a `Reader` with full history. Neither can be removed or leave. |
-| `Grant { subject, chain, role, history }` | Admits the subject, or raises its role or history access |
-| `Revoke { subject, through_seq }` | Removes the subject |
+| `Create(genesis, keys)` | The creator's entry 0, with the first key epoch. The creator is `Admin`. Each observer named in the genesis is a `Reader` with full history. Neither can be removed or leave. |
+| `Grant { subject, chain, role, history, kem_key, keys }` | Admits the subject with a new key epoch, or raises its role or history access |
+| `Revoke { subject, through_seq, keys }` | Removes the subject, with a new key epoch |
 | `Leave` | Removes the author |
+| `Rekey(keys)` | Creates a key epoch or delivers earlier keys. No effect on membership |
 
 Roles: `Reader` < `Writer` < `Admin`. Only an `Admin` grants and revokes. A grant never lowers a role; lowering takes a revoke followed by a grant.
 
@@ -152,20 +158,15 @@ A grant states which existing history the subject receives keys for.
 
 | Mode | The subject can read |
 |---|---|
-| `FromGrant` | Every content entry that is not a causal ancestor of the grant envelope |
+| `FromGrant` | Content sealed under the epoch its grant creates, and under later epochs |
 | `Full` | Every entry in the channel |
 
-- Access is by key: `Full` wraps every earlier content key to the subject and `FromGrant` wraps none. Both wrap every control key. See `crypto.md`, "Read access".
-- The boundary is the grant envelope's causal past through `prev`, `parents`, and `auth`. It is determined by the log, involves no clock, and peers holding the same entries compute the same set. The grant starts a new key epoch, and entries after the boundary are written under it.
-- Entries concurrent with the grant are written under the earlier epoch by authors that had not yet seen it. Their authors re-wrap those keys to the new member once they see the grant. (planned)
-- References to entries the subject has no key for (in `prev`, `parents`, and `reply_to`) remain visible as IDs. A replica does not require them to be present.
-- A later grant to a current member raises history access to the greater of the two modes and never lowers it. Raising to `Full` wraps the earlier keys.
+- Access is by key: `Full` wraps every earlier content key the granting admin holds to the subject, and `FromGrant` wraps none. Both wrap every control key. See `crypto.md`, "Read access".
+- Content written concurrently with the grant, by authors that had not seen it, is sealed under the earlier epoch and is not readable under `FromGrant`.
+- A later grant to a current member raises history access to the greater of the two modes and never lowers it. Raising to `Full` wraps the earlier content keys.
 - Observers and the creator always have full history.
 - Direct channels have no modes.
-
-Current state (node): encryption is not implemented. A peer sends a `FromGrant` member only the entries its keys will cover, per identity, including between identities on one node. This is transfer scheduling and protects nothing: bodies are plaintext, so the channel has no confidentiality until key epochs exist.
-
-A grant lists at most 16 parents. If the granting node held more unreferenced entries than that, the boundary misses the branches left out.
+- A peer does not send a member content it holds no key for. This saves transfer and protects nothing; the missing key does. A member handed such an entry stores it and cannot open it.
 
 ## Sync
 
@@ -181,12 +182,12 @@ Three messages (`Wire`):
 - On `Sync`, a peer records the identities whose bindings name the sending endpoint and are unexpired, sends the envelopes the sender lacks and may read, and answers with its own `Sync` unless `reply` is set. One exchange brings two peers that know each other's identities up to date; first contact takes two.
 - Where the sender's highest entry for an author differs from the entry held at that position, the whole held log of that author is sent, so the fork is found at its lowest position.
 - A newly stored envelope is forwarded at once to every connected endpoint that may read it.
-- What an endpoint is sent is decided per proven identity: members are sent what their keys cover, removed identities ACL operations only, everyone else nothing. This saves transfer and is not a confidentiality mechanism.
+- What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. This saves transfer and is not a confidentiality mechanism.
 - A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node. This reveals interest in the channel ID.
 - A direct channel is offered to the other member without being summarized by it, since that member cannot know of the channel before the first envelope.
 - Malformed, unverifiable, and unauthorized input is dropped without reply.
 
-Read positions are local to a node: entries are numbered in arrival order. Two nodes present the same valid entries in different orders.
+Read positions are local to one identity on one node: entries are numbered in the order they became readable to it, which is arrival order except where a key arrived after the entry. Two readers see the same valid entries in different orders.
 
 ## Idempotency
 
@@ -221,6 +222,7 @@ Details:
 | Parents | 16 |
 | ACL references (`auth`) | 8 |
 | Observers per channel | 8 |
+| Recipients of one key update | 256 |
 | Envelopes per sync message | 8 |
 | Delegation chain | 3 links |
 | Channels in a delegation scope | 64 |

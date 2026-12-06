@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
-use airc_crypto::PublicKey;
+use airc_crypto::{KemPublicKey, PublicKey};
 use airc_proto::{HistoryAccess, MsgId, ParticipantKind, Role};
 
 /// A member of a group channel.
@@ -18,8 +18,8 @@ pub struct Member {
     pub role: Role,
     /// Access to history that precedes the admitting grant.
     pub history: HistoryAccess,
-    /// Grant whose causal past is withheld. `None` under full history.
-    pub boundary: Option<MsgId>,
+    /// Key that channel keys are wrapped to for the member.
+    pub kem_key: KemPublicKey,
     /// Root key accountable for the member.
     pub owner: PublicKey,
     /// Whether the member is the creator or an observer named in the
@@ -37,7 +37,8 @@ pub struct Member {
 #[derive(Clone, Debug)]
 pub(crate) enum Op {
     Create {
-        observers: Vec<PublicKey>,
+        creator_kem: KemPublicKey,
+        observers: Vec<(PublicKey, KemPublicKey)>,
     },
     Grant {
         subject: PublicKey,
@@ -45,12 +46,14 @@ pub(crate) enum Op {
         kind: Option<ParticipantKind>,
         role: Role,
         history: HistoryAccess,
+        kem_key: KemPublicKey,
     },
     Revoke {
         subject: PublicKey,
         through: Option<u64>,
     },
     Leave,
+    Rekey,
 }
 
 #[derive(Clone, Debug)]
@@ -74,6 +77,8 @@ pub(crate) struct Resolution {
     pub cutoffs: BTreeMap<PublicKey, Vec<Cutoff>>,
     /// Operations that took effect.
     pub valid: BTreeSet<MsgId>,
+    /// Effective operations that added or removed a member.
+    pub changes: BTreeSet<MsgId>,
     /// Latest removal of each removed identity and the role it held then.
     former: BTreeMap<PublicKey, (MsgId, Role)>,
 }
@@ -255,17 +260,21 @@ impl AclGraph {
                             .map(|(_, role)| *role)
                     });
                 let removal = match &entry.op {
-                    Op::Create { observers } => {
+                    Op::Create {
+                        creator_kem,
+                        observers,
+                    } => {
                         if state.creator.is_some() || entry.seq != 0 {
                             continue;
                         }
                         state.creator = Some(entry.author.clone());
+                        state.changes.insert(id.clone());
                         state.members.insert(
                             entry.author.clone(),
                             Member {
                                 role: Role::Admin,
                                 history: HistoryAccess::Full,
-                                boundary: None,
+                                kem_key: creator_kem.clone(),
                                 owner: entry.author.clone(),
                                 permanent: true,
                                 kind: None,
@@ -273,13 +282,13 @@ impl AclGraph {
                                 role_by: id.clone(),
                             },
                         );
-                        for observer in observers {
+                        for (observer, kem_key) in observers {
                             state.members.insert(
                                 observer.clone(),
                                 Member {
                                     role: Role::Reader,
                                     history: HistoryAccess::Full,
-                                    boundary: None,
+                                    kem_key: kem_key.clone(),
                                     owner: observer.clone(),
                                     permanent: true,
                                     kind: None,
@@ -296,6 +305,7 @@ impl AclGraph {
                         kind,
                         role: granted,
                         history,
+                        kem_key,
                     } => {
                         if role != Some(Role::Admin) {
                             continue;
@@ -314,19 +324,16 @@ impl AclGraph {
                                     member.role = *granted;
                                     member.role_by = id.clone();
                                 }
-                                if *history > member.history {
-                                    member.history = *history;
-                                    member.boundary = None;
-                                }
+                                member.history = member.history.max(*history);
                             }
                             None => {
+                                state.changes.insert(id.clone());
                                 state.members.insert(
                                     subject.clone(),
                                     Member {
                                         role: *granted,
                                         history: *history,
-                                        boundary: (*history == HistoryAccess::FromGrant)
-                                            .then(|| id.clone()),
+                                        kem_key: kem_key.clone(),
                                         owner: owner.clone(),
                                         permanent: false,
                                         kind: *kind,
@@ -343,6 +350,12 @@ impl AclGraph {
                             continue;
                         }
                         Some((subject, *through))
+                    }
+                    Op::Rekey => {
+                        if role != Some(Role::Admin) {
+                            continue;
+                        }
+                        None
                     }
                     Op::Leave => {
                         if role.is_none() || permanent(&state, &entry.author) {
@@ -366,6 +379,7 @@ impl AclGraph {
                         banned.extend(late);
                         continue 'pass;
                     }
+                    state.changes.insert(id.clone());
                     if let Some(member) = state.members.remove(subject) {
                         state
                             .former
@@ -394,6 +408,10 @@ mod tests {
         PublicKey::new(SuiteId(1), vec![n])
     }
 
+    fn kem(n: u8) -> KemPublicKey {
+        KemPublicKey::new(SuiteId(1), vec![n])
+    }
+
     fn id(n: u8) -> MsgId {
         MsgId(Digest::new(SuiteId(1), vec![n]))
     }
@@ -405,11 +423,13 @@ mod tests {
             kind: None,
             role,
             history: HistoryAccess::Full,
+            kem_key: kem(subject),
         }
     }
 
     fn create() -> Op {
         Op::Create {
+            creator_kem: kem(A),
             observers: Vec::new(),
         }
     }
@@ -417,7 +437,8 @@ mod tests {
     /// Genesis naming key 7 as observer.
     fn watched() -> Op {
         Op::Create {
-            observers: vec![key(7)],
+            creator_kem: kem(A),
+            observers: vec![(key(7), kem(7))],
         }
     }
 

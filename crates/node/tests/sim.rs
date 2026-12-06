@@ -3,13 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::suites::Classic;
-use airc_crypto::{PublicKey, Registry, SecretKey, SeededEntropy};
+use airc_crypto::{KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy};
 use airc_net::sim::SimNet;
 use airc_net::{Datagram, PeerId};
 use airc_node::{Error, Node, Reject};
 use airc_proto::{
-    Body, ChannelId, ChannelScope, Content, Delegation, Envelope, HistoryAccess, IdemKey, Mention,
-    MentionTarget, MsgId, Observer, ParticipantKind, Role, Signed, TransportKind, Wire, encode,
+    AclOp, Body, ChannelId, ChannelScope, Content, Delegation, Envelope, EpochKeys, HistoryAccess,
+    IdemKey, KeyBundle, KeyUpdate, Mention, MentionTarget, MsgId, Observer, ParticipantKind, Role,
+    Signed, Slot, TransportKind, Wire, Wrap, encode,
 };
 
 const NOW: u64 = 1_000_000;
@@ -19,6 +20,14 @@ fn key(seed: &str) -> (SecretKey, PublicKey) {
         .get(Classic::ID)
         .unwrap()
         .sig_keygen(&mut SeededEntropy::new(seed.as_bytes()))
+        .unwrap()
+}
+
+fn kem(seed: &str) -> (KemSecretKey, KemPublicKey) {
+    Registry::default()
+        .get(Classic::ID)
+        .unwrap()
+        .kem_keygen(&mut SeededEntropy::new(format!("kem {seed}").as_bytes()))
         .unwrap()
 }
 
@@ -32,6 +41,10 @@ fn idem(n: u64) -> IdemKey {
 struct World {
     net: SimNet,
     nodes: BTreeMap<PeerId, Node>,
+    /// KEM key of every identity, as an inviter would have been given it.
+    kems: BTreeMap<PublicKey, KemPublicKey>,
+    /// Every datagram put on the network.
+    sent: Vec<Vec<u8>>,
     next_idem: u64,
 }
 
@@ -40,15 +53,31 @@ impl World {
         Self {
             net: SimNet::new(seed),
             nodes: BTreeMap::new(),
+            kems: BTreeMap::new(),
+            sent: Vec::new(),
             next_idem: 1 << 32,
         }
     }
 
     /// Adds a node holding one owner identity derived from `name`.
     fn add(&mut self, name: &str) -> (PeerId, PublicKey) {
-        let peer = PeerId(name.as_bytes().to_vec());
-        let mut node = Node::new(Registry::default(), peer.clone(), TransportKind::InMemory);
-        let identity = node.add_identity(key(name).0, &[], NOW).unwrap();
+        self.add_device(name, name)
+    }
+
+    /// Adds a node named `device` holding the identity derived from `name`.
+    fn add_device(&mut self, device: &str, name: &str) -> (PeerId, PublicKey) {
+        let peer = PeerId(device.as_bytes().to_vec());
+        let mut node = Node::new(
+            Registry::default(),
+            peer.clone(),
+            TransportKind::InMemory,
+            Box::new(SeededEntropy::new(device.as_bytes())),
+        );
+        let (kem_secret, kem_public) = kem(name);
+        let identity = node
+            .add_identity(key(name).0, kem_secret, &[], NOW)
+            .unwrap();
+        self.kems.insert(identity.clone(), kem_public);
         self.nodes.insert(peer.clone(), node);
         (peer, identity)
     }
@@ -65,6 +94,7 @@ impl World {
     fn flush(&mut self) {
         for node in self.nodes.values_mut() {
             for datagram in node.take_outbox() {
+                self.sent.push(datagram.bytes.clone());
                 self.net.send(datagram);
             }
         }
@@ -117,8 +147,9 @@ impl World {
         history: HistoryAccess,
     ) -> MsgId {
         let key = self.fresh();
+        let kem = self.kems[subject].clone();
         self.node(peer)
-            .grant(me, channel, subject, &[], role, history, key, NOW)
+            .grant(me, channel, subject, &kem, &[], role, history, key, NOW)
             .unwrap()
     }
 
@@ -128,7 +159,7 @@ impl World {
             .read(me, channel, 0, usize::MAX)
             .unwrap()
             .into_iter()
-            .filter_map(|item| match item.envelope.body {
+            .filter_map(|item| match item.body {
                 Body::Chat { content, .. } => Some(content.text),
                 _ => None,
             })
@@ -227,12 +258,19 @@ fn direct_messages_reach_only_the_two_members() {
 
     let (channel, first) = world
         .node(&a)
-        .dm(&alice, &bob, Content::text("psst"), idem(1), NOW)
+        .dm(
+            &alice,
+            &bob,
+            Some(&kem("bob").1),
+            Content::text("psst"),
+            idem(1),
+            NOW,
+        )
         .unwrap();
     world.settle();
     let (same, _) = world
         .node(&b)
-        .dm(&bob, &alice, Content::text("yes?"), idem(2), NOW)
+        .dm(&bob, &alice, None, Content::text("yes?"), idem(2), NOW)
         .unwrap();
     world.settle();
 
@@ -240,9 +278,10 @@ fn direct_messages_reach_only_the_two_members() {
     assert_eq!(channel, same);
     assert_eq!(world.chats(&a, &alice, &channel), ["psst", "yes?"]);
     assert_eq!(world.chats(&b, &bob, &channel), ["psst", "yes?"]);
-    let received = world.node(&b).read(&bob, &channel, 0, 1).unwrap();
+    let received = world.node(&b).read(&bob, &channel, 0, 2).unwrap();
+    assert!(matches!(received[0].body, Body::Acl(AclOp::Rekey(_))) && !received[0].addressed);
     assert_eq!(
-        (received[0].id.clone(), received[0].addressed),
+        (received[1].id.clone(), received[1].addressed),
         (first, true)
     );
     assert_eq!(world.node(&c).channels().count(), 0);
@@ -332,7 +371,10 @@ fn history_is_filtered_per_identity_on_a_shared_node() {
         not_after_ms: Some(NOW + 1),
     };
     let chain = vec![Signed::seal(&delegation, &key("alice").0, &Registry::default()).unwrap()];
-    world.node(&a).add_identity(secret, &chain, NOW).unwrap();
+    world
+        .node(&a)
+        .add_identity(secret, kem("agent").0, &chain, NOW)
+        .unwrap();
 
     let channel = world
         .node(&a)
@@ -345,6 +387,7 @@ fn history_is_filtered_per_identity_on_a_shared_node() {
             &alice,
             &channel,
             &agent,
+            &kem("agent").1,
             &chain,
             Role::Writer,
             HistoryAccess::FromGrant,
@@ -374,6 +417,7 @@ fn history_is_filtered_per_identity_on_a_shared_node() {
         &alice,
         &channel,
         &late,
+        &kem("late").1,
         &expired,
         Role::Reader,
         HistoryAccess::Full,
@@ -408,6 +452,7 @@ fn repeated_operations_take_effect_once() {
                 &alice,
                 &channel,
                 &bob,
+                &kem("bob").1,
                 &[],
                 Role::Writer,
                 HistoryAccess::Full,
@@ -544,7 +589,7 @@ fn entries_written_after_a_revoke_are_void() {
     );
     assert_eq!(
         world.say_result(&m, &mallory, &channel, "again"),
-        Err(Error::Rejected(Reject::NotMember))
+        Err(Error::NoKey)
     );
 }
 
@@ -614,58 +659,39 @@ fn a_revoke_beats_a_concurrent_grant_by_the_revoked_admin() {
 fn equivocation_is_detected_and_voids_the_fork_on_every_node() {
     let mut world = World::new(9);
     let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "mallory"]);
-    let ((a, alice), (b, bob), (m, mallory)) =
+    let ((a, alice), (b, bob), (m1, mallory)) =
         (parties[0].clone(), parties[1].clone(), parties[2].clone());
-    let honest = world.say(&m, &mallory, &channel, "honest");
+    // A second node holds Mallory's keys and so receives the channel keys too.
+    let (m2, _) = world.add_device("mallory-2", "mallory");
+    world.node(&m2).join(&channel);
     world.settle();
 
-    // Mallory signs two different entries for position 1 and shows one to
-    // each of the others.
-    let registry = Registry::default();
-    let auth: Vec<MsgId> = world
-        .node(&a)
-        .read(&alice, &channel, 0, usize::MAX)
-        .unwrap()
-        .into_iter()
-        .filter(|item| matches!(item.envelope.body, Body::Acl(_)))
-        .map(|item| item.id)
-        .next_back()
-        .into_iter()
-        .collect();
-    let fork = |text: &str| {
-        let envelope = Envelope {
-            auth: auth.clone(),
-            ..Envelope::new(
-                channel.clone(),
-                mallory.clone(),
-                1,
-                Some(honest.clone()),
-                Body::Chat {
-                    content: Content::text(text),
-                    reply_to: None,
-                },
-            )
-        };
-        envelope.seal(&key("mallory").0, &registry).unwrap()
-    };
-    world.inject(&m, &a, &Wire::Envelopes(vec![fork("to alice")]));
-    world.inject(&m, &b, &Wire::Envelopes(vec![fork("to bob")]));
-    assert_eq!(world.chats(&a, &alice, &channel), ["honest", "to alice"]);
-    assert_eq!(world.chats(&b, &bob, &channel), ["honest", "to bob"]);
+    // Each of Mallory's nodes writes a different entry for position 0 and
+    // shows it to one of the others.
+    world
+        .net
+        .partition(&[a.clone(), m1.clone()], &[b.clone(), m2.clone()]);
+    world.say(&m1, &mallory, &channel, "to alice");
+    world.say(&m2, &mallory, &channel, "to bob");
+    world.settle();
+    assert_eq!(world.chats(&a, &alice, &channel), ["to alice"]);
+    assert_eq!(world.chats(&b, &bob, &channel), ["to bob"]);
 
+    world.net.heal();
     world.settle();
     for (peer, reader) in [(&a, &alice), (&b, &bob)] {
         assert_eq!(
             world.node(peer).forked(&channel),
             BTreeSet::from([mallory.clone()])
         );
-        assert_eq!(world.chats(peer, reader, &channel), ["honest"]);
+        assert!(world.chats(peer, reader, &channel).is_empty());
     }
     assert_eq!(world.valid(&a, &channel), world.valid(&b, &channel));
-    // Nothing further from the forked position is accepted.
-    let before = world.node(&a).held(&channel);
-    world.inject(&m, &a, &Wire::Envelopes(vec![fork("third version")]));
-    assert_eq!(world.node(&a).held(&channel), before);
+    // Nothing further from the forked log is accepted, starting at its own node.
+    assert_eq!(
+        world.say_result(&m1, &mallory, &channel, "third version"),
+        Err(Error::Rejected(Reject::Forked))
+    );
 }
 
 #[test]
@@ -729,11 +755,7 @@ fn an_observer_reads_everything_and_cannot_be_removed() {
     let mut world = World::new(11);
     let (a, alice) = world.add("alice");
     let (h, human) = world.add("supervisor");
-    let (_, kem_key) = Registry::default()
-        .get(Classic::ID)
-        .unwrap()
-        .kem_keygen(&mut SeededEntropy::new(b"supervisor kem"))
-        .unwrap();
+    let kem_key = kem("supervisor").1;
     let observer = Observer {
         identity: human.clone(),
         kem_key,
@@ -784,4 +806,226 @@ fn an_observer_reads_everything_and_cannot_be_removed() {
     world.say(&h, &human, &channel, "hello");
     world.settle();
     assert_eq!(world.chats(&a, &alice, &channel), ["one", "two", "hello"]);
+}
+
+/// Marker that must never appear on the network.
+const SECRET: &str = "launch code 0451";
+
+fn leaked(world: &World) -> bool {
+    world
+        .sent
+        .iter()
+        .any(|bytes| bytes.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()))
+}
+
+#[test]
+fn nothing_readable_is_put_on_the_network() {
+    let mut world = World::new(12);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let ((a, alice), (b, bob)) = (parties[0].clone(), parties[1].clone());
+    world.say(&a, &alice, &channel, SECRET);
+    world
+        .node(&a)
+        .dm(
+            &alice,
+            &bob,
+            Some(&kem("bob").1),
+            Content::text(SECRET),
+            idem(7),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+
+    assert_eq!(world.chats(&b, &bob, &channel), [SECRET]);
+    assert!(world.sent.len() > 4);
+    assert!(!leaked(&world));
+}
+
+#[test]
+fn ciphertext_is_unreadable_without_its_key() {
+    let mut world = World::new(13);
+    let (a, alice) = world.add("alice");
+    let (b, newcomer) = world.add("newcomer");
+    let (c, leaver) = world.add("leaver");
+    let channel = world
+        .node(&a)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
+        .unwrap();
+    let before = world.say(&a, &alice, &channel, "before the grant");
+    world.grant(
+        &a,
+        &alice,
+        &channel,
+        &leaver,
+        Role::Writer,
+        HistoryAccess::Full,
+    );
+    world.grant(
+        &a,
+        &alice,
+        &channel,
+        &newcomer,
+        Role::Writer,
+        HistoryAccess::FromGrant,
+    );
+    world.node(&b).join(&channel);
+    world.node(&c).join(&channel);
+    world.settle();
+
+    // The transfer filter is bypassed: the newcomer's node is handed the old
+    // entry directly. It stores the ciphertext and cannot open it.
+    let old = world.node(&a).export(&channel, &before).unwrap();
+    let held = world.node(&b).held(&channel);
+    world.inject(&a, &b, &Wire::Envelopes(vec![old]));
+    assert_eq!(world.node(&b).held(&channel), held + 1);
+    assert!(world.chats(&b, &newcomer, &channel).is_empty());
+    assert_eq!(world.chats(&c, &leaver, &channel), ["before the grant"]);
+
+    // After a member leaves, an admin's node creates an epoch without it.
+    let key = world.fresh();
+    world.node(&c).leave(&leaver, &channel, key, NOW).unwrap();
+    world.settle();
+    let after = world.say(&a, &alice, &channel, "after the leave");
+    world.settle();
+    assert_eq!(world.chats(&b, &newcomer, &channel), ["after the leave"]);
+    let later = world.node(&a).export(&channel, &after).unwrap();
+    world.inject(&a, &c, &Wire::Envelopes(vec![later]));
+    assert_eq!(world.chats(&c, &leaver, &channel), ["before the grant"]);
+}
+
+#[test]
+fn concurrent_membership_changes_end_in_an_epoch_for_the_merged_membership() {
+    let mut world = World::new(14);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol"]);
+    let ((a, alice), (b, bob), (c, carol)) =
+        (parties[0].clone(), parties[1].clone(), parties[2].clone());
+    let (d, dave) = world.add("dave");
+    world.node(&d).join(&channel);
+    world.grant(&a, &alice, &channel, &bob, Role::Admin, HistoryAccess::Full);
+    world.settle();
+
+    // Alice removes Carol while Bob admits Dave. Neither epoch fits the
+    // merged membership: one lacks Dave, the other includes Carol.
+    world
+        .net
+        .partition(&[a.clone(), c.clone()], &[b.clone(), d.clone()]);
+    let key = world.fresh();
+    world
+        .node(&a)
+        .revoke(&alice, &channel, &carol, key, NOW)
+        .unwrap();
+    world.grant(
+        &b,
+        &bob,
+        &channel,
+        &dave,
+        Role::Writer,
+        HistoryAccess::FromGrant,
+    );
+    world.settle();
+    world.net.heal();
+    world.settle();
+
+    world.say(&b, &bob, &channel, "merged");
+    world.settle();
+    assert_eq!(world.chats(&a, &alice, &channel), ["merged"]);
+    assert_eq!(world.chats(&d, &dave, &channel), ["merged"]);
+    assert!(world.chats(&c, &carol, &channel).is_empty());
+    let members = world.node(&a).members(&channel).unwrap();
+    assert_eq!(
+        members.keys().collect::<BTreeSet<_>>(),
+        BTreeSet::from([&alice, &bob, &dave])
+    );
+}
+
+#[test]
+fn a_key_update_that_omits_a_member_is_refused() {
+    let mut world = World::new(15);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let ((a, alice), (b, bob)) = (parties[0].clone(), parties[1].clone());
+    let items = world.node(&b).read(&bob, &channel, 0, usize::MAX).unwrap();
+    let head = items.last().unwrap();
+    assert!(matches!(head.body, Body::Acl(AclOp::Grant(_))));
+
+    // Alice signs an epoch wrapped to herself only.
+    let registry = Registry::default();
+    let mut entropy = SeededEntropy::new(b"forged epoch");
+    let rekey = |recipients: &[(&PublicKey, KemPublicKey)], entropy: &mut SeededEntropy| {
+        let slot = Slot {
+            channel: &channel,
+            author: &alice,
+            seq: head.envelope.seq + 1,
+        };
+        let bundle = KeyBundle {
+            fresh: Some(EpochKeys::generate(Classic::ID, &registry, entropy).unwrap()),
+            earlier: Vec::new(),
+        };
+        let mut wraps: Vec<Wrap> = recipients
+            .iter()
+            .map(|(who, kem)| Wrap::seal(slot, who, kem, &bundle, &registry, entropy).unwrap())
+            .collect();
+        wraps.sort_by(|x, y| x.recipient.cmp(&y.recipient));
+        Envelope {
+            auth: vec![head.id.clone()],
+            ..Envelope::new(
+                channel.clone(),
+                alice.clone(),
+                slot.seq,
+                Some(head.id.clone()),
+                Body::Acl(AclOp::Rekey(KeyUpdate { fresh: true, wraps })),
+            )
+        }
+        .seal(&key("alice").0, &registry)
+        .unwrap()
+    };
+    let held = world.node(&b).held(&channel);
+    let partial = rekey(&[(&alice, kem("alice").1)], &mut entropy);
+    world.inject(&a, &b, &Wire::Envelopes(vec![partial]));
+    assert_eq!(world.node(&b).held(&channel), held);
+
+    // The same operation wrapped to both members is accepted.
+    let complete = rekey(
+        &[(&alice, kem("alice").1), (&bob, kem("bob").1)],
+        &mut entropy,
+    );
+    world.inject(&a, &b, &Wire::Envelopes(vec![complete]));
+    assert_eq!(world.node(&b).held(&channel), held + 1);
+}
+
+#[test]
+fn an_old_epoch_is_not_reused_when_membership_returns_to_its_recipients() {
+    let mut world = World::new(16);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let ((a, alice), (b, bob)) = (parties[0].clone(), parties[1].clone());
+    // Carol joins with full history, which hands her the key of the epoch
+    // that was wrapped to Alice and Bob only. Then she is removed.
+    let (c, carol) = world.add("carol");
+    world.node(&c).join(&channel);
+    world.grant(
+        &a,
+        &alice,
+        &channel,
+        &carol,
+        Role::Writer,
+        HistoryAccess::Full,
+    );
+    world.settle();
+    let key = world.fresh();
+    let revoke = world
+        .node(&a)
+        .revoke(&alice, &channel, &carol, key, NOW)
+        .unwrap();
+    world.settle();
+
+    // The members are Alice and Bob again. A message now must not be sealed
+    // under the old epoch with the same recipients.
+    let after = world.say(&b, &bob, &channel, "carol is gone");
+    world.settle();
+    assert_eq!(world.chats(&a, &alice, &channel), ["carol is gone"]);
+    let sealed = world.node(&b).export(&channel, &after).unwrap();
+    let opened = Envelope::open(&sealed, &Registry::default()).unwrap();
+    assert!(matches!(opened.envelope.body, Body::Sealed(s) if s.epoch == revoke));
+    world.inject(&b, &c, &Wire::Envelopes(vec![sealed]));
+    assert!(world.chats(&c, &carol, &channel).is_empty());
 }

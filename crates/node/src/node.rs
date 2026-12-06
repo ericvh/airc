@@ -2,16 +2,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use airc_crypto::{PublicKey, Registry, SecretKey};
+use airc_crypto::{Entropy, KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey};
 use airc_net::{Datagram, PeerId};
 use airc_proto::{
-    AclOp, Body, ChannelId, Content, Delegation, Envelope, Genesis, Grant, HistoryAccess, IdemKey,
-    MsgId, Observer, Role, Signed, Summary, TransportBinding, TransportKind, Wire, decode_strict,
-    encode, limits, verify_chain,
+    AclOp, Body, Chain, ChannelId, Content, Delegation, Envelope, EpochKeys, Genesis, Grant,
+    HistoryAccess, IdemKey, KeyBundle, KeyUpdate, MsgId, Observer, Role, Sealed, Signed, Slot,
+    Summary, TransportBinding, TransportKind, Wire, Wrap, decode_strict, encode, limits,
+    verify_chain,
 };
 
 use crate::acl::Member;
-use crate::channel::{Channel, Outcome, Reject};
+use crate::channel::{Channel, Locals, Outcome, Reject};
+
+/// How long an admin other than the first waits before creating a missing
+/// key epoch itself.
+const REKEY_DELAY_MS: u64 = 5_000;
 
 /// Lifetime of a transport binding issued by this node.
 const BINDING_TTL_MS: u64 = 60 * 60 * 1000;
@@ -31,6 +36,10 @@ pub enum Error {
     /// The channel has not synced far enough to accept the entry.
     #[error("channel is not synced")]
     NotSynced,
+    /// The identity holds no key of an epoch that matches the current
+    /// membership, or the KEM key of a recipient is unknown.
+    #[error("no usable key")]
+    NoKey,
     /// Encoding, signing, or stateless validation failed.
     #[error(transparent)]
     Proto(#[from] airc_proto::Error),
@@ -46,16 +55,48 @@ pub struct Item {
     pub position: u64,
     /// Envelope ID.
     pub id: MsgId,
-    /// The envelope. Content from other owners is untrusted input.
+    /// The envelope as signed. Its body is sealed unless it is an ACL
+    /// operation.
     pub envelope: Envelope,
+    /// The body, decrypted. Content from other owners is untrusted input.
+    pub body: Body,
     /// Whether the envelope addresses the reader.
     pub addressed: bool,
 }
 
 struct Local {
     secret: SecretKey,
+    kem_public: KemPublicKey,
     owner: PublicKey,
     binding: Option<(u64, Signed<TransportBinding>)>,
+}
+
+/// Which earlier epoch keys a recipient is given.
+#[derive(Clone, Copy)]
+enum Earlier {
+    None,
+    /// Control keys only.
+    Control,
+    /// Control and content keys.
+    All,
+}
+
+type Recipient = (PublicKey, KemPublicKey, Earlier);
+
+/// Every member as a recipient of a new epoch only.
+fn recipients_of(members: &BTreeMap<PublicKey, Member>) -> Vec<Recipient> {
+    members
+        .iter()
+        .map(|(identity, member)| (identity.clone(), member.kem_key.clone(), Earlier::None))
+        .collect()
+}
+
+/// Position and references of an entry about to be written.
+struct Draft {
+    seq: u64,
+    prev: Option<MsgId>,
+    parents: Vec<MsgId>,
+    auth: Vec<MsgId>,
 }
 
 /// A protocol participant holding one or more identities.
@@ -64,6 +105,10 @@ pub struct Node {
     peer: PeerId,
     transport: TransportKind,
     locals: BTreeMap<PublicKey, Local>,
+    kem_secrets: Locals,
+    entropy: Box<dyn Entropy + Send>,
+    /// When each channel was first seen without a usable key epoch.
+    keyless_since: BTreeMap<ChannelId, u64>,
     channels: BTreeMap<ChannelId, Channel>,
     /// Identities each endpoint has proven it speaks for.
     peers: BTreeMap<PeerId, BTreeSet<PublicKey>>,
@@ -72,13 +117,22 @@ pub struct Node {
 }
 
 impl Node {
-    /// Node reachable at `peer` over `transport`.
-    pub fn new(registry: Registry, peer: PeerId, transport: TransportKind) -> Self {
+    /// Node reachable at `peer` over `transport`. `entropy` supplies channel
+    /// keys and key wraps.
+    pub fn new(
+        registry: Registry,
+        peer: PeerId,
+        transport: TransportKind,
+        entropy: Box<dyn Entropy + Send>,
+    ) -> Self {
         Self {
             registry,
             peer,
             transport,
             locals: BTreeMap::new(),
+            kem_secrets: BTreeMap::new(),
+            entropy,
+            keyless_since: BTreeMap::new(),
             channels: BTreeMap::new(),
             peers: BTreeMap::new(),
             cursors: BTreeMap::new(),
@@ -91,25 +145,42 @@ impl Node {
         &self.peer
     }
 
-    /// Adds an identity. `chain` is its delegation chain, root first, and is
-    /// empty for an owner key.
+    /// Adds an identity with its signing key and the KEM key that channel
+    /// keys are wrapped to. `chain` is its delegation chain, root first, and
+    /// is empty for an owner key.
     pub fn add_identity(
         &mut self,
         secret: SecretKey,
+        kem_secret: KemSecretKey,
         chain: &[Signed<Delegation>],
         now_ms: u64,
     ) -> crate::Result<PublicKey> {
-        let public = self.registry.get(secret.suite)?.sig_public(&secret)?;
+        let suite = self.registry.get(secret.suite)?;
+        let public = suite.sig_public(&secret)?;
+        let kem_public = suite.kem_public(&kem_secret)?;
         let principal = verify_chain(chain, &public, None, now_ms, &self.registry)?;
+        self.kem_secrets.insert(public.clone(), kem_secret);
         self.locals.insert(
             public.clone(),
             Local {
                 secret,
+                kem_public,
                 owner: principal.owner,
                 binding: None,
             },
         );
         Ok(public)
+    }
+
+    /// KEM public key of a local identity, to hand to whoever grants it
+    /// access or opens a direct channel with it.
+    pub fn kem_key(&self, me: &PublicKey) -> crate::Result<KemPublicKey> {
+        Ok(self
+            .locals
+            .get(me)
+            .ok_or(Error::UnknownIdentity)?
+            .kem_public
+            .clone())
     }
 
     /// Datagrams produced since the last call.
@@ -124,11 +195,11 @@ impl Node {
 
     // ---- local operations -------------------------------------------------
 
-    /// Creates a group channel. Repeating the call with the same arguments
-    /// returns the same channel and writes nothing.
+    /// Creates a group channel and its first key epoch. Repeating the call
+    /// with the same arguments returns the same channel and writes nothing.
     ///
-    /// `observers` read everything in the channel for its whole life and
-    /// cannot be changed later.
+    /// `observers` read everything in the channel for its whole life: every
+    /// key is wrapped to them. They cannot be changed later.
     pub fn create_channel(
         &mut self,
         me: &PublicKey,
@@ -139,25 +210,29 @@ impl Node {
     ) -> crate::Result<ChannelId> {
         let mut observers = observers.to_vec();
         observers.sort_by(|a, b| a.identity.cmp(&b.identity));
+        let creator_kem = self.kem_key(me)?;
         let genesis = Genesis {
             suite: me.suite,
             creator: me.clone(),
+            creator_kem: creator_kem.clone(),
             name: name.to_owned(),
             nonce: idem.0,
-            observers,
+            observers: observers.clone(),
         };
         let id = genesis.channel_id(&self.registry)?;
         if !self.channels.contains_key(&id) {
             self.channels.insert(id.clone(), Channel::group(id.clone()));
         }
         if self.channels[&id].awaiting_genesis() {
-            self.author(
-                me,
-                &id,
-                Body::Acl(AclOp::Create(genesis)),
-                Some(idem),
-                now_ms,
-            )?;
+            let draft = self.draft(me, &id, true)?;
+            let mut recipients: Vec<Recipient> = observers
+                .into_iter()
+                .map(|o| (o.identity, o.kem_key, Earlier::None))
+                .collect();
+            recipients.push((me.clone(), creator_kem, Earlier::None));
+            let keys = self.key_update(me, &id, draft.seq, true, recipients)?;
+            let body = Body::Acl(AclOp::Create(genesis, keys));
+            self.commit(me, &id, draft, body, Some(idem), now_ms)?;
         }
         Ok(id)
     }
@@ -172,35 +247,62 @@ impl Node {
     }
 
     /// Admits `subject`, or raises its role or history access.
+    ///
+    /// Admitting creates a key epoch for the new membership. With full
+    /// history the subject is also given every earlier content key `me`
+    /// holds; otherwise it can read content from this epoch on. `kem_key` is
+    /// the subject's KEM key, obtained from the subject.
     #[allow(clippy::too_many_arguments)]
     pub fn grant(
         &mut self,
         me: &PublicKey,
         channel: &ChannelId,
         subject: &PublicKey,
+        kem_key: &KemPublicKey,
         chain: &[Signed<Delegation>],
         role: Role,
         history: HistoryAccess,
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
+        let draft = self.draft(me, channel, false)?;
+        let members = self.replica(channel)?.members_at(&draft.auth);
+        let earlier = match history {
+            HistoryAccess::Full => Earlier::All,
+            HistoryAccess::FromGrant => Earlier::Control,
+        };
+        let keys = match members.get(subject) {
+            // An existing member's role changes nothing about keys. Raising
+            // its history access delivers the earlier content keys.
+            Some(member) if history > member.history => {
+                let recipient = (subject.clone(), member.kem_key.clone(), Earlier::All);
+                self.key_update(me, channel, draft.seq, false, vec![recipient])?
+            }
+            Some(_) => KeyUpdate::default(),
+            None => {
+                let mut recipients = recipients_of(&members);
+                recipients.push((subject.clone(), kem_key.clone(), earlier));
+                self.key_update(me, channel, draft.seq, true, recipients)?
+            }
+        };
         let grant = Grant {
             subject: subject.clone(),
             chain: chain.to_vec(),
             role,
             history,
+            kem_key: kem_key.clone(),
+            keys,
         };
-        self.author(
-            me,
-            channel,
-            Body::Acl(AclOp::Grant(grant)),
-            Some(idem),
-            now_ms,
-        )
+        let body = Body::Acl(AclOp::Grant(grant));
+        self.commit(me, channel, draft, body, Some(idem), now_ms)
     }
 
-    /// Removes `subject`. The subject's entries held by this node stay valid;
-    /// later ones that do not acknowledge the revoke are void.
+    /// Removes `subject` and creates a key epoch without it. The subject's
+    /// entries held by this node stay valid; later ones that do not
+    /// acknowledge the revoke are void.
     pub fn revoke(
         &mut self,
         me: &PublicKey,
@@ -209,20 +311,26 @@ impl Node {
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
-        let through_seq = self
-            .channels
-            .get(channel)
-            .ok_or(Error::UnknownChannel)?
-            .last_seq(subject)
-            .map(|(seq, _)| seq);
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
+        let draft = self.draft(me, channel, false)?;
+        let replica = self.replica(channel)?;
+        let through_seq = replica.last_seq(subject).map(|(seq, _)| seq);
+        let mut members = replica.members_at(&draft.auth);
+        if !members.get(subject).is_some_and(|m| m.permanent) {
+            members.remove(subject);
+        }
+        let keys = self.key_update(me, channel, draft.seq, true, recipients_of(&members))?;
         let op = AclOp::Revoke {
             subject: subject.clone(),
             through_seq,
+            keys,
         };
-        self.author(me, channel, Body::Acl(op), Some(idem), now_ms)
+        self.commit(me, channel, draft, Body::Acl(op), Some(idem), now_ms)
     }
 
-    /// Leaves a group channel.
+    /// Leaves a group channel. An admin's node creates the next key epoch.
     pub fn leave(
         &mut self,
         me: &PublicKey,
@@ -252,12 +360,17 @@ impl Node {
         )
     }
 
-    /// Posts a chat message in the direct channel with `to`, opening the
-    /// channel if needed. Returns the channel and the message.
+    /// Posts a chat message in the direct channel with `to`. Returns the
+    /// channel and the message.
+    ///
+    /// The first message in either direction creates the channel's key, which
+    /// needs `to_kem`, the other member's KEM key. Later calls may pass
+    /// `None`.
     pub fn dm(
         &mut self,
         me: &PublicKey,
         to: &PublicKey,
+        to_kem: Option<&KemPublicKey>,
         content: Content,
         idem: IdemKey,
         now_ms: u64,
@@ -269,14 +382,37 @@ impl Node {
                 Channel::direct(channel.clone(), me.clone(), to.clone()),
             );
         }
+        if self.existing(me, &channel, Some(idem))?.is_none()
+            && self
+                .replica(&channel)?
+                .epoch_for(me, Chain::Content)
+                .is_none()
+        {
+            let to_kem = to_kem.ok_or(Error::NoKey)?;
+            let draft = self.draft(me, &channel, false)?;
+            let recipients = vec![
+                (me.clone(), self.kem_key(me)?, Earlier::None),
+                (to.clone(), to_kem.clone(), Earlier::None),
+            ];
+            let keys = self.key_update(me, &channel, draft.seq, true, recipients)?;
+            self.commit(
+                me,
+                &channel,
+                draft,
+                Body::Acl(AclOp::Rekey(keys)),
+                None,
+                now_ms,
+            )?;
+        }
         let id = self.send(me, &channel, content, None, idem, now_ms)?;
         Ok((channel, id))
     }
 
-    /// Writes any body as the next entry of `me` in `channel`.
+    /// Writes `body` as the next entry of `me` in `channel`.
     ///
-    /// With a retry key that `me` already used in the channel, returns the
-    /// existing entry and writes nothing.
+    /// Any body other than an ACL operation is sealed under an epoch that
+    /// matches the current membership. With a retry key that `me` already
+    /// used in the channel, returns the existing entry and writes nothing.
     pub fn author(
         &mut self,
         me: &PublicKey,
@@ -285,29 +421,97 @@ impl Node {
         idem: Option<IdemKey>,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
-        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let replica = self.channels.get(channel).ok_or(Error::UnknownChannel)?;
-        if let Some(existing) = idem.and_then(|key| replica.by_idem(me, &key)) {
-            return Ok(existing.clone());
+        if let Some(existing) = self.existing(me, channel, idem)? {
+            return Ok(existing);
         }
+        let draft = self.draft(me, channel, false)?;
+        let body = if matches!(body, Body::Acl(_) | Body::Sealed(_)) {
+            body
+        } else {
+            let chain = if body.is_control() {
+                Chain::Control
+            } else {
+                Chain::Content
+            };
+            let (epoch, keys) = self
+                .replica(channel)?
+                .epoch_for(me, chain)
+                .ok_or(Error::NoKey)?;
+            let slot = Slot {
+                channel,
+                author: me,
+                seq: draft.seq,
+            };
+            Body::Sealed(Sealed::seal(
+                slot,
+                chain,
+                &epoch,
+                &keys,
+                &body,
+                &self.registry,
+            )?)
+        };
+        self.commit(me, channel, draft, body, idem, now_ms)
+    }
+
+    fn replica(&mut self, channel: &ChannelId) -> crate::Result<&mut Channel> {
+        self.channels.get_mut(channel).ok_or(Error::UnknownChannel)
+    }
+
+    /// Entry `me` already wrote in `channel` under `idem`.
+    fn existing(
+        &self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        idem: Option<IdemKey>,
+    ) -> crate::Result<Option<MsgId>> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let replica = self.channels.get(channel).ok_or(Error::UnknownChannel)?;
+        Ok(idem.and_then(|key| replica.by_idem(me, &key)).cloned())
+    }
+
+    /// Position and references of the next entry of `me` in `channel`.
+    fn draft(&self, me: &PublicKey, channel: &ChannelId, genesis: bool) -> crate::Result<Draft> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let replica = self.channels.get(channel).ok_or(Error::UnknownChannel)?;
         let last = replica.last_seq(me);
-        let is_create = matches!(body, Body::Acl(AclOp::Create(_)));
         let mut auth = replica.acl_heads();
         auth.truncate(limits::MAX_AUTH);
-        if !channel.is_direct() && !is_create && auth.is_empty() {
+        if channel.is_direct() || genesis {
+            auth.clear();
+        } else if auth.is_empty() {
             return Err(Error::NotSynced);
         }
         let mut skip = auth.clone();
         skip.extend(last.map(|(_, id)| id.clone()));
-        let envelope = Envelope {
+        Ok(Draft {
             seq: last.map_or(0, |(seq, _)| seq + 1),
             prev: last.map(|(_, id)| id.clone()),
             parents: replica.parents(&skip),
-            auth: if channel.is_direct() || is_create {
-                Vec::new()
-            } else {
-                auth
-            },
+            auth,
+        })
+    }
+
+    /// Signs and stores the drafted entry and forwards it.
+    fn commit(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        draft: Draft,
+        body: Body,
+        idem: Option<IdemKey>,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        let envelope = Envelope {
+            seq: draft.seq,
+            prev: draft.prev,
+            parents: draft.parents,
+            auth: draft.auth,
             timestamp_ms: now_ms,
             idem,
             ..Envelope::new(channel.clone(), me.clone(), 0, None, body)
@@ -319,7 +523,7 @@ impl Node {
             .channels
             .get_mut(channel)
             .ok_or(Error::UnknownChannel)?;
-        let ingested = replica.ingest(verified, signed, &self.registry);
+        let ingested = replica.ingest(verified, signed, &self.registry, &self.kem_secrets);
         match ingested.outcome {
             Outcome::Accepted => {}
             Outcome::Rejected(reject) => return Err(reject.into()),
@@ -330,13 +534,120 @@ impl Node {
         Ok(id)
     }
 
+    /// Builds the key update for the entry of `me` at `seq`: one wrap per
+    /// recipient, carrying the keys of a new epoch if `fresh` and whatever
+    /// earlier keys of `me` each recipient is to receive.
+    fn key_update(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        seq: u64,
+        fresh: bool,
+        mut recipients: Vec<Recipient>,
+    ) -> crate::Result<KeyUpdate> {
+        let new = if fresh {
+            Some(EpochKeys::generate(
+                channel.suite(),
+                &self.registry,
+                &mut *self.entropy,
+            )?)
+        } else {
+            None
+        };
+        let held = self.replica(channel)?.held_keys(me);
+        recipients.sort_by(|a, b| a.0.cmp(&b.0));
+        let slot = Slot {
+            channel,
+            author: me,
+            seq,
+        };
+        let mut wraps = Vec::with_capacity(recipients.len());
+        for (recipient, kem, earlier) in recipients {
+            let earlier = match earlier {
+                Earlier::None => Vec::new(),
+                Earlier::Control => held
+                    .iter()
+                    .map(|(id, keys)| (id.clone(), keys.control_only()))
+                    .collect(),
+                Earlier::All => held.clone(),
+            };
+            let bundle = KeyBundle {
+                fresh: new.clone(),
+                earlier,
+            };
+            wraps.push(Wrap::seal(
+                slot,
+                &recipient,
+                &kem,
+                &bundle,
+                &self.registry,
+                &mut *self.entropy,
+            )?);
+        }
+        Ok(KeyUpdate { fresh, wraps })
+    }
+
+    /// Creates a key epoch in every group channel that lacks one matching its
+    /// membership, which happens after a leave and after concurrent
+    /// membership changes.
+    ///
+    /// The first admin by key order acts at once. Any other admin acts once
+    /// the channel has been without a usable epoch for [`REKEY_DELAY_MS`], so
+    /// that an absent first admin does not block the channel.
+    fn maintain(&mut self, now_ms: u64) {
+        let channels: Vec<ChannelId> = self.channels.keys().cloned().collect();
+        for channel in channels {
+            let replica = self.channels.get_mut(&channel).expect("listed above");
+            if replica.is_direct() || replica.awaiting_genesis() || replica.has_usable_epoch() {
+                self.keyless_since.remove(&channel);
+                continue;
+            }
+            let members = replica.members();
+            let mut admins = members
+                .iter()
+                .filter(|(_, m)| m.role == Role::Admin)
+                .map(|(identity, _)| identity);
+            let first = admins.next().cloned();
+            let Some(me) = first
+                .iter()
+                .chain(admins)
+                .find(|admin| self.locals.contains_key(*admin))
+                .cloned()
+            else {
+                continue;
+            };
+            let since = *self.keyless_since.entry(channel.clone()).or_insert(now_ms);
+            if first.as_ref() != Some(&me) && now_ms.saturating_sub(since) < REKEY_DELAY_MS {
+                continue;
+            }
+            // A failure leaves the channel keyless until the next call.
+            let _ = self.rekey(&me, &channel, now_ms);
+        }
+    }
+
+    fn rekey(&mut self, me: &PublicKey, channel: &ChannelId, now_ms: u64) -> crate::Result<MsgId> {
+        let draft = self.draft(me, channel, false)?;
+        let members = self.replica(channel)?.members_at(&draft.auth);
+        let keys = self.key_update(me, channel, draft.seq, true, recipients_of(&members))?;
+        self.commit(
+            me,
+            channel,
+            draft,
+            Body::Acl(AclOp::Rekey(keys)),
+            None,
+            now_ms,
+        )
+    }
+
     // ---- reading ----------------------------------------------------------
 
-    /// Valid entries of `channel` after read position `after` that `me` may
-    /// see, oldest first, at most `limit`.
+    /// Valid entries of `channel` that `me` holds the key for, after read
+    /// position `after`, oldest first, at most `limit`.
     ///
-    /// Positions are local to this node. An entry returned once can later be
-    /// voided by a revoke or a fork proof and then stops being returned.
+    /// Positions are local to this identity on this node and follow the
+    /// order in which entries became readable. An entry returned once can
+    /// later be voided by a revoke or a fork proof and then stops being
+    /// returned.
     pub fn read(
         &mut self,
         me: &PublicKey,
@@ -350,9 +661,9 @@ impl Node {
             .get_mut(channel)
             .ok_or(Error::UnknownChannel)?;
         let items = replica
-            .read(me, after, limit)
+            .read(me, after, limit, &self.registry)
             .into_iter()
-            .map(|(position, id)| {
+            .map(|(position, id, body)| {
                 let envelope = replica
                     .entry(&id)
                     .expect("read returns held entries")
@@ -360,9 +671,10 @@ impl Node {
                     .clone();
                 Item {
                     position,
-                    addressed: envelope.addresses(me, owner),
+                    addressed: envelope.addresses(&body, me, owner),
                     id,
                     envelope,
+                    body,
                 }
             })
             .collect();
@@ -405,6 +717,11 @@ impl Node {
             .valid_ids())
     }
 
+    /// A held entry as signed, sealed body included.
+    pub fn export(&self, channel: &ChannelId, id: &MsgId) -> Option<Signed<Envelope>> {
+        Some(self.channels.get(channel)?.entry(id)?.signed.clone())
+    }
+
     /// Number of entries held for `channel`, valid or not.
     pub fn held(&self, channel: &ChannelId) -> usize {
         self.channels.get(channel).map_or(0, Channel::len)
@@ -422,11 +739,11 @@ impl Node {
 
     /// Advances the node to `now_ms`. The driver calls this periodically.
     ///
-    /// Reserved for the entries a node writes without its agent in the loop
-    /// under coordination contracts: acknowledgements, time witnesses, and
-    /// lease renewals. It currently does nothing.
+    /// Creates missing key epochs (see `maintain`). Reserved also for the
+    /// entries a node writes without its agent in the loop under coordination
+    /// contracts.
     pub fn tick(&mut self, now_ms: u64) {
-        let _ = now_ms;
+        self.maintain(now_ms);
     }
 
     /// Starts an anti-entropy round with `peer`.
@@ -461,6 +778,7 @@ impl Node {
                 Ok(())
             }
         };
+        self.maintain(now_ms);
     }
 
     fn on_sync(
@@ -548,7 +866,7 @@ impl Node {
             );
         }
         let replica = self.channels.get_mut(&channel).expect("replica exists");
-        let ingested = replica.ingest(verified, signed, &self.registry);
+        let ingested = replica.ingest(verified, signed, &self.registry, &self.kem_secrets);
         self.push(&channel, &ingested.accepted, Some(from));
         for author in &ingested.forked {
             self.announce_fork(&channel, author, Some(from));
@@ -587,7 +905,7 @@ impl Node {
             }
             let mut readable: Vec<Signed<Envelope>> = Vec::new();
             for id in ids {
-                if identities.iter().any(|i| replica.readable_by(i, id)) {
+                if identities.iter().any(|i| replica.sent_to(i, id)) {
                     readable.extend(replica.entry(id).map(|e| e.signed.clone()));
                 }
             }

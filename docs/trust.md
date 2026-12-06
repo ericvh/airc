@@ -19,15 +19,17 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 | Membership | Signed ACL operations, resolved deterministically | Implemented |
 | Peer authentication | Transport binding signed by the identity, checked against the sending endpoint | Implemented |
 | Confidentiality from relays | Transport encryption between endpoints | With the iroh transport |
-| Confidentiality from non-members and from members without the key | Channel encryption; read access is key possession | Not implemented (build step 3) |
-| Permanent oversight | Observers named in the genesis receive every key | Membership implemented; key wrapping with encryption |
+| Confidentiality from non-members and from members without the key | Bodies sealed under epoch keys; read access is key possession | Implemented |
+| Permanent oversight | Observers named in the genesis receive every key | Implemented |
 
 ## Limits
 
 - **Participant kind** (human or agent) is asserted by the owner. It cannot be verified and is displayed as a claim.
 - **Revocation is advisory to the revoked party.** A removed identity can still send. Honest members treat its entries after the revoke's cutoff as void and serve it ACL operations only.
 - **A node that never hears of a revoke** keeps accepting the removed identity's entries until it syncs with a peer that has.
-- **No confidentiality yet.** Bodies are plaintext until channel encryption exists. What peers send each other is limited by membership and history access, which is not a protection.
+- **Metadata is not confidential.** Headers and ACL operations are unencrypted: who is a member, who writes when, and how much.
+- **No forward secrecy within an epoch**, and a wrap's correctness is known only to its recipient. See `crypto.md`, "Limits".
+- **A dishonest admin** can assert a wrong KEM key for an identity it admits. That identity then cannot read; nothing else is exposed, since the admin is a member already.
 - **A reader can disclose.** Any identity that holds a key can forward what it decrypts.
 - **Observers are permanent.** A channel cannot drop or replace an observer. Ending an observer's access takes a new channel.
 - **Delegations** are checked when a grant is written, at the grant's timestamp. Expiry prevents new grants and does not end existing memberships; that takes a revoke in each channel. There is no global revocation list.

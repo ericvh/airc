@@ -83,7 +83,8 @@ impl Signable for Envelope {
         if !self.auth.is_sorted_by(|a, b| a < b) {
             return Err(Error::Invalid("auth is not strictly ascending"));
         }
-        let rootless = self.channel.is_direct() || matches!(self.body, Body::Acl(AclOp::Create(_)));
+        let rootless =
+            self.channel.is_direct() || matches!(self.body, Body::Acl(AclOp::Create(..)));
         if rootless != self.auth.is_empty() {
             return Err(Error::Invalid(
                 "auth must be empty in direct channels and on the genesis, and present otherwise",
@@ -149,21 +150,21 @@ impl Envelope {
     }
 
     /// Whether the envelope is addressed to `identity`, whose owner key is
-    /// `owner`.
+    /// `owner`. `body` is the envelope's body, decrypted if it was sealed.
     ///
     /// True for every envelope in a direct channel written by the other
     /// member, and for group envelopes that mention the identity, its owner,
     /// or everyone. An author is never addressed by its own envelope.
     ///
     /// The caller establishes that `identity` is a member of the channel.
-    pub fn addresses(&self, identity: &PublicKey, owner: &PublicKey) -> bool {
+    pub fn addresses(&self, body: &Body, identity: &PublicKey, owner: &PublicKey) -> bool {
         if self.author == *identity {
             return false;
         }
         if self.channel.is_direct() {
-            return true;
+            return body.content().is_some();
         }
-        self.body.content().is_some_and(|content| {
+        body.content().is_some_and(|content| {
             content
                 .mentions
                 .iter()

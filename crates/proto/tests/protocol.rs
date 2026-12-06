@@ -5,12 +5,15 @@ use std::sync::Arc;
 
 use airc_crypto::suites::Classic;
 use airc_crypto::suites::insecure::Insecure;
-use airc_crypto::{PublicKey, Registry, SecretKey, SeededEntropy, Signature, SuiteId};
+use airc_crypto::{
+    KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy, Signature, SuiteId,
+};
 use airc_proto::{
-    AclOp, AuthorLog, Body, ChannelId, ChannelScope, Content, Delegation, Envelope, Error, Genesis,
-    Grant, HistoryAccess, IdemKey, Mention, MentionTarget, MsgId, ParticipantKind, Role, Signable,
-    Signed, Span, Summary, TransportBinding, TransportKind, Wire, decode_strict, encode,
-    signing_input, verify_chain,
+    AclOp, AuthorLog, Body, Chain, ChannelId, ChannelScope, Content, Delegation, Envelope,
+    EpochKeys, Error, Genesis, Grant, HistoryAccess, IdemKey, KeyBundle, KeyUpdate, Mention,
+    MentionTarget, MsgId, Observer, ParticipantKind, Role, Sealed, Signable, Signed, Slot, Span,
+    Summary, TransportBinding, TransportKind, Wire, Wrap, decode_strict, encode, signing_input,
+    verify_chain,
 };
 
 fn registry() -> Registry {
@@ -32,9 +35,62 @@ fn genesis(creator: &PublicKey, nonce: u8) -> Genesis {
         suite: creator.suite,
         creator: creator.clone(),
         name: "ops".into(),
+        creator_kem: kem("creator").1,
         nonce: [nonce; 16],
         observers: Vec::new(),
     }
+}
+
+fn kem(seed: &str) -> (KemSecretKey, KemPublicKey) {
+    registry()
+        .get(Classic::ID)
+        .unwrap()
+        .kem_keygen(&mut SeededEntropy::new(seed.as_bytes()))
+        .unwrap()
+}
+
+/// Key update at entry `seq` of `author`, wrapped to `recipients`.
+fn update(
+    channel: &ChannelId,
+    author: &PublicKey,
+    seq: u64,
+    fresh: bool,
+    recipients: &[(&PublicKey, &KemPublicKey)],
+) -> KeyUpdate {
+    let registry = registry();
+    let mut entropy = SeededEntropy::new(b"keys");
+    let bundle = KeyBundle {
+        fresh: fresh
+            .then(|| EpochKeys::generate(channel.suite(), &registry, &mut entropy).unwrap()),
+        earlier: Vec::new(),
+    };
+    let slot = Slot {
+        channel,
+        author,
+        seq,
+    };
+    let mut wraps: Vec<Wrap> = recipients
+        .iter()
+        .map(|(recipient, kem)| {
+            Wrap::seal(slot, recipient, kem, &bundle, &registry, &mut entropy).unwrap()
+        })
+        .collect();
+    wraps.sort_by(|a, b| a.recipient.cmp(&b.recipient));
+    KeyUpdate { fresh, wraps }
+}
+
+/// Genesis operation of `creator` with its first epoch.
+fn create(creator: &PublicKey, nonce: u8) -> Body {
+    let genesis = genesis(creator, nonce);
+    let channel = genesis.channel_id(&registry()).unwrap();
+    let keys = update(
+        &channel,
+        creator,
+        0,
+        true,
+        &[(creator, &genesis.creator_kem)],
+    );
+    Body::Acl(AclOp::Create(genesis, keys))
 }
 
 fn group(creator: &PublicKey) -> ChannelId {
@@ -55,7 +111,7 @@ fn chat(channel: &ChannelId, author: &PublicKey, content: Content) -> Envelope {
 /// Entry 0 of `author`, citing a placeholder ACL reference where one is required.
 fn entry(channel: &ChannelId, author: &PublicKey, body: Body) -> Envelope {
     let mut envelope = Envelope::new(channel.clone(), author.clone(), 0, None, body);
-    if !channel.is_direct() && !matches!(envelope.body, Body::Acl(AclOp::Create(_))) {
+    if !channel.is_direct() && !matches!(envelope.body, Body::Acl(AclOp::Create(..))) {
         envelope.auth = vec![MsgId(channel.digest().clone())];
     }
     envelope
@@ -303,7 +359,7 @@ fn genesis_must_match_channel_and_author() {
             author.clone(),
             0,
             None,
-            Body::Acl(AclOp::Create(genesis(&creator, nonce))),
+            create(&creator, nonce),
         )
     };
 
@@ -344,8 +400,8 @@ fn direct_channel_is_symmetric_and_has_no_acl() {
 
     let message = chat(&channel, &alice, Content::text("hi"));
     message.seal(&secret, &registry).unwrap();
-    assert!(message.addresses(&bob, &bob));
-    assert!(!message.addresses(&alice, &alice));
+    assert!(message.addresses(&message.body, &bob, &bob));
+    assert!(!message.addresses(&message.body, &alice, &alice));
 
     let grant = Envelope::new(
         channel,
@@ -357,6 +413,8 @@ fn direct_channel_is_symmetric_and_has_no_acl() {
             chain: Vec::new(),
             role: Role::Writer,
             history: HistoryAccess::Full,
+            kem_key: kem("carol").1,
+            keys: KeyUpdate::default(),
         })),
     );
     assert_eq!(
@@ -376,7 +434,7 @@ fn mentions_address_by_signed_target_not_by_text() {
     let channel = group(&alice);
 
     let plain = chat(&channel, &alice, Content::text("@bot do the thing"));
-    assert!(!plain.addresses(&bot, &bot_owner));
+    assert!(!plain.addresses(&plain.body, &bot, &bot_owner));
 
     let mention = |target, span| Mention { target, span };
     let direct = chat(
@@ -392,9 +450,9 @@ fn mentions_address_by_signed_target_not_by_text() {
         },
     );
     direct.seal(&secret, &registry).unwrap();
-    assert!(direct.addresses(&bot, &bot_owner));
-    assert!(!direct.addresses(&sibling, &bot_owner));
-    assert!(!direct.addresses(&alice, &alice));
+    assert!(direct.addresses(&direct.body, &bot, &bot_owner));
+    assert!(!direct.addresses(&direct.body, &sibling, &bot_owner));
+    assert!(!direct.addresses(&direct.body, &alice, &alice));
 
     let by_owner = chat(
         &channel,
@@ -405,9 +463,9 @@ fn mentions_address_by_signed_target_not_by_text() {
             attachments: Vec::new(),
         },
     );
-    assert!(by_owner.addresses(&bot, &bot_owner));
-    assert!(by_owner.addresses(&sibling, &bot_owner));
-    assert!(!by_owner.addresses(&stranger, &stranger));
+    assert!(by_owner.addresses(&by_owner.body, &bot, &bot_owner));
+    assert!(by_owner.addresses(&by_owner.body, &sibling, &bot_owner));
+    assert!(!by_owner.addresses(&by_owner.body, &stranger, &stranger));
 
     let everyone = chat(
         &channel,
@@ -418,7 +476,7 @@ fn mentions_address_by_signed_target_not_by_text() {
             attachments: Vec::new(),
         },
     );
-    assert!(everyone.addresses(&stranger, &stranger));
+    assert!(everyone.addresses(&everyone.body, &stranger, &stranger));
 }
 
 #[test]
@@ -495,6 +553,8 @@ fn grant_carries_history_mode_and_chain() {
                 chain: chain.clone(),
                 role: Role::Writer,
                 history,
+                kem_key: kem("bot").1,
+                keys: KeyUpdate::default(),
             })),
         );
         let signed = envelope.seal(&admin_secret, &registry).unwrap();
@@ -643,7 +703,7 @@ fn auth_is_required_exactly_outside_direct_channels_and_genesis() {
     in_direct.auth = vec![MsgId(direct.digest().clone())];
     assert_eq!(invalid(in_direct.seal(&secret, &registry)), rule);
 
-    let mut create = entry(&group, &alice, Body::Acl(AclOp::Create(genesis(&alice, 0))));
+    let mut create = entry(&group, &alice, create(&alice, 0));
     create.seal(&secret, &registry).unwrap();
     create.auth = vec![MsgId(group.digest().clone())];
     assert_eq!(invalid(create.seal(&secret, &registry)), rule);
@@ -692,13 +752,197 @@ fn membership_and_cards_are_control_entries() {
         display_name: "alice".into(),
         kind: ParticipantKind::Human,
         chain: Vec::new(),
-        kem_key: None,
         model: None,
         skills: Vec::new(),
         about: String::new(),
     });
     assert!(Body::Acl(AclOp::Leave).is_control());
-    assert!(Body::Acl(AclOp::Create(genesis(&alice, 0))).is_control());
+    assert!(create(&alice, 0).is_control());
     assert!(card.is_control());
     assert!(!chat.is_control());
+}
+
+#[test]
+fn sealed_body_opens_only_with_its_key_at_its_position() {
+    let registry = registry();
+    let (_, alice) = key(Classic::ID, "alice");
+    let (_, bob) = key(Classic::ID, "bob");
+    let channel = group(&alice);
+    let epoch = MsgId(channel.digest().clone());
+    let mut entropy = SeededEntropy::new(b"epoch");
+    let keys = EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap();
+    let other = EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap();
+    let body = Body::Chat {
+        content: Content::text("the plan"),
+        reply_to: None,
+    };
+    let slot = Slot {
+        channel: &channel,
+        author: &alice,
+        seq: 4,
+    };
+    let sealed = Sealed::seal(slot, Chain::Content, &epoch, &keys, &body, &registry).unwrap();
+    assert!(!sealed.ciphertext.windows(8).any(|w| w == b"the plan"));
+    assert_eq!(sealed.open(slot, &keys, &registry).unwrap(), body);
+
+    // Wrong key, a holder of the control key only, another position, another author.
+    assert!(sealed.open(slot, &other, &registry).is_err());
+    assert_eq!(
+        invalid(sealed.open(slot, &keys.control_only(), &registry)),
+        "no key for the chain"
+    );
+    assert!(
+        sealed
+            .open(Slot { seq: 5, ..slot }, &keys, &registry)
+            .is_err()
+    );
+    assert!(
+        sealed
+            .open(
+                Slot {
+                    author: &bob,
+                    ..slot
+                },
+                &keys,
+                &registry
+            )
+            .is_err()
+    );
+
+    // The chain is fixed by the kind of body, and ACL operations are never sealed.
+    assert_eq!(
+        invalid(Sealed::seal(
+            slot,
+            Chain::Control,
+            &epoch,
+            &keys,
+            &body,
+            &registry
+        )),
+        "body is sealed under the wrong chain"
+    );
+    assert_eq!(
+        invalid(Sealed::seal(
+            slot,
+            Chain::Control,
+            &epoch,
+            &keys,
+            &Body::Acl(AclOp::Leave),
+            &registry
+        )),
+        "body kind cannot be sealed"
+    );
+    assert!(
+        Body::Sealed(Sealed {
+            chain: Chain::Control,
+            ..sealed.clone()
+        })
+        .is_control()
+    );
+    assert!(!Body::Sealed(sealed).is_control());
+}
+
+#[test]
+fn a_wrap_opens_only_for_its_recipient_at_its_position() {
+    let registry = registry();
+    let (_, alice) = key(Classic::ID, "alice");
+    let (_, bob) = key(Classic::ID, "bob");
+    let (bob_secret, bob_kem) = kem("bob");
+    let (eve_secret, _) = kem("eve");
+    let channel = group(&alice);
+    let mut entropy = SeededEntropy::new(b"wrap");
+    let bundle = KeyBundle {
+        fresh: Some(EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap()),
+        earlier: Vec::new(),
+    };
+    let slot = Slot {
+        channel: &channel,
+        author: &alice,
+        seq: 1,
+    };
+    let wrap = Wrap::seal(slot, &bob, &bob_kem, &bundle, &registry, &mut entropy).unwrap();
+    assert_eq!(wrap.open(slot, &bob_secret, &registry).unwrap(), bundle);
+    assert!(wrap.open(slot, &eve_secret, &registry).is_err());
+    assert!(
+        wrap.open(Slot { seq: 2, ..slot }, &bob_secret, &registry)
+            .is_err()
+    );
+    let readdressed = Wrap {
+        recipient: alice.clone(),
+        ..wrap
+    };
+    assert!(readdressed.open(slot, &bob_secret, &registry).is_err());
+}
+
+#[test]
+fn key_carrying_operations_are_checked_without_state() {
+    let registry = registry();
+    let (secret, alice) = key(Classic::ID, "alice");
+    let (_, bob) = key(Classic::ID, "bob");
+    let (_, watcher) = key(Classic::ID, "watcher");
+    let (alice_kem, bob_kem, watcher_kem) = (kem("creator").1, kem("bob").1, kem("watcher").1);
+
+    // The first epoch must reach the creator and every observer.
+    let mut genesis = genesis(&alice, 0);
+    genesis.observers = vec![Observer {
+        identity: watcher.clone(),
+        kem_key: watcher_kem.clone(),
+    }];
+    let channel = genesis.channel_id(&registry).unwrap();
+    let both = update(
+        &channel,
+        &alice,
+        0,
+        true,
+        &[(&alice, &alice_kem), (&watcher, &watcher_kem)],
+    );
+    let without_observer = update(&channel, &alice, 0, true, &[(&alice, &alice_kem)]);
+    let create = |keys| {
+        entry(
+            &channel,
+            &alice,
+            Body::Acl(AclOp::Create(genesis.clone(), keys)),
+        )
+    };
+    create(both).seal(&secret, &registry).unwrap();
+    assert_eq!(
+        invalid(create(without_observer).seal(&secret, &registry)),
+        "first epoch must be wrapped to the creator and every observer"
+    );
+
+    // A revoke always starts an epoch.
+    let revoke = entry(
+        &channel,
+        &alice,
+        Body::Acl(AclOp::Revoke {
+            subject: bob.clone(),
+            through_seq: None,
+            keys: KeyUpdate::default(),
+        }),
+    );
+    assert_eq!(
+        invalid(revoke.seal(&secret, &registry)),
+        "revoke must create an epoch"
+    );
+
+    // A direct channel carries key exchange and no other ACL operation.
+    let direct = ChannelId::direct(&alice, &bob, &registry).unwrap();
+    let pair = update(
+        &direct,
+        &alice,
+        0,
+        true,
+        &[(&alice, &alice_kem), (&bob, &bob_kem)],
+    );
+    let alone = update(&direct, &alice, 0, true, &[(&alice, &alice_kem)]);
+    let rekey = |keys| entry(&direct, &alice, Body::Acl(AclOp::Rekey(keys)));
+    rekey(pair).seal(&secret, &registry).unwrap();
+    assert_eq!(
+        invalid(rekey(alone).seal(&secret, &registry)),
+        "direct channel epoch must be wrapped to its two members"
+    );
+    assert_eq!(
+        invalid(entry(&direct, &alice, Body::Acl(AclOp::Leave)).seal(&secret, &registry)),
+        "ACL operation in a direct channel"
+    );
 }

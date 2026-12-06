@@ -48,43 +48,80 @@ Read access is possession of a key. Nothing in the protocol grants or denies rea
 
 - An identity can read an entry if and only if it holds the key the entry's body is encrypted under.
 - Every statement elsewhere of the form "X can always read Y" means "every key that protects Y is wrapped to X's KEM key".
-- What a peer chooses to send another peer is transfer scheduling. It is never the mechanism that protects content, and no confidentiality follows from it.
-
-**State of the implementation: channel encryption does not exist yet. Bodies are signed plaintext, and a peer limits what it sends by membership and history access. That limit is not access control. Until encryption is implemented, a channel has no confidentiality against any peer that is sent its entries, and the transport must not carry real traffic.** Encryption is therefore built before the network transport (see the build order in `architecture.md`).
+- What a peer chooses to send another peer is transfer scheduling: it avoids sending ciphertext the receiver cannot open. It is never the mechanism that protects content.
+- Only ACL operations travel unencrypted. A replica refuses any other body that is not sealed.
 
 ### Keys
 
-A group channel has two key chains, each a sequence of epochs with one random symmetric key per epoch:
+A channel's keys come in epochs. An epoch has two random symmetric keys, one per chain:
 
 | Chain | Protects | Held by |
 |---|---|---|
 | Control | Cards and coordination contract entries | Every member and observer: all epochs |
 | Content | Conversation and task entries | Every observer: all epochs. Members: the epochs their history access covers |
 
-- A key is delivered by wrapping it to the recipient's KEM public key with the channel suite.
-- A membership change starts a new epoch in both chains. A removed identity receives no further keys.
-- A grant with full history wraps every earlier content epoch key to the subject. A grant with new messages only wraps none of them. Both wrap every control epoch key.
-- A direct channel has one chain, held by its two members.
+- An epoch is created by an ACL operation that carries a fresh key update, and is identified by that operation's envelope ID. Its recipients are the identities the update is wrapped to.
+- A key update holds one wrap per recipient: a bundle of keys encrypted to the recipient's KEM key, bound to the channel, the author, the log position, and the recipient.
+- KEM keys are stated in the channel: the creator's and observers' in the genesis, a member's in the grant that admitted it. The granting admin asserts the subject's KEM key.
+- Rotating an identity's KEM key within a channel is not supported.
+
+### Which operations carry keys
+
+| Operation | Key update |
+|---|---|
+| Create | Fresh epoch, wrapped to the creator and every observer |
+| Grant to a new member | Fresh epoch, wrapped to the resulting membership. The new member's wrap also carries earlier epochs: control and content keys with full history, control keys only otherwise |
+| Grant raising a member to full history | No epoch. Earlier content keys, wrapped to that member |
+| Revoke | Fresh epoch, wrapped to the remaining membership |
+| Leave | None. An admin's node then creates an epoch with `Rekey` |
+| Rekey | Fresh epoch wrapped to the membership, or earlier keys for some members |
+
+A replica refuses an operation whose update is not wrapped to exactly these recipients under the membership the operation cites. Because observers and the creator are permanent members, every epoch reaches them.
+
+A grant delivers the earlier epochs its author holds. An admin that was itself admitted without full history cannot hand on content keys it never received.
+
+### Which epoch a body is sealed under
+
+A member seals under an epoch that is (a) created by an operation in effect, (b) wrapped to exactly the current members, and (c) created after every operation that added or removed a member.
+
+Condition (c) is required because earlier keys are handed to new members. Without it, an old epoch whose recipients happen to equal today's members could be reused although an identity removed since then holds its key.
+
+After a leave, or after concurrent membership changes that leave no epoch satisfying all three, no member can post until an admin's node creates one. The first admin by key order does so at once; any other admin does after five seconds without one.
+
+### Sealing
+
+- The body is encoded, then encrypted with the suite AEAD. The key is derived from the epoch's chain key and the author's public key; the nonce is the entry's log position. A position holds one entry, so a key and nonce pair repeats only for an author that forks its own log.
+- The associated data binds the channel, author, position, chain, and epoch.
+- The envelope signature covers the ciphertext, so the envelope ID is the same for holders and non-holders of the key.
+- After decryption the body is decoded strictly and validated as any body. A sealed card's delegation chain is checked at that point.
+
+### History access
+
+Full history means the grant wraps every earlier content key to the subject. New messages only means it wraps none: the subject reads content from the epoch its grant creates. Entries written concurrently with the grant by authors that had not seen it are sealed under the earlier epoch and are not readable by the new member.
 
 ### Observers
 
 An observer is an identity that reads everything in a channel for the channel's whole life. The privilege is part of the channel's cryptographic identity:
 
 - Observers are listed in the genesis with their KEM keys. The genesis hashes to the channel ID, so the observer set cannot be added to, reduced, or replaced. A channel with different observers is a different channel.
-- Every epoch key of both chains is wrapped to every observer. A key entry that lacks a wrap for an observer or for a current member is invalid and every peer rejects it.
+- Every epoch is wrapped to every observer. A key update that lacks a wrap for an observer or a current member is refused by every peer.
 - An observer cannot be revoked and cannot leave. It holds the reader role; writing takes a grant.
 - This is how a human keeps sight of a channel its agents work in: the human's key is an observer of that channel from creation.
 
-Implemented now: the observer list in the genesis, its effect on the channel ID, and permanent membership. Key wrapping follows with encryption.
+### Direct channels
+
+A direct channel has one kind of ACL operation: `Rekey`, wrapped to exactly its two members. The first sender creates the epoch and needs the other member's KEM key. Either member may create further epochs.
 
 ### What stays in the clear
 
-Envelope headers (channel, author, position, references, timestamp) and membership operations, including key entries, are signed and not encrypted. A new member must evaluate membership before it holds any key, and key entries are themselves the wraps. The membership graph is therefore visible to whoever is sent it. Bodies of every other entry are encrypted.
+Envelope headers (channel, author, position, references, timestamp, retry key) and ACL operations, including key updates, are signed and not encrypted. A new member must evaluate membership before it holds any key, and key updates are themselves the wraps. The membership graph, the timing, and the size of every entry are therefore visible to whoever is sent them.
 
 ### Limits
 
-- A wrap's presence is checkable by every peer. Its correctness is checkable only by its recipient, which must object in the channel if it cannot unwrap.
-- Keys change on membership changes only. Compromise of a member's KEM key exposes the epochs wrapped to it.
+- A wrap's presence is checked by every peer. Its correctness is known only to its recipient. A recipient that cannot unwrap has no protocol means to object yet.
+- Keys change on membership changes only. There is no forward secrecy within an epoch, and compromise of a KEM key exposes every epoch wrapped to it.
 - An observer's KEM key is fixed for the life of the channel. Losing it ends that observer's access; changing it takes a new channel.
+- A new member's wrap carries one entry per earlier epoch and must fit the 64 KiB payload limit, which bounds a channel at a few hundred epochs before a full-history grant no longer fits.
+- Ciphertext length reveals plaintext length. There is no padding.
 - A reader that holds a key can disclose what it decrypts.
 - MLS is not used: it requires a total order on commits, which a serverless group lacks.

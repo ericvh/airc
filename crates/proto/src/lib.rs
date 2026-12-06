@@ -12,6 +12,7 @@ mod encoding;
 mod envelope;
 mod error;
 mod ids;
+mod keys;
 pub mod limits;
 mod signed;
 mod sync;
@@ -26,6 +27,7 @@ pub use encoding::{decode_strict, encode};
 pub use envelope::{Envelope, PROTOCOL_VERSION, Verified};
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
+pub use keys::{Chain, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
 pub use signed::{Opened, Signable, Signed, signing_input};
 pub use sync::{AuthorLog, Summary, Wire};
 

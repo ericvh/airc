@@ -1,15 +1,17 @@
 //! Replica of one channel.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
-use airc_crypto::{PublicKey, Registry};
+use airc_crypto::{KemSecretKey, PublicKey, Registry};
 use airc_proto::{
-    AclOp, AuthorLog, Body, ChannelId, Envelope, HistoryAccess, IdemKey, MsgId, Role, Signed,
-    Summary, Verified, limits, verify_chain,
+    AclOp, AuthorLog, Body, Chain, ChannelId, Envelope, EpochKeys, HistoryAccess, IdemKey,
+    KeyUpdate, MsgId, Role, Signed, Slot, Summary, Verified, limits, verify_chain,
 };
 
 use crate::acl::{AclEntry, AclGraph, Member, Op, is_cut};
+
+/// KEM secret keys of the identities held by this node.
+pub(crate) type Locals = BTreeMap<PublicKey, KemSecretKey>;
 
 /// Envelopes held back until their ACL references arrive.
 const MAX_PENDING: usize = 1024;
@@ -35,6 +37,16 @@ pub enum Reject {
     /// A delegation chain in the entry does not verify.
     #[error("delegation chain does not verify")]
     Chain,
+    /// A key update is not wrapped to exactly the identities that must
+    /// receive it.
+    #[error("key update has the wrong recipients")]
+    Keys,
+    /// A sealed body names an entry that created no key epoch.
+    #[error("sealed under an unknown epoch")]
+    BadEpoch,
+    /// The body is not encrypted. Only ACL operations travel in the clear.
+    #[error("body is not sealed")]
+    Plaintext,
 }
 
 /// Result of offering one envelope to a replica.
@@ -68,12 +80,19 @@ pub(crate) struct Fork {
     pub second: Signed<Envelope>,
 }
 
+/// Entries one local identity can read, in the order they became readable.
+#[derive(Default)]
+struct View {
+    order: Vec<MsgId>,
+    seen: BTreeSet<MsgId>,
+}
+
 pub(crate) struct Channel {
     id: ChannelId,
     /// Members of a direct channel.
     direct: Option<(PublicKey, PublicKey)>,
     entries: BTreeMap<MsgId, Entry>,
-    /// Arrival order. A read position is an index into this list plus one.
+    /// Arrival order.
     order: Vec<MsgId>,
     slots: BTreeMap<(PublicKey, u64), MsgId>,
     forks: BTreeMap<PublicKey, Fork>,
@@ -82,8 +101,15 @@ pub(crate) struct Channel {
     /// Entries no held entry refers to.
     tips: BTreeSet<MsgId>,
     idem: BTreeMap<(PublicKey, IdemKey), MsgId>,
-    /// Causal past of grants, for history filtering. Cleared on insert.
-    past: BTreeMap<MsgId, Arc<BTreeSet<MsgId>>>,
+    /// Recipients of each key epoch, by the operation that created it.
+    epochs: BTreeMap<MsgId, BTreeSet<PublicKey>>,
+    /// Epoch keys held by each local identity.
+    keyring: BTreeMap<PublicKey, BTreeMap<MsgId, EpochKeys>>,
+    /// Decrypted bodies.
+    opened: BTreeMap<MsgId, Body>,
+    views: BTreeMap<PublicKey, View>,
+    /// Local identities whose view must be rebuilt from every held entry.
+    dirty: BTreeSet<PublicKey>,
 }
 
 fn is_acl(envelope: &Envelope) -> bool {
@@ -111,7 +137,11 @@ impl Channel {
             pending: Vec::new(),
             tips: BTreeSet::new(),
             idem: BTreeMap::new(),
-            past: BTreeMap::new(),
+            epochs: BTreeMap::new(),
+            keyring: BTreeMap::new(),
+            opened: BTreeMap::new(),
+            views: BTreeMap::new(),
+            dirty: BTreeSet::new(),
         }
     }
 
@@ -163,19 +193,21 @@ impl Channel {
         self.acl.current().members.clone()
     }
 
-    /// Offers an envelope and then retries held ones.
+    /// Offers an envelope, retries held ones, and updates what each local
+    /// identity can read.
     pub fn ingest(
         &mut self,
         verified: Verified,
         signed: Signed<Envelope>,
         registry: &Registry,
+        locals: &Locals,
     ) -> Ingested {
         let mut result = Ingested {
             outcome: Outcome::Duplicate,
             accepted: Vec::new(),
             forked: Vec::new(),
         };
-        result.outcome = self.offer(&verified, &signed, registry, &mut result.forked);
+        result.outcome = self.offer(&verified, &signed, registry, locals, &mut result.forked);
         match result.outcome {
             Outcome::Accepted => result.accepted.push(verified.id.clone()),
             Outcome::Pending => {
@@ -186,12 +218,12 @@ impl Channel {
             }
             _ => {}
         }
-        // Each accepted ACL entry can release held ones.
+        // Each accepted entry can release held ones.
         let mut progress = result.outcome == Outcome::Accepted;
         while progress && !self.pending.is_empty() {
             progress = false;
             for (verified, signed) in std::mem::take(&mut self.pending) {
-                match self.offer(&verified, &signed, registry, &mut result.forked) {
+                match self.offer(&verified, &signed, registry, locals, &mut result.forked) {
                     Outcome::Accepted => {
                         progress = true;
                         result.accepted.push(verified.id);
@@ -201,6 +233,7 @@ impl Channel {
                 }
             }
         }
+        self.refresh(locals, &result.accepted, registry);
         result
     }
 
@@ -209,6 +242,7 @@ impl Channel {
         verified: &Verified,
         signed: &Signed<Envelope>,
         registry: &Registry,
+        locals: &Locals,
         forked: &mut Vec<PublicKey>,
     ) -> Outcome {
         let (id, envelope) = (&verified.id, &verified.envelope);
@@ -242,10 +276,25 @@ impl Channel {
             }
         }
 
+        // Only ACL operations travel in the clear.
+        let op = match &envelope.body {
+            Body::Acl(op) => Some(op),
+            Body::Sealed(sealed) => {
+                if !self.epochs.contains_key(&sealed.epoch) {
+                    return if self.entries.contains_key(&sealed.epoch) {
+                        Outcome::Rejected(Reject::BadEpoch)
+                    } else {
+                        Outcome::Pending
+                    };
+                }
+                None
+            }
+            _ => return Outcome::Rejected(Reject::Plaintext),
+        };
+
         let mut acl_entry = None;
         if self.direct.is_none() {
-            let is_create = matches!(envelope.body, Body::Acl(AclOp::Create(_)));
-            if !is_create {
+            if !matches!(op, Some(AclOp::Create(..))) {
                 if !self.acl.has_genesis() {
                     return Outcome::Pending;
                 }
@@ -259,26 +308,14 @@ impl Channel {
                     }
                 }
             }
-            if let Body::Card(card) = &envelope.body {
-                let principal = verify_chain(
-                    &card.chain,
-                    author,
-                    Some(&self.id),
-                    envelope.timestamp_ms,
-                    registry,
-                );
-                match principal {
-                    Ok(p) if p.kind.is_none_or(|kind| kind == card.kind) => {}
-                    _ => return Outcome::Rejected(Reject::Chain),
-                }
-            }
-            if let Body::Acl(op) = &envelope.body {
-                let op = match op {
-                    AclOp::Create(genesis) => Op::Create {
+            if let Some(op) = op {
+                let resolved = match op {
+                    AclOp::Create(genesis, _) => Op::Create {
+                        creator_kem: genesis.creator_kem.clone(),
                         observers: genesis
                             .observers
                             .iter()
-                            .map(|o| o.identity.clone())
+                            .map(|o| (o.identity.clone(), o.kem_key.clone()))
                             .collect(),
                     },
                     AclOp::Grant(grant) => {
@@ -299,27 +336,35 @@ impl Channel {
                             kind: principal.kind,
                             role: grant.role,
                             history: grant.history,
+                            kem_key: grant.kem_key.clone(),
                         }
                     }
                     AclOp::Revoke {
                         subject,
                         through_seq,
+                        ..
                     } => Op::Revoke {
                         subject: subject.clone(),
                         through: *through_seq,
                     },
                     AclOp::Leave => Op::Leave,
+                    AclOp::Rekey(_) => Op::Rekey,
                 };
                 acl_entry = Some(AclEntry {
                     author: author.clone(),
                     seq: envelope.seq,
                     auth: envelope.auth.clone(),
-                    op,
+                    op: resolved,
                 });
             }
         }
         if let Err(reject) = self.authorized(envelope) {
             return Outcome::Rejected(reject);
+        }
+        if let Some(op) = op {
+            if let Err(reject) = self.check_keys(envelope, op) {
+                return Outcome::Rejected(reject);
+            }
         }
 
         self.slots
@@ -350,7 +395,13 @@ impl Channel {
         if let Some(entry) = acl_entry {
             self.acl.insert(id.clone(), entry);
         }
-        self.past.clear();
+        if let Some(keys) = op.and_then(AclOp::keys) {
+            self.absorb(id, envelope, keys, locals, registry);
+        }
+        if op.is_some() {
+            // Membership decides who sees ACL operations.
+            self.dirty.extend(locals.keys().cloned());
+        }
         self.entries.insert(
             id.clone(),
             Entry {
@@ -359,6 +410,164 @@ impl Channel {
             },
         );
         Outcome::Accepted
+    }
+
+    /// Checks that a key update is wrapped to exactly the identities the
+    /// operation must deliver keys to, under the membership it cites.
+    ///
+    /// Only the presence of a wrap can be checked here. Whether it decrypts
+    /// is known to its recipient alone.
+    fn check_keys(&mut self, envelope: &Envelope, op: &AclOp) -> Result<(), Reject> {
+        let Some(keys) = op.keys() else {
+            return Ok(());
+        };
+        let got: BTreeSet<&PublicKey> = keys.recipients().collect();
+        if let Some((a, b)) = &self.direct {
+            return if got == BTreeSet::from([a, b]) {
+                Ok(())
+            } else {
+                Err(Reject::Keys)
+            };
+        }
+        let state = self.acl.state_at(&envelope.auth);
+        let mut expected: BTreeSet<&PublicKey> = state.members.keys().collect();
+        let exact = match op {
+            // Checked without state: the creator and every observer.
+            AclOp::Create(..) | AclOp::Leave => return Ok(()),
+            AclOp::Grant(grant) if expected.contains(&grant.subject) => {
+                // An existing member receives earlier keys only.
+                expected = BTreeSet::from([&grant.subject]);
+                false
+            }
+            AclOp::Grant(grant) => {
+                expected.insert(&grant.subject);
+                true
+            }
+            AclOp::Revoke { subject, .. } => {
+                if !state.members.get(subject).is_some_and(|m| m.permanent) {
+                    expected.remove(subject);
+                }
+                true
+            }
+            AclOp::Rekey(keys) => keys.fresh,
+        };
+        let ok = if exact {
+            keys.fresh && got == expected
+        } else {
+            !keys.fresh && got.is_subset(&expected)
+        };
+        if ok { Ok(()) } else { Err(Reject::Keys) }
+    }
+
+    /// Records the epoch a key update creates and unwraps what it delivers
+    /// to local identities.
+    fn absorb(
+        &mut self,
+        id: &MsgId,
+        envelope: &Envelope,
+        keys: &KeyUpdate,
+        locals: &Locals,
+        registry: &Registry,
+    ) {
+        if keys.fresh {
+            self.epochs
+                .insert(id.clone(), keys.recipients().cloned().collect());
+        }
+        let slot = Slot {
+            channel: &self.id,
+            author: &envelope.author,
+            seq: envelope.seq,
+        };
+        for wrap in &keys.wraps {
+            let Some(secret) = locals.get(&wrap.recipient) else {
+                continue;
+            };
+            let Ok(bundle) = wrap.open(slot, secret, registry) else {
+                continue;
+            };
+            let ring = self.keyring.entry(wrap.recipient.clone()).or_default();
+            let fresh = bundle.fresh.filter(|_| keys.fresh).map(|k| (id.clone(), k));
+            for (epoch, delivered) in fresh.into_iter().chain(bundle.earlier) {
+                if !self.epochs.contains_key(&epoch) {
+                    continue;
+                }
+                match ring.get_mut(&epoch) {
+                    None => {
+                        ring.insert(epoch, delivered);
+                    }
+                    // Keys already held are never replaced, only completed.
+                    Some(held) => {
+                        if held.content.is_none() && held.control == delivered.control {
+                            held.content = delivered.content;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Adds to each local identity's view the entries it can now read.
+    fn refresh(&mut self, locals: &Locals, accepted: &[MsgId], registry: &Registry) {
+        for local in locals.keys() {
+            let candidates = if self.dirty.remove(local) {
+                self.order.clone()
+            } else {
+                accepted.to_vec()
+            };
+            for id in candidates {
+                if self.views.get(local).is_some_and(|v| v.seen.contains(&id)) {
+                    continue;
+                }
+                if self.body_for(local, &id, registry).is_some() {
+                    let view = self.views.entry(local.clone()).or_default();
+                    view.seen.insert(id.clone());
+                    view.order.push(id);
+                }
+            }
+        }
+    }
+
+    /// Body of an entry as readable by local identity `reader`: an ACL
+    /// operation if the reader takes part in the channel, a sealed body if
+    /// the reader holds its key and it decrypts to a valid body.
+    fn body_for(&mut self, reader: &PublicKey, id: &MsgId, registry: &Registry) -> Option<Body> {
+        let envelope = &self.entries.get(id)?.envelope;
+        let Body::Sealed(sealed) = &envelope.body else {
+            let takes_part = match &self.direct {
+                Some((a, b)) => reader == a || reader == b,
+                None => {
+                    let current = self.acl.current();
+                    current.members.contains_key(reader) || current.cutoffs.contains_key(reader)
+                }
+            };
+            return takes_part.then(|| self.entries[id].envelope.body.clone());
+        };
+        let keys = self.keyring.get(reader)?.get(&sealed.epoch)?;
+        keys.key(sealed.chain)?;
+        if let Some(body) = self.opened.get(id) {
+            return Some(body.clone());
+        }
+        let slot = Slot {
+            channel: &self.id,
+            author: &envelope.author,
+            seq: envelope.seq,
+        };
+        let body = sealed.open(slot, keys, registry).ok()?;
+        if let Body::Card(card) = &body {
+            let principal = verify_chain(
+                &card.chain,
+                &envelope.author,
+                Some(&self.id),
+                envelope.timestamp_ms,
+                registry,
+            )
+            .ok()?;
+            if principal.kind.is_some_and(|kind| kind != card.kind) {
+                return None;
+            }
+        }
+        self.opened.insert(id.clone(), body.clone());
+        Some(body)
     }
 
     /// Records that `author` signed two entries at `seq`. Returns whether
@@ -388,9 +597,9 @@ impl Channel {
             };
         }
         let needed = match &envelope.body {
-            Body::Acl(AclOp::Create(_)) => return Ok(()),
-            Body::Acl(AclOp::Grant(_) | AclOp::Revoke { .. }) => Role::Admin,
-            Body::Acl(AclOp::Leave) | Body::Card(_) => Role::Reader,
+            Body::Acl(AclOp::Create(..)) => return Ok(()),
+            Body::Acl(AclOp::Grant(_) | AclOp::Revoke { .. } | AclOp::Rekey(_)) => Role::Admin,
+            body if body.is_control() => Role::Reader,
             _ => Role::Writer,
         };
         let state = self.acl.state_at(&envelope.auth);
@@ -427,7 +636,7 @@ impl Channel {
         let Some(member) = cited.members.get(&envelope.author) else {
             return false;
         };
-        let needed = if matches!(envelope.body, Body::Card(_)) {
+        let needed = if envelope.body.is_control() {
             Role::Reader
         } else {
             Role::Writer
@@ -465,17 +674,12 @@ impl Channel {
         self.direct.is_none() && !self.acl.has_genesis()
     }
 
-    /// Whether `identity` is sent the entry.
+    /// Whether `identity` is sent the entry: whether it holds, or is being
+    /// given, the key that opens it.
     ///
-    /// This schedules transfer to match the keys an identity will hold. It is
-    /// not access control: bodies are plaintext until channel encryption
-    /// exists.
-    ///
-    /// Members always receive control entries. Removed identities receive ACL
-    /// operations only. Other entries are
-    /// withheld from a `FromGrant` member when they lie in the causal past of
-    /// its admitting grant.
-    pub fn readable_by(&mut self, identity: &PublicKey, id: &MsgId) -> bool {
+    /// This avoids transferring ciphertext a peer cannot open. It is not
+    /// access control; the keys are.
+    pub fn sent_to(&mut self, identity: &PublicKey, id: &MsgId) -> bool {
         if let Some((a, b)) = &self.direct {
             return identity == a || identity == b;
         }
@@ -488,41 +692,83 @@ impl Channel {
             // learns of its removal.
             return is_acl(&entry.envelope) && current.cutoffs.contains_key(identity);
         };
-        if entry.envelope.body.is_control() {
-            return true;
-        }
-        match (&member.history, &member.boundary) {
-            (HistoryAccess::FromGrant, Some(grant)) => !self.past_of(&grant.clone()).contains(id),
+        match &entry.envelope.body {
+            Body::Sealed(sealed) if sealed.chain == Chain::Content => {
+                member.history == HistoryAccess::Full
+                    || self
+                        .epochs
+                        .get(&sealed.epoch)
+                        .is_some_and(|recipients| recipients.contains(identity))
+            }
             _ => true,
         }
     }
 
-    /// Held entries reachable from `root` through any reference.
-    fn past_of(&mut self, root: &MsgId) -> Arc<BTreeSet<MsgId>> {
-        if let Some(found) = self.past.get(root) {
-            return found.clone();
-        }
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![root.clone()];
-        while let Some(id) = stack.pop() {
-            let Some(entry) = self.entries.get(&id) else {
-                continue;
-            };
-            let envelope = &entry.envelope;
-            for reference in envelope
-                .prev
-                .iter()
-                .chain(&envelope.parents)
-                .chain(&envelope.auth)
-            {
-                if seen.insert(reference.clone()) {
-                    stack.push(reference.clone());
-                }
+    /// Membership as of the ACL operations `auth`.
+    pub fn members_at(&mut self, auth: &[MsgId]) -> BTreeMap<PublicKey, Member> {
+        self.acl.state_at(auth).members.clone()
+    }
+
+    /// Epochs a member may seal under: wrapped to exactly the current
+    /// members, and created after every change of membership.
+    ///
+    /// The second condition matters because earlier keys are handed to new
+    /// members with full history. An epoch older than some admission or
+    /// removal may be held by an identity that has since been removed, even
+    /// where its recipients equal today's members.
+    fn usable_epochs(&mut self) -> Vec<MsgId> {
+        match &self.direct {
+            Some((a, b)) => {
+                let pair = BTreeSet::from([a.clone(), b.clone()]);
+                self.epochs
+                    .iter()
+                    .filter(|(_, recipients)| **recipients == pair)
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            }
+            None => {
+                let current = self.acl.current();
+                self.epochs
+                    .iter()
+                    .filter(|(id, recipients)| {
+                        current.valid.contains(*id)
+                            && recipients.iter().eq(current.members.keys())
+                            && current
+                                .changes
+                                .iter()
+                                .all(|change| self.acl.covers(std::slice::from_ref(*id), change))
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect()
             }
         }
-        let past = Arc::new(seen);
-        self.past.insert(root.clone(), past.clone());
-        past
+    }
+
+    /// Whether some epoch matches the current membership.
+    pub fn has_usable_epoch(&mut self) -> bool {
+        !self.usable_epochs().is_empty()
+    }
+
+    /// A usable epoch whose `chain` key local identity `me` holds.
+    pub fn epoch_for(&mut self, me: &PublicKey, chain: Chain) -> Option<(MsgId, EpochKeys)> {
+        let ring = self.keyring.get(me)?.clone();
+        self.usable_epochs().into_iter().rev().find_map(|id| {
+            let keys = ring.get(&id)?;
+            keys.key(chain)?;
+            Some((id, keys.clone()))
+        })
+    }
+
+    /// Every epoch key local identity `me` holds.
+    pub fn held_keys(&self, me: &PublicKey) -> Vec<(MsgId, EpochKeys)> {
+        self.keyring
+            .get(me)
+            .map(|ring| {
+                ring.iter()
+                    .map(|(id, keys)| (id.clone(), keys.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Log positions held, excluding positions at or after a fork.
@@ -612,25 +858,38 @@ impl Channel {
             .collect();
         let mut missing = Vec::new();
         for id in candidates {
-            if readers.iter().any(|reader| self.readable_by(reader, &id)) {
+            if readers.iter().any(|reader| self.sent_to(reader, &id)) {
                 missing.push(self.entries[&id].signed.clone());
             }
         }
         missing
     }
 
-    /// Valid entries after read position `after` that `reader` may see, with
-    /// their positions.
-    pub fn read(&mut self, reader: &PublicKey, after: u64, limit: usize) -> Vec<(u64, MsgId)> {
+    /// Valid entries after position `after` in the view of local identity
+    /// `reader`, with their positions and readable bodies.
+    pub fn read(
+        &mut self,
+        reader: &PublicKey,
+        after: u64,
+        limit: usize,
+        registry: &Registry,
+    ) -> Vec<(u64, MsgId, Body)> {
+        let ids: Vec<MsgId> = self
+            .views
+            .get(reader)
+            .map(|view| view.order.clone())
+            .unwrap_or_default();
         let mut out = Vec::new();
         let start = usize::try_from(after).unwrap_or(usize::MAX);
-        for index in start..self.order.len() {
+        for (index, id) in ids.into_iter().enumerate().skip(start) {
             if out.len() == limit {
                 break;
             }
-            let id = self.order[index].clone();
-            if self.is_valid(&id) && self.readable_by(reader, &id) {
-                out.push((index as u64 + 1, id));
+            if !self.is_valid(&id) {
+                continue;
+            }
+            if let Some(body) = self.body_for(reader, &id, registry) {
+                out.push((index as u64 + 1, id, body));
             }
         }
         out

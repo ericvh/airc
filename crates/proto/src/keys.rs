@@ -1,0 +1,269 @@
+//! Channel keys: epochs, wraps, and sealed bodies.
+//!
+//! Read access is possession of an epoch key. An epoch is created by a
+//! membership operation that carries a fresh [`KeyUpdate`], and is identified
+//! by that operation's envelope ID. See `docs/crypto.md`, "Read access".
+
+use core::fmt;
+
+use airc_crypto::{
+    Entropy, KemCiphertext, KemPublicKey, KemSecretKey, PublicKey, Registry, SuiteId, SymmetricKey,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::encoding::{check_max, decode_strict, encode};
+use crate::{Body, ChannelId, Error, MsgId, Result, limits};
+
+const WRAP_CONTEXT: &str = "airc key wrap v1";
+const ENTRY_CONTEXT: &str = "airc entry key v1";
+
+/// Key chain of a channel.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+pub enum Chain {
+    /// Protects control entries. Held in full by every member and observer.
+    Control,
+    /// Protects conversation and task entries. Held according to history
+    /// access.
+    Content,
+}
+
+/// Keys of one epoch, as held by one identity.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EpochKeys {
+    /// Control-chain key.
+    pub control: Vec<u8>,
+    /// Content-chain key. Absent for an identity without access to the
+    /// epoch's content.
+    pub content: Option<Vec<u8>>,
+}
+
+impl fmt::Debug for EpochKeys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "EpochKeys(content: {})", self.content.is_some())
+    }
+}
+
+impl EpochKeys {
+    /// Generates the keys of a new epoch.
+    pub fn generate(
+        suite: SuiteId,
+        registry: &Registry,
+        entropy: &mut dyn Entropy,
+    ) -> Result<Self> {
+        let len = registry.get(suite)?.aead_key_len();
+        let mut control = vec![0u8; len];
+        let mut content = vec![0u8; len];
+        entropy.fill(&mut control)?;
+        entropy.fill(&mut content)?;
+        Ok(Self {
+            control,
+            content: Some(content),
+        })
+    }
+
+    /// Key of `chain`, if held.
+    pub fn key(&self, chain: Chain) -> Option<&[u8]> {
+        match chain {
+            Chain::Control => Some(&self.control),
+            Chain::Content => self.content.as_deref(),
+        }
+    }
+
+    /// The same epoch without its content key.
+    pub fn control_only(&self) -> Self {
+        Self {
+            control: self.control.clone(),
+            content: None,
+        }
+    }
+}
+
+/// Keys delivered to one recipient by one operation.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct KeyBundle {
+    /// Keys of the epoch the operation creates, if it creates one.
+    pub fresh: Option<EpochKeys>,
+    /// Keys of earlier epochs, by the ID of the operation that created each.
+    pub earlier: Vec<(MsgId, EpochKeys)>,
+}
+
+/// A [`KeyBundle`] encrypted to one recipient's KEM key.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Wrap {
+    /// Identity the bundle is for.
+    pub recipient: PublicKey,
+    /// KEM encapsulation for the recipient.
+    pub encapsulation: KemCiphertext,
+    /// The encrypted bundle.
+    pub ciphertext: Vec<u8>,
+}
+
+/// Key delivery carried by a membership operation.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct KeyUpdate {
+    /// Whether the operation creates an epoch. Its recipients are then
+    /// exactly the recipients of `wraps`.
+    pub fresh: bool,
+    /// One wrap per recipient, strictly ascending by recipient.
+    pub wraps: Vec<Wrap>,
+}
+
+impl KeyUpdate {
+    /// Recipients, ascending.
+    pub fn recipients(&self) -> impl Iterator<Item = &PublicKey> {
+        self.wraps.iter().map(|wrap| &wrap.recipient)
+    }
+
+    pub(crate) fn validate(&self, suite: SuiteId) -> Result<()> {
+        check_max("wraps", limits::MAX_WRAPS, self.wraps.len())?;
+        if !self.wraps.is_sorted_by(|a, b| a.recipient < b.recipient) {
+            return Err(Error::Invalid("wraps are not strictly ascending"));
+        }
+        if self
+            .wraps
+            .iter()
+            .any(|w| w.recipient.suite != suite || w.encapsulation.suite != suite)
+        {
+            return Err(Error::Invalid("wrap uses another suite"));
+        }
+        if self.fresh && self.wraps.is_empty() {
+            return Err(Error::Invalid("fresh epoch without recipients"));
+        }
+        Ok(())
+    }
+}
+
+/// Log position of the entry that carries a wrap or a sealed body. Bound
+/// into every ciphertext so that it cannot be replayed elsewhere.
+#[derive(Clone, Copy, Debug)]
+pub struct Slot<'a> {
+    /// Channel of the entry.
+    pub channel: &'a ChannelId,
+    /// Author of the entry.
+    pub author: &'a PublicKey,
+    /// Position in the author's log.
+    pub seq: u64,
+}
+
+fn symmetric(suite: SuiteId, bytes: &[u8]) -> SymmetricKey {
+    SymmetricKey::new(suite, bytes.to_vec())
+}
+
+impl Wrap {
+    /// Encrypts `bundle` to `kem`, the KEM key of `recipient`.
+    pub fn seal(
+        slot: Slot<'_>,
+        recipient: &PublicKey,
+        kem: &KemPublicKey,
+        bundle: &KeyBundle,
+        registry: &Registry,
+        entropy: &mut dyn Entropy,
+    ) -> Result<Self> {
+        let suite = registry.get(slot.channel.suite())?;
+        let (encapsulation, shared) = suite.encapsulate(kem, entropy)?;
+        let key = suite.derive_key(WRAP_CONTEXT, shared.expose(), suite.aead_key_len());
+        // The key is used once, so a fixed nonce is safe.
+        let nonce = vec![0u8; suite.aead_nonce_len()];
+        let aad = encode(&(slot.channel, slot.author, slot.seq, recipient))?;
+        let ciphertext = suite.seal(&key, &nonce, &aad, &encode(bundle)?)?;
+        Ok(Self {
+            recipient: recipient.clone(),
+            encapsulation,
+            ciphertext,
+        })
+    }
+
+    /// Decrypts the bundle with the recipient's KEM secret key.
+    pub fn open(
+        &self,
+        slot: Slot<'_>,
+        secret: &KemSecretKey,
+        registry: &Registry,
+    ) -> Result<KeyBundle> {
+        let suite = registry.get(slot.channel.suite())?;
+        let shared = suite.decapsulate(secret, &self.encapsulation)?;
+        let key = suite.derive_key(WRAP_CONTEXT, shared.expose(), suite.aead_key_len());
+        let nonce = vec![0u8; suite.aead_nonce_len()];
+        let aad = encode(&(slot.channel, slot.author, slot.seq, &self.recipient))?;
+        decode_strict(&suite.open(&key, &nonce, &aad, &self.ciphertext)?)
+    }
+}
+
+/// An encrypted body.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Sealed {
+    /// Chain whose key encrypts the body.
+    pub chain: Chain,
+    /// Epoch whose key encrypts the body: the ID of the operation that
+    /// created it.
+    pub epoch: MsgId,
+    /// AEAD ciphertext of the encoded body.
+    pub ciphertext: Vec<u8>,
+}
+
+impl Sealed {
+    /// Per-author key and per-entry nonce. A log position holds one entry,
+    /// so the pair never repeats for an author that does not fork its log.
+    fn cipher(
+        slot: Slot<'_>,
+        chain: Chain,
+        keys: &EpochKeys,
+        registry: &Registry,
+    ) -> Result<(SymmetricKey, Vec<u8>)> {
+        let suite = registry.get(slot.channel.suite())?;
+        let epoch_key = keys
+            .key(chain)
+            .ok_or(Error::Invalid("no key for the chain"))?;
+        let mut material = epoch_key.to_vec();
+        material.extend(encode(slot.author)?);
+        let key = suite.derive_key(ENTRY_CONTEXT, &material, suite.aead_key_len());
+        let mut nonce = vec![0u8; suite.aead_nonce_len()];
+        let seq = slot.seq.to_le_bytes();
+        let n = seq.len().min(nonce.len());
+        nonce[..n].copy_from_slice(&seq[..n]);
+        Ok((symmetric(slot.channel.suite(), key.expose()), nonce))
+    }
+
+    fn check_class(chain: Chain, body: &Body) -> Result<()> {
+        if matches!(body, Body::Acl(_) | Body::Sealed(_)) {
+            return Err(Error::Invalid("body kind cannot be sealed"));
+        }
+        if body.is_control() != (chain == Chain::Control) {
+            return Err(Error::Invalid("body is sealed under the wrong chain"));
+        }
+        Ok(())
+    }
+
+    /// Encrypts `body` for the entry at `slot` under `epoch`.
+    pub fn seal(
+        slot: Slot<'_>,
+        chain: Chain,
+        epoch: &MsgId,
+        keys: &EpochKeys,
+        body: &Body,
+        registry: &Registry,
+    ) -> Result<Self> {
+        Self::check_class(chain, body)?;
+        let suite = registry.get(slot.channel.suite())?;
+        let (key, nonce) = Self::cipher(slot, chain, keys, registry)?;
+        let aad = encode(&(slot.channel, slot.author, slot.seq, chain, epoch))?;
+        let ciphertext = suite.seal(&key, &nonce, &aad, &encode(body)?)?;
+        check_max("sealed body", limits::MAX_PAYLOAD_BYTES, ciphertext.len())?;
+        Ok(Self {
+            chain,
+            epoch: epoch.clone(),
+            ciphertext,
+        })
+    }
+
+    /// Decrypts and validates the body of the entry at `slot`.
+    pub fn open(&self, slot: Slot<'_>, keys: &EpochKeys, registry: &Registry) -> Result<Body> {
+        let suite = registry.get(slot.channel.suite())?;
+        let (key, nonce) = Self::cipher(slot, self.chain, keys, registry)?;
+        let aad = encode(&(slot.channel, slot.author, slot.seq, self.chain, &self.epoch))?;
+        let body: Body = decode_strict(&suite.open(&key, &nonce, &aad, &self.ciphertext)?)?;
+        Self::check_class(self.chain, &body)?;
+        body.validate(slot.channel, slot.author, slot.seq, registry)?;
+        Ok(body)
+    }
+}

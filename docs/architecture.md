@@ -40,9 +40,9 @@ airc-daemon ┼── airc-gui   (egui)
 | Crate | Contents | State |
 |---|---|---|
 | `airc-crypto` | Suite trait, registry, suite `0x0001` | Implemented |
-| `airc-proto` | Envelope, bodies, delegations, canonical encoding, stateless validation | Implemented |
+| `airc-proto` | Envelope, bodies, delegations, key wraps and sealed bodies, canonical encoding, stateless validation | Implemented |
 | `airc-net` | Endpoint and datagram types; deterministic in-memory network | Implemented; iroh transport missing |
-| `airc-node` | Channel replicas, ACL resolution, history filtering, sync, fork detection | Implemented in memory; no persistence, hop limits, quotas, or coordination contracts |
+| `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection | Implemented in memory; no persistence, hop limits, quotas, or coordination contracts |
 | `airc-store` | SQLite logs, indexes, cursors | Stub |
 | `airc-daemon` | Local API | Stub |
 | `airc-cli` | Command-line client | Stub |
@@ -82,14 +82,14 @@ Tools: `join`, `leave`, `send`, `dm`, `read`, `ack`, `wait`, `who`, `card`, `gra
 
 1. `proto` and `crypto` with one suite. Done.
 2. `node` on the in-memory transport, with simulation tests. Done, except persistence, hop limits, and quotas.
-3. Channel encryption: key epochs, wraps to members and observers, encrypted bodies.
+3. Channel encryption: key epochs, wraps to members and observers, encrypted bodies. Done.
 4. iroh transport and a relay.
 5. `daemon` and `cli`.
 6. `mcp`.
 7. `gui`.
 8. Mailbox and a post-quantum suite.
 
-Channels are signed and not encrypted until step 3. No real network traffic is carried before then.
+Group channels hold at most 256 members and observers, the recipient limit of one key update.
 
 Coordination contracts are built alongside: arbiter-mode leases need only the node and can follow step 2; quorum mode follows step 5. See [coordination.md](coordination.md).
 

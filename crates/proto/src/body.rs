@@ -2,7 +2,9 @@ use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry, SuiteId};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::{check_max, encode, framed};
-use crate::{ChannelId, Delegation, Error, MsgId, ParticipantKind, Result, Signed, limits};
+use crate::{
+    ChannelId, Delegation, Error, KeyUpdate, MsgId, ParticipantKind, Result, Sealed, Signed, limits,
+};
 
 const GENESIS_DOMAIN: &str = "airc/channel/v1";
 
@@ -163,6 +165,8 @@ pub struct Genesis {
     pub suite: SuiteId,
     /// Creating identity. Holds [`Role::Admin`].
     pub creator: PublicKey,
+    /// Key that channel keys are wrapped to for the creator.
+    pub creator_kem: KemPublicKey,
     /// Display name. Not unique.
     pub name: String,
     /// Distinguishes channels with equal creator and name. A retried create
@@ -196,16 +200,23 @@ pub struct Grant {
     pub role: Role,
     /// Access to history that precedes this grant.
     pub history: HistoryAccess,
+    /// Key that channel keys are wrapped to for the subject. Asserted by the
+    /// granting admin.
+    pub kem_key: KemPublicKey,
+    /// Keys for the subject and, when the subject is new, the epoch this
+    /// grant creates for all members.
+    pub keys: KeyUpdate,
 }
 
 /// Change to the membership of a group channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum AclOp {
-    /// Creates the channel. Always the creator's entry 0.
-    Create(Genesis),
+    /// Creates the channel and its first key epoch. Always the creator's
+    /// entry 0.
+    Create(Genesis, KeyUpdate),
     /// Admits an identity, or raises its role or history access.
     Grant(Grant),
-    /// Removes an identity.
+    /// Removes an identity and creates a key epoch without it.
     Revoke {
         /// Identity being removed.
         subject: PublicKey,
@@ -213,9 +224,25 @@ pub enum AclOp {
         /// after it that do not acknowledge this revoke are void. `None`
         /// voids every such entry.
         through_seq: Option<u64>,
+        /// The new epoch, wrapped to the remaining members.
+        keys: KeyUpdate,
     },
-    /// The author leaves.
+    /// The author leaves. An admin creates the next epoch.
     Leave,
+    /// Creates a key epoch, or delivers earlier keys, without changing
+    /// membership. The only operation allowed in a direct channel.
+    Rekey(KeyUpdate),
+}
+
+impl AclOp {
+    /// Key delivery carried by the operation.
+    pub fn keys(&self) -> Option<&KeyUpdate> {
+        match self {
+            Self::Create(_, keys) | Self::Rekey(keys) | Self::Revoke { keys, .. } => Some(keys),
+            Self::Grant(grant) => Some(&grant.keys),
+            Self::Leave => None,
+        }
+    }
 }
 
 /// Signed self-description of a participant.
@@ -227,8 +254,6 @@ pub struct Card {
     pub kind: ParticipantKind,
     /// Delegation chain of the author, root first.
     pub chain: Vec<Signed<Delegation>>,
-    /// Key for encrypting to this participant.
-    pub kem_key: Option<KemPublicKey>,
     /// Model identifier, for agents.
     pub model: Option<String>,
     /// Short capability labels.
@@ -282,6 +307,8 @@ pub enum Body {
     Acl(AclOp),
     /// Publishes or replaces the author's card in this channel.
     Card(Card),
+    /// Any body other than `Acl`, encrypted under a channel key.
+    Sealed(Sealed),
 }
 
 fn check_name(what: &'static str, name: &str) -> Result<()> {
@@ -319,7 +346,11 @@ impl Body {
     /// whatever its history access, and they refer to each other explicitly
     /// so that a member holding no conversation can still evaluate them.
     pub fn is_control(&self) -> bool {
-        matches!(self, Self::Acl(_) | Self::Card(_))
+        match self {
+            Self::Acl(_) | Self::Card(_) => true,
+            Self::Sealed(sealed) => sealed.chain == crate::Chain::Control,
+            _ => false,
+        }
     }
 
     /// Request this body refers to, if it is a task event.
@@ -350,12 +381,34 @@ impl Body {
             Self::Chat {
                 reply_to: Some(id), ..
             } => check_ref(id, suite)?,
+            Self::Sealed(sealed) => {
+                check_ref(&sealed.epoch, suite)?;
+                if sealed.ciphertext.is_empty() {
+                    return Err(Error::Invalid("empty sealed body"));
+                }
+            }
             Self::Acl(op) => {
+                if let Some(keys) = op.keys() {
+                    keys.validate(suite)?;
+                }
                 if channel.is_direct() {
-                    return Err(Error::Invalid("ACL operation in a direct channel"));
+                    // A direct channel has no membership to change. Its two
+                    // members exchange keys.
+                    let AclOp::Rekey(keys) = op else {
+                        return Err(Error::Invalid("ACL operation in a direct channel"));
+                    };
+                    if !keys.fresh
+                        || keys.wraps.len() != 2
+                        || !keys.recipients().any(|r| r == author)
+                    {
+                        return Err(Error::Invalid(
+                            "direct channel epoch must be wrapped to its two members",
+                        ));
+                    }
+                    return Ok(());
                 }
                 match op {
-                    AclOp::Create(genesis) => {
+                    AclOp::Create(genesis, keys) => {
                         if seq != 0 || genesis.creator != *author {
                             return Err(Error::Invalid("genesis is not the creator's entry 0"));
                         }
@@ -367,21 +420,35 @@ impl Body {
                         {
                             return Err(Error::Invalid("observers are not strictly ascending"));
                         }
-                        if genesis.observers.iter().any(|o| {
-                            o.identity.suite != suite
-                                || o.kem_key.suite != suite
-                                || o.identity == genesis.creator
-                        }) {
+                        if genesis.creator_kem.suite != suite
+                            || genesis.observers.iter().any(|o| {
+                                o.identity.suite != suite
+                                    || o.kem_key.suite != suite
+                                    || o.identity == genesis.creator
+                            })
+                        {
                             return Err(Error::Invalid(
-                                "observer must use the channel suite and differ from the creator",
+                                "creator and observers must use the channel suite and be distinct",
                             ));
                         }
                         if genesis.channel_id(registry)? != *channel {
                             return Err(Error::Invalid("genesis does not hash to the channel ID"));
                         }
+                        let mut expected: Vec<&PublicKey> = genesis
+                            .observers
+                            .iter()
+                            .map(|o| &o.identity)
+                            .chain([&genesis.creator])
+                            .collect();
+                        expected.sort();
+                        if !keys.fresh || !keys.recipients().eq(expected) {
+                            return Err(Error::Invalid(
+                                "first epoch must be wrapped to the creator and every observer",
+                            ));
+                        }
                     }
                     AclOp::Grant(grant) => {
-                        if grant.subject.suite != suite {
+                        if grant.subject.suite != suite || grant.kem_key.suite != suite {
                             return Err(Error::Invalid("grant subject uses another suite"));
                         }
                         check_max(
@@ -390,12 +457,15 @@ impl Body {
                             grant.chain.len(),
                         )?;
                     }
-                    AclOp::Revoke { subject, .. } => {
+                    AclOp::Revoke { subject, keys, .. } => {
                         if subject.suite != suite {
                             return Err(Error::Invalid("revoke subject uses another suite"));
                         }
+                        if !keys.fresh {
+                            return Err(Error::Invalid("revoke must create an epoch"));
+                        }
                     }
-                    AclOp::Leave => {}
+                    AclOp::Leave | AclOp::Rekey(_) => {}
                 }
             }
             Self::Card(card) => {
@@ -409,9 +479,6 @@ impl Body {
                 check_max("about", limits::MAX_ABOUT_BYTES, card.about.len())?;
                 for label in card.skills.iter().chain(card.model.iter()) {
                     check_name("label", label)?;
-                }
-                if card.kem_key.as_ref().is_some_and(|key| key.suite != suite) {
-                    return Err(Error::Invalid("card KEM key uses another suite"));
                 }
             }
             _ => {}
