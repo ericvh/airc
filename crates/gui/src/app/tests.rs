@@ -1,3 +1,4 @@
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -227,6 +228,27 @@ fn wait_api(client: &mut Client, request: Request, field: &str) {
     }
 }
 
+fn loopback_ticket(invite: &Invite) -> String {
+    let mut token = airc_daemon::text::parse_invite(&invite.invite).unwrap();
+    // These daemons share a host. Exercise ticket admission over loopback
+    // independently of local-network permissions for the test executable.
+    for route in &mut token.addr.direct {
+        let ip = if route.is_ipv4() {
+            Ipv4Addr::LOCALHOST.into()
+        } else {
+            Ipv6Addr::LOCALHOST.into()
+        };
+        *route = SocketAddr::new(ip, route.port());
+    }
+    token.addr.direct.sort_unstable();
+    token.addr.direct.dedup();
+    assert!(
+        !token.addr.direct.is_empty(),
+        "fixture daemon has no direct address"
+    );
+    airc_daemon::text::invite(&token)
+}
+
 #[test]
 fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let mut temporary = tempfile::Builder::new();
@@ -296,7 +318,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let channel = agent_invite.channel.clone();
     agent_api
         .call(&Request::ChannelJoin {
-            channel: agent_invite.invite,
+            channel: loopback_ticket(&agent_invite),
         })
         .unwrap();
     let observer_invite = screen.invite(true);
@@ -305,7 +327,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     reader.click_control(Id::new(panels::CREATE_MENU));
     reader.click("Join by invitation");
     reader.until("Join a channel");
-    reader.input(&observer_invite.invite);
+    reader.input(&loopback_ticket(&observer_invite));
     reader.click("Join channel");
     reader.until("You have read-only access.");
 
