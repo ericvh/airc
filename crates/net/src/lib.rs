@@ -11,6 +11,9 @@ pub mod sim;
 
 use core::fmt;
 
+/// Largest admitted peer datagram. A fork proof can carry two signed envelopes.
+pub const MAX_DATAGRAM_BYTES: usize = 2 * 1024 * 1024;
+
 /// Identifier of a transport endpoint.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PeerId(pub Vec<u8>);

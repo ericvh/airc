@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use airc_crypto::PublicKey;
-use airc_net::{Datagram, PeerId};
+use airc_net::{Datagram, MAX_DATAGRAM_BYTES, PeerId};
 use airc_proto::{
     Body, ChannelId, Envelope, MsgId, Signed, Summary, TransportBinding, Wire, limits,
 };
@@ -15,6 +15,28 @@ const PAGE_RANGES: usize = 128;
 const PAGE_SUBSCRIPTIONS: usize = 128;
 const PAGES_PER_SYNC: usize = 4;
 const BINDINGS_PER_FRAME: usize = 32;
+
+fn envelope_batches(envelopes: Vec<Signed<Envelope>>) -> Vec<Wire> {
+    let mut frames = Vec::new();
+    let mut batch = Vec::new();
+    // Postcard length prefixes, version, suite tag, and enum discriminator.
+    const FRAME_OVERHEAD: usize = 16;
+    const ITEM_OVERHEAD: usize = 16;
+    let mut bytes = FRAME_OVERHEAD;
+    for envelope in envelopes {
+        let size = envelope.payload().len() + envelope.signature().bytes.len() + ITEM_OVERHEAD;
+        if batch.len() == limits::MAX_BATCH || bytes + size > MAX_DATAGRAM_BYTES {
+            frames.push(Wire::Envelopes(std::mem::take(&mut batch)));
+            bytes = FRAME_OVERHEAD;
+        }
+        bytes += size;
+        batch.push(envelope);
+    }
+    if !batch.is_empty() {
+        frames.push(Wire::Envelopes(batch));
+    }
+    frames
+}
 
 pub(super) struct PeerInterest {
     subscribed: BTreeSet<MsgId>,
@@ -55,6 +77,9 @@ impl Node {
 
     /// Processes a datagram. Malformed or unverifiable input is dropped.
     pub fn handle(&mut self, datagram: &Datagram, now_ms: u64) {
+        if datagram.bytes.len() > MAX_DATAGRAM_BYTES {
+            return;
+        }
         let Ok(wire) = Wire::from_bytes(&datagram.bytes) else {
             return;
         };
@@ -146,11 +171,7 @@ impl Node {
                 self.peers.entry(from.clone()).or_default();
             }
             let missing = replica.missing_for(summary, &identities, mailbox);
-            out.extend(
-                missing
-                    .chunks(limits::MAX_BATCH)
-                    .map(|c| Wire::Envelopes(c.to_vec())),
-            );
+            out.extend(envelope_batches(missing));
             if (mailbox == MailboxAccess::Active || replica.shared_with(&identities))
                 && summary.main
                 && summary.window.after.is_none()
@@ -343,9 +364,11 @@ impl Node {
                     readable.extend(replica.entry(id).and_then(|entry| entry.signed.clone()));
                 }
             }
-            for chunk in readable.chunks(limits::MAX_BATCH) {
-                out.push((peer.clone(), Wire::Envelopes(chunk.to_vec())));
-            }
+            out.extend(
+                envelope_batches(readable)
+                    .into_iter()
+                    .map(|wire| (peer.clone(), wire)),
+            );
         }
         for (peer, wire) in out {
             let _ = self.emit(&peer, &wire);

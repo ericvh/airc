@@ -33,6 +33,7 @@ source: crates/cli/tests/cli.rs
     "peer_add": "Peer",
     "peer_discover": "{peers: [PeerHint]}",
     "peer_list": "{peers: [Peer]}",
+    "peer_lookup": "PeerHint",
     "quorum_ack": "Written",
     "quorum_acquire": "Written",
     "quorum_declare": "Written",
@@ -243,6 +244,24 @@ source: crates/cli/tests/cli.rs
         "required": [
           "op",
           "addr"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Looks up an endpoint through the configured address services.\nResult: [`PeerHint`].",
+        "properties": {
+          "op": {
+            "const": "peer_lookup",
+            "type": "string"
+          },
+          "peer": {
+            "description": "Endpoint ID in hexadecimal.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "peer"
         ],
         "type": "object"
       },
@@ -3166,6 +3185,10 @@ source: crates/cli/tests/cli.rs
           "description": "Contact token: what to give someone who is to admit this identity\nor message it directly.",
           "type": "string"
         },
+        "endpoint": {
+          "description": "Transport endpoint ID in hexadecimal.",
+          "type": "string"
+        },
         "identity": {
           "description": "The identity key.",
           "type": "string"
@@ -3198,6 +3221,7 @@ source: crates/cli/tests/cli.rs
       "required": [
         "api_version",
         "pid",
+        "endpoint",
         "identity",
         "owner",
         "contact",

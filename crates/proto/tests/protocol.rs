@@ -858,6 +858,15 @@ fn sealed_body_opens_only_with_its_key_at_its_position() {
     let sealed = Sealed::seal(slot, Chain::Content, &epoch, &keys, &body, &registry).unwrap();
     assert!(!sealed.ciphertext.windows(8).any(|w| w == b"the plan"));
     assert_eq!(sealed.open(slot, &keys, &registry).unwrap(), body);
+    let longer = Body::Chat {
+        content: Content::text("a longer plan with another sentence"),
+        reply_to: None,
+    };
+    let later = Slot { seq: 5, ..slot };
+    let comparable =
+        Sealed::seal(later, Chain::Content, &epoch, &keys, &longer, &registry).unwrap();
+    assert_eq!(sealed.ciphertext.len(), comparable.ciphertext.len());
+    assert_eq!(comparable.open(later, &keys, &registry).unwrap(), longer);
 
     // Wrong key, a holder of the control key only, another position, another author.
     assert!(sealed.open(slot, &other, &registry).is_err());

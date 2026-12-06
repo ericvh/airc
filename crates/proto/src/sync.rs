@@ -10,7 +10,7 @@ use crate::{
 
 /// Version of the peer-to-peer message format. It is the first byte of every
 /// datagram.
-pub const WIRE_VERSION: u8 = 6;
+pub const WIRE_VERSION: u8 = 7;
 
 /// What a peer holds of one author's log in one channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

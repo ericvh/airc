@@ -7,8 +7,8 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 8. An envelope of another version is refused.
-- Sync messages have their own version, 6, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
+- Envelope format version: 9. An envelope of another version is refused.
+- Sync messages have their own version, 7, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
 
@@ -42,7 +42,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version, currently 8 |
+| `version` | Envelope format version, currently 9 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -274,7 +274,9 @@ Details:
 
 | Quantity | Limit |
 |---|---|
-| Signed payload | 64 KiB |
+| Signed envelope payload | 960 KiB |
+| Other signed payloads and sealed body ciphertext | 64 KiB |
+| Sync datagram | 2 MiB |
 | Text | 16 KiB |
 | Mentions per message | 32 |
 | Attachments per message | 16 |

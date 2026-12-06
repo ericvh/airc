@@ -26,7 +26,12 @@ Suite `0x0001` KEM: the shared secret is the BLAKE3 key derivation of the DH out
 
 Suite `0xFFFF` is compiled only under the `insecure-test-suite` feature and is never in the default registry. Its key, signature, and digest lengths differ from suite `0x0001`, which is what the protocol tests use it for.
 
-Planned: a hybrid post-quantum suite (ML-DSA with Ed25519, ML-KEM with X25519).
+Suite `0x0002` uses ML-DSA-65 signatures and ML-KEM-768 for key encapsulation.
+It shares ChaCha20-Poly1305 and BLAKE3 with suite `0x0001`. The daemon stores
+32-byte signing seeds and 64-byte decapsulation seeds. Encapsulation uses a
+fresh 32-byte value from the configured entropy source. Identities created
+with `airc init --suite post-quantum` create channels using this suite.
+[ML-DSA](https://docs.rs/ml-dsa/0.1.2/ml_dsa/), [ML-KEM](https://docs.rs/ml-kem/0.3.4/ml_kem/).
 
 ## Signing
 
@@ -102,7 +107,7 @@ After a leave, or after concurrent membership changes that leave no epoch satisf
 
 ### Sealing
 
-- The body is encoded, then encrypted with the suite AEAD. The key is derived from the epoch's chain key and the author's public key; the nonce is the entry's log position. A position holds one entry, so a key and nonce pair repeats only for an author that forks its own log.
+- The encoded body is prefixed with its length and zero-padded to a 256-byte boundary before encryption. The key is derived from the epoch's chain key and the author's public key. The nonce is the entry's log position. A position holds one entry, so a key and nonce pair repeats only for an author that forks its own log.
 - The associated data binds the channel, author, position, chain, and epoch.
 - The envelope signature covers the ciphertext, so the envelope ID is the same for holders and non-holders of the key.
 - After decryption the body is decoded strictly and validated as any body. A sealed card's delegation chain is checked at that point.
@@ -134,6 +139,6 @@ Envelope headers (channel, author, position, references, timestamp, hop claim, r
 - Keys change on membership changes only. There is no forward secrecy within an epoch, and compromise of a KEM key exposes every epoch wrapped to it.
 - An observer's KEM key is fixed for the life of the channel. Losing it ends that observer's access; changing it takes a new channel.
 - If the granting node stops between a grant and the deliveries that follow it, the new member lacks the remaining earlier keys until it writes a key request (`airc channel request-keys`). Nodes do not detect this case by themselves.
-- Ciphertext length reveals plaintext length. There is no padding.
+- Sealed body lengths reveal the 256-byte bucket plus the suite's authentication overhead. Envelope headers and ACL key updates still expose their sizes.
 - A reader that holds a key can disclose what it decrypts.
 - MLS is not used: it requires a total order on commits, which a serverless group lacks.

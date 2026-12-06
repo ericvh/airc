@@ -20,6 +20,10 @@ pub struct Party {
 
 impl Party {
     pub fn new(name: &str) -> Self {
+        Self::new_with_suite(name, "classic", "0001")
+    }
+
+    pub fn new_with_suite(name: &str, suite: &str, prefix: &str) -> Self {
         let temporary = tempfile::Builder::new()
             .prefix(&format!("airc-{name}-"))
             .tempdir()
@@ -31,9 +35,14 @@ impl Party {
             daemon: None,
             temporary,
         };
-        let created = party.json(&["init"]);
+        let created = party.json(&["init", "--suite", suite]);
         assert_eq!(party.error(&["init", "--protect"]).0, "invalid_argument");
-        assert!(created["identity"].as_str().unwrap().starts_with("0001:"));
+        assert!(
+            created["identity"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{prefix}:"))
+        );
         party
     }
 

@@ -208,6 +208,7 @@ pub struct Keys {
 }
 
 fn passphrase_key(
+    suite: SuiteId,
     passphrase: &SecretString,
     sealed: &SealedSecrets,
     path: &Path,
@@ -233,7 +234,7 @@ fn passphrase_key(
     argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
         .hash_password_into(passphrase.expose_secret().as_bytes(), &salt, &mut key)
         .map_err(|_| malformed())?;
-    Ok(SymmetricKey::new(Classic::ID, key.to_vec()))
+    Ok(SymmetricKey::new(suite, key.to_vec()))
 }
 
 /// Binds the encrypted secrets to the public keys beside them.
@@ -251,6 +252,15 @@ impl Keys {
     /// `0x0001` with mode 0600, encrypted if a passphrase is given. Fails
     /// if keys exist.
     pub fn create(paths: &Paths, passphrase: Option<&SecretString>) -> Result<Self, Error> {
+        Self::create_with_suite(paths, Classic::ID, passphrase)
+    }
+
+    /// Creates a fresh identity using the selected suite.
+    pub fn create_with_suite(
+        paths: &Paths,
+        suite: SuiteId,
+        passphrase: Option<&SecretString>,
+    ) -> Result<Self, Error> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -261,7 +271,7 @@ impl Keys {
             return Err(Error::Initialized(paths.dir.clone()));
         }
         let registry = Registry::default();
-        let suite = registry.get(Classic::ID)?;
+        let suite = registry.get(suite)?;
         let (identity, _) = suite.sig_keygen(&mut OsEntropy)?;
         let (kem, _) = suite.kem_keygen(&mut OsEntropy)?;
         let mut endpoint = [0u8; 32];
@@ -313,7 +323,7 @@ impl Keys {
                     nonce: hex(&nonce),
                     ciphertext: String::new(),
                 };
-                let key = passphrase_key(passphrase, &sealed, &path)?;
+                let key = passphrase_key(suite.id(), passphrase, &sealed, &path)?;
                 let plain = serde_json::to_vec(&secrets).expect("secrets serialize");
                 sealed.ciphertext = hex(&suite.seal(&key, &nonce, &key_file_aad(&file), &plain)?);
                 file.sealed = Some(sealed);
@@ -360,7 +370,7 @@ impl Keys {
                 let passphrase = passphrase.ok_or_else(|| Error::Locked(paths.dir.clone()))?;
                 let registry = Registry::default();
                 let suite = registry.get(SuiteId(file.suite))?;
-                let key = passphrase_key(passphrase, sealed, &path)?;
+                let key = passphrase_key(suite.id(), passphrase, sealed, &path)?;
                 let nonce = unhex(&sealed.nonce).ok_or_else(malformed)?;
                 let ciphertext = unhex(&sealed.ciphertext).ok_or_else(malformed)?;
                 let plain = suite
@@ -615,6 +625,25 @@ mod tests {
 
     fn protected_identity_bytes(paths: &Paths) -> Vec<u8> {
         Keys::public(paths).unwrap().identity.bytes
+    }
+
+    #[test]
+    fn post_quantum_keys_can_be_protected_and_reopened() {
+        let paths = scratch("pq-keys");
+        let keys =
+            Keys::create_with_suite(&paths, airc_crypto::suites::PostQuantum::ID, None).unwrap();
+        let passphrase = SecretString::from("example passphrase");
+        keys.write(&paths, Some(&passphrase), (32, 1, 1)).unwrap();
+        let reopened = Keys::load(&paths, Some(&passphrase)).unwrap();
+        let public = Keys::public(&paths).unwrap();
+        let registry = Registry::default();
+        let suite = registry.get(public.identity.suite).unwrap();
+        assert_eq!(
+            suite.sig_public(&reopened.identity).unwrap(),
+            public.identity
+        );
+        assert_eq!(suite.kem_public(&reopened.kem).unwrap(), public.kem);
+        fs::remove_dir_all(&paths.dir).unwrap();
     }
 
     /// A signed envelope; the journal does not look inside.

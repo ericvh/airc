@@ -202,6 +202,10 @@ pub struct Sealed {
 }
 
 impl Sealed {
+    /// Plaintext lengths are padded to the next 256-byte boundary before
+    /// adding the cipher suite's authentication data.
+    const PADDING_BLOCK: usize = 256;
+
     /// Per-author key and per-entry nonce. A log position holds one entry,
     /// so the pair never repeats for an author that does not fork its log.
     fn cipher(
@@ -251,7 +255,14 @@ impl Sealed {
         let suite = registry.get(slot.channel.suite())?;
         let (key, nonce) = Self::cipher(slot, chain, keys, registry)?;
         let aad = encode(&(slot.channel, slot.author, slot.seq, chain, epoch))?;
-        let ciphertext = suite.seal(&key, &nonce, &aad, &encode(body)?)?;
+        let encoded = encode(body)?;
+        let length =
+            u32::try_from(encoded.len()).map_err(|_| Error::Invalid("sealed body is too large"))?;
+        check_max("sealed plaintext", limits::MAX_PAYLOAD_BYTES, encoded.len())?;
+        let mut plaintext = length.to_le_bytes().to_vec();
+        plaintext.extend_from_slice(&encoded);
+        plaintext.resize(plaintext.len().next_multiple_of(Self::PADDING_BLOCK), 0);
+        let ciphertext = suite.seal(&key, &nonce, &aad, &plaintext)?;
         check_max("sealed body", limits::MAX_PAYLOAD_BYTES, ciphertext.len())?;
         Ok(Self {
             chain,
@@ -265,7 +276,26 @@ impl Sealed {
         let suite = registry.get(slot.channel.suite())?;
         let (key, nonce) = Self::cipher(slot, self.chain, keys, registry)?;
         let aad = encode(&(slot.channel, slot.author, slot.seq, self.chain, &self.epoch))?;
-        let body: Body = decode_strict(&suite.open(&key, &nonce, &aad, &self.ciphertext)?)?;
+        check_max(
+            "sealed body",
+            limits::MAX_PAYLOAD_BYTES,
+            self.ciphertext.len(),
+        )?;
+        let plaintext = suite.open(&key, &nonce, &aad, &self.ciphertext)?;
+        let invalid = Error::Invalid("invalid sealed body padding");
+        let (length, rest) = plaintext
+            .split_first_chunk::<4>()
+            .ok_or_else(|| invalid.clone())?;
+        let length = u32::from_le_bytes(*length) as usize;
+        let (encoded, padding) = rest
+            .split_at_checked(length)
+            .ok_or_else(|| invalid.clone())?;
+        if plaintext.len() != (4 + length).next_multiple_of(Self::PADDING_BLOCK)
+            || padding.iter().any(|byte| *byte != 0)
+        {
+            return Err(invalid);
+        }
+        let body: Body = decode_strict(encoded)?;
         Self::check_class(self.chain, &body)?;
         body.validate(slot.channel, slot.author, slot.seq, registry)?;
         Ok(body)

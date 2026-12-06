@@ -137,6 +137,8 @@ fn run_daemon(
         relays,
         direct,
         share_known_peers: args.share_known_peers,
+        discover_lan: args.discover_lan,
+        dns_discovery: args.dns_discovery,
         passphrase,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -380,13 +382,17 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
         Ok(Client::connect(&paths)?.call(&request)?)
     };
     match cli.command {
-        Command::Init { protect } => {
+        Command::Init { protect, suite } => {
             let passphrase = if protect {
                 Some(input.choose(input.file.as_ref())?)
             } else {
                 None
             };
-            Keys::create(&paths, passphrase.as_ref())?;
+            let suite = match suite {
+                SuiteArg::Classic => airc_crypto::suites::Classic::ID,
+                SuiteArg::PostQuantum => airc_crypto::suites::PostQuantum::ID,
+            };
+            Keys::create_with_suite(&paths, suite, passphrase.as_ref())?;
             let value = identity_value(&paths, &identity::load(&paths, now_ms())?);
             Ok(Output {
                 plain: None,
@@ -523,9 +529,10 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             Ok(Output {
                 plain: None,
                 text: format!(
-                    "Identity:  {}\nContact:   {}\nAddress:   {}\nRelays:    {relays}\nConnected: {} peers\nChannels:  {}\nPID:       {}",
+                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}\nConnected: {} peers\nChannels:  {}\nPID:       {}",
                     status.identity,
                     status.contact,
+                    status.endpoint,
                     status.addr,
                     status.connected,
                     status.channels,
@@ -597,6 +604,15 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                         .map(|peer| vec![peer.peer.clone(), peer.addr.clone()]),
                 ),
                 text,
+                value,
+            })
+        }
+        Command::Peer(PeerCommand::Lookup { endpoint }) => {
+            let value = call(Request::PeerLookup { peer: endpoint })?;
+            let peer: api::PeerHint = typed(&value)?;
+            Ok(Output {
+                plain: Some(peer.addr.clone()),
+                text: peer.addr,
                 value,
             })
         }

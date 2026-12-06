@@ -107,6 +107,12 @@ pub enum Request {
         /// Address token of the bootstrap endpoint.
         addr: String,
     },
+    /// Looks up an endpoint through the configured address services.
+    /// Result: [`PeerHint`].
+    PeerLookup {
+        /// Endpoint ID in hexadecimal.
+        peer: String,
+    },
     /// Creates a group channel. Result: [`Channel`].
     ChannelCreate {
         /// Display name.
@@ -700,6 +706,8 @@ pub struct Status {
     pub api_version: u32,
     /// Process ID of the daemon.
     pub pid: u32,
+    /// Transport endpoint ID in hexadecimal.
+    pub endpoint: String,
     /// The identity key.
     pub identity: String,
     /// Key accountable for the identity: the root of its delegation chain,
@@ -1142,6 +1150,7 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("peer_add", "Peer"),
     ("peer_list", "{peers: [Peer]}"),
     ("peer_discover", "{peers: [PeerHint]}"),
+    ("peer_lookup", "PeerHint"),
     ("channel_create", "Channel"),
     ("channel_join", "Channel"),
     ("channel_invite", "Invite"),

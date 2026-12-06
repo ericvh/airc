@@ -89,6 +89,9 @@ pub(crate) enum Command {
         /// --passphrase-file or a prompt.
         #[arg(long)]
         protect: bool,
+        /// Cryptographic suite for the new identity and its channels.
+        #[arg(long, value_enum, default_value = "classic")]
+        suite: SuiteArg,
     },
     /// Run, inspect, or stop the daemon.
     #[command(subcommand)]
@@ -144,6 +147,14 @@ pub(crate) enum Command {
     /// tool is one operation of the running daemon. --json, --plain, and
     /// --quiet have no effect.
     Mcp,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum SuiteArg {
+    #[value(alias = "0x0001", alias = "0001")]
+    Classic,
+    #[value(alias = "0x0002", alias = "0002")]
+    PostQuantum,
 }
 
 #[derive(Args)]
@@ -498,6 +509,12 @@ pub(crate) struct DaemonRunArgs {
     /// Share direct addresses of added peers when another endpoint asks.
     #[arg(long)]
     pub(crate) share_known_peers: bool,
+    /// Advertise and discover direct endpoints on the local network.
+    #[arg(long, conflicts_with = "relay_only")]
+    pub(crate) discover_lan: bool,
+    /// Look up endpoint TXT records in this DNS zone.
+    #[arg(long, value_name = "ZONE")]
+    pub(crate) dns_discovery: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -607,6 +624,11 @@ pub(crate) enum PeerCommand {
     Discover {
         /// Address token of the bootstrap peer.
         addr: String,
+    },
+    /// Look up an endpoint through the daemon's configured address services.
+    Lookup {
+        /// Endpoint ID from 'airc daemon status'.
+        endpoint: String,
     },
 }
 

@@ -51,6 +51,10 @@ pub struct Options {
     pub direct: bool,
     /// Serve direct peer hints to endpoints that request them.
     pub share_known_peers: bool,
+    /// Advertise and look up endpoints on the local network.
+    pub discover_lan: bool,
+    /// DNS zone for endpoint lookups.
+    pub dns_discovery: Option<String>,
     /// Passphrase of the keys, if they are protected.
     pub passphrase: Option<secrecy::SecretString>,
 }
@@ -917,6 +921,7 @@ impl Shared {
                 result(api::Status {
                     api_version: api::API_VERSION,
                     pid: std::process::id(),
+                    endpoint: text::peer(&addr.peer),
                     identity: text::identity(me),
                     owner: text::identity(&core.identity.owner),
                     kind: kind_out(core.identity.kind),
@@ -970,6 +975,7 @@ impl Shared {
                 Ok(json!({ "peers": peers }))
             }
             Request::PeerDiscover { addr } => self.discover_peers(&addr).await,
+            Request::PeerLookup { peer } => self.lookup_peer(&peer).await,
             Request::ChannelCreate {
                 name,
                 observers,
@@ -1771,6 +1777,8 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         relays: options.relays,
         direct: options.direct,
         share_known_peers: options.share_known_peers,
+        discover_lan: options.discover_lan,
+        dns_discovery: options.dns_discovery,
         ..Config::default()
     })
     .await?;

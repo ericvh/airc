@@ -25,9 +25,10 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-daemon`, `airc-cli` | Daemon diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
 | `tokio` | `airc-net`, `airc-daemon`, `airc-mcp` | Runtime for iroh and for `rmcp` | — |
 | `iroh` | `airc-net` | Transport: QUIC, hole punching, relays | — |
+| `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |
 | `serde`, `serde_json`, `postcard`, `thiserror` | several, including `postcard` in `airc-net` | Encoding, errors, and peer discovery replies | — |
 
-Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `chacha20poly1305`, `blake3`, `getrandom`, `zeroize`) are used only inside `airc-crypto`, behind the suite registry. `argon2` is used by `airc-daemon` for the key file.
+Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem` 0.3, `chacha20poly1305`, `blake3`, `getrandom`, `zeroize`) are used only inside `airc-crypto`, behind the suite registry. `argon2` is used by `airc-daemon` for the key file.
 
 ### Tests
 

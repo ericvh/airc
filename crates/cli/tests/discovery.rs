@@ -67,3 +67,25 @@ fn one_bootstrap_address_leads_to_a_direct_connection() {
     let message = first.json(&["message", "dm", &contact, "reached directly"]);
     third.sees(&text(&message, "channel"), &["reached directly"]);
 }
+
+#[test]
+#[ignore = "requires local multicast support"]
+fn lan_lookup_by_endpoint_key_finds_a_direct_address() {
+    let mut reader = Party::new("lan-reader");
+    let mut target = Party::new("lan-target");
+    reader.start_with(&["--discover-lan"]);
+    target.start_with(&["--discover-lan"]);
+    let status = target.json(&["daemon", "status"]);
+    let endpoint = text(&status, "endpoint");
+
+    let hint = reader.json(&["peer", "lookup", &endpoint]);
+    assert_eq!(hint["peer"], endpoint);
+    reader.json(&["peer", "add", &text(&hint, "addr")]);
+    let message = reader.json(&[
+        "message",
+        "dm",
+        &text(&status, "contact"),
+        "found on the local network",
+    ]);
+    target.sees(&text(&message, "channel"), &["found on the local network"]);
+}

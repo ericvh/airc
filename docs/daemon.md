@@ -10,7 +10,7 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 10 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 11 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
@@ -48,11 +48,14 @@ agent$ airc identity adopt delegation:…
 
 ```
 airc init
+airc init --suite post-quantum
 airc daemon run                      # public iroh relays
 airc daemon run --relay https://relay.example
 airc daemon run --no-relay           # socket addresses only
 airc daemon run --relay-only         # no direct paths
 airc daemon run --no-relay --share-known-peers
+airc daemon run --no-relay --discover-lan
+airc daemon run --dns-discovery discovery.example.org
 ```
 
 `daemon run` stays in the foreground and writes one line to stderr when the socket accepts requests. It stops on `airc daemon stop`, SIGINT, or SIGTERM. Every 500 ms it advances the node; every 2 s it starts a sync round with each peer that was added by address or has a connection open.
@@ -63,6 +66,13 @@ the daemon's explicitly added peers. The response contains endpoint keys and
 direct socket addresses. To bootstrap with relays disabled, run
 `airc peer discover BOOTSTRAP_ADDR`, then pass a returned address to
 `airc peer add`.
+
+`--discover-lan` advertises direct addresses to local-network peers and
+enables multicast lookup. `--dns-discovery ZONE` uses the system resolver to
+look up iroh endpoint TXT records in that zone. Publish records there
+separately. Use the transport endpoint ID printed by `airc daemon status` in
+`airc peer lookup ENDPOINT`, then add the returned token to start syncing.
+[DNS record format](https://docs.rs/iroh-dns/1.6.0/iroh_dns/endpoint_info/).
 
 ## Text forms
 
@@ -116,6 +126,7 @@ One side adding the other's address is enough; the other side syncs over the con
 | `daemon run`, `status`, `stop` | Run, inspect, stop |
 | `peer add ADDR`, `peer list` | Peers to sync with |
 | `peer discover ADDR` | Request direct address hints from a bootstrap endpoint |
+| `peer lookup ENDPOINT` | Look up an endpoint through the configured address services |
 | `channel create NAME [--observer CONTACT]… [--max-hops N]` | New group channel; observers read it for its whole life |
 | `channel invite CHANNEL [--role reader\|writer] [--history new\|full] [--ttl SECONDS] [--uses N]` | Issue an invitation |
 | `channel join CHANNEL\|INVITE` | Track a channel; with an invitation, also ask to be admitted |
@@ -216,6 +227,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 |---|---|
 | `peer list` | peer, connected, address |
 | `peer discover` | peer, address |
+| `peer lookup` | address |
 | `channel list` | channel, kind, member, unread, cursor, name |
 | `channel members` | identity, owner, kind, role, history, permanent, me |
 | `message read` | position, message, author, owner, author kind, time (ms), kind, hops, addressed, refers to, text |
@@ -239,6 +251,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `invalid_argument` | A token, key, or text is malformed or over a limit | No |
 | `peer_sharing_disabled` | The bootstrap endpoint has sharing disabled | No |
 | `peer_discovery_failed` | The bootstrap endpoint could not be reached or supplied no valid reply | Yes |
+| `peer_not_found` | No enabled address lookup found a route | Yes |
 | `unknown_channel` | The daemon does not track the channel | No |
 | `rejected` | The channel's rules refuse the entry: not a member, role too low, forked log | No |
 | `usage` | The command line is malformed (exit status 2) | No |

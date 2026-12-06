@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// Wire version of [`Envelope`].
-pub const PROTOCOL_VERSION: u8 = 8;
+pub const PROTOCOL_VERSION: u8 = 9;
 
 /// One entry in an author's log of one channel.
 ///
@@ -74,6 +74,7 @@ pub struct Verified {
 
 impl Signable for Envelope {
     const DOMAIN: &'static str = "airc/envelope/v1";
+    const MAX_PAYLOAD_BYTES: usize = limits::MAX_ENVELOPE_BYTES;
 
     fn signer(&self) -> &PublicKey {
         &self.author
@@ -105,7 +106,14 @@ impl Signable for Envelope {
             return Err(Error::Invalid("auth is not strictly ascending"));
         }
         match &self.body {
-            Body::Acl(_) | Body::Sealed(_) => {}
+            Body::Acl(_) => {}
+            Body::Sealed(body) => {
+                check_max(
+                    "sealed body",
+                    limits::MAX_PAYLOAD_BYTES,
+                    body.ciphertext.len(),
+                )?;
+            }
             Body::KeyRequest { delivery } => {
                 if self.channel.is_direct() {
                     return Err(Error::Invalid("key request in a direct channel"));
