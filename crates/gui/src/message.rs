@@ -401,28 +401,12 @@ impl Row {
                 pos2(rect.left() + INSET, top + metrics.avatar),
                 vec2(metrics.size, metrics.size),
             );
-            ui.painter().rect_filled(
-                avatar,
-                (metrics.size * 0.22).round(),
-                if card { SELECTED } else { BORDER },
-            );
-            let tone = if card { ACCENT } else { TEXT };
-            if let Some(initial) = self.initial {
-                ui.painter().text(
-                    avatar.center(),
-                    Align2::CENTER_CENTER,
-                    initial,
-                    FontId::proportional((metrics.size * 0.46).round()),
-                    tone,
-                );
+            let (fill, tone) = if card {
+                (SELECTED, ACCENT)
             } else {
-                Icon::Person.paint(
-                    ui.painter(),
-                    avatar.center(),
-                    (metrics.size * 0.6).round(),
-                    tone,
-                );
-            }
+                (BORDER, TEXT)
+            };
+            paint_avatar(ui.painter(), avatar, self.initial, fill, tone);
             ui.painter().galley(pos2(left, top), author.clone(), TEXT);
             ui.painter().galley(
                 pos2(left + author.size().x + 8.0, top + metrics.at),
@@ -671,7 +655,7 @@ impl RowActivity {
         right: f32,
         message: &Message,
     ) -> bool {
-        const AVATAR: f32 = 20.0;
+        const AVATAR: f32 = 22.0;
         const GAP: f32 = 4.0;
         const PAD: f32 = 3.0;
         let label = if self.replies == 1 {
@@ -711,14 +695,7 @@ impl RowActivity {
         let mut x = position.x;
         for (initial, _) in &self.participants {
             let avatar = Rect::from_min_size(pos2(x, center - AVATAR / 2.0), vec2(AVATAR, AVATAR));
-            painter.rect_filled(avatar, 6.0, BORDER);
-            painter.text(
-                avatar.center(),
-                Align2::CENTER_CENTER,
-                initial.to_uppercase(),
-                FontId::proportional(12.0),
-                TEXT,
-            );
+            paint_avatar(&painter, avatar, Some(*initial), BORDER, TEXT);
             x += AVATAR + GAP;
         }
         if count > 0.0 {
@@ -779,6 +756,31 @@ fn reaction_action(message: &Message, reaction: &EmojiReaction) -> Action {
         id: message.id.clone(),
         emoji: reaction.emoji.clone(),
         active: !reaction.mine,
+    }
+}
+
+/// Paints an author avatar: a rounded square with the author's initial, or
+/// a person icon without one. Corner radius and glyph size scale with the
+/// square, so avatars of any size share one style.
+fn paint_avatar(
+    painter: &egui::Painter,
+    rect: Rect,
+    initial: Option<char>,
+    fill: Color32,
+    tone: Color32,
+) {
+    let size = rect.width();
+    painter.rect_filled(rect, (size * 0.22).round(), fill);
+    if let Some(initial) = initial {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            initial.to_uppercase(),
+            FontId::proportional((size * 0.46).round()),
+            tone,
+        );
+    } else {
+        Icon::Person.paint(painter, rect.center(), (size * 0.6).round(), tone);
     }
 }
 
