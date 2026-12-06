@@ -1086,6 +1086,50 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 let page: api::HistoryPage = typed(&value)?;
                 Ok(message_page(value, &page.items))
             }
+            MessageCommand::Search { query, limit } => {
+                let value = call(Request::MessageSearch {
+                    query,
+                    limit: Some(limit),
+                })?;
+                let found: api::SearchResults = typed(&value)?;
+                Ok(Output {
+                    plain: records(found.items.iter().map(|hit| {
+                        vec![
+                            hit.channel.clone(),
+                            hit.sub.clone().unwrap_or_default(),
+                            hit.message.clone(),
+                            hit.preview.clone(),
+                        ]
+                    })),
+                    text: found
+                        .items
+                        .iter()
+                        .map(|hit| {
+                            format!(
+                                "{}  {}  {}",
+                                hit.channel,
+                                hit.message,
+                                printable(&hit.preview)
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    value,
+                })
+            }
+            MessageCommand::Context {
+                channel,
+                message,
+                radius,
+            } => {
+                let value = call(Request::MessageContext {
+                    channel,
+                    message,
+                    radius: Some(radius),
+                })?;
+                let page: api::MessageContext = typed(&value)?;
+                Ok(message_page(value, &page.page.items))
+            }
             MessageCommand::Wait { timeout, limit } => {
                 let value = call(Request::MessageWait {
                     wait_ms: timeout.saturating_mul(1000),

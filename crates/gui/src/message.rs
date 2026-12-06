@@ -126,7 +126,7 @@ impl Presentation {
 pub(crate) enum Action {
     Reply(String),
     Inspect(String),
-    Reference { sub: Option<String>, id: String },
+    Reference { id: String },
 }
 
 pub(crate) struct Row {
@@ -386,12 +386,7 @@ impl Row {
                 .inner
                 .clicked()
             {
-                action = Some(Action::Reference {
-                    sub: (message.kind == "sub_mention")
-                        .then(|| message.sub.clone())
-                        .flatten(),
-                    id: target.clone(),
-                });
+                action = Some(Action::Reference { id: target.clone() });
             }
         }
 

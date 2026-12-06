@@ -5,7 +5,7 @@ use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
 use jiff::{civil::Date, tz::TimeZone};
 
 use crate::message::{Action, Row};
-use crate::theme::{self, BORDER, MUTED};
+use crate::theme::{self, ACCENT, BORDER, MUTED, SELECTED};
 
 const ESTIMATE: f32 = 77.0;
 const GROUPED_ESTIMATE: f32 = 36.0;
@@ -25,6 +25,7 @@ pub(crate) struct Timeline {
     state: Option<egui::scroll_area::State>,
     pub at_end: bool,
     jump: Option<Jump>,
+    highlight: Option<String>,
     start_at_end: bool,
     #[cfg(test)]
     eager: bool,
@@ -94,6 +95,7 @@ impl Default for Timeline {
             state: None,
             at_end: true,
             jump: None,
+            highlight: None,
             start_at_end: true,
             #[cfg(test)]
             eager: false,
@@ -111,6 +113,8 @@ impl Timeline {
         self.reindex();
         self.next_offset = None;
         self.jump = None;
+        self.highlight = None;
+        self.state = None;
         self.start_at_end = at_end;
         self.at_end = at_end;
     }
@@ -163,10 +167,12 @@ impl Timeline {
     }
 
     pub fn jump_to(&mut self, id: String) {
+        self.highlight = Some(id.clone());
         self.jump = Some(Jump::Message(id));
     }
 
     pub fn jump_latest(&mut self) {
+        self.highlight = None;
         self.jump = Some(Jump::End);
     }
 
@@ -330,7 +336,20 @@ impl Timeline {
                     let row = &self.rows[&item.position];
                     let rect = Rect::from_min_size(top_left, vec2(width, row.height));
                     if rect.intersects(ui.clip_rect()) {
+                        let highlighted = self.highlight.as_ref() == Some(&item.id);
+                        let outline = rect.shrink2(vec2(8.0, 2.0));
+                        if highlighted {
+                            ui.painter().rect_filled(outline, 6.0, SELECTED);
+                        }
                         action = row.show(ui, rect, item, can_reply).or(action);
+                        if highlighted {
+                            ui.painter().rect_stroke(
+                                outline,
+                                6.0,
+                                Stroke::new(1.0_f32, ACCENT),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
                     }
                 }
             }

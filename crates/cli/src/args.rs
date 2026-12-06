@@ -945,6 +945,24 @@ pub(crate) enum MessageCommand {
         #[arg(long, default_value_t = 100)]
         limit: usize,
     },
+    /// Search locally readable message text across all conversations.
+    Search {
+        /// Case-insensitive literal text to find.
+        query: String,
+        /// Largest number of matches, from 1 to 100.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+    },
+    /// Read an exact entry and its neighbors in the original stream.
+    Context {
+        /// Channel token.
+        channel: String,
+        /// Message token.
+        message: String,
+        /// Number of entries on each side, from 0 to 49.
+        #[arg(long, default_value_t = 20)]
+        radius: usize,
+    },
     /// Print the unread entries that address you in any channel: mentions
     /// and direct messages. The read cursors do not move.
     Wait {

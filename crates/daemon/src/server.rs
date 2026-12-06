@@ -28,6 +28,7 @@ mod history;
 mod peers;
 mod quorum;
 mod rotation;
+mod search;
 
 /// How often the node is advanced.
 const TICK: Duration = Duration::from_millis(500);
@@ -1501,6 +1502,12 @@ impl Shared {
                     older,
                 })
             }
+            Request::MessageSearch { query, limit } => self.search_messages(&query, limit).await,
+            Request::MessageContext {
+                channel: token,
+                message: target,
+                radius,
+            } => result(self.message_context(&channel(&token)?, &message(&target)?, radius)?),
             Request::MessageWait { wait_ms, limit } => {
                 let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
                 let deadline = Instant::now() + wait;

@@ -427,6 +427,24 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Searches locally readable message text in all streams. Result: [`SearchResults`].
+    MessageSearch {
+        /// Trimmed, case-insensitive literal text to find.
+        query: String,
+        /// Number of matches to return, from 1 through 100. Defaults to 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Reads an exact entry and its neighbors without moving a cursor. Result: [`MessageContext`].
+    MessageContext {
+        /// Channel token.
+        channel: String,
+        /// Message token. The original main or sub-channel stream is inferred.
+        message: String,
+        /// Number of neighbors on each side, from 0 through 49. Defaults to 20.
+        #[serde(default)]
+        radius: Option<usize>,
+    },
     /// Returns the unread entries that address this identity, in every
     /// channel: mentions of it, of its owner, or of everyone, and direct
     /// messages. Result: `{"items":[Addressed]}`.
@@ -895,6 +913,45 @@ pub struct HistoryPage {
     pub older: bool,
 }
 
+/// A history page centered on a requested entry.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MessageContext {
+    /// Sub-channel token, or absent for the main stream.
+    pub sub: Option<String>,
+    /// Surrounding entries, including the target.
+    pub page: HistoryPage,
+    /// Whether newer entries follow the page.
+    pub newer: bool,
+}
+
+/// Matches in descending order of stated timestamp and message ID.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SearchResults {
+    /// Matches limited to the requested count.
+    pub items: Vec<SearchHit>,
+    /// Whether additional matches exist.
+    pub more: bool,
+}
+
+/// A search match with the fields needed to preview and open it.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SearchHit {
+    /// Channel token.
+    pub channel: String,
+    /// Sub-channel announcement token, when tagged.
+    pub sub: Option<String>,
+    /// Dotted sub-channel path, when available.
+    pub sub_path: Option<String>,
+    /// Matched message token.
+    pub message: String,
+    /// Author identity.
+    pub author: String,
+    /// Timestamp stated by the author.
+    pub timestamp_ms: u64,
+    /// Excerpt of the untrusted message text surrounding the match.
+    pub preview: String,
+}
+
 /// An entry that addresses this identity.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Addressed {
@@ -1289,6 +1346,8 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("message_fetch", "Message"),
     ("message_read", "Messages"),
     ("message_history", "HistoryPage"),
+    ("message_search", "SearchResults"),
+    ("message_context", "MessageContext"),
     ("message_wait", "{items: [Addressed]}"),
     ("message_ack", "{cursor: integer}"),
     ("task_request", "Written"),
@@ -1339,6 +1398,8 @@ pub fn schema() -> serde_json::Value {
             "Written": schema_for!(Written),
             "Messages": schema_for!(Messages),
             "HistoryPage": schema_for!(HistoryPage),
+            "SearchResults": schema_for!(SearchResults),
+            "MessageContext": schema_for!(MessageContext),
             "Message": schema_for!(Message),
             "AttachmentData": schema_for!(AttachmentData),
             "Retention": schema_for!(Retention),

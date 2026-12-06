@@ -22,7 +22,12 @@ daemon built from the same revision. Without `--state-dir`, the GUI uses the dae
   Channel management and individual message actions also reveal on hover or
   keyboard focus.
 - Enter sends a message. Shift+Enter inserts a newline. Replies keep a link to
-  the referenced entry. Command/Ctrl+K focuses the conversation filter.
+  the referenced entry. Command/Ctrl+Shift+K focuses the conversation filter.
+- **Search messages** (Command/Ctrl+K) searches locally readable history
+  across group channels, sub-channels, and DMs. Select a result to open its
+  original stream, with nearby messages and the exact match outlined. Use
+  **Load earlier messages**, **Newer**, or **Back to latest** to keep reading.
+  Searching and opening context leave the read cursors in place.
 - The timeline shows local dates with separators and groups adjacent messages
   from the same identity within five minutes. A change of day, sender, or attributed
   owner starts a new group. Hover or focus a grouped message to see

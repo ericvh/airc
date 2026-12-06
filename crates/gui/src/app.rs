@@ -8,9 +8,11 @@ use airc_daemon::{
 use egui::{Align, Context, Id, Key, Layout, Modifiers, RichText, TextEdit, TopBottomPanel};
 
 use crate::daemon::{
-    Detail, Details, Event, Group, PageKey, Query, Stream, Worker, Workspace, WriteResult,
+    Anchor, Detail, Details, Event, Group, PageKey, Query, Stream, Target, Worker, Workspace,
+    WriteResult,
 };
 use crate::dialog::{Content, Dialog, DialogAction, InviteForm, Retry, SubEdit};
+use crate::discovery::{Finder, FinderAction};
 use crate::icons::Icon;
 use crate::message;
 use crate::panels::{self, InfoAction, Inspector, NavAction, RailAction, Scope, Sidebar};
@@ -34,6 +36,7 @@ pub struct Chat {
     group_poll: Poll,
     page_poll: Poll,
     detail_poll: Poll,
+    lookup_serial: u64,
 }
 
 #[derive(Default)]
@@ -42,8 +45,8 @@ struct App {
     online: bool,
     connection_error: Option<String>,
     stream: Option<Stream>,
-    page_stack: Vec<Option<u64>>,
-    before: Option<u64>,
+    anchor: Anchor,
+    newer: bool,
     group: Option<Group>,
     names: HashMap<String, String>,
     dm_labels: HashMap<String, String>,
@@ -61,7 +64,8 @@ struct App {
     focus_composer: bool,
     modal: Option<Dialog>,
     pending_write: Option<PendingWrite>,
-    pending_fetch: Option<(Stream, String)>,
+    finder: Finder,
+    pending_jump: Option<u64>,
     pending_ack: Option<(Stream, u64)>,
     ack_retry: Option<Instant>,
     note: Option<(String, bool)>,
@@ -130,6 +134,7 @@ impl Chat {
             group_poll: Poll::default(),
             page_poll: Poll::default(),
             detail_poll: Poll::default(),
+            lookup_serial: 0,
         }
     }
 
@@ -172,6 +177,11 @@ impl Chat {
         {
             actions.push(Action::DialogAction(action));
         }
+        if self.app.modal.is_none()
+            && let Some(action) = self.app.finder.show(ctx, self.app.pending_jump.is_some())
+        {
+            actions.push(Action::Finder(action));
+        }
         for action in actions {
             self.act(action);
         }
@@ -200,7 +210,11 @@ impl Chat {
             .frame(theme::panel(SIDEBAR, 10, 13))
             .show(ctx, |ui| {
                 panels::sidebar_title(ui, self.app.scope);
-                if panels::filter_field(ui, &mut self.app.filter, self.app.modal.is_none()) {
+                if panels::filter_field(
+                    ui,
+                    &mut self.app.filter,
+                    self.app.modal.is_none() && !self.app.finder.open,
+                ) {
                     self.app.rebuild_sidebar();
                 }
                 ui.add_space(11.0);
@@ -229,12 +243,14 @@ impl Chat {
         let Some(stream) = self.app.stream.as_ref() else {
             return;
         };
-        self.page_poll.run(ctx, self.now, PAGE_REFRESH, sender, || {
-            Query::Page(PageKey {
-                stream: stream.clone(),
-                before: self.app.before,
-            })
-        });
+        if self.app.anchor != Anchor::Detached {
+            self.page_poll.run(ctx, self.now, PAGE_REFRESH, sender, || {
+                Query::Page(PageKey {
+                    stream: stream.clone(),
+                    anchor: self.app.anchor.clone(),
+                })
+            });
+        }
         if self.app.is_group() {
             self.group_poll
                 .run(ctx, self.now, GROUP_REFRESH, sender, || {
@@ -299,12 +315,14 @@ impl Chat {
             }
             Event::Page(key, result) => {
                 self.page_poll.busy = false;
-                if self.app.stream.as_ref() != Some(&key.stream) || self.app.before != key.before {
+                if self.app.stream.as_ref() != Some(&key.stream) || self.app.anchor != key.anchor {
                     return;
                 }
                 match result {
                     Ok(page) => {
                         self.app.page_error = None;
+                        self.app.newer = page.newer;
+                        let page = page.history;
                         if !self.app.is_group()
                             && let Some(identity) =
                                 self.app.workspace.as_ref().map(|w| &w.identity.identity)
@@ -319,7 +337,12 @@ impl Chat {
                         }
                         self.app.timeline.accept(page);
                     }
-                    Err(error) => self.app.page_error = Some(error_text(&error)),
+                    Err(error) => {
+                        if matches!(key.anchor, Anchor::Around(_)) {
+                            self.app.timeline.reset(false);
+                        }
+                        self.app.page_error = Some(error_text(&error));
+                    }
                 }
             }
             Event::Group(channel, result) => {
@@ -385,14 +408,53 @@ impl Chat {
                     }
                 }
             }
-            Event::Fetch(stream, id, result) => {
-                if self.app.pending_fetch.take() == Some((stream, id))
-                    && let Some(dialog) = &mut self.app.modal
-                    && matches!(dialog.content, Content::Fetching)
-                {
-                    match result {
-                        Ok(message) => dialog.content = Content::Message(message),
-                        Err(error) => dialog.error = Some(error_text(&error)),
+            Event::Search(serial, result) => {
+                self.app.finder.receive(
+                    serial,
+                    result.map_err(|error| error_text(&error)),
+                    self.app
+                        .workspace
+                        .as_ref()
+                        .map_or(&[][..], |workspace| workspace.channels.as_slice()),
+                    &self.app.dm_labels,
+                );
+            }
+            Event::Jump(serial, target, result) => {
+                if self.app.pending_jump != Some(serial) {
+                    return;
+                }
+                self.app.pending_jump = None;
+                match result {
+                    Ok(context) => {
+                        self.app.finder.open = false;
+                        self.app.scope = Scope::Home;
+                        self.app.filter.clear();
+                        self.select(Stream {
+                            channel: target.channel,
+                            sub: context.sub,
+                        });
+                        self.app.rebuild_sidebar();
+                        let detached = context
+                            .page
+                            .items
+                            .first()
+                            .is_some_and(|item| item.position == 0);
+                        self.history(if detached {
+                            Anchor::Detached
+                        } else {
+                            Anchor::Around(target.message.clone())
+                        });
+                        self.app.newer = context.newer;
+                        self.app.timeline.accept(context.page);
+                        self.app.timeline.jump_to(target.message);
+                    }
+                    Err(error) => {
+                        let note = error_text(&error);
+                        if self.app.finder.open {
+                            self.app.finder.jump_error = Some(note);
+                        } else {
+                            self.app.note = Some((note, true));
+                        }
                     }
                 }
             }
@@ -405,8 +467,8 @@ impl Chat {
         }
         let same_group = self.app.in_channel(&stream.channel);
         self.app.stream = Some(stream);
-        self.app.before = None;
-        self.app.page_stack.clear();
+        self.app.anchor = Anchor::Latest;
+        self.app.newer = false;
         self.app.page_error = None;
         self.app.note = None;
         self.app.timeline.reset(true);
@@ -427,9 +489,13 @@ impl Chat {
         self.app.rebuild_sidebar();
     }
 
-    fn history(&mut self, before: Option<u64>) {
-        self.app.before = before;
-        self.app.timeline.reset(true);
+    fn history(&mut self, anchor: Anchor) {
+        self.app
+            .timeline
+            .reset(matches!(anchor, Anchor::Latest | Anchor::Before(_)));
+        self.app.anchor = anchor;
+        self.app.newer = false;
+        self.app.note = None;
         self.app.page_error = None;
         self.page_poll.invalidate();
     }
@@ -461,9 +527,8 @@ impl Chat {
         if let PendingWrite::Send(stream) = &target {
             self.app.drafts.remove(stream);
             if self.app.stream.as_ref() == Some(stream) {
-                if self.app.before.is_some() {
-                    self.app.page_stack.clear();
-                    self.history(None);
+                if self.app.anchor != Anchor::Latest {
+                    self.history(Anchor::Latest);
                 }
                 self.app.timeline.jump_latest();
                 self.app.focus_composer = true;
@@ -525,7 +590,13 @@ impl Chat {
                     self.app.open(Content::Identity(workspace.identity.clone()));
                 }
             }
-            Action::Navigation(NavAction::Select(stream)) => self.select(stream),
+            Action::Navigation(NavAction::Select(stream)) => {
+                self.app.pending_jump = None;
+                if self.app.stream.as_ref() == Some(&stream) && self.app.anchor != Anchor::Latest {
+                    self.history(Anchor::Latest);
+                }
+                self.select(stream);
+            }
             Action::Navigation(NavAction::Create) => self.app.open(Content::Create {
                 name: String::new(),
                 observers: String::new(),
@@ -540,7 +611,6 @@ impl Chat {
             Action::Dialog(content) => self.app.open(content),
             Action::DialogAction(DialogAction::Close) => {
                 self.app.modal = None;
-                self.app.pending_fetch = None;
             }
             Action::DialogAction(DialogAction::Submit(request)) => {
                 let target = match &request {
@@ -591,19 +661,24 @@ impl Chat {
                     .and_then(|p| p.items.first())
                     .map(|m| m.position)
                 {
-                    self.app.page_stack.push(self.app.before);
-                    self.history(Some(position));
+                    self.history(Anchor::Before(position));
                 }
             }
             Action::Newer => {
-                if let Some(before) = self.app.page_stack.pop() {
-                    self.history(before);
+                if let Some(last) = self
+                    .app
+                    .timeline
+                    .page
+                    .as_ref()
+                    .and_then(|page| page.items.last())
+                {
+                    self.history(Anchor::After(last.position));
                 }
             }
             Action::Latest => {
-                if self.app.before.is_some() {
-                    self.app.page_stack.clear();
-                    self.history(None);
+                self.app.pending_jump = None;
+                if self.app.anchor != Anchor::Latest {
+                    self.history(Anchor::Latest);
                 } else {
                     self.app.timeline.jump_latest();
                 }
@@ -619,20 +694,27 @@ impl Chat {
                     self.app.focus_composer = true;
                 }
             }
-            Action::Message(message::Action::Reference { sub, id }) => {
-                if let Some(mut stream) = self.app.stream.clone() {
-                    if let Some(sub) = sub {
-                        stream.sub = Some(sub);
-                        self.select(stream.clone());
-                    }
-                    if self.app.timeline.item(&id).is_some() {
-                        self.app.timeline.jump_to(id);
-                    } else if self.app.pending_fetch.is_none()
-                        && self.enqueue(Query::Fetch(stream.clone(), id.clone()))
-                    {
-                        self.app.pending_fetch = Some((stream, id));
-                        self.app.open(Content::Fetching);
-                    }
+            Action::Message(message::Action::Reference { id }) => {
+                if let Some(stream) = &self.app.stream {
+                    self.jump(Target {
+                        channel: stream.channel.clone(),
+                        message: id,
+                        fetch: true,
+                    });
+                }
+            }
+            Action::OpenSearch => self.app.finder.open(),
+            Action::Finder(FinderAction::Close) => {
+                self.app.pending_jump = None;
+                self.app.finder.open = false;
+            }
+            Action::Finder(FinderAction::Open(target)) => self.jump(target),
+            Action::Finder(FinderAction::Search(query)) => {
+                self.app.pending_jump = None;
+                self.lookup_serial += 1;
+                let serial = self.lookup_serial;
+                if self.lookup(Query::Search(serial, query.clone())) {
+                    self.app.finder.begin(serial, query);
                 }
             }
             Action::Send => {
@@ -668,6 +750,20 @@ impl Chat {
         }
     }
 
+    fn lookup(&self, query: Query) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| worker.lookups.send(query).is_ok())
+    }
+
+    fn jump(&mut self, target: Target) {
+        self.lookup_serial += 1;
+        if self.lookup(Query::Jump(self.lookup_serial, target)) {
+            self.app.pending_jump = Some(self.lookup_serial);
+            self.app.finder.jump_error = None;
+        }
+    }
+
     fn top_bar(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
         TopBottomPanel::top("toolbar")
             .frame(theme::panel(TOOLBAR, 14, 7))
@@ -683,6 +779,13 @@ impl Chat {
                     egui::FontId::proportional(16.0),
                     theme::TEXT,
                 );
+                if crate::discovery::search_button(
+                    ui,
+                    rect,
+                    self.app.modal.is_none() && !self.app.finder.open,
+                ) {
+                    actions.push(Action::OpenSearch);
+                }
                 panels::status(ui, rect, self.app.online);
                 if !self.app.online {
                     let center = rect.right_center() - egui::vec2(158.0, 0.0);
@@ -779,7 +882,7 @@ impl Chat {
         TopBottomPanel::bottom("compose")
             .frame(theme::panel(BACKGROUND, 19, 12))
             .show_inside(ui, |ui| {
-                if self.app.before.is_none() && !self.app.timeline.at_end {
+                if self.app.anchor == Anchor::Latest && !self.app.timeline.at_end {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("Jump to latest").clicked() {
                             actions.push(Action::Latest);
@@ -813,6 +916,11 @@ impl Chat {
         {
             ui.label(RichText::new(error).color(WARNING));
         }
+        if self.app.anchor == Anchor::Detached {
+            ui.label(caption(
+                "Surrounding history is unavailable on this device.",
+            ));
+        }
         if let Some(error) = &self.app.page_error {
             ui.label(RichText::new(error).color(WARNING));
         }
@@ -838,7 +946,7 @@ impl Chat {
                 ("History unavailable", "The view will retry automatically.")
             } else if self.app.timeline.page.is_none() {
                 ("Loading conversation", "Waiting for the daemon…")
-            } else if self.app.before.is_some() {
+            } else if self.app.anchor != Anchor::Latest {
                 (
                     "No older messages",
                     "Use Newer to return to more recent history.",
@@ -856,9 +964,11 @@ impl Chat {
             actions.push(Action::Message(action));
         }
         if self.app.online
-            && self.app.before.is_none()
+            && self.app.anchor == Anchor::Latest
+            && self.app.pending_jump.is_none()
             && self.app.timeline.at_end
             && self.app.modal.is_none()
+            && !self.app.finder.open
             && ui.input(|input| input.focused)
             && let Some(page) = &self.app.timeline.page
             && let Some(last) = page.items.last()
@@ -1034,13 +1144,13 @@ impl Chat {
                 .page
                 .as_ref()
                 .is_some_and(|page| page.older);
-            if older || self.app.before.is_some() {
+            if older || self.app.anchor != Anchor::Latest {
                 ui.horizontal(|ui| {
                     if older && ui.button("Load earlier messages").clicked() {
                         actions.push(Action::Earlier);
                     }
-                    if self.app.before.is_some() {
-                        if ui.button("Newer").clicked() {
+                    if self.app.anchor != Anchor::Latest {
+                        if self.app.newer && ui.button("Newer").clicked() {
                             actions.push(Action::Newer);
                         }
                         if ui.button("Back to latest").clicked() {
@@ -1137,6 +1247,8 @@ enum Action {
     Details,
     Info(InfoAction),
     Message(message::Action),
+    OpenSearch,
+    Finder(FinderAction),
     Earlier,
     Newer,
     Latest,

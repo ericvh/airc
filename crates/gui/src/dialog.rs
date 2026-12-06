@@ -49,7 +49,6 @@ pub(crate) enum Content {
         title: String,
         body: String,
     },
-    Fetching,
     Message(Message),
 }
 
@@ -86,7 +85,7 @@ impl Content {
             Self::Revoke { .. } => "Remove a member",
             Self::Identity(_) => "Your identity",
             Self::Info { title, .. } => title,
-            Self::Fetching | Self::Message(_) => "Message details",
+            Self::Message(_) => "Message details",
         }
     }
 }
@@ -368,15 +367,6 @@ impl Dialog {
             }
             Content::Info { body, .. } => {
                 ui.label(body.as_str());
-                return None;
-            }
-            Content::Fetching => {
-                if self.error.is_none() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Fetching message…");
-                    });
-                }
                 return None;
             }
             Content::Message(message) => {

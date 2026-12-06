@@ -26,7 +26,29 @@ impl Stream {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PageKey {
     pub stream: Stream,
-    pub before: Option<u64>,
+    pub anchor: Anchor,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Anchor {
+    #[default]
+    Latest,
+    Before(u64),
+    After(u64),
+    Around(String),
+    Detached,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Target {
+    pub channel: String,
+    pub message: String,
+    pub fetch: bool,
+}
+
+pub(crate) struct Page {
+    pub history: api::HistoryPage,
+    pub newer: bool,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -66,7 +88,8 @@ pub(crate) enum Query {
     Detail(String, Detail),
     Write(Request),
     Ack(Stream, u64),
-    Fetch(Stream, String),
+    Search(u64, String),
+    Jump(u64, Target),
 }
 
 pub(crate) enum WriteResult {
@@ -79,78 +102,183 @@ pub(crate) enum WriteResult {
 pub(crate) enum Event {
     Workspace(Result<Workspace, Error>),
     Group(String, Result<Group, Error>),
-    Page(PageKey, Result<api::HistoryPage, Error>),
+    Page(PageKey, Result<Page, Error>),
     Detail(String, Detail, Result<Details, Error>),
     Write(Result<WriteResult, Error>),
     Ack(Stream, u64, Result<(), Error>),
-    Fetch(Stream, String, Result<api::Message, Error>),
+    Search(u64, Result<api::SearchResults, Error>),
+    Jump(u64, Target, Result<api::MessageContext, Error>),
 }
 
 pub(crate) struct Worker {
     pub commands: Sender<Query>,
     pub events: Receiver<Event>,
+    pub lookups: Sender<Query>,
 }
 
 impl Worker {
     pub fn start(ctx: egui::Context, paths: Paths) -> std::io::Result<Self> {
         let (commands, queued) = mpsc::channel();
         let (results, events) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("airc-gui daemon".into())
-            .spawn(move || {
-                while let Ok(query) = queued.recv() {
-                    let client = Client::connect(&paths).and_then(configure);
-                    let event = match query {
-                        Query::Workspace => Event::Workspace(on(client, workspace)),
-                        Query::Group(channel) => {
-                            let result = on(client, |c| group(c, &channel));
-                            Event::Group(channel, result)
+        let (lookups, lookup_queue) = mpsc::channel();
+        for (name, jobs) in [
+            ("airc-gui daemon", queued),
+            ("airc-gui lookup", lookup_queue),
+        ] {
+            let (ctx, paths, results) = (ctx.clone(), paths.clone(), results.clone());
+            std::thread::Builder::new()
+                .name(name.into())
+                .spawn(move || {
+                    while let Ok(query) = jobs.recv() {
+                        let client = Client::connect(&paths).and_then(configure);
+                        let event = match query {
+                            Query::Workspace => Event::Workspace(on(client, workspace)),
+                            Query::Group(channel) => {
+                                let result = on(client, |c| group(c, &channel));
+                                Event::Group(channel, result)
+                            }
+                            Query::Page(key) => {
+                                let result = on(client, |c| page(c, &key));
+                                Event::Page(key, result)
+                            }
+                            Query::Detail(channel, detail) => {
+                                let result = on(client, |c| details(c, &channel, detail));
+                                Event::Detail(channel, detail, result)
+                            }
+                            Query::Write(request) => {
+                                Event::Write(on(client, |c| write(c, &request)))
+                            }
+                            Query::Ack(stream, position) => {
+                                let result = on(client, |c| {
+                                    c.call(&Request::MessageAck {
+                                        channel: stream.channel.clone(),
+                                        sub: stream.sub.clone(),
+                                        position,
+                                    })
+                                    .map(drop)
+                                });
+                                Event::Ack(stream, position, result)
+                            }
+                            Query::Search(serial, query) => Event::Search(
+                                serial,
+                                on(client, |c| {
+                                    c.call_as(&Request::MessageSearch {
+                                        query,
+                                        limit: Some(60),
+                                    })
+                                }),
+                            ),
+                            Query::Jump(serial, target) => {
+                                let result = on(client, |c| jump(c, &target));
+                                Event::Jump(serial, target, result)
+                            }
+                        };
+                        if results.send(event).is_err() {
+                            break;
                         }
-                        Query::Page(key) => {
-                            let result = on(client, |c| {
-                                c.call_as(&Request::MessageHistory {
-                                    channel: key.stream.channel.clone(),
-                                    sub: key.stream.sub.clone(),
-                                    before: key.before,
-                                    limit: Some(PAGE_SIZE),
-                                })
-                            });
-                            Event::Page(key, result)
-                        }
-                        Query::Detail(channel, detail) => {
-                            let result = on(client, |c| details(c, &channel, detail));
-                            Event::Detail(channel, detail, result)
-                        }
-                        Query::Write(request) => Event::Write(on(client, |c| write(c, &request))),
-                        Query::Ack(stream, position) => {
-                            let result = on(client, |c| {
-                                c.call(&Request::MessageAck {
-                                    channel: stream.channel.clone(),
-                                    sub: stream.sub.clone(),
-                                    position,
-                                })
-                                .map(drop)
-                            });
-                            Event::Ack(stream, position, result)
-                        }
-                        Query::Fetch(stream, id) => {
-                            let result = on(client, |c| {
-                                c.call_as(&Request::MessageFetch {
-                                    channel: stream.channel.clone(),
-                                    message: id.clone(),
-                                    wait_ms: Some(2500),
-                                })
-                            });
-                            Event::Fetch(stream, id, result)
-                        }
-                    };
-                    if results.send(event).is_err() {
-                        break;
+                        ctx.request_repaint();
                     }
-                    ctx.request_repaint();
-                }
+                })?;
+        }
+        Ok(Self {
+            commands,
+            events,
+            lookups,
+        })
+    }
+}
+
+fn context(
+    client: &mut Client,
+    channel: &str,
+    message: &str,
+) -> Result<api::MessageContext, Error> {
+    client.call_as(&Request::MessageContext {
+        channel: channel.to_owned(),
+        message: message.to_owned(),
+        radius: None,
+    })
+}
+
+fn jump(client: &mut Client, target: &Target) -> Result<api::MessageContext, Error> {
+    let local = context(client, &target.channel, &target.message);
+    if !target.fetch || !matches!(&local, Err(Error::Api(error)) if error.code == "not_found") {
+        return local;
+    }
+    let message: api::Message = client.call_as(&Request::MessageFetch {
+        channel: target.channel.clone(),
+        message: target.message.clone(),
+        wait_ms: Some(2500),
+    })?;
+    // Sync may have filled the stream during the explicit fetch.
+    if let Ok(context) = context(client, &target.channel, &target.message) {
+        return Ok(context);
+    }
+    let sub = if message.kind == "sub_mention" {
+        None
+    } else {
+        message.sub.clone()
+    };
+    Ok(api::MessageContext {
+        sub,
+        page: api::HistoryPage {
+            items: vec![message],
+            cursor: 0,
+            older: false,
+        },
+        newer: false,
+    })
+}
+
+fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
+    let Stream { channel, sub } = &key.stream;
+    match &key.anchor {
+        Anchor::Latest | Anchor::Before(_) => {
+            let before = match key.anchor {
+                Anchor::Before(position) => Some(position),
+                _ => None,
+            };
+            let history = client.call_as(&Request::MessageHistory {
+                channel: channel.clone(),
+                sub: sub.clone(),
+                before,
+                limit: Some(PAGE_SIZE),
             })?;
-        Ok(Self { commands, events })
+            Ok(Page {
+                history,
+                newer: before.is_some(),
+            })
+        }
+        Anchor::After(position) => {
+            let page: api::Messages = client.call_as(&Request::MessageRead {
+                channel: channel.clone(),
+                sub: sub.clone(),
+                after: Some(*position),
+                limit: Some(PAGE_SIZE),
+                wait_ms: 0,
+                ack: false,
+                max_bytes: None,
+            })?;
+            Ok(Page {
+                history: api::HistoryPage {
+                    items: page.items,
+                    cursor: page.cursor,
+                    older: true,
+                },
+                newer: page.more,
+            })
+        }
+        Anchor::Detached => Err(Error::Protocol),
+        Anchor::Around(message) => {
+            let context = context(client, channel, message)?;
+            if &context.sub != sub {
+                return Err(Error::Protocol);
+            }
+            Ok(Page {
+                history: context.page,
+                newer: context.newer,
+            })
+        }
     }
 }
 

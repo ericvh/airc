@@ -169,6 +169,8 @@ fn the_server_follows_the_protocol() {
             "subchannel_subscriptions",
             "read",
             "history",
+            "search",
+            "message_context",
             "ack",
             "wait",
             "send",

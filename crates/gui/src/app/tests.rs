@@ -350,28 +350,33 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
 
     screen.create_subchannel("release", "Release workflow  /  release");
     let sub = screen.create_subchannel("build", "Release workflow  /  release  /  build");
+    let send_context = |client: &mut Client, text: &str| -> Written {
+        client
+            .call_as(&Request::MessageSend {
+                channel: channel.clone(),
+                sub: Some(sub.clone()),
+                text: text.to_owned(),
+                mentions: Vec::new(),
+                reply_to: None,
+                idem: None,
+            })
+            .unwrap()
+    };
+    let previous = send_context(&mut owner_api, "Started smoke tests");
     screen.click("Message #release.build");
     screen.input("Smoke tests passed");
     screen.key(Key::Enter, Modifiers::NONE);
-    wait_api(
-        &mut owner_api,
-        Request::MessageHistory {
-            channel: channel.clone(),
-            sub: Some(sub.clone()),
-            before: None,
-            limit: Some(1),
-        },
-        "items",
-    );
+    screen.until("Smoke tests passed");
     let nested: api::HistoryPage = owner_api
         .call_as(&Request::MessageHistory {
             channel: channel.clone(),
-            sub: Some(sub),
+            sub: Some(sub.clone()),
             before: None,
             limit: Some(1),
         })
         .unwrap();
     assert_eq!(nested.items[0].text, "Smoke tests passed");
+    let next = send_context(&mut owner_api, "Packaged the build");
     screen.paint(Vec::new());
     let main = screen
         .labels
@@ -388,6 +393,36 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             .as_ref()
             .is_some_and(|stream| stream.sub.is_none())
     );
+
+    screen.click_control(Id::new("global-search"));
+    screen.until("Search across conversations");
+    screen.input("SMOKE TESTS PASSED");
+    screen.key(Key::Enter, Modifiers::NONE);
+    screen.until("Smoke tests passed");
+    screen.click_control(Id::new(("search-results", nested.items[0].id.as_str())));
+    screen.until("Release workflow  /  release  /  build");
+    assert_eq!(
+        screen.chat.app.stream.as_ref().unwrap().sub.as_ref(),
+        Some(&sub)
+    );
+    let context = screen.chat.app.timeline.page.as_ref().unwrap();
+    assert_eq!(
+        context
+            .items
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            previous.id.as_str(),
+            nested.items[0].id.as_str(),
+            next.id.as_str()
+        ],
+    );
+    assert_eq!(
+        screen.chat.app.anchor,
+        Anchor::Around(nested.items[0].id.clone())
+    );
+    screen.click("Back to latest");
 
     let task: Written = owner_api
         .call_as(&Request::TaskRequest {

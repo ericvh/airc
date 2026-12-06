@@ -126,7 +126,10 @@ pub(crate) fn filter_field(ui: &mut Ui, filter: &mut String, shortcuts: bool) ->
                         .desired_width((ui.available_width() - remaining).max(20.0))
                         .hint_text("Find a conversation…"),
                 );
-                let focus = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K);
+                let focus = egui::KeyboardShortcut::new(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::K,
+                );
                 if shortcuts && ui.input_mut(|input| input.consume_shortcut(&focus)) {
                     field.request_focus();
                 }

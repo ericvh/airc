@@ -66,6 +66,97 @@ fn history_pages_backwards_without_acknowledging_either_stream() {
 }
 
 #[test]
+fn search_opens_exact_message_with_context_and_preserves_cursors() {
+    let mut party = Party::new("search");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "work"]), "channel");
+    let other = text(&party.json(&["channel", "create", "other"]), "channel");
+    let sub = text(
+        &party.json(&["subchannel", "create", &channel, "build"]),
+        "id",
+    );
+    party.json(&["message", "send", &channel, "--sub", &sub, "earlier"]);
+    let target = text(
+        &party.json(&["message", "send", &channel, "--sub", &sub, "Café READY"]),
+        "id",
+    );
+    party.json(&["message", "send", &channel, "--sub", &sub, "following"]);
+    party.json(&["message", "send", &channel, "--sub", &sub, "latest"]);
+    party.json(&["message", "send", &other, "Café in another stream"]);
+
+    let found = party.json(&["message", "search", "  CAFÉ  "]);
+    assert_eq!(found["more"], false);
+    let items = found["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let nested = items.iter().find(|item| item["message"] == target).unwrap();
+    assert_eq!(nested["channel"], channel);
+    assert_eq!(nested["sub"], sub);
+    assert_eq!(nested["sub_path"], "build");
+    assert_eq!(nested["preview"], "Café READY");
+    assert!(
+        items
+            .iter()
+            .any(|item| item["channel"] == other && item["sub"].is_null())
+    );
+    assert_eq!(
+        party.json(&["message", "search", "CAFÉ", "--limit", "1"])["more"],
+        true
+    );
+    let (out, stderr, status) = party.plain(&["--plain", "message", "search", "café ready"], None);
+    assert_eq!(
+        (out, stderr, status),
+        (
+            format!("{channel}\t{sub}\t{target}\tCafé READY\n"),
+            String::new(),
+            0
+        )
+    );
+    party
+        .assert(&["message", "search", "café ready"], None)
+        .success()
+        .stdout(format!("{channel}  {target}  Café READY\n"))
+        .stderr("");
+    assert_eq!(
+        party.json(&["message", "search", "no such phrase"])["items"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        party.error(&["message", "search", " "]).0,
+        "invalid_argument"
+    );
+    assert_eq!(
+        party
+            .error(&["message", "search", "ready", "--limit", "0"])
+            .0,
+        "invalid_argument"
+    );
+
+    let page = party.json(&["message", "context", &channel, &target, "--radius", "1"]);
+    assert_eq!(page["sub"], sub);
+    assert_eq!(page["newer"], true);
+    assert_eq!(page["page"]["older"], false);
+    assert_eq!(page["page"]["cursor"], 0);
+    assert_eq!(page["page"]["items"][0]["text"], "earlier");
+    assert_eq!(page["page"]["items"][1]["id"], target);
+    assert_eq!(page["page"]["items"][2]["text"], "following");
+    assert_eq!(
+        party.error(&["message", "context", &other, &target]).0,
+        "not_found"
+    );
+    assert_eq!(
+        party
+            .error(&["message", "context", &channel, &target, "--radius", "50"])
+            .0,
+        "invalid_argument"
+    );
+    assert_eq!(
+        party.json(&["message", "history", &channel, "--sub", &sub])["cursor"],
+        0
+    );
+    party.stop();
+}
+
+#[test]
 fn subchannel_commands_preserve_subscriptions_and_independent_cursors() {
     let (mut alice, mut bob, channel) = pair(("sub-alice", "sub-bob"));
     let bob_key = text(&bob.json(&["identity", "show"]), "identity");

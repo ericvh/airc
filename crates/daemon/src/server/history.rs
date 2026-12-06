@@ -10,6 +10,42 @@ use tokio::time::Instant;
 use super::{MAX_WAIT, Shared, api, message_out, now, result};
 
 impl Shared {
+    pub(super) fn message_context(
+        &self,
+        channel: &ChannelId,
+        target: &MsgId,
+        radius: Option<usize>,
+    ) -> Result<api::MessageContext, api::Error> {
+        let radius = radius.unwrap_or(20);
+        if radius > 49 {
+            return Err(api::Error::argument("radius"));
+        }
+        let mut core = self.core();
+        let node = &mut core.node;
+        let Some((sub, position)) = node.message_position(&self.me, channel, target)? else {
+            return Err(api::Error::new(
+                "not_found",
+                "message is unavailable in local history",
+            ));
+        };
+        let stream = sub.as_ref();
+        let mut before = node.read_before(&self.me, channel, stream, Some(position), radius + 1)?;
+        let older = before.len() > radius;
+        before.truncate(radius);
+        let mut after = node.read_in(&self.me, channel, stream, position - 1, radius + 2)?;
+        let newer = after.len() > radius + 1;
+        after.truncate(radius + 1);
+        Ok(api::MessageContext {
+            sub: stream.map(super::text::message),
+            page: api::HistoryPage {
+                items: before.iter().rev().chain(&after).map(message_out).collect(),
+                cursor: node.cursor_in(&self.me, channel, stream),
+                older,
+            },
+            newer,
+        })
+    }
+
     pub(super) async fn fetch_history(
         self: &Arc<Self>,
         channel: &ChannelId,

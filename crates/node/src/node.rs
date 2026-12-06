@@ -1476,6 +1476,34 @@ impl Node {
         self.read_stream(me, channel, sub, ReadOrder::Before(before), limit)
     }
 
+    /// Finds a currently readable message in its original stream.
+    pub fn message_position(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        target: &MsgId,
+    ) -> crate::Result<Option<(Option<MsgId>, u64)>> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let Some((sub, position)) = self.replica(channel)?.stream_position(me, target) else {
+            return Ok(None);
+        };
+        if let Some(sub) = &sub
+            && matches!(
+                self.subchannel(me, channel, sub),
+                Err(Error::UnknownSubchannel)
+            )
+        {
+            return Ok(None);
+        }
+        let readable = self
+            .read_in(me, channel, sub.as_ref(), position - 1, 1)?
+            .first()
+            .is_some_and(|item| item.id == *target);
+        Ok(readable.then_some((sub, position)))
+    }
+
     fn read_stream(
         &mut self,
         me: &PublicKey,

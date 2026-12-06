@@ -1745,6 +1745,25 @@ impl Channel {
         missing
     }
 
+    pub(crate) fn stream_position(
+        &self,
+        reader: &PublicKey,
+        target: &MsgId,
+    ) -> Option<(Option<MsgId>, u64)> {
+        let view = self.views.get(reader)?;
+        if !view.seen.contains(target) {
+            return None;
+        }
+        let sub = &self.entries.get(target)?.envelope.sub;
+        let ids = match sub {
+            Some(sub) => view.tagged.get(sub)?,
+            None => &view.order,
+        };
+        ids.iter()
+            .position(|id| id == target)
+            .map(|index| (sub.clone(), index as u64 + 1))
+    }
+
     pub(crate) fn read(
         &mut self,
         reader: Reader<'_>,

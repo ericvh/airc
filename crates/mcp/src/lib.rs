@@ -213,6 +213,20 @@ const TOOLS: &[Tool] = &[
         "Latest entries of a channel or its `sub` stream, in increasing read-position order.          Pass the first entry's position as `before` for an older page. Moves no cursor.",
     ),
     tool(
+        "search",
+        "message_search",
+        true,
+        Effect::Reads,
+        "Finds locally readable message text across channels, sub-channels and direct messages. The query is case-insensitive literal text.",
+    ),
+    tool(
+        "message_context",
+        "message_context",
+        true,
+        Effect::Reads,
+        "Reads a message and its neighbors in its original stream without moving the read cursor.",
+    ),
+    tool(
         "ack",
         "message_ack",
         false,
