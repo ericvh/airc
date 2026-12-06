@@ -93,6 +93,13 @@ pub enum Request {
     /// Reads the identity's delegation chain from the state directory
     /// again. Result: [`Status`].
     IdentityReload,
+    /// Consents to replacing a member of a group. Result: [`RotationOffer`].
+    IdentityRotationProof {
+        /// Group channel token.
+        channel: String,
+        /// Former member's public identity.
+        former: String,
+    },
     /// Records how to reach a peer and starts syncing with it. Result:
     /// [`Peer`].
     PeerAdd {
@@ -167,6 +174,17 @@ pub enum Request {
         role: Role,
         /// History access to give.
         history: History,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Transfers this identity's membership to a consenting replacement.
+    /// Result: [`Written`].
+    ChannelRotate {
+        /// Group channel token.
+        channel: String,
+        /// Consent signed by the replacement identity.
+        rotation: String,
         /// Retry key.
         #[serde(default)]
         idem: Option<String>,
@@ -783,6 +801,13 @@ pub struct PeerHint {
     pub addr: String,
 }
 
+/// Consent to replace an earlier identity in one group channel.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct RotationOffer {
+    /// Token for the former identity to submit to `channel_rotate`.
+    pub rotation: String,
+}
+
 /// A tracked channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Channel {
@@ -1206,6 +1231,7 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("status", "Status"),
     ("stop", "{}"),
     ("identity_reload", "Status"),
+    ("identity_rotation_proof", "RotationOffer"),
     ("peer_add", "Peer"),
     ("peer_list", "{peers: [Peer]}"),
     ("peer_discover", "{peers: [PeerHint]}"),
@@ -1216,6 +1242,7 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("channel_list", "{channels: [Channel]}"),
     ("channel_members", "{members: [Member]}"),
     ("channel_grant", "Written"),
+    ("channel_rotate", "Written"),
     ("channel_request_keys", "Written"),
     ("channel_revoke", "Written"),
     ("channel_leave", "Written"),
@@ -1276,6 +1303,7 @@ pub fn schema() -> serde_json::Value {
             "Status": schema_for!(Status),
             "Peer": schema_for!(Peer),
             "PeerHint": schema_for!(PeerHint),
+            "RotationOffer": schema_for!(RotationOffer),
             "Channel": schema_for!(Channel),
             "Invite": schema_for!(Invite),
             "Member": schema_for!(Member),

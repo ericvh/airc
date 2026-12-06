@@ -512,6 +512,15 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 text: "The secret keys are encrypted under the passphrase".to_owned(),
             })
         }
+        Command::Identity(IdentityCommand::RotationProof { channel, former }) => {
+            let value = call(Request::IdentityRotationProof { channel, former })?;
+            let consent: api::RotationOffer = typed(&value)?;
+            Ok(Output {
+                plain: Some(consent.rotation.clone()),
+                text: consent.rotation,
+                value,
+            })
+        }
         Command::Identity(IdentityCommand::Store) => {
             let current = input.unlock(&paths)?;
             Keys::move_to_credential_store(&paths, current.as_ref())?;
@@ -639,6 +648,18 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             })
         }
         Command::Channel(command) => match command {
+            ChannelCommand::Rotate {
+                channel,
+                rotation,
+                idem,
+            } => written(
+                "Rotated",
+                call(Request::ChannelRotate {
+                    channel,
+                    rotation,
+                    idem: idem.idem,
+                })?,
+            ),
             ChannelCommand::Retention { channel } => {
                 retention_output(call(Request::ChannelRetention { channel })?)
             }

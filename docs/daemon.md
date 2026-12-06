@@ -10,7 +10,7 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 12 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 13 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
@@ -210,6 +210,18 @@ to a caller-selected path. Download fails if that path already exists.
 The local API operations are `message_attach` and `attachment_get`. They
 transfer bytes as hexadecimal. Download uses the same content keys and
 retention rules as the message. It preserves read cursors.
+
+## Rotating group identities
+
+Create the successor in its own state directory using the channel's suite.
+From its running daemon, use `airc identity rotation-proof CHANNEL FORMER`.
+From the former identity, use `airc channel rotate CHANNEL ROTATION` with
+that proof. The successor can join and sync the same channel. It inherits
+the former member's role, permanent seat if applicable, and held epoch keys.
+The former identity retains the keys it already holds. To resume direct
+messages, open a new direct channel to the successor's contact token.
+
+The local API operations are `identity_rotation_proof` and `channel_rotate`.
 
 ## Bulk input
 

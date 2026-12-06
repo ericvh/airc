@@ -113,6 +113,16 @@ pub fn parse_blob(text: &str) -> Option<Digest> {
     parse("blob", text)
 }
 
+/// Consent of the replacement identity for a group rotation.
+pub fn rotation(consent: &Signed<airc_proto::Rotation>) -> String {
+    token("rotation", consent)
+}
+
+/// Parses a replacement identity's rotation token.
+pub fn parse_rotation(text: &str) -> Option<Signed<airc_proto::Rotation>> {
+    parse("rotation", text)
+}
+
 /// A detached statement from a certified quorum or equivocation proof.
 pub fn quorum_statement(statement: &Signed<QuorumStatement>) -> String {
     token("quorum", statement)

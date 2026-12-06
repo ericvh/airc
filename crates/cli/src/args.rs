@@ -606,6 +606,13 @@ pub(crate) enum IdentityCommand {
     },
     /// Move the private keys into the operating system's credential store.
     Store,
+    /// Consent to replacing another identity in a group channel.
+    RotationProof {
+        /// Group channel token.
+        channel: String,
+        /// Public key of the current channel member.
+        former: String,
+    },
     /// Store the secret keys unencrypted.
     Unprotect,
 }
@@ -669,6 +676,15 @@ pub(crate) struct Idem {
 
 #[derive(Subcommand)]
 pub(crate) enum ChannelCommand {
+    /// Transfer this identity's membership to a consenting replacement.
+    Rotate {
+        /// Group channel token.
+        channel: String,
+        /// Token from the replacement's 'airc identity rotation-proof'.
+        rotation: String,
+        #[command(flatten)]
+        idem: Idem,
+    },
     /// Create a group channel.
     Create {
         /// Display name.

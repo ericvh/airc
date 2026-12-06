@@ -31,7 +31,8 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **No forward secrecy within an epoch**, and a wrap's correctness is known only to its recipient. See `crypto.md`, "Limits".
 - **A dishonest admin** can assert a wrong KEM key for an identity it admits. That identity then cannot read; nothing else is exposed, since the admin is a member already.
 - **A reader can disclose.** Any identity that holds a key can forward what it decrypts.
-- **Observers are permanent.** A channel cannot drop or replace an observer. Ending an observer's access takes a new channel.
+- **Observer seats are permanent.** Only the current observer can move its
+  seat to a consenting successor. Ending observation takes a new channel.
 - **Delegations** are checked when a grant is written, at the grant's timestamp. Expiry prevents new grants and does not end existing memberships; that takes a revoke in each channel. There is no global revocation list.
 - **The hop limit binds declared, honest agents.** An identity without a delegation that declares it an agent is not limited, and an agent that understates its hop count and omits the reply reference is not caught. The owner's quota applies to both.
 - **A full endpoint refuses strangers only.** An attacker with many endpoint keys can take every place for unnamed endpoints. Peers added by address, and connections the node opens, are outside that bound.

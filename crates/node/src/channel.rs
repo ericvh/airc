@@ -603,6 +603,38 @@ impl Channel {
                         enabled: *enabled,
                     },
                     AclOp::Rekey(_) => Op::Rekey,
+                    AclOp::Rotate { consent, keys } => {
+                        let Ok(opened) = consent.open(registry) else {
+                            return Outcome::Rejected(Reject::Chain);
+                        };
+                        let Ok(principal) = verify_chain(
+                            &opened.value.replacement_chain,
+                            &opened.value.replacement,
+                            Some(&self.id),
+                            envelope.timestamp_ms,
+                            registry,
+                        ) else {
+                            return Outcome::Rejected(Reject::Chain);
+                        };
+                        let state = self.acl.state_at(&envelope.auth);
+                        if !state.members.get(author).is_some_and(|old| {
+                            old.can_rotate_to(
+                                author,
+                                &opened.value.replacement,
+                                &principal.owner,
+                                principal.kind,
+                            )
+                        }) {
+                            return Outcome::Rejected(Reject::Chain);
+                        }
+                        Op::Rotate {
+                            successor: opened.value.replacement,
+                            kem_key: opened.value.replacement_kem,
+                            owner: principal.owner,
+                            kind: principal.kind,
+                            fresh: keys.fresh,
+                        }
+                    }
                 };
                 acl_entry = Some(AclEntry {
                     author: author.clone(),
@@ -615,8 +647,12 @@ impl Channel {
         if let Err(reject) = self.authorized(envelope) {
             return Outcome::Rejected(reject);
         }
+        let replacement = match acl_entry.as_ref().map(|entry| &entry.op) {
+            Some(Op::Rotate { successor, .. }) => Some(successor),
+            _ => None,
+        };
         if let Some(op) = op
-            && let Err(reject) = self.check_keys(envelope, op)
+            && let Err(reject) = self.check_keys(envelope, op, replacement)
         {
             return Outcome::Rejected(reject);
         }
@@ -696,7 +732,12 @@ impl Channel {
     ///
     /// Only the presence of a wrap can be checked here. Whether it decrypts
     /// is known to its recipient alone.
-    fn check_keys(&mut self, envelope: &Envelope, op: &AclOp) -> Result<(), Reject> {
+    fn check_keys(
+        &mut self,
+        envelope: &Envelope,
+        op: &AclOp,
+        replacement: Option<&PublicKey>,
+    ) -> Result<(), Reject> {
         let Some(keys) = op.keys() else {
             return Ok(());
         };
@@ -709,6 +750,25 @@ impl Channel {
             };
         }
         let state = self.acl.state_at(&envelope.auth);
+        if let Some(replacement) = replacement {
+            if state.members.contains_key(replacement) {
+                return Err(Reject::Keys);
+            }
+            if !keys.fresh {
+                return Ok(());
+            }
+            let mut expected: BTreeSet<_> = state
+                .members
+                .keys()
+                .filter(|identity| *identity != &envelope.author)
+                .collect();
+            expected.insert(replacement);
+            return if keys.recipients().eq(expected) {
+                Ok(())
+            } else {
+                Err(Reject::Keys)
+            };
+        }
         let mut expected: BTreeSet<&PublicKey> = state.members.keys().collect();
         let exact = match op {
             // Checked without state: the creator and every observer.
@@ -729,6 +789,7 @@ impl Channel {
                 true
             }
             AclOp::Rekey(keys) => keys.fresh,
+            AclOp::Rotate { .. } => unreachable!("rotation checked separately"),
         };
         let ok = if exact {
             keys.fresh && got == expected

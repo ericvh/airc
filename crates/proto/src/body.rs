@@ -266,13 +266,25 @@ pub enum AclOp {
         /// Whether this endpoint may receive the channel's envelopes.
         enabled: bool,
     },
+    /// Delivers old keys to a consenting successor or, with a fresh epoch,
+    /// transfers membership from the author to the successor.
+    Rotate {
+        /// Consent signed by the replacement identity.
+        consent: Signed<crate::Rotation>,
+        /// Epoch keys addressed to the replacement and, for a fresh epoch,
+        /// every other member.
+        keys: KeyUpdate,
+    },
 }
 
 impl AclOp {
     /// Key delivery carried by the operation.
     pub fn keys(&self) -> Option<&KeyUpdate> {
         match self {
-            Self::Create(_, keys) | Self::Rekey(keys) | Self::Revoke { keys, .. } => Some(keys),
+            Self::Create(_, keys)
+            | Self::Rekey(keys)
+            | Self::Revoke { keys, .. }
+            | Self::Rotate { keys, .. } => Some(keys),
             Self::Grant(grant) => Some(&grant.keys),
             Self::Leave | Self::Mailbox { .. } => None,
         }
@@ -653,6 +665,19 @@ impl Body {
                     return Ok(());
                 }
                 match op {
+                    AclOp::Rotate { consent, keys } => {
+                        let rotation = consent.open(registry)?.value;
+                        if rotation.channel != *channel
+                            || rotation.former != *author
+                            || keys.recipients().any(|recipient| recipient == author)
+                            || !keys
+                                .recipients()
+                                .any(|recipient| recipient == &rotation.replacement)
+                            || (!keys.fresh && keys.wraps.len() != 1)
+                        {
+                            return Err(Error::Invalid("invalid identity rotation delivery"));
+                        }
+                    }
                     AclOp::Create(genesis, keys) => {
                         if seq != 0 || genesis.creator != *author {
                             return Err(Error::Invalid("genesis is not the creator's entry 0"));

@@ -20,6 +20,8 @@ mod contracts;
 mod mailbox;
 #[path = "sim/quorum.rs"]
 mod quorum;
+#[path = "sim/rotation.rs"]
+mod rotation;
 #[path = "sim/subchannels.rs"]
 mod subchannels;
 

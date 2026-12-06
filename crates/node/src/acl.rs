@@ -33,6 +33,22 @@ pub struct Member {
     pub(crate) role_by: MsgId,
 }
 
+impl Member {
+    pub(crate) fn can_rotate_to(
+        &self,
+        former: &PublicKey,
+        successor: &PublicKey,
+        owner: &PublicKey,
+        kind: Option<ParticipantKind>,
+    ) -> bool {
+        if self.owner == *former {
+            owner == successor && kind.is_none()
+        } else {
+            owner == &self.owner && kind == self.kind
+        }
+    }
+}
+
 /// An ACL operation with everything resolution needs.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Op {
@@ -56,6 +72,13 @@ pub(crate) enum Op {
     },
     Leave,
     Rekey,
+    Rotate {
+        successor: PublicKey,
+        kem_key: KemPublicKey,
+        owner: PublicKey,
+        kind: Option<ParticipantKind>,
+        fresh: bool,
+    },
     Mailbox {
         transport: TransportKind,
         endpoint: Vec<u8>,
@@ -231,7 +254,7 @@ impl AclGraph {
         let mut children: BTreeMap<&MsgId, Vec<&MsgId>> = BTreeMap::new();
         let mut ready = BinaryHeap::new();
         let rank = |id: &MsgId| match self.operation(id, historical).op {
-            Op::Revoke { .. } | Op::Leave => 0u8,
+            Op::Revoke { .. } | Op::Leave | Op::Rotate { fresh: true, .. } => 0u8,
             _ => 1,
         };
         for id in set {
@@ -422,6 +445,36 @@ impl AclGraph {
                             continue;
                         }
                         None
+                    }
+                    Op::Rotate {
+                        successor,
+                        kem_key,
+                        owner,
+                        kind,
+                        fresh,
+                    } => {
+                        let Some(mut previous) = state.members.get(&entry.author).cloned() else {
+                            continue;
+                        };
+                        if state.members.contains_key(successor)
+                            || !previous.can_rotate_to(&entry.author, successor, owner, *kind)
+                        {
+                            continue;
+                        }
+                        if *fresh {
+                            if state.creator.as_ref() == Some(&entry.author) {
+                                state.creator = Some(successor.clone());
+                            }
+                            previous.owner = owner.clone();
+                            previous.kind = *kind;
+                            previous.kem_key = kem_key.clone();
+                            previous.admitted_by = id.clone();
+                            previous.role_by = id.clone();
+                            state.members.insert(successor.clone(), previous);
+                            Some((&entry.author, Some(entry.seq)))
+                        } else {
+                            None
+                        }
                     }
                     Op::Leave => {
                         if role.is_none() || permanent(&state, &entry.author) {

@@ -27,6 +27,7 @@ mod attachments;
 mod history;
 mod peers;
 mod quorum;
+mod rotation;
 
 /// How often the node is advanced.
 const TICK: Duration = Duration::from_millis(500);
@@ -362,6 +363,12 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
                 AclOp::Revoke { subject, .. } => format!("removed {subject}"),
                 AclOp::Leave => "left".to_owned(),
                 AclOp::Rekey(_) => "changed keys".to_owned(),
+                AclOp::Rotate { keys, .. } => if keys.fresh {
+                    "rotated this identity"
+                } else {
+                    "delivered earlier keys to the replacement"
+                }
+                .to_owned(),
                 AclOp::Mailbox {
                     endpoint, enabled, ..
                 } => format!(
@@ -917,6 +924,9 @@ impl Shared {
     async fn handle(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
         let me = &self.me;
         match request {
+            request @ (Request::IdentityRotationProof { .. } | Request::ChannelRotate { .. }) => {
+                self.handle_rotation(request)
+            }
             Request::IdentityReload => {
                 let identity = identity::load(&self.paths, now())?;
                 {

@@ -15,6 +15,7 @@ mod ids;
 mod keys;
 pub mod limits;
 mod quorum;
+mod rotation;
 mod signed;
 mod subchannel;
 mod sync;
@@ -34,6 +35,7 @@ pub use quorum::{
     Consistency, Decision, EVIDENCE_BATCH, Electorate, QuorumClaim, QuorumDeclaration, QuorumKind,
     QuorumOp, QuorumPosition, QuorumProposal, QuorumRequest, QuorumStatement, Threshold,
 };
+pub use rotation::Rotation;
 pub use signed::{Opened, Signable, Signed, signing_input};
 pub use subchannel::{SubChange, SubOp, validate_sub_name};
 pub use sync::{AuthorLog, JoinRequest, LogWindow, Summary, WIRE_VERSION, Wire};

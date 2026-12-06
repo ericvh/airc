@@ -18,9 +18,11 @@ source: crates/cli/tests/cli.rs
     "channel_retain": "Retention",
     "channel_retention": "Retention",
     "channel_revoke": "Written",
+    "channel_rotate": "Written",
     "contract_declare": "Written",
     "contract_list": "{contracts: [Contract]}",
     "identity_reload": "Status",
+    "identity_rotation_proof": "RotationOffer",
     "lease_release": "Written",
     "lease_renew": "Written",
     "lease_request": "Written",
@@ -197,6 +199,29 @@ source: crates/cli/tests/cli.rs
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Consents to replacing a member of a group. Result: [`RotationOffer`].",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "former": {
+            "description": "Former member's public identity.",
+            "type": "string"
+          },
+          "op": {
+            "const": "identity_rotation_proof",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "former"
         ],
         "type": "object"
       },
@@ -441,6 +466,37 @@ source: crates/cli/tests/cli.rs
           "contact",
           "role",
           "history"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Transfers this identity's membership to a consenting replacement.\nResult: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "channel_rotate",
+            "type": "string"
+          },
+          "rotation": {
+            "description": "Consent signed by the replacement identity.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "rotation"
         ],
         "type": "object"
       },
@@ -3426,6 +3482,21 @@ source: crates/cli/tests/cli.rs
         }
       },
       "title": "Retention",
+      "type": "object"
+    },
+    "RotationOffer": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Consent to replace an earlier identity in one group channel.",
+      "properties": {
+        "rotation": {
+          "description": "Token for the former identity to submit to `channel_rotate`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rotation"
+      ],
+      "title": "RotationOffer",
       "type": "object"
     },
     "Status": {

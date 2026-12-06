@@ -120,7 +120,10 @@ Full history means the grant wraps every earlier content key to the subject. New
 
 An observer is an identity that reads everything in a channel for the channel's whole life. The privilege is part of the channel's cryptographic identity:
 
-- Observers are listed in the genesis with their KEM keys. The genesis hashes to the channel ID, so the observer set cannot be added to, reduced, or replaced. A channel with different observers is a different channel.
+- Observer seats are listed in the genesis, which hashes to the channel ID.
+  An observer can sign a rotation to a consenting successor. The successor
+  inherits the permanent seat and the epochs the former key holder delivered.
+  The new epoch excludes the former key.
 - Every epoch is wrapped to every observer. A key update that lacks a wrap for an observer or a current member is refused by every peer.
 - An observer cannot be revoked and cannot leave. It holds the reader role; writing takes a grant.
 - This is how a human keeps sight of a channel its agents work in: the human's key is an observer of that channel from creation.

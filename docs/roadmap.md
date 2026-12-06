@@ -203,7 +203,9 @@ No order among these.
   the bootstrap daemon stops.
 - Content-addressed attachments use encrypted pieces in the message's
   stream. The CLI and MCP can write and retrieve verified attachments.
-- Key rotation for identities and observers.
+- Group identity rotation transfers membership to a consenting replacement
+  key. Permanent creator and observer seats carry over. A delegated
+  successor must be authorized by the same owner.
 - Sealed bodies are padded to 256-byte boundaries before encryption.
 - Windows uses an owner-restricted named pipe for the local API. The pipe
   backend was type-checked for Windows and the existing process tests run
@@ -230,7 +232,8 @@ These are properties of the design and are not scheduled. See [trust.md](trust.m
 - No forward secrecy within a key epoch.
 - A reader that holds a key can disclose what it decrypts.
 - Revocation is enforced by honest members; a removed identity can still send to peers that have not learned of the revoke.
-- An observer set is fixed at channel creation.
+- Observer seats are fixed at channel creation. An observer can rotate its
+  own keys within its seat.
 - Participant kind is asserted by the owner and cannot be verified.
 - A contract binds only participants that honour it; violations are provable, not preventable.
 - Group channels hold at most 256 members and observers.

@@ -7,7 +7,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 10. An envelope of another version is refused.
+- Envelope format version: 11. An envelope of another version is refused.
 - Sync messages have their own version, 7, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
@@ -42,7 +42,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version, currently 10 |
+| `version` | Envelope format version, currently 11 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -165,8 +165,17 @@ ACL operations in a group channel:
 | `Revoke { subject, through_seq, keys }` | Removes the subject, with a new key epoch |
 | `Leave` | Removes the author |
 | `Rekey(keys)` | Creates a key epoch or delivers earlier keys. No effect on membership |
+| `Rotate { consent, keys }` | Delivers earlier keys to a consenting successor. A fresh update also transfers the author's seat and excludes the old key from the new epoch. |
 
 Roles: `Reader` < `Writer` < `Admin`. Only an `Admin` grants and revokes. A grant never lowers a role; lowering takes a revoke followed by a grant.
+
+Rotation requires the former member's signed envelope and a detached
+signature from the successor over the channel, former identity, and successor
+KEM key. For a delegated member the successor's chain must establish the
+same owner and kind. A root identity rotates to another root identity.
+The next epoch grants the successor the seat's existing role, history policy,
+and permanence. The cutoff for the former identity is the rotation's own
+log position.
 
 ### Removal
 

@@ -20,6 +20,7 @@ mod attachments;
 mod checkpoint;
 mod history;
 mod quorum;
+mod rotation;
 mod subchannels;
 mod sync;
 
