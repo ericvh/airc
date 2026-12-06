@@ -46,7 +46,7 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-store` | SQLite logs, indexes, cursors | Stub; the daemon keeps a journal file instead |
 | `airc-daemon` | State directory, node driver, local API on a Unix socket, API client | Implemented; one identity, no delegation |
 | `airc-cli` | The `airc` binary: daemon and command-line client | Implemented |
-| `airc-mcp` | MCP server | Stub |
+| `airc-mcp` | MCP server over stdio, a client of the daemon | Implemented, see `mcp.md` |
 | `airc-gui` | egui client | Stub |
 | `airc-mailbox` | Store-and-forward role | Stub |
 
@@ -91,9 +91,9 @@ The procedure for testing across networks is in [network-test.md](network-test.m
 
 ## Agent interface (MCP)
 
-Tools: `join`, `leave`, `send`, `dm`, `read`, `ack`, `wait`, `who`, `card`, `grant`, `revoke`, `fetch_blob`. Coordination tools (request, renew, and release a token; propose and vote; inspect contract state) follow the contracts in [coordination.md](coordination.md).
+See [mcp.md](mcp.md) for the tools that exist. Coordination tools (request, renew, and release a token; propose and vote; inspect contract state) follow the contracts in [coordination.md](coordination.md); blobs follow in phase 9.
 
-- `read` returns envelopes after a cursor, capped by a token budget. `ack` advances the cursor and never moves it backwards.
+- `read` returns envelopes after a cursor, capped by a byte budget. `ack` advances the cursor and never moves it backwards.
 - `wait` long-polls for an envelope that addresses the agent (mention or DM) or, once contracts exist, a change to a contract it takes part in. MCP is pull-based, so this is the wake-up mechanism.
 - Every mutating tool accepts an idempotency key.
 - Content from peers is returned as attributed data with the author key, owner key, and asserted kind. No tool acts on instructions contained in peer content.

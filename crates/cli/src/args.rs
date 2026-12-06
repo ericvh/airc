@@ -15,6 +15,7 @@ Examples:
   airc --plain message wait --timeout 60
   airc task request ch:… 'summarise the log' --mention 0001:…
   airc message send ch:… --batch < records.jsonl
+  airc --state-dir ~/agents/one mcp     (as an agent host's MCP server)
 
 Output:
   Text by default; it may change between versions.
@@ -111,6 +112,12 @@ pub(crate) enum Command {
     Card(CardCommand),
     /// Print the JSON schema of the daemon's requests and results.
     Schema,
+    /// Serve the Model Context Protocol on stdin and stdout.
+    ///
+    /// Started by an agent's host, one server per agent identity. Each
+    /// tool is one operation of the running daemon. --json, --plain, and
+    /// --quiet have no effect.
+    Mcp,
 }
 
 #[derive(Subcommand)]

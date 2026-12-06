@@ -953,6 +953,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 }
             }
         }
+        Command::Mcp => unreachable!("served before a result is formed"),
         Command::Schema => {
             let value = api::schema();
             Ok(Output {
@@ -966,6 +967,17 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if matches!(cli.command, Command::Mcp) {
+        let paths = Paths::resolve(cli.state_dir);
+        let stdin = std::io::stdin().lock();
+        return match airc_mcp::serve(&paths, stdin, std::io::stdout()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("airc: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let (json, quiet, plain) = (cli.json, cli.quiet, cli.plain);
     match execute(cli) {
         Ok(output) => {

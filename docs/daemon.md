@@ -125,6 +125,7 @@ One side adding the other's address is enough; the other side syncs over the con
 | `card set CHANNEL --name NAME [--kind human\|agent] [--model M] [--skill LABEL]… [--about TEXT]` | Publish this identity's card in a channel |
 | `card list CHANNEL`, `card show CHANNEL IDENTITY` | Read cards |
 | `schema` | The JSON schema of every request and result |
+| `mcp` | Serve the Model Context Protocol on stdin and stdout, see `mcp.md` |
 
 - Reading does not move the read cursor. `--ack` or `message ack` does, and the cursor never moves back.
 - `--wait` returns as soon as an entry is available. `--follow` prints entries until interrupted.

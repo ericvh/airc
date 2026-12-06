@@ -1,0 +1,215 @@
+//! Parties whose daemons run as processes on the loopback interface
+//! without a relay.
+#![allow(dead_code, missing_docs)]
+
+use std::path::PathBuf;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+pub const WAIT: Duration = Duration::from_secs(30);
+
+/// A state directory and, while running, its daemon.
+pub struct Party {
+    pub dir: PathBuf,
+    pub daemon: Option<Child>,
+}
+
+impl Party {
+    pub fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("airc-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let party = Self { dir, daemon: None };
+        let created = party.json(&["init"]);
+        assert_eq!(party.error(&["init", "--protect"]).0, "invalid_argument");
+        assert!(created["identity"].as_str().unwrap().starts_with("0001:"));
+        party
+    }
+
+    pub fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_airc"));
+        command.arg("--state-dir").arg(&self.dir).args(args);
+        command
+    }
+
+    pub fn run(&self, args: &[&str]) -> Output {
+        self.command(args).stdin(Stdio::null()).output().unwrap()
+    }
+
+    /// Runs with `--json` and returns the parsed stdout and the exit status.
+    pub fn raw(&self, args: &[&str]) -> (Value, i32) {
+        let mut all = vec!["--json"];
+        all.extend(args);
+        let output = self.run(&all);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(stdout.lines().count(), 1, "one JSON object: {stdout:?}");
+        assert!(output.stderr.is_empty(), "stderr is empty in JSON mode");
+        (
+            serde_json::from_str(&stdout).unwrap(),
+            output.status.code().unwrap(),
+        )
+    }
+
+    /// The result of a command that must succeed.
+    pub fn json(&self, args: &[&str]) -> Value {
+        let (value, exit) = self.raw(args);
+        assert_eq!(
+            (exit, &value["ok"]),
+            (0, &Value::Bool(true)),
+            "{args:?}: {value}"
+        );
+        value["result"].clone()
+    }
+
+    /// The error of a command that must fail.
+    pub fn error(&self, args: &[&str]) -> (String, i32) {
+        let (value, exit) = self.raw(args);
+        assert_eq!(value["ok"], false, "{args:?}: {value}");
+        assert!(value["error"]["message"].is_string() && value["error"]["retryable"].is_boolean());
+        (value["error"]["code"].as_str().unwrap().to_owned(), exit)
+    }
+
+    pub fn start(&mut self) {
+        let child = self
+            .command(&["daemon", "run", "--no-relay"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        self.daemon = Some(child);
+        let deadline = Instant::now() + WAIT;
+        while self.raw(&["daemon", "status"]).1 != 0 {
+            assert!(Instant::now() < deadline, "daemon did not start");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.json(&["daemon", "stop"]);
+        let status = self.daemon.take().unwrap().wait().unwrap();
+        assert!(status.success());
+        assert!(!self.dir.join("daemon.sock").exists());
+    }
+
+    /// Texts of the chat entries of a channel, read from the start.
+    pub fn chats(&self, channel: &str) -> Vec<String> {
+        let read = self.json(&[
+            "message", "read", channel, "--after", "0", "--limit", "1000",
+        ]);
+        read["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["kind"] == "chat")
+            .map(|item| item["text"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    pub fn sees(&self, channel: &str, expected: &[&str]) {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let (value, _) = self.raw(&["message", "read", channel, "--after", "0"]);
+            let got: Vec<&str> = value["result"]["items"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter(|item| item["kind"] == "chat")
+                        .filter_map(|item| item["text"].as_str())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if got == expected {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected {expected:?}, read {got:?}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for Party {
+    fn drop(&mut self) {
+        if let Some(mut daemon) = self.daemon.take() {
+            let _ = daemon.kill();
+            let _ = daemon.wait();
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Party {
+    /// Runs without `--json` and returns stdout, stderr, and the exit
+    /// status.
+    pub fn plain(&self, args: &[&str], stdin: Option<&str>) -> (String, String, i32) {
+        use std::io::Write;
+        let mut child = self
+            .command(args)
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if let Some(input) = stdin {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(input.as_bytes())
+                .unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+            output.status.code().unwrap(),
+        )
+    }
+
+    /// Polls a command until `done` accepts its result.
+    pub fn until(&self, args: &[&str], done: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let (value, exit) = self.raw(args);
+            if exit == 0 && done(&value["result"]) {
+                return value["result"].clone();
+            }
+            assert!(Instant::now() < deadline, "{args:?}: last {value}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+pub fn items(value: &Value, field: &str) -> Vec<Value> {
+    value[field].as_array().unwrap().clone()
+}
+
+pub fn text(value: &Value, field: &str) -> String {
+    value[field].as_str().unwrap().to_owned()
+}
+
+/// Two parties in one channel: the creator and a writer admitted with full
+/// history.
+pub fn pair(names: (&str, &str)) -> (Party, Party, String) {
+    let mut alice = Party::new(names.0);
+    let mut bob = Party::new(names.1);
+    alice.start();
+    bob.start();
+    let channel = text(&alice.json(&["channel", "create", "work"]), "channel");
+    let invite = text(
+        &alice.json(&["channel", "invite", &channel, "--history", "full"]),
+        "invite",
+    );
+    bob.json(&["channel", "join", &invite]);
+    bob.until(&["channel", "list"], |r| r["channels"][0]["member"] == true);
+    (alice, bob, channel)
+}

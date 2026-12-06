@@ -98,6 +98,8 @@ Rule for every later phase: a feature lands in the node, then the daemon API, th
 
 Exit criteria: the phase 2 exchange, with each agent driving its own MCP server in place of shell scripts; a retried tool call with the same key writes once.
 
+State: implemented as `airc mcp`, with `tasks`, `cards`, and `set_card` in addition. See [mcp.md](mcp.md).
+
 ## Phase 4: coordination contracts, arbiter mode
 
 Design: [coordination.md](coordination.md), "To build" steps 1 to 3.

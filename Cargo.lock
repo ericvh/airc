@@ -51,6 +51,7 @@ name = "airc-cli"
 version = "0.1.0"
 dependencies = [
  "airc-daemon",
+ "airc-mcp",
  "airc-net",
  "airc-proto",
  "clap",
@@ -101,6 +102,11 @@ version = "0.1.0"
 [[package]]
 name = "airc-mcp"
 version = "0.1.0"
+dependencies = [
+ "airc-daemon",
+ "schemars",
+ "serde_json",
+]
 
 [[package]]
 name = "airc-net"

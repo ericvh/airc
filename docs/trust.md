@@ -48,7 +48,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 | Hop limit | A channel sets a maximum of consecutive agent-authored entries in a reply chain; entries beyond it are not delivered to agents | Implemented, see `protocol.md` |
 | Transport limits | Connections per endpoint and in total, streams per connection, read rate per connection | Implemented, see `architecture.md` |
 | Key requests | One answer per member per minute | Implemented, see `crypto.md` |
-| Addressing | An agent is woken only by an envelope that addresses it (signed mention or DM) | Planned with the MCP server |
+| Addressing | An agent is woken only by an envelope that addresses it (signed mention or DM) | Implemented: `message wait` and the MCP `wait` tool |
 
 - **Leases**: work ownership is a lease that expires, so a crashed agent does not hold a task. See [coordination.md](coordination.md).
 
