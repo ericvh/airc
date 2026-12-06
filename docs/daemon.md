@@ -20,7 +20,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 17 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 18 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal: the replica state, compressed with zstd, and one row per held entry, of which a checkpoint writes only the rows that changed. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors of the identity and of each sub-identity, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
@@ -28,7 +28,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `daemon.log` | Diagnostics of a daemon run by `airc service`; appended, never rotated |
 | `service.plist` | Definition of a service started by `airc service run` |
 
-- On start the daemon restores the latest checkpoint and replays its tail into the node. The first checkpoint is written after 256 records or a retention change. Replaying in the stored order reproduces the replicas, the known forks, and the read positions. Replay takes about 90 µs per record on a 2024 laptop (20 000 records in 1.8 s).
+- On start the daemon restores the latest checkpoint and replays its tail into the node. A checkpoint is written after 256 records or a retention change; free pages are then reclaimed and the write-ahead log truncated. Replaying in the stored order reproduces the replicas, the known forks, and the read positions. Replay takes about 90 µs per record on a 2024 laptop (20 000 records in 1.8 s).
 - An append is one transaction: an interrupted one leaves no part of itself. A database of another format version, one that fails SQLite's integrity check, and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of earlier versions: there is no migration.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
 - The socket is the lock: a second daemon for the same directory refuses to start while the first answers on it.
@@ -466,7 +466,7 @@ Access control is the file system: the directory is mode 0700, and any process t
 - The `expiring` field of a `message_wait` result is not in `airc schema`: that result is untyped there.
 - A state directory written before envelope version 14 and journal version 16 is refused, as are delegations signed before the `v2` domain. There is no migration: `keys.json` is unchanged, and earlier history, channels, and delegations are not carried over.
 - The credential-store path (`--keyring`) has no automated test: it needs a session with an unlocked store.
-- The journal is replayed in full on start and never compacted. `airc-store` holds one table of records; snapshots, indexes, and retention are phase 6.
+- The replica state in a checkpoint grows with history and is rewritten at every checkpoint. See the roadmap, phase 11.
 - An invitation is honoured only while the issuing daemon runs.
 - Task lists, card lists, and status lists are computed by reading the whole channel.
 - `airc service` parses the output of `launchctl print`, which Apple does not specify as an interface.

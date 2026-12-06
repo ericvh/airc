@@ -649,8 +649,8 @@ impl Shared {
             let retention_changed = stored
                 .iter()
                 .any(|entry| matches!(entry, airc_node::Stored::Retention { .. }));
-            let compact = node.take_compaction_request() || retention_changed;
-            let written = if compact {
+            let pruned = node.take_compaction_request() || retention_changed;
+            let written = if pruned {
                 journal.checkpoint(node)
             } else {
                 journal
@@ -666,7 +666,7 @@ impl Shared {
                 self.stop.notify_one();
                 return false;
             }
-            if compact && let Err(error) = journal.compact() {
+            if let Err(error) = journal.compact() {
                 tracing::warn!(%error, "database compaction failed");
             }
             if !stored.is_empty() {

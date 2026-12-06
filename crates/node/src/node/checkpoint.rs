@@ -1,4 +1,8 @@
 //! Checkpoint replica indexes and replay only subsequent journal records.
+//!
+//! A checkpoint has two parts: the replica state without envelopes, encoded
+//! as one value, and one row per held entry. The rows change only when
+//! entries do, so a store that keeps them by key writes each entry once.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,12 +11,24 @@ use airc_proto::{ChannelId, IdemKey, MsgId, decode_strict, encode};
 use serde::{Deserialize, Serialize};
 
 use super::{Node, subchannels::ChannelSubscriptions};
-use crate::channel::{Channel, Retention};
+use crate::channel::{Channel, Retention, decode_row, row_key};
 
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
+
+/// Saved replica state of a node, from [`Node::checkpoint`] or
+/// [`Node::checkpoint_changes`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checkpoint {
+    /// Replica indexes, cursors, and local policies; no envelopes.
+    pub state: Vec<u8>,
+    /// Rows of held entries, by key.
+    pub rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    /// Keys of rows that no longer exist. Applied before `rows`.
+    pub removed: BTreeSet<Vec<u8>>,
+}
 
 #[derive(Serialize, Deserialize)]
-struct Checkpoint<Channels, Cursors, Renewing, Subscriptions, RetentionRetries> {
+struct State<Channels, Cursors, Renewing, Subscriptions, RetentionRetries> {
     version: u8,
     mailbox: bool,
     channels: Channels,
@@ -22,7 +38,7 @@ struct Checkpoint<Channels, Cursors, Renewing, Subscriptions, RetentionRetries> 
     retention_retries: RetentionRetries,
 }
 
-type Snapshot = Checkpoint<
+type Snapshot = State<
     BTreeMap<ChannelId, Channel>,
     BTreeMap<(PublicKey, ChannelId, Option<MsgId>), u64>,
     BTreeSet<(PublicKey, ChannelId, MsgId)>,
@@ -31,10 +47,30 @@ type Snapshot = Checkpoint<
 >;
 
 impl Node {
-    /// Encodes replica indexes and signed envelopes, excluding local secret keys,
-    /// decrypted bodies, and transient network state.
-    pub fn checkpoint(&self) -> crate::Result<Vec<u8>> {
-        Ok(encode(&Checkpoint {
+    /// Encodes replica indexes and every held signed envelope, excluding
+    /// local secret keys, decrypted bodies, and transient network state.
+    pub fn checkpoint(&self) -> crate::Result<Checkpoint> {
+        self.encode_checkpoint(true)
+    }
+
+    /// As [`Node::checkpoint`], with only the rows that changed since
+    /// [`Node::checkpoint_written`] was last called, and the keys of rows
+    /// removed since then. Applied to the store that holds the earlier
+    /// checkpoint, it gives the same result as [`Node::checkpoint`].
+    pub fn checkpoint_changes(&self) -> crate::Result<Checkpoint> {
+        self.encode_checkpoint(false)
+    }
+
+    /// Records that the last [`Node::checkpoint_changes`] is stored.
+    pub fn checkpoint_written(&mut self) {
+        for replica in self.channels.values_mut() {
+            replica.saved();
+        }
+        self.removed_rows.clear();
+    }
+
+    fn encode_checkpoint(&self, all: bool) -> crate::Result<Checkpoint> {
+        let state = encode(&State {
             version: VERSION,
             mailbox: self.mailbox,
             channels: &self.channels,
@@ -42,18 +78,44 @@ impl Node {
             renewing: &self.renewing,
             subscriptions: &self.subscriptions,
             retention_retries: &self.retention_retries,
-        })?)
+        })?;
+        let mut rows = BTreeMap::new();
+        for replica in self.channels.values() {
+            rows.extend(replica.rows(all)?);
+        }
+        let removed = if all {
+            BTreeSet::new()
+        } else {
+            self.removed_rows
+                .iter()
+                .map(row_key)
+                .collect::<airc_proto::Result<_>>()?
+        };
+        Ok(Checkpoint {
+            state,
+            rows,
+            removed,
+        })
     }
 
     /// Loads this node's trusted local checkpoint after adding its identities
     /// and before restoring records appended since the checkpoint.
-    pub fn restore_checkpoint(&mut self, bytes: &[u8]) -> crate::Result<()> {
-        if bytes.first() != Some(&VERSION) {
-            return Err(airc_proto::Error::Invalid("incompatible replica checkpoint").into());
+    pub fn restore_checkpoint(&mut self, checkpoint: &Checkpoint) -> crate::Result<()> {
+        let incompatible = || airc_proto::Error::Invalid("incompatible replica checkpoint");
+        if checkpoint.state.first() != Some(&VERSION) || !checkpoint.removed.is_empty() {
+            return Err(incompatible().into());
         }
-        let snapshot: Snapshot = decode_strict(bytes)?;
+        let mut snapshot: Snapshot = decode_strict(&checkpoint.state)?;
         if snapshot.mailbox != self.mailbox {
-            return Err(airc_proto::Error::Invalid("incompatible replica checkpoint").into());
+            return Err(incompatible().into());
+        }
+        for (key, value) in &checkpoint.rows {
+            let (id, entry) = decode_row(key, value)?;
+            let replica = snapshot
+                .channels
+                .get_mut(&entry.envelope.channel)
+                .ok_or_else(incompatible)?;
+            replica.restore_entry(id, entry);
         }
         self.channels.extend(snapshot.channels);
         self.cursors = snapshot.cursors;

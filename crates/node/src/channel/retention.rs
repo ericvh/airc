@@ -45,6 +45,7 @@ impl Channel {
         for id in pruned {
             let entry = self.entries.get_mut(&id).expect("held");
             entry.signed = None;
+            self.unsaved.insert(id.clone());
             if let Body::Sealed(body) = &mut entry.envelope.body {
                 body.ciphertext = Vec::new();
             }

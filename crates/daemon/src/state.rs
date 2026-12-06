@@ -9,6 +9,7 @@
 //! | `subs.json` | Sub-identities held, their secret keys encrypted. Mode 0600 |
 //! | `daemon.sock` | The local API, while the daemon runs |
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -920,7 +921,7 @@ impl Profile {
 /// State needed to restore a node from the journal.
 pub struct JournalContents {
     /// Latest replica checkpoint, if any.
-    pub checkpoint: Option<Vec<u8>>,
+    pub checkpoint: Option<airc_node::Checkpoint>,
     /// Records written after the checkpoint.
     pub records: Vec<Stored>,
 }
@@ -932,11 +933,15 @@ const CHECKPOINT_INTERVAL: usize = 256;
 /// The records are kept in the SQLite database `journal.db`
 /// ([`airc_store::Log`]), each the canonical encoding of a [`Stored`]. An
 /// append is one transaction, flushed to the device before it returns, so
-/// an interrupted one leaves no part of itself.
+/// an interrupted one leaves no part of itself. A checkpoint stores the
+/// node's replica state and the entry rows that changed since the previous
+/// one.
 pub struct Journal {
     path: PathBuf,
     log: airc_store::Log,
     tail_len: usize,
+    /// A checkpoint was written and its free pages are not yet reclaimed.
+    compact_due: bool,
 }
 
 impl Journal {
@@ -963,9 +968,14 @@ impl Journal {
                 path,
                 log,
                 tail_len,
+                compact_due: false,
             },
             JournalContents {
-                checkpoint: held.checkpoint,
+                checkpoint: held.checkpoint.map(|state| airc_node::Checkpoint {
+                    state,
+                    rows: held.rows.into_iter().collect(),
+                    removed: BTreeSet::new(),
+                }),
                 records,
             },
         ))
@@ -986,26 +996,43 @@ impl Journal {
     }
 
     /// Periodically replaces the tail with the node's current replica state.
-    pub fn checkpoint_if_due(&mut self, node: &Node) -> Result<(), Error> {
+    pub fn checkpoint_if_due(&mut self, node: &mut Node) -> Result<(), Error> {
         if self.tail_len >= CHECKPOINT_INTERVAL {
             self.checkpoint(node)?;
         }
         Ok(())
     }
 
-    /// Writes a checkpoint that subsumes all records in the tail.
-    pub fn checkpoint(&mut self, node: &Node) -> Result<(), Error> {
-        let bytes = node
-            .checkpoint()
+    /// Writes a checkpoint that subsumes all records in the tail: the
+    /// node's replica state and the entries that changed since the last one.
+    pub fn checkpoint(&mut self, node: &mut Node) -> Result<(), Error> {
+        let changes = node
+            .checkpoint_changes()
             .map_err(|_| Error::Malformed(self.path.clone()))?;
-        self.log.checkpoint(&bytes)?;
+        let removed = changes
+            .removed
+            .iter()
+            .map(|key| airc_store::Change::Delete(key));
+        let rows = changes
+            .rows
+            .iter()
+            .map(|(key, value)| airc_store::Change::Put(key, value));
+        self.log.checkpoint(&changes.state, removed.chain(rows))?;
+        node.checkpoint_written();
         self.tail_len = 0;
+        self.compact_due = true;
         Ok(())
     }
 
-    /// Reclaims disk space after a checkpoint has removed journal records.
-    pub fn compact(&self) -> Result<(), Error> {
-        Ok(self.log.compact()?)
+    /// Reclaims the pages a checkpoint freed and truncates the write-ahead
+    /// log, if a checkpoint was written since the last successful call.
+    /// A failure leaves the space in the file; the next call tries again.
+    pub fn compact(&mut self) -> Result<(), Error> {
+        if self.compact_due {
+            self.log.compact()?;
+            self.compact_due = false;
+        }
+        Ok(())
     }
 }
 
@@ -1254,6 +1281,91 @@ mod tests {
         }
         .seal(&secret, &registry)
         .unwrap()
+    }
+
+    /// A node holding the identity derived from `seed`.
+    fn seeded_node(seed: &[u8]) -> (Node, airc_crypto::PublicKey) {
+        use airc_crypto::SeededEntropy;
+        let registry = Registry::default();
+        let suite = registry.get(Classic::ID).unwrap();
+        let (secret, _) = suite.sig_keygen(&mut SeededEntropy::new(seed)).unwrap();
+        let (kem, _) = suite.kem_keygen(&mut SeededEntropy::new(seed)).unwrap();
+        let mut node = Node::new(
+            registry,
+            airc_net::PeerId(seed.to_vec()),
+            airc_proto::TransportKind::InMemory,
+            Box::new(SeededEntropy::new(b"node")),
+        );
+        let me = node.add_identity(secret, kem, &[], 1).unwrap();
+        (node, me)
+    }
+
+    #[test]
+    fn journal_checkpoints_restore_the_node_that_wrote_them() {
+        use airc_proto::{Content, IdemKey};
+        let paths = scratch("journal-checkpoints");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let (mut node, me) = seeded_node(b"journal checkpoints");
+        let (mut journal, _) = Journal::open(&paths).unwrap();
+        let idem = |n: u64| {
+            let mut key = [0u8; 16];
+            key[..8].copy_from_slice(&n.to_le_bytes());
+            IdemKey(key)
+        };
+        let channel = node
+            .create_channel(&me, "journal", &[], idem(0), 1)
+            .unwrap();
+        let mut sent = 0u64;
+        for _round in 0..3 {
+            for _ in 0..CHECKPOINT_INTERVAL + 50 {
+                sent += 1;
+                let text = format!("message {sent}");
+                node.send(
+                    &me,
+                    &channel,
+                    Content::text(text),
+                    None,
+                    idem(sent),
+                    1 + sent,
+                )
+                .unwrap();
+                journal.append(&node.take_stored()).unwrap();
+                journal.checkpoint_if_due(&mut node).unwrap();
+                journal.compact().unwrap();
+            }
+            node.ack(&me, &channel, sent / 2);
+            drop(journal);
+
+            let (reopened, contents) = Journal::open(&paths).unwrap();
+            journal = reopened;
+            assert!(contents.checkpoint.is_some());
+            assert!(!contents.records.is_empty(), "the tail is replayed");
+            let (mut restored, _) = seeded_node(b"journal checkpoints");
+            restored
+                .restore_checkpoint(&contents.checkpoint.unwrap())
+                .unwrap();
+            for record in contents.records {
+                restored.restore(record);
+            }
+            restored.restored();
+            restored.ack(&me, &channel, sent / 2);
+            assert!(
+                restored.checkpoint().unwrap() == node.checkpoint().unwrap(),
+                "the restored node encodes another checkpoint"
+            );
+            let read =
+                |node: &mut Node| format!("{:?}", node.read(&me, &channel, 0, usize::MAX).unwrap());
+            assert_eq!(read(&mut restored), read(&mut node));
+        }
+        let size = |name: &str| fs::metadata(paths.dir.join(name)).map_or(0, |m| m.len());
+        let held: usize = node.checkpoint().unwrap().rows.values().map(Vec::len).sum();
+        assert!(
+            size("journal.db") < 3 * held as u64,
+            "{} bytes on disk for {held} bytes of entries",
+            size("journal.db")
+        );
+        assert!(size("journal.db-wal") <= 1 << 20);
+        let _ = fs::remove_dir_all(&paths.dir);
     }
 
     #[test]

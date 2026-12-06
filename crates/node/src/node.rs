@@ -18,6 +18,8 @@ use crate::subchannel::Subscription;
 
 mod attachments;
 mod checkpoint;
+
+pub use checkpoint::Checkpoint;
 mod history;
 mod quorum;
 mod rotation;
@@ -295,6 +297,9 @@ pub struct Node {
     /// Requests whose lease the node renews by itself, by local identity
     /// and channel.
     renewing: BTreeSet<(PublicKey, ChannelId, MsgId)>,
+    /// Entries of discarded replicas, removed since the last checkpoint
+    /// was written.
+    removed_rows: BTreeSet<MsgId>,
 }
 
 impl Node {
@@ -334,6 +339,7 @@ impl Node {
             buckets: BTreeMap::new(),
             throttled: 0,
             renewing: BTreeSet::new(),
+            removed_rows: BTreeSet::new(),
         }
     }
 
@@ -558,8 +564,10 @@ impl Node {
             });
             if let Err(error) = written {
                 // No replica is kept of a channel that was not created.
-                if self.channels[&id].awaiting_genesis() {
-                    self.channels.remove(&id);
+                if self.channels[&id].awaiting_genesis()
+                    && let Some(replica) = self.channels.remove(&id)
+                {
+                    self.removed_rows.extend(replica.entry_ids().cloned());
                 }
                 return Err(error);
             }

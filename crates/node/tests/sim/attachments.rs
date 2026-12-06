@@ -31,10 +31,11 @@ fn a_checkpoint_preserves_attachments_without_exposing_the_plaintext_digest() {
     let item = view.iter().find(|item| item.id == message).unwrap();
     let hash = &item.body.content().unwrap().attachments[0].hash;
     let checkpoint = world.node(b).checkpoint().unwrap();
+    let saved = std::iter::once(&checkpoint.state).chain(checkpoint.rows.values());
     assert!(
-        !checkpoint
-            .windows(hash.bytes.len())
-            .any(|window| window == hash.bytes)
+        saved
+            .flat_map(|bytes| bytes.windows(hash.bytes.len()))
+            .all(|w| w != hash.bytes)
     );
     let mut restored = Node::new(
         Registry::default(),

@@ -1,0 +1,265 @@
+//! Incremental checkpoints: a store that keeps the latest state and applies
+//! the changed rows holds what a full checkpoint holds, and a node restored
+//! from it is the node that wrote it.
+
+use super::*;
+use airc_node::Checkpoint;
+
+/// Keeps the latest state and applies row changes, as `airc-store` does.
+#[derive(Default)]
+struct Saved {
+    state: Vec<u8>,
+    rows: BTreeMap<Vec<u8>, Vec<u8>>,
+}
+
+impl Saved {
+    /// Writes the node's changes and returns how many rows they put.
+    fn write(&mut self, node: &mut Node) -> usize {
+        let changes = node.checkpoint_changes().unwrap();
+        for key in &changes.removed {
+            self.rows.remove(key);
+        }
+        let put = changes.rows.len();
+        self.rows.extend(changes.rows);
+        self.state = changes.state;
+        node.checkpoint_written();
+        put
+    }
+
+    fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            state: self.state.clone(),
+            rows: self.rows.clone(),
+            removed: BTreeSet::new(),
+        }
+    }
+}
+
+/// Writes the node's changes, checks the store against a full checkpoint,
+/// restarts the node from the store, and checks that the restarted node
+/// encodes the same checkpoint and reads the same history.
+fn save_and_restart(
+    world: &mut World,
+    saved: &mut Saved,
+    peer: &PeerId,
+    name: &str,
+    channels: &[ChannelId],
+) -> usize {
+    let me = key(name).1;
+    let put = saved.write(world.node(peer));
+    let full = world.node(peer).checkpoint().unwrap();
+    assert!(
+        saved.checkpoint() == full,
+        "the store differs from a full checkpoint"
+    );
+
+    let mut restarted = Node::new(
+        Registry::default(),
+        peer.clone(),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(
+            format!("restart {}", saved.rows.len()).as_bytes(),
+        )),
+    );
+    restarted
+        .add_identity(key(name).0, kem(name).0, &[], NOW)
+        .unwrap();
+    restarted.restore_checkpoint(&saved.checkpoint()).unwrap();
+    restarted.restored();
+    assert!(
+        restarted.checkpoint().unwrap() == full,
+        "the restarted node encodes another checkpoint"
+    );
+    assert!(
+        restarted.checkpoint_changes().unwrap().rows.is_empty(),
+        "restored entries count as saved"
+    );
+    for channel in channels {
+        let before = world.node(peer).read(&me, channel, 0, usize::MAX).unwrap();
+        let after = restarted.read(&me, channel, 0, usize::MAX).unwrap();
+        assert_eq!(
+            format!("{after:?}"),
+            format!("{before:?}"),
+            "history read after the restart differs"
+        );
+        assert_eq!(
+            restarted.cursor(&me, channel),
+            world.node(peer).cursor(&me, channel)
+        );
+        assert_eq!(restarted.held(channel), world.node(peer).held(channel));
+    }
+    world.nodes.insert(peer.clone(), restarted);
+    put
+}
+
+#[test]
+fn incremental_checkpoints_lose_nothing_across_restarts() {
+    let mut world = World::new(911);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol"]);
+    let (b, bob) = parties[1].clone();
+    let mut saved = Saved::default();
+    let first = save_and_restart(
+        &mut world,
+        &mut saved,
+        &b,
+        "bob",
+        std::slice::from_ref(&channel),
+    );
+    assert_eq!(first, world.node(&b).held(&channel));
+    assert_eq!(
+        save_and_restart(
+            &mut world,
+            &mut saved,
+            &b,
+            "bob",
+            std::slice::from_ref(&channel)
+        ),
+        0,
+        "nothing changed, nothing is written"
+    );
+
+    for round in 0..4 {
+        for n in 0..40 {
+            let (peer, me) = parties[n % 3].clone();
+            world.say(&peer, &me, &channel, &format!("round {round} message {n}"));
+        }
+        let (a, alice) = parties[0].clone();
+        let (direct, _) = world
+            .node(&a)
+            .dm(
+                &alice,
+                &bob,
+                Some(&kem("bob").1),
+                Content::text(format!("direct {round}")),
+                idem(900 + round),
+                NOW,
+            )
+            .unwrap();
+        world.settle();
+        let held = world.node(&b).read(&bob, &channel, 0, usize::MAX).unwrap();
+        let position = held[held.len() / 2].position;
+        world.node(&b).ack(&bob, &channel, position);
+        let before = world.node(&b).held(&channel) + world.node(&b).held(&direct);
+        let put = save_and_restart(
+            &mut world,
+            &mut saved,
+            &b,
+            "bob",
+            &[channel.clone(), direct],
+        );
+        assert!(put <= before, "only new entries are written");
+        assert!(put >= 41, "every new entry is written");
+    }
+    assert_eq!(world.chats(&b, &bob, &channel).len(), 160);
+}
+
+#[test]
+fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
+    let mut world = World::new(912);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let early = 1_000;
+    let recent = early + 21 * 24 * 60 * 60 * 1_000;
+    let channel = world
+        .node(&a)
+        .create_channel(&alice, "weeks", &[], idem(1), early)
+        .unwrap();
+    let mut old = Vec::new();
+    for n in 0..20 {
+        old.push(
+            world
+                .node(&a)
+                .send(
+                    &alice,
+                    &channel,
+                    Content::text(format!("old {n}")),
+                    None,
+                    idem(100 + n),
+                    early + 1 + n,
+                )
+                .unwrap(),
+        );
+    }
+    world
+        .node(&a)
+        .grant(
+            &alice,
+            &channel,
+            &bob,
+            &kem("bob").1,
+            &[],
+            Role::Writer,
+            HistoryAccess::Full,
+            idem(2),
+            recent,
+        )
+        .unwrap();
+    world
+        .node(&a)
+        .send(
+            &alice,
+            &channel,
+            Content::text("new"),
+            None,
+            idem(3),
+            recent + 1,
+        )
+        .unwrap();
+    world.node(&b).join(&channel);
+    world.settle();
+    assert_eq!(world.chats(&b, &bob, &channel).len(), 21);
+    let mut saved = Saved::default();
+    save_and_restart(
+        &mut world,
+        &mut saved,
+        &b,
+        "bob",
+        std::slice::from_ref(&channel),
+    );
+    let rows_before = saved.rows.clone();
+
+    // Retention removes the content of the old entries: their rows change.
+    world
+        .node(&b)
+        .set_retention(&channel, Some(recent), idem(4))
+        .unwrap();
+    assert!(world.node(&b).export(&channel, &old[0]).is_none());
+    let put = save_and_restart(
+        &mut world,
+        &mut saved,
+        &b,
+        "bob",
+        std::slice::from_ref(&channel),
+    );
+    assert_eq!(put, old.len());
+    let changed = saved
+        .rows
+        .iter()
+        .filter(|(key, value)| rows_before.get(*key) != Some(*value))
+        .count();
+    assert_eq!(changed, old.len());
+    assert!(
+        saved.rows.values().map(Vec::len).sum::<usize>() < rows_before.values().map(Vec::len).sum()
+    );
+    assert_eq!(world.chats(&b, &bob, &channel), ["new"]);
+
+    // Lifting the cutoff fetches the content again: the rows change back.
+    world
+        .node(&b)
+        .set_retention(&channel, None, idem(5))
+        .unwrap();
+    world.settle();
+    assert!(world.node(&b).export(&channel, &old[0]).is_some());
+    save_and_restart(
+        &mut world,
+        &mut saved,
+        &b,
+        "bob",
+        std::slice::from_ref(&channel),
+    );
+    assert!(saved.rows == rows_before, "the refetched rows differ");
+    for id in &old {
+        assert!(world.node(&b).export(&channel, id).is_some());
+    }
+    assert_eq!(world.chats(&b, &bob, &channel).len(), 21);
+}

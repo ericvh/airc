@@ -58,9 +58,12 @@ a cursor or enter durable history.
 ## Checkpoints
 
 A daemon periodically writes a SQLite checkpoint containing its verified
-replica indexes, held signed envelopes, and local policies. SQLite replaces
-the checkpoint and clears its journal tail in one transaction. At startup
-the node unwraps local keys from the checkpoint's ACL deliveries and replays
-the later tail. A checkpoint contains ciphertext and no secret or decrypted
-content key. A cutoff change checkpoints the new state and reclaims free
-SQLite pages. Storage uses its current format version and refuses older files.
+replica indexes, held signed envelopes, and local policies. The indexes and
+policies are one compressed value; each envelope is a row keyed by its entry
+ID, written when the entry is added and again when retention prunes it or
+it is fetched again. SQLite replaces the value, writes the changed rows, and
+clears the journal tail in one transaction. At startup the node unwraps
+local keys from the checkpoint's ACL deliveries and replays the later tail.
+A checkpoint contains ciphertext and no secret or decrypted content key.
+After each checkpoint, and after a cutoff change, free SQLite pages are
+reclaimed. Storage uses its current format version and refuses older files.

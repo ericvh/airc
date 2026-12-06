@@ -264,6 +264,47 @@ Open:
 - A process test of expiry. The shortest lifetime a channel allows is 60 s; the simulation tests cover expiry.
 - The desktop client shows a sub-identity as an ordinary member and has no command to create one.
 
+## Phase 11: journal size
+
+The journal held one checkpoint value with every held signed envelope and the replica indexes. The value was rewritten every 256 records. The pages of the previous value stayed in the file, and the write-ahead log stayed at its largest size, because both were reclaimed only after a retention change.
+
+| Item | Change | Crates |
+|---|---|---|
+| Write-ahead log bound | `journal_size_limit` of 1 MiB. Free pages are reclaimed and the log truncated after every checkpoint, in the daemon and the mailbox | `store`, `daemon`, `mailbox` |
+| Entry rows | A checkpoint is a state value and one row per held entry, keyed by entry ID. A checkpoint writes the rows of entries added, pruned, or fetched again since the previous one; other rows stay in place | `store`, `node`, `daemon` |
+| Compressed state | The checkpoint value (indexes, cursors, local policies; no envelopes) is stored compressed with zstd level 3. Rows and tail records are stored as given | `store` |
+
+Measured before the change, 600 chat messages among three members, suite `0x0001`: a checkpoint of 526 KB, of which 349 KB is signed envelopes and 177 KB indexes. zstd compressed the whole value by 54%, each envelope alone by 4%, and the indexes alone by 78%. Repeated entry IDs account for the difference.
+
+Measured with one node writing local messages through `Journal` and checkpointing every 256 records; revision `a0c5543` against this change, release build, rustc 1.100.1, Apple M1 Pro, one run each:
+
+| Messages | Database and log, before | After | Checkpoint bytes written before compression, before | After | Time in checkpoints, before | After |
+|---|---|---|---|---|---|---|
+| 5 000 | 14.9 MB | 5.3 MB | 40.6 MB | 15.3 MB | 158 ms | 100 ms |
+| 20 000 | 52.9 MB | 17.3 MB | 658 MB | 214 MB | 3.4 s | 1.5 s |
+
+Opening a journal of 20 000 entries takes 24 ms, up from 12 ms: rows are read one by one and the value is decompressed.
+
+Information kept: `crates/node/tests/sim/checkpoints.rs` writes changes after each step of a run with group and direct messages, cursors, retention pruning, and fetching pruned content again. After each step, the store equals a full checkpoint, and a node restarted from it encodes the same checkpoint and reads the same history. The daemon test `journal_checkpoints_restore_the_node_that_wrote_them` does the same through SQLite with a replayed tail. Both tests fail when the node does not record a pruned or refetched entry as changed.
+
+Format: journal version 18, node checkpoint version 4.
+
+State: implemented.
+
+Decided against:
+
+- **Compressing rows.** 4% on envelopes, which are ciphertext and signatures. A trained dictionary reached 30% on the same data, at the cost of storing and versioning the dictionary.
+- **Leaving indexes out of the checkpoint.** Arrival order and per-identity read order are not functions of the entries, so rebuilding them means replaying every entry at start-up, which checkpoints exist to avoid.
+
+Next, in order:
+
+1. **Reproducible benchmark.** Keep the measurement above as an ignored test in `airc-daemon` that prints database, log, and peak sizes, checkpoint bytes, checkpoint time, and open time for a given number of messages. Every later step reports against it.
+2. **Data from real use.** Record the sizes of `journal.db`, its log, the state value, and the rows of a daemon and a mailbox after weeks of use. The figures above come from one node writing to itself.
+3. **Checkpoint interval that grows with history.** The state value grows with history (about 270 bytes per entry before compression) and is rewritten at every checkpoint. Write it when the tail reaches the larger of 256 records and one sixteenth of the held entries. This makes the cost per record independent of history; the tail kept on disk and replayed at start-up grows to at most one sixteenth of the history. Measure write bytes and start-up time.
+4. **Indexes stored by key.** Only if step 3 is insufficient: store each channel's indexes as rows, so that a checkpoint writes the indexes of the channels that changed.
+5. **Public keys stored once.** Envelopes store the author's key in full; for suite `0x0002` an ML-DSA-65 key is 1952 bytes per entry. Measure a post-quantum journal first. The change needs a storage form of the envelope that reproduces its canonical bytes on restore.
+6. **Mailbox diagnostics.** The mailbox ignores a failed compaction and has no log to report it in. Report it once the mailbox has diagnostics.
+
 ## Standing decisions
 
 | Decision | Current choice | Revisit |

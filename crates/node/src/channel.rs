@@ -15,6 +15,7 @@ mod quorum;
 mod retention;
 mod social;
 
+pub(crate) use checkpoint::{decode_row, row_key};
 pub use retention::Retention;
 
 use crate::acl::{AclEntry, AclGraph, Member, Op, is_cut};
@@ -127,8 +128,12 @@ pub(crate) struct Channel {
     id: ChannelId,
     /// Members of a direct channel.
     direct: Option<(PublicKey, PublicKey)>,
-    #[serde(with = "checkpoint")]
+    /// Saved as one checkpoint row each, not with the replica state.
+    #[serde(skip)]
     entries: BTreeMap<MsgId, Entry>,
+    /// Entries added or changed since the last checkpoint was written.
+    #[serde(skip)]
+    unsaved: BTreeSet<MsgId>,
     /// Arrival order.
     order: Vec<MsgId>,
     slots: BTreeMap<(PublicKey, u64), MsgId>,
@@ -188,6 +193,7 @@ impl Channel {
             id,
             direct,
             entries: BTreeMap::new(),
+            unsaved: BTreeSet::new(),
             order: Vec::new(),
             slots: BTreeMap::new(),
             forks: BTreeMap::new(),
@@ -501,6 +507,7 @@ impl Channel {
             }
             entry.signed = Some(signed.clone());
             entry.envelope = envelope.clone();
+            self.unsaved.insert(id.clone());
             return Outcome::Accepted;
         }
         let author = &envelope.author;
@@ -753,6 +760,7 @@ impl Channel {
                 envelope: envelope.clone(),
             },
         );
+        self.unsaved.insert(id.clone());
         if op.is_some() && self.retention.since_ms.is_some() {
             self.refresh_retention();
         }

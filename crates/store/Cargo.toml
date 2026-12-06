@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }
+zstd = { version = "0.14", default-features = false }
 thiserror.workspace = true
 
 [dev-dependencies]
