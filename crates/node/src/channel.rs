@@ -6,11 +6,12 @@ use airc_crypto::{KemSecretKey, PublicKey, Registry};
 use airc_proto::{
     AclOp, AuthorLog, Body, Chain, ChannelId, ContractOp, EntryRef, Envelope, EpochKeys,
     HistoryAccess, IdemKey, KeyUpdate, MsgId, ParticipantKind, Principal, Role, Signed, Slot,
-    Summary, Verified, limits, verify_chain,
+    SubOp, Summary, Verified, limits, verify_chain,
 };
 
 use crate::acl::{AclEntry, AclGraph, Member, Op, is_cut};
 use crate::contract::{ArbiterLog, Contract, Known, Move, resolve};
+use crate::subchannel::{self, Subchannel};
 
 /// KEM secret keys of the identities held by this node.
 pub(crate) type Locals = BTreeMap<PublicKey, KemSecretKey>;
@@ -89,6 +90,14 @@ struct View {
     seen: BTreeSet<MsgId>,
     /// The contract entries among them.
     contracts: Vec<MsgId>,
+    announcements: Vec<MsgId>,
+    tagged: BTreeMap<MsgId, Vec<MsgId>>,
+}
+
+pub(crate) struct Reader<'a> {
+    pub identity: &'a PublicKey,
+    pub owner: &'a PublicKey,
+    pub agent: bool,
 }
 
 pub(crate) struct Channel {
@@ -697,10 +706,16 @@ impl Channel {
                 if let Some(body) = self.body_for(local, &id, registry) {
                     let view = self.views.entry(local.clone()).or_default();
                     view.seen.insert(id.clone());
-                    if matches!(body, Body::Contract(_)) {
-                        view.contracts.push(id.clone());
+                    match body {
+                        Body::Contract(_) => view.contracts.push(id.clone()),
+                        Body::Subchannel(_) => view.announcements.push(id.clone()),
+                        _ => {}
                     }
-                    view.order.push(id);
+                    if let Some(sub) = &self.entries[&id].envelope.sub {
+                        view.tagged.entry(sub.clone()).or_default().push(id);
+                    } else {
+                        view.order.push(id);
+                    }
                 }
             }
         }
@@ -745,8 +760,55 @@ impl Channel {
                 return None;
             }
         }
+        if let Body::SubMention { source, .. } = &body
+            && (envelope.prev.as_ref() != Some(source)
+                || self.author_role(id).is_none_or(|role| role < Role::Writer))
+        {
+            return None;
+        }
+        if matches!(body, Body::Subchannel(_)) && self.author_role(id) != Some(Role::Admin) {
+            return None;
+        }
         self.opened.insert(id.clone(), body.clone());
         Some(body)
+    }
+
+    /// Administratively announced sub-channels visible to this reader.
+    pub fn subchannels(
+        &mut self,
+        reader: &PublicKey,
+        registry: &Registry,
+    ) -> BTreeMap<MsgId, Subchannel> {
+        let ids = self
+            .views
+            .get(reader)
+            .map(|view| view.announcements.clone())
+            .unwrap_or_default();
+        let ops: Vec<(MsgId, SubOp)> = ids
+            .into_iter()
+            .filter_map(|id| {
+                if !self.is_valid(&id) || self.author_role(&id)? != Role::Admin {
+                    return None;
+                }
+                match self.body_for(reader, &id, registry)? {
+                    Body::Subchannel(op) => Some((id, op)),
+                    _ => None,
+                }
+            })
+            .collect();
+        subchannel::resolve(&ops)
+    }
+
+    fn author_role(&mut self, id: &MsgId) -> Option<Role> {
+        let envelope = &self.entries.get(id)?.envelope;
+        if self.direct.is_some() {
+            return Some(Role::Writer);
+        }
+        self.acl
+            .state_at(&envelope.auth)
+            .members
+            .get(&envelope.author)
+            .map(|member| member.role)
     }
 
     /// The contract entry `id` as `reader` reads it, if it is valid.
@@ -762,16 +824,8 @@ impl Channel {
         let Body::Contract(op) = self.body_for(reader, id, registry)? else {
             return None;
         };
+        let role = self.author_role(id)?;
         let envelope = &self.entries.get(id)?.envelope;
-        let role = if self.direct.is_some() {
-            Role::Writer
-        } else {
-            self.acl
-                .state_at(&envelope.auth)
-                .members
-                .get(&envelope.author)?
-                .role
-        };
         if matches!(op, ContractOp::Request { .. }) && role < Role::Writer {
             return None;
         }
@@ -1157,6 +1211,7 @@ impl Channel {
                 .iter()
                 .map(|(author, fork)| (author.clone(), fork.seq))
                 .collect(),
+            subscribed: BTreeSet::new(),
         }
     }
 
@@ -1166,6 +1221,7 @@ impl Channel {
             channel: self.id.clone(),
             have: Vec::new(),
             forks: BTreeMap::new(),
+            subscribed: BTreeSet::new(),
         }
     }
 
@@ -1229,6 +1285,10 @@ impl Channel {
             .filter(|id| {
                 let envelope = &self.entries[*id].envelope;
                 !holds(&envelope.author, envelope.seq)
+                    && envelope
+                        .sub
+                        .as_ref()
+                        .is_none_or(|sub| theirs.subscribed.contains(sub))
                     && !self
                         .forks
                         .get(&envelope.author)
@@ -1250,8 +1310,8 @@ impl Channel {
     /// `agent`, entries beyond the hop limit are left out.
     pub fn read(
         &mut self,
-        reader: &PublicKey,
-        agent: bool,
+        reader: Reader<'_>,
+        sub: Option<&MsgId>,
         after: u64,
         limit: usize,
         registry: &Registry,
@@ -1261,8 +1321,11 @@ impl Channel {
         while out.len() < limit {
             let Some(id) = self
                 .views
-                .get(reader)
-                .and_then(|view| view.order.get(index))
+                .get(reader.identity)
+                .and_then(|view| match sub {
+                    Some(sub) => view.tagged.get(sub)?.get(index),
+                    None => view.order.get(index),
+                })
                 .cloned()
             else {
                 break;
@@ -1271,9 +1334,32 @@ impl Channel {
             if !self.is_valid(&id) {
                 continue;
             }
-            if let Some(body) = self.body_for(reader, &id, registry) {
-                let hops = self.hops(reader, &id, registry);
-                if !agent || hops <= self.max_hops {
+            if let Some(body) = self.body_for(reader.identity, &id, registry) {
+                let envelope = &self.entries[&id].envelope;
+                let hops = if let Body::SubMention { sub, source, .. } = &body {
+                    let has_content = match &envelope.body {
+                        Body::Sealed(sealed) => self
+                            .keyring
+                            .get(reader.identity)
+                            .and_then(|keys| keys.get(&sealed.epoch))
+                            .is_some_and(|keys| keys.content.is_some()),
+                        _ => false,
+                    };
+                    let claim = envelope.hops;
+                    if !has_content
+                        || !envelope.addresses(&body, reader.identity, reader.owner)
+                        || self
+                            .entries
+                            .get(source)
+                            .is_some_and(|entry| entry.envelope.sub.as_ref() != Some(sub))
+                    {
+                        continue;
+                    }
+                    claim.max(self.hops(reader.identity, source, registry))
+                } else {
+                    self.hops(reader.identity, &id, registry)
+                };
+                if !reader.agent || hops <= self.max_hops {
                     out.push((index as u64, id, body, hops));
                 }
             }

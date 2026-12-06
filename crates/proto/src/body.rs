@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::encoding::{check_max, encode, framed};
 use crate::{
-    ChannelId, Delegation, Error, KeyUpdate, MsgId, ParticipantKind, Result, Sealed, Signed, limits,
+    ChannelId, Delegation, Error, KeyUpdate, MsgId, ParticipantKind, Result, Sealed, Signed, SubOp,
+    limits,
 };
 
 const GENESIS_DOMAIN: &str = "airc/channel/v1";
@@ -470,6 +471,17 @@ pub enum Body {
     Sealed(Sealed),
     /// Move under a coordination contract. A control entry.
     Contract(ContractOp),
+    /// Announcement or metadata change for a sub-channel.
+    Subchannel(SubOp),
+    /// A notice on the main channel about a mention in tagged content.
+    SubMention {
+        /// Where the cited entry was posted.
+        sub: MsgId,
+        /// The tagged entry, immediately preceding the notice.
+        source: MsgId,
+        /// Signed addressees of the tagged entry.
+        targets: Vec<MentionTarget>,
+    },
 }
 
 impl Body {
@@ -481,7 +493,9 @@ impl Body {
             Body::Progress { task, .. } | Body::Result { task, .. } | Body::Cancel { task } => {
                 Some(task)
             }
+            Body::SubMention { source, .. } => Some(source),
             Body::Request { .. }
+            | Body::Subchannel(_)
             | Body::Acl(_)
             | Body::Card(_)
             | Body::KeyRequest { .. }
@@ -527,7 +541,12 @@ impl Body {
     /// so that a member holding no conversation can still evaluate them.
     pub fn is_control(&self) -> bool {
         match self {
-            Self::Acl(_) | Self::Card(_) | Self::KeyRequest { .. } | Self::Contract(_) => true,
+            Self::Acl(_)
+            | Self::Card(_)
+            | Self::KeyRequest { .. }
+            | Self::Contract(_)
+            | Self::Subchannel(_)
+            | Self::SubMention { .. } => true,
             Self::Sealed(sealed) => sealed.chain == crate::Chain::Control,
             _ => false,
         }
@@ -651,6 +670,34 @@ impl Body {
                         }
                     }
                     AclOp::Leave | AclOp::Rekey(_) => {}
+                }
+            }
+            Self::Subchannel(op) => {
+                if channel.is_direct() {
+                    return Err(Error::Invalid("sub-channel in a direct channel"));
+                }
+                op.validate(suite)?;
+            }
+            Self::SubMention {
+                sub,
+                source,
+                targets,
+            } => {
+                if channel.is_direct() || targets.is_empty() {
+                    return Err(Error::Invalid("invalid sub-channel mention notice"));
+                }
+                check_ref(sub, suite)?;
+                check_ref(source, suite)?;
+                check_max("mentions", limits::MAX_MENTIONS, targets.len())?;
+                for target in targets {
+                    match target {
+                        MentionTarget::Identity(key) | MentionTarget::Owner(key)
+                            if key.suite != suite =>
+                        {
+                            return Err(Error::Invalid("mention target uses another suite"));
+                        }
+                        _ => {}
+                    }
                 }
             }
             Self::Contract(op) => {

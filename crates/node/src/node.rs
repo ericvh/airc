@@ -7,13 +7,14 @@ use airc_net::{Datagram, PeerId};
 use airc_proto::{
     AclOp, Body, Chain, ChannelId, Content, ContractOp, Declaration, Delegation, EndReason,
     Envelope, EpochKeys, Genesis, Grant, HistoryAccess, IdemKey, JoinRequest, KeyBundle, KeyUpdate,
-    MsgId, Observer, ParticipantKind, Role, Sealed, Signed, Slot, Summary, TransportBinding,
-    TransportKind, Wire, Wrap, limits, verify_chain,
+    MsgId, Observer, ParticipantKind, Role, Sealed, Signed, Slot, SubChange, SubOp, Summary,
+    TransportBinding, TransportKind, Wire, Wrap, limits, verify_chain,
 };
 
 use crate::acl::Member;
-use crate::channel::{Channel, Locals, Outcome, Reject};
+use crate::channel::{Channel, Locals, Outcome, Reader, Reject};
 use crate::contract::Contract;
+use crate::subchannel::{self, Subchannel};
 
 /// How long an admin other than the first waits before creating a missing
 /// key epoch itself.
@@ -48,6 +49,12 @@ pub enum Error {
     /// of agent-authored entries that is already as long as allowed.
     #[error("hop limit reached")]
     HopLimit,
+    /// No such sub-channel can be resolved.
+    #[error("unknown sub-channel")]
+    UnknownSubchannel,
+    /// The sub-channel is archived.
+    #[error("sub-channel is archived")]
+    ArchivedSubchannel,
     /// The channel has no such contract, or its arbiter was no member when
     /// it was declared.
     #[error("unknown contract")]
@@ -124,6 +131,7 @@ struct Draft {
     seq: u64,
     prev: Option<MsgId>,
     control_prev: Option<MsgId>,
+    sub: Option<MsgId>,
     parents: Vec<MsgId>,
     auth: Vec<MsgId>,
 }
@@ -145,6 +153,15 @@ pub enum Stored {
         request: MsgId,
         /// Whether to keep renewing the request.
         enabled: bool,
+    },
+    /// Replaces one local identity's subscription patterns.
+    Subscription {
+        /// Identity whose subscriptions changed.
+        identity: PublicKey,
+        /// The group channel.
+        channel: ChannelId,
+        /// The new patterns, in sorted order.
+        patterns: BTreeSet<String>,
     },
 }
 
@@ -203,7 +220,9 @@ pub struct Node {
     channels: BTreeMap<ChannelId, Channel>,
     /// Identities each endpoint has proven it speaks for.
     peers: BTreeMap<PeerId, BTreeSet<PublicKey>>,
-    cursors: BTreeMap<(PublicKey, ChannelId), u64>,
+    cursors: BTreeMap<(PublicKey, ChannelId, Option<MsgId>), u64>,
+    subscriptions: BTreeMap<(PublicKey, ChannelId), BTreeSet<String>>,
+    peer_subscriptions: BTreeMap<PeerId, BTreeMap<ChannelId, BTreeSet<MsgId>>>,
     outbox: Vec<Datagram>,
     /// What was stored since the last [`Node::take_stored`].
     stored: Vec<Stored>,
@@ -240,6 +259,8 @@ impl Node {
             channels: BTreeMap::new(),
             peers: BTreeMap::new(),
             cursors: BTreeMap::new(),
+            subscriptions: BTreeMap::new(),
+            peer_subscriptions: BTreeMap::new(),
             outbox: Vec::new(),
             stored: Vec::new(),
             joins: Vec::new(),
@@ -550,6 +571,13 @@ impl Node {
                 request,
                 enabled,
             } => self.set_renewing(&identity, &channel, &request, enabled),
+            Stored::Subscription {
+                identity,
+                channel,
+                patterns,
+            } => {
+                self.store_subscription(identity, channel, patterns);
+            }
         }
         self.outbox.truncate(outbox);
         self.stored.truncate(kept);
@@ -821,11 +849,37 @@ impl Node {
         idem: Option<IdemKey>,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        self.author_in(me, channel, None, body, idem, now_ms)
+    }
+
+    /// Writes a body in the main channel or one open sub-channel.
+    ///
+    /// Tagged messages with addressees also write a control notice.
+    pub fn author_in(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        body: Body,
+        idem: Option<IdemKey>,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
         if let Some(existing) = self.existing(me, channel, idem)? {
             return Ok(existing);
         }
         let mut draft = self.draft(me, channel, false)?;
-        if self.locals[me].agent && !matches!(body, Body::Acl(_) | Body::Contract(_)) {
+        if let Some(sub) = sub {
+            if self.subchannel(me, channel, sub)?.archived {
+                return Err(Error::ArchivedSubchannel);
+            }
+            draft.sub = Some(sub.clone());
+        }
+        if self.locals[me].agent
+            && !matches!(
+                body,
+                Body::Acl(_) | Body::Contract(_) | Body::Subchannel(_) | Body::SubMention { .. }
+            )
+        {
             let registry = self.registry.clone();
             let replica = self.replica(channel)?;
             let answered = body
@@ -836,36 +890,84 @@ impl Node {
                 return Err(Error::HopLimit);
             }
         }
-        let body = if matches!(
+        let targets = body.content().map(|content| {
+            content
+                .mentions
+                .iter()
+                .map(|m| m.target.clone())
+                .collect::<Vec<_>>()
+        });
+        let notice =
+            sub.zip(targets.filter(|targets| !targets.is_empty()))
+                .map(|(sub, targets)| {
+                    let next = Draft {
+                        seq: draft.seq.saturating_add(1),
+                        sub: None,
+                        prev: None,
+                        hops: draft.hops,
+                        control_prev: draft.control_prev.clone(),
+                        parents: draft.parents.clone(),
+                        auth: draft.auth.clone(),
+                    };
+                    (sub, targets, next)
+                });
+        let body = self.seal_body(me, channel, draft.seq, body)?;
+        let first = self.sign_entry(me, channel, draft, body, idem, now_ms)?;
+        let second = if let Some((sub, targets, mut draft)) = notice {
+            let source = first.0.id.clone();
+            draft.prev = Some(source.clone());
+            let body = Body::SubMention {
+                sub: sub.clone(),
+                source,
+                targets,
+            };
+            let body = self.seal_body(me, channel, draft.seq, body)?;
+            Some(self.sign_entry(me, channel, draft, body, None, now_ms)?)
+        } else {
+            None
+        };
+        let id = self.accept_local(channel, first)?;
+        if let Some(second) = second {
+            self.accept_local(channel, second)?;
+        }
+        Ok(id)
+    }
+
+    fn seal_body(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        seq: u64,
+        body: Body,
+    ) -> crate::Result<Body> {
+        if matches!(
             body,
             Body::Acl(_) | Body::KeyRequest { .. } | Body::Sealed(_)
         ) {
-            body
+            return Ok(body);
+        }
+        let chain = if body.is_control() {
+            Chain::Control
         } else {
-            let chain = if body.is_control() {
-                Chain::Control
-            } else {
-                Chain::Content
-            };
-            let (epoch, keys) = self
-                .replica(channel)?
-                .epoch_for(me, chain)
-                .ok_or(Error::NoKey)?;
-            let slot = Slot {
-                channel,
-                author: me,
-                seq: draft.seq,
-            };
-            Body::Sealed(Sealed::seal(
-                slot,
-                chain,
-                &epoch,
-                &keys,
-                &body,
-                &self.registry,
-            )?)
+            Chain::Content
         };
-        self.commit(me, channel, draft, body, idem, now_ms)
+        let (epoch, keys) = self
+            .replica(channel)?
+            .epoch_for(me, chain)
+            .ok_or(Error::NoKey)?;
+        let slot = Slot {
+            channel,
+            author: me,
+            seq,
+        };
+        Ok(Body::Sealed(Sealed::seal(
+            slot,
+            chain,
+            &epoch,
+            &keys,
+            &body,
+            &self.registry,
+        )?))
     }
 
     fn replica(&mut self, channel: &ChannelId) -> crate::Result<&mut Channel> {
@@ -915,6 +1017,7 @@ impl Node {
             seq: last.map_or(0, |(seq, _)| seq + 1),
             prev: last.map(|(_, id)| id.clone()),
             control_prev,
+            sub: None,
             parents: replica.parents(&skip),
             auth,
         })
@@ -930,12 +1033,26 @@ impl Node {
         idem: Option<IdemKey>,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        let signed = self.sign_entry(me, channel, draft, body, idem, now_ms)?;
+        self.accept_local(channel, signed)
+    }
+
+    fn sign_entry(
+        &self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        draft: Draft,
+        body: Body,
+        idem: Option<IdemKey>,
+        now_ms: u64,
+    ) -> crate::Result<(airc_proto::Verified, Signed<Envelope>)> {
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
         let envelope = Envelope {
             hops: draft.hops,
             seq: draft.seq,
             prev: draft.prev,
             control_prev: draft.control_prev,
+            sub: draft.sub,
             parents: draft.parents,
             auth: draft.auth,
             timestamp_ms: now_ms,
@@ -944,6 +1061,14 @@ impl Node {
         };
         let signed = envelope.seal(&local.secret, &self.registry)?;
         let verified = Envelope::open(&signed, &self.registry)?;
+        Ok((verified, signed))
+    }
+
+    fn accept_local(
+        &mut self,
+        channel: &ChannelId,
+        (verified, signed): (airc_proto::Verified, Signed<Envelope>),
+    ) -> crate::Result<MsgId> {
         let id = verified.id.clone();
         let replica = self
             .channels
@@ -1162,6 +1287,183 @@ impl Node {
         )
     }
 
+    /// Lists sub-channels visible to this local identity.
+    pub fn subchannels(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+    ) -> crate::Result<Vec<Subchannel>> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let registry = self.registry.clone();
+        Ok(self
+            .replica(channel)?
+            .subchannels(me, &registry)
+            .into_values()
+            .collect())
+    }
+
+    /// Looks up one sub-channel visible to this local identity.
+    pub fn subchannel(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: &MsgId,
+    ) -> crate::Result<Subchannel> {
+        let registry = self.registry.clone();
+        self.replica(channel)?
+            .subchannels(me, &registry)
+            .remove(sub)
+            .ok_or(Error::UnknownSubchannel)
+    }
+
+    fn sub_admin(&mut self, me: &PublicKey, channel: &ChannelId) -> crate::Result<()> {
+        if self
+            .replica(channel)?
+            .members()
+            .get(me)
+            .is_some_and(|m| m.role == Role::Admin)
+        {
+            Ok(())
+        } else {
+            Err(Reject::Role.into())
+        }
+    }
+
+    /// Announces a sub-channel. Only a group channel administrator may write it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_subchannel(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        parent: Option<MsgId>,
+        name: String,
+        description: String,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
+        self.sub_admin(me, channel)?;
+        if let Some(parent) = &parent {
+            let parent = self.subchannel(me, channel, parent)?;
+            if parent.archived {
+                return Err(Error::ArchivedSubchannel);
+            }
+            if parent.depth >= subchannel::MAX_DEPTH {
+                return Err(airc_proto::Error::Invalid("sub-channel is too deeply nested").into());
+            }
+        }
+        let body = Body::Subchannel(SubOp::Create {
+            parent,
+            name,
+            description,
+        });
+        self.author(me, channel, body, Some(idem), now_ms)
+    }
+
+    /// Changes one sub-channel field under the current membership.
+    pub fn edit_subchannel(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: &MsgId,
+        change: SubChange,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
+        self.sub_admin(me, channel)?;
+        let state = self.subchannel(me, channel, sub)?;
+        let body = Body::Subchannel(SubOp::Edit {
+            sub: sub.clone(),
+            previous: state.revision(&change).clone(),
+            change,
+        });
+        self.author(me, channel, body, Some(idem), now_ms)
+    }
+
+    /// Replaces the local identity's subscription patterns for a group channel.
+    pub fn set_subscriptions(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        patterns: BTreeSet<String>,
+    ) -> crate::Result<()> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        if self.replica(channel)?.is_direct() {
+            return Err(airc_proto::Error::Invalid("subscription in a direct channel").into());
+        }
+        if patterns.len() > subchannel::MAX_PATTERNS {
+            return Err(airc_proto::Error::Invalid("too many subscription patterns").into());
+        }
+        for pattern in &patterns {
+            subchannel::validate_pattern(pattern)?;
+        }
+        self.store_subscription(me.clone(), channel.clone(), patterns);
+        Ok(())
+    }
+
+    fn store_subscription(
+        &mut self,
+        identity: PublicKey,
+        channel: ChannelId,
+        patterns: BTreeSet<String>,
+    ) {
+        let key = (identity.clone(), channel.clone());
+        let changed = if patterns.is_empty() {
+            self.subscriptions.remove(&key).is_some()
+        } else {
+            self.subscriptions.insert(key, patterns.clone()).as_ref() != Some(&patterns)
+        };
+        if changed {
+            self.stored.push(Stored::Subscription {
+                identity,
+                channel,
+                patterns,
+            });
+        }
+    }
+
+    /// Stored subscription patterns for this identity and group channel.
+    pub fn subscriptions(&self, me: &PublicKey, channel: &ChannelId) -> BTreeSet<String> {
+        self.subscriptions
+            .get(&(me.clone(), channel.clone()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn interest(
+        subscriptions: &BTreeMap<(PublicKey, ChannelId), BTreeSet<String>>,
+        replica: &mut Channel,
+        channel: &ChannelId,
+        registry: &Registry,
+    ) -> BTreeSet<MsgId> {
+        let mut subscribed = BTreeSet::new();
+        for ((reader, scope), patterns) in subscriptions {
+            if scope == channel && replica.has_member(reader) {
+                subscribed.extend(
+                    replica
+                        .subchannels(reader, registry)
+                        .into_iter()
+                        .filter_map(|(id, sub)| {
+                            patterns
+                                .iter()
+                                .any(|p| subchannel::matches_pattern(p, &sub))
+                                .then_some(id)
+                        }),
+                );
+            }
+        }
+        subscribed
+    }
+
     // ---- reading ----------------------------------------------------------
 
     /// Valid entries of `channel` that `me` holds the key for, after read
@@ -1178,6 +1480,21 @@ impl Node {
         after: u64,
         limit: usize,
     ) -> crate::Result<Vec<Item>> {
+        self.read_in(me, channel, None, after, limit)
+    }
+
+    /// Reads one stream with positions independent of other streams.
+    pub fn read_in(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        after: u64,
+        limit: usize,
+    ) -> crate::Result<Vec<Item>> {
+        if let Some(sub) = sub {
+            self.subchannel(me, channel, sub)?;
+        }
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
         let (owner, agent) = (&local.owner, local.agent);
         let replica = self
@@ -1185,7 +1502,17 @@ impl Node {
             .get_mut(channel)
             .ok_or(Error::UnknownChannel)?;
         let items = replica
-            .read(me, agent, after, limit, &self.registry)
+            .read(
+                Reader {
+                    identity: me,
+                    owner,
+                    agent,
+                },
+                sub,
+                after,
+                limit,
+                &self.registry,
+            )
             .into_iter()
             .map(|(position, id, body, hops)| {
                 let envelope = replica
@@ -1213,17 +1540,33 @@ impl Node {
     /// Moves the read cursor of `me` in `channel` forward to `position`. A
     /// position behind the cursor is ignored.
     pub fn ack(&mut self, me: &PublicKey, channel: &ChannelId, position: u64) {
+        self.ack_in(me, channel, None, position);
+    }
+
+    /// Advances the read cursor of one stream.
+    pub fn ack_in(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        position: u64,
+    ) {
         let cursor = self
             .cursors
-            .entry((me.clone(), channel.clone()))
+            .entry((me.clone(), channel.clone(), sub.cloned()))
             .or_insert(0);
         *cursor = (*cursor).max(position);
     }
 
     /// Read cursor of `me` in `channel`.
     pub fn cursor(&self, me: &PublicKey, channel: &ChannelId) -> u64 {
+        self.cursor_in(me, channel, None)
+    }
+
+    /// Reads the cursor of one stream.
+    pub fn cursor_in(&self, me: &PublicKey, channel: &ChannelId, sub: Option<&MsgId>) -> u64 {
         self.cursors
-            .get(&(me.clone(), channel.clone()))
+            .get(&(me.clone(), channel.clone(), sub.cloned()))
             .copied()
             .unwrap_or(0)
     }
@@ -1656,6 +1999,7 @@ impl Node {
             }
         }
         let identities = self.peers.get(from).cloned().unwrap_or_default();
+        let mut peer_interest = BTreeMap::new();
         let mut out = Vec::new();
         // A peer that has not yet opened a direct channel cannot summarize it.
         let mut unopened: Vec<Summary> = Vec::new();
@@ -1678,6 +2022,9 @@ impl Node {
                     .map(|c| Wire::Envelopes(c.to_vec())),
             );
             if replica.shared_with(&identities) {
+                if !summary.subscribed.is_empty() {
+                    peer_interest.insert(summary.channel.clone(), summary.subscribed.clone());
+                }
                 for (author, fork) in replica.forks() {
                     if summary.forks.get(author).is_none_or(|seq| *seq > fork.seq) {
                         out.push(Wire::Fork {
@@ -1687,6 +2034,11 @@ impl Node {
                     }
                 }
             }
+        }
+        if peer_interest.is_empty() {
+            self.peer_subscriptions.remove(from);
+        } else {
+            self.peer_subscriptions.insert(from.clone(), peer_interest);
         }
         if !reply {
             out.push(self.sync_message(from, true, now_ms)?);
@@ -1701,6 +2053,15 @@ impl Node {
             return;
         };
         let channel = verified.envelope.channel.clone();
+        if let Some(sub) = &verified.envelope.sub
+            && metered.is_some()
+            && self.channels.get_mut(&channel).is_none_or(|replica| {
+                !Self::interest(&self.subscriptions, replica, &channel, &self.registry)
+                    .contains(sub)
+            })
+        {
+            return;
+        }
         // The owner whose allowance the envelope counts against. An entry
         // of a non-member is not metered: it is refused or held back, and
         // the number held back is bounded.
@@ -1786,8 +2147,17 @@ impl Node {
             }
             let mut readable: Vec<Signed<Envelope>> = Vec::new();
             for id in ids {
-                if identities.iter().any(|i| replica.sent_to(i, id)) {
-                    readable.extend(replica.entry(id).map(|e| e.signed.clone()));
+                let Some(entry) = replica.entry(id) else {
+                    continue;
+                };
+                let wanted = entry.envelope.sub.as_ref().is_none_or(|sub| {
+                    self.peer_subscriptions
+                        .get(peer)
+                        .and_then(|channels| channels.get(channel))
+                        .is_some_and(|subs| subs.contains(sub))
+                });
+                if wanted && identities.iter().any(|i| replica.sent_to(i, id)) {
+                    readable.extend(replica.entry(id).map(|entry| entry.signed.clone()));
                 }
             }
             for chunk in readable.chunks(limits::MAX_BATCH) {
@@ -1848,10 +2218,14 @@ impl Node {
         let identities = self.peers.get(peer).cloned().unwrap_or_default();
         let summaries = self
             .channels
-            .values_mut()
-            .filter_map(|replica| {
-                (replica.awaiting_genesis() || replica.shared_with(&identities))
-                    .then(|| replica.summary())
+            .iter_mut()
+            .filter_map(|(channel, replica)| {
+                (replica.awaiting_genesis() || replica.shared_with(&identities)).then(|| {
+                    let mut summary = replica.summary();
+                    summary.subscribed =
+                        Self::interest(&self.subscriptions, replica, channel, &self.registry);
+                    summary
+                })
             })
             .collect();
         Ok(Wire::Sync {

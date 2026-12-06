@@ -30,6 +30,13 @@ source: crates/cli/tests/cli.rs
     "peer_list": "{peers: [Peer]}",
     "status": "Status",
     "stop": "{}",
+    "subchannel_archive": "Written",
+    "subchannel_create": "Written",
+    "subchannel_describe": "Written",
+    "subchannel_list": "{subchannels: [Subchannel]}",
+    "subchannel_rename": "Written",
+    "subchannel_subscribe": "Subscriptions",
+    "subchannel_subscriptions": "Subscriptions",
     "task_cancel": "Written",
     "task_list": "{tasks: [Task]}",
     "task_progress": "Written",
@@ -440,6 +447,220 @@ source: crates/cli/tests/cli.rs
         "type": "object"
       },
       {
+        "description": "Announces a sub-channel. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "description": "Description shown in the listing.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "One component of its name.",
+            "type": "string"
+          },
+          "op": {
+            "const": "subchannel_create",
+            "type": "string"
+          },
+          "parent": {
+            "default": null,
+            "description": "Parent announcement token, if nested.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "name"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists sub-channels. Result: `{\"subchannels\":[Subchannel]}`.",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "subchannel_list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Renames a sub-channel. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "New name component.",
+            "type": "string"
+          },
+          "op": {
+            "const": "subchannel_rename",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "sub",
+          "name"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Updates the description of a sub-channel. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "description": {
+            "description": "New description.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "subchannel_describe",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "sub",
+          "description"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Archives or reopens a sub-channel. Result: [`Written`].",
+        "properties": {
+          "archived": {
+            "description": "Whether to archive the sub-channel.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "subchannel_archive",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "sub",
+          "archived"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Replaces subscriptions. Result: [`Subscriptions`].",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "subchannel_subscribe",
+            "type": "string"
+          },
+          "patterns": {
+            "default": [],
+            "description": "Exact paths or wildcard patterns. An empty list removes all.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists subscriptions. Result: [`Subscriptions`].",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "subchannel_subscriptions",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Posts a message. Result: [`Written`].",
         "properties": {
           "channel": {
@@ -469,6 +690,13 @@ source: crates/cli/tests/cli.rs
           "reply_to": {
             "default": null,
             "description": "Message this one replies to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent for the main channel.",
             "type": [
               "string",
               "null"
@@ -562,6 +790,13 @@ source: crates/cli/tests/cli.rs
           "op": {
             "const": "message_read",
             "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent for the main channel.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "wait_ms": {
             "default": 0,
@@ -1097,6 +1332,13 @@ source: crates/cli/tests/cli.rs
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent for the main channel.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1196,7 +1438,7 @@ source: crates/cli/tests/cli.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, or `contract`.",
+              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
               "type": "string"
             },
             "mentions": {
@@ -1218,6 +1460,13 @@ source: crates/cli/tests/cli.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sub": {
+              "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
               "type": [
                 "string",
                 "null"
@@ -1763,7 +2012,7 @@ source: crates/cli/tests/cli.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, or `contract`.",
+              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
               "type": "string"
             },
             "mentions": {
@@ -1785,6 +2034,13 @@ source: crates/cli/tests/cli.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sub": {
+              "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
               "type": [
                 "string",
                 "null"
@@ -1952,6 +2208,69 @@ source: crates/cli/tests/cli.rs
       "title": "Status",
       "type": "object"
     },
+    "Subchannel": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Resolved sub-channel metadata.",
+      "properties": {
+        "archived": {
+          "description": "Whether this sub-channel or an ancestor is archived.",
+          "type": "boolean"
+        },
+        "description": {
+          "description": "Description.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Message token of its announcement.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Name component.",
+          "type": "string"
+        },
+        "parent": {
+          "description": "Parent announcement token, if nested.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Dotted subscription path, if the sub-channel won its name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "archived"
+      ],
+      "title": "Subchannel",
+      "type": "object"
+    },
+    "Subscriptions": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Subscription settings for the local identity.",
+      "properties": {
+        "patterns": {
+          "description": "Sorted subscription patterns.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "patterns"
+      ],
+      "title": "Subscriptions",
+      "type": "object"
+    },
     "Task": {
       "$defs": {
         "Message": {
@@ -1984,7 +2303,7 @@ source: crates/cli/tests/cli.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, or `contract`.",
+              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
               "type": "string"
             },
             "mentions": {
@@ -2006,6 +2325,13 @@ source: crates/cli/tests/cli.rs
             },
             "refers_to": {
               "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sub": {
+              "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
               "type": [
                 "string",
                 "null"

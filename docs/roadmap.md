@@ -22,7 +22,6 @@ This document replaces the build order that was in `architecture.md`. Phases are
 |---|---|---|
 | Operation across the internet and NAT | Tested between daemons on one machine only, through loopback and a relay | Network test of phase 1, still open |
 | Orchestration primitives | Arbiter-mode leases are implemented. Votes and quorum mode are designed | Phase 8 |
-| Sub-channels | Designed, not built | Phase 5 |
 | Delivery without overlapping uptime | No mailbox | Phase 6 |
 | Humans as participants | Command line only | Phase 7 |
 | History a peer must keep | Every peer stores and replays every entry of its channels | Phase 6 |
@@ -133,7 +132,7 @@ Design: [subchannels.md](subchannels.md).
 
 Exit criteria: a member subscribed to `name.*` receives a sub-channel created afterwards; an unsubscribed member receives none of its entries and all of its announcements; a member subscribing later reads every earlier entry its keys cover.
 
-Decisions due before this phase: who may create and archive; whether contract entries follow subscription.
+State: implemented. Only channel admins manage sub-channel metadata. Coordination entries and sub-channel announcements stay on the main channel. Node simulation and CLI process tests cover future wildcard matches, unsubscribed mention notices, and late history. Envelope version 5 defines sub-channel control bodies. Sync version 4 carries subscription IDs. Journal version 6 stores local subscriptions.
 
 ## Phase 6: mailbox
 

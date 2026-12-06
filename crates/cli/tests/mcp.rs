@@ -155,6 +155,13 @@ fn the_server_follows_the_protocol() {
             "status",
             "channels",
             "members",
+            "subchannels",
+            "create_subchannel",
+            "rename_subchannel",
+            "describe_subchannel",
+            "archive_subchannel",
+            "subscribe_subchannels",
+            "subchannel_subscriptions",
             "read",
             "ack",
             "wait",
@@ -262,6 +269,38 @@ fn the_server_follows_the_protocol() {
     mcp.write(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {} }));
     assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
     assert_eq!(mcp.close(), 0);
+}
+
+#[test]
+fn subchannel_tools_share_the_command_lines_streams() {
+    let mut party = Party::new("m-sub");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "ops"]), "channel");
+    let mut mcp = Mcp::start(&party);
+    let args = json!({
+        "channel": channel, "name": "build",
+        "idem": "00000000000000000000000000000020"
+    });
+    let sub = text(&mcp.call("create_subchannel", args.clone()), "id");
+    assert_eq!(text(&mcp.call("create_subchannel", args), "id"), sub);
+    let listed = mcp.call("subchannels", json!({ "channel": channel }));
+    assert_eq!(listed["subchannels"][0]["path"], "build");
+    assert!(listed["_notice"].is_string());
+    let written = mcp.call(
+        "send",
+        json!({ "channel": channel, "sub": sub, "text": "artifact ready" }),
+    );
+    let read = mcp.call(
+        "read",
+        json!({ "channel": channel, "sub": sub, "ack": true }),
+    );
+    assert_eq!(read["items"][0]["id"], written["id"]);
+    assert_eq!(read["items"][0]["text"], "artifact ready");
+    assert_eq!(read["cursor"], 1);
+    let listed = party.json(&["message", "read", &channel, "--sub", &sub]);
+    assert_eq!(listed["items"], json!([]));
+    assert_eq!(mcp.close(), 0);
+    party.stop();
 }
 
 #[test]

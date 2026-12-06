@@ -10,7 +10,7 @@ use crate::{
 
 /// Version of the peer-to-peer message format. It is the first byte of every
 /// datagram.
-pub const WIRE_VERSION: u8 = 3;
+pub const WIRE_VERSION: u8 = 4;
 
 /// What a peer holds of one author's log in one channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -33,6 +33,8 @@ pub struct Summary {
     pub have: Vec<AuthorLog>,
     /// Earliest proven fork position for each known forked author.
     pub forks: std::collections::BTreeMap<PublicKey, u64>,
+    /// Sub-channel IDs the sender wishes to receive.
+    pub subscribed: std::collections::BTreeSet<MsgId>,
 }
 
 /// Request to be admitted to a group channel, sent to the endpoint of a

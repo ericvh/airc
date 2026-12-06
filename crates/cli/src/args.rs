@@ -102,6 +102,9 @@ pub(crate) enum Command {
     /// Create channels and manage their members.
     #[command(subcommand)]
     Channel(ChannelCommand),
+    /// Announce, inspect, and subscribe to sub-channels.
+    #[command(subcommand)]
+    Subchannel(SubchannelCommand),
     /// Send and read messages.
     #[command(subcommand)]
     Message(MessageCommand),
@@ -539,11 +542,78 @@ pub(crate) enum ChannelCommand {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum SubchannelCommand {
+    /// Announce a sub-channel in a group.
+    Create {
+        /// Group channel token.
+        channel: String,
+        /// Name component.
+        name: String,
+        /// Parent announcement token.
+        #[arg(long)]
+        parent: Option<String>,
+        /// Description shown in the listing.
+        #[arg(long, default_value = "")]
+        description: String,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// List sub-channels and their current paths.
+    List {
+        /// Group channel token.
+        channel: String,
+    },
+    /// Rename a sub-channel.
+    Rename {
+        #[command(flatten)]
+        scope: SubchannelEdit,
+        /// New name component.
+        name: String,
+    },
+    /// Change a sub-channel's description.
+    Describe {
+        #[command(flatten)]
+        scope: SubchannelEdit,
+        /// New description.
+        description: String,
+    },
+    /// Archive a sub-channel and its descendants.
+    Archive(SubchannelEdit),
+    /// Reopen a sub-channel.
+    Reopen(SubchannelEdit),
+    /// Replace subscriptions with exact paths or wildcard patterns.
+    Subscribe {
+        /// Group channel token.
+        channel: String,
+        /// Patterns such as 'projects.*'. Omit all patterns to clear the list.
+        patterns: Vec<String>,
+    },
+    /// List the subscription patterns for a group.
+    Subscriptions {
+        /// Group channel token.
+        channel: String,
+    },
+}
+
+#[derive(Args)]
+pub(crate) struct SubchannelEdit {
+    /// Group channel token.
+    pub(crate) channel: String,
+    /// Sub-channel announcement token.
+    pub(crate) sub: String,
+    #[command(flatten)]
+    pub(crate) idem: Idem,
+}
+
+#[derive(Subcommand)]
 pub(crate) enum MessageCommand {
     /// Post a message to a channel.
     Send {
         /// Channel token.
         channel: String,
+        /// Sub-channel announcement token.
+        #[arg(long, value_name = "SUBCHANNEL")]
+        sub: Option<String>,
         /// Message text. '-' reads it from stdin.
         #[arg(required_unless_present = "batch")]
         text: Option<String>,
@@ -573,6 +643,9 @@ pub(crate) enum MessageCommand {
     Read {
         /// Channel token.
         channel: String,
+        /// Sub-channel announcement token.
+        #[arg(long, value_name = "SUBCHANNEL")]
+        sub: Option<String>,
         /// Read after this position instead of the cursor.
         #[arg(long, value_name = "POSITION")]
         after: Option<u64>,
@@ -608,6 +681,9 @@ pub(crate) enum MessageCommand {
     Ack {
         /// Channel token.
         channel: String,
+        /// Sub-channel announcement token.
+        #[arg(long, value_name = "SUBCHANNEL")]
+        sub: Option<String>,
         /// Position to move to.
         position: u64,
     },

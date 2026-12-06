@@ -250,6 +250,7 @@ fn batch(client: &mut Client, fixed: &Value, mode: Mode, quiet: bool) -> Result<
 fn follow(
     client: &mut Client,
     channel: String,
+    sub: Option<String>,
     mut after: Option<u64>,
     limit: usize,
     ack: bool,
@@ -259,6 +260,7 @@ fn follow(
     loop {
         let messages: api::Messages = client.call_as(&Request::MessageRead {
             channel: channel.clone(),
+            sub: sub.clone(),
             after,
             limit: Some(limit),
             wait_ms: 30_000,
@@ -669,19 +671,132 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 })?,
             ),
         },
+        Command::Subchannel(command) => match command {
+            SubchannelCommand::Create {
+                channel,
+                name,
+                parent,
+                description,
+                idem,
+            } => written(
+                "Announced",
+                call(Request::SubchannelCreate {
+                    channel,
+                    name,
+                    parent,
+                    description,
+                    idem: idem.idem,
+                })?,
+            ),
+            SubchannelCommand::List { channel } => {
+                let value = call(Request::SubchannelList { channel })?;
+                let subchannels: Vec<api::Subchannel> = list(&value, "subchannels")?;
+                Ok(Output {
+                    plain: records(subchannels.iter().map(|sub| {
+                        vec![
+                            sub.id.clone(),
+                            optional(sub.parent.as_deref()),
+                            optional(sub.path.as_deref()),
+                            yes(sub.archived).to_owned(),
+                            field(&sub.name),
+                            field(&sub.description),
+                        ]
+                    })),
+                    text: subchannels
+                        .iter()
+                        .map(|sub| {
+                            format!(
+                                "{}  {}{}{}",
+                                sub.id,
+                                label(sub.path.as_deref().unwrap_or(&sub.name)),
+                                if sub.archived { "  [archived]" } else { "" },
+                                if sub.description.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("  {}", label(&sub.description))
+                                }
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    value,
+                })
+            }
+            SubchannelCommand::Rename { scope, name } => written(
+                "Renamed with",
+                call(Request::SubchannelRename {
+                    channel: scope.channel,
+                    sub: scope.sub,
+                    name,
+                    idem: scope.idem.idem,
+                })?,
+            ),
+            SubchannelCommand::Describe { scope, description } => written(
+                "Updated with",
+                call(Request::SubchannelDescribe {
+                    channel: scope.channel,
+                    sub: scope.sub,
+                    description,
+                    idem: scope.idem.idem,
+                })?,
+            ),
+            SubchannelCommand::Archive(_) | SubchannelCommand::Reopen(_) => {
+                let archived = matches!(command, SubchannelCommand::Archive(_));
+                let (SubchannelCommand::Archive(scope) | SubchannelCommand::Reopen(scope)) =
+                    command
+                else {
+                    unreachable!();
+                };
+                written(
+                    if archived {
+                        "Archived with"
+                    } else {
+                        "Reopened with"
+                    },
+                    call(Request::SubchannelArchive {
+                        channel: scope.channel,
+                        sub: scope.sub,
+                        archived,
+                        idem: scope.idem.idem,
+                    })?,
+                )
+            }
+            SubchannelCommand::Subscribe { .. } | SubchannelCommand::Subscriptions { .. } => {
+                let request = match command {
+                    SubchannelCommand::Subscribe { channel, patterns } => {
+                        Request::SubchannelSubscribe { channel, patterns }
+                    }
+                    SubchannelCommand::Subscriptions { channel } => {
+                        Request::SubchannelSubscriptions { channel }
+                    }
+                    _ => unreachable!(),
+                };
+                let value = call(request)?;
+                let patterns: Vec<String> = list(&value, "patterns")?;
+                let text = patterns.join("\n");
+                Ok(Output {
+                    plain: records(patterns.into_iter().map(|pattern| vec![pattern])),
+                    text,
+                    value,
+                })
+            }
+        },
         Command::Message(command) => match command {
             MessageCommand::Send {
                 channel,
+                sub,
                 batch: Batch { batch: true },
                 ..
-            } => batch(
-                &mut Client::connect(&paths)?,
-                &json!({ "op": "message_send", "channel": channel }),
-                mode,
-                quiet,
-            ),
+            } => {
+                let mut fixed = json!({ "op": "message_send", "channel": channel });
+                if let Some(sub) = sub {
+                    fixed["sub"] = sub.into();
+                }
+                batch(&mut Client::connect(&paths)?, &fixed, mode, quiet)
+            }
             MessageCommand::Send {
                 channel,
+                sub,
                 text,
                 mention,
                 reply_to,
@@ -691,6 +806,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 "Sent",
                 call(Request::MessageSend {
                     channel,
+                    sub,
                     text: text_argument(text.unwrap_or_default())?,
                     mentions: mention,
                     reply_to,
@@ -716,6 +832,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             }
             MessageCommand::Read {
                 channel,
+                sub,
                 after,
                 limit,
                 ack,
@@ -724,6 +841,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             } => follow(
                 &mut Client::connect(&paths)?,
                 channel,
+                sub,
                 after,
                 limit,
                 ack,
@@ -731,6 +849,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             ),
             MessageCommand::Read {
                 channel,
+                sub,
                 after,
                 limit,
                 wait,
@@ -740,6 +859,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             } => {
                 let value = call(Request::MessageRead {
                     channel,
+                    sub,
                     after,
                     limit: Some(limit),
                     wait_ms: wait.saturating_mul(1000),
@@ -774,8 +894,16 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     value,
                 })
             }
-            MessageCommand::Ack { channel, position } => {
-                let value = call(Request::MessageAck { channel, position })?;
+            MessageCommand::Ack {
+                channel,
+                sub,
+                position,
+            } => {
+                let value = call(Request::MessageAck {
+                    channel,
+                    sub,
+                    position,
+                })?;
                 Ok(Output {
                     plain: Some(value["cursor"].to_string()),
                     text: format!("Read cursor at {}", value["cursor"]),

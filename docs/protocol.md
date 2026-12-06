@@ -7,8 +7,8 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 4. An envelope of another version is refused.
-- Sync messages have their own version, 3, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
+- Envelope format version: 5. An envelope of another version is refused.
+- Sync messages have their own version, 4, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
 
@@ -42,7 +42,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version, currently 4 |
+| `version` | Envelope format version, currently 5 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -50,7 +50,7 @@ One entry in one author's log of one channel.
 | `control_prev` | The author's latest encrypted control entry before `seq`, if any |
 | `parents` | Entries the author had seen that nothing it held referred to; strictly ascending, at most 16 |
 | `auth` | ACL entries the author had seen; strictly ascending, at most 8. Empty in direct channels and on the genesis, required otherwise |
-| `sub` | Optional sub-channel the entry belongs to: the ID of the entry that announced it. Absent in direct channels, on ACL operations, and on key requests. (stateless) Reserved: nodes do not set or interpret it yet. See [subchannels.md](subchannels.md) |
+| `sub` | Optional sub-channel the entry belongs to: the ID of the entry that announced it. Present only on group content. (stateless) See [subchannels.md](subchannels.md) |
 | `timestamp_ms` | Author's clock; display order only |
 | `hops` | The author's claim of how many consecutive agent-authored entries end the reply chain here. See "Hop limit" |
 | `idem` | Optional 16-byte retry key |
@@ -128,7 +128,7 @@ Who works on a task is not a body of its own. It is a lease under a coordination
 
 ### Control entries
 
-`Acl`, `KeyRequest`, `Card`, and `Contract` are control entries (`Body::is_control`). A grant or extension names its request or renewal by ID, author, and sequence. Readers check the reference against the signed dependency when present. A fork proof invalidates any such dependency at or beyond the fork, including an entry the reader never held. A reader stops advancing derived lease state at an unread dependency whose validity is still possible.
+`Acl`, `KeyRequest`, `Card`, `Contract`, `Subchannel`, and `SubMention` are control entries (`Body::is_control`). A grant or extension names its request or renewal by ID, author, and sequence. Readers check the reference against the signed dependency when present. A fork proof invalidates any such dependency at or beyond the fork, including an entry the reader never held. A reader stops advancing derived lease state at an unread dependency whose validity is still possible.
 - Every envelope signs the preceding encrypted control entry in the author's log. A reader can check the continuity of the arbiter's control log across missing content. A missing or inconsistent control link leaves the state incomplete.
 
 - Every member and observer holds every key that protects control entries, whatever its history access (see `crypto.md`, "Read access").
@@ -196,7 +196,7 @@ A grant states which existing history the subject receives keys for.
 
 ## Sync
 
-Four messages (`Wire`), each sent as one datagram: the version byte (currently 3), then the canonical encoding.
+Four messages (`Wire`), each sent as one datagram: the version byte (currently 4), then the canonical encoding.
 
 | Message | Content |
 |---|---|
@@ -205,10 +205,10 @@ Four messages (`Wire`), each sent as one datagram: the version byte (currently 3
 | `Fork` | Two envelopes signed for one log position |
 | `Join` | A signed `JoinRequest`: channel, identity, KEM key, delegation chain, invitation secret, timestamp |
 
-- A summary lists, per author, the held positions as ranges and the ID of the entry at the highest held position. It lists the earliest proven fork position for each forked author. Peers send an earlier proof or one the recipient lacks.
+- A summary lists the sub-channel announcement IDs the sender wants to receive and, per author, the held positions as ranges and the ID at the highest held position. It lists the earliest proven fork position for each forked author. Peers send an earlier proof or one the recipient lacks.
 - On `Sync`, a peer records the identities whose bindings name the sending endpoint and are unexpired, sends the envelopes the sender lacks and may read, and answers with its own `Sync` unless `reply` is set. One exchange brings two peers that know each other's identities up to date; first contact takes two.
 - Where the sender's highest entry for an author differs from the entry held at that position, the whole held log of that author is sent, so the fork is found at its lowest position.
-- A newly stored envelope is forwarded at once to every connected endpoint that may read it.
+- A newly stored envelope is forwarded at once to connected endpoints that may read it and requested its sub-channel if tagged.
 - What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. This saves transfer and is not a confidentiality mechanism.
 - A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node. This reveals interest in the channel ID.
 - A direct channel is offered to the other member without being summarized by it, since that member cannot know of the channel before the first envelope.

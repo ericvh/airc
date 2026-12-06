@@ -9,8 +9,8 @@ use airc_net::PeerId;
 use airc_net::iroh::{Config, Relays, Transport};
 use airc_node::{Item, Node};
 use airc_proto::{
-    AclOp, Body, ChannelId, Content, HistoryAccess, IdemKey, Mention, MentionTarget, Observer,
-    ParticipantKind, TransportKind,
+    AclOp, Body, ChannelId, Content, HistoryAccess, IdemKey, Mention, MentionTarget, MsgId,
+    Observer, ParticipantKind, SubChange, SubOp, TransportKind,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -101,12 +101,12 @@ impl From<airc_node::Error> for api::Error {
         let (code, retryable) = match &error {
             E::UnknownChannel => ("unknown_channel", false),
             E::Rejected(airc_node::Reject::Chain) => ("delegation", false),
-            E::Rejected(_) => ("rejected", false),
+            E::Rejected(_) | E::ArchivedSubchannel => ("rejected", false),
             // Both clear once more of the channel has arrived.
             E::NotSynced => ("not_synced", true),
             E::NoKey => ("no_key", true),
             E::HopLimit => ("hop_limit", false),
-            E::UnknownContract | E::NoLease => ("not_found", false),
+            E::UnknownContract | E::NoLease | E::UnknownSubchannel => ("not_found", false),
             E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
             E::Proto(_) => ("invalid_argument", false),
             E::UnknownIdentity | E::Crypto(_) => ("internal", false),
@@ -179,11 +179,10 @@ fn result<T: serde::Serialize>(value: T) -> Result<Value, api::Error> {
     serde_json::to_value(value).map_err(|e| api::Error::new("internal", e.to_string()))
 }
 
-fn mentions(content: &Content) -> Vec<String> {
-    content
-        .mentions
-        .iter()
-        .filter_map(|m| match &m.target {
+fn mention_strings<'a>(targets: impl IntoIterator<Item = &'a MentionTarget>) -> Vec<String> {
+    targets
+        .into_iter()
+        .filter_map(|target| match target {
             MentionTarget::Identity(key) | MentionTarget::Owner(key) => Some(text::identity(key)),
             MentionTarget::Everyone => None,
         })
@@ -276,6 +275,10 @@ fn message_out(item: &Item) -> api::Message {
     api::Message {
         position: item.position,
         id: text::message(&item.id),
+        sub: match &item.body {
+            Body::SubMention { sub, .. } => Some(text::message(sub)),
+            _ => item.envelope.sub.as_ref().map(text::message),
+        },
         author: text::identity(&item.envelope.author),
         owner: text::identity(&item.owner),
         author_kind: kind_out(item.kind),
@@ -292,7 +295,12 @@ fn message_out(item: &Item) -> api::Message {
 /// Kind, text, reference, and mentions of a decrypted body.
 fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) {
     let content = |kind, c: &Content, refers: Option<&airc_proto::MsgId>| {
-        (kind, c.text.clone(), refers.map(text::message), mentions(c))
+        (
+            kind,
+            c.text.clone(),
+            refers.map(text::message),
+            mention_strings(c.mentions.iter().map(|m| &m.target)),
+        )
     };
     match body {
         Body::Chat {
@@ -364,6 +372,33 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
             };
             ("contract", text, refers.map(text::message), vec![])
         }
+        Body::Subchannel(op) => {
+            let (text, refers) = match op {
+                SubOp::Create { name, parent, .. } => {
+                    (format!("created sub-channel '{name}'"), parent.as_ref())
+                }
+                SubOp::Edit { sub, change, .. } => {
+                    let text = match change {
+                        SubChange::Rename(name) => format!("renamed sub-channel to '{name}'"),
+                        SubChange::Describe(_) => "described sub-channel".to_owned(),
+                        SubChange::Archive(true) => "archived sub-channel".to_owned(),
+                        SubChange::Archive(false) => "reopened sub-channel".to_owned(),
+                    };
+                    (text, Some(sub))
+                }
+            };
+            ("subchannel", text, refers.map(text::message), vec![])
+        }
+        Body::SubMention {
+            sub,
+            source,
+            targets,
+        } => (
+            "sub_mention",
+            format!("mentioned in sub-channel {}", text::message(sub)),
+            Some(text::message(source)),
+            mention_strings(targets),
+        ),
         Body::Sealed(_) => ("sealed", String::new(), None, vec![]),
     }
 }
@@ -569,11 +604,12 @@ impl Shared {
         &self,
         core: &mut Core,
         id: &ChannelId,
+        sub: Option<&MsgId>,
         after: Option<u64>,
         limit: usize,
     ) -> Result<Vec<api::Message>, api::Error> {
-        let after = after.unwrap_or_else(|| core.node.cursor(&self.me, id));
-        let items = core.node.read(&self.me, id, after, limit)?;
+        let after = after.unwrap_or_else(|| core.node.cursor_in(&self.me, id, sub));
+        let items = core.node.read_in(&self.me, id, sub, after, limit)?;
         Ok(items.iter().map(message_out).collect())
     }
 
@@ -783,12 +819,43 @@ impl Shared {
         Self::written(&written, id)
     }
 
-    fn ack(&self, core: &mut Core, id: &ChannelId, position: u64) -> Result<u64, api::Error> {
-        core.node.ack(&self.me, id, position);
-        let cursor = core.node.cursor(&self.me, id);
-        core.saved.cursors.insert(text::channel(id), cursor);
+    fn ack(
+        &self,
+        core: &mut Core,
+        id: &ChannelId,
+        sub: Option<&MsgId>,
+        position: u64,
+    ) -> Result<u64, api::Error> {
+        core.node.ack_in(&self.me, id, sub, position);
+        let cursor = core.node.cursor_in(&self.me, id, sub);
+        let channel = text::channel(id);
+        if let Some(sub) = sub {
+            core.saved
+                .sub_cursors
+                .entry(channel)
+                .or_default()
+                .insert(text::message(sub), cursor);
+        } else {
+            core.saved.cursors.insert(channel, cursor);
+        }
         core.saved.store(&self.paths)?;
         Ok(cursor)
+    }
+
+    fn edit_subchannel(
+        &self,
+        channel_token: &str,
+        sub_token: &str,
+        change: SubChange,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        let id = channel(channel_token)?;
+        let sub = message(sub_token)?;
+        let written =
+            self.core()
+                .node
+                .edit_subchannel(&self.me, &id, &sub, change, idem(key)?, now())?;
+        Self::written(&written, &id)
     }
 
     async fn handle(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
@@ -1082,21 +1149,113 @@ impl Shared {
                 let written = self.core().node.leave(me, &id, key, now())?;
                 Self::written(&written, &id)
             }
+            Request::SubchannelCreate {
+                channel: token,
+                parent,
+                name,
+                description,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let parent = parent.as_deref().map(message).transpose()?;
+                let written = self.core().node.create_subchannel(
+                    me,
+                    &id,
+                    parent,
+                    name,
+                    description,
+                    idem(key.as_deref())?,
+                    now(),
+                )?;
+                Self::written(&written, &id)
+            }
+            Request::SubchannelList { channel: token } => {
+                let id = channel(&token)?;
+                let subchannels: Vec<_> = self
+                    .core()
+                    .node
+                    .subchannels(me, &id)?
+                    .into_iter()
+                    .map(|sub| api::Subchannel {
+                        id: text::message(&sub.id),
+                        parent: sub.parent.as_ref().map(text::message),
+                        name: sub.name,
+                        path: sub.path,
+                        description: sub.description,
+                        archived: sub.archived,
+                    })
+                    .collect();
+                Ok(json!({ "subchannels": subchannels }))
+            }
+            Request::SubchannelRename {
+                channel,
+                sub,
+                name,
+                idem,
+            } => self.edit_subchannel(&channel, &sub, SubChange::Rename(name), idem.as_deref()),
+            Request::SubchannelDescribe {
+                channel,
+                sub,
+                description,
+                idem,
+            } => self.edit_subchannel(
+                &channel,
+                &sub,
+                SubChange::Describe(description),
+                idem.as_deref(),
+            ),
+            Request::SubchannelArchive {
+                channel,
+                sub,
+                archived,
+                idem,
+            } => self.edit_subchannel(
+                &channel,
+                &sub,
+                SubChange::Archive(archived),
+                idem.as_deref(),
+            ),
+            Request::SubchannelSubscribe {
+                channel: token,
+                patterns,
+            } => {
+                let id = channel(&token)?;
+                let mut core = self.core();
+                core.node
+                    .set_subscriptions(me, &id, patterns.into_iter().collect())?;
+                result(api::Subscriptions {
+                    patterns: core.node.subscriptions(me, &id),
+                })
+            }
+            Request::SubchannelSubscriptions { channel: token } => {
+                let id = channel(&token)?;
+                let mut core = self.core();
+                core.node.members(&id)?;
+                result(api::Subscriptions {
+                    patterns: core.node.subscriptions(me, &id),
+                })
+            }
             Request::MessageSend {
                 channel: token,
+                sub,
                 text: body,
                 mentions,
                 reply_to,
                 idem: key,
             } => {
                 let id = channel(&token)?;
+                let sub = sub.as_deref().map(message).transpose()?;
                 let content = content(body, &mentions)?;
                 let reply_to = reply_to.as_deref().map(message).transpose()?;
                 let key = idem(key.as_deref())?;
-                let written = self
-                    .core()
-                    .node
-                    .send(me, &id, content, reply_to, key, now())?;
+                let written = self.core().node.author_in(
+                    me,
+                    &id,
+                    sub.as_ref(),
+                    Body::Chat { content, reply_to },
+                    Some(key),
+                    now(),
+                )?;
                 Self::written(&written, &id)
             }
             Request::MessageDm {
@@ -1118,6 +1277,7 @@ impl Shared {
             }
             Request::MessageRead {
                 channel: token,
+                sub,
                 after,
                 limit,
                 wait_ms,
@@ -1125,6 +1285,7 @@ impl Shared {
                 max_bytes,
             } => {
                 let id = channel(&token)?;
+                let sub = sub.as_deref().map(message).transpose()?;
                 if limit == Some(0) {
                     return Err(api::Error::argument("limit"));
                 }
@@ -1136,8 +1297,13 @@ impl Shared {
                     changed.as_mut().enable();
                     {
                         let mut core = self.core();
-                        let mut items =
-                            self.read(&mut core, &id, after, limit.unwrap_or(DEFAULT_LIMIT))?;
+                        let mut items = self.read(
+                            &mut core,
+                            &id,
+                            sub.as_ref(),
+                            after,
+                            limit.unwrap_or(DEFAULT_LIMIT),
+                        )?;
                         if !items.is_empty() || Instant::now() >= deadline {
                             if let Some(budget) = max_bytes {
                                 // The first entry is returned whatever its
@@ -1153,13 +1319,19 @@ impl Shared {
                                 }
                                 items.truncate(keep);
                             }
-                            let from = after.unwrap_or_else(|| core.node.cursor(me, &id));
+                            let from =
+                                after.unwrap_or_else(|| core.node.cursor_in(me, &id, sub.as_ref()));
                             let next = items.last().map_or(from, |last| last.position);
                             let cursor = match items.last() {
-                                Some(last) if ack => self.ack(&mut core, &id, last.position)?,
-                                _ => core.node.cursor(me, &id),
+                                Some(last) if ack => {
+                                    self.ack(&mut core, &id, sub.as_ref(), last.position)?
+                                }
+                                _ => core.node.cursor_in(me, &id, sub.as_ref()),
                             };
-                            let more = !core.node.read(me, &id, next, 1)?.is_empty();
+                            let more = !core
+                                .node
+                                .read_in(me, &id, sub.as_ref(), next, 1)?
+                                .is_empty();
                             return result(api::Messages {
                                 items,
                                 cursor,
@@ -1413,12 +1585,17 @@ impl Shared {
             }
             Request::MessageAck {
                 channel: token,
+                sub,
                 position,
             } => {
                 let id = channel(&token)?;
+                let sub = sub.as_deref().map(message).transpose()?;
                 let mut core = self.core();
                 core.node.members(&id)?;
-                let cursor = self.ack(&mut core, &id, position)?;
+                if let Some(sub) = &sub {
+                    core.node.subchannel(me, &id, sub)?;
+                }
+                let cursor = self.ack(&mut core, &id, sub.as_ref(), position)?;
                 Ok(json!({ "cursor": cursor }))
             }
         }
@@ -1506,6 +1683,15 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     for (token, position) in &saved.cursors {
         if let Some(id) = text::parse_channel(token) {
             node.ack(&me, &id, *position);
+        }
+    }
+    for (token, cursors) in &saved.sub_cursors {
+        if let Some(id) = text::parse_channel(token) {
+            for (sub, position) in cursors {
+                if let Some(sub) = text::parse_message(sub) {
+                    node.ack_in(&me, &id, Some(&sub), *position);
+                }
+            }
         }
     }
     for token in &saved.peers {

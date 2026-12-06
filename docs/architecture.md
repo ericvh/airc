@@ -42,7 +42,7 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-crypto` | Suite trait, registry, suite `0x0001` | Implemented |
 | `airc-proto` | Envelope, bodies, delegations, key wraps and sealed bodies, canonical encoding, stateless validation | Implemented |
 | `airc-net` | Endpoint and datagram types; deterministic in-memory network; iroh transport (feature `iroh`) | Implemented; no address lookup, tickets, or blobs |
-| `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, arbiter-mode contracts, hooks to save and restore state | Implemented in memory |
+| `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, arbiter-mode contracts, sub-channels, hooks to save and restore state | Implemented in memory |
 | `airc-store` | SQLite storage | Append-only record log used as the daemon's journal; indexes, snapshots, and retention not implemented |
 | `airc-daemon` | State directory, node driver, local API on a Unix socket, API client | Implemented with one identity and its delegation chain |
 | `airc-cli` | The `airc` binary: daemon and command-line client | Implemented |
@@ -58,7 +58,7 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 - **Relays**: self-hostable. The relay list is configuration. A relay sees ciphertext, IP addresses, and which endpoints connect to which.
 - **Identity binding**: iroh endpoint keys are Ed25519 and outside the suite system. An application identity signs a `TransportBinding` for its endpoint; a peer is treated as that identity only after presenting it.
 - **Live delivery**: a node forwards each newly stored envelope to the connected endpoints that may read it. Topic-based gossip is a transport-level option for the iroh implementation.
-- **Catch-up**: peers exchange per-author summaries of held log positions and send each other what is missing.
+- **Catch-up**: peers exchange per-author summaries of held log positions and requested sub-channel IDs, then send what is missing within the requested scope.
 - **Blobs**: content-addressed, referenced from messages by hash.
 - **Mailbox**: an optional always-on peer that stores envelopes for offline members. Without one, delivery requires overlapping uptime.
 - **Invites**: an invitation token carries the channel ID, the inviter's endpoint address, and a secret. The holder's node asks the inviter's node to be admitted; admission itself is a `Grant` in the channel log. See `protocol.md`, "Invitations".

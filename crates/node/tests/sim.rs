@@ -206,6 +206,159 @@ fn shared_channel(world: &mut World, names: &[&str]) -> (ChannelId, Vec<(PeerId,
 }
 
 #[test]
+fn subchannel_patterns_notify_unsubscribed_readers_and_allow_late_catch_up() {
+    let mut world = World::new(221);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol", "dan"]);
+    let [(a, alice), (b, bob), (c, carol), (d, dan)] = parties.as_slice() else {
+        unreachable!();
+    };
+    world
+        .node(b)
+        .set_subscriptions(bob, &channel, ["project.*".to_owned()].into())
+        .unwrap();
+    let parent = world
+        .node(a)
+        .create_subchannel(
+            alice,
+            &channel,
+            None,
+            "project".into(),
+            String::new(),
+            idem(30),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    assert!(
+        world
+            .node(b)
+            .subchannels(bob, &channel)
+            .unwrap()
+            .iter()
+            .any(|s| s.id == parent)
+    );
+    let sub = world
+        .node(a)
+        .create_subchannel(
+            alice,
+            &channel,
+            Some(parent.clone()),
+            "build".into(),
+            "Build logs".into(),
+            idem(31),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+
+    let message = Body::Chat {
+        content: Content {
+            text: "Build complete".into(),
+            mentions: vec![Mention {
+                target: MentionTarget::Identity(carol.clone()),
+                span: None,
+            }],
+            attachments: Vec::new(),
+        },
+        reply_to: None,
+    };
+    let first = world
+        .node(a)
+        .author_in(
+            alice,
+            &channel,
+            Some(&sub),
+            message.clone(),
+            Some(idem(32)),
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(
+        world
+            .node(a)
+            .author_in(alice, &channel, Some(&sub), message, Some(idem(32)), NOW,)
+            .unwrap(),
+        first
+    );
+    world.settle();
+    assert_eq!(
+        world
+            .node(b)
+            .read_in(bob, &channel, Some(&sub), 0, 10)
+            .unwrap()[0]
+            .id,
+        first
+    );
+    assert!(world.node(c).export(&channel, &first).is_none());
+    assert!(world.node(d).export(&channel, &first).is_none());
+    let notices: Vec<_> = world
+        .node(c)
+        .read(carol, &channel, 0, 20)
+        .unwrap()
+        .into_iter()
+        .filter(|item| matches!(item.body, Body::SubMention { .. }))
+        .collect();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].addressed);
+    assert_eq!(notices[0].body.refers_to(), Some(&first));
+    assert_eq!(world.node(c).subchannels(carol, &channel).unwrap().len(), 2);
+    assert!(
+        world
+            .node(d)
+            .read(dan, &channel, 0, 20)
+            .unwrap()
+            .into_iter()
+            .all(|item| !matches!(item.body, Body::SubMention { .. }))
+    );
+
+    world
+        .node(d)
+        .set_subscriptions(dan, &channel, ["project.build".to_owned()].into())
+        .unwrap();
+    world.settle();
+    let items = world
+        .node(d)
+        .read_in(dan, &channel, Some(&sub), 0, 10)
+        .unwrap();
+    assert_eq!(items[0].id, first);
+    world
+        .node(d)
+        .ack_in(dan, &channel, Some(&sub), items[0].position);
+    assert_eq!(world.node(d).cursor(dan, &channel), 0);
+    assert_eq!(world.node(d).cursor_in(dan, &channel, Some(&sub)), 1);
+
+    world
+        .node(a)
+        .edit_subchannel(
+            alice,
+            &channel,
+            &parent,
+            airc_proto::SubChange::Archive(true),
+            idem(33),
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(
+        world.node(a).author_in(
+            alice,
+            &channel,
+            Some(&sub),
+            Body::Chat {
+                content: Content::text("no"),
+                reply_to: None
+            },
+            Some(idem(34)),
+            NOW,
+        ),
+        Err(Error::ArchivedSubchannel)
+    );
+    world.settle();
+    let state = world.node(a).subchannels(alice, &channel).unwrap();
+    assert_eq!(world.node(d).subchannels(dan, &channel).unwrap(), state);
+    assert!(state.iter().all(|s| s.archived));
+}
+
+#[test]
 fn members_converge_and_mentions_address() {
     let mut world = World::new(1);
     let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);

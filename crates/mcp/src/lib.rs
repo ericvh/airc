@@ -114,11 +114,60 @@ const TOOLS: &[Tool] = &[
         "Current members of a channel with owner, kind, role, and history access.",
     ),
     tool(
+        "subchannels",
+        "subchannel_list",
+        true,
+        Effect::Reads,
+        "Lists the sub-channels of a group and their current paths.",
+    ),
+    tool(
+        "create_subchannel",
+        "subchannel_create",
+        false,
+        Effect::Writes,
+        "Announces a sub-channel for a group. Requires the admin role.",
+    ),
+    tool(
+        "rename_subchannel",
+        "subchannel_rename",
+        false,
+        Effect::Writes,
+        "Changes one component of a sub-channel path. Requires the admin role.",
+    ),
+    tool(
+        "describe_subchannel",
+        "subchannel_describe",
+        false,
+        Effect::Writes,
+        "Changes the description of a sub-channel. Requires the admin role.",
+    ),
+    tool(
+        "archive_subchannel",
+        "subchannel_archive",
+        false,
+        Effect::Writes,
+        "Archives or reopens a sub-channel. Requires the admin role.",
+    ),
+    tool(
+        "subscribe_subchannels",
+        "subchannel_subscribe",
+        false,
+        Effect::Cursor,
+        "Replaces the local subscription patterns for a group. An empty list clears them.",
+    ),
+    tool(
+        "subchannel_subscriptions",
+        "subchannel_subscriptions",
+        false,
+        Effect::Reads,
+        "Lists the local subscription patterns for a group.",
+    ),
+    tool(
         "read",
         "message_read",
         true,
         Effect::Cursor,
-        "Entries of a channel after the read cursor, or after a given position. `max_bytes` \
+        "Entries of a channel or its `sub` stream after the read cursor, or after a given position. `max_bytes` \
          bounds the text returned; the result's `next` is the position to continue from and \
          `more` says whether entries remain. `ack` moves the cursor to the last entry returned \
          and cannot be combined with `wait_ms`.",
@@ -128,7 +177,7 @@ const TOOLS: &[Tool] = &[
         "message_ack",
         false,
         Effect::Cursor,
-        "Moves the read cursor of a channel forward to a position.",
+        "Moves the read cursor of a channel or its `sub` stream forward to a position.",
     ),
     tool(
         "wait",
@@ -144,7 +193,7 @@ const TOOLS: &[Tool] = &[
         "message_send",
         false,
         Effect::Writes,
-        "Posts a chat entry to a channel. `mentions` address identities; `reply_to` names the \
+        "Posts a chat entry to a channel or its `sub` stream. `mentions` address identities; `reply_to` names the \
          entry answered.",
     ),
     tool(

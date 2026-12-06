@@ -11,6 +11,121 @@ mod common;
 use common::*;
 
 #[test]
+fn subchannel_commands_preserve_subscriptions_and_independent_cursors() {
+    let (mut alice, mut bob, channel) = pair(("sub-alice", "sub-bob"));
+    let bob_key = text(&bob.json(&["identity", "show"]), "identity");
+    let list = ["subchannel", "list", &channel];
+    assert_eq!(alice.json(&list)["subchannels"], serde_json::json!([]));
+    assert_eq!(alice.plain(&list, None), (String::new(), String::new(), 0));
+    let root = text(
+        &alice.json(&["subchannel", "create", &channel, "proj"]),
+        "id",
+    );
+    let create = [
+        "subchannel",
+        "create",
+        &channel,
+        "build",
+        "--parent",
+        &root,
+        "--description",
+        "Build results",
+        "--idem",
+        "00000000000000000000000000000011",
+    ];
+    let sub = text(&alice.json(&create), "id");
+    assert_eq!(text(&alice.json(&create), "id"), sub);
+    let bob_list = bob.until(&list, |value| {
+        value["subchannels"]
+            .as_array()
+            .is_some_and(|s| s.len() == 2)
+    });
+    assert!(
+        bob_list["subchannels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["path"] == "proj.build")
+    );
+    assert_eq!(
+        bob.error(&["subchannel", "archive", &channel, &sub]),
+        ("rejected".into(), 1)
+    );
+    assert_eq!(
+        bob.error(&["subchannel", "subscribe", &channel, "proj*"]),
+        ("invalid_argument".into(), 1)
+    );
+    let (out, stderr, status) = bob.plain(&["--plain", "subchannel", "list", &channel], None);
+    assert_eq!((stderr, status), (String::new(), 0));
+    assert!(
+        out.lines()
+            .any(|line| line == format!("{sub}\t{root}\tproj.build\tno\tbuild\tBuild results"))
+    );
+    alice
+        .assert(&list, None)
+        .success()
+        .stdout(predicates::str::contains("proj.build  Build results"));
+
+    let written = text(
+        &alice.json(&[
+            "message",
+            "send",
+            &channel,
+            "ready",
+            "--sub",
+            &sub,
+            "--mention",
+            &bob_key,
+        ]),
+        "id",
+    );
+    let tagged = ["message", "read", &channel, "--sub", &sub];
+    bob.until(&["message", "wait"], |value| {
+        value["items"].as_array().unwrap().iter().any(|item| {
+            item["message"]["kind"] == "sub_mention" && item["message"]["refers_to"] == written
+        })
+    });
+    assert_eq!(bob.json(&tagged)["items"], serde_json::json!([]));
+    assert_eq!(
+        bob.json(&["subchannel", "subscribe", &channel, "proj.*"])["patterns"],
+        serde_json::json!(["proj.*"])
+    );
+    let received = bob.until(&tagged, |value| value["items"][0]["id"] == written);
+    assert_eq!(received["items"][0]["sub"], sub);
+    assert_eq!(
+        bob.json(&["message", "ack", &channel, "1", "--sub", &sub])["cursor"],
+        1
+    );
+    assert_eq!(bob.json(&["message", "read", &channel])["cursor"], 0);
+    bob.stop();
+    bob.start();
+    assert_eq!(bob.json(&tagged)["cursor"], 1);
+    assert_eq!(bob.json(&tagged)["items"], serde_json::json!([]));
+    assert_eq!(
+        bob.json(&["subchannel", "subscriptions", &channel])["patterns"],
+        serde_json::json!(["proj.*"])
+    );
+
+    alice.json(&["subchannel", "rename", &channel, &sub, "ci"]);
+    alice.json(&["subchannel", "describe", &channel, &sub, "CI results"]);
+    alice.json(&["subchannel", "archive", &channel, &root]);
+    assert_eq!(
+        alice.error(&["message", "send", &channel, "closed", "--sub", &sub]),
+        ("rejected".into(), 1)
+    );
+    alice.json(&["subchannel", "reopen", &channel, &root]);
+    alice.json(&["message", "send", &channel, "new", "--sub", &sub]);
+    bob.until(&tagged, |value| value["items"][0]["text"] == "new");
+    bob.json(&["subchannel", "subscribe", &channel]);
+    assert_eq!(
+        bob.json(&["subchannel", "subscriptions", &channel])["patterns"],
+        serde_json::json!([])
+    );
+    alice.stop();
+    bob.stop();
+}
+
+#[test]
 fn lease_commands_survive_restart_and_retry_after_release() {
     let mut party = Party::new("lease");
     party.start();

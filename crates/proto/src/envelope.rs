@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// Wire version of [`Envelope`].
-pub const PROTOCOL_VERSION: u8 = 4;
+pub const PROTOCOL_VERSION: u8 = 5;
 
 /// One entry in an author's log of one channel.
 ///
@@ -123,13 +123,8 @@ impl Signable for Envelope {
                 "auth must be empty in direct channels and on the genesis, and present otherwise",
             ));
         }
-        if self.sub.is_some()
-            && (self.channel.is_direct()
-                || matches!(self.body, Body::Acl(_) | Body::KeyRequest { .. }))
-        {
-            return Err(Error::Invalid(
-                "sub-channel tag on a direct channel, an ACL operation, or a key request",
-            ));
+        if self.sub.is_some() && (self.channel.is_direct() || self.body.is_control()) {
+            return Err(Error::Invalid("sub-channel tag outside group content"));
         }
         if self
             .prev
@@ -214,15 +209,16 @@ impl Envelope {
         if self.channel.is_direct() {
             return body.content().is_some();
         }
-        body.content().is_some_and(|content| {
-            content
-                .mentions
-                .iter()
-                .any(|mention| match &mention.target {
-                    MentionTarget::Identity(key) => key == identity,
-                    MentionTarget::Owner(key) => key == owner,
-                    MentionTarget::Everyone => true,
-                })
-        })
+        let addresses = |target: &MentionTarget| match target {
+            MentionTarget::Identity(key) => key == identity,
+            MentionTarget::Owner(key) => key == owner,
+            MentionTarget::Everyone => true,
+        };
+        match body {
+            Body::SubMention { targets, .. } => targets.iter().any(addresses),
+            _ => body
+                .content()
+                .is_some_and(|content| content.mentions.iter().any(|m| addresses(&m.target))),
+        }
     }
 }

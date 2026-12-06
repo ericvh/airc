@@ -15,6 +15,7 @@ mod ids;
 mod keys;
 pub mod limits;
 mod signed;
+mod subchannel;
 mod sync;
 
 pub use binding::{TransportBinding, TransportKind};
@@ -29,6 +30,7 @@ pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
 pub use keys::{Chain, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
 pub use signed::{Opened, Signable, Signed, signing_input};
+pub use subchannel::{SubChange, SubOp, validate_sub_name};
 pub use sync::{AuthorLog, JoinRequest, Summary, WIRE_VERSION, Wire};
 
 /// Result alias for this crate.

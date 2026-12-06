@@ -10,7 +10,7 @@
 | Daemon, state directory, local API, command line, error codes | `daemon.md` |
 | MCP server, tools, protocol behaviour | `mcp.md` |
 | Contracts, leases, and the voting and quorum design | `coordination.md` |
-| Sub-channels (design) | `subchannels.md` |
+| Sub-channels | `subchannels.md` |
 | Libraries used and what stays written here | `dependencies.md` |
 | Procedure for testing across networks | `network-test.md` |
 | Schema of the local API | `api-schema.snap`: a test snapshot, changed only through `crates/cli` tests |

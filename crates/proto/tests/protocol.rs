@@ -794,6 +794,7 @@ fn wire_messages_round_trip() {
                     head: MsgId(channel.digest().clone()),
                 }],
                 forks: [(alice.clone(), 9)].into(),
+                subscribed: Default::default(),
             }],
             reply: true,
         },
@@ -1024,7 +1025,7 @@ fn sub_channel_tag_is_signed_and_limited_to_group_content() {
     let group = group(&alice);
     let direct = ChannelId::direct(&alice, &bob, &registry).unwrap();
     let tag = Some(MsgId(group.digest().clone()));
-    let rule = "sub-channel tag on a direct channel, an ACL operation, or a key request";
+    let rule = "sub-channel tag outside group content";
 
     let untagged = chat(&group, &alice, Content::text("x"));
     let mut tagged = untagged.clone();
@@ -1041,8 +1042,30 @@ fn sub_channel_tag_is_signed_and_limited_to_group_content() {
     assert_eq!(invalid(in_direct.seal(&secret, &registry)), rule);
 
     let mut on_acl = entry(&group, &alice, Body::Acl(AclOp::Leave));
-    on_acl.sub = tag;
+    on_acl.sub = tag.clone();
     assert_eq!(invalid(on_acl.seal(&secret, &registry)), rule);
+
+    let epoch = MsgId(group.digest().clone());
+    let keys =
+        EpochKeys::generate(Classic::ID, &registry, &mut SeededEntropy::new(b"sub")).unwrap();
+    let announcement = Body::Subchannel(airc_proto::SubOp::Create {
+        parent: None,
+        name: "build".into(),
+        description: String::new(),
+    });
+    let sealed = Sealed::seal(
+        slot(&group, &alice),
+        Chain::Control,
+        &epoch,
+        &keys,
+        &announcement,
+        &registry,
+    )
+    .unwrap();
+    let mut on_control = entry(&group, &alice, Body::Sealed(sealed));
+    on_control.seal(&secret, &registry).unwrap();
+    on_control.sub = tag;
+    assert_eq!(invalid(on_control.seal(&secret, &registry)), rule);
 
     let (_, foreign) = key(Insecure::ID, "x");
     let mut wrong_suite = chat(&group, &alice, Content::text("x"));
@@ -1101,7 +1124,7 @@ fn only_acl_operations_travel_unencrypted() {
     };
     assert_eq!(
         invalid(tagged.seal(&secret, &registry)),
-        "sub-channel tag on a direct channel, an ACL operation, or a key request"
+        "sub-channel tag outside group content"
     );
     let (_, bob) = key(Classic::ID, "bob");
     let direct = ChannelId::direct(&alice, &bob, &registry).unwrap();

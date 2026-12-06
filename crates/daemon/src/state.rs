@@ -402,6 +402,9 @@ pub struct Saved {
     /// Read cursor per channel token.
     #[serde(default)]
     pub cursors: std::collections::BTreeMap<String, u64>,
+    /// Cursors for each group's sub-channel streams, by announcement token.
+    #[serde(default)]
+    pub sub_cursors: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>,
     /// Invitations this daemon issued and still honours.
     #[serde(default)]
     pub invites: Vec<IssuedInvite>,
