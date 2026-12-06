@@ -208,7 +208,8 @@ No order among these.
 - Windows uses an owner-restricted named pipe for the local API. The pipe
   backend was type-checked for Windows and the existing process tests run
   on macOS. A Windows workspace build and native process run remain open.
-- The identity keys themselves in an operating-system key store or hardware token. Today the store holds the passphrase of the key file.
+- The system credential store can hold the identity, KEM, and endpoint
+  secrets for new and existing identities.
 
 ## Standing decisions
 

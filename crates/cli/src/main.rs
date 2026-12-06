@@ -155,6 +155,7 @@ fn run_daemon(
             let code = match &e {
                 airc_daemon::Error::Running(_) => "daemon_already_running",
                 airc_daemon::Error::State(state::Error::Uninitialized(_)) => "not_initialized",
+                airc_daemon::Error::State(state::Error::CredentialStore(_)) => "keyring",
                 airc_daemon::Error::State(state::Error::Passphrase) => "wrong_passphrase",
                 airc_daemon::Error::State(state::Error::Locked(_)) => "keys_locked",
                 _ => "daemon_failed",
@@ -383,7 +384,11 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
         Ok(Client::connect(&paths)?.call(&request)?)
     };
     match cli.command {
-        Command::Init { protect, suite } => {
+        Command::Init {
+            protect,
+            credential_store,
+            suite,
+        } => {
             let passphrase = if protect {
                 Some(input.choose(input.file.as_ref())?)
             } else {
@@ -393,7 +398,11 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 SuiteArg::Classic => airc_crypto::suites::Classic::ID,
                 SuiteArg::PostQuantum => airc_crypto::suites::PostQuantum::ID,
             };
-            Keys::create_with_suite(&paths, suite, passphrase.as_ref())?;
+            if credential_store {
+                Keys::create_in_credential_store(&paths, suite)?;
+            } else {
+                Keys::create_with_suite(&paths, suite, passphrase.as_ref())?;
+            }
             let value = identity_value(&paths, &identity::load(&paths, now_ms())?);
             Ok(Output {
                 plain: None,
@@ -501,6 +510,18 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 plain: None,
                 value: json!({ "protected": true }),
                 text: "The secret keys are encrypted under the passphrase".to_owned(),
+            })
+        }
+        Command::Identity(IdentityCommand::Store) => {
+            let current = input.unlock(&paths)?;
+            Keys::move_to_credential_store(&paths, current.as_ref())?;
+            if let Some(entry) = keyring_entry(&paths) {
+                let _ = entry.delete_credential();
+            }
+            Ok(Output {
+                plain: None,
+                value: json!({ "key_storage": "credential_store" }),
+                text: "Stored the private keys in the system credential store".to_owned(),
             })
         }
         Command::Identity(IdentityCommand::Unprotect) => {

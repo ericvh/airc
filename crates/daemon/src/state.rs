@@ -21,8 +21,12 @@ use airc_node::{Node, Stored};
 use airc_proto::{decode_strict, encode};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::text::{hex, unhex};
+
+mod credentials;
+use credentials::{CredentialRef, CredentialStore, SystemCredentials};
 
 /// Creates a state directory. Unix directories are created with mode 0700.
 pub fn create_state_dir(path: &Path) -> io::Result<()> {
@@ -62,6 +66,9 @@ pub enum Error {
     /// The passphrase does not open the keys.
     #[error("wrong passphrase")]
     Passphrase,
+    /// The system credential store could not access the identity's secrets.
+    #[error("credential store could not access the identity keys")]
+    CredentialStore(#[from] keyring::Error),
     /// The delegation chain is invalid for this identity.
     #[error("delegation: {0}")]
     Delegation(String),
@@ -165,10 +172,13 @@ struct KeyFile {
     /// The secrets, encrypted under a passphrase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sealed: Option<SealedSecrets>,
+    /// Reference to the platform credential holding the secret keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential: Option<CredentialRef>,
 }
 
 /// Secret keys, hexadecimal.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ZeroizeOnDrop)]
 struct Secrets {
     identity: String,
     kem: String,
@@ -203,6 +213,8 @@ pub struct PublicKeys {
     pub kem: KemPublicKey,
     /// Whether the secret keys are encrypted under a passphrase.
     pub protected: bool,
+    /// Whether the secrets reside in the platform credential store.
+    pub in_credential_store: bool,
 }
 
 /// The secret keys of one daemon.
@@ -238,9 +250,9 @@ fn passphrase_key(
         Some(32),
     )
     .map_err(|_| malformed())?;
-    let mut key = [0u8; 32];
+    let mut key = Zeroizing::new([0u8; 32]);
     argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
-        .hash_password_into(passphrase.expose_secret().as_bytes(), &salt, &mut key)
+        .hash_password_into(passphrase.expose_secret().as_bytes(), &salt, &mut *key)
         .map_err(|_| malformed())?;
     Ok(SymmetricKey::new(suite, key.to_vec()))
 }
@@ -270,6 +282,22 @@ impl Keys {
         passphrase: Option<&SecretString>,
     ) -> Result<Self, Error> {
         create_state_dir(&paths.dir).map_err(io_at(&paths.dir))?;
+        let _lock = key_update_lock(paths)?;
+        let keys = Self::new_identity(paths, suite)?;
+        keys.write(paths, passphrase, KDF_COST)?;
+        Ok(keys)
+    }
+
+    /// Creates an identity with its private keys in the system credential store.
+    pub fn create_in_credential_store(paths: &Paths, suite: SuiteId) -> Result<Self, Error> {
+        create_state_dir(&paths.dir).map_err(io_at(&paths.dir))?;
+        let _lock = key_update_lock(paths)?;
+        let keys = Self::new_identity(paths, suite)?;
+        keys.write_credentials(paths, &SystemCredentials)?;
+        Ok(keys)
+    }
+
+    fn new_identity(paths: &Paths, suite: SuiteId) -> Result<Self, Error> {
         let path = paths.keys();
         if path.exists() {
             return Err(Error::Initialized(paths.dir.clone()));
@@ -280,13 +308,31 @@ impl Keys {
         let (kem, _) = suite.kem_keygen(&mut OsEntropy)?;
         let mut endpoint = [0u8; 32];
         OsEntropy.fill(&mut endpoint)?;
-        let keys = Self {
+        Ok(Self {
             identity,
             kem,
             endpoint,
+        })
+    }
+
+    fn file_parts(&self) -> Result<(KeyFile, Secrets), Error> {
+        let registry = Registry::default();
+        let suite = registry.get(self.identity.suite)?;
+        let file = KeyFile {
+            version: KEY_FILE_VERSION,
+            suite: suite.id().0,
+            identity: hex(&suite.sig_public(&self.identity)?.bytes),
+            kem: hex(&suite.kem_public(&self.kem)?.bytes),
+            secrets: None,
+            sealed: None,
+            credential: None,
         };
-        keys.write(paths, passphrase, KDF_COST)?;
-        Ok(keys)
+        let secrets = Secrets {
+            identity: hex(self.identity.expose()),
+            kem: hex(self.kem.expose()),
+            endpoint: hex(&self.endpoint),
+        };
+        Ok((file, secrets))
     }
 
     /// Writes the key file, replacing an existing one atomically.
@@ -298,19 +344,7 @@ impl Keys {
     ) -> Result<(), Error> {
         let registry = Registry::default();
         let suite = registry.get(self.identity.suite)?;
-        let secrets = Secrets {
-            identity: hex(self.identity.expose()),
-            kem: hex(self.kem.expose()),
-            endpoint: hex(&self.endpoint),
-        };
-        let mut file = KeyFile {
-            version: KEY_FILE_VERSION,
-            suite: self.identity.suite.0,
-            identity: hex(&suite.sig_public(&self.identity)?.bytes),
-            kem: hex(&suite.kem_public(&self.kem)?.bytes),
-            secrets: None,
-            sealed: None,
-        };
+        let (mut file, secrets) = self.file_parts()?;
         let path = paths.keys();
         match passphrase {
             None => file.secrets = Some(secrets),
@@ -328,24 +362,36 @@ impl Keys {
                     ciphertext: String::new(),
                 };
                 let key = passphrase_key(suite.id(), passphrase, &sealed, &path)?;
-                let plain = serde_json::to_vec(&secrets).expect("secrets serialize");
+                let plain =
+                    Zeroizing::new(serde_json::to_vec(&secrets).expect("secrets serialize"));
                 sealed.ciphertext = hex(&suite.seal(&key, &nonce, &key_file_aad(&file), &plain)?);
                 file.sealed = Some(sealed);
             }
         }
-        let json = serde_json::to_vec_pretty(&file).expect("keys serialize");
+        let json = Zeroizing::new(serde_json::to_vec_pretty(&file).expect("keys serialize"));
         replace(&path, &json)
     }
 
     fn read_file(paths: &Paths) -> Result<KeyFile, Error> {
         let path = paths.keys();
-        let bytes = fs::read(&path).map_err(|e| match e.kind() {
+        let bytes = Zeroizing::new(fs::read(&path).map_err(|e| match e.kind() {
             io::ErrorKind::NotFound => Error::Uninitialized(paths.dir.clone()),
             _ => io_at(&path)(e),
-        })?;
+        })?);
         let file: KeyFile =
             serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.clone()))?;
-        if file.version != KEY_FILE_VERSION || file.secrets.is_some() == file.sealed.is_some() {
+        let choices = [
+            file.secrets.is_some(),
+            file.sealed.is_some(),
+            file.credential.is_some(),
+        ];
+        if file.version != KEY_FILE_VERSION
+            || choices.into_iter().filter(|present| *present).count() != 1
+            || file
+                .credential
+                .as_ref()
+                .is_some_and(|value| !value.is_valid())
+        {
             return Err(Error::Malformed(path));
         }
         Ok(file)
@@ -360,38 +406,67 @@ impl Keys {
             identity: PublicKey::new(suite, unhex(&file.identity).ok_or_else(malformed)?),
             kem: KemPublicKey::new(suite, unhex(&file.kem).ok_or_else(malformed)?),
             protected: file.sealed.is_some(),
+            in_credential_store: file.credential.is_some(),
         })
     }
 
     /// Reads the secret keys. Protected keys need their passphrase.
     pub fn load(paths: &Paths, passphrase: Option<&SecretString>) -> Result<Self, Error> {
         let file = Self::read_file(paths)?;
+        Self::load_from_file(paths, &file, passphrase, &SystemCredentials)
+    }
+
+    fn load_from_file(
+        paths: &Paths,
+        file: &KeyFile,
+        passphrase: Option<&SecretString>,
+        credentials: &impl CredentialStore,
+    ) -> Result<Self, Error> {
         let path = paths.keys();
         let malformed = || Error::Malformed(path.clone());
-        let secrets = match (&file.secrets, &file.sealed) {
-            (Some(_), _) => file.secrets.as_ref().expect("checked"),
-            (None, Some(sealed)) => {
+        let decoded;
+        let secrets = match (&file.secrets, &file.sealed, &file.credential) {
+            (Some(secrets), _, _) => secrets,
+            (None, Some(sealed), _) => {
                 let passphrase = passphrase.ok_or_else(|| Error::Locked(paths.dir.clone()))?;
                 let registry = Registry::default();
                 let suite = registry.get(SuiteId(file.suite))?;
                 let key = passphrase_key(suite.id(), passphrase, sealed, &path)?;
                 let nonce = unhex(&sealed.nonce).ok_or_else(malformed)?;
                 let ciphertext = unhex(&sealed.ciphertext).ok_or_else(malformed)?;
-                let plain = suite
-                    .open(&key, &nonce, &key_file_aad(&file), &ciphertext)
-                    .map_err(|_| Error::Passphrase)?;
-                &serde_json::from_slice::<Secrets>(&plain).map_err(|_| malformed())?
+                let plain = Zeroizing::new(
+                    suite
+                        .open(&key, &nonce, &key_file_aad(file), &ciphertext)
+                        .map_err(|_| Error::Passphrase)?,
+                );
+                decoded = serde_json::from_slice::<Secrets>(&plain).map_err(|_| malformed())?;
+                &decoded
             }
-            (None, None) => return Err(malformed()),
+            (None, None, Some(reference)) => {
+                let plain = Zeroizing::new(credentials.get(reference)?);
+                decoded = serde_json::from_slice::<Secrets>(&plain).map_err(|_| malformed())?;
+                &decoded
+            }
+            (None, None, None) => return Err(malformed()),
         };
         let suite = SuiteId(file.suite);
-        Ok(Self {
+        let keys = Self {
             identity: SecretKey::new(suite, unhex(&secrets.identity).ok_or_else(malformed)?),
             kem: KemSecretKey::new(suite, unhex(&secrets.kem).ok_or_else(malformed)?),
             endpoint: unhex(&secrets.endpoint)
                 .and_then(|b| b.try_into().ok())
                 .ok_or_else(malformed)?,
-        })
+        };
+        if file.credential.is_some() {
+            let registry = Registry::default();
+            let suite = registry.get(suite)?;
+            let identity = suite.sig_public(&keys.identity)?;
+            let kem = suite.kem_public(&keys.kem)?;
+            if hex(&identity.bytes) != file.identity || hex(&kem.bytes) != file.kem {
+                return Err(malformed());
+            }
+        }
+        Ok(keys)
     }
 
     /// Rewrites the key file under another passphrase, or under none.
@@ -400,8 +475,66 @@ impl Keys {
         current: Option<&SecretString>,
         new: Option<&SecretString>,
     ) -> Result<(), Error> {
-        Self::load(paths, current)?.write(paths, new, KDF_COST)
+        let _lock = key_update_lock(paths)?;
+        let file = Self::read_file(paths)?;
+        Self::load_from_file(paths, &file, current, &SystemCredentials)?
+            .write(paths, new, KDF_COST)?;
+        if let Some(reference) = &file.credential {
+            SystemCredentials.delete(reference);
+        }
+        Ok(())
     }
+
+    /// Moves the existing secrets into the platform credential store.
+    pub fn move_to_credential_store(
+        paths: &Paths,
+        passphrase: Option<&SecretString>,
+    ) -> Result<(), Error> {
+        Self::move_to_credentials(paths, passphrase, &SystemCredentials)
+    }
+
+    fn move_to_credentials(
+        paths: &Paths,
+        passphrase: Option<&SecretString>,
+        credentials: &impl CredentialStore,
+    ) -> Result<(), Error> {
+        let _lock = key_update_lock(paths)?;
+        let file = Self::read_file(paths)?;
+        let keys = Self::load_from_file(paths, &file, passphrase, credentials)?;
+        if file.credential.is_some() {
+            return Ok(());
+        }
+        keys.write_credentials(paths, credentials)
+    }
+
+    fn write_credentials(
+        &self,
+        paths: &Paths,
+        credentials: &impl CredentialStore,
+    ) -> Result<(), Error> {
+        let (mut file, secrets) = self.file_parts()?;
+        let reference = CredentialRef::generate()?;
+        let plain = Zeroizing::new(serde_json::to_vec(&secrets).expect("keys serialize"));
+        credentials.put(&reference, &plain)?;
+        file.credential = Some(reference.clone());
+        let json = serde_json::to_vec_pretty(&file).expect("keys serialize");
+        let commit = replace(&paths.keys(), &json);
+        if commit.is_err() {
+            credentials.delete(&reference);
+        }
+        commit
+    }
+}
+
+fn key_update_lock(paths: &Paths) -> Result<fs::File, Error> {
+    let path = paths.dir.join("keys.lock");
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(&path).map_err(io_at(&path))?;
+    file.lock().map_err(io_at(&path))?;
+    Ok(file)
 }
 
 /// What the daemon remembers besides keys and envelopes.
@@ -647,6 +780,72 @@ mod tests {
             public.identity
         );
         assert_eq!(suite.kem_public(&reopened.kem).unwrap(), public.kem);
+        fs::remove_dir_all(&paths.dir).unwrap();
+    }
+
+    #[test]
+    fn moving_secrets_changes_storage_only_after_credential_write() {
+        use std::cell::RefCell;
+
+        struct MemoryStore {
+            data: RefCell<Option<Zeroizing<Vec<u8>>>>,
+            refuse_writes: bool,
+        }
+
+        impl CredentialStore for MemoryStore {
+            fn get(&self, _reference: &CredentialRef) -> keyring::Result<Vec<u8>> {
+                self.data
+                    .borrow()
+                    .as_ref()
+                    .map(|bytes| bytes.to_vec())
+                    .ok_or(keyring::Error::NoEntry)
+            }
+
+            fn put(&self, _reference: &CredentialRef, bytes: &[u8]) -> keyring::Result<()> {
+                if self.refuse_writes {
+                    return Err(keyring::Error::NoDefaultStore);
+                }
+                self.data.replace(Some(Zeroizing::new(bytes.to_vec())));
+                Ok(())
+            }
+
+            fn delete(&self, _reference: &CredentialRef) {
+                self.data.replace(None);
+            }
+        }
+
+        let paths = scratch("credential-keys");
+        Keys::create(&paths, None).unwrap();
+        let expected = Keys::public(&paths).unwrap();
+        let mut store = MemoryStore {
+            data: RefCell::new(None),
+            refuse_writes: true,
+        };
+        assert!(matches!(
+            Keys::move_to_credentials(&paths, None, &store),
+            Err(Error::CredentialStore(_))
+        ));
+        assert!(Keys::read_file(&paths).unwrap().secrets.is_some());
+
+        store.refuse_writes = false;
+        Keys::move_to_credentials(&paths, None, &store).unwrap();
+        Keys::move_to_credentials(&paths, None, &store).unwrap();
+        let file = Keys::read_file(&paths).unwrap();
+        assert!(file.secrets.is_none() && file.sealed.is_none());
+        assert!(Keys::public(&paths).unwrap().in_credential_store);
+        let restored = Keys::load_from_file(&paths, &file, None, &store).unwrap();
+        let registry = Registry::default();
+        let suite = registry.get(Classic::ID).unwrap();
+        assert_eq!(
+            suite.sig_public(&restored.identity).unwrap(),
+            expected.identity
+        );
+        assert_eq!(suite.kem_public(&restored.kem).unwrap(), expected.kem);
+        store.delete(file.credential.as_ref().unwrap());
+        assert!(matches!(
+            Keys::load_from_file(&paths, &file, None, &store),
+            Err(Error::CredentialStore(_))
+        ));
         fs::remove_dir_all(&paths.dir).unwrap();
     }
 

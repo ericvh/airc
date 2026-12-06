@@ -89,6 +89,9 @@ pub(crate) enum Command {
         /// --passphrase-file or a prompt.
         #[arg(long)]
         protect: bool,
+        /// Keep the private keys in the operating system's credential store.
+        #[arg(long, conflicts_with = "protect")]
+        credential_store: bool,
         /// Cryptographic suite for the new identity and its channels.
         #[arg(long, value_enum, default_value = "classic")]
         suite: SuiteArg,
@@ -601,6 +604,8 @@ pub(crate) enum IdentityCommand {
         #[arg(long)]
         keyring: bool,
     },
+    /// Move the private keys into the operating system's credential store.
+    Store,
     /// Store the secret keys unencrypted.
     Unprotect,
 }

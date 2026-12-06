@@ -24,6 +24,8 @@ tempfile = "3"
 tracing = "0.1"
 secrecy = "0.10"
 airc-store.workspace = true
+keyring = "4"
+zeroize = { version = "1", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
 interprocess = { version = "2.4", features = ["tokio"] }
