@@ -128,6 +128,12 @@ pub enum Request {
         #[serde(default)]
         idem: Option<String>,
     },
+    /// Asks the channel's admins to deliver again the keys this identity
+    /// is entitled to. Result: [`Written`].
+    ChannelRequestKeys {
+        /// The channel.
+        channel: String,
+    },
     /// Removes a member. Result: [`Written`].
     ChannelRevoke {
         /// The channel.

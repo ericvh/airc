@@ -286,6 +286,12 @@ enum ChannelCommand {
         #[command(flatten)]
         idem: Idem,
     },
+    /// Ask the channel's admins to deliver the channel keys again. For a
+    /// member that cannot read what it should be able to.
+    RequestKeys {
+        /// Channel token.
+        channel: String,
+    },
     /// Leave a channel.
     Leave {
         /// Channel token.
@@ -999,6 +1005,10 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     identity,
                     idem: idem.idem,
                 })?,
+            ),
+            ChannelCommand::RequestKeys { channel } => written(
+                "Asked for the keys with",
+                call(Request::ChannelRequestKeys { channel })?,
             ),
             ChannelCommand::Leave { channel, idem } => written(
                 "Left channel with",

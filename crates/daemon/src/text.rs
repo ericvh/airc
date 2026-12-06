@@ -136,6 +136,8 @@ pub struct Invite {
     pub addr: PeerAddr,
     /// Secret that the inviter admits a requester for.
     pub secret: [u8; 16],
+    /// When the inviter stops honouring it, Unix milliseconds.
+    pub expires_ms: u64,
 }
 
 /// An invitation. Whoever holds the token can use it.
@@ -148,6 +150,7 @@ pub fn invite(invite: &Invite) -> String {
             &invite.inviter,
             (&invite.addr.peer.0, &invite.addr.relays, direct),
             invite.secret,
+            invite.expires_ms,
         ),
     )
 }
@@ -155,11 +158,12 @@ pub fn invite(invite: &Invite) -> String {
 /// Parses [`invite`].
 #[allow(clippy::type_complexity)]
 pub fn parse_invite(text: &str) -> Option<Invite> {
-    let (channel, inviter, (peer, relays, direct), secret): (
+    let (channel, inviter, (peer, relays, direct), secret, expires_ms): (
         ChannelId,
         PublicKey,
         (Vec<u8>, Vec<String>, Vec<String>),
         [u8; 16],
+        u64,
     ) = parse("invite", text)?;
     Some(Invite {
         channel,
@@ -173,6 +177,7 @@ pub fn parse_invite(text: &str) -> Option<Invite> {
                 .collect::<Option<_>>()?,
         },
         secret,
+        expires_ms,
     })
 }
 

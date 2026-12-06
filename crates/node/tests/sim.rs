@@ -1484,3 +1484,186 @@ fn a_member_whose_wrap_does_not_open_is_given_its_keys_again() {
             .is_err()
     );
 }
+
+#[test]
+fn a_restart_writes_no_new_key_requests() {
+    let mut world = World::new(22);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let channel = world
+        .node(&a)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
+        .unwrap();
+    world.say(&a, &alice, &channel, "one");
+    let items = world
+        .node(&a)
+        .read(&alice, &channel, 0, usize::MAX)
+        .unwrap();
+    let (genesis, head) = (items.first().unwrap(), items.last().unwrap());
+    let registry = Registry::default();
+    let mut entropy = SeededEntropy::new(b"bad wrap");
+    let slot = Slot {
+        channel: &channel,
+        author: &alice,
+        seq: head.envelope.seq + 1,
+    };
+    let bundle = KeyBundle {
+        fresh: Some(EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap()),
+        earlier: Vec::new(),
+    };
+    let mut wraps = vec![
+        Wrap::seal(
+            slot,
+            &alice,
+            &kem("alice").1,
+            &bundle,
+            &registry,
+            &mut entropy,
+        )
+        .unwrap(),
+        Wrap::seal(
+            slot,
+            &bob,
+            &kem("someone else").1,
+            &bundle,
+            &registry,
+            &mut entropy,
+        )
+        .unwrap(),
+    ];
+    wraps.sort_by(|x, y| x.recipient.cmp(&y.recipient));
+    let grant = Envelope {
+        auth: vec![genesis.id.clone()],
+        ..Envelope::new(
+            channel.clone(),
+            alice.clone(),
+            slot.seq,
+            Some(head.id.clone()),
+            Body::Acl(AclOp::Grant(Grant {
+                subject: bob.clone(),
+                chain: Vec::new(),
+                role: Role::Writer,
+                history: HistoryAccess::Full,
+                kem_key: kem("bob").1,
+                keys: KeyUpdate { fresh: true, wraps },
+            })),
+        )
+    }
+    .seal(&key("alice").0, &registry)
+    .unwrap();
+    world.inject(&b, &a, &Wire::Envelopes(vec![grant]));
+    world.node(&b).join(&channel);
+    world.settle();
+    let mut journal = world.node(&b).take_stored();
+    let count = |j: &[Stored]| {
+        j.iter().filter(|s| matches!(s, Stored::Envelope(e) if Envelope::open(e, &Registry::default()).map(|v| matches!(v.envelope.body, Body::KeyRequest{..})).unwrap_or(false))).count()
+    };
+    let before = count(&journal);
+    for restart in 0..3 {
+        let mut restored = Node::new(
+            Registry::default(),
+            b.clone(),
+            TransportKind::InMemory,
+            Box::new(SeededEntropy::new(format!("r{restart}").as_bytes())),
+        );
+        restored
+            .add_identity(key("bob").0, kem("bob").0, &[], NOW)
+            .unwrap();
+        for s in journal.clone() {
+            restored.restore(s);
+        }
+        restored.restored();
+        restored.tick(NOW + 1000 * (restart + 1));
+        journal.extend(restored.take_stored());
+    }
+    assert_eq!(count(&journal), before, "restart wrote new key requests");
+}
+
+#[test]
+fn fork_proofs_for_unknown_authors_are_dropped() {
+    let mut world = World::new(30);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let ((a, alice), (b, _)) = (parties[0].clone(), parties[1].clone());
+    let _ = world.node(&a).take_stored();
+    let _ = world.node(&a).take_outbox();
+    let genesis = world.node(&a).read(&alice, &channel, 0, 1).unwrap()[0]
+        .id
+        .clone();
+    let x = PeerId(b"x".to_vec());
+    for n in 0..20 {
+        let (sk, pk) = key(&format!("sybil {n}"));
+        let mk = |d: Option<MsgId>| {
+            Envelope {
+                auth: vec![genesis.clone()],
+                ..Envelope::new(
+                    channel.clone(),
+                    pk.clone(),
+                    0,
+                    None,
+                    Body::KeyRequest { delivery: d },
+                )
+            }
+            .seal(&sk, &Registry::default())
+            .unwrap()
+        };
+        let wire = Wire::Fork {
+            first: mk(None),
+            second: mk(Some(genesis.clone())),
+        };
+        world.inject(&x, &a, &wire);
+    }
+    let stored = world.node(&a).take_stored();
+    let forks = stored
+        .iter()
+        .filter(|s| matches!(s, Stored::Fork(..)))
+        .count();
+    assert_eq!(forks, 0, "proofs for unknown authors were stored");
+    assert!(world.node(&a).take_outbox().iter().all(|d| d.to != b));
+    assert!(world.node(&a).forked(&channel).is_empty());
+}
+
+#[test]
+fn replaying_an_entry_that_is_held_back_uses_no_quota() {
+    let mut world = World::new(31);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol"]);
+    let ((a, alice), (b, bob), (_, carol)) =
+        (parties[0].clone(), parties[1].clone(), parties[2].clone());
+    world.node(&b).set_quota(Some(Quota {
+        burst_entries: 3,
+        entries_per_second: 1,
+        burst_bytes: 1 << 20,
+        bytes_per_second: 1 << 20,
+    }));
+    let _ = world.node(&a).take_stored();
+    // A fresh epoch b has not seen, then a chat under it.
+    let key = world.fresh();
+    world
+        .node(&a)
+        .revoke(&alice, &channel, &carol, key, NOW)
+        .unwrap();
+    world.say(&a, &alice, &channel, "under new epoch");
+    let _ = world.node(&a).take_outbox();
+    let stored = world.node(&a).take_stored();
+    let envs: Vec<Signed<Envelope>> = stored
+        .into_iter()
+        .filter_map(|s| match s {
+            Stored::Envelope(e) => Some(e),
+            _ => None,
+        })
+        .collect();
+    let (revoke, chat) = (envs[0].clone(), envs.last().unwrap().clone());
+    let x = PeerId(b"x".to_vec());
+    for _ in 0..10 {
+        world.inject(&x, &b, &Wire::Envelopes(vec![chat.clone()]));
+    }
+    let held = world.node(&b).held(&channel);
+    world.inject(&x, &b, &Wire::Envelopes(vec![revoke]));
+    assert_eq!(
+        world.node(&b).throttled(),
+        0,
+        "replays of a held-back entry used up the author's quota"
+    );
+    // The revoke and the chat that waited for it are both stored.
+    assert_eq!(world.node(&b).held(&channel), held + 2);
+    assert_eq!(world.chats(&b, &bob, &channel), ["under new epoch"]);
+}

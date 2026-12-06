@@ -173,6 +173,8 @@ pub struct Node {
     requested_since: BTreeMap<(ChannelId, MsgId), u64>,
     /// When each member's key request was last answered.
     answered_at: BTreeMap<(ChannelId, PublicKey), u64>,
+    /// When each local identity last wrote a key request by itself.
+    requested_at: BTreeMap<(ChannelId, PublicKey), u64>,
     channels: BTreeMap<ChannelId, Channel>,
     /// Identities each endpoint has proven it speaks for.
     peers: BTreeMap<PeerId, BTreeSet<PublicKey>>,
@@ -206,6 +208,7 @@ impl Node {
             keyless_since: BTreeMap::new(),
             requested_since: BTreeMap::new(),
             answered_at: BTreeMap::new(),
+            requested_at: BTreeMap::new(),
             channels: BTreeMap::new(),
             peers: BTreeMap::new(),
             cursors: BTreeMap::new(),
@@ -282,6 +285,11 @@ impl Node {
     /// decide; it admits the requester with [`Node::grant`].
     pub fn take_join_requests(&mut self) -> Vec<JoinRequest> {
         std::mem::take(&mut self.joins)
+    }
+
+    /// Whether `identity` was a member of `channel` and has been removed.
+    pub fn removed(&mut self, channel: &ChannelId, identity: &PublicKey) -> crate::Result<bool> {
+        Ok(self.replica(channel)?.removed(identity))
     }
 
     /// Replaces the delegation chain of local identity `me`.
@@ -392,16 +400,26 @@ impl Node {
         self.throttled
     }
 
-    /// Takes one envelope of `bytes` from the allowance of `owner` in
-    /// `channel`. False if it does not fit.
-    fn admit(&mut self, channel: &ChannelId, owner: PublicKey, bytes: u64, now_ms: u64) -> bool {
+    /// Whether one envelope of `bytes` fits the allowance of `owner` in
+    /// `channel`. With `take`, it is also taken from the allowance.
+    fn admit(
+        &mut self,
+        channel: &ChannelId,
+        owner: &PublicKey,
+        bytes: u64,
+        now_ms: u64,
+        take: bool,
+    ) -> bool {
         let Some(quota) = self.quota else {
             return true;
         };
-        let full = (quota.burst_entries * 1000, quota.burst_bytes * 1000);
+        let full = (
+            quota.burst_entries.saturating_mul(1000),
+            quota.burst_bytes.saturating_mul(1000),
+        );
         let bucket = self
             .buckets
-            .entry((channel.clone(), owner))
+            .entry((channel.clone(), owner.clone()))
             .or_insert(Bucket {
                 entries: full.0,
                 bytes: full.1,
@@ -424,9 +442,33 @@ impl Node {
             self.throttled += 1;
             return false;
         }
-        bucket.entries -= 1000;
-        bucket.bytes -= cost;
+        if take {
+            bucket.entries -= 1000;
+            bucket.bytes -= cost;
+        }
         true
+    }
+
+    /// Forgets the allowances that have refilled.
+    fn prune_buckets(&mut self, now_ms: u64) {
+        let Some(quota) = self.quota else {
+            self.buckets.clear();
+            return;
+        };
+        let full = (
+            quota.burst_entries.saturating_mul(1000),
+            quota.burst_bytes.saturating_mul(1000),
+        );
+        self.buckets.retain(|_, bucket| {
+            let elapsed = now_ms.saturating_sub(bucket.at_ms);
+            let entries = bucket
+                .entries
+                .saturating_add(elapsed.saturating_mul(quota.entries_per_second));
+            let bytes = bucket
+                .bytes
+                .saturating_add(elapsed.saturating_mul(quota.bytes_per_second));
+            entries < full.0 || bytes < full.1
+        });
     }
 
     /// Envelopes and fork proofs stored since the last call, in the order
@@ -450,6 +492,15 @@ impl Node {
         }
         self.outbox.truncate(outbox);
         self.stored.truncate(kept);
+    }
+
+    /// Ends a series of [`Node::restore`] calls. Wraps that did not open
+    /// during the replay were dealt with before the restart and cause no
+    /// new key request.
+    pub fn restored(&mut self) {
+        for replica in self.channels.values_mut() {
+            replica.take_failed();
+        }
     }
 
     fn restore_envelope(&mut self, peer: &PeerId, signed: Signed<Envelope>) {
@@ -895,6 +946,11 @@ impl Node {
             self.request_failed(channel, now_ms);
             self.answer_requests(channel, now_ms);
         }
+        self.answered_at
+            .retain(|_, at| now_ms.saturating_sub(*at) < KEY_REQUEST_INTERVAL_MS);
+        self.requested_at
+            .retain(|_, at| now_ms.saturating_sub(*at) < KEY_REQUEST_INTERVAL_MS);
+        self.prune_buckets(now_ms);
         for channel in channels {
             let replica = self.channels.get_mut(&channel).expect("listed above");
             if replica.is_direct() || replica.awaiting_genesis() || replica.has_usable_epoch() {
@@ -934,9 +990,22 @@ impl Node {
         }
         let members = replica.members();
         for (me, delivery) in failed {
-            if members.contains_key(&me) {
-                // A failure is retried by the next failed wrap, if any.
-                let _ = self.request_keys(&me, channel, Some(delivery), now_ms);
+            // One open request per member, and one per interval: a stream
+            // of bad wraps must not become a stream of requests.
+            let key = (channel.clone(), me.clone());
+            let recent = self
+                .requested_at
+                .get(&key)
+                .is_some_and(|at| now_ms.saturating_sub(*at) < KEY_REQUEST_INTERVAL_MS);
+            let replica = self.channels.get(channel).expect("listed");
+            if recent || !members.contains_key(&me) || replica.has_open_request(&me) {
+                continue;
+            }
+            if self
+                .request_keys(&me, channel, Some(delivery), now_ms)
+                .is_ok()
+            {
+                self.requested_at.insert(key, now_ms);
             }
         }
     }
@@ -951,8 +1020,9 @@ impl Node {
     fn answer_requests(&mut self, channel: &ChannelId, now_ms: u64) {
         let replica = self.channels.get_mut(channel).expect("listed");
         let open = replica.open_requests();
+        self.requested_since
+            .retain(|(c, id), _| c != channel || open.iter().any(|(held, _)| held == id));
         if open.is_empty() {
-            self.requested_since.retain(|(c, _), _| c != channel);
             return;
         }
         let members = replica.members();
@@ -1245,19 +1315,22 @@ impl Node {
             return;
         };
         let channel = verified.envelope.channel.clone();
+        // The owner whose allowance the envelope counts against. An entry
+        // of a non-member is not metered: it is refused or held back, and
+        // the number held back is bounded.
+        let mut charge = None;
         if let (Some(now_ms), Some(replica)) = (metered, self.channels.get_mut(&channel))
             && replica.entry(&verified.id).is_none()
+            && let Some(member) = replica.members().get(&verified.envelope.author)
         {
-            // An author that is not a known member is its own owner here.
-            let author = &verified.envelope.author;
-            let owner = replica
-                .members()
-                .get(author)
-                .map_or_else(|| author.clone(), |member| member.owner.clone());
-            if !self.admit(&channel, owner, signed.payload().len() as u64, now_ms) {
+            let owner = member.owner.clone();
+            let bytes = signed.payload().len() as u64;
+            if !self.admit(&channel, &owner, bytes, now_ms, false) {
                 return;
             }
+            charge = Some((owner, bytes, now_ms));
         }
+        let id = verified.id.clone();
         if !self.channels.contains_key(&channel) {
             // A direct channel opens on first contact if it is ours.
             let author = &verified.envelope.author;
@@ -1274,6 +1347,13 @@ impl Node {
         }
         let replica = self.channels.get_mut(&channel).expect("replica exists");
         let ingested = replica.ingest(verified, signed, &self.registry, &self.kem_secrets);
+        // Only a stored entry uses up allowance: one that is refused or
+        // held back can be sent again by anyone, at no cost to its author.
+        if let Some((owner, bytes, now_ms)) = charge
+            && ingested.accepted.contains(&id)
+        {
+            self.admit(&channel, &owner, bytes, now_ms, true);
+        }
         self.push(&channel, &ingested.accepted, Some(from));
         for author in &ingested.forked {
             self.announce_fork(&channel, author, Some(from));
@@ -1294,6 +1374,9 @@ impl Node {
         let Some(replica) = self.channels.get_mut(&x.channel) else {
             return;
         };
+        if !replica.concerns(&x.author) {
+            return;
+        }
         if replica.record_fork(x.author.clone(), x.seq, first, second) {
             self.announce_fork(&x.channel, &x.author, Some(from));
         }

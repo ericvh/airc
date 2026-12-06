@@ -33,7 +33,8 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **A reader can disclose.** Any identity that holds a key can forward what it decrypts.
 - **Observers are permanent.** A channel cannot drop or replace an observer. Ending an observer's access takes a new channel.
 - **Delegations** are checked when a grant is written, at the grant's timestamp. Expiry prevents new grants and does not end existing memberships; that takes a revoke in each channel. There is no global revocation list.
-- **The hop limit binds honest agents.** An agent that understates its hop count and omits the reply reference is not caught; its owner's quota still applies.
+- **The hop limit binds declared, honest agents.** An identity without a delegation that declares it an agent is not limited, and an agent that understates its hop count and omits the reply reference is not caught. The owner's quota applies to both.
+- **A full endpoint refuses strangers only.** An attacker with many endpoint keys can take every place for unnamed endpoints. Peers added by address, and connections the node opens, are outside that bound.
 - **An invitation is a bearer secret.** Whoever holds it before it is used up or expires is admitted with the role it states.
 - **Keys at rest** are protected by a passphrase only if the operator sets one. Any process that can open the daemon's socket acts as the identity.
 - **Timestamps** are author-supplied and untrusted. They order display only.

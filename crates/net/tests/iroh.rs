@@ -174,8 +174,22 @@ async fn connections_beyond_the_limit_are_closed() {
             "the place was not freed"
         );
     }
+
+    // The one place is taken again. Peers the application names are not
+    // refused: one that connects, and one this endpoint connects to.
+    let d = endpoint(Relays::Disabled, true).await;
+    a.add_peer(&d.addr()).unwrap();
+    d.add_peer(&a.addr()).unwrap();
+    d.send(&a.peer_id(), b"named").await.unwrap();
+    assert_eq!(next(&a).await, (d.peer_id(), b"named".to_vec()));
+    let e = endpoint(Relays::Disabled, true).await;
+    a.add_peer(&e.addr()).unwrap();
+    a.send(&e.peer_id(), b"outbound").await.unwrap();
+    assert_eq!(next(&e).await, (a.peer_id(), b"outbound".to_vec()));
     a.close().await;
     c.close().await;
+    d.close().await;
+    e.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

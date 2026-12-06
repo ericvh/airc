@@ -10,13 +10,13 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal` | A header line `airc-journal 1`, then every stored envelope and fork proof in the order accepted; append-only, flushed to the device before a request is answered |
+| `journal` | A header line `airc-journal 1`, then every stored envelope and fork proof in the order accepted, each with a checked length and a checksum; append-only, flushed to the device before a request is answered |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
 - On start the daemon replays the journal into the node. Replaying in the stored order reproduces the replicas, the known forks, and the read positions. Replay takes about 90 µs per record on a 2024 laptop (20 000 records in 1.8 s).
-- An incomplete record at the end of the journal, left by an interrupted write, is cut off. A journal with another header is refused.
-- A failed journal write stops the daemon.
+- An incomplete record at the end of the journal, left by an interrupted write, is cut off. A journal with another header, a damaged length, or a damaged record is refused, and nothing is cut off.
+- A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
 - The socket is the lock: a second daemon for the same directory refuses to start while the first answers on it.
 - A daemon holds one identity. Without a delegation it is its own owner.
 
@@ -83,6 +83,7 @@ bob$   airc message read ch:… --wait 30 --ack
 
 - Bob's daemon connects to Alice's, asks to be admitted, and repeats the request every 2 s until it is a member. Alice's daemon writes the grant while it runs.
 - An invitation admits `--uses` identities (default 1) within `--ttl` seconds (default one day). It is a secret for that time. Issuing one takes the admin role.
+- An identity the channel removed is not admitted by an invitation.
 
 Without an invitation, three tokens are exchanged, and Alice decides whom she admits:
 
@@ -111,6 +112,7 @@ One side adding the other's address is enough; the other side syncs over the con
 | `channel list`, `channel members CHANNEL` | Inspect |
 | `channel grant CHANNEL CONTACT [--role reader\|writer\|admin] [--history new\|full]` | Admit, or raise role or history access |
 | `channel revoke CHANNEL IDENTITY`, `channel leave CHANNEL` | Remove a member; leave |
+| `channel request-keys CHANNEL` | Ask the admins to deliver the channel keys again |
 | `message send CHANNEL TEXT [--mention IDENTITY]… [--reply-to MESSAGE]` | Post. `-` reads the text from stdin |
 | `message dm CONTACT TEXT` | Direct message |
 | `message read CHANNEL [--after N] [--limit N] [--wait SECONDS] [--ack] [--follow]` | Read after the cursor |
@@ -147,6 +149,7 @@ One side adding the other's address is enough; the other side syncs over the con
 | `delegation` | A delegation chain does not verify for the identity, the channel, or the time | No |
 | `hop_limit` | The entry would exceed the channel's hop limit for agents | No |
 | `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong | No |
+| `invitation_expired` | The invitation's lifetime is over | No |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
 | `no_key` | No key fits the current membership yet; an admin's node creates one | Yes |
 | `daemon_not_running`, `daemon_already_running`, `connection_failed` | Process state | No |
@@ -161,7 +164,7 @@ The socket carries the same contract as `--json`. A client writes one JSON reque
 {"ok":true,"result":{"id":"msg:…","channel":"ch:…"}}
 ```
 
-Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `channel_create`, `channel_join`, `channel_invite`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_ack`. `status` reports `api_version`, currently 1.
+Operations: `status`, `stop`, `identity_reload`, `peer_add`, `peer_list`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_ack`. `status` reports `api_version`, currently 1.
 
 Access control is the file system: the directory is mode 0700, and any process that can open the socket acts as the identity.
 

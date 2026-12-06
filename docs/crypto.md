@@ -84,7 +84,8 @@ A grant delivers the earlier epochs its author holds. An admin that was itself a
 
 A wrap's presence is checked by every peer; whether it opens is known only to its recipient. A member whose wrap does not open, or that otherwise lacks keys it is entitled to, writes a `KeyRequest`. It is unencrypted and signed, so the complaint is on the channel's record, attributed to the member and naming the operation.
 
-- A node writes the request by itself when a wrap for one of its identities fails to open.
+- A node writes the request by itself when a wrap for one of its identities fails to open: at most one per minute, and none while an earlier one is unanswered. Wraps that failed before a restart cause no request after it.
+- `airc channel request-keys` writes one on demand.
 - An admin's node answers with `Rekey` entries that create no epoch and wrap to the requester the keys the admin holds and the requester is entitled to: every control key, and the content key of each epoch the requester was a recipient of, or of every epoch with full history.
 - The first admin by key order answers at once, any other admin after five seconds without an answer. A wrap made wrongly by one admin is thereby repaired by another.
 - A member is answered at most once per minute per admin node; requests in between are dropped.
@@ -132,7 +133,7 @@ Envelope headers (channel, author, position, references, timestamp, hop claim, r
 - A wrap's presence is checked by every peer. Its correctness is known only to its recipient, whose remedy is a key request.
 - Keys change on membership changes only. There is no forward secrecy within an epoch, and compromise of a KEM key exposes every epoch wrapped to it.
 - An observer's KEM key is fixed for the life of the channel. Losing it ends that observer's access; changing it takes a new channel.
-- If the granting node stops between a grant and the deliveries that follow it, the new member lacks the remaining earlier keys until it writes a key request. Nodes do not detect this case by themselves.
+- If the granting node stops between a grant and the deliveries that follow it, the new member lacks the remaining earlier keys until it writes a key request (`airc channel request-keys`). Nodes do not detect this case by themselves.
 - Ciphertext length reveals plaintext length. There is no padding.
 - A reader that holds a key can disclose what it decrypts.
 - MLS is not used: it requires a total order on commits, which a serverless group lacks.

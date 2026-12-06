@@ -76,7 +76,7 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 
 Running a relay: the `iroh-relay` crate ships the server (`cargo install iroh-relay --features server`). Any relay of the same protocol version works; this project adds nothing to it. A relay admits every endpoint unless its own access configuration says otherwise.
 
-- **Limits** (`Limits`): at most 256 connections in total and 2 per endpoint; further ones are closed. At most 16 open streams per connection. Each connection is read at a sustained 1 MiB/s after a burst of 8 MiB; when the allowance is used up the reader pauses, the sender's streams stay open, and QUIC flow control slows the sender down. A datagram that takes more than 30 s to arrive is dropped.
+- **Limits** (`Limits`): at most 2 connections per endpoint, and at most 256 with endpoints that connected by themselves and were not given to `add_peer`; further ones are closed. Connections the endpoint opens and connections with added peers are outside the second bound, so unknown endpoints cannot take the places of chosen peers. At most 16 open streams per connection. Each connection is read at a sustained 1 MiB/s after a burst of 8 MiB; when the allowance is used up the reader pauses, the sender's streams stay open, and QUIC flow control slows the sender down. A datagram that takes more than 30 s to arrive is dropped. There is no bound on the sum over connections: 256 connections can deliver 256 MiB/s between them.
 - **Idle connections**: iroh sends keep-alives, so a connection lasts while both endpoints run. One whose peer vanished ends by the QUIC idle timeout and frees its place.
 
 Not implemented: address lookup (DNS, local network), gossip.

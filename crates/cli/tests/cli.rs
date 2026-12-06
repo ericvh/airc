@@ -541,4 +541,52 @@ fn an_invitation_admits_its_holder_once() {
         carol.error(&["channel", "join", "invite:00"]).0,
         "invalid_argument"
     );
+    // An expired invitation is refused where it is used.
+    let short = text(
+        &alice.json(&["channel", "invite", &channel, "--ttl", "1"]),
+        "invite",
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        carol.error(&["channel", "join", &short]).0,
+        "invitation_expired"
+    );
+
+    // An invitation does not bring back a member the channel removed.
+    let many = text(
+        &alice.json(&["channel", "invite", &channel, "--uses", "5"]),
+        "invite",
+    );
+    let bob_identity = text(&bob.json(&["daemon", "status"]), "identity");
+    bob.json(&["channel", "request-keys", &channel]);
+    alice.json(&["channel", "revoke", &channel, &bob_identity]);
+    bob.json(&["channel", "join", &many]);
+    carol.json(&["channel", "join", &many]);
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let members = alice.json(&["channel", "members", &channel]);
+        let identities: Vec<String> = members["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| text(m, "identity"))
+            .collect();
+        assert!(!identities.contains(&bob_identity));
+        if identities.len() == 2 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "carol was not admitted");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    let members = alice.json(&["channel", "members", &channel]);
+    assert_eq!(members["members"].as_array().unwrap().len(), 2);
+
+    // The state file holds the invitation secrets.
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(alice.dir.join("state.json"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
 }

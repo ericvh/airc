@@ -75,6 +75,8 @@ struct Core {
     identity: Identity,
     saved: Saved,
     journal: Journal,
+    /// Set when a journal write failed. Nothing is sent afterwards.
+    journal_failed: bool,
 }
 
 struct Shared {
@@ -238,14 +240,25 @@ impl Shared {
     }
 
     /// Writes what the node stored to the journal and sends what it queued.
-    fn flush(self: &Arc<Self>) {
+    /// False if the journal cannot be written: nothing is sent then, and
+    /// what the node stored since the last call is lost with the process.
+    fn flush(self: &Arc<Self>) -> bool {
         let outbox = {
             let mut core = self.core();
             let stored = core.node.take_stored();
+            if core.journal_failed {
+                // Nothing leaves a node that cannot record what it wrote.
+                core.node.take_outbox();
+                return false;
+            }
             if let Err(error) = core.journal.append(&stored) {
-                // Continuing would acknowledge entries that a restart loses.
+                // An entry sent and not recorded would be written again
+                // at the same log position after a restart: a fork.
                 eprintln!("airc: {error}; stopping");
+                core.journal_failed = true;
+                core.node.take_outbox();
                 self.stop.notify_one();
+                return false;
             }
             if !stored.is_empty() {
                 self.changed.notify_waiters();
@@ -259,6 +272,7 @@ impl Shared {
                 let _ = tokio::time::timeout(SEND_TIMEOUT, send).await;
             });
         }
+        true
     }
 
     /// Endpoints to sync with: those added by address and those connected.
@@ -291,7 +305,14 @@ impl Shared {
             let Ok(members) = core.node.members(&request.channel) else {
                 continue;
             };
-            if members.contains_key(&request.identity) {
+            // An invitation does not bring back an identity the channel
+            // removed; that takes a grant.
+            if members.contains_key(&request.identity)
+                || core
+                    .node
+                    .removed(&request.channel, &request.identity)
+                    .unwrap_or(true)
+            {
                 continue;
             }
             let invite = core.saved.invites[index].clone();
@@ -339,6 +360,7 @@ impl Shared {
             return;
         }
         let me = self.me.clone();
+        let before = core.saved.joins.len();
         let mut pending = Vec::new();
         for token in std::mem::take(&mut core.saved.joins) {
             let Some(invite) = text::parse_invite(&token) else {
@@ -348,7 +370,7 @@ impl Shared {
                 .node
                 .members(&invite.channel)
                 .is_ok_and(|members| members.contains_key(&me));
-            if member {
+            if member || invite.expires_ms <= now() {
                 continue;
             }
             let _ = core.node.request_join(
@@ -360,9 +382,9 @@ impl Shared {
             );
             pending.push(token);
         }
-        let done = pending.is_empty();
+        let changed = pending.len() != before;
         core.saved.joins = pending;
-        if done && let Err(error) = core.saved.store(&self.paths) {
+        if changed && let Err(error) = core.saved.store(&self.paths) {
             eprintln!("airc: {error}");
         }
     }
@@ -592,6 +614,7 @@ impl Shared {
                         inviter: me.clone(),
                         addr,
                         secret,
+                        expires_ms,
                     }),
                     channel: text::channel(&id),
                     expires_ms,
@@ -601,6 +624,12 @@ impl Shared {
             Request::ChannelJoin { channel: token } if token.starts_with("invite:") => {
                 let invite =
                     text::parse_invite(&token).ok_or_else(|| api::Error::argument("invitation"))?;
+                if invite.expires_ms <= now() {
+                    return Err(api::Error::new(
+                        "invitation_expired",
+                        "the invitation has expired",
+                    ));
+                }
                 self.transport
                     .add_peer(&invite.addr)
                     .map_err(|_| api::Error::argument("invitation"))?;
@@ -716,6 +745,11 @@ impl Shared {
                 let written = self.core().node.revoke(me, &id, &subject, key, now())?;
                 Self::written(&written, &id)
             }
+            Request::ChannelRequestKeys { channel: token } => {
+                let id = channel(&token)?;
+                let written = self.core().node.request_keys(me, &id, None, now())?;
+                Self::written(&written, &id)
+            }
             Request::ChannelLeave {
                 channel: token,
                 idem: key,
@@ -819,7 +853,14 @@ impl Shared {
                 Ok(request) => self.handle(request).await,
                 Err(error) => Err(api::Error::new("invalid_request", error.to_string())),
             };
-            self.flush();
+            let outcome = if self.flush() {
+                outcome
+            } else {
+                Err(api::Error::new(
+                    "internal",
+                    "the journal cannot be written; the daemon is stopping",
+                ))
+            };
             let response = match outcome {
                 Ok(value) => Response {
                     ok: true,
@@ -882,6 +923,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     for envelope in envelopes {
         node.restore(envelope);
     }
+    node.restored();
     for (token, position) in &saved.cursors {
         if let Some(id) = text::parse_channel(token) {
             node.ack(&me, &id, *position);
@@ -900,6 +942,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             identity,
             saved,
             journal,
+            journal_failed: false,
         }),
         transport,
         paths,

@@ -46,11 +46,21 @@ const MAX_STREAMS: u32 = 16;
 /// Longest time one datagram may take to arrive once its stream is open.
 const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Open connections.
+#[derive(Default)]
+struct Live {
+    per_peer: HashMap<EndpointId, usize>,
+    /// Those accepted from endpoints the application did not name.
+    unnamed: usize,
+}
+
 /// Bounds on what an endpoint accepts from others.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Limits {
-    /// Connections held at once, in either direction. Further ones are
-    /// closed.
+    /// Connections held at once with endpoints that connected by
+    /// themselves and were not given to [`Transport::add_peer`]. Further
+    /// ones are closed. Connections this endpoint opens and connections
+    /// with added peers do not count.
     pub max_connections: usize,
     /// Connections held at once with one endpoint.
     pub max_connections_per_peer: usize,
@@ -192,29 +202,44 @@ struct Shared {
     addresses: Mutex<HashMap<EndpointId, EndpointAddr>>,
     inbox: mpsc::Sender<Datagram>,
     limits: Limits,
-    /// Number of open connections per endpoint.
-    live: Mutex<HashMap<EndpointId, usize>>,
+    live: Mutex<Live>,
 }
 
 impl Shared {
-    /// Counts a new connection with `remote`. False if a limit is reached.
-    fn admit(&self, remote: EndpointId) -> bool {
+    /// Counts a new connection with `remote`. `None` if a limit is
+    /// reached; else whether it counts against the bound on connections
+    /// with endpoints the application did not name.
+    ///
+    /// A connection this endpoint opened, and one with an endpoint given
+    /// to [`Transport::add_peer`], is bounded per endpoint only. Unknown
+    /// endpoints can therefore not take the places of chosen peers.
+    fn admit(&self, remote: EndpointId, outbound: bool) -> Option<bool> {
+        let named = outbound || self.addresses.lock().expect("lock").contains_key(&remote);
         let mut live = self.live.lock().expect("lock");
-        let total: usize = live.values().sum();
-        let held = live.get(&remote).copied().unwrap_or(0);
-        if total >= self.limits.max_connections || held >= self.limits.max_connections_per_peer {
-            return false;
+        let held = live.per_peer.get(&remote).copied().unwrap_or(0);
+        if held >= self.limits.max_connections_per_peer
+            || (!named && live.unnamed >= self.limits.max_connections)
+        {
+            return None;
         }
-        live.insert(remote, held + 1);
-        true
+        live.per_peer.insert(remote, held + 1);
+        if !named {
+            live.unnamed += 1;
+        }
+        Some(!named)
     }
 
-    fn release(&self, remote: EndpointId, connection: &Connection) {
-        let mut live = self.live.lock().expect("lock");
-        match live.get_mut(&remote) {
-            Some(held) if *held > 1 => *held -= 1,
-            _ => {
-                live.remove(&remote);
+    fn release(&self, remote: EndpointId, connection: &Connection, unnamed: bool) {
+        {
+            let mut live = self.live.lock().expect("lock");
+            match live.per_peer.get_mut(&remote) {
+                Some(held) if *held > 1 => *held -= 1,
+                _ => {
+                    live.per_peer.remove(&remote);
+                }
+            }
+            if unnamed {
+                live.unnamed = live.unnamed.saturating_sub(1);
             }
         }
         let mut connections = self.connections.lock().expect("lock");
@@ -229,12 +254,12 @@ impl Shared {
     /// Makes `connection` the one used for sending unless one exists, and
     /// reads datagrams from it until it closes. A connection beyond the
     /// limits is closed. Returns whether it was kept.
-    fn adopt(self: &Arc<Self>, connection: Connection) -> bool {
+    fn adopt(self: &Arc<Self>, connection: Connection, outbound: bool) -> bool {
         let remote = connection.remote_id();
-        if !self.admit(remote) {
+        let Some(unnamed) = self.admit(remote, outbound) else {
             connection.close(1u32.into(), b"too many connections");
             return false;
-        }
+        };
         connection.set_max_concurrent_uni_streams(MAX_STREAMS.into());
         self.connections
             .lock()
@@ -280,7 +305,7 @@ impl Shared {
                     allowance = allowance.saturating_sub(size);
                 }
             }
-            shared.release(remote, &connection);
+            shared.release(remote, &connection, unnamed);
         });
         true
     }
@@ -301,7 +326,7 @@ impl Shared {
             .connect(addr, ALPN)
             .await
             .map_err(|e| Error::Connect(e.to_string()))?;
-        if !self.adopt(connection.clone()) {
+        if !self.adopt(connection.clone(), true) {
             return Err(Error::Connect("too many connections".to_owned()));
         }
         Ok(connection)
@@ -369,7 +394,7 @@ impl Transport {
                     let shared = Arc::clone(&shared);
                     tokio::spawn(async move {
                         if let Ok(connection) = incoming.await {
-                            shared.adopt(connection);
+                            shared.adopt(connection, false);
                         }
                     });
                 }

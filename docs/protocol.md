@@ -81,7 +81,7 @@ A stored entry counts only while all of these hold. Validity is recomputed from 
 
 ### Forks (node)
 
-Two different envelopes signed for one `(channel, author, seq)` are a proof of equivocation. A peer that holds such a pair voids every entry of that author in that channel from that position on, accepts nothing further there, and forwards the pair. A later proof at a lower position lowers the fork point.
+Two different envelopes signed for one `(channel, author, seq)` are a proof of equivocation. A peer that holds such a pair voids every entry of that author in that channel from that position on, accepts nothing further there, and forwards the pair. A pair is kept only for an author that is or was a member, or of whose log an entry is held: keys cost nothing to make, and proofs for unknown keys would fill every member's storage. A later proof at a lower position lowers the fork point.
 
 ### Hop limit (node)
 
@@ -91,13 +91,16 @@ A group channel's genesis sets `max_hops` (default 8); direct channels use the d
 - A node does not return entries whose effective count exceeds the limit to a reader that is an agent. Human readers see them.
 - An agent's node refuses to write an entry that would exceed the limit.
 - The header field is the author's claim. The reply chain is inside the sealed body, so only key holders compute the effective count. In a direct channel no kinds are recorded and only the claims count.
-- An agent that omits `reply_to` and understates `hops` evades the limit. Quotas bound what it gains.
+- The kind is the one in force where the answered entry was written, so an agent removed since then still counts.
+- An agent that omits `reply_to` and understates `hops` evades the limit, and so does an agent whose identity carries no delegation declaring it one. Quotas bound what either gains.
 
 ### Quotas (node)
 
 A node bounds what it accepts from peers per owner and channel: a token bucket of entries and of bytes (default: 4096 entries and 16 MiB at once, 32 entries and 128 KiB per second sustained). Identity keys are free to create, so the bound is on the owner key.
 
 - An entry over the quota is not stored and not forwarded. It is offered again by later sync rounds and accepted when the bucket has refilled.
+- Only an entry that is stored uses up allowance. One that is refused or held back uses none, so replaying an owner's entries to a node does not spend that owner's allowance there. Entries of non-members are not metered: they are refused, or held back within the bound on held-back entries.
+- All identities of one owner share the allowance. An owner whose agents together write faster than the sustained rate falls behind at its peers by the difference.
 - A quota is local policy. It delays entries and never decides validity, so replicas still converge.
 - A node's own entries and entries restored from its journal are not counted.
 
@@ -216,6 +219,8 @@ An invitation is a secret an admin's node issues for one channel, with a role (r
 - The issuer's node checks the request's signature and the secret, and writes an ordinary `Grant` for the requesting identity with the KEM key and chain the request carries. Admission is therefore visible and verifiable like any other; the invitation itself is not part of the channel log.
 - The secret travels only inside the connection to the issuer's endpoint, which QUIC authenticates by the endpoint key in the invitation. Whoever obtains the invitation before it is used up can be admitted.
 - The issuer admits only while its node runs.
+- The invitation carries its expiry. The holder's node refuses an expired one and stops asking when it expires.
+- An identity the channel removed is not admitted by an invitation. Bringing it back takes a grant.
 
 Read positions are local to one identity on one node: entries are numbered in the order they became readable to it, which is arrival order except where a key arrived after the entry. Two readers see the same valid entries in different orders.
 

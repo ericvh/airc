@@ -157,6 +157,10 @@ struct SealedSecrets {
 /// Argon2id cost for new key files: 64 MiB, three passes, one lane.
 const KDF_COST: (u32, u32, u32) = (64 * 1024, 3, 1);
 
+/// Largest Argon2id cost accepted from a key file: 1 GiB, 16 passes, 16
+/// lanes.
+const MAX_KDF_COST: (u32, u32, u32) = (1024 * 1024, 16, 16);
+
 /// The public keys in a state directory, readable without a passphrase.
 #[derive(Clone, Debug)]
 pub struct PublicKeys {
@@ -184,6 +188,14 @@ fn passphrase_key(
     path: &Path,
 ) -> Result<SymmetricKey, Error> {
     let malformed = || Error::Malformed(path.to_owned());
+    // The file states the cost. A file from elsewhere must not be able to
+    // ask for all the memory there is.
+    if sealed.memory_kib > MAX_KDF_COST.0
+        || sealed.iterations > MAX_KDF_COST.1
+        || sealed.parallelism > MAX_KDF_COST.2
+    {
+        return Err(malformed());
+    }
     let salt = unhex(&sealed.salt).ok_or_else(malformed)?;
     let params = argon2::Params::new(
         sealed.memory_kib,
@@ -332,7 +344,7 @@ impl Keys {
             (None, Some(sealed)) => {
                 let passphrase = passphrase.ok_or_else(|| Error::Locked(paths.dir.clone()))?;
                 let registry = Registry::default();
-                let suite = registry.get(Classic::ID)?;
+                let suite = registry.get(SuiteId(file.suite))?;
                 let key = passphrase_key(passphrase, sealed, &path)?;
                 let nonce = unhex(&sealed.nonce).ok_or_else(malformed)?;
                 let ciphertext = unhex(&sealed.ciphertext).ok_or_else(malformed)?;
@@ -412,7 +424,16 @@ impl Saved {
         let path = paths.saved();
         let temporary = paths.dir.join("state.json.tmp");
         let json = serde_json::to_vec_pretty(self).expect("state serializes");
-        fs::write(&temporary, json).map_err(io_at(&temporary))?;
+        // The file holds invitation secrets.
+        let _ = fs::remove_file(&temporary);
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)
+            .map_err(io_at(&temporary))?;
+        out.write_all(&json).map_err(io_at(&temporary))?;
+        out.sync_all().map_err(io_at(&temporary))?;
         fs::rename(&temporary, &path).map_err(io_at(&path))
     }
 }
@@ -420,9 +441,28 @@ impl Saved {
 /// First bytes of a journal: a name and the format version.
 const JOURNAL_HEADER: &[u8] = b"airc-journal 1\n";
 
+/// Largest record: a fork proof of two envelopes at the payload limit, with
+/// room for signatures and framing.
+const MAX_RECORD_BYTES: usize = 4 * airc_proto::limits::MAX_PAYLOAD_BYTES;
+
+/// Bytes before a record's payload: length, length check, payload check.
+const RECORD_HEADER_BYTES: usize = 12;
+
+/// First four bytes of the BLAKE3 hash of `parts`.
+fn check(parts: &[&[u8]]) -> [u8; 4] {
+    let registry = Registry::default();
+    let suite = registry.get(Classic::ID).expect("built-in suite");
+    let digest = suite.hash(parts);
+    digest.bytes[..4].try_into().expect("four bytes")
+}
+
 /// The append-only file of what the node stored: envelopes and fork proofs.
-/// After [`JOURNAL_HEADER`], a record is a little-endian `u32` length and
-/// the canonical encoding of a [`Stored`].
+///
+/// After [`JOURNAL_HEADER`], a record is a little-endian `u32` payload
+/// length, a check of the length, a check of the payload, and the payload:
+/// the canonical encoding of a [`Stored`]. The checks tell an interrupted
+/// write, which leaves a valid length and too few bytes at the end of the
+/// file, from corruption, which is refused.
 pub struct Journal {
     path: PathBuf,
     file: File,
@@ -431,7 +471,7 @@ pub struct Journal {
 impl Journal {
     /// Opens the journal and returns its records. An incomplete record at
     /// the end, left by an interrupted write, is cut off. A file of another
-    /// version is refused.
+    /// version and a file with a damaged record are refused.
     pub fn open(paths: &Paths) -> Result<(Self, Vec<Stored>), Error> {
         let path = paths.journal();
         let mut file = OpenOptions::new()
@@ -455,13 +495,21 @@ impl Journal {
         }
         let mut records = Vec::new();
         let mut at = JOURNAL_HEADER.len();
-        while let Some(header) = bytes.get(at..at + 4) {
-            let len = u32::from_le_bytes(header.try_into().expect("four bytes")) as usize;
-            let Some(record) = bytes.get(at + 4..at + 4 + len) else {
+        while let Some(header) = bytes.get(at..at + RECORD_HEADER_BYTES) {
+            let malformed = || Error::Malformed(path.clone());
+            let len = u32::from_le_bytes(header[..4].try_into().expect("four bytes")) as usize;
+            if header[4..8] != check(&[b"length", &header[..4]]) || len > MAX_RECORD_BYTES {
+                return Err(malformed());
+            }
+            let start = at + RECORD_HEADER_BYTES;
+            let Some(record) = bytes.get(start..start + len) else {
                 break;
             };
-            records.push(decode_strict(record).map_err(|_| Error::Malformed(path.clone()))?);
-            at += 4 + len;
+            if header[8..12] != check(&[b"record", record]) {
+                return Err(malformed());
+            }
+            records.push(decode_strict(record).map_err(|_| malformed())?);
+            at = start + len;
         }
         if at < bytes.len() {
             file.set_len(at as u64).map_err(io_at(&path))?;
@@ -477,7 +525,10 @@ impl Journal {
         let mut out = Vec::new();
         for record in records {
             let bytes = encode(record).map_err(|_| Error::Malformed(self.path.clone()))?;
-            out.extend((bytes.len() as u32).to_le_bytes());
+            let len = (bytes.len() as u32).to_le_bytes();
+            out.extend(len);
+            out.extend(check(&[b"length", &len]));
+            out.extend(check(&[b"record", &bytes]));
             out.extend(bytes);
         }
         self.file.write_all(&out).map_err(io_at(&self.path))?;
@@ -528,6 +579,17 @@ mod tests {
         assert_eq!(opened.kem.expose(), created.kem.expose());
         assert_eq!(opened.endpoint, created.endpoint);
 
+        // A file that asks for an absurd derivation cost is refused before
+        // any memory is taken.
+        let hostile = text.replace("\"memory_kib\": 64", "\"memory_kib\": 4294967295");
+        assert_ne!(hostile, text);
+        fs::write(paths.keys(), hostile).unwrap();
+        assert!(matches!(
+            Keys::load(&paths, Some("correct horse")),
+            Err(Error::Malformed(_))
+        ));
+        fs::write(paths.keys(), &text).unwrap();
+
         // The public keys beside the ciphertext cannot be swapped.
         let other = scratch("keys-other");
         Keys::create(&other, None).unwrap();
@@ -549,8 +611,34 @@ mod tests {
         Keys::public(paths).unwrap().identity.bytes
     }
 
+    /// A signed envelope; the journal does not look inside.
+    fn envelope(seed: u8) -> airc_proto::Signed<airc_proto::Envelope> {
+        use airc_crypto::SeededEntropy;
+        use airc_proto::{AclOp, Body, Envelope, Genesis, MsgId};
+        let registry = Registry::default();
+        let suite = registry.get(Classic::ID).unwrap();
+        let (secret, public) = suite.sig_keygen(&mut SeededEntropy::new(&[seed])).unwrap();
+        let (_, kem) = suite.kem_keygen(&mut SeededEntropy::new(&[seed])).unwrap();
+        let genesis = Genesis {
+            suite: Classic::ID,
+            creator: public.clone(),
+            creator_kem: kem,
+            name: "x".to_owned(),
+            nonce: [seed; 16],
+            observers: Vec::new(),
+            max_hops: 8,
+        };
+        let channel = genesis.channel_id(&registry).unwrap();
+        Envelope {
+            auth: vec![MsgId(channel.digest().clone())],
+            ..Envelope::new(channel, public, 0, None, Body::Acl(AclOp::Leave))
+        }
+        .seal(&secret, &registry)
+        .unwrap()
+    }
+
     #[test]
-    fn journal_keeps_complete_records_and_refuses_other_versions() {
+    fn journal_keeps_complete_records_and_refuses_damage_and_other_versions() {
         let paths = scratch("journal");
         fs::create_dir_all(&paths.dir).unwrap();
         let (journal, records) = Journal::open(&paths).unwrap();
@@ -558,21 +646,54 @@ mod tests {
         drop(journal);
         assert_eq!(fs::read(paths.journal()).unwrap(), JOURNAL_HEADER);
 
-        // An interrupted record at the end is cut off.
-        let mut bytes = JOURNAL_HEADER.to_vec();
-        bytes.extend(100u32.to_le_bytes());
-        bytes.extend([1, 2, 3]);
-        fs::write(paths.journal(), &bytes).unwrap();
-        let (_, records) = Journal::open(&paths).unwrap();
-        assert!(records.is_empty());
-        assert_eq!(fs::read(paths.journal()).unwrap(), JOURNAL_HEADER);
+        let framed = |payload: &[u8]| {
+            let len = (payload.len() as u32).to_le_bytes();
+            let mut out = len.to_vec();
+            out.extend(check(&[b"length", &len]));
+            out.extend(check(&[b"record", payload]));
+            out.extend(payload);
+            out
+        };
+        let record = encode(&Stored::Fork(envelope(1), envelope(2))).unwrap();
+        let mut good = JOURNAL_HEADER.to_vec();
+        good.extend(framed(&record));
+        good.extend(framed(&record));
 
-        // A complete record that does not decode is not skipped.
+        // An interrupted record at the end is cut off, wherever it stops.
+        for cut in [1, 5, RECORD_HEADER_BYTES, RECORD_HEADER_BYTES + 3] {
+            let mut bytes = good.clone();
+            bytes.extend(&framed(&record)[..cut]);
+            fs::write(paths.journal(), &bytes).unwrap();
+            let (_, records) = Journal::open(&paths).unwrap();
+            assert_eq!(records.len(), 2);
+            assert_eq!(fs::read(paths.journal()).unwrap(), good);
+        }
+
+        // Damage is refused and nothing is cut off: a changed length, a
+        // changed payload, and a record that does not decode.
+        let first = JOURNAL_HEADER.len();
+        for (at, flip) in [(first, 0x40), (first + 2, 0x01), (first + 20, 0x01)] {
+            let mut bytes = good.clone();
+            bytes[at] ^= flip;
+            fs::write(paths.journal(), &bytes).unwrap();
+            assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));
+            assert_eq!(fs::read(paths.journal()).unwrap(), bytes);
+        }
         let mut bytes = JOURNAL_HEADER.to_vec();
-        bytes.extend(3u32.to_le_bytes());
-        bytes.extend([0xff, 0xff, 0xff]);
+        bytes.extend(framed(&[0xff, 0xff, 0xff]));
         fs::write(paths.journal(), &bytes).unwrap();
         assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));
+
+        // What is appended is read back.
+        fs::write(paths.journal(), JOURNAL_HEADER).unwrap();
+        let (mut journal, _) = Journal::open(&paths).unwrap();
+        let stored = [
+            Stored::Envelope(envelope(1)),
+            Stored::Fork(envelope(1), envelope(2)),
+        ];
+        journal.append(&stored).unwrap();
+        drop(journal);
+        assert_eq!(Journal::open(&paths).unwrap().1, stored);
 
         fs::write(paths.journal(), b"airc-journal 9\nrest").unwrap();
         assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));

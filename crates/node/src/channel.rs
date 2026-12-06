@@ -163,6 +163,34 @@ impl Channel {
             .collect()
     }
 
+    /// Whether `identity` has an open key request.
+    pub fn has_open_request(&self, identity: &PublicKey) -> bool {
+        self.requests.values().any(|author| author == identity)
+    }
+
+    /// Whether a fork proof for `author` concerns this replica: the author
+    /// is or was a member, or an entry of its log is held. Proofs for
+    /// other keys cost nothing to make and are not kept.
+    pub fn concerns(&mut self, author: &PublicKey) -> bool {
+        if let Some((a, b)) = &self.direct {
+            return author == a || author == b;
+        }
+        let current = self.acl.current();
+        current.members.contains_key(author)
+            || current.cutoffs.contains_key(author)
+            || self
+                .slots
+                .range((author.clone(), 0)..=(author.clone(), u64::MAX))
+                .next()
+                .is_some()
+    }
+
+    /// Whether `identity` was a member and has been removed.
+    pub fn removed(&mut self, identity: &PublicKey) -> bool {
+        let current = self.acl.current();
+        !current.members.contains_key(identity) && current.cutoffs.contains_key(identity)
+    }
+
     /// Stops tracking a key request.
     pub fn close_request(&mut self, id: &MsgId) {
         self.requests.remove(id);
@@ -205,14 +233,6 @@ impl Channel {
     ///
     /// In a direct channel no kind is known and the claims alone count.
     pub fn hops(&mut self, reader: &PublicKey, id: &MsgId, registry: &Registry) -> u8 {
-        let agents: BTreeSet<PublicKey> = self
-            .acl
-            .current()
-            .members
-            .iter()
-            .filter(|(_, member)| member.kind == Some(ParticipantKind::Agent))
-            .map(|(identity, _)| identity.clone())
-            .collect();
         // Walk towards the start of the chain, no further than can matter.
         let mut chain: Vec<(u8, bool)> = Vec::new();
         let mut next = Some(id.clone());
@@ -220,8 +240,20 @@ impl Channel {
             let Some(entry) = self.entries.get(&current) else {
                 break;
             };
-            let agent = agents.contains(&entry.envelope.author);
-            chain.push((entry.envelope.hops, agent));
+            // The kind is the one recorded when the entry was written, so
+            // that an agent removed since then still counts.
+            let (author, auth, claim) = (
+                entry.envelope.author.clone(),
+                entry.envelope.auth.clone(),
+                entry.envelope.hops,
+            );
+            let agent = self
+                .acl
+                .state_at(&auth)
+                .members
+                .get(&author)
+                .is_some_and(|member| member.kind == Some(ParticipantKind::Agent));
+            chain.push((claim, agent));
             if !agent || chain.len() > usize::from(self.max_hops) + 1 {
                 break;
             }
