@@ -12,11 +12,12 @@ use crate::icons::Icon;
 use crate::people;
 use crate::preferences::{Clock, Preferences, SendKey};
 use crate::theme::{
-    self, ACCENT, BORDER, ERROR, HOVER, MUTED, SELECTED, SURFACE, TEXT, caption, literal, primary,
-    short,
+    self, ACCENT, BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, caption, literal, primary, short,
 };
 
 const WIDTH: f32 = 470.0;
+/// Height of the row of tabs.
+const TABS: f32 = 30.0;
 const AVATAR: f32 = 68.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -226,18 +227,15 @@ impl ProfilePane {
                     if section.is_some() {
                         action = section;
                     }
-                    ui.add_space(14.0);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add_sized([72.0, 28.0], egui::Button::new("Done"))
-                            .clicked()
-                        {
-                            action = Some(ProfileAction::Close);
-                        }
-                        if pending || self.preparing {
-                            ui.spinner();
-                        }
-                    });
+                    // A tab with actions of its own holds "Done" on their row.
+                    if matches!(self.tab, Tab::Preferences | Tab::Identity) {
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            if done(ui, pending || self.preparing) {
+                                action = Some(ProfileAction::Close);
+                            }
+                        });
+                    }
                 });
         });
         let close = !pending
@@ -301,7 +299,7 @@ impl ProfilePane {
                     }
                     ui.add_space(10.0);
                     ui.vertical(|ui| {
-                        ui.add_space(4.0);
+                        ui.spacing_mut().item_spacing.y = 3.0;
                         let shown = workspace
                             .profile
                             .card
@@ -327,35 +325,35 @@ impl ProfilePane {
                                 ui.label(RichText::new("No status").color(MUTED));
                             }
                         });
-                        ui.add_space(2.0);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let enabled = !pending && !self.preparing;
-                            if ui
-                                .add_enabled(enabled, egui::Button::new("Choose picture…").small())
+                    });
+                    // The picture's buttons end the row, level with its middle.
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let enabled = !pending && !self.preparing;
+                        let has_picture = match &self.picture {
+                            Picture::Unchanged => workspace
+                                .profile
+                                .card
+                                .as_ref()
+                                .is_some_and(|card| card.avatar.is_some()),
+                            Picture::New(..) => true,
+                            Picture::Removed => false,
+                        };
+                        if has_picture
+                            && ui
+                                .add_enabled(enabled, egui::Button::new("Remove"))
                                 .clicked()
-                            {
-                                self.tab = Tab::Profile;
-                                *action = Some(ProfileAction::PickPicture);
-                            }
-                            let has_picture = match &self.picture {
-                                Picture::Unchanged => workspace
-                                    .profile
-                                    .card
-                                    .as_ref()
-                                    .is_some_and(|card| card.avatar.is_some()),
-                                Picture::New(..) => true,
-                                Picture::Removed => false,
-                            };
-                            if has_picture
-                                && ui
-                                    .add_enabled(enabled, egui::Button::new("Remove").small())
-                                    .clicked()
-                            {
-                                self.tab = Tab::Profile;
-                                self.picture = Picture::Removed;
-                            }
-                        });
+                        {
+                            self.tab = Tab::Profile;
+                            self.picture = Picture::Removed;
+                        }
+                        if ui
+                            .add_enabled(enabled, egui::Button::new("Choose picture…"))
+                            .clicked()
+                        {
+                            self.tab = Tab::Profile;
+                            *action = Some(ProfileAction::PickPicture);
+                        }
                     });
                 });
             });
@@ -373,8 +371,9 @@ impl ProfilePane {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let before = self.tab;
-                logicraft_ui::segments(
+                logicraft_ui::segments_sized(
                     ui,
+                    TABS,
                     &mut self.tab,
                     &[
                         (Tab::Profile, "Profile", ""),
@@ -427,13 +426,20 @@ impl ProfilePane {
         let card = self.card(workspace);
         let changed = workspace.profile.card.as_ref() != Some(&card);
         let valid = !card.display_name.is_empty() && card.display_name.len() <= 64;
-        let save = ui
-            .add_enabled(
-                valid && changed && !pending && !self.preparing,
-                primary("Save profile"),
-            )
-            .clicked();
-        save.then_some(ProfileAction::Submit(Request::ProfileSet { card }))
+        let busy = pending || self.preparing;
+        let mut action = None;
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(valid && changed && !busy, primary("Save profile"))
+                .clicked()
+            {
+                action = Some(ProfileAction::Submit(Request::ProfileSet { card }));
+            }
+            if done(ui, busy) {
+                action = Some(ProfileAction::Close);
+            }
+        });
+        action
     }
 
     fn status(
@@ -444,7 +450,10 @@ impl ProfilePane {
     ) -> Option<ProfileAction> {
         let mut action = None;
         ui.horizontal(|ui| {
-            let (rect, response) = ui.allocate_exact_size(vec2(34.0, 30.0), Sense::click());
+            // As tall as the text field beside it.
+            let height = ui.spacing().interact_size.y;
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(height + 4.0, height), Sense::click());
             let fill = if response.hovered() { HOVER } else { SURFACE };
             ui.painter().rect_filled(rect, 7.0, fill);
             ui.painter().rect_stroke(
@@ -486,21 +495,21 @@ impl ProfilePane {
         ui.add_space(2.0);
         for (emoji, text, clear_after) in PRESETS {
             let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+                ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
             if response.hovered() {
                 ui.painter().rect_filled(rect, 6.0, HOVER);
             }
             crate::emoji::paint(
                 ui,
                 egui::Rect::from_min_size(
-                    pos2(rect.left() + 8.0, rect.center().y - 8.0),
-                    vec2(16.0, 16.0),
+                    pos2(rect.left() + 8.0, rect.center().y - 11.0),
+                    vec2(22.0, 22.0),
                 ),
                 emoji,
                 TEXT,
             );
             ui.painter().text(
-                pos2(rect.left() + 34.0, rect.center().y),
+                pos2(rect.left() + 40.0, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 text,
                 egui::FontId::proportional(14.0),
@@ -556,9 +565,28 @@ impl ProfilePane {
                     status: StatusText::default(),
                 }));
             }
+            if done(ui, !idle) {
+                action = Some(ProfileAction::Close);
+            }
         });
         action
     }
+}
+
+/// "Done" at the right end of a row of buttons, as tall as they are, with
+/// a spinner while `busy`. True when it was clicked.
+fn done(ui: &mut Ui, busy: bool) -> bool {
+    let height = ui.spacing().interact_size.y;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let clicked = ui
+            .add_sized([72.0, height], egui::Button::new("Done"))
+            .clicked();
+        if busy {
+            ui.spinner();
+        }
+        clicked
+    })
+    .inner
 }
 
 /// The start and end of a long key, so that two keys are told apart.
@@ -584,7 +612,10 @@ fn label(ui: &mut Ui, text: &str) {
 
 fn preferences_section(ui: &mut Ui, current: Preferences) -> Option<ProfileAction> {
     let mut next = current;
-    logicraft_ui::settings_group(ui, "Display", |ui| {
+    // Titled rows on the window's own background, like the other tabs.
+    label(ui, "Display");
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 5.0;
         logicraft_ui::Property::settings("Time of day").segments(
             ui,
             &mut next.clock,
@@ -597,27 +628,27 @@ fn preferences_section(ui: &mut Ui, current: Preferences) -> Option<ProfileActio
             .hover("When off, initials are shown and no pictures are downloaded.")
             .toggle(ui, &mut next.pictures);
     });
-    ui.add_space(8.0);
+    ui.add_space(10.0);
+    // The fonts of the client hold no glyph for the Command key.
     let command = if cfg!(target_os = "macos") {
-        "⌘"
+        "Cmd"
     } else {
         "Ctrl"
     };
     let enter = format!("{command}+Enter sends · Enter starts a new line");
-    logicraft_ui::settings_group(ui, "Send messages with", |ui| {
-        logicraft_ui::vertical_segments(
-            ui,
-            &mut next.send,
-            &[
-                (
-                    SendKey::Enter,
-                    "Enter sends · Shift+Enter starts a new line",
-                    "",
-                ),
-                (SendKey::CommandEnter, &enter, ""),
-            ],
-        );
-    });
+    label(ui, "Send messages with");
+    logicraft_ui::vertical_segments(
+        ui,
+        &mut next.send,
+        &[
+            (
+                SendKey::Enter,
+                "Enter sends · Shift+Enter starts a new line",
+                "",
+            ),
+            (SendKey::CommandEnter, &enter, ""),
+        ],
+    );
     ui.add_space(6.0);
     ui.label(caption(
         "Preferences apply to this device only. With pictures off, initials are shown and \
@@ -627,19 +658,12 @@ fn preferences_section(ui: &mut Ui, current: Preferences) -> Option<ProfileActio
 }
 
 fn identity_section(ui: &mut Ui, status: &api::Status) {
-    ui.label("Others need your contact token to invite you or to send you a direct message.");
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if ui.add(primary("Copy contact token")).clicked() {
-            ui.ctx().copy_text(status.contact.clone());
-        }
-        ui.label(
-            RichText::new(abbreviated(&status.contact))
-                .monospace()
-                .color(MUTED),
-        )
-        .on_hover_text(&status.contact);
-    });
+    key_row(
+        ui,
+        "Contact token",
+        &status.contact,
+        "Others need it to invite you or to send you a direct message.",
+    );
     ui.add_space(14.0);
     key_row(
         ui,
@@ -675,22 +699,20 @@ fn identity_section(ui: &mut Ui, status: &api::Status) {
 
 fn key_row(ui: &mut Ui, title: &str, key: &str, help: &str) {
     label(ui, title);
+    // The row of an identifier in a message's details.
     Frame::new()
-        .fill(SELECTED.gamma_multiply(0.35))
         .stroke(egui::Stroke::new(1.0_f32, BORDER))
-        .corner_radius(7)
-        .inner_margin(Margin::symmetric(9, 5))
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(10, 3))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(abbreviated(key)).monospace().color(TEXT))
                     .on_hover_text(key);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add(egui::Button::new("Copy").small())
-                        .on_hover_text(format!("Copy the full {}", title.to_lowercase()))
-                        .clicked()
-                    {
+                    let action = format!("Copy the full {}", title.to_lowercase());
+                    let id = ui.make_persistent_id(title);
+                    if Icon::Copy.button(ui, id, &action, true, false).clicked() {
                         ui.ctx().copy_text(key.to_owned());
                     }
                 });

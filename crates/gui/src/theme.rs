@@ -68,6 +68,10 @@ pub(crate) fn install(ctx: &Context) {
     style
         .text_styles
         .insert(TextStyle::Button, FontId::proportional(button));
+    style.text_styles.insert(
+        TextStyle::Monospace,
+        FontId::monospace(crate::typography::monospaced(body)),
+    );
     style.spacing.item_spacing = vec2(8.0, 7.0);
     style.spacing.interact_size.y = 27.0;
     style.spacing.button_padding = vec2(9.0, 4.0);

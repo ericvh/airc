@@ -1,7 +1,5 @@
 use airc_daemon::api::Message;
-use egui::{
-    Align, FontId, Frame, Id, Label, Layout, Margin, RichText, Stroke, Ui, text::LayoutJob, vec2,
-};
+use egui::{Align, Frame, Id, Label, Layout, Margin, RichText, Stroke, Ui, text::LayoutJob, vec2};
 
 use super::Kind;
 use crate::icons::Icon;
@@ -155,7 +153,12 @@ impl Details {
         } else {
             abbreviated(&safe_value)
         };
-        let mut job = LayoutJob::simple(display, FontId::monospace(12.0), TEXT, width);
+        let mut job = LayoutJob::simple(
+            display,
+            egui::TextStyle::Monospace.resolve(ui.style()),
+            TEXT,
+            width,
+        );
         job.wrap.break_anywhere = true;
         job.wrap.max_rows = if self.full_ids { usize::MAX } else { 1 };
         column(ui, width, Label::new(job).selectable(true).wrap());

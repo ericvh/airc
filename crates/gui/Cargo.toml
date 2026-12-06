@@ -20,7 +20,7 @@ airc-daemon.workspace = true
 egui = "=0.38.0"
 eframe = { version = "=0.38.0", optional = true, default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 getrandom = "0.4"
-logicraft-ui = { git = "https://github.com/hugoferreira/logicraft", rev = "4d38547f5308077ae142e191f18fd85243fbf135", features = ["neutral-palette"] }
+logicraft-ui = { git = "https://github.com/hugoferreira/logicraft", rev = "8fb9e3e1f578e2e133b356017407e3ffe7f5d833", features = ["neutral-palette"] }
 hex = "0.4"
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 jiff = "1"
