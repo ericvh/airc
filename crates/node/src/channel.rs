@@ -461,8 +461,8 @@ impl Channel {
 
     /// Whether `identity` may be given the entry.
     ///
-    /// Members always receive ACL operations and cards. Removed identities
-    /// receive ACL operations only. Other entries are
+    /// Members always receive control entries. Removed identities receive ACL
+    /// operations only. Other entries are
     /// withheld from a `FromGrant` member when they lie in the causal past of
     /// its admitting grant.
     pub fn readable_by(&mut self, identity: &PublicKey, id: &MsgId) -> bool {
@@ -478,7 +478,7 @@ impl Channel {
             // learns of its removal.
             return is_acl(&entry.envelope) && current.cutoffs.contains_key(identity);
         };
-        if matches!(entry.envelope.body, Body::Acl(_) | Body::Card(_)) {
+        if entry.envelope.body.is_control() {
             return true;
         }
         match (&member.history, &member.boundary) {

@@ -413,6 +413,15 @@ impl Node {
 
     // ---- sync -------------------------------------------------------------
 
+    /// Advances the node to `now_ms`. The driver calls this periodically.
+    ///
+    /// Reserved for the entries a node writes without its agent in the loop
+    /// under coordination contracts: acknowledgements, time witnesses, and
+    /// lease renewals. It currently does nothing.
+    pub fn tick(&mut self, now_ms: u64) {
+        let _ = now_ms;
+    }
+
     /// Starts an anti-entropy round with `peer`.
     pub fn sync(&mut self, peer: &PeerId, now_ms: u64) -> crate::Result<()> {
         let wire = self.sync_message(peer, false, now_ms)?;

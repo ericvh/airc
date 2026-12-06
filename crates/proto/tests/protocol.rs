@@ -679,3 +679,25 @@ fn wire_messages_round_trip() {
         assert_eq!(decode_strict::<Wire>(&bytes).unwrap(), wire);
     }
 }
+
+#[test]
+fn membership_and_cards_are_control_entries() {
+    let (_, alice) = key(Classic::ID, "alice");
+    let chat = Body::Chat {
+        content: Content::text("x"),
+        reply_to: None,
+    };
+    let card = Body::Card(airc_proto::Card {
+        display_name: "alice".into(),
+        kind: ParticipantKind::Human,
+        chain: Vec::new(),
+        kem_key: None,
+        model: None,
+        skills: Vec::new(),
+        about: String::new(),
+    });
+    assert!(Body::Acl(AclOp::Leave).is_control());
+    assert!(Body::Acl(AclOp::Create(genesis(&alice, 0))).is_control());
+    assert!(card.is_control());
+    assert!(!chat.is_control());
+}

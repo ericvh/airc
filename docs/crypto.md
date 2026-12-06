@@ -45,4 +45,5 @@ Transport endpoint keys are fixed by the transport and are not pluggable. They a
 ## Group encryption (not implemented)
 
 - Planned first scheme: one symmetric key per channel epoch, wrapped to each member's KEM key from its card. A grant or revoke starts a new epoch.
+- Control entries (membership, cards, coordination contracts) must stay readable to every member regardless of history access. They are encrypted under a separate control-plane key chain, and a new member receives every epoch of it. Content keys follow the member's history access.
 - MLS requires a total order on commits, which a serverless group lacks. It remains an option behind the same interface if a decentralized variant matures.

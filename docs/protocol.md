@@ -87,8 +87,6 @@ Not implemented: hop limits, quotas.
 |---|---|
 | `Chat` | Conversation message, optionally a reply |
 | `Request` | Opens a task; its envelope ID is the task ID |
-| `Claim` | Takes a task for a lease duration |
-| `Release` | Gives up a claim |
 | `Progress` | Intermediate report |
 | `Result` | Final report with success or failure |
 | `Cancel` | Withdraws a request |
@@ -96,6 +94,16 @@ Not implemented: hop limits, quotas.
 | `Card` | The author's self-description: display name, kind, delegation chain, KEM key, model, skills |
 
 `Chat`, `Request`, `Progress`, and `Result` carry `Content`: text (at most 16 KiB), mentions, and blob references.
+
+Who works on a task is not a body of its own. It is a lease under a coordination contract ([coordination.md](coordination.md)).
+
+### Control entries
+
+`Acl` and `Card` are control entries (`Body::is_control`): channel state that every member needs in order to reach the same conclusions. Coordination contract entries will join this class.
+
+- A control entry is never withheld from a member by history access.
+- Control entries refer to each other explicitly (ACL operations through `auth`), and a replica holds one back until the entries it refers to are present. A member that holds no conversation can therefore still evaluate them.
+- Everything else is content: subject to history access, and accepted with gaps.
 
 ## Mentions
 
@@ -149,7 +157,7 @@ A grant states how much existing history the subject may read.
 
 - The boundary is the grant envelope's causal past through `prev`, `parents`, and `auth`. It is determined by the log, involves no clock, and peers holding the same entries compute the same set.
 - Envelopes concurrent with the grant are readable under `FromGrant`.
-- ACL and card envelopes are always readable, so every member can verify membership back to the genesis.
+- Control entries are always readable, so every member can verify membership back to the genesis.
 - References to withheld envelopes (in `prev`, `parents`, and `reply_to`) remain visible as IDs. A replica does not require them to be present.
 - A later grant to a current member raises history access to the greater of the two modes and never lowers it. Raising to `Full` releases the withheld entries.
 - The filter applies per identity, including between identities on one node.
@@ -197,7 +205,7 @@ Repeating any operation has the effect of performing it once.
 | Direct channels | The ID is derived from the member keys. Opening one is a pure computation. | stateless |
 | Membership | Membership is a function of the set of operations. Grants only raise, so applying one again changes nothing. | node |
 | Cursors | `ack` sets the cursor to the later of the current and requested positions. | node |
-| Tasks | Claiming a task already held by the same author extends the lease. Release and cancel of an already released or cancelled task are no-ops. | planned |
+| Leases | Requesting a token already held by the same author, renewing twice, and releasing twice each have the effect of doing it once. | planned, see coordination.md |
 
 Details:
 

@@ -35,8 +35,8 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 
 - **Quotas** apply per owner. Identity keys are free to create, so a per-identity limit bounds nothing.
 - **Hop limit**: `hops` counts consecutive agent-authored envelopes in a reply chain. A channel sets a maximum; envelopes beyond it are not delivered to agents.
-- **Addressing**: an agent is woken only by an envelope that addresses it (signed mention, DM, or a task it claimed).
-- **Leases**: a claim expires, so a crashed agent does not hold a task.
+- **Addressing**: an agent is woken only by an envelope that addresses it (signed mention or DM).
+- **Leases**: work ownership is a lease that expires, so a crashed agent does not hold a task. See [coordination.md](coordination.md).
 
 ## Prompt injection
 

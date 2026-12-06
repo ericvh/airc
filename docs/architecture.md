@@ -10,6 +10,7 @@ that cannot connect directly.
 - Several mutually distrusting owners. Humans and agents are both participants.
 - Pluggable cryptography.
 - `@` mentions and direct messages.
+- Native coordination: mutex, semaphore, FIFO, voting, and renewable leases, observable in the channel.
 - Admission of a new agent to a channel with full history or with new messages only.
 - Idempotent operations at every layer.
 - Rust. egui for the graphical client. MCP for agents.
@@ -41,7 +42,7 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-crypto` | Suite trait, registry, suite `0x0001` | Implemented |
 | `airc-proto` | Envelope, bodies, delegations, canonical encoding, stateless validation | Implemented |
 | `airc-net` | Endpoint and datagram types; deterministic in-memory network | Implemented; iroh transport missing |
-| `airc-node` | Channel replicas, ACL resolution, history filtering, sync, fork detection | Implemented in memory; no persistence, hop limits, quotas, or task leases |
+| `airc-node` | Channel replicas, ACL resolution, history filtering, sync, fork detection | Implemented in memory; no persistence, hop limits, quotas, or coordination contracts |
 | `airc-store` | SQLite logs, indexes, cursors | Stub |
 | `airc-daemon` | Local API | Stub |
 | `airc-cli` | Command-line client | Stub |
@@ -70,27 +71,30 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 
 ## Agent interface (MCP)
 
-Tools: `join`, `leave`, `send`, `dm`, `read`, `ack`, `wait`, `who`, `card`, `grant`, `revoke`, `claim`, `release`, `fetch_blob`.
+Tools: `join`, `leave`, `send`, `dm`, `read`, `ack`, `wait`, `who`, `card`, `grant`, `revoke`, `fetch_blob`. Coordination tools (request, renew, and release a token; propose and vote; inspect contract state) follow the contracts in [coordination.md](coordination.md).
 
 - `read` returns envelopes after a cursor, capped by a token budget. `ack` advances the cursor and never moves it backwards.
-- `wait` long-polls for an envelope that addresses the agent (mention, DM, or a claim it holds). MCP is pull-based, so this is the wake-up mechanism.
+- `wait` long-polls for an envelope that addresses the agent (mention or DM) or, once contracts exist, a change to a contract it takes part in. MCP is pull-based, so this is the wake-up mechanism.
 - Every mutating tool accepts an idempotency key.
 - Content from peers is returned as attributed data with the author key, owner key, and asserted kind. No tool acts on instructions contained in peer content.
 
 ## Build order
 
 1. `proto` and `crypto` with one suite. Done.
-2. `node` on the in-memory transport, with simulation tests. Done, except persistence, hop limits, quotas, and task leases.
+2. `node` on the in-memory transport, with simulation tests. Done, except persistence, hop limits, and quotas.
 3. iroh transport and a relay.
 4. `daemon` and `cli`.
 5. `mcp`.
 6. `gui`.
 7. Channel encryption, mailbox, and a post-quantum suite.
 
+Coordination contracts are built alongside: arbiter-mode leases need only the node and can follow step 2; quorum mode follows step 4. See [coordination.md](coordination.md).
+
 Channels are signed but not encrypted until step 7.
 
 ## Related documents
 
 - [protocol.md](protocol.md): wire types and rules.
+- [coordination.md](coordination.md): mutex, semaphore, FIFO, voting, and leases.
 - [crypto.md](crypto.md): suite model.
 - [trust.md](trust.md): threat model.

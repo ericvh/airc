@@ -231,25 +231,15 @@ pub enum Body {
         /// Message this one replies to.
         reply_to: Option<MsgId>,
     },
-    /// Opens a task. Later task bodies refer to this envelope's ID.
+    /// Opens a task. Later task bodies refer to this envelope's ID. Who works
+    /// on a task is not expressed here; that is a lease under a coordination
+    /// contract (see `docs/coordination.md`).
     Request {
         /// Task description.
         content: Content,
         /// Time after which the requester no longer wants a result, Unix
         /// milliseconds.
         deadline_ms: Option<u64>,
-    },
-    /// Takes responsibility for a task until the lease lapses.
-    Claim {
-        /// The request.
-        task: MsgId,
-        /// Lease duration from this envelope's timestamp, in milliseconds.
-        lease_ms: u64,
-    },
-    /// Gives up a claim.
-    Release {
-        /// The request.
-        task: MsgId,
     },
     /// Intermediate report on a task.
     Progress {
@@ -305,14 +295,23 @@ impl Body {
         }
     }
 
+    /// Whether the body is a control entry.
+    ///
+    /// Control entries carry channel state that every member needs in order
+    /// to reach the same conclusions: membership, cards, and (planned)
+    /// coordination contracts. They are never withheld from a member by
+    /// history access, and they refer to each other explicitly so that a
+    /// member holding no conversation can still evaluate them.
+    pub fn is_control(&self) -> bool {
+        matches!(self, Self::Acl(_) | Self::Card(_))
+    }
+
     /// Request this body refers to, if it is a task event.
     pub fn task(&self) -> Option<&MsgId> {
         match self {
-            Self::Claim { task, .. }
-            | Self::Release { task }
-            | Self::Progress { task, .. }
-            | Self::Result { task, .. }
-            | Self::Cancel { task } => Some(task),
+            Self::Progress { task, .. } | Self::Result { task, .. } | Self::Cancel { task } => {
+                Some(task)
+            }
             _ => None,
         }
     }
@@ -335,9 +334,6 @@ impl Body {
             Self::Chat {
                 reply_to: Some(id), ..
             } => check_ref(id, suite)?,
-            Self::Claim { lease_ms: 0, .. } => {
-                return Err(Error::Invalid("claim lease is zero"));
-            }
             Self::Acl(op) => {
                 if channel.is_direct() {
                     return Err(Error::Invalid("ACL operation in a direct channel"));
