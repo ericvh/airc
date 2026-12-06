@@ -442,7 +442,11 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         Some(&nested.items[0].id)
     );
     screen.click("Reply in thread");
-    screen.input("**Verified** from the discussion");
+    screen.click_control(Id::new("send-thread-reply").with(("format", "Bold")));
+    screen.input("Verified");
+    screen.key(Key::ArrowRight, Modifiers::NONE);
+    screen.key(Key::ArrowRight, Modifiers::NONE);
+    screen.input(" from the discussion");
     screen.click_control(Id::new("send-thread-reply"));
     screen.until("Verified from the discussion");
     assert!(

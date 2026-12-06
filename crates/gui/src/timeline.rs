@@ -5,7 +5,7 @@ use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
 use jiff::{civil::Date, tz::TimeZone};
 
 use crate::message::{Action, Row};
-use crate::theme::{self, ACCENT, BORDER, MUTED, SELECTED};
+use crate::theme::{self, BORDER, MUTED};
 
 const ESTIMATE: f32 = 77.0;
 const GROUPED_ESTIMATE: f32 = 36.0;
@@ -355,19 +355,7 @@ impl Timeline {
                     let rect = Rect::from_min_size(top_left, vec2(width, row.height));
                     if rect.intersects(ui.clip_rect()) {
                         let highlighted = self.highlight.as_ref() == Some(&item.id);
-                        let outline = rect.shrink2(vec2(8.0, 2.0));
-                        if highlighted {
-                            ui.painter().rect_filled(outline, 6.0, SELECTED);
-                        }
-                        action = row.show(ui, rect, item, can_reply).or(action);
-                        if highlighted {
-                            ui.painter().rect_stroke(
-                                outline,
-                                6.0,
-                                Stroke::new(1.0_f32, ACCENT),
-                                egui::StrokeKind::Inside,
-                            );
-                        }
+                        action = row.show(ui, rect, item, can_reply, highlighted).or(action);
                     }
                 }
             }

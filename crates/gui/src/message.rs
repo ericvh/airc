@@ -8,12 +8,15 @@ use crate::icons::{Control, Icon};
 use egui::{Align2, Color32, FontId, Galley, Rect, RichText, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::theme::{
-    self, ACCENT, BORDER, MUTED, SELECTED, SURFACE, TEXT, WARNING, caption, literal, short,
+    self, ACCENT, BORDER, MESSAGE_HOVER, MESSAGE_MARK, MESSAGE_TARGET, MUTED, SELECTED, SURFACE,
+    TEXT, TOOLBAR, WARNING, caption, literal, short,
 };
 
 pub(crate) const INSET: f32 = 20.0;
 const TEXT_LEFT: f32 = 60.0;
-const ACTION_GUTTER: f32 = 92.0;
+const ACTION_GUTTER: f32 = 96.0;
+const ACTION_WIDTH: f32 = 28.0;
+const ACTION_HEIGHT: f32 = 25.0;
 const FOOTER_HEIGHT: f32 = 29.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -285,6 +288,7 @@ impl Row {
         rect: Rect,
         message: &Message,
         can_reply: bool,
+        highlighted: bool,
     ) -> Option<Action> {
         let id = ui.make_persistent_id(&message.id);
         let continued = self.author.is_none();
@@ -294,7 +298,8 @@ impl Row {
                 || memory.has_focus(id.with("reply"))
                 || memory.has_focus(id.with("react"))
         });
-        let reveal = hover || keyboard;
+        let reaction_open = egui::Popup::is_id_open(ui.ctx(), id.with("react").with("popup"));
+        let reveal = hover || keyboard || reaction_open;
         let can_show_reply = can_reply
             && matches!(
                 message.kind.as_str(),
@@ -305,20 +310,22 @@ impl Row {
         let card = matches!(self.presentation.style, RowStyle::Card);
         let event = matches!(self.presentation.style, RowStyle::Event);
 
-        if message.addressed {
-            ui.painter()
-                .rect_filled(rect.shrink2(vec2(8.0, 2.0)), 6.0, SELECTED);
-            ui.painter().rect_filled(
-                Rect::from_min_size(
-                    pos2(rect.left() + 8.0, top),
-                    vec2(2.0, (rect.bottom() - top - 4.0).max(3.0)),
-                ),
-                1.0,
-                ACCENT,
-            );
-        } else if reveal {
-            ui.painter()
-                .rect_filled(rect.shrink2(vec2(8.0, 2.0)), 6.0, SURFACE);
+        if highlighted || message.addressed || reveal {
+            let targeted = highlighted || message.addressed;
+            let background = if targeted {
+                MESSAGE_TARGET
+            } else {
+                MESSAGE_HOVER
+            };
+            let track = rect.shrink2(vec2(8.0, 1.0));
+            ui.painter().rect_filled(track, 6.0, background);
+            if targeted {
+                let marker = Rect::from_min_size(
+                    pos2(track.left(), track.top() + 4.0),
+                    vec2(2.0, (track.height() - 8.0).max(3.0)),
+                );
+                ui.painter().rect_filled(marker, 1.0, MESSAGE_MARK);
+            }
         }
 
         let header = if let Some(author) = &self.author {
@@ -453,15 +460,33 @@ impl Row {
                     pos2(start.x, footer),
                     rect.right() - INSET,
                     message,
-                    can_reply,
+                    can_show_reply,
                 )
                 .or(action);
         }
 
-        let right = rect.right() - INSET;
-        let button_y = rect.top() + 2.0;
-        let show_action = |icon: Icon, x, key, label| {
-            let bounds = Rect::from_min_size(pos2(x, button_y), vec2(28.0, 21.0));
+        let columns = if can_show_reply { 3.0 } else { 1.0 };
+        let strip = Rect::from_min_size(
+            pos2(
+                rect.right() - 13.0 - columns * ACTION_WIDTH - 6.0,
+                rect.top() - 3.0,
+            ),
+            vec2(columns * ACTION_WIDTH + 6.0, ACTION_HEIGHT + 8.0),
+        );
+        if reveal {
+            ui.painter().rect(
+                strip,
+                8.0,
+                TOOLBAR,
+                Stroke::new(1.0_f32, BORDER),
+                StrokeKind::Inside,
+            );
+        }
+        let show_action = |icon: Icon, column: f32, key, label| {
+            let bounds = Rect::from_min_size(
+                strip.min + vec2(3.0 + column * ACTION_WIDTH, 4.0),
+                vec2(ACTION_WIDTH, ACTION_HEIGHT),
+            );
             icon.control(
                 ui,
                 bounds,
@@ -469,32 +494,21 @@ impl Row {
                     id: id.with(key),
                     label,
                     visible: reveal,
-                    selected: false,
+                    selected: key == "react" && reaction_open,
                 },
             )
         };
-        if show_action(Icon::Info, right - 28.0, "info", "Message details").clicked() {
-            action = Some(Action::Inspect(message.id.clone()));
-        }
-        if can_show_reply
-            && show_action(Icon::Reply, right - 58.0, "reply", "Reply in thread").clicked()
-        {
-            action = Some(Action::Reply(message.id.clone()));
-        }
-
         if can_show_reply {
-            let response = show_action(Icon::React, right - 88.0, "react", "Add emoji reaction");
-            if let Some(emoji) = egui::Popup::menu(&response)
-                .show(|ui| emoji_picker(ui, id))
-                .and_then(|result| result.inner)
-            {
-                action = Some(Action::React {
-                    id: message.id.clone(),
-                    emoji,
-                    active: true,
-                });
+            let response = show_action(Icon::React, 0.0, "react", "Add emoji reaction");
+            action = pick_reaction(&response, message).or(action);
+            if show_action(Icon::Reply, 1.0, "reply", "Reply in thread").clicked() {
+                action = Some(Action::Reply(message.id.clone()));
             }
         }
+        if show_action(Icon::Info, columns - 1.0, "info", "Message details").clicked() {
+            action = Some(Action::Inspect(message.id.clone()));
+        }
+
         action
     }
 }
@@ -511,9 +525,13 @@ impl RowActivity {
         let mut result = None;
         let mut y = position.y;
         if !self.reactions.is_empty() {
-            let limit = (((right - position.x) / 54.0).floor() as usize)
-                .saturating_sub(1)
-                .max(1);
+            let available = right - position.x - if can_react { 35.0 } else { 0.0 };
+            let fits = |width: f32| (width / 54.0).floor().max(0.0) as usize;
+            let limit = if self.reactions.len() <= fits(available) {
+                self.reactions.len()
+            } else {
+                fits(available - 36.0)
+            };
             ui.scope_builder(
                 egui::UiBuilder::new()
                     .id_salt((&message.id, "reactions"))
@@ -536,7 +554,7 @@ impl RowActivity {
                         }
                     }
                     if self.reactions.len() > limit {
-                        let response = ui.button(format!("+{}", self.reactions.len() - limit));
+                        let response = emoji::overflow(ui, self.reactions.len() - limit);
                         if let Some(choice) = egui::Popup::menu(&response)
                             .show(|ui| {
                                 self.reactions[limit..].iter().find(|reaction| {
@@ -546,6 +564,12 @@ impl RowActivity {
                             .and_then(|popup| popup.inner)
                         {
                             result = Some(reaction_action(message, choice));
+                        }
+                    }
+                    if can_react {
+                        let add = emoji::add(ui, ui.make_persistent_id("add-reaction"));
+                        if let Some(reaction) = pick_reaction(&add, message) {
+                            result = Some(reaction);
                         }
                     }
                 },
@@ -593,6 +617,17 @@ impl RowActivity {
         }
         result
     }
+}
+
+fn pick_reaction(response: &egui::Response, message: &Message) -> Option<Action> {
+    egui::Popup::menu(response)
+        .show(|ui| emoji_picker(ui, response.id))
+        .and_then(|popup| popup.inner)
+        .map(|emoji| Action::React {
+            id: message.id.clone(),
+            emoji,
+            active: true,
+        })
 }
 
 fn reaction_button(

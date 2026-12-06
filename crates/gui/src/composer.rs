@@ -1,12 +1,11 @@
 use egui::{
-    Align, Color32, Id, Key, Layout, Modifiers, RichText, Sense, TextEdit, Ui, WidgetInfo,
-    WidgetType,
+    Align, Color32, Id, Key, Layout, Modifiers, Sense, TextEdit, Ui, WidgetInfo, WidgetType,
     text::{CCursor, CCursorRange},
     vec2,
 };
 
 use crate::app::Draft;
-use crate::icons::Icon;
+use crate::icons::{Control, FormatIcon, Icon};
 use crate::theme::{BORDER, MUTED, SURFACE, TEXT, caption};
 
 #[allow(clippy::too_many_arguments)]
@@ -31,7 +30,7 @@ pub(crate) fn show(
         .inner_margin(egui::Margin::symmetric(10, 7))
         .show(ui, |ui| {
             let input_id = ui.make_persistent_id(id.with("message-composer"));
-            let formatting = toolbar(ui, enabled);
+            let formatting = toolbar(ui, id, enabled);
             if let Some(edit) = formatting {
                 apply(ui, input_id, &mut draft.text, edit);
                 draft.error = None;
@@ -67,7 +66,7 @@ pub(crate) fn show(
                     )
                 })
                 .inner;
-            if focus && enabled {
+            if (focus || formatting.is_some()) && enabled {
                 response.request_focus();
             }
             if response.changed() {
@@ -103,7 +102,7 @@ pub(crate) fn show(
 
 #[derive(Clone, Copy)]
 struct Format {
-    label: &'static str,
+    icon: FormatIcon,
     name: &'static str,
     before: &'static str,
     after: &'static str,
@@ -111,94 +110,93 @@ struct Format {
 
 const FORMATS: [Format; 11] = [
     Format {
-        label: "B",
+        icon: FormatIcon::Bold,
         name: "Bold",
         before: "**",
         after: "**",
     },
     Format {
-        label: "𝘐",
+        icon: FormatIcon::Italic,
         name: "Italic",
         before: "*",
         after: "*",
     },
     Format {
-        label: "U",
+        icon: FormatIcon::Underline,
         name: "Underline",
         before: "++",
         after: "++",
     },
     Format {
-        label: "S",
+        icon: FormatIcon::Strike,
         name: "Strikethrough",
         before: "~~",
         after: "~~",
     },
     Format {
-        label: "¶",
+        icon: FormatIcon::Heading,
         name: "Heading",
         before: "## ",
         after: "",
     },
     Format {
-        label: "↗",
+        icon: FormatIcon::Link,
         name: "Link",
         before: "[",
         after: "](https://)",
     },
     Format {
-        label: "1.",
+        icon: FormatIcon::Ordered,
         name: "Numbered list",
         before: "1. ",
         after: "",
     },
     Format {
-        label: "•",
+        icon: FormatIcon::Bulleted,
         name: "Bulleted list",
         before: "- ",
         after: "",
     },
     Format {
-        label: "❯",
+        icon: FormatIcon::Quote,
         name: "Quote",
         before: "> ",
         after: "",
     },
     Format {
-        label: "</>",
+        icon: FormatIcon::Code,
         name: "Inline code",
         before: "`",
         after: "`",
     },
     Format {
-        label: "{ }",
+        icon: FormatIcon::CodeBlock,
         name: "Code block",
         before: "```\n",
         after: "\n```",
     },
 ];
 
-fn toolbar(ui: &mut Ui, enabled: bool) -> Option<Format> {
+fn toolbar(ui: &mut Ui, id: Id, enabled: bool) -> Option<Format> {
     ui.add_enabled_ui(enabled, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             let mut edit = None;
             for format in FORMATS {
-                let mut label = RichText::new(format.label).size(13.0);
-                match format.name {
-                    "Bold" => label = label.strong(),
-                    "Underline" => label = label.underline(),
-                    "Strikethrough" => label = label.strikethrough(),
-                    _ => {}
-                }
-                let response = ui.add(
-                    egui::Button::new(label)
-                        .frame(false)
-                        .min_size(vec2(24.0, 22.0)),
-                );
-                response
-                    .widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, format.name));
-                if response.on_hover_text(format.name).clicked() {
+                let (_, rect) = ui.allocate_space(vec2(25.0, 24.0));
+                if Icon::Formatting(format.icon)
+                    .control(
+                        ui,
+                        rect,
+                        Control {
+                            id: id.with(("format", format.name)),
+                            label: format.name,
+                            visible: true,
+                            selected: false,
+                        },
+                    )
+                    .clicked()
+                {
                     edit = Some(format);
                 }
             }
@@ -258,7 +256,6 @@ fn apply(ui: &Ui, id: Id, text: &mut String, format: Format) {
         CCursor::new(cursor),
     )));
     TextEdit::store_state(ui.ctx(), id, state);
-    ui.memory_mut(|memory| memory.request_focus(id));
 }
 
 fn send(ui: &mut Ui, id: Id, enabled: bool) -> bool {

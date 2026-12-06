@@ -26,6 +26,22 @@ pub(crate) enum Icon {
     Info,
     Send,
     Attach,
+    Formatting(FormatIcon),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FormatIcon {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Heading,
+    Link,
+    Ordered,
+    Bulleted,
+    Quote,
+    Code,
+    CodeBlock,
 }
 
 impl Icon {
@@ -216,6 +232,114 @@ impl Icon {
                     (10., 10.),
                 ]);
             }
+            Self::Formatting(kind) => match kind {
+                FormatIcon::Bold => {
+                    path(&[
+                        (7., 20.),
+                        (7., 4.),
+                        (13., 4.),
+                        (16.5, 5.5),
+                        (17., 8.5),
+                        (15., 11.5),
+                        (7., 11.5),
+                    ]);
+                    path(&[(15., 11.5), (18., 14.), (18., 17.), (15.5, 20.), (7., 20.)]);
+                }
+                FormatIcon::Italic => {
+                    line(p(10., 4.), p(19., 4.));
+                    line(p(5., 20.), p(14., 20.));
+                    line(p(14., 4.), p(10., 20.));
+                }
+                FormatIcon::Underline => {
+                    path(&[
+                        (6., 4.),
+                        (6., 12.),
+                        (7.5, 15.),
+                        (10., 16.5),
+                        (14., 16.5),
+                        (16.5, 15.),
+                        (18., 12.),
+                        (18., 4.),
+                    ]);
+                    line(p(5., 21.), p(19., 21.));
+                }
+                FormatIcon::Strike => {
+                    path(&[
+                        (17.5, 6.),
+                        (15., 4.5),
+                        (10., 4.5),
+                        (7., 7.),
+                        (7.5, 10.),
+                        (10., 11.),
+                    ]);
+                    path(&[
+                        (14., 13.),
+                        (17., 14.),
+                        (17.5, 17.),
+                        (15., 20.),
+                        (10., 20.),
+                        (7., 18.),
+                    ]);
+                    line(p(4., 12.), p(20., 12.));
+                }
+                FormatIcon::Heading => {
+                    line(p(6., 4.), p(6., 20.));
+                    line(p(18., 4.), p(18., 20.));
+                    line(p(6., 12.), p(18., 12.));
+                }
+                FormatIcon::Link => {
+                    path(&[
+                        (10., 7.),
+                        (14., 3.5),
+                        (17., 3.5),
+                        (20., 6.5),
+                        (20., 9.5),
+                        (16.5, 13.),
+                    ]);
+                    path(&[
+                        (13.5, 17.),
+                        (10., 20.5),
+                        (7., 20.5),
+                        (4., 17.5),
+                        (4., 14.5),
+                        (7.5, 11.),
+                    ]);
+                    line(p(8.5, 15.5), p(15.5, 8.5));
+                }
+                FormatIcon::Ordered => {
+                    path(&[(4., 5.), (6., 3.5), (6., 9.)]);
+                    path(&[
+                        (4., 15.5),
+                        (5., 14.5),
+                        (7.5, 15.),
+                        (7.5, 17.),
+                        (4., 20.),
+                        (8., 20.),
+                    ]);
+                    line(p(11., 6.), p(21., 6.));
+                    line(p(11., 17.), p(21., 17.));
+                }
+                FormatIcon::Bulleted => {
+                    for y in [5., 12., 19.] {
+                        dot(5., y, 1.35);
+                        line(p(10., y), p(21., y));
+                    }
+                }
+                FormatIcon::Quote => {
+                    line(p(4., 4.), p(4., 20.));
+                    for (y, right) in [(6., 20.), (12., 20.), (18., 16.)] {
+                        line(p(9., y), p(right, y));
+                    }
+                }
+                FormatIcon::Code | FormatIcon::CodeBlock => {
+                    path(&[(8., 7.), (3., 12.), (8., 17.)]);
+                    path(&[(16., 7.), (21., 12.), (16., 17.)]);
+                    line(p(14., 5.), p(10., 19.));
+                    if matches!(kind, FormatIcon::CodeBlock) {
+                        line(p(3., 22.), p(21., 22.));
+                    }
+                }
+            },
             Self::Send => {
                 path(&[(4., 4.), (21., 12.), (4., 20.), (7., 12.), (4., 4.)]);
                 line(p(7., 12.), p(21., 12.));

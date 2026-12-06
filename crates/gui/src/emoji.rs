@@ -1,10 +1,15 @@
 //! Native color glyphs for emoji controls, with a text fallback.
 
 use egui::{
-    Align2, FontId, Id, Pos2, Rect, Response, Sense, StrokeKind, Ui, WidgetInfo, WidgetType, vec2,
+    Align2, FontId, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
+    WidgetType, vec2,
 };
 
+use crate::icons::Icon;
+use crate::theme::{ACCENT, BORDER, HOVER, SURFACE, TEXT};
+
 const ICON_SIZE: f32 = 17.0;
+const PILL_HEIGHT: f32 = 25.0;
 
 pub(crate) fn button(
     ui: &mut Ui,
@@ -17,15 +22,14 @@ pub(crate) fn button(
     ui.add_enabled_ui(enabled, |ui| {
         let count_text = count.map(|count| count.to_string());
         let font = FontId::proportional(13.0);
-        let count_galley = count_text.as_ref().map(|text| {
-            ui.painter()
-                .layout_no_wrap(text.clone(), font, crate::theme::TEXT)
-        });
+        let count_galley = count_text
+            .as_ref()
+            .map(|text| ui.painter().layout_no_wrap(text.clone(), font, TEXT));
         let width = ICON_SIZE
             + count_galley
                 .as_ref()
                 .map_or(0.0, |count| count.size().x + 5.0);
-        let (_, rect) = ui.allocate_space(vec2(width + 12.0, 25.0));
+        let (_, rect) = ui.allocate_space(vec2(width + 12.0, PILL_HEIGHT));
         let response = ui.interact(rect, id, Sense::click());
         response.widget_info(|| {
             let label = count_text
@@ -33,27 +37,92 @@ pub(crate) fn button(
                 .map_or_else(|| emoji.to_owned(), |count| format!("{emoji} {count}"));
             WidgetInfo::selected(WidgetType::Button, enabled, selected, label)
         });
-        let visuals = ui.style().interact_selectable(&response, selected);
-        let painter = ui.painter();
-        painter.rect(
-            rect,
-            visuals.corner_radius,
-            visuals.weak_bg_fill,
-            visuals.bg_stroke,
-            StrokeKind::Inside,
-        );
+        let color = if count.is_some() {
+            paint_pill(ui, &response, selected)
+        } else {
+            let visuals = ui.style().interact_selectable(&response, selected);
+            ui.painter().rect(
+                rect,
+                visuals.corner_radius,
+                visuals.weak_bg_fill,
+                visuals.bg_stroke,
+                StrokeKind::Inside,
+            );
+            visuals.fg_stroke.color
+        };
         let icon = Rect::from_center_size(
             Pos2::new(rect.left() + 6.0 + ICON_SIZE * 0.5, rect.center().y),
             vec2(ICON_SIZE, ICON_SIZE),
         );
-        paint(ui, icon, emoji, visuals.fg_stroke.color);
+        paint(ui, icon, emoji, color);
         if let Some(count) = count_galley {
             let position = Pos2::new(icon.right() + 5.0, rect.center().y - count.size().y * 0.5);
-            painter.galley_with_override_text_color(position, count, visuals.fg_stroke.color);
+            ui.painter()
+                .galley_with_override_text_color(position, count, color);
         }
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     })
     .inner
+}
+
+pub(crate) fn add(ui: &mut Ui, id: Id) -> Response {
+    let (_, rect) = ui.allocate_space(vec2(31.0, PILL_HEIGHT));
+    let response = ui.interact(rect, id, Sense::click());
+    response
+        .widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "Add reaction"));
+    let selected = egui::Popup::is_id_open(ui.ctx(), id.with("popup"));
+    let color = paint_pill(ui, &response, selected);
+    Icon::React.paint(ui.painter(), rect.center(), ICON_SIZE, color);
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Add reaction")
+}
+
+pub(crate) fn overflow(ui: &mut Ui, hidden: usize) -> Response {
+    let text = format!("+{hidden}");
+    let (_, rect) = ui.allocate_space(vec2(32.0, PILL_HEIGHT));
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id("more-reactions"),
+        Sense::click(),
+    );
+    response
+        .widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "More reactions"));
+    let color = paint_pill(ui, &response, false);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(12.0),
+        color,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("More reactions")
+}
+
+fn paint_pill(ui: &Ui, response: &Response, selected: bool) -> egui::Color32 {
+    let visuals = ui.style().interact(response);
+    let fill = if response.hovered() || response.has_focus() {
+        HOVER
+    } else {
+        SURFACE
+    };
+    let outline = if response.has_focus() {
+        Stroke::new(1.0_f32, ACCENT)
+    } else if selected {
+        Stroke::new(1.0_f32, BORDER.gamma_multiply(1.45))
+    } else {
+        Stroke::NONE
+    };
+    ui.painter().rect(
+        response.rect,
+        PILL_HEIGHT / 2.0,
+        fill,
+        outline,
+        StrokeKind::Inside,
+    );
+    visuals.fg_stroke.color
 }
 
 fn paint(ui: &Ui, rect: Rect, emoji: &str, text_color: egui::Color32) {
