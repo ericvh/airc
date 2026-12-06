@@ -205,7 +205,9 @@ No order among these.
   stream. The CLI and MCP can write and retrieve verified attachments.
 - Key rotation for identities and observers.
 - Sealed bodies are padded to 256-byte boundaries before encryption.
-- Platforms other than Unix.
+- Windows uses an owner-restricted named pipe for the local API. The pipe
+  backend was type-checked for Windows and the existing process tests run
+  on macOS. A Windows workspace build and native process run remain open.
 - The identity keys themselves in an operating-system key store or hardware token. Today the store holds the passphrase of the key file.
 
 ## Standing decisions

@@ -24,6 +24,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `jiff` 1 | `airc-cli` | UTC timestamps in text output | Hand-written civil-date arithmetic |
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-daemon`, `airc-cli` | Daemon diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
 | `tokio` | `airc-net`, `airc-daemon`, `airc-mcp` | Runtime for iroh and for `rmcp` | — |
+| `interprocess` 2.4, `widestring` 1 | `airc-daemon` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
 | `iroh` | `airc-net` | Transport: QUIC, hole punching, relays | — |
 | `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |
 | `serde`, `serde_json`, `postcard`, `thiserror` | several, including `postcard` in `airc-net` | Encoding, errors, and peer discovery replies | — |

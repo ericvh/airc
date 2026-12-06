@@ -25,5 +25,9 @@ tracing = "0.1"
 secrecy = "0.10"
 airc-store.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+interprocess = { version = "2.4", features = ["tokio"] }
+widestring = "1"
+
 [lints]
 workspace = true

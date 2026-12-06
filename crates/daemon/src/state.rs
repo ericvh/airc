@@ -10,7 +10,6 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use airc_crypto::suites::Classic;
@@ -24,6 +23,15 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
 use crate::text::{hex, unhex};
+
+/// Creates a state directory. Unix directories are created with mode 0700.
+pub fn create_state_dir(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
+}
 
 /// State directory failure.
 #[derive(Debug, thiserror::Error)]
@@ -261,11 +269,7 @@ impl Keys {
         suite: SuiteId,
         passphrase: Option<&SecretString>,
     ) -> Result<Self, Error> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&paths.dir)
-            .map_err(io_at(&paths.dir))?;
+        create_state_dir(&paths.dir).map_err(io_at(&paths.dir))?;
         let path = paths.keys();
         if path.exists() {
             return Err(Error::Initialized(paths.dir.clone()));

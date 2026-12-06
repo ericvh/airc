@@ -1,11 +1,11 @@
 //! Blocking client of the local API.
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
-
 use serde::de::DeserializeOwned;
+use std::io::{BufRead, BufReader, Write};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 use crate::api::{self, Request, Response};
+use crate::local::{self, BlockingStream};
 use crate::state::Paths;
 
 /// Client failure.
@@ -27,14 +27,14 @@ pub enum Error {
 
 /// A connection to a daemon.
 pub struct Client {
-    stream: BufReader<UnixStream>,
+    stream: BufReader<BlockingStream>,
 }
 
 impl Client {
     /// Connects to the daemon of a state directory.
     pub fn connect(paths: &Paths) -> Result<Self, Error> {
-        let stream = UnixStream::connect(paths.socket())
-            .map_err(|_| Error::NotRunning(paths.dir.clone()))?;
+        let stream =
+            local::connect_blocking(paths).map_err(|_| Error::NotRunning(paths.dir.clone()))?;
         Ok(Self {
             stream: BufReader::new(stream),
         })
@@ -42,29 +42,50 @@ impl Client {
 
     /// A second handle on the connection. Shutting it down from another
     /// thread ends a call that is waiting for its answer.
-    pub fn handle(&self) -> std::io::Result<UnixStream> {
+    #[cfg(unix)]
+    pub fn handle(&self) -> std::io::Result<std::os::unix::net::UnixStream> {
         self.stream.get_ref().try_clone()
     }
 
     /// Sends a request and returns its result as JSON.
     pub fn call(&mut self, request: &Request) -> Result<serde_json::Value, Error> {
-        let mut line = serde_json::to_vec(request).map_err(|_| Error::Protocol)?;
-        line.push(b'\n');
-        self.stream.get_mut().write_all(&line)?;
+        self.stream.get_mut().write_all(&request_line(request)?)?;
         let mut answer = String::new();
-        if self.stream.read_line(&mut answer)? == 0 {
-            return Err(Error::Protocol);
-        }
-        let response: Response = serde_json::from_str(&answer).map_err(|_| Error::Protocol)?;
-        match (response.ok, response.result, response.error) {
-            (true, Some(result), _) => Ok(result),
-            (false, _, Some(error)) => Err(error.into()),
-            _ => Err(Error::Protocol),
-        }
+        self.stream.read_line(&mut answer)?;
+        response_value(&answer)
     }
 
     /// Sends a request and decodes its result.
     pub fn call_as<T: DeserializeOwned>(&mut self, request: &Request) -> Result<T, Error> {
         serde_json::from_value(self.call(request)?).map_err(|_| Error::Protocol)
+    }
+}
+
+/// Opens a connection for one asynchronous request. Dropping the future
+/// closes the connection, including while waiting on the daemon.
+pub async fn call(paths: &Paths, request: &Request) -> Result<serde_json::Value, Error> {
+    let mut stream = local::connect(paths)
+        .await
+        .map_err(|_| Error::NotRunning(paths.dir.clone()))?;
+    stream.write_all(&request_line(request)?).await?;
+    let mut answer = String::new();
+    tokio::io::BufReader::new(stream)
+        .read_line(&mut answer)
+        .await?;
+    response_value(&answer)
+}
+
+fn request_line(request: &Request) -> Result<Vec<u8>, Error> {
+    let mut line = serde_json::to_vec(request).map_err(|_| Error::Protocol)?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+fn response_value(answer: &str) -> Result<serde_json::Value, Error> {
+    let response: Response = serde_json::from_str(answer).map_err(|_| Error::Protocol)?;
+    match (response.ok, response.result, response.error) {
+        (true, Some(result), _) => Ok(result),
+        (false, _, Some(error)) => Err(error.into()),
+        _ => Err(Error::Protocol),
     }
 }

@@ -115,7 +115,12 @@ impl Party {
         self.json(&["daemon", "stop"]);
         let status = self.daemon.take().unwrap().wait().unwrap();
         assert!(status.success());
-        assert!(!self.dir.join("daemon.sock").exists());
+        let locator = if cfg!(windows) {
+            "daemon.pipe"
+        } else {
+            "daemon.sock"
+        };
+        assert!(!self.dir.join(locator).exists());
     }
 
     /// Texts of the chat entries of a channel, read from the start.

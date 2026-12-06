@@ -696,13 +696,16 @@ fn an_invitation_admits_its_holder_once() {
     let members = alice.json(&["channel", "members", &channel]);
     assert_eq!(members["members"].as_array().unwrap().len(), 2);
 
-    // The state file holds the invitation secrets.
-    use std::os::unix::fs::PermissionsExt;
-    let mode = std::fs::metadata(alice.dir.join("state.json"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        // The state file holds the invitation secrets.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(alice.dir.join("state.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 }
 
 #[test]

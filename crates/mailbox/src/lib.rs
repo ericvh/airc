@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -59,17 +58,12 @@ pub enum Error {
 }
 
 fn claim_directory(paths: &Paths) -> Result<File, Error> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&paths.dir)?;
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(paths.dir.join("mailbox.lock"))?;
+    state::create_state_dir(&paths.dir)?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let lock = options.open(paths.dir.join("mailbox.lock"))?;
     lock.try_lock()
         .map_err(|_| Error::Options("mailbox state directory is already in use"))?;
     if paths.keys().exists() {
@@ -148,8 +142,8 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
 
     let dial: BTreeSet<_> = options.peers.into_iter().map(|addr| addr.peer).collect();
     let mut ticks = tokio::time::interval(Duration::from_secs(2));
-    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let shutdown = airc_daemon::shutdown_signal()?;
+    tokio::pin!(shutdown);
     let mut sends = JoinSet::new();
     loop {
         tokio::select! {
@@ -165,8 +159,7 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
                 let Some(datagram) = datagram else { break; };
                 node.handle(&datagram, now());
             }
-            _ = interrupt.recv() => break,
-            _ = terminate.recv() => break,
+            _ = &mut shutdown => break,
         }
         journal.append(&node.take_stored())?;
         journal.checkpoint_if_due(&node)?;
