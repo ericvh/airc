@@ -102,6 +102,9 @@ pub(crate) enum Command {
     /// Create channels and manage their members.
     #[command(subcommand)]
     Channel(ChannelCommand),
+    /// Run or authorize a keyless store-and-forward peer.
+    #[command(subcommand)]
+    Mailbox(MailboxCommand),
     /// Announce, inspect, and subscribe to sub-channels.
     #[command(subcommand)]
     Subchannel(SubchannelCommand),
@@ -348,6 +351,35 @@ pub(crate) enum DaemonCommand {
     Stop,
 }
 
+#[derive(Subcommand)]
+pub(crate) enum MailboxCommand {
+    /// Run a mailbox in a dedicated state directory.
+    Run {
+        /// Group channel token to store. Repeatable.
+        #[arg(long, required = true)]
+        channel: Vec<String>,
+        /// Address token of a peer to sync with. Repeatable.
+        #[arg(long)]
+        peer: Vec<String>,
+        #[command(flatten)]
+        transport: RunArgs,
+    },
+    /// Authorize a mailbox to store a group channel's ciphertext.
+    Allow(MailboxAction),
+    /// Remove authorization for a mailbox.
+    Remove(MailboxAction),
+}
+
+#[derive(Args)]
+pub(crate) struct MailboxAction {
+    /// Group channel token.
+    pub(crate) channel: String,
+    /// Mailbox address token.
+    pub(crate) addr: String,
+    #[command(flatten)]
+    pub(crate) idem: Idem,
+}
+
 #[derive(Args)]
 pub(crate) struct RunArgs {
     /// Use this relay instead of the public ones. Repeatable.
@@ -467,6 +499,24 @@ pub(crate) enum ChannelCommand {
         /// Longest chain of agent-authored replies that agents are shown.
         #[arg(long, value_name = "N", default_value_t = 8)]
         max_hops: u8,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Print this peer's content retention policy.
+    Retention {
+        /// Channel token.
+        channel: String,
+    },
+    /// Set the epoch boundary for local content storage.
+    Retain {
+        /// Channel token.
+        channel: String,
+        /// Keep epochs from the one containing this time, in Unix milliseconds.
+        #[arg(long, required_unless_present = "all", conflicts_with = "all")]
+        since_ms: Option<u64>,
+        /// Keep all available history.
+        #[arg(long)]
+        all: bool,
         #[command(flatten)]
         idem: Idem,
     },
@@ -639,6 +689,16 @@ pub(crate) enum MessageCommand {
         text: String,
         #[command(flatten)]
         idem: Idem,
+    },
+    /// Fetch an entry by ID without changing the read cursor.
+    Fetch {
+        /// Channel token.
+        channel: String,
+        /// Message token.
+        message: String,
+        /// Seconds to wait for a peer.
+        #[arg(long, default_value_t = 5)]
+        wait: u64,
     },
     /// Read a channel's entries after the read cursor.
     ///

@@ -18,7 +18,7 @@ use airc_crypto::{
     Entropy, KemPublicKey, KemSecretKey, OsEntropy, PublicKey, Registry, SecretKey, SuiteId,
     SymmetricKey,
 };
-use airc_node::Stored;
+use airc_node::{Node, Stored};
 use airc_proto::{decode_strict, encode};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
@@ -450,6 +450,16 @@ impl Saved {
     }
 }
 
+/// State needed to restore a node from the journal.
+pub struct JournalContents {
+    /// Latest replica checkpoint, if any.
+    pub checkpoint: Option<Vec<u8>>,
+    /// Records written after the checkpoint.
+    pub records: Vec<Stored>,
+}
+
+const CHECKPOINT_INTERVAL: usize = 256;
+
 /// Envelopes, fork proofs, and local renewal policies in the order stored.
 ///
 /// The records are kept in the SQLite database `journal.db`
@@ -459,13 +469,14 @@ impl Saved {
 pub struct Journal {
     path: PathBuf,
     log: airc_store::Log,
+    tail_len: usize,
 }
 
 impl Journal {
     /// Opens the journal and returns its records. A database of another
     /// format version, a damaged one, and one holding a record that does
     /// not decode are refused.
-    pub fn open(paths: &Paths) -> Result<(Self, Vec<Stored>), Error> {
+    pub fn open(paths: &Paths) -> Result<(Self, JournalContents), Error> {
         let path = paths.journal();
         // The journal file of earlier versions. Starting without its
         // entries would write new ones at log positions already used.
@@ -475,10 +486,22 @@ impl Journal {
         }
         let (log, held) = airc_store::Log::open(&path)?;
         let records = held
+            .records
             .iter()
             .map(|record| decode_strict(record).map_err(|_| Error::Malformed(path.clone())))
             .collect::<Result<Vec<Stored>, Error>>()?;
-        Ok((Self { path, log }, records))
+        let tail_len = records.len();
+        Ok((
+            Self {
+                path,
+                log,
+                tail_len,
+            },
+            JournalContents {
+                checkpoint: held.checkpoint,
+                records,
+            },
+        ))
     }
 
     /// Appends records and flushes them to the device.
@@ -490,7 +513,32 @@ impl Journal {
             .iter()
             .map(|record| encode(record).map_err(|_| Error::Malformed(self.path.clone())))
             .collect::<Result<Vec<Vec<u8>>, Error>>()?;
-        Ok(self.log.append(encoded.iter().map(Vec::as_slice))?)
+        self.log.append(encoded.iter().map(Vec::as_slice))?;
+        self.tail_len = self.tail_len.saturating_add(records.len());
+        Ok(())
+    }
+
+    /// Periodically replaces the tail with the node's current replica state.
+    pub fn checkpoint_if_due(&mut self, node: &Node) -> Result<(), Error> {
+        if self.tail_len >= CHECKPOINT_INTERVAL {
+            self.checkpoint(node)?;
+        }
+        Ok(())
+    }
+
+    /// Writes a checkpoint that subsumes all records in the tail.
+    pub fn checkpoint(&mut self, node: &Node) -> Result<(), Error> {
+        let bytes = node
+            .checkpoint()
+            .map_err(|_| Error::Malformed(self.path.clone()))?;
+        self.log.checkpoint(&bytes)?;
+        self.tail_len = 0;
+        Ok(())
+    }
+
+    /// Reclaims disk space after a checkpoint has removed journal records.
+    pub fn compact(&self) -> Result<(), Error> {
+        Ok(self.log.compact()?)
     }
 }
 
@@ -601,7 +649,7 @@ mod tests {
         let paths = scratch("journal");
         fs::create_dir_all(&paths.dir).unwrap();
         let (mut journal, records) = Journal::open(&paths).unwrap();
-        assert!(records.is_empty());
+        assert!(records.records.is_empty());
         let stored = [
             Stored::Envelope(envelope(1)),
             Stored::Fork(envelope(1), envelope(2)),
@@ -619,7 +667,7 @@ mod tests {
         journal.append(&[]).unwrap();
         drop(journal);
         let (mut journal, held) = Journal::open(&paths).unwrap();
-        assert_eq!(held, stored);
+        assert_eq!(held.records, stored);
 
         // A record that does not decode is refused, not skipped.
         journal.log.append([[0xff, 0xff, 0xff].as_slice()]).unwrap();

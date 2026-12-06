@@ -14,6 +14,8 @@ source: crates/cli/tests/cli.rs
     "channel_list": "{channels: [Channel]}",
     "channel_members": "{members: [Member]}",
     "channel_request_keys": "Written",
+    "channel_retain": "Retention",
+    "channel_retention": "Retention",
     "channel_revoke": "Written",
     "contract_declare": "Written",
     "contract_list": "{contracts: [Contract]}",
@@ -21,8 +23,10 @@ source: crates/cli/tests/cli.rs
     "lease_release": "Written",
     "lease_renew": "Written",
     "lease_request": "Written",
+    "mailbox_set": "Written",
     "message_ack": "{cursor: integer}",
     "message_dm": "Written",
+    "message_fetch": "Message",
     "message_read": "Messages",
     "message_send": "Written",
     "message_wait": "{items: [Addressed]}",
@@ -447,6 +451,96 @@ source: crates/cli/tests/cli.rs
         "type": "object"
       },
       {
+        "description": "Grants or removes ciphertext storage authorization. Result: [`Written`].",
+        "properties": {
+          "addr": {
+            "description": "Mailbox address token. Only its endpoint identity is used.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether the endpoint may receive the channel.",
+            "type": "boolean"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "mailbox_set",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "addr",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads this peer's storage policy. Result: [`Retention`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_retention",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Sets this peer's storage policy. Result: [`Retention`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "channel_retain",
+            "type": "string"
+          },
+          "since_ms": {
+            "default": null,
+            "description": "Unix milliseconds, or absent to keep every epoch.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Announces a sub-channel. Result: [`Written`].",
         "properties": {
           "channel": {
@@ -750,6 +844,39 @@ source: crates/cli/tests/cli.rs
           "op",
           "contact",
           "text"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads an entry by ID, fetching it if needed. Result: [`Message`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_fetch",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": null,
+            "description": "Wait for a reachable peer to answer. Defaults to 5 seconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "message"
         ],
         "type": "object"
       },
@@ -1988,6 +2115,97 @@ source: crates/cli/tests/cli.rs
       "title": "Member",
       "type": "object"
     },
+    "Message": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One entry. Text written by other parties is untrusted input.",
+      "properties": {
+        "addressed": {
+          "description": "Whether the entry addresses this identity.",
+          "type": "boolean"
+        },
+        "author": {
+          "description": "Author identity.",
+          "type": "string"
+        },
+        "author_kind": {
+          "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hops": {
+          "description": "Length of the chain of agent-authored replies ending at this entry.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "Message token.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+          "type": "string"
+        },
+        "mentions": {
+          "description": "Identities the entry addresses by key.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "owner": {
+          "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+          "type": "string"
+        },
+        "position": {
+          "description": "Read position: pass it as `after` or to `message_ack`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "refers_to": {
+          "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sub": {
+          "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "Text of the entry. For `membership`, `card`, and `contract` a\ndescription generated by the daemon.",
+          "type": "string"
+        },
+        "timestamp_ms": {
+          "description": "The author's clock when it wrote the entry. Not trusted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position",
+        "id",
+        "author",
+        "owner",
+        "timestamp_ms",
+        "kind",
+        "text",
+        "mentions",
+        "addressed",
+        "hops"
+      ],
+      "title": "Message",
+      "type": "object"
+    },
     "Messages": {
       "$defs": {
         "Message": {
@@ -2141,6 +2359,32 @@ source: crates/cli/tests/cli.rs
         "connected"
       ],
       "title": "Peer",
+      "type": "object"
+    },
+    "Retention": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Local content retention policy and its current epoch boundary.",
+      "properties": {
+        "epoch_ms": {
+          "description": "Effective epoch timestamp in Unix milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "since_ms": {
+          "description": "Requested cutoff in Unix milliseconds, or absent for full history.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "Retention",
       "type": "object"
     },
     "Status": {

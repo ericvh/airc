@@ -12,7 +12,7 @@ use crate::subchannel::{self, Subchannel, Subscription};
 
 pub(super) type ChannelSubscriptions = BTreeMap<PublicKey, Preferences>;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Preferences {
     active: BTreeSet<Subscription>,
     retries: BTreeMap<IdemKey, BTreeSet<Subscription>>,

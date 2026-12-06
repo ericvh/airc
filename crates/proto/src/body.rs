@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::encoding::{check_max, encode, framed};
 use crate::{
     ChannelId, Delegation, Error, KeyUpdate, MsgId, ParticipantKind, Result, Sealed, Signed, SubOp,
-    limits,
+    TransportKind, limits,
 };
 
 const GENESIS_DOMAIN: &str = "airc/channel/v1";
@@ -240,6 +240,15 @@ pub enum AclOp {
     /// Creates a key epoch, or delivers earlier keys, without changing
     /// membership. The only operation allowed in a direct channel.
     Rekey(KeyUpdate),
+    /// Authorizes or removes an endpoint for storing and forwarding ciphertext.
+    Mailbox {
+        /// Network to which the endpoint belongs.
+        transport: TransportKind,
+        /// Identifier authenticated by the transport.
+        endpoint: Vec<u8>,
+        /// Whether this endpoint may receive the channel's envelopes.
+        enabled: bool,
+    },
 }
 
 impl AclOp {
@@ -248,7 +257,7 @@ impl AclOp {
         match self {
             Self::Create(_, keys) | Self::Rekey(keys) | Self::Revoke { keys, .. } => Some(keys),
             Self::Grant(grant) => Some(&grant.keys),
-            Self::Leave => None,
+            Self::Leave | Self::Mailbox { .. } => None,
         }
     }
 }
@@ -668,6 +677,22 @@ impl Body {
                         if !keys.fresh {
                             return Err(Error::Invalid("revoke must create an epoch"));
                         }
+                    }
+                    AclOp::Mailbox {
+                        transport,
+                        endpoint,
+                        ..
+                    } => {
+                        if endpoint.is_empty()
+                            || (*transport == TransportKind::Iroh && endpoint.len() != 32)
+                        {
+                            return Err(Error::Invalid("invalid mailbox endpoint"));
+                        }
+                        check_max(
+                            "mailbox endpoint",
+                            limits::MAX_NODE_ID_BYTES,
+                            endpoint.len(),
+                        )?;
                     }
                     AclOp::Leave | AclOp::Rekey(_) => {}
                 }

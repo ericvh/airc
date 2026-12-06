@@ -23,6 +23,8 @@ use crate::identity::{self, Identity};
 use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Saved};
 use crate::text;
 
+mod history;
+
 /// How often the node is advanced.
 const TICK: Duration = Duration::from_millis(500);
 /// Ticks between sync rounds with every known peer.
@@ -342,6 +344,13 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
                 AclOp::Revoke { subject, .. } => format!("removed {subject}"),
                 AclOp::Leave => "left".to_owned(),
                 AclOp::Rekey(_) => "changed keys".to_owned(),
+                AclOp::Mailbox {
+                    endpoint, enabled, ..
+                } => format!(
+                    "{} mailbox {}",
+                    if *enabled { "authorized" } else { "removed" },
+                    hex::encode(endpoint),
+                ),
             };
             ("membership", text, None, vec![])
         }
@@ -432,7 +441,18 @@ impl Shared {
                 core.node.take_outbox();
                 return false;
             }
-            if let Err(error) = core.journal.append(&stored) {
+            let Core { node, journal, .. } = &mut *core;
+            let retention_changed = stored
+                .iter()
+                .any(|entry| matches!(entry, airc_node::Stored::Retention { .. }));
+            let written = if retention_changed {
+                journal.checkpoint(node)
+            } else {
+                journal
+                    .append(&stored)
+                    .and_then(|()| journal.checkpoint_if_due(node))
+            };
+            if let Err(error) = written {
                 // An entry sent and not recorded would be written again
                 // at the same log position after a restart: a fork.
                 tracing::error!(%error, "the journal cannot be written; stopping");
@@ -440,6 +460,9 @@ impl Shared {
                 core.node.take_outbox();
                 self.stop.notify_one();
                 return false;
+            }
+            if retention_changed && let Err(error) = journal.compact() {
+                tracing::warn!(%error, "database compaction failed");
             }
             if !stored.is_empty() {
                 self.changed.notify_waiters();
@@ -1161,6 +1184,48 @@ impl Shared {
                 let written = self.core().node.leave(me, &id, key, now())?;
                 Self::written(&written, &id)
             }
+            Request::MailboxSet {
+                channel: token,
+                addr,
+                enabled,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let peer = text::parse_peer_addr(&addr)
+                    .ok_or_else(|| api::Error::argument("mailbox address"))?
+                    .peer;
+                let written = self.core().node.set_mailbox(
+                    me,
+                    &id,
+                    &peer,
+                    enabled,
+                    idem(key.as_deref())?,
+                    now(),
+                )?;
+                Self::written(&written, &id)
+            }
+            Request::ChannelRetention { channel: token } => {
+                let retention = self.core().node.retention(&channel(&token)?)?;
+                result(api::Retention {
+                    since_ms: retention.since_ms,
+                    epoch_ms: retention.epoch_ms,
+                })
+            }
+            Request::ChannelRetain {
+                channel: token,
+                since_ms,
+                idem: key,
+            } => {
+                let retention = self.core().node.set_retention(
+                    &channel(&token)?,
+                    since_ms,
+                    idem(key.as_deref())?,
+                )?;
+                result(api::Retention {
+                    since_ms: retention.since_ms,
+                    epoch_ms: retention.epoch_ms,
+                })
+            }
             Request::SubchannelCreate {
                 channel: token,
                 parent,
@@ -1294,6 +1359,18 @@ impl Shared {
                     now(),
                 )?;
                 Self::written(&written, &id)
+            }
+            Request::MessageFetch {
+                channel: token,
+                message: target,
+                wait_ms,
+            } => {
+                self.fetch_history(
+                    &channel(&token)?,
+                    &message(&target)?,
+                    wait_ms.unwrap_or(5_000),
+                )
+                .await
             }
             Request::MessageRead {
                 channel: token,
@@ -1671,7 +1748,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         return Err(Error::Running(paths.dir.clone()));
     }
     let _ = std::fs::remove_file(&socket);
-    let (journal, envelopes) = Journal::open(&paths)?;
+    let (journal, contents) = Journal::open(&paths)?;
 
     let transport = Transport::bind(Config {
         secret: Some(keys.endpoint),
@@ -1696,8 +1773,11 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             node.join(&id);
         }
     }
-    for envelope in envelopes {
-        node.restore(envelope);
+    if let Some(checkpoint) = contents.checkpoint {
+        node.restore_checkpoint(&checkpoint)?;
+    }
+    for record in contents.records {
+        node.restore(record);
     }
     node.restored();
     for (token, position) in &saved.cursors {

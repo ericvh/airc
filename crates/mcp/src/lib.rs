@@ -114,6 +114,34 @@ const TOOLS: &[Tool] = &[
         "Current members of a channel with owner, kind, role, and history access.",
     ),
     tool(
+        "set_mailbox",
+        "mailbox_set",
+        false,
+        Effect::Membership,
+        "Authorizes or removes a ciphertext storage endpoint. Does not dial its address.",
+    ),
+    tool(
+        "retention",
+        "channel_retention",
+        false,
+        Effect::Reads,
+        "Shows the local storage policy and effective epoch for a channel.",
+    ),
+    tool(
+        "set_retention",
+        "channel_retain",
+        false,
+        Effect::Membership,
+        "Sets the local cutoff for retained content. Setting a cutoff can delete older local copies.",
+    ),
+    tool(
+        "fetch_message",
+        "message_fetch",
+        true,
+        Effect::Reads,
+        "Reads a held entry or fetches it from a known peer by message ID without advancing the cursor.",
+    ),
+    tool(
         "subchannels",
         "subchannel_list",
         true,
@@ -531,6 +559,7 @@ fn prepare(tool: &Tool, arguments: Map<String, Value>) -> Result<Request, CallTo
 fn waits(request: &Request) -> bool {
     match request {
         Request::MessageWait { wait_ms, .. } | Request::MessageRead { wait_ms, .. } => *wait_ms > 0,
+        Request::MessageFetch { wait_ms, .. } => wait_ms.unwrap_or(5_000) > 0,
         _ => false,
     }
 }

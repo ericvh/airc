@@ -15,8 +15,8 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `clap_mangen` 0.3 | `airc-cli` | `airc man` | Nothing; new command |
 | `rmcp` 3 (`server`, `transport-io`) | `airc-mcp` | MCP: lifecycle, revision negotiation, JSON-RPC framing, concurrency, cancellation | The hand-written JSON-RPC loop, version table, batch handling, ID recovery, and thread pool for waiting calls |
 | `schemars` 1 | `airc-daemon`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
-| `rusqlite` 0.43 (`bundled`) | `airc-store` | The daemon's journal: atomic, durable appends | The journal file format: header, length and payload checks, cutting off an interrupted record |
-| `tempfile` 3 | `airc-daemon` | Atomic replacement of `keys.json`, `state.json`, `delegation` (temporary file, fsync, rename) | Hand-written temporary names and renames |
+| `rusqlite` 0.43 (`bundled`) | `airc-store` | Daemon and mailbox checkpoints, durable appends, and compaction | The journal file format: header, length and payload checks, cutting off an interrupted record |
+| `tempfile` 3 | `airc-daemon` | Atomic replacement of `keys.json`, `state.json`, `delegation`, and the mailbox endpoint key (temporary file, fsync, rename) | Hand-written temporary names and renames |
 | `etcetera` 0.11 | `airc-daemon` | Default state directory by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
 | `secrecy` 0.10 | `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
 | `keyring` 4 | `airc-cli` | `identity protect --keyring`: the passphrase in the macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; new option |

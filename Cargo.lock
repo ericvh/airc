@@ -63,8 +63,10 @@ version = "0.1.0"
 dependencies = [
  "airc-crypto",
  "airc-daemon",
+ "airc-mailbox",
  "airc-mcp",
  "airc-net",
+ "airc-node",
  "airc-proto",
  "assert_cmd",
  "clap",
@@ -127,6 +129,15 @@ version = "0.1.0"
 [[package]]
 name = "airc-mailbox"
 version = "0.1.0"
+dependencies = [
+ "airc-crypto",
+ "airc-daemon",
+ "airc-net",
+ "airc-node",
+ "airc-proto",
+ "thiserror 2.0.21",
+ "tokio",
+]
 
 [[package]]
 name = "airc-mcp"

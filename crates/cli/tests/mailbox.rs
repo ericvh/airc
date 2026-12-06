@@ -1,0 +1,203 @@
+//! Offline delivery and local retention through the real CLI and iroh.
+
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::time::Instant;
+
+use airc_crypto::{OsEntropy, Registry};
+use airc_daemon::state::{Journal, Paths};
+use airc_daemon::text::{parse_channel, parse_message, parse_peer_addr};
+use airc_node::Node;
+use airc_proto::TransportKind;
+use serde_json::Value;
+
+mod common;
+use common::*;
+
+struct Mailbox {
+    state: tempfile::TempDir,
+    child: Option<Child>,
+}
+
+impl Mailbox {
+    fn new() -> Self {
+        Self {
+            state: tempfile::tempdir().unwrap(),
+            child: None,
+        }
+    }
+
+    fn start(&mut self, channel: &str, peer: &str) -> String {
+        let mut child = Command::new(assert_cmd::cargo::cargo_bin("airc"))
+            .arg("--state-dir")
+            .arg(self.state.path())
+            .args([
+                "--json",
+                "mailbox",
+                "run",
+                "--channel",
+                channel,
+                "--peer",
+                peer,
+                "--no-relay",
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        self.child = Some(child);
+        let line = BufReader::new(stdout).lines().next().unwrap().unwrap();
+        let result: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+        text(&result["result"], "addr")
+    }
+
+    fn holds(&self, addr: &str, channel: &str, id: &str) {
+        let deadline = Instant::now() + WAIT;
+        let paths = Paths {
+            dir: self.state.path().to_owned(),
+        };
+        let channel = parse_channel(channel).unwrap();
+        let id = parse_message(id).unwrap();
+        let peer = parse_peer_addr(addr).unwrap().peer;
+        loop {
+            if let Ok((_journal, contents)) = Journal::open(&paths) {
+                let mut replica = Node::new_mailbox(
+                    Registry::default(),
+                    peer.clone(),
+                    TransportKind::Iroh,
+                    Box::new(OsEntropy),
+                );
+                if let Some(state) = contents.checkpoint {
+                    replica.restore_checkpoint(&state).unwrap();
+                }
+                for entry in contents.records {
+                    replica.restore(entry);
+                }
+                if replica.export(&channel, &id).is_some() {
+                    return;
+                }
+            }
+            assert!(Instant::now() < deadline, "mailbox did not store the entry");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    fn stop(&mut self) {
+        let mut child = self.child.take().unwrap();
+        let status = Command::new("/bin/kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+impl Drop for Mailbox {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[test]
+fn mailbox_delivers_across_restarts_with_the_members_offline_in_turn() {
+    let mut alice = Party::new("off-alice");
+    let mut bob = Party::new("off-bob");
+    let mut mailbox = Mailbox::new();
+    alice.start();
+    let dial = text(&alice.json(&["daemon", "status"]), "addr");
+    let channel = text(&alice.json(&["channel", "create", "offline"]), "channel");
+    let contact = text(&bob.json(&["identity", "show"]), "contact");
+    alice.json(&["channel", "grant", &channel, &contact, "--history", "full"]);
+
+    let address = mailbox.start(&channel, &dial);
+    alice.json(&["mailbox", "allow", &channel, &address]);
+    alice.json(&["peer", "add", &address]);
+    let first = text(
+        &alice.json(&["message", "send", &channel, "Alice was here"]),
+        "id",
+    );
+    mailbox.holds(&address, &channel, &first);
+    mailbox.stop();
+    alice.stop();
+
+    let restarted = mailbox.start(&channel, &dial);
+    assert_eq!(
+        parse_peer_addr(&restarted).unwrap().peer,
+        parse_peer_addr(&address).unwrap().peer
+    );
+    bob.start();
+    bob.json(&["peer", "add", &restarted]);
+    bob.json(&["channel", "join", &channel]);
+    bob.sees(&channel, &["Alice was here"]);
+    let second = text(
+        &bob.json(&["message", "send", &channel, "Bob was here"]),
+        "id",
+    );
+    mailbox.holds(&restarted, &channel, &second);
+    bob.stop();
+
+    alice.start();
+    alice.json(&["peer", "add", &restarted]);
+    alice.sees(&channel, &["Alice was here", "Bob was here"]);
+    assert!(!mailbox.state.path().join("keys.json").exists());
+    mailbox.stop();
+    alice.stop();
+}
+
+#[test]
+fn retention_uses_the_grant_epoch_and_fetch_does_not_retain_old_content() {
+    let mut alice = Party::new("history-a");
+    let mut bob = Party::new("history-b");
+    alice.start();
+    bob.start();
+    let channel = text(&alice.json(&["channel", "create", "history"]), "channel");
+    let old = text(
+        &alice.json(&["message", "send", &channel, "previous epoch"]),
+        "id",
+    );
+    let contact = text(&bob.json(&["identity", "show"]), "contact");
+    let grant = text(
+        &alice.json(&["channel", "grant", &channel, &contact, "--history", "full"]),
+        "id",
+    );
+    let entries = alice.json(&["message", "read", &channel]);
+    let epoch = entries["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == grant)
+        .unwrap()["timestamp_ms"]
+        .as_u64()
+        .unwrap();
+    bob.json(&[
+        "channel",
+        "retain",
+        &channel,
+        "--since-ms",
+        &epoch.to_string(),
+    ]);
+    let peer = text(&alice.json(&["daemon", "status"]), "addr");
+    bob.json(&["peer", "add", &peer]);
+    bob.json(&["channel", "join", &channel]);
+    alice.json(&["message", "send", &channel, "current epoch"]);
+    bob.sees(&channel, &["current epoch"]);
+    let search = ["message", "fetch", &channel, &old];
+    let found = bob.json(&search);
+    assert_eq!(found["text"], "previous epoch");
+    assert_eq!(found["position"], 0);
+    assert_eq!(bob.chats(&channel), ["current epoch"]);
+    bob.stop();
+    bob.start();
+    let policy = bob.json(&["channel", "retention", &channel]);
+    assert_eq!(policy["since_ms"], epoch);
+    assert_eq!(policy["epoch_ms"], epoch);
+    assert_eq!(bob.chats(&channel), ["current epoch"]);
+    assert_eq!(bob.json(&search)["id"], old);
+    bob.stop();
+    alice.stop();
+}

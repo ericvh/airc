@@ -5,9 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use airc_crypto::{KemSecretKey, PublicKey, Registry};
 use airc_proto::{
     AclOp, AuthorLog, Body, Chain, ChannelId, ContractOp, EntryRef, Envelope, EpochKeys,
-    HistoryAccess, IdemKey, KeyUpdate, MsgId, ParticipantKind, Principal, Role, Signed, Slot,
-    SubOp, Summary, Verified, limits, verify_chain,
+    HistoryAccess, IdemKey, KeyUpdate, LogWindow, MsgId, ParticipantKind, Principal, Role, Signed,
+    Slot, SubOp, Summary, TransportKind, Verified, limits, verify_chain,
 };
+
+mod checkpoint;
+mod retention;
+
+pub use retention::Retention;
 
 use crate::acl::{AclEntry, AclGraph, Member, Op, is_cut};
 use crate::contract::{ArbiterLog, Contract, Known, Move, resolve};
@@ -47,6 +52,9 @@ pub enum Reject {
     /// A sealed body names an entry that created no key epoch.
     #[error("sealed under an unknown epoch")]
     BadEpoch,
+    /// The envelope predates this replica's retention boundary.
+    #[error("entry precedes the retained epochs")]
+    OutsideRetention,
     /// The body is not encrypted. Only ACL operations travel in the clear.
     #[error("body is not sealed")]
     Plaintext,
@@ -73,10 +81,11 @@ pub(crate) struct Ingested {
 }
 
 pub(crate) struct Entry {
-    pub signed: Signed<Envelope>,
+    pub signed: Option<Signed<Envelope>>,
     pub envelope: Envelope,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Fork {
     pub seq: u64,
     pub first: Signed<Envelope>,
@@ -84,7 +93,7 @@ pub(crate) struct Fork {
 }
 
 /// Entries one local identity can read, in the order they became readable.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct View {
     order: Vec<MsgId>,
     seen: BTreeSet<MsgId>,
@@ -100,37 +109,46 @@ pub(crate) struct Reader<'a> {
     pub agent: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Channel {
     id: ChannelId,
     /// Members of a direct channel.
     direct: Option<(PublicKey, PublicKey)>,
+    #[serde(with = "checkpoint")]
     entries: BTreeMap<MsgId, Entry>,
     /// Arrival order.
     order: Vec<MsgId>,
     slots: BTreeMap<(PublicKey, u64), MsgId>,
     forks: BTreeMap<PublicKey, Fork>,
     acl: AclGraph,
-    pending: Vec<(Verified, Signed<Envelope>)>,
+    #[serde(skip)]
+    pending: Vec<(Verified, Signed<Envelope>, bool)>,
     /// Entries no held entry refers to.
     tips: BTreeSet<MsgId>,
     idem: BTreeMap<(PublicKey, IdemKey), MsgId>,
     /// Recipients of each key epoch, by the operation that created it.
     epochs: BTreeMap<MsgId, BTreeSet<PublicKey>>,
     /// Epoch keys held by each local identity.
+    #[serde(skip)]
     keyring: BTreeMap<PublicKey, BTreeMap<MsgId, EpochKeys>>,
     /// Decrypted bodies.
+    #[serde(skip)]
     opened: BTreeMap<MsgId, Body>,
     views: BTreeMap<PublicKey, View>,
     /// Resolved sub-channel metadata, invalidated when controls change.
+    #[serde(skip)]
     subchannel_cache: BTreeMap<PublicKey, BTreeMap<MsgId, Subchannel>>,
     /// Local identities whose view must be rebuilt from every held entry.
+    #[serde(skip)]
     dirty: BTreeSet<PublicKey>,
     /// Hop limit: the genesis value, or the default before it is held and
     /// in direct channels.
     max_hops: u8,
+    retention: Retention,
     /// Key requests no later delivery has answered, with their authors.
     requests: BTreeMap<MsgId, PublicKey>,
     /// Operations whose wrap for a local identity did not open.
+    #[serde(skip)]
     failed: Vec<(PublicKey, MsgId)>,
 }
 
@@ -166,6 +184,10 @@ impl Channel {
             subchannel_cache: BTreeMap::new(),
             dirty: BTreeSet::new(),
             max_hops: limits::DEFAULT_MAX_HOPS,
+            retention: Retention {
+                since_ms: None,
+                epoch_ms: None,
+            },
             requests: BTreeMap::new(),
             failed: Vec::new(),
         }
@@ -184,24 +206,32 @@ impl Channel {
     /// delegation, and any author in a direct channel, is its own owner.
     pub fn principal(&mut self, id: &MsgId) -> Option<(PublicKey, Option<ParticipantKind>)> {
         let envelope = &self.entries.get(id)?.envelope;
-        let (author, auth) = (envelope.author.clone(), envelope.auth.clone());
+        let principal = self.principal_for(envelope.clone(), id);
+        Some(principal)
+    }
+
+    fn principal_for(
+        &mut self,
+        envelope: Envelope,
+        id: &MsgId,
+    ) -> (PublicKey, Option<ParticipantKind>) {
+        let Envelope { author, auth, .. } = envelope;
         if self.direct.is_some() {
-            return Some((author, None));
+            return (author, None);
         }
-        // The genesis cites no membership: its author is looked up in the
-        // membership it creates.
+        // The genesis cites no membership: look up its author in the state it creates.
         let heads = if auth.is_empty() {
             vec![id.clone()]
         } else {
             auth
         };
-        Some(match self.acl.state_at(&heads).members.get(&author) {
+        match self.acl.state_at(&heads).members.get(&author) {
             Some(member) => (member.owner.clone(), member.kind),
             None => (author, None),
-        })
+        }
     }
 
-    /// Whether `identity` has an open key request.
+    /// Whether this identity has an open key request.
     pub fn has_open_request(&self, identity: &PublicKey) -> bool {
         self.requests.values().any(|author| author == identity)
     }
@@ -365,13 +395,21 @@ impl Channel {
         signed: Signed<Envelope>,
         registry: &Registry,
         locals: &Locals,
+        imported: bool,
     ) -> Ingested {
         let mut result = Ingested {
             outcome: Outcome::Duplicate,
             accepted: Vec::new(),
             forked: Vec::new(),
         };
-        result.outcome = self.offer(&verified, &signed, registry, locals, &mut result.forked);
+        result.outcome = self.offer(
+            &verified,
+            &signed,
+            registry,
+            locals,
+            imported,
+            &mut result.forked,
+        );
         match result.outcome {
             Outcome::Accepted => {
                 self.refresh(locals, &verified.id, registry);
@@ -381,7 +419,7 @@ impl Channel {
                 if self.pending.len() == MAX_PENDING {
                     self.pending.remove(0);
                 }
-                self.pending.push((verified, signed));
+                self.pending.push((verified, signed, imported));
             }
             _ => {}
         }
@@ -389,14 +427,21 @@ impl Channel {
         let mut progress = result.outcome == Outcome::Accepted;
         while progress && !self.pending.is_empty() {
             progress = false;
-            for (verified, signed) in std::mem::take(&mut self.pending) {
-                match self.offer(&verified, &signed, registry, locals, &mut result.forked) {
+            for (verified, signed, imported) in std::mem::take(&mut self.pending) {
+                match self.offer(
+                    &verified,
+                    &signed,
+                    registry,
+                    locals,
+                    imported,
+                    &mut result.forked,
+                ) {
                     Outcome::Accepted => {
                         progress = true;
                         self.refresh(locals, &verified.id, registry);
                         result.accepted.push(verified.id);
                     }
-                    Outcome::Pending => self.pending.push((verified, signed)),
+                    Outcome::Pending => self.pending.push((verified, signed, imported)),
                     _ => {}
                 }
             }
@@ -404,17 +449,27 @@ impl Channel {
         result
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn offer(
         &mut self,
         verified: &Verified,
         signed: &Signed<Envelope>,
         registry: &Registry,
         locals: &Locals,
+        imported: bool,
         forked: &mut Vec<PublicKey>,
     ) -> Outcome {
         let (id, envelope) = (&verified.id, &verified.envelope);
-        if self.entries.contains_key(id) {
-            return Outcome::Duplicate;
+        if imported && !self.retains_at(envelope, self.retention.epoch_ms) {
+            return Outcome::Rejected(Reject::OutsideRetention);
+        }
+        if let Some(entry) = self.entries.get_mut(id) {
+            if entry.signed.is_some() {
+                return Outcome::Duplicate;
+            }
+            entry.signed = Some(signed.clone());
+            entry.envelope = envelope.clone();
+            return Outcome::Accepted;
         }
         let author = &envelope.author;
         if self
@@ -425,7 +480,9 @@ impl Channel {
             return Outcome::Rejected(Reject::Forked);
         }
         if let Some(held) = self.slots.get(&(author.clone(), envelope.seq)) {
-            let first = self.entries[held].signed.clone();
+            let Some(first) = self.entries[held].signed.clone() else {
+                return Outcome::Rejected(Reject::BrokenChain);
+            };
             if self.record_fork(author.clone(), envelope.seq, first, signed.clone()) {
                 forked.push(author.clone());
             }
@@ -530,6 +587,15 @@ impl Channel {
                         through: *through_seq,
                     },
                     AclOp::Leave => Op::Leave,
+                    AclOp::Mailbox {
+                        transport,
+                        endpoint,
+                        enabled,
+                    } => Op::Mailbox {
+                        transport: *transport,
+                        endpoint: endpoint.clone(),
+                        enabled: *enabled,
+                    },
                     AclOp::Rekey(_) => Op::Rekey,
                 };
                 acl_entry = Some(AclEntry {
@@ -596,10 +662,13 @@ impl Channel {
         self.entries.insert(
             id.clone(),
             Entry {
-                signed: signed.clone(),
+                signed: Some(signed.clone()),
                 envelope: envelope.clone(),
             },
         );
+        if op.is_some() && self.retention.since_ms.is_some() {
+            self.refresh_retention();
+        }
         Outcome::Accepted
     }
 
@@ -624,7 +693,7 @@ impl Channel {
         let mut expected: BTreeSet<&PublicKey> = state.members.keys().collect();
         let exact = match op {
             // Checked without state: the creator and every observer.
-            AclOp::Create(..) | AclOp::Leave => return Ok(()),
+            AclOp::Create(..) | AclOp::Leave | AclOp::Mailbox { .. } => return Ok(()),
             AclOp::Grant(grant) if expected.contains(&grant.subject) => {
                 // An existing member receives earlier keys only.
                 expected = BTreeSet::from([&grant.subject]);
@@ -735,7 +804,9 @@ impl Channel {
     /// operation if the reader takes part in the channel, a sealed body if
     /// the reader holds its key and it decrypts to a valid body.
     fn body_for(&mut self, reader: &PublicKey, id: &MsgId, registry: &Registry) -> Option<Body> {
-        let envelope = &self.entries.get(id)?.envelope;
+        let entry = self.entries.get(id)?;
+        entry.signed.as_ref()?;
+        let envelope = &entry.envelope;
         let Body::Sealed(sealed) = &envelope.body else {
             let takes_part = match &self.direct {
                 Some((a, b)) => reader == a || reader == b,
@@ -1013,6 +1084,9 @@ impl Channel {
         self.acl.remove_from(&author, seq);
         self.subchannel_cache.clear();
         self.forks.insert(author, Fork { seq, first, second });
+        if self.retention.since_ms.is_some() {
+            self.refresh_retention();
+        }
         true
     }
 
@@ -1027,7 +1101,9 @@ impl Channel {
         }
         let needed = match &envelope.body {
             Body::Acl(AclOp::Create(..)) => return Ok(()),
-            Body::Acl(AclOp::Grant(_) | AclOp::Revoke { .. } | AclOp::Rekey(_)) => Role::Admin,
+            Body::Acl(
+                AclOp::Grant(_) | AclOp::Revoke { .. } | AclOp::Rekey(_) | AclOp::Mailbox { .. },
+            ) => Role::Admin,
             body if body.is_control() => Role::Reader,
             _ => Role::Writer,
         };
@@ -1046,6 +1122,10 @@ impl Channel {
             return false;
         };
         let envelope = entry.envelope.clone();
+        self.valid_envelope(id, &envelope)
+    }
+
+    fn valid_envelope(&mut self, id: &MsgId, envelope: &Envelope) -> bool {
         if self
             .forks
             .get(&envelope.author)
@@ -1053,11 +1133,11 @@ impl Channel {
         {
             return false;
         }
-        if self.direct.is_some() {
-            return true;
+        if let Some((a, b)) = &self.direct {
+            return envelope.author == *a || envelope.author == *b;
         }
         let current = self.acl.current();
-        if is_acl(&envelope) {
+        if is_acl(envelope) {
             return current.valid.contains(id);
         }
         // The membership the entry relies on must itself still stand.
@@ -1081,10 +1161,75 @@ impl Channel {
         })
     }
 
+    /// Validates and reads an explicitly requested entry without inserting it.
+    pub fn history(
+        &mut self,
+        reader: Reader<'_>,
+        fetched: Verified,
+        registry: &Registry,
+    ) -> Option<crate::Item> {
+        let Verified { id, envelope } = fetched;
+        if envelope.auth.iter().any(|id| !self.acl.contains(id)) {
+            return None;
+        }
+        if self
+            .slots
+            .get(&(envelope.author.clone(), envelope.seq))
+            .is_some_and(|held| held != &id)
+            || !self.valid_envelope(&id, &envelope)
+        {
+            return None;
+        }
+        let body = match &envelope.body {
+            Body::Sealed(sealed) => {
+                let keys = self.keyring.get(reader.identity)?.get(&sealed.epoch)?;
+                let slot = Slot {
+                    channel: &self.id,
+                    author: &envelope.author,
+                    seq: envelope.seq,
+                };
+                sealed.open(slot, keys, registry).ok()?
+            }
+            _ => self.body_for(reader.identity, &id, registry)?,
+        };
+        let (owner, kind) = self.principal_for(envelope.clone(), &id);
+        let hops = envelope.hops.max(
+            body.refers_to()
+                .map(|target| {
+                    self.hops(reader.identity, target, registry)
+                        .saturating_add(1)
+                })
+                .filter(|_| kind == Some(ParticipantKind::Agent))
+                .unwrap_or(0),
+        );
+        if reader.agent && hops > self.max_hops {
+            return None;
+        }
+        Some(crate::Item {
+            position: 0,
+            id,
+            addressed: envelope.addresses(&body, reader.identity, reader.owner),
+            envelope,
+            body,
+            owner,
+            kind,
+            hops,
+        })
+    }
+
     /// IDs of every valid entry.
     pub fn valid_ids(&mut self) -> BTreeSet<MsgId> {
         let ids: Vec<MsgId> = self.order.clone();
         ids.into_iter().filter(|id| self.is_valid(id)).collect()
+    }
+
+    /// Whether this transport endpoint is authorized to store the channel.
+    pub fn allows_mailbox(&mut self, transport: TransportKind, endpoint: &[u8]) -> bool {
+        self.acl
+            .current()
+            .mailboxes
+            .get(&transport)
+            .is_some_and(|allowed| allowed.contains(endpoint))
     }
 
     /// Whether any of `identities` is a member.
@@ -1200,11 +1345,37 @@ impl Channel {
             .unwrap_or_default()
     }
 
+    /// Unwraps keys addressed to local identities using the ACL records in a checkpoint.
+    pub fn restore_keys(&mut self, locals: &Locals, registry: &Registry) {
+        let deliveries: Vec<_> = self
+            .order
+            .iter()
+            .filter_map(|id| {
+                let entry = self.entries.get(id)?;
+                match &entry.envelope.body {
+                    Body::Acl(op) if op.keys().is_some() => {
+                        Some((id.clone(), entry.envelope.clone()))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        for (id, envelope) in deliveries {
+            if let Body::Acl(op) = &envelope.body
+                && let Some(keys) = op.keys()
+            {
+                self.absorb(&id, &envelope, keys, locals, registry);
+            }
+        }
+    }
+
     /// Log positions held, excluding positions at or after a fork.
     pub fn summary(&self) -> Summary {
         let mut have: Vec<AuthorLog> = Vec::new();
         for ((author, seq), id) in &self.slots {
-            if self.forks.get(author).is_some_and(|f| *seq >= f.seq) {
+            if self.entries[id].signed.is_none()
+                || self.forks.get(author).is_some_and(|f| *seq >= f.seq)
+            {
                 continue;
             }
             match have.last_mut() {
@@ -1230,8 +1401,67 @@ impl Channel {
                 .iter()
                 .map(|(author, fork)| (author.clone(), fork.seq))
                 .collect(),
+            retain_since_ms: self.retention.since_ms,
             subscribed: BTreeSet::new(),
+            window: LogWindow::default(),
+            main: true,
         }
+    }
+
+    /// Partitions the known log into bounded sets of truthful held ranges.
+    pub fn summary_windows(&self, page_ranges: usize) -> Vec<Summary> {
+        let mut whole = self.summary();
+        let advertised_forks = std::mem::take(&mut whole.forks)
+            .into_iter()
+            .take(64)
+            .collect();
+        let mut windows = Vec::new();
+        let mut have = Vec::new();
+        let mut start = None;
+        let mut last = None;
+        let mut room = page_ranges;
+        for author in whole.have {
+            let mut ranges = author.ranges.as_slice();
+            while !ranges.is_empty() {
+                if room == 0 {
+                    windows.push(Summary {
+                        window: LogWindow {
+                            after: start,
+                            through: last.clone(),
+                        },
+                        have: std::mem::take(&mut have),
+                        ..self.empty_summary()
+                    });
+                    start = last;
+                    room = page_ranges;
+                }
+                let split = room.min(ranges.len());
+                let (page, remaining) = ranges.split_at(split);
+                let end = page.last().expect("nonempty page").1;
+                let head = self.slots[&(author.author.clone(), end)].clone();
+                have.push(AuthorLog {
+                    author: author.author.clone(),
+                    ranges: page.to_vec(),
+                    head,
+                });
+                last = Some((author.author.clone(), end));
+                room -= split;
+                ranges = remaining;
+            }
+        }
+        windows.push(Summary {
+            window: LogWindow {
+                after: start,
+                through: None,
+            },
+            have,
+            ..self.empty_summary()
+        });
+        for page in &mut windows {
+            page.retain_since_ms = self.retention.since_ms;
+        }
+        windows[0].forks = advertised_forks;
+        windows
     }
 
     /// Summary of a peer that holds nothing.
@@ -1240,7 +1470,10 @@ impl Channel {
             channel: self.id.clone(),
             have: Vec::new(),
             forks: BTreeMap::new(),
+            retain_since_ms: None,
             subscribed: BTreeSet::new(),
+            window: LogWindow::default(),
+            main: true,
         }
     }
 
@@ -1276,6 +1509,7 @@ impl Channel {
         &mut self,
         theirs: &Summary,
         readers: &BTreeSet<PublicKey>,
+        mailbox: bool,
     ) -> Vec<Signed<Envelope>> {
         let have: BTreeMap<&PublicKey, &AuthorLog> =
             theirs.have.iter().map(|log| (&log.author, log)).collect();
@@ -1298,16 +1532,20 @@ impl Channel {
                         .any(|(start, end)| *start <= seq && seq <= *end)
                 })
         };
+        let floor = self.retention_floor(theirs.retain_since_ms);
         let candidates: Vec<MsgId> = self
             .order
             .iter()
             .filter(|id| {
                 let envelope = &self.entries[*id].envelope;
-                !holds(&envelope.author, envelope.seq)
-                    && envelope
-                        .sub
-                        .as_ref()
-                        .is_none_or(|sub| theirs.subscribed.contains(sub))
+                theirs.window.contains(&envelope.author, envelope.seq)
+                    && !holds(&envelope.author, envelope.seq)
+                    && self.retains_at(envelope, floor)
+                    && (mailbox
+                        || envelope
+                            .sub
+                            .as_ref()
+                            .map_or(theirs.main, |sub| theirs.subscribed.contains(sub)))
                     && !self
                         .forks
                         .get(&envelope.author)
@@ -1317,8 +1555,13 @@ impl Channel {
             .collect();
         let mut missing = Vec::new();
         for id in candidates {
-            if readers.iter().any(|reader| self.sent_to(reader, &id)) {
-                missing.push(self.entries[&id].signed.clone());
+            if (mailbox || readers.iter().any(|reader| self.sent_to(reader, &id)))
+                && let Some(signed) = &self.entries[&id].signed
+            {
+                missing.push(signed.clone());
+                if missing.len() >= 256 {
+                    break;
+                }
             }
         }
         missing
@@ -1390,5 +1633,69 @@ impl Channel {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airc_crypto::{Digest, SeededEntropy, suites::Classic};
+
+    #[test]
+    fn sparse_sync_windows_cover_gaps_and_keep_the_correct_heads() {
+        let registry = Registry::default();
+        let (secret, author) = registry
+            .get(Classic::ID)
+            .unwrap()
+            .sig_keygen(&mut SeededEntropy::new(b"summary"))
+            .unwrap();
+        let digest = |n: u64| MsgId(Digest::new(Classic::ID, n.to_le_bytes().to_vec()));
+        let channel = ChannelId::Group(digest(0).0);
+        let mut replica = Channel::group(channel.clone());
+        for seq in (0..1_500).step_by(2) {
+            let id = digest(seq);
+            let mut envelope = Envelope::new(
+                channel.clone(),
+                author.clone(),
+                seq,
+                seq.checked_sub(1).map(digest),
+                Body::KeyRequest { delivery: None },
+            );
+            envelope.auth.push(digest(0));
+            let signed = envelope.seal(&secret, &registry).unwrap();
+            replica.slots.insert((author.clone(), seq), id.clone());
+            replica.entries.insert(
+                id,
+                Entry {
+                    signed: Some(signed),
+                    envelope,
+                },
+            );
+        }
+        let pages = replica.summary_windows(128);
+        assert!(pages.len() > 4);
+        assert!(pages.first().unwrap().window.after.is_none());
+        assert!(pages.last().unwrap().window.through.is_none());
+        for seq in 0..=1_500 {
+            let page: Vec<_> = pages
+                .iter()
+                .filter(|p| p.window.contains(&author, seq))
+                .collect();
+            assert_eq!(page.len(), 1);
+            let held = page[0]
+                .have
+                .iter()
+                .flat_map(|log| &log.ranges)
+                .any(|(first, last)| (*first..=*last).contains(&seq));
+            assert_eq!(held, seq < 1_500 && seq % 2 == 0);
+        }
+        for page in pages {
+            assert!(page.have[0].ranges.len() <= 128);
+            assert_eq!(
+                page.have[0].head,
+                digest(page.have[0].ranges.last().unwrap().1)
+            );
+            assert!(airc_proto::encode(&page).unwrap().len() < 128 * 1024);
+        }
     }
 }

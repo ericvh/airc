@@ -12,10 +12,12 @@ use airc_proto::{
 };
 
 use crate::acl::Member;
-use crate::channel::{Channel, Locals, Outcome, Reader, Reject};
+use crate::channel::{Channel, Locals, Outcome, Reader, Reject, Retention};
 use crate::contract::Contract;
 use crate::subchannel::Subscription;
 
+mod checkpoint;
+mod history;
 mod subchannels;
 mod sync;
 
@@ -168,6 +170,15 @@ pub enum Stored {
         /// The new subscriptions.
         patterns: BTreeSet<Subscription>,
     },
+    /// A change to a replica's history retention policy.
+    Retention {
+        /// The channel to which the local policy applies.
+        channel: ChannelId,
+        /// Retry key of the local change.
+        idem: IdemKey,
+        /// Original outcome before any further epochs arrived.
+        policy: Retention,
+    },
 }
 
 /// Bound on what a node accepts from one owner in one channel.
@@ -211,6 +222,7 @@ pub struct Node {
     registry: Registry,
     peer: PeerId,
     transport: TransportKind,
+    mailbox: bool,
     locals: BTreeMap<PublicKey, Local>,
     kem_secrets: Locals,
     entropy: Box<dyn Entropy + Send>,
@@ -227,7 +239,10 @@ pub struct Node {
     peers: BTreeMap<PeerId, BTreeSet<PublicKey>>,
     cursors: BTreeMap<(PublicKey, ChannelId, Option<MsgId>), u64>,
     subscriptions: BTreeMap<ChannelId, subchannels::ChannelSubscriptions>,
-    peer_subscriptions: BTreeMap<PeerId, BTreeMap<ChannelId, BTreeSet<MsgId>>>,
+    peer_interest: BTreeMap<PeerId, BTreeMap<ChannelId, sync::PeerInterest>>,
+    sync_offsets: BTreeMap<PeerId, [usize; 2]>,
+    retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
+    history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<Datagram>,
     /// What was stored since the last [`Node::take_stored`].
     stored: Vec<Stored>,
@@ -254,6 +269,7 @@ impl Node {
             registry,
             peer,
             transport,
+            mailbox: false,
             locals: BTreeMap::new(),
             kem_secrets: BTreeMap::new(),
             entropy,
@@ -265,7 +281,10 @@ impl Node {
             peers: BTreeMap::new(),
             cursors: BTreeMap::new(),
             subscriptions: BTreeMap::new(),
-            peer_subscriptions: BTreeMap::new(),
+            peer_interest: BTreeMap::new(),
+            sync_offsets: BTreeMap::new(),
+            retention_retries: BTreeMap::new(),
+            history: BTreeMap::new(),
             outbox: Vec::new(),
             stored: Vec::new(),
             joins: Vec::new(),
@@ -274,6 +293,18 @@ impl Node {
             throttled: 0,
             renewing: BTreeSet::new(),
         }
+    }
+
+    /// A store-and-forward node that can hold signed replicas without identities or keys.
+    pub fn new_mailbox(
+        registry: Registry,
+        peer: PeerId,
+        transport: TransportKind,
+        entropy: Box<dyn Entropy + Send>,
+    ) -> Self {
+        let mut node = Self::new(registry, peer, transport, entropy);
+        node.mailbox = true;
+        node
     }
 
     /// Transport endpoint of this node.
@@ -291,6 +322,11 @@ impl Node {
         chain: &[Signed<Delegation>],
         now_ms: u64,
     ) -> crate::Result<PublicKey> {
+        if self.mailbox {
+            return Err(
+                airc_proto::Error::Invalid("mailboxes hold no application identities").into(),
+            );
+        }
         let suite = self.registry.get(secret.suite)?;
         let public = suite.sig_public(&secret)?;
         let kem_public = suite.kem_public(&kem_secret)?;
@@ -584,6 +620,17 @@ impl Node {
             } => {
                 self.store_subscription(identity, channel, idem, patterns);
             }
+            Stored::Retention {
+                channel,
+                idem,
+                policy,
+            } => {
+                self.join(&channel);
+                if let Some(replica) = self.channels.get_mut(&channel) {
+                    replica.set_retention(policy.since_ms);
+                }
+                self.retention_retries.insert((channel, idem), policy);
+            }
         }
         self.outbox.truncate(outbox);
         self.stored.truncate(kept);
@@ -773,6 +820,55 @@ impl Node {
         now_ms: u64,
     ) -> crate::Result<MsgId> {
         self.author(me, channel, Body::Acl(AclOp::Leave), Some(idem), now_ms)
+    }
+
+    /// Sets the history a replica keeps, independent of channel access.
+    /// Can be called before joining a group channel.
+    pub fn set_retention(
+        &mut self,
+        channel: &ChannelId,
+        since_ms: Option<u64>,
+        idem: IdemKey,
+    ) -> crate::Result<Retention> {
+        if let Some(existing) = self.retention_retries.get(&(channel.clone(), idem)) {
+            return Ok(*existing);
+        }
+        if self.mailbox && since_ms.is_some() {
+            return Err(airc_proto::Error::Invalid("mailboxes retain all channel history").into());
+        }
+        self.join(channel);
+        let policy = self.replica(channel)?.set_retention(since_ms);
+        self.retention_retries
+            .insert((channel.clone(), idem), policy);
+        self.stored.push(Stored::Retention {
+            channel: channel.clone(),
+            idem,
+            policy,
+        });
+        Ok(policy)
+    }
+
+    /// Current storage policy and effective epoch cutoff for one channel.
+    pub fn retention(&mut self, channel: &ChannelId) -> crate::Result<Retention> {
+        Ok(self.replica(channel)?.retention())
+    }
+
+    /// Grants or removes the endpoint's authorization to store channel envelopes.
+    pub fn set_mailbox(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        peer: &PeerId,
+        enabled: bool,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        let body = Body::Acl(AclOp::Mailbox {
+            transport: self.transport,
+            endpoint: peer.0.clone(),
+            enabled,
+        });
+        self.author(me, channel, body, Some(idem), now_ms)
     }
 
     /// Posts a chat message.
@@ -1080,7 +1176,7 @@ impl Node {
             .channels
             .get_mut(channel)
             .ok_or(Error::UnknownChannel)?;
-        let ingested = replica.ingest(verified, signed, &self.registry, &self.kem_secrets);
+        let ingested = replica.ingest(verified, signed, &self.registry, &self.kem_secrets, false);
         match ingested.outcome {
             Outcome::Accepted => {}
             Outcome::Rejected(reject) => return Err(reject.into()),
@@ -1420,7 +1516,7 @@ impl Node {
 
     /// A held entry as signed, sealed body included.
     pub fn export(&self, channel: &ChannelId, id: &MsgId) -> Option<Signed<Envelope>> {
-        Some(self.channels.get(channel)?.entry(id)?.signed.clone())
+        self.channels.get(channel)?.entry(id)?.signed.clone()
     }
 
     /// Number of entries held for `channel`, valid or not.

@@ -1,0 +1,65 @@
+# Mailboxes and retention
+
+A mailbox is an iroh peer that keeps signed envelopes for a group. Members can
+send and receive through it during separate online sessions. The mailbox
+holds an endpoint secret and SQLite journal. Channel keys are wrapped to
+members and observers. A mailbox has no application identity or KEM key.
+
+## Run a mailbox
+
+1. Start it in a dedicated directory with
+   `airc --state-dir DIR mailbox run --channel CHANNEL --peer MEMBER_ADDR`.
+   Use the member's address from `airc daemon status`. Repeat either flag
+   for additional channels or peers. The mailbox prints its address when ready.
+2. From an administrator's daemon, run `airc mailbox allow CHANNEL MAILBOX_ADDR`.
+   Use `airc peer add MAILBOX_ADDR` on members that should dial it. A peer
+   address is a route; the signed mailbox authorization controls data transfer.
+3. Stop the mailbox through SIGINT or SIGTERM. It flushes its checkpoint
+   and recovers its endpoint and stored history when restarted in the same
+   directory. Keep using the configured peer addresses to find members.
+4. `airc mailbox remove CHANNEL MAILBOX_ADDR` ends authorization. A concurrent
+   removal wins over an authorization that did not acknowledge it.
+
+Mailbox endpoints may receive all stored sub-channel content. When a mailbox
+answers a member, the usual subscription and history transfer filters apply.
+Mobility, IP, timing, membership, and message sizes are visible to the
+mailbox operator. The operator can retain old ciphertext and omit or delay
+replies. Members independently verify all entries, ACL operations, and forks.
+
+## Choose how much a replica keeps
+
+`airc channel retain CHANNEL --since-ms UNIX_MILLISECONDS` selects the latest
+known valid key epoch at or before the requested time. The replica keeps that
+whole epoch and newer epochs. If the channel has no known epoch at or before
+the requested time, all known content epochs are eligible. An active epoch
+can span more time than requested. Epoch dates are signed, author-supplied
+timestamps. `airc channel retention CHANNEL` reports the requested cutoff and
+its effective epoch timestamp.
+
+The command can run before joining a group, so peers can use the cutoff in
+the first catch-up round. Set `--all` to keep all available history. Catch-up
+then fills gaps from peers that still have those envelopes. A mailbox
+always retains everything.
+
+All ACL entries, epoch deliveries, encrypted control entries, and fork
+proofs are retained. When a replica discards an already-held content envelope,
+it preserves the entry's ID and log position for cursor, chain, and retry
+continuity. A peer that holds both signed envelopes can furnish a fork proof.
+The compacted replica alone cannot prove a fork from a discarded signature.
+Changing the cutoff affects which ciphertext is kept and advertised.
+The recipient's possession of the corresponding epoch key determines what
+it can read.
+
+Use `airc message fetch CHANNEL MESSAGE` to request a specific older message
+from a known peer. A readable answer has position zero and does not advance
+a cursor or enter durable history.
+
+## Checkpoints
+
+A daemon periodically writes a SQLite checkpoint containing its verified
+replica indexes, held signed envelopes, and local policies. SQLite replaces
+the checkpoint and clears its journal tail in one transaction. At startup
+the node unwraps local keys from the checkpoint's ACL deliveries and replays
+the later tail. A checkpoint contains ciphertext and no secret or decrypted
+content key. A cutoff change checkpoints the new state and reclaims free
+SQLite pages. Storage uses its current format version and refuses older files.

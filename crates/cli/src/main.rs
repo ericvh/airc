@@ -130,17 +130,11 @@ fn run_daemon(
         .with_writer(std::io::stderr)
         .with_max_level(level)
         .try_init();
-    let relays = if args.no_relay {
-        Relays::Disabled
-    } else if args.relay.is_empty() {
-        Relays::Public
-    } else {
-        Relays::Custom(args.relay)
-    };
+    let (relays, direct) = transport_options(args);
     let options = Options {
         paths: paths.clone(),
         relays,
-        direct: !args.relay_only,
+        direct,
         passphrase,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -166,6 +160,86 @@ fn run_daemon(
         plain: None,
         value: json!({}),
         text: "Daemon stopped".to_owned(),
+    })
+}
+
+fn transport_options(args: RunArgs) -> (Relays, bool) {
+    let relays = if args.no_relay {
+        Relays::Disabled
+    } else if args.relay.is_empty() {
+        Relays::Public
+    } else {
+        Relays::Custom(args.relay)
+    };
+    (relays, !args.relay_only)
+}
+
+fn run_mailbox(
+    paths: Paths,
+    channels: Vec<String>,
+    peers: Vec<String>,
+    args: RunArgs,
+    mode: Mode,
+    quiet: bool,
+) -> Result<Output, Failure> {
+    let channels = channels
+        .iter()
+        .map(|token| {
+            text::parse_channel(token)
+                .ok_or_else(|| failure("invalid_argument", "invalid channel token"))
+        })
+        .collect::<Result<_, _>>()?;
+    let peers = peers
+        .iter()
+        .map(|token| {
+            text::parse_peer_addr(token)
+                .ok_or_else(|| failure("invalid_argument", "invalid peer address"))
+        })
+        .collect::<Result<_, _>>()?;
+    let (relays, direct) = transport_options(args);
+    let options = airc_mailbox::Options {
+        paths,
+        channels,
+        peers,
+        relays,
+        direct,
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| failure("mailbox_failed", e.to_string()))?;
+    runtime
+        .block_on(airc_mailbox::run(options, |addr| {
+            if !quiet {
+                let addr = text::peer_addr(&addr);
+                match mode {
+                    Mode::Json => println!("{}", json!({ "ok": true, "result": { "addr": addr } })),
+                    Mode::Plain => println!("{addr}"),
+                    Mode::Text => println!("Mailbox address {addr}"),
+                }
+            }
+        }))
+        .map_err(|e| failure("mailbox_failed", e.to_string()))?;
+    std::process::exit(0);
+}
+
+fn retention_output(value: Value) -> Result<Output, Failure> {
+    let policy: api::Retention = typed(&value)?;
+    let since = policy
+        .since_ms
+        .map_or_else(|| "all".to_owned(), |since| since.to_string());
+    let epoch = policy.epoch_ms.map(|epoch| epoch.to_string());
+    let description = match (policy.since_ms, policy.epoch_ms) {
+        (None, _) => "Retaining all available history".to_owned(),
+        (Some(since), Some(epoch)) => {
+            format!("Requested cutoff {since} ms, retaining epochs from {epoch} ms")
+        }
+        (Some(since), None) => format!("Requested cutoff {since} ms, awaiting epoch history"),
+    };
+    Ok(Output {
+        plain: records([vec![since, optional(epoch.as_deref())]]),
+        text: description,
+        value,
     })
 }
 
@@ -503,6 +577,19 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             })
         }
         Command::Channel(command) => match command {
+            ChannelCommand::Retention { channel } => {
+                retention_output(call(Request::ChannelRetention { channel })?)
+            }
+            ChannelCommand::Retain {
+                channel,
+                since_ms,
+                idem,
+                ..
+            } => retention_output(call(Request::ChannelRetain {
+                channel,
+                since_ms,
+                idem: idem.idem,
+            })?),
             ChannelCommand::Create {
                 name,
                 observer,
@@ -671,6 +758,30 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 })?,
             ),
         },
+        Command::Mailbox(MailboxCommand::Run {
+            channel,
+            peer,
+            transport,
+        }) => run_mailbox(paths, channel, peer, transport, mode, quiet),
+        Command::Mailbox(command) => {
+            let enabled = matches!(command, MailboxCommand::Allow(_));
+            let (MailboxCommand::Allow(scope) | MailboxCommand::Remove(scope)) = command else {
+                unreachable!();
+            };
+            written(
+                if enabled {
+                    "Authorized mailbox with"
+                } else {
+                    "Removed mailbox with"
+                },
+                call(Request::MailboxSet {
+                    channel: scope.channel,
+                    addr: scope.addr,
+                    enabled,
+                    idem: scope.idem.idem,
+                })?,
+            )
+        }
         Command::Subchannel(command) => match command {
             SubchannelCommand::Create {
                 channel,
@@ -833,6 +944,23 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 Ok(Output {
                     plain: None,
                     text: format!("Sent {} in {}", entry.id, entry.channel),
+                    value,
+                })
+            }
+            MessageCommand::Fetch {
+                channel,
+                message,
+                wait,
+            } => {
+                let value = call(Request::MessageFetch {
+                    channel,
+                    message,
+                    wait_ms: Some(wait.saturating_mul(1000)),
+                })?;
+                let item: api::Message = typed(&value)?;
+                Ok(Output {
+                    plain: records([message_fields(&item)]),
+                    text: message_line(&item),
                     value,
                 })
             }

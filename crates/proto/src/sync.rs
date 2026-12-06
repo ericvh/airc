@@ -10,7 +10,7 @@ use crate::{
 
 /// Version of the peer-to-peer message format. It is the first byte of every
 /// datagram.
-pub const WIRE_VERSION: u8 = 4;
+pub const WIRE_VERSION: u8 = 5;
 
 /// What a peer holds of one author's log in one channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -24,6 +24,28 @@ pub struct AuthorLog {
     pub head: MsgId,
 }
 
+/// Inclusive upper bound and exclusive lower bound for a sync page.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct LogWindow {
+    /// Last position belonging to the preceding page, if any.
+    pub after: Option<(PublicKey, u64)>,
+    /// Last position this page covers. None includes everything after the lower bound.
+    pub through: Option<(PublicKey, u64)>,
+}
+
+impl LogWindow {
+    /// Whether an author's log position belongs to this page.
+    pub fn contains(&self, author: &PublicKey, seq: u64) -> bool {
+        self.after
+            .as_ref()
+            .is_none_or(|(key, at)| (author, seq) > (key, *at))
+            && self
+                .through
+                .as_ref()
+                .is_none_or(|(key, at)| (author, seq) <= (key, *at))
+    }
+}
+
 /// What a peer holds of one channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Summary {
@@ -35,6 +57,12 @@ pub struct Summary {
     pub forks: std::collections::BTreeMap<PublicKey, u64>,
     /// Sub-channel IDs the sender wishes to receive.
     pub subscribed: std::collections::BTreeSet<MsgId>,
+    /// Requested content retention cutoff in Unix milliseconds.
+    pub retain_since_ms: Option<u64>,
+    /// Part of the log covered by this summary.
+    pub window: LogWindow,
+    /// Whether this page requests the main stream in addition to tagged content.
+    pub main: bool,
 }
 
 /// Request to be admitted to a group channel, sent to the endpoint of a
@@ -108,6 +136,15 @@ pub enum Wire {
     },
     /// Request to be admitted under an invitation.
     Join(Signed<JoinRequest>),
+    /// Requests a held envelope by message ID, independent of local retention.
+    Fetch {
+        /// Channel containing the message.
+        channel: ChannelId,
+        /// Message to fetch.
+        message: MsgId,
+    },
+    /// Answer to a fetch. The recipient may read it without retaining it.
+    History(Signed<Envelope>),
 }
 
 impl Wire {

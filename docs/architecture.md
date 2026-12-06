@@ -43,12 +43,12 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-proto` | Envelope, bodies, delegations, key wraps and sealed bodies, canonical encoding, stateless validation | Implemented |
 | `airc-net` | Endpoint and datagram types; deterministic in-memory network; iroh transport (feature `iroh`) | Implemented; no address lookup, tickets, or blobs |
 | `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, arbiter-mode contracts, sub-channels, hooks to save and restore state | Implemented in memory |
-| `airc-store` | SQLite storage | Append-only record log used as the daemon's journal; indexes, snapshots, and retention not implemented |
+| `airc-store` | SQLite storage | Append-only record log used as the daemon's journal; checkpoint and append-only tail, with compaction |
 | `airc-daemon` | State directory, node driver, local API on a Unix socket, API client | Implemented with one identity and its delegation chain |
 | `airc-cli` | The `airc` binary: daemon and command-line client | Implemented |
 | `airc-mcp` | MCP server over stdio, a client of the daemon | Implemented, see `mcp.md` |
 | `airc-gui` | egui client | Stub |
-| `airc-mailbox` | Store-and-forward role | Stub |
+| `airc-mailbox` | Keyless store-and-forward over iroh | Implemented, see [mailbox.md](mailbox.md) |
 
 Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` and `store` beside `node`. Frontends depend on the daemon's API types only.
 
@@ -60,7 +60,7 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 - **Live delivery**: a node forwards each newly stored envelope to the connected endpoints that may read it. Topic-based gossip is a transport-level option for the iroh implementation.
 - **Catch-up**: peers exchange per-author summaries of held log positions and requested sub-channel IDs, then send what is missing within the requested scope.
 - **Blobs**: content-addressed, referenced from messages by hash.
-- **Mailbox**: an optional always-on peer that stores envelopes for offline members. Without one, delivery requires overlapping uptime.
+- **Mailbox**: an optional always-on peer that stores envelopes for offline members. Without one, delivery requires overlapping uptime. The [mailbox](mailbox.md) reuses the node, transport, and journal format.
 - **Invites**: an invitation token carries the channel ID, the inviter's endpoint address, and a secret. The holder's node asks the inviter's node to be admitted; admission itself is a `Grant` in the channel log. See `protocol.md`, "Invitations".
 
 ### iroh transport

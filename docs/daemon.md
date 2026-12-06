@@ -10,11 +10,11 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 7 in `user_version`) of stored envelopes, fork proofs, renewal policies, and subscription changes in order. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 8 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
-- On start the daemon replays the journal into the node. Replaying in the stored order reproduces the replicas, the known forks, and the read positions. Replay takes about 90 µs per record on a 2024 laptop (20 000 records in 1.8 s).
+- On start the daemon restores the latest checkpoint and replays its tail into the node. The first checkpoint is written after 256 records or a retention change. Replaying in the stored order reproduces the replicas, the known forks, and the read positions. Replay takes about 90 µs per record on a 2024 laptop (20 000 records in 1.8 s).
 - An append is one transaction: an interrupted one leaves no part of itself. A database of another format version, one that fails SQLite's integrity check, and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of earlier versions: there is no migration.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
 - The socket is the lock: a second daemon for the same directory refuses to start while the first answers on it.
@@ -114,6 +114,11 @@ One side adding the other's address is enough; the other side syncs over the con
 | `channel grant CHANNEL CONTACT [--role reader\|writer\|admin] [--history new\|full]` | Admit, or raise role or history access |
 | `channel revoke CHANNEL IDENTITY`, `channel leave CHANNEL` | Remove a member; leave |
 | `channel request-keys CHANNEL` | Ask the admins to deliver the channel keys again |
+| `mailbox run --channel CHANNEL [--peer ADDR]` | Run a keyless mailbox in a dedicated state directory |
+| `mailbox allow CHANNEL ADDR`, `mailbox remove CHANNEL ADDR` | Set whether an endpoint may store channel ciphertext |
+| `channel retain CHANNEL (--since-ms N \| --all)` | Set the content retention boundary |
+| `channel retention CHANNEL` | Read the local cutoff and effective epoch |
+| `message fetch CHANNEL MESSAGE [--wait SECONDS]` | Fetch an envelope by ID without changing the read cursor |
 | `subchannel create CHANNEL NAME [--parent SUBCHANNEL] [--description TEXT]` | Announce a sub-channel as a group admin |
 | `subchannel list CHANNEL` | List sub-channels and their paths |
 | `subchannel rename CHANNEL SUBCHANNEL NAME` | Replace the name component as a group admin |
@@ -215,7 +220,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `hop_limit` | The entry would exceed the channel's hop limit for agents | No |
 | `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong | No |
 | `invitation_expired` | The invitation's lifetime is over | No |
-| `not_found` | No matching sub-channel, task, card, contract, arbiter, or lease request | No |
+| `not_found` | No matching entry, sub-channel, task, card, contract, arbiter, or lease request | Historical lookup can be retried |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
 | `no_key` | No key fits the current membership yet; an admin's node creates one | Yes |
 | `daemon_not_running`, `daemon_already_running`, `connection_failed` | Process state | No |

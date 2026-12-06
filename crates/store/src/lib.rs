@@ -1,18 +1,17 @@
 //! SQLite storage for what a node has accepted.
 //!
-//! A [`Log`] is an append-only sequence of records in one SQLite database.
+//! A [`Log`] stores a checkpoint and its append-only tail in one SQLite database.
 //! The records are opaque here: the daemon stores the canonical encoding
-//! of what its node accepted, in the order accepted, and replays it at
-//! start. SQLite supplies atomic, durable appends and the recovery of an
+//! of what its node accepted and a checkpoint of its replica state. SQLite supplies atomic, durable appends and the recovery of an
 //! interrupted one.
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`. A database of another version is refused.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 /// Storage failure.
 #[derive(Debug, thiserror::Error)]
@@ -51,7 +50,16 @@ pub enum Error {
     },
 }
 
-/// An append-only sequence of records.
+/// A checkpoint and the records appended after it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Contents {
+    /// The latest checkpoint, if one has been written.
+    pub checkpoint: Option<Vec<u8>>,
+    /// Records in append order.
+    pub records: Vec<Vec<u8>>,
+}
+
+/// Durable checkpoint and append-only records.
 pub struct Log {
     path: PathBuf,
     connection: Connection,
@@ -59,8 +67,8 @@ pub struct Log {
 
 impl Log {
     /// Opens the log at `path`, creating it readable by the user only, and
-    /// returns its records in the order appended.
-    pub fn open(path: &Path) -> Result<(Self, Vec<Vec<u8>>), Error> {
+    /// returns its checkpoint and tail.
+    pub fn open(path: &Path) -> Result<(Self, Contents), Error> {
         let sqlite = |source| Error::Sqlite {
             path: path.to_owned(),
             source,
@@ -97,8 +105,13 @@ impl Log {
         // A commit returns once the record is on the device.
         connection
             .execute_batch(&format!(
-                "PRAGMA journal_mode = WAL;
+                "PRAGMA auto_vacuum = INCREMENTAL;
+                 PRAGMA journal_mode = WAL;
                  PRAGMA synchronous = FULL;
+                 CREATE TABLE IF NOT EXISTS checkpoint (
+                     id INTEGER PRIMARY KEY CHECK (id = 1),
+                     contents BLOB NOT NULL
+                 ) STRICT;
                  CREATE TABLE IF NOT EXISTS records (
                      position INTEGER PRIMARY KEY AUTOINCREMENT,
                      record BLOB NOT NULL
@@ -124,11 +137,23 @@ impl Log {
                 .map_err(sqlite)?;
             rows.collect::<Result<Vec<_>, _>>().map_err(sqlite)?
         };
+        let checkpoint = connection
+            .query_row("SELECT contents FROM checkpoint WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(sqlite)?;
         let log = Self {
             path: path.to_owned(),
             connection,
         };
-        Ok((log, records))
+        Ok((
+            log,
+            Contents {
+                checkpoint,
+                records,
+            },
+        ))
     }
 
     /// Appends records in one transaction: all of them are stored, or, if
@@ -150,6 +175,38 @@ impl Log {
         }
         transaction.commit().map_err(&sqlite)
     }
+
+    /// Replaces the checkpoint and discards the tail in one durable transaction.
+    /// The caller supplies a checkpoint that already includes the tail.
+    pub fn checkpoint(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        let path = self.path.clone();
+        let sqlite = |source| Error::Sqlite {
+            path: path.clone(),
+            source,
+        };
+        let transaction = self.connection.transaction().map_err(&sqlite)?;
+        transaction
+            .execute(
+                "INSERT INTO checkpoint (id, contents) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET contents = excluded.contents",
+                [bytes],
+            )
+            .map_err(&sqlite)?;
+        transaction
+            .execute("DELETE FROM records", [])
+            .map_err(&sqlite)?;
+        transaction.commit().map_err(&sqlite)
+    }
+
+    /// Reclaims unused database pages and truncates its write-ahead log.
+    pub fn compact(&self) -> Result<(), Error> {
+        self.connection
+            .execute_batch("PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);")
+            .map_err(|source| Error::Sqlite {
+                path: self.path.clone(),
+                source,
+            })
+    }
 }
 
 #[cfg(test)]
@@ -161,22 +218,49 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("journal.db");
         let (mut log, held) = Log::open(&path).unwrap();
-        assert!(held.is_empty());
+        assert!(held.records.is_empty());
         log.append([b"one".as_slice(), b"two"]).unwrap();
         log.append([b"".as_slice()]).unwrap();
         log.append(std::iter::empty()).unwrap();
         drop(log);
         let (mut log, held) = Log::open(&path).unwrap();
-        assert_eq!(held, [b"one".to_vec(), b"two".to_vec(), Vec::new()]);
+        assert_eq!(held.records, [b"one".to_vec(), b"two".to_vec(), Vec::new()]);
         log.append([b"three".as_slice()]).unwrap();
         drop(log);
-        assert_eq!(Log::open(&path).unwrap().1.len(), 4);
+        assert_eq!(Log::open(&path).unwrap().1.records.len(), 4);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn checkpoint_replaces_the_tail_and_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("checkpoint.db");
+        let (mut log, contents) = Log::open(&path).unwrap();
+        assert_eq!(contents, Contents::default());
+        log.append([b"old".as_slice()]).unwrap();
+        log.checkpoint(b"checkpoint 1").unwrap();
+        log.append([b"new".as_slice()]).unwrap();
+        log.compact().unwrap();
+        drop(log);
+        let (mut log, contents) = Log::open(&path).unwrap();
+        assert_eq!(
+            contents.checkpoint.as_deref(),
+            Some(b"checkpoint 1".as_slice())
+        );
+        assert_eq!(contents.records, [b"new".to_vec()]);
+        log.checkpoint(b"checkpoint 2").unwrap();
+        drop(log);
+        let (_, contents) = Log::open(&path).unwrap();
+        assert_eq!(
+            contents.checkpoint.as_deref(),
+            Some(b"checkpoint 2".as_slice())
+        );
+        assert!(contents.records.is_empty());
     }
 
     #[test]
@@ -217,6 +301,6 @@ mod tests {
             .unwrap();
         std::mem::forget(transaction);
         drop(log);
-        assert_eq!(Log::open(&path).unwrap().1, [b"kept".to_vec()]);
+        assert_eq!(Log::open(&path).unwrap().1.records, [b"kept".to_vec()]);
     }
 }

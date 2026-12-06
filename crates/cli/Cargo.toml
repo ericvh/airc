@@ -15,6 +15,7 @@ path = "src/main.rs"
 airc-proto.workspace = true
 airc-daemon.workspace = true
 airc-mcp.workspace = true
+airc-mailbox.workspace = true
 airc-net = { workspace = true, features = ["iroh"] }
 rpassword = "7"
 clap = { version = "4", features = ["derive", "wrap_help"] }
@@ -30,6 +31,7 @@ keyring = "4"
 airc-crypto.workspace = true
 
 [dev-dependencies]
+airc-node.workspace = true
 assert_cmd = "2"
 insta = "1"
 predicates = "3"

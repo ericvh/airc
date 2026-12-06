@@ -1,19 +1,55 @@
 //! Anti-entropy, envelope transfer, and fork propagation.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use airc_crypto::PublicKey;
 use airc_net::{Datagram, PeerId};
-use airc_proto::{ChannelId, Envelope, MsgId, Signed, Summary, TransportBinding, Wire, limits};
+use airc_proto::{
+    Body, ChannelId, Envelope, MsgId, Signed, Summary, TransportBinding, Wire, limits,
+};
 
 use super::{BINDING_TTL_MS, MAX_JOIN_REQUESTS, Node, Stored};
 use crate::channel::Channel;
 
+const PAGE_RANGES: usize = 128;
+const PAGE_SUBSCRIPTIONS: usize = 128;
+const PAGES_PER_SYNC: usize = 4;
+const BINDINGS_PER_FRAME: usize = 32;
+
+pub(super) struct PeerInterest {
+    subscribed: BTreeSet<MsgId>,
+    retain_since_ms: Option<u64>,
+}
+
+struct ChannelPages {
+    windows: Vec<Summary>,
+    subscriptions: Vec<MsgId>,
+}
+
+impl ChannelPages {
+    fn len(&self) -> usize {
+        self.windows.len() * self.subscriptions.len().div_ceil(PAGE_SUBSCRIPTIONS).max(1)
+    }
+
+    fn page(&self, index: usize) -> Summary {
+        let mut summary = self.windows[index % self.windows.len()].clone();
+        let chunk = index / self.windows.len();
+        let start = chunk * PAGE_SUBSCRIPTIONS;
+        let end = (start + PAGE_SUBSCRIPTIONS).min(self.subscriptions.len());
+        summary.subscribed = self.subscriptions[start..end].iter().cloned().collect();
+        summary.main = chunk == 0;
+        if !summary.main {
+            summary.forks.clear();
+        }
+        summary
+    }
+}
+
 impl Node {
     /// Starts an anti-entropy round with `peer`.
     pub fn sync(&mut self, peer: &PeerId, now_ms: u64) -> crate::Result<()> {
-        let wire = self.sync_message(peer, false, now_ms)?;
-        self.emit(peer, &wire)
+        let frames = self.sync_messages(peer, false, now_ms)?;
+        frames.iter().try_for_each(|wire| self.emit(peer, wire))
     }
 
     /// Processes a datagram. Malformed or unverifiable input is dropped.
@@ -39,6 +75,11 @@ impl Node {
             }
             Wire::Fork { first, second } => {
                 self.on_fork(from, first, second);
+                Ok(())
+            }
+            Wire::Fetch { channel, message } => self.on_fetch(from, &channel, &message),
+            Wire::History(signed) => {
+                self.on_history(signed, now_ms);
                 Ok(())
             }
             Wire::Join(signed) => {
@@ -77,12 +118,12 @@ impl Node {
             }
         }
         let identities = self.peers.get(from).cloned().unwrap_or_default();
-        let mut peer_interest = BTreeMap::new();
         let mut out = Vec::new();
         // A peer that has not yet opened a direct channel cannot summarize it.
         let mut unopened: Vec<Summary> = Vec::new();
         for (id, replica) in &mut self.channels {
-            if replica.is_direct()
+            if !reply
+                && replica.is_direct()
                 && replica.shared_with(&identities)
                 && !summaries.iter().any(|s| s.channel == *id)
             {
@@ -93,16 +134,30 @@ impl Node {
             let Some(replica) = self.channels.get_mut(&summary.channel) else {
                 continue;
             };
-            let missing = replica.missing_for(summary, &identities);
+            if self.mailbox && !replica.allows_mailbox(self.transport, &self.peer.0) {
+                continue;
+            }
+            let mailbox = replica.allows_mailbox(self.transport, &from.0);
+            if mailbox {
+                self.peers.entry(from.clone()).or_default();
+            }
+            let missing = replica.missing_for(summary, &identities, mailbox);
             out.extend(
                 missing
                     .chunks(limits::MAX_BATCH)
                     .map(|c| Wire::Envelopes(c.to_vec())),
             );
-            if replica.shared_with(&identities) {
-                if !summary.subscribed.is_empty() {
-                    peer_interest.insert(summary.channel.clone(), summary.subscribed.clone());
-                }
+            if (mailbox || replica.shared_with(&identities))
+                && summary.main
+                && summary.window.after.is_none()
+            {
+                self.peer_interest.entry(from.clone()).or_default().insert(
+                    summary.channel.clone(),
+                    PeerInterest {
+                        subscribed: summary.subscribed.clone(),
+                        retain_since_ms: summary.retain_since_ms,
+                    },
+                );
                 for (author, fork) in replica.forks() {
                     if summary.forks.get(author).is_none_or(|seq| *seq > fork.seq) {
                         out.push(Wire::Fork {
@@ -113,13 +168,8 @@ impl Node {
                 }
             }
         }
-        if peer_interest.is_empty() {
-            self.peer_subscriptions.remove(from);
-        } else {
-            self.peer_subscriptions.insert(from.clone(), peer_interest);
-        }
         if !reply {
-            out.push(self.sync_message(from, true, now_ms)?);
+            out.extend(self.sync_messages(from, true, now_ms)?);
         }
         out.iter().try_for_each(|wire| self.emit(from, wire))
     }
@@ -136,11 +186,21 @@ impl Node {
             return;
         };
         let channel = verified.envelope.channel.clone();
-        if let Some(sub) = &verified.envelope.sub
-            && metered.is_some()
-            && !self.interested_in(&channel, sub)
-        {
-            return;
+        if metered.is_some() {
+            if self.mailbox {
+                let Some(replica) = self.channels.get_mut(&channel) else {
+                    return;
+                };
+                if !matches!(verified.envelope.body, Body::Acl(_))
+                    && !replica.allows_mailbox(self.transport, &self.peer.0)
+                {
+                    return;
+                }
+            } else if let Some(sub) = &verified.envelope.sub
+                && !self.interested_in(&channel, sub)
+            {
+                return;
+            }
         }
         // The owner whose allowance the envelope counts against. An entry
         // of a non-member is not metered: it is refused or held back, and
@@ -173,7 +233,13 @@ impl Node {
             );
         }
         let replica = self.channels.get_mut(&channel).expect("replica exists");
-        let ingested = replica.ingest(verified, signed, &self.registry, &self.kem_secrets);
+        let ingested = replica.ingest(
+            verified,
+            signed,
+            &self.registry,
+            &self.kem_secrets,
+            metered.is_some(),
+        );
         // Only a stored entry uses up allowance: one that is refused or
         // held back can be sent again by anyone, at no cost to its author.
         if let Some((owner, bytes, now_ms)) = charge
@@ -223,26 +289,42 @@ impl Node {
         self.stored.extend(
             ids.iter()
                 .filter_map(|id| replica.entry(id))
-                .map(|e| Stored::Envelope(e.signed.clone())),
+                .filter_map(|e| e.signed.clone())
+                .map(Stored::Envelope),
         );
+        if self.mailbox && !replica.allows_mailbox(self.transport, &self.peer.0) {
+            return;
+        }
         let mut out = Vec::new();
         for (peer, identities) in &self.peers {
             if Some(peer) == source {
                 continue;
             }
+            let mailbox = replica.allows_mailbox(self.transport, &peer.0);
+            let interest = self
+                .peer_interest
+                .get(peer)
+                .and_then(|channels| channels.get(channel));
+            let floor = replica.retention_floor(interest.and_then(|policy| policy.retain_since_ms));
             let mut readable: Vec<Signed<Envelope>> = Vec::new();
             for id in ids {
                 let Some(entry) = replica.entry(id) else {
                     continue;
                 };
-                let wanted = entry.envelope.sub.as_ref().is_none_or(|sub| {
-                    self.peer_subscriptions
-                        .get(peer)
-                        .and_then(|channels| channels.get(channel))
-                        .is_some_and(|subs| subs.contains(sub))
-                });
-                if wanted && identities.iter().any(|i| replica.sent_to(i, id)) {
-                    readable.extend(replica.entry(id).map(|entry| entry.signed.clone()));
+                let wanted = replica.retains_at(&entry.envelope, floor)
+                    && entry.envelope.sub.as_ref().is_none_or(|sub| {
+                        interest.is_some_and(|policy| policy.subscribed.contains(sub))
+                    });
+                let removes_mailbox = matches!(
+                    &entry.envelope.body,
+                    Body::Acl(airc_proto::AclOp::Mailbox { transport, endpoint, enabled: false })
+                        if *transport == self.transport && endpoint == &peer.0
+                );
+                if mailbox
+                    || removes_mailbox
+                    || (wanted && identities.iter().any(|i| replica.sent_to(i, id)))
+                {
+                    readable.extend(replica.entry(id).and_then(|entry| entry.signed.clone()));
                 }
             }
             for chunk in readable.chunks(limits::MAX_BATCH) {
@@ -270,7 +352,11 @@ impl Node {
         let targets: Vec<PeerId> = self
             .peers
             .iter()
-            .filter(|(peer, identities)| Some(*peer) != source && replica.shared_with(identities))
+            .filter(|(peer, identities)| {
+                Some(*peer) != source
+                    && (replica.shared_with(identities)
+                        || replica.allows_mailbox(self.transport, &peer.0))
+            })
             .map(|(peer, _)| peer.clone())
             .collect();
         for peer in targets {
@@ -281,7 +367,12 @@ impl Node {
     /// Bindings for every local identity and summaries of the channels shared
     /// with `peer`. A channel still awaiting its genesis is summarized to
     /// every peer, since its members are not yet known.
-    fn sync_message(&mut self, peer: &PeerId, reply: bool, now_ms: u64) -> crate::Result<Wire> {
+    fn sync_messages(
+        &mut self,
+        peer: &PeerId,
+        reply: bool,
+        now_ms: u64,
+    ) -> crate::Result<Vec<Wire>> {
         let mut bindings = Vec::new();
         for (identity, local) in &mut self.locals {
             let fresh = local
@@ -301,24 +392,71 @@ impl Node {
             bindings.extend(local.binding.as_ref().map(|(_, signed)| signed.clone()));
         }
         let identities = self.peers.get(peer).cloned().unwrap_or_default();
-        let summaries = self
+        let pages: Vec<_> = self
             .channels
             .iter_mut()
             .filter_map(|(channel, replica)| {
-                (replica.awaiting_genesis() || replica.shared_with(&identities)).then(|| {
-                    let mut summary = replica.summary();
-                    if let Some(subscriptions) = self.subscriptions.get(channel) {
-                        summary.subscribed = Self::interest(subscriptions, replica, &self.registry);
+                (replica.awaiting_genesis()
+                    || replica.shared_with(&identities)
+                    || replica.allows_mailbox(self.transport, &peer.0)
+                    || (self.mailbox && replica.allows_mailbox(self.transport, &self.peer.0)))
+                .then(|| {
+                    let subscriptions = self
+                        .subscriptions
+                        .get(channel)
+                        .map(|settings| {
+                            Self::interest(settings, replica, &self.registry)
+                                .into_iter()
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    ChannelPages {
+                        windows: replica.summary_windows(PAGE_RANGES),
+                        subscriptions,
                     }
-                    summary
                 })
             })
             .collect();
-        Ok(Wire::Sync {
-            bindings,
-            summaries,
-            reply,
-        })
+        let total = pages.iter().map(ChannelPages::len).sum::<usize>();
+        let mut frames = Vec::new();
+        let first_bindings = &bindings[..bindings.len().min(BINDINGS_PER_FRAME)];
+        if total == 0 {
+            frames.push(Wire::Sync {
+                bindings: first_bindings.to_vec(),
+                summaries: Vec::new(),
+                reply,
+            });
+        } else {
+            let offset =
+                &mut self.sync_offsets.entry(peer.clone()).or_default()[usize::from(reply)];
+            let count = total.min(PAGES_PER_SYNC);
+            for step in 0..count {
+                let mut index = (*offset + step) % total;
+                for channel in &pages {
+                    if index < channel.len() {
+                        frames.push(Wire::Sync {
+                            bindings: first_bindings.to_vec(),
+                            summaries: vec![channel.page(index)],
+                            reply: reply || step != 0,
+                        });
+                        break;
+                    }
+                    index -= channel.len();
+                }
+            }
+            *offset = (*offset + count) % total;
+        }
+        frames.extend(
+            bindings
+                .chunks(BINDINGS_PER_FRAME)
+                .skip(1)
+                .map(|bindings| Wire::Sync {
+                    bindings: bindings.to_vec(),
+                    summaries: Vec::new(),
+                    reply: true,
+                }),
+        );
+        Ok(frames)
     }
 
     pub(super) fn emit(&mut self, to: &PeerId, wire: &Wire) -> crate::Result<()> {

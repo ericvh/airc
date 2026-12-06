@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
 use airc_crypto::{KemPublicKey, PublicKey};
-use airc_proto::{HistoryAccess, MsgId, ParticipantKind, Role};
+use airc_proto::{HistoryAccess, MsgId, ParticipantKind, Role, TransportKind};
 
 /// A member of a group channel.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -34,7 +34,7 @@ pub struct Member {
 }
 
 /// An ACL operation with everything resolution needs.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Op {
     Create {
         owner: PublicKey,
@@ -56,9 +56,14 @@ pub(crate) enum Op {
     },
     Leave,
     Rekey,
+    Mailbox {
+        transport: TransportKind,
+        endpoint: Vec<u8>,
+        enabled: bool,
+    },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AclEntry {
     pub author: PublicKey,
     pub seq: u64,
@@ -75,6 +80,7 @@ pub(crate) type Cutoff = (MsgId, Option<u64>);
 pub(crate) struct Resolution {
     pub creator: Option<PublicKey>,
     pub members: BTreeMap<PublicKey, Member>,
+    pub mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
     /// Effective removals, per subject.
     pub cutoffs: BTreeMap<PublicKey, Vec<Cutoff>>,
     /// Operations that took effect.
@@ -103,13 +109,14 @@ fn permanent(state: &Resolution, identity: &PublicKey) -> bool {
     state.members.get(identity).is_some_and(|m| m.permanent)
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AclGraph {
     ops: BTreeMap<MsgId, AclEntry>,
     /// Strict ancestors of each operation ever inserted.
-    ancestors: BTreeMap<MsgId, Arc<BTreeSet<MsgId>>>,
+    ancestors: BTreeMap<MsgId, BTreeSet<MsgId>>,
     heads: BTreeSet<MsgId>,
     has_genesis: bool,
+    #[serde(skip)]
     memo: BTreeMap<Vec<MsgId>, Arc<Resolution>>,
 }
 
@@ -138,7 +145,7 @@ impl AclGraph {
             self.heads.remove(parent);
         }
         self.has_genesis |= matches!(entry.op, Op::Create { .. });
-        self.ancestors.insert(id.clone(), Arc::new(ancestors));
+        self.ancestors.insert(id.clone(), ancestors);
         self.heads.insert(id.clone());
         self.ops.insert(id, entry);
     }
@@ -237,6 +244,8 @@ impl AclGraph {
         'pass: loop {
             let mut state = Resolution::default();
             let mut applied: Vec<&MsgId> = Vec::new();
+            let mut removed_mailboxes: BTreeMap<(TransportKind, &[u8]), BTreeSet<&MsgId>> =
+                BTreeMap::new();
             for id in &order {
                 if banned.contains(id) {
                     continue;
@@ -354,6 +363,27 @@ impl AclGraph {
                             continue;
                         }
                         Some((subject, *through))
+                    }
+                    Op::Mailbox {
+                        transport,
+                        endpoint,
+                        enabled,
+                    } => {
+                        if role != Some(Role::Admin) {
+                            continue;
+                        }
+                        let allowed = state.mailboxes.entry(*transport).or_default();
+                        let removed = removed_mailboxes.entry((*transport, endpoint)).or_default();
+                        if *enabled {
+                            if removed.iter().any(|id| !ancestors.contains(id)) {
+                                continue;
+                            }
+                            allowed.insert(endpoint.clone());
+                        } else {
+                            removed.insert(id);
+                            allowed.remove(endpoint);
+                        }
+                        None
                     }
                     Op::Rekey => {
                         if role != Some(Role::Admin) {

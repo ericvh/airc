@@ -5,7 +5,7 @@ use crate::encoding::check_max;
 use crate::{Error, Result, Signable, limits};
 
 /// Transport a node ID belongs to.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 pub enum TransportKind {
     /// iroh endpoint. The node ID is a 32-byte Ed25519 public key.
     Iroh,

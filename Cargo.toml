@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 airc-crypto = { path = "crates/crypto" }
 airc-daemon = { path = "crates/daemon" }
+airc-mailbox = { path = "crates/mailbox" }
 airc-mcp = { path = "crates/mcp" }
 airc-node = { path = "crates/node" }
 airc-net = { path = "crates/net" }

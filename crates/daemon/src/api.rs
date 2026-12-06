@@ -153,6 +153,34 @@ pub enum Request {
         #[serde(default)]
         idem: Option<String>,
     },
+    /// Grants or removes ciphertext storage authorization. Result: [`Written`].
+    MailboxSet {
+        /// Group channel token.
+        channel: String,
+        /// Mailbox address token. Only its endpoint identity is used.
+        addr: String,
+        /// Whether the endpoint may receive the channel.
+        enabled: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Reads this peer's storage policy. Result: [`Retention`].
+    ChannelRetention {
+        /// Channel token.
+        channel: String,
+    },
+    /// Sets this peer's storage policy. Result: [`Retention`].
+    ChannelRetain {
+        /// Channel token.
+        channel: String,
+        /// Unix milliseconds, or absent to keep every epoch.
+        #[serde(default)]
+        since_ms: Option<u64>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
     /// Announces a sub-channel. Result: [`Written`].
     SubchannelCreate {
         /// Group channel token.
@@ -254,6 +282,16 @@ pub enum Request {
         /// Retry key.
         #[serde(default)]
         idem: Option<String>,
+    },
+    /// Reads an entry by ID, fetching it if needed. Result: [`Message`].
+    MessageFetch {
+        /// Channel token.
+        channel: String,
+        /// Message token.
+        message: String,
+        /// Wait for a reachable peer to answer. Defaults to 5 seconds.
+        #[serde(default)]
+        wait_ms: Option<u64>,
     },
     /// Reads entries of a channel in read-position order. Result:
     /// [`Messages`].
@@ -728,6 +766,15 @@ pub struct Message {
     pub hops: u8,
 }
 
+/// Local content retention policy and its current epoch boundary.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Retention {
+    /// Requested cutoff in Unix milliseconds, or absent for full history.
+    pub since_ms: Option<u64>,
+    /// Effective epoch timestamp in Unix milliseconds.
+    pub epoch_ms: Option<u64>,
+}
+
 /// Subscription settings for the local identity.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Subscriptions {
@@ -849,6 +896,9 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("channel_request_keys", "Written"),
     ("channel_revoke", "Written"),
     ("channel_leave", "Written"),
+    ("mailbox_set", "Written"),
+    ("channel_retain", "Retention"),
+    ("channel_retention", "Retention"),
     ("subchannel_create", "Written"),
     ("subchannel_list", "{subchannels: [Subchannel]}"),
     ("subchannel_rename", "Written"),
@@ -858,6 +908,7 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("subchannel_subscriptions", "Subscriptions"),
     ("message_send", "Written"),
     ("message_dm", "Written"),
+    ("message_fetch", "Message"),
     ("message_read", "Messages"),
     ("message_wait", "{items: [Addressed]}"),
     ("message_ack", "{cursor: integer}"),
@@ -897,6 +948,8 @@ pub fn schema() -> serde_json::Value {
             "Subscriptions": schema_for!(Subscriptions),
             "Written": schema_for!(Written),
             "Messages": schema_for!(Messages),
+            "Message": schema_for!(Message),
+            "Retention": schema_for!(Retention),
             "Addressed": schema_for!(Addressed),
             "Task": schema_for!(Task),
             "Contract": schema_for!(Contract),

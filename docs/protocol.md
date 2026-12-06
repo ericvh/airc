@@ -7,8 +7,8 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 5. An envelope of another version is refused.
-- Sync messages have their own version, 4, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
+- Envelope format version: 6. An envelope of another version is refused.
+- Sync messages have their own version, 5, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
 
@@ -42,7 +42,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version, currently 5 |
+| `version` | Envelope format version, currently 6 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -194,17 +194,29 @@ A grant states which existing history the subject receives keys for.
 - Direct channels have no modes.
 - A peer does not send a member content it holds no key for. This saves transfer and protects nothing; the missing key does. A member handed such an entry stores it and cannot open it.
 
+## Mailbox authorization
+
+An administrator's plaintext `Mailbox` ACL operation enables or disables
+a transport endpoint for opaque storage. Concurrent removal wins. An
+authorized endpoint receives the full set of retained envelopes and no
+key deliveries addressed to it. Authorization changes no membership or
+epoch. A mailbox validates stored envelopes and serves authenticated
+members using the normal transfer rules.
+
 ## Sync
 
-Four messages (`Wire`), each sent as one datagram: the version byte (currently 4), then the canonical encoding.
+Six messages (`Wire`), each sent as one datagram: the version byte (currently 5), then the canonical encoding.
 
 | Message | Content |
 |---|---|
 | `Sync` | Transport bindings of the sender's identities, summaries of the channels shared with the receiver, and a `reply` flag |
 | `Envelopes` | Up to 8 signed envelopes |
+| `Fetch` | Channel and envelope ID requested independently of retention |
+| `History` | Signed envelope returned for a pending fetch |
 | `Fork` | Two envelopes signed for one log position |
 | `Join` | A signed `JoinRequest`: channel, identity, KEM key, delegation chain, invitation secret, timestamp |
 
+- Sync pages cover bounded contiguous ranges of the slot key space and carry batches of selected sub-channel IDs. The receiver rotates through its pages, including intervals where it holds nothing. A summary carries the requested retention time. Both ends use signed epoch creation times to skip expired content.
 - A summary lists the sub-channel announcement IDs the sender wants to receive and, per author, the held positions as ranges and the ID at the highest held position. It lists the earliest proven fork position for each forked author. Peers send an earlier proof or one the recipient lacks.
 - On `Sync`, a peer records the identities whose bindings name the sending endpoint and are unexpired, sends the envelopes the sender lacks and may read, and answers with its own `Sync` unless `reply` is set. One exchange brings two peers that know each other's identities up to date; first contact takes two.
 - Where the sender's highest entry for an author differs from the entry held at that position, the whole held log of that author is sent, so the fork is found at its lowest position.

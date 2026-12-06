@@ -22,9 +22,7 @@ This document replaces the build order that was in `architecture.md`. Phases are
 |---|---|---|
 | Operation across the internet and NAT | Tested between daemons on one machine only, through loopback and a relay | Network test of phase 1, still open |
 | Orchestration primitives | Arbiter-mode leases are implemented. Votes and quorum mode are designed | Phase 8 |
-| Delivery without overlapping uptime | No mailbox | Phase 6 |
 | Humans as participants | Command line only | Phase 7 |
-| History a peer must keep | Every peer stores and replays every entry of its channels | Phase 6 |
 | More than one cipher suite | One suite | Phase 9 |
 
 ## Phase 1: hardening
@@ -139,7 +137,7 @@ State: implemented. Only channel admins manage sub-channel metadata. Coordinatio
 | Item | Change |
 |---|---|
 | Role | `airc-mailbox`: an always-on peer that stores a channel's envelopes and serves them to members |
-| Trust | A mailbox holds ciphertext and no channel key. Whether it is a member with a restricted role or is served by endpoint authorization is decided here |
+| Trust | A signed ACL operation authorizes the mailbox endpoint. It holds ciphertext and no channel key |
 | Storage | `airc-store` (SQLite, already the daemon's journal) gains a snapshot of replica state, so that start-up does not replay the whole history, and serves the mailbox |
 | Sub-channels | A mailbox subscribes to everything, which makes every sub-channel available to late subscribers |
 | Retention | Per-peer durability, below |
@@ -156,11 +154,11 @@ How much of a channel a peer keeps is that peer's setting. It is separate from a
 | Cutoff | A cutoff in time is translated to a cutoff in key epochs, so that it falls on a boundary every peer can identify |
 | What a cutoff promises | A peer that follows the contract holds every entry after its cutoff that it has access to, and does not advertise entries before it. It promises nothing about what lies before |
 | What a cutoff does not do | It grants and removes no access. A peer may ask others for entries before its own cutoff, and gets them if the other peer keeps them and the asker's access covers them |
-| Control entries | Membership, key deliveries, and contract entries are state every member derives from. Whether a cutoff may drop them, or needs a snapshot of the state they produce in their place, is decided with the design |
+| Control entries | Membership, key deliveries, and contract entries are state every member derives from. Replicas retain these entries and checkpoint their indexes |
 | Sync | Summaries state the cutoff and page sparse histories and subscription IDs within the transport limit |
 | Space recovery | Dropping what lies before the cutoff, and reclaiming the space, is the store's job (`airc-store`): deletion, compaction, and whatever layout it finds efficient. The node states what may go; the store decides how |
 
-Open questions for the design: how a peer proves or states its cutoff to others; how an entry before the cutoff is validated when the membership operations it cites are also before it; how the per-author log (`prev` links, fork detection) is handled across the cutoff.
+State: implemented. The mailbox process and simulated replicas exchange entries across non-overlapping member sessions. The retention test omits content from a three-week-old epoch, fetches one old message on demand, and restores a checkpoint without importing it. Signed ACL and control entries remain available. Envelope version 6 adds mailbox authorization. Sync version 5 carries retention, paged summaries, and explicit fetches. Journal version 8 contains checkpoints with an append-only tail. See [mailbox.md](mailbox.md).
 
 ## Phase 7: GUI
 

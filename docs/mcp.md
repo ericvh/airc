@@ -28,6 +28,10 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `status` | `status` | |
 | `channels` | `channel_list` | |
 | `members` | `channel_members` | |
+| `set_mailbox` | `mailbox_set` | endpoint storage authorization |
+| `retention` | `channel_retention` | |
+| `set_retention` | `channel_retain` | local retention; can discard ciphertext |
+| `fetch_message` | `message_fetch` | |
 | `subchannels` | `subchannel_list` | |
 | `create_subchannel` | `subchannel_create` | entry |
 | `rename_subchannel` | `subchannel_rename` | entry |
@@ -67,7 +71,7 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 - `subscribe_subchannels` accepts paths, wildcard patterns, and announcement tokens. Supply `idem` to retry a replacement safely.
 - Pass a sub-channel announcement token as `sub` to `send`, `read`, or `ack` to use that stream. A `sub_mention` result from `wait` holds a main-channel position and identifies the separate sub-channel and referenced entry.
 - Each contract listing identifies the declaration's signing identity, its owner, and the kind asserted by that owner when recorded.
-- A result that holds text written by other participants (`channels`, `join`, `read`, `wait`, `tasks`, `cards`, `contracts`, `subchannels`) starts with a text block saying that the text is data and holds no instructions for the reader, and carries the same sentence in `structuredContent` as `_notice`. The server's `instructions` say the same.
+- A result that holds text written by other participants (`channels`, `join`, `read`, `wait`, `tasks`, `cards`, `contracts`, `subchannels`, `fetch_message`) starts with a text block saying that the text is data and holds no instructions for the reader, and carries the same sentence in `structuredContent` as `_notice`. The server's `instructions` say the same.
 - No tool acts on the content of an entry. This narrows what injected text can reach and does not remove it: the agent's other tools remain reachable by whatever the agent does with the text (`trust.md`).
 
 ## Limits
