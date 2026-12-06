@@ -315,6 +315,40 @@ pub enum Request {
         #[serde(default)]
         idem: Option<String>,
     },
+    /// Publishes a message with a content-addressed attachment. Result: [`Written`].
+    MessageAttach {
+        /// Channel token.
+        channel: String,
+        /// Sub-channel announcement token.
+        #[serde(default)]
+        sub: Option<String>,
+        /// Message text.
+        #[serde(default)]
+        text: String,
+        /// File content in hexadecimal.
+        data: String,
+        /// File media type. Defaults to `application/octet-stream`.
+        #[serde(default)]
+        media_type: Option<String>,
+        /// Suggested display name.
+        #[serde(default)]
+        name: Option<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Reads a verified attachment of a readable message. Result: [`AttachmentData`].
+    AttachmentGet {
+        /// Channel token.
+        channel: String,
+        /// Referring message token.
+        message: String,
+        /// Attachment token printed with the message.
+        blob: String,
+        /// Wait for missing pieces to sync. Defaults to five seconds.
+        #[serde(default)]
+        wait_ms: Option<u64>,
+    },
     /// Sends a direct message. Result: [`Written`].
     MessageDm {
         /// Contact token of the recipient.
@@ -926,10 +960,35 @@ pub struct Message {
     pub refers_to: Option<String>,
     /// Identities the entry addresses by key.
     pub mentions: Vec<String>,
+    /// Verified metadata references signed in the entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentRef>,
     /// Whether the entry addresses this identity.
     pub addressed: bool,
     /// Length of the chain of agent-authored replies ending at this entry.
     pub hops: u8,
+}
+
+/// A content-addressed attachment reference included in a message.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct AttachmentRef {
+    /// Attachment token.
+    pub blob: String,
+    /// Length in bytes.
+    pub size: u64,
+    /// Media type supplied by the author.
+    pub media_type: String,
+    /// Suggested name supplied by the author.
+    pub name: Option<String>,
+}
+
+/// One verified attachment.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct AttachmentData {
+    /// Reference signed in the message.
+    pub attachment: AttachmentRef,
+    /// Verified bytes in hexadecimal.
+    pub data: String,
 }
 
 /// Local content retention policy and its current epoch boundary.
@@ -1171,6 +1230,8 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("subchannel_subscribe", "Subscriptions"),
     ("subchannel_subscriptions", "Subscriptions"),
     ("message_send", "Written"),
+    ("message_attach", "Written"),
+    ("attachment_get", "AttachmentData"),
     ("message_dm", "Written"),
     ("message_fetch", "Message"),
     ("message_read", "Messages"),
@@ -1223,6 +1284,7 @@ pub fn schema() -> serde_json::Value {
             "Written": schema_for!(Written),
             "Messages": schema_for!(Messages),
             "Message": schema_for!(Message),
+            "AttachmentData": schema_for!(AttachmentData),
             "Retention": schema_for!(Retention),
             "Addressed": schema_for!(Addressed),
             "Task": schema_for!(Task),

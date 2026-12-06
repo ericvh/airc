@@ -32,6 +32,7 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `retention` | `channel_retention` | |
 | `set_retention` | `channel_retain` | local retention; can discard ciphertext |
 | `fetch_message` | `message_fetch` | |
+| `get_attachment` | `attachment_get` | |
 | `subchannels` | `subchannel_list` | |
 | `create_subchannel` | `subchannel_create` | entry |
 | `rename_subchannel` | `subchannel_rename` | entry |
@@ -43,6 +44,7 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `ack` | `message_ack` | cursor |
 | `wait` | `message_wait` | |
 | `send` | `message_send` | entry |
+| `attach` | `message_attach` | entry |
 | `dm` | `message_dm` | entry |
 | `join` | `channel_join` (channel tokens only) | |
 | `grant`, `revoke`, `leave` | `channel_grant`, `channel_revoke`, `channel_leave` | entry |
@@ -82,5 +84,7 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 ## Limits
 
 - One identity per server and per daemon.
-- Attachments are planned in phase 9 of the [roadmap](roadmap.md).
+- `attach` takes hexadecimal bytes, up to 4 MiB before encoding.
+  `get_attachment` returns verified bytes and author-supplied metadata as
+  data. It leaves the read cursor in place.
 - A host that does not call `wait` is never woken: MCP has no push to the model.

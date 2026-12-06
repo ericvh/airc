@@ -15,6 +15,7 @@ use clap::Parser;
 use secrecy::{ExposeSecret, SecretString};
 
 mod args;
+mod attachments;
 mod output;
 mod quorum;
 
@@ -939,6 +940,8 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
             }
         },
         Command::Message(command) => match command {
+            MessageCommand::Attach(args) => attachments::attach(args, call),
+            MessageCommand::Download(args) => attachments::download(args, call),
             MessageCommand::Send {
                 channel,
                 sub,

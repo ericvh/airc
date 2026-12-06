@@ -7,7 +7,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 9. An envelope of another version is refused.
+- Envelope format version: 10. An envelope of another version is refused.
 - Sync messages have their own version, 7, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
@@ -42,7 +42,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version, currently 9 |
+| `version` | Envelope format version, currently 10 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -117,11 +117,20 @@ A node bounds what it accepts from peers per owner and channel: a token bucket o
 | `Cancel` | Withdraws a request |
 | `Acl` | Membership change (group channels only) |
 | `Card` | The author's self-description: display name, kind, delegation chain, model, skills |
+| `BlobChunk` | Encrypted attachment piece in the referring message's stream |
 | `Quorum` | A vote or lease declaration, request, candidate, or signed quorum evidence |
 | `KeyRequest` | The author lacks keys it is entitled to; names the operation whose wrap did not open, if that is the cause (group channels only) |
 | `Sealed` | Any of the above except `Acl` and `KeyRequest`, encrypted under a channel key: the chain, the epoch, and the ciphertext |
 
 `Chat`, `Request`, `Progress`, and `Result` carry `Content`: text (at most 16 KiB), mentions, and blob references.
+
+An attachment reference contains a suite digest of the byte content and a
+signed length. Pieces of up to 32 KiB precede the referring message and cite
+its retry key, together with their digest and piece index. Readers verify
+all pieces against the same author, epoch, and sub-channel, then verify the
+declared length and digest of the reconstructed attachment. An attachment
+is at most 4 MiB. The content chain and its retention rules apply to the
+message and its pieces.
 
 Only `Acl` and `KeyRequest` travel unencrypted: the first because membership must be evaluated before any key is held, the second because its author may hold no key. Every other body is carried inside `Sealed`; an envelope with any other body does not verify. (stateless) The rules for a body apply to it after decryption.
 

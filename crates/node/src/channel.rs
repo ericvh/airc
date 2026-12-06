@@ -9,6 +9,7 @@ use airc_proto::{
     Slot, SubOp, Summary, TransportKind, Verified, limits, verify_chain,
 };
 
+mod attachments;
 mod checkpoint;
 mod quorum;
 mod retention;
@@ -101,6 +102,7 @@ struct View {
     /// The contract entries among them.
     contracts: Vec<MsgId>,
     quorum: Vec<MsgId>,
+    blobs: BTreeMap<(airc_crypto::Digest, IdemKey), Vec<MsgId>>,
     announcements: Vec<MsgId>,
     tagged: BTreeMap<MsgId, Vec<MsgId>>,
 }
@@ -800,6 +802,13 @@ impl Channel {
                     let view = self.views.entry(local.clone()).or_default();
                     view.seen.insert(id.clone());
                     match body {
+                        Body::BlobChunk(chunk) => {
+                            view.blobs
+                                .entry((chunk.hash, chunk.upload))
+                                .or_default()
+                                .push(id);
+                            continue;
+                        }
                         Body::Contract(_) => view.contracts.push(id.clone()),
                         Body::Quorum(_) => view.quorum.push(id.clone()),
                         Body::Subchannel(_) => {
@@ -849,7 +858,9 @@ impl Channel {
         if !self.valid_decrypted(envelope, &body, registry) {
             return None;
         }
-        self.opened.insert(id.clone(), body.clone());
+        if !matches!(body, Body::BlobChunk(_)) {
+            self.opened.insert(id.clone(), body.clone());
+        }
         Some(body)
     }
 

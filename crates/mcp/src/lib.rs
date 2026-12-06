@@ -142,6 +142,13 @@ const TOOLS: &[Tool] = &[
         "Reads a held entry or fetches it from a known peer by message ID without advancing the cursor.",
     ),
     tool(
+        "get_attachment",
+        "attachment_get",
+        true,
+        Effect::Reads,
+        "Returns verified hexadecimal bytes for an attachment of a readable message.",
+    ),
+    tool(
         "subchannels",
         "subchannel_list",
         true,
@@ -223,6 +230,13 @@ const TOOLS: &[Tool] = &[
         Effect::Writes,
         "Posts a chat entry to a channel or its `sub` stream. `mentions` address identities; `reply_to` names the \
          entry answered.",
+    ),
+    tool(
+        "attach",
+        "message_attach",
+        false,
+        Effect::Writes,
+        "Posts a message with an attachment supplied as hexadecimal bytes.",
     ),
     tool(
         "dm",
@@ -622,7 +636,9 @@ fn prepare(tool: &Tool, arguments: Map<String, Value>) -> Result<Request, CallTo
 fn waits(request: &Request) -> bool {
     match request {
         Request::MessageWait { wait_ms, .. } | Request::MessageRead { wait_ms, .. } => *wait_ms > 0,
-        Request::MessageFetch { wait_ms, .. } => wait_ms.unwrap_or(5_000) > 0,
+        Request::MessageFetch { wait_ms, .. } | Request::AttachmentGet { wait_ms, .. } => {
+            wait_ms.unwrap_or(5_000) > 0
+        }
         _ => false,
     }
 }

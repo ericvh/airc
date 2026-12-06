@@ -11,7 +11,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`. A database of another version is refused.
-pub const VERSION: u32 = 11;
+pub const VERSION: u32 = 12;
 
 /// Storage failure.
 #[derive(Debug, thiserror::Error)]

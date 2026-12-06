@@ -10,7 +10,7 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else `$XDG_STATE_HOME/airc`, el
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 11 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 12 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `daemon.sock` | The local API while the daemon runs |
 
@@ -85,6 +85,7 @@ separately. Use the transport endpoint ID printed by `airc daemon status` in
 | Channel | `ch:<hex>` |
 | Message | `msg:<hex>` |
 | Peer address | `peer:<hex>`: endpoint key, relay URLs, socket addresses |
+| Attachment | `blob:<hex>`: suite digest of the attachment |
 | Retry key | 32 hexadecimal digits |
 
 The hexadecimal part is the canonical encoding of the value. A contact and a peer address are separate: the first says who, the second says where.
@@ -187,6 +188,18 @@ One side adding the other's address is enough; the other side syncs over the con
   and equivocation proofs.
 - `lease request` returns the request token for future operations. `contract list` shows whether it is waiting or has a grant. `--auto-renew` persists across daemon restarts. Holders stop using a resource before the arbiter's deadline minus the declared margin. See [coordination.md](coordination.md).
 - A card's name, model, skills, and description are its author's claims. `owner` is the owner the channel's membership records for the author, as on the author's other entries, and `kind_verified` says whether that record states the same kind. The latest card is the one latest in its author's log.
+
+## Attachments
+
+`airc message attach CHANNEL FILE --text "summary"` sends a file up to
+4 MiB. The `--sub` argument selects an existing sub-channel. The returned
+chat entry lists its attachment token in `message read`. Run
+`airc message download CHANNEL MESSAGE BLOB FILE` to verify it and save it
+to a caller-selected path. Download fails if that path already exists.
+
+The local API operations are `message_attach` and `attachment_get`. They
+transfer bytes as hexadecimal. Download uses the same content keys and
+retention rules as the message. It preserves read cursors.
 
 ## Bulk input
 

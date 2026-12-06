@@ -23,6 +23,7 @@ use crate::identity::{self, Identity};
 use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Saved};
 use crate::text;
 
+mod attachments;
 mod history;
 mod peers;
 mod quorum;
@@ -116,7 +117,9 @@ impl From<airc_node::Error> for api::Error {
             E::NotSynced => ("not_synced", true),
             E::NoKey => ("no_key", true),
             E::HopLimit => ("hop_limit", false),
-            E::UnknownContract | E::NoLease | E::UnknownSubchannel => ("not_found", false),
+            E::UnknownContract | E::NoLease | E::UnknownSubchannel | E::UnknownAttachment => {
+                ("not_found", false)
+            }
             E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
             E::Proto(_) => ("invalid_argument", false),
             E::UnknownIdentity | E::Crypto(_) => ("internal", false),
@@ -309,6 +312,13 @@ fn message_out(item: &Item) -> api::Message {
         text,
         refers_to,
         mentions,
+        attachments: item.body.content().map_or_else(Vec::new, |content| {
+            content
+                .attachments
+                .iter()
+                .map(attachments::reference_out)
+                .collect()
+        }),
         addressed: item.addressed,
         hops: item.hops,
     }
@@ -429,6 +439,7 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
             mention_strings(targets),
         ),
         Body::Quorum(op) => quorum::describe(op),
+        Body::BlobChunk(_) => ("attachment_piece", String::new(), None, vec![]),
         Body::Sealed(_) => ("sealed", String::new(), None, vec![]),
     }
 }
@@ -1332,6 +1343,9 @@ impl Shared {
                 let mut core = self.core();
                 core.node.members(&id)?;
                 result(subscription_out(core.node.subscriptions(me, &id)))
+            }
+            request @ (Request::MessageAttach { .. } | Request::AttachmentGet { .. }) => {
+                self.handle_attachment(request).await
             }
             Request::MessageSend {
                 channel: token,

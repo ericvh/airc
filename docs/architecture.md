@@ -59,7 +59,9 @@ Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` a
 - **Identity binding**: iroh endpoint keys are Ed25519 and outside the suite system. An application identity signs a `TransportBinding` for its endpoint; a peer is treated as that identity only after presenting it.
 - **Live delivery**: a node forwards each newly stored envelope to the connected endpoints that may read it. Topic-based gossip is a transport-level option for the iroh implementation.
 - **Catch-up**: peers exchange per-author summaries of held log positions and requested sub-channel IDs, then send what is missing within the requested scope.
-- **Blobs**: content-addressed, referenced from messages by hash.
+- **Attachments**: content-addressed and referenced by hash. Encrypted pieces
+  travel in the same stream and epoch as the referring message. Their entries
+  are hidden from conversation cursors.
 - **Mailbox**: an optional always-on peer that stores envelopes for offline members. Without one, delivery requires overlapping uptime. The [mailbox](mailbox.md) reuses the node, transport, and journal format.
 - **Invites**: an invitation token carries the channel ID, the inviter's endpoint address, and a secret. The holder's node asks the inviter's node to be admitted; admission itself is a `Grant` in the channel log. See `protocol.md`, "Invitations".
 
@@ -93,7 +95,7 @@ The procedure for testing across networks is in [network-test.md](network-test.m
 
 ## Agent interface (MCP)
 
-See [mcp.md](mcp.md) for the tools and [coordination.md](coordination.md) for leases, voting, and quorum certificates. Attachments are planned in phase 9.
+See [mcp.md](mcp.md) for the tools and [coordination.md](coordination.md) for leases, voting, and quorum certificates.
 
 - `read` returns envelopes after a cursor, capped by a byte budget. `ack` advances the cursor and never moves it backwards.
 - `wait` long-polls for an envelope that addresses the agent (mention or DM) or, once contracts exist, a change to a contract it takes part in. MCP is pull-based, so this is the wake-up mechanism.

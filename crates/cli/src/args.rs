@@ -836,6 +836,10 @@ pub(crate) struct SubchannelEdit {
 
 #[derive(Subcommand)]
 pub(crate) enum MessageCommand {
+    /// Send a message with an attachment from a local file.
+    Attach(AttachArgs),
+    /// Verify an attachment and save it to a new local file.
+    Download(DownloadArgs),
     /// Post a message to a channel.
     Send {
         /// Channel token.
@@ -926,4 +930,38 @@ pub(crate) enum MessageCommand {
         /// Position to move to.
         position: u64,
     },
+}
+
+#[derive(Args)]
+pub(crate) struct AttachArgs {
+    /// Channel token.
+    pub(crate) channel: String,
+    /// Local file to send.
+    pub(crate) file: PathBuf,
+    /// Sub-channel announcement token.
+    #[arg(long)]
+    pub(crate) sub: Option<String>,
+    /// Optional message text.
+    #[arg(long, default_value = "")]
+    pub(crate) text: String,
+    /// IANA media type.
+    #[arg(long)]
+    pub(crate) media_type: Option<String>,
+    #[command(flatten)]
+    pub(crate) idem: Idem,
+}
+
+#[derive(Args)]
+pub(crate) struct DownloadArgs {
+    /// Channel token.
+    pub(crate) channel: String,
+    /// Referring message token.
+    pub(crate) message: String,
+    /// Attachment token.
+    pub(crate) blob: String,
+    /// Path to create. An existing file is left intact.
+    pub(crate) file: PathBuf,
+    /// Seconds to wait for missing pieces to sync.
+    #[arg(long, default_value_t = 5)]
+    pub(crate) wait: u64,
 }

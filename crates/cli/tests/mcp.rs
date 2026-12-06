@@ -159,6 +159,7 @@ fn the_server_follows_the_protocol() {
             "retention",
             "set_retention",
             "fetch_message",
+            "get_attachment",
             "subchannels",
             "create_subchannel",
             "rename_subchannel",
@@ -170,6 +171,7 @@ fn the_server_follows_the_protocol() {
             "ack",
             "wait",
             "send",
+            "attach",
             "dm",
             "join",
             "grant",
@@ -345,6 +347,38 @@ fn retention_and_explicit_message_reads_are_available_through_mcp() {
     assert_eq!(fetched["position"], 0);
     assert_eq!(fetched["text"], "retained");
     assert!(fetched["_notice"].is_string());
+    assert_eq!(mcp.close(), 0);
+    party.stop();
+}
+
+#[test]
+fn tools_write_and_read_a_verified_attachment() {
+    let mut party = Party::new("m-attachment");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "files"]), "channel");
+    let mut mcp = Mcp::start(&party);
+    let upload = json!({
+        "channel": channel, "data": "00010203ff", "name": "sample.bin",
+        "idem": "00000000000000000000000000000059"
+    });
+    let posted = mcp.call("attach", upload.clone());
+    assert_eq!(mcp.call("attach", upload), posted);
+    let message = mcp.call(
+        "fetch_message",
+        json!({
+            "channel": channel, "message": posted["id"], "wait_ms": 0
+        }),
+    );
+    let reference = &message["attachments"][0];
+    let found = mcp.call(
+        "get_attachment",
+        json!({
+            "channel": channel, "message": posted["id"], "blob": reference["blob"]
+        }),
+    );
+    assert_eq!(found["attachment"], *reference);
+    assert_eq!(found["data"], "00010203ff");
+    assert!(found["_notice"].is_string());
     assert_eq!(mcp.close(), 0);
     party.stop();
 }

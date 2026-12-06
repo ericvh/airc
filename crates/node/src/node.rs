@@ -16,11 +16,15 @@ use crate::channel::{Channel, Locals, Outcome, Reader, Reject, Retention};
 use crate::contract::Contract;
 use crate::subchannel::Subscription;
 
+mod attachments;
 mod checkpoint;
 mod history;
 mod quorum;
 mod subchannels;
 mod sync;
+
+pub(crate) use attachments::attachment_digest;
+pub use attachments::{Attachment, AttachmentUpload};
 
 /// How long an admin other than the first waits before creating a missing
 /// key epoch itself.
@@ -68,6 +72,9 @@ pub enum Error {
     /// The identity has no such request or lease under the contract.
     #[error("no such request or lease")]
     NoLease,
+    /// The message has no matching attachment available to this identity.
+    #[error("no such attachment")]
+    UnknownAttachment,
     /// Encoding, signing, or stateless validation failed.
     #[error(transparent)]
     Proto(#[from] airc_proto::Error),

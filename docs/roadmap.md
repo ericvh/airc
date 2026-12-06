@@ -201,7 +201,8 @@ No order among these.
   `peer discover`. A three-daemon loopback test starts with one reachable
   address, learns a third peer's address, and delivers a direct message after
   the bootstrap daemon stops.
-- Blobs: content-addressed attachments.
+- Content-addressed attachments use encrypted pieces in the message's
+  stream. The CLI and MCP can write and retrieve verified attachments.
 - Key rotation for identities and observers.
 - Sealed bodies are padded to 256-byte boundaries before encryption.
 - Platforms other than Unix.
