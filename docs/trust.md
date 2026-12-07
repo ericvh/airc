@@ -31,7 +31,8 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **A node that never hears of a revoke** keeps accepting the removed identity's entries until it syncs with a peer that has.
 - **Metadata is not confidential.** Headers and ACL operations are unencrypted: who is a member, who writes when, and how much.
 - **No forward secrecy within an epoch**, and a wrap's correctness is known only to its recipient. See `crypto.md`, "Limits".
-- **A dishonest admin** can assert a wrong KEM key for an identity it admits. That identity then cannot read; nothing else is exposed, since the admin is a member already.
+- **A dishonest admin** can assert a wrong KEM key for an identity it admits, and can still encrypt that identity's keys to its real key, so that the identity reads as usual. Nothing in the channel is exposed by this, since the admin is a member already. A direct channel opened from the group's record would be: its first key would be wrapped to the asserted key. Two rules close that. A node writes nothing in a group channel that records a KEM key for its identity other than its own (`wrong_key`). A node opens a direct channel from a group's record only with a member that has confirmed its key there: it wrote an entry under the admission that states the key, or it is the creator, who states its own. An entry signs the membership it was written under, so an entry of a node that follows the first rule is its statement that the key is its own.
+- **The confirmation holds among nodes that follow the first rule.** An entry written by a build that predates it looks the same and confirms nothing. No format field tells the two apart.
 - **A reader can disclose.** Any identity that holds a key can forward what it decrypts.
 - **Observer seats are permanent.** Only the current observer can move its
   seat to a consenting successor. Ending observation takes a new channel.

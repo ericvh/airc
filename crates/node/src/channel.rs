@@ -413,6 +413,48 @@ impl Channel {
             .map(|((_, seq), id)| (*seq, id))
     }
 
+    /// The KEM key recorded for a current member of this group channel,
+    /// if the member has confirmed it: it wrote the entry that admitted it,
+    /// as a creator does, or a valid entry under that admission.
+    pub fn confirmed_kem(&mut self, who: &PublicKey) -> Option<airc_crypto::KemPublicKey> {
+        if self.direct.is_some() {
+            return None;
+        }
+        let member = self.acl.current().members.get(who)?.clone();
+        let confirms = |held: &Member| {
+            held.admitted_by == member.admitted_by && held.kem_key == member.kem_key
+        };
+        if self
+            .entries
+            .get(&member.admitted_by)
+            .is_some_and(|entry| entry.envelope.author == *who)
+        {
+            return Some(member.kem_key);
+        }
+        let own: Vec<MsgId> = self
+            .slots
+            .range((who.clone(), 0)..=(who.clone(), u64::MAX))
+            .rev()
+            .map(|(_, id)| id.clone())
+            .collect();
+        for id in own {
+            if !self.is_valid(&id) {
+                continue;
+            }
+            let auth = self.entries[&id].envelope.auth.clone();
+            if self
+                .acl
+                .state_at(&auth)
+                .members
+                .get(who)
+                .is_some_and(confirms)
+            {
+                return Some(member.kem_key);
+            }
+        }
+        None
+    }
+
     pub fn acl_heads(&self) -> Vec<MsgId> {
         self.acl.heads()
     }

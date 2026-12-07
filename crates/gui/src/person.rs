@@ -487,7 +487,8 @@ fn body(ui: &mut Ui, profile: &Profile, face: Option<&TextureHandle>) -> Option<
         ));
     }
     // The daemon opens a direct channel only with a member of a shared
-    // group channel; one already open stays usable.
+    // group channel, and refuses one that has not confirmed its key; one
+    // already open stays usable.
     let reachable = profile.direct.is_some()
         || profile
             .channels

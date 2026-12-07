@@ -166,7 +166,9 @@ impl From<airc_node::Error> for api::Error {
             E::Rejected(_) | E::ArchivedSubchannel => ("rejected", false),
             // Both clear once more of the channel has arrived.
             E::NotSynced => ("not_synced", true),
-            E::NoKey => ("no_key", true),
+            // The member's first entry in a shared channel clears it.
+            E::NoKey | E::UnconfirmedKey => ("no_key", true),
+            E::WrongKey => ("wrong_key", false),
             E::HopLimit => ("hop_limit", false),
             E::SubLimit(_) => ("sub_limit", false),
             E::UnknownContract

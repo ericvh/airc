@@ -409,6 +409,14 @@ fn a_direct_channel_opens_for_a_member_of_a_shared_channel_and_is_keyed_by_the_f
     let ((a, alice), (b, bob)) = (parties[0].clone(), parties[1].clone());
 
     let before = world.node(&a).channels().count();
+    // Alice stated bob's KEM key when she admitted him. Until bob writes
+    // under that admission, nothing of his confirms it.
+    assert!(matches!(
+        world.node(&a).direct(&alice, &bob),
+        Err(airc_node::Error::UnconfirmedKey)
+    ));
+    world.say(&b, &bob, &group, "here");
+    world.settle();
     let channel = world.node(&a).direct(&alice, &bob).unwrap();
     assert!(channel.is_direct());
     assert_ne!(channel, group);
@@ -423,7 +431,7 @@ fn a_direct_channel_opens_for_a_member_of_a_shared_channel_and_is_keyed_by_the_f
     // with.
     assert!(matches!(
         world.node(&a).direct(&alice, &carol),
-        Err(airc_node::Error::NoKey)
+        Err(airc_node::Error::UnconfirmedKey)
     ));
     assert_eq!(world.node(&a).channels().count(), before + 1);
     // Opening wrote nothing: bob does not hold the channel.
@@ -436,6 +444,68 @@ fn a_direct_channel_opens_for_a_member_of_a_shared_channel_and_is_keyed_by_the_f
     world.settle();
     assert_eq!(world.chats(&a, &alice, &channel), ["psst", "yes?"]);
     assert_eq!(world.chats(&b, &bob, &channel), ["psst", "yes?"]);
+}
+
+#[test]
+fn an_identity_writes_nothing_where_the_key_recorded_for_it_is_not_its_own() {
+    let mut world = World::new(2);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let (c, carol) = world.add("carol");
+    let group = world
+        .node(&a)
+        .create_channel(&alice, "ops", &[], idem(1), NOW)
+        .unwrap();
+    // Alice admits bob and records carol's KEM key as his.
+    world
+        .node(&a)
+        .grant(
+            &alice,
+            &group,
+            &bob,
+            &kem("carol").1,
+            &[],
+            Role::Writer,
+            HistoryAccess::Full,
+            idem(2),
+            NOW,
+        )
+        .unwrap();
+    world.grant(
+        &a,
+        &alice,
+        &group,
+        &carol,
+        Role::Writer,
+        HistoryAccess::Full,
+    );
+    world.node(&b).join(&group);
+    world.node(&c).join(&group);
+    world.settle();
+
+    // Bob's node refuses: an entry of his would confirm the key.
+    assert!(matches!(
+        world
+            .node(&b)
+            .send(&bob, &group, Content::text("hi"), None, idem(3), NOW),
+        Err(airc_node::Error::WrongKey)
+    ));
+    world.settle();
+    // Nobody opens a direct channel to bob from the group's record.
+    assert!(matches!(
+        world.node(&c).direct(&carol, &bob),
+        Err(airc_node::Error::UnconfirmedKey)
+    ));
+    assert!(matches!(
+        world.node(&a).direct(&alice, &bob),
+        Err(airc_node::Error::UnconfirmedKey)
+    ));
+    // Alice created the channel: she stated her own key.
+    assert!(world.node(&c).direct(&carol, &alice).is_ok());
+    // Carol's key is her own: one entry confirms it.
+    world.say(&c, &carol, &group, "hello");
+    world.settle();
+    assert!(world.node(&a).direct(&alice, &carol).is_ok());
 }
 
 #[test]

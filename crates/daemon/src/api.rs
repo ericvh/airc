@@ -206,9 +206,10 @@ pub enum Request {
     },
     /// Opens the direct channel with an identity and tracks it. Writes
     /// nothing: the first message sent in the channel creates its key. The
-    /// identity is a member of a group channel this daemon tracks, or the
-    /// other member of a direct channel it tracks; any other is refused
-    /// with `no_key`. Result: [`Channel`].
+    /// identity is the other member of a direct channel this daemon tracks,
+    /// or a member of a group channel it tracks that has confirmed its KEM
+    /// key there by writing an entry since its admission; any other is
+    /// refused with `no_key`. Result: [`Channel`].
     ChannelDirect {
         /// Identity key of the other member.
         identity: String,
@@ -972,7 +973,7 @@ pub enum Request {
 pub struct Error {
     /// Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,
     /// `unknown_channel`, `ambiguous_channel`, `unknown_identity`, `sub_identity`,
-    /// `sub_limit`, `rejected`, `not_synced`, `no_key`, `not_found`, `internal`.
+    /// `sub_limit`, `rejected`, `not_synced`, `no_key`, `wrong_key`, `not_found`, `internal`.
     pub code: String,
     /// Description for a person.
     pub message: String,
