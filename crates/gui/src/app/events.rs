@@ -314,8 +314,14 @@ impl Chat {
                             };
                             names.extend(cards);
                             if names != self.app.names {
+                                let before = std::mem::take(&mut self.app.names);
+                                self.app.mark_timeline_layout(
+                                    crate::message::LayoutUpdate::Names {
+                                        before: &before,
+                                        after: &names,
+                                    },
+                                );
                                 self.app.names = names;
-                                self.app.invalidate_timeline_layouts();
                             }
                             self.app.group = Some(group);
                             self.request_faces();
@@ -438,8 +444,9 @@ impl Chat {
                     .app
                     .later
                     .receive(&self.ctx, result.map_err(|error| error_text(&error)));
-                if changed {
-                    self.app.invalidate_timeline_layouts();
+                if !changed.is_empty() {
+                    self.app
+                        .mark_timeline_layout(crate::message::LayoutUpdate::Saved(&changed));
                 }
             }
             Event::Original(key, result) => {
@@ -480,8 +487,9 @@ impl Chat {
                     }
                     _ => crate::forward::Original::Unreadable,
                 };
+                self.app
+                    .mark_timeline_layout(crate::message::LayoutUpdate::Original(&key));
                 crate::forward::store(&self.ctx, key, original);
-                self.app.invalidate_timeline_layouts();
             }
             Event::ActivityRead(event, result) => {
                 match result {

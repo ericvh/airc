@@ -31,22 +31,27 @@ fn a_forward_shows_its_original_once_it_is_read() {
         addressed: false,
         hops: 0,
     };
-    let layout = |ctx: &Context| {
+    let key = ("ch:source".to_owned(), "msg:original".to_owned());
+    let names = HashMap::new();
+    let options = RowLayout {
+        width: 600.0,
+        continued: false,
+        zone: &TimeZone::UTC,
+        prior_syntax: None,
+        channel: None,
+    };
+    let mut cached: Option<Row> = None;
+    let mut layout = |ctx: &Context| {
         let mut out = None;
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
-            let row = Row::layout(
-                ui,
-                &message,
-                Some("Alice"),
-                &HashMap::new(),
-                RowLayout {
-                    width: 600.0,
-                    continued: false,
-                    zone: &TimeZone::UTC,
-                    prior_syntax: None,
-                    channel: None,
-                },
-            );
+            if let Some(row) = &mut cached {
+                let galley = row.body_galley().clone();
+                row.mark_layout(&message, None, super::LayoutUpdate::Original(&key));
+                row.refresh_layout(ui, &message, &names, options, None);
+                assert!(std::sync::Arc::ptr_eq(&galley, row.body_galley()));
+            }
+            let row = cached
+                .get_or_insert_with(|| Row::layout(ui, &message, Some("Alice"), &names, options));
             let (body, target) = row.quote.as_ref().unwrap().rendered();
             out = Some((row.height, body, target));
         });
@@ -59,7 +64,6 @@ fn a_forward_shows_its_original_once_it_is_read() {
         ("Loading the forwarded message…", None)
     );
 
-    let key = ("ch:source".to_owned(), "msg:original".to_owned());
     forward::store(
         &ctx,
         key.clone(),
@@ -82,7 +86,7 @@ fn a_forward_shows_its_original_once_it_is_read() {
     assert_eq!(target, Some(key.clone()));
     assert!(held_height > loading_height);
 
-    forward::store(&ctx, key, Original::Unreadable);
+    forward::store(&ctx, key.clone(), Original::Unreadable);
     let (_, text, target) = layout(&ctx);
     assert_eq!(
         (text.as_str(), target),
@@ -122,16 +126,17 @@ fn a_saved_message_says_so_above_its_author() {
         entry: None,
     };
     let mut later = crate::later::Later::default();
-    assert!(later.receive(
+    let changed = later.receive(
         &ctx,
         Ok(LaterList {
             items: vec![
                 item("msg:due", Some(5), true),
-                item("msg:kept", None, false)
+                item("msg:kept", None, false),
             ],
             more: false,
         }),
-    ));
+    );
+    assert!(!changed.is_empty());
     let layout = |id: &str| {
         let mut out = None;
         let mut output = ctx.run_ui(RawInput::default(), |ui| {

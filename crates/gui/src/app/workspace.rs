@@ -285,7 +285,8 @@ impl Chat {
             pane.error = Some(format!("Could not save preferences: {error}"));
         }
         if before.clock != preferences.clock {
-            self.app.invalidate_timeline_layouts();
+            self.app
+                .mark_timeline_layout(crate::message::LayoutUpdate::Clock);
         }
         if before.pictures != preferences.pictures {
             self.request_faces();
@@ -295,10 +296,10 @@ impl Chat {
 }
 
 impl App {
-    pub(super) fn invalidate_timeline_layouts(&mut self) {
-        self.timeline.invalidate_layout();
+    pub(super) fn mark_timeline_layout(&mut self, update: crate::message::LayoutUpdate<'_>) {
+        self.timeline.mark_layout(update);
         if let Some(thread) = &mut self.thread {
-            thread.timeline.invalidate_layout();
+            thread.timeline.mark_layout(update);
         }
     }
 

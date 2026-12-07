@@ -529,3 +529,114 @@ fn a_late_preview_keeps_the_timeline_pinned_to_the_end() {
         "latest row moved from {before} to {after}"
     );
 }
+
+#[test]
+fn saved_and_activity_changes_keep_the_body_and_scroll_anchor() {
+    use std::sync::Arc;
+
+    use airc_daemon::api::{LaterItem, LaterList};
+
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    timeline.reset(false);
+    let (page, _) = image_page(1);
+    timeline.accept(page.clone());
+    let needle = "message-3";
+    painted_at(&ctx, &mut timeline, 0, needle, None);
+    timeline.next_offset = Some(timeline.row_top(2));
+    let before = painted_at(&ctx, &mut timeline, 1, needle, None).unwrap();
+    let body = timeline.rows[&2].body_galley().clone();
+    let anchor_body = timeline.rows[&3].body_galley().clone();
+    let old_height = timeline.rows[&2].height;
+
+    let changed = crate::later::Later::default().receive(
+        &ctx,
+        Ok(LaterList {
+            items: vec![LaterItem {
+                channel: "test channel".into(),
+                message: "message-2".into(),
+                saved_ms: 1,
+                remind_ms: None,
+                due: false,
+                entry: None,
+            }],
+            more: false,
+        }),
+    );
+    timeline.mark_layout(LayoutUpdate::Saved(&changed));
+    timeline.accept_with_activity(
+        page,
+        vec![MessageActivity {
+            message: "message-2".into(),
+            root: None,
+            replies: 1,
+            participants: Vec::new(),
+            reactions: Vec::new(),
+            watched: None,
+        }],
+    );
+    assert_eq!(timeline.rows[&2].height, old_height);
+    let first = painted_at(&ctx, &mut timeline, 2, needle, None).unwrap();
+
+    assert!(timeline.rows[&2].height > old_height);
+    assert!(Arc::ptr_eq(&body, timeline.rows[&2].body_galley()));
+    assert!(Arc::ptr_eq(&anchor_body, timeline.rows[&3].body_galley()));
+    assert!(
+        (first - before).abs() < 1.0,
+        "anchor jumped from {before} to {first}"
+    );
+}
+
+#[test]
+fn a_profile_rename_refreshes_its_header_and_mentions_without_rebuilding_unrelated_bodies() {
+    use std::sync::Arc;
+
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    let mut page = fixture(2);
+    page.items[0].kind = "chat".into();
+    page.items[0].author = "alice".into();
+    page.items[0].text = "```\nfn main() {}\n```".into();
+    page.items[1].kind = "chat".into();
+    page.items[1].author = "bob".into();
+    page.items[1].text = "Review this, @Ally.".into();
+    page.items[1].mentions = vec!["alice".into()];
+    timeline.accept(page);
+
+    let frame = |timeline: &mut Timeline, names: &HashMap<String, String>| {
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            timeline.show(ui, names, WRITE, None);
+        });
+        output.textures_delta.clear();
+        output.shapes
+    };
+    let before = HashMap::from([
+        ("alice".into(), "Alice".into()),
+        ("bob".into(), "Bob".into()),
+    ]);
+    frame(&mut timeline, &before);
+    let builds = timeline.builds;
+    let code = timeline.rows[&1].body_galley().clone();
+    let mention = timeline.rows[&2].body_galley().clone();
+    let mut after = before.clone();
+    after.insert("alice".into(), "Ally".into());
+    timeline.mark_layout(LayoutUpdate::Names {
+        before: &before,
+        after: &after,
+    });
+    let shapes = frame(&mut timeline, &after);
+
+    assert!(shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "Ally")
+    }));
+    assert_eq!(timeline.builds, builds);
+    assert!(Arc::ptr_eq(&code, timeline.rows[&1].body_galley()));
+    let updated = timeline.rows[&2].body_galley();
+    assert!(updated.job.sections.iter().any(|section| {
+        section.format.background == theme::SELECTED
+            && &updated.text()[section.byte_range.start.0..section.byte_range.end.0] == "@Ally"
+    }));
+    assert_ne!(mention.job.sections, updated.job.sections);
+}

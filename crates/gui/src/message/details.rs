@@ -208,7 +208,7 @@ pub(super) fn membership_text(
     Some(format!("{summary} {}", names.get(subject)?))
 }
 
-fn membership_subject(body: &str) -> Option<(&str, &str)> {
+pub(super) fn membership_subject(body: &str) -> Option<(&str, &str)> {
     let (summary, subject) = body.rsplit_once(' ')?;
     let (suite, key) = subject.split_once(':')?;
     (suite.len() == 4 && key.len() >= 64 && airc_daemon::text::parse_identity(subject).is_some())

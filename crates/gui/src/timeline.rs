@@ -5,7 +5,7 @@ use airc_daemon::api::{HistoryPage, Message, MessageActivity};
 use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
 use jiff::{civil::Date, tz::TimeZone};
 
-use crate::message::{Action, Permissions, Row, RowLayout};
+use crate::message::{Action, LayoutUpdate, Permissions, Row, RowLayout};
 use crate::previews;
 use crate::theme::{self, BORDER, MUTED};
 
@@ -163,7 +163,7 @@ impl Timeline {
             .flatten();
         let chronology = chronology(&page.items, &self.zone);
         if let Some(previous) = &self.page {
-            self.rows.retain(|position, _| {
+            self.rows.retain(|position, row| {
                 let old = previous
                     .items
                     .binary_search_by_key(position, |message| message.position);
@@ -171,10 +171,17 @@ impl Timeline {
                     .items
                     .binary_search_by_key(position, |message| message.position);
                 old.ok().zip(new.ok()).is_some_and(|(old, new)| {
-                    previous.items[old] == page.items[new]
-                        && self.chronology[old].continued == chronology[new].continued
-                        && self.activity.get(&previous.items[old].id)
-                            == activity.get(&page.items[new].id)
+                    if previous.items[old] != page.items[new]
+                        || self.chronology[old].continued != chronology[new].continued
+                    {
+                        return false;
+                    }
+                    if self.activity.get(&previous.items[old].id)
+                        != activity.get(&page.items[new].id)
+                    {
+                        row.mark_activity_changed();
+                    }
+                    true
                 })
             });
         }
@@ -195,6 +202,16 @@ impl Timeline {
     pub(crate) fn invalidate_layout(&mut self) {
         self.rows.clear();
         self.reindex();
+    }
+
+    pub(crate) fn mark_layout(&mut self, update: LayoutUpdate<'_>) {
+        if let Some(page) = &self.page {
+            for message in &page.items {
+                if let Some(row) = self.rows.get_mut(&message.position) {
+                    row.mark_layout(message, self.activity.get(&message.id), update);
+                }
+            }
+        }
     }
 
     pub(crate) fn menu_target(&self) -> Option<String> {
@@ -271,49 +288,35 @@ impl Timeline {
             return false;
         };
         let message = &page.items[index];
-        let mut measured = false;
-        let entry = self.rows.entry(message.position);
-        let prior = match &entry {
-            Entry::Occupied(row) => Some(&row.get().syntax),
-            Entry::Vacant(_) => None,
+        let layout = RowLayout {
+            width: self.width,
+            channel: previews.map(|view| view.channel),
+            continued: self.chronology[index].continued,
+            zone: &self.zone,
+            prior_syntax: None,
         };
-        if prior.is_none_or(crate::syntax::Plan::changed) {
-            let name = names.get(&message.author).map(String::as_str);
-            let in_thread = self.thread_root.is_some() && message.refers_to == self.thread_root;
-            let row = Row::layout(
-                ui,
-                message,
-                name,
-                names,
-                RowLayout {
-                    width: self.width,
-                    channel: previews.map(|view| view.channel),
-                    continued: self.chronology[index].continued,
-                    zone: &self.zone,
-                    prior_syntax: prior,
-                },
-            )
-            .without_reference(in_thread)
-            .with_activity(self.activity.get(&message.id), names);
-            match entry {
-                Entry::Vacant(entry) => {
-                    entry.insert(row);
-                }
-                Entry::Occupied(mut entry) => {
-                    entry.insert(row);
-                }
+        let activity = self.activity.get(&message.id);
+        let (row, mut measured) = match self.rows.entry(message.position) {
+            Entry::Occupied(entry) => {
+                let row = entry.into_mut();
+                let changed = row.refresh_layout(ui, message, names, layout, activity);
+                (row, changed)
             }
-            measured = true;
-            #[cfg(test)]
-            {
-                self.builds += 1;
+            Entry::Vacant(entry) => {
+                let name = names.get(&message.author).map(String::as_str);
+                let in_thread = self.thread_root.is_some() && message.refers_to == self.thread_root;
+                let mut row =
+                    Row::layout(ui, message, name, names, layout).without_reference(in_thread);
+                row.set_activity(activity, names);
+                #[cfg(test)]
+                {
+                    self.builds += 1;
+                }
+                (entry.insert(row), true)
             }
-        }
+        };
         if let Some(view) = previews {
-            measured |= self
-                .rows
-                .get_mut(&message.position)
-                .is_some_and(|row| row.fit_previews(message, view));
+            measured |= row.fit_previews(message, view);
         }
         measured
     }

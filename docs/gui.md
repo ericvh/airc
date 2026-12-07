@@ -426,8 +426,15 @@ requests before painting each frame. The timeline requests pages of up to
 80 entries and fetches older pages on demand. [Desktop architecture](architecture.md#desktop-client)
 
 The timeline derives grouping when a page arrives, then indexes row heights
-and measures the visible rows plus a small overscan. It caches text layout for the current page, width, and pixel scale.
-A refreshed page drops layouts for entries that changed or disappeared.
+and measures the visible rows plus a small overscan. It caches text layout
+for the current page, width, and pixel scale. A refreshed page drops layouts
+for entries whose content or grouping changed, and for entries that disappeared.
+A saved mark, activity footer, or forwarded preview refreshes only the
+affected part of its row. Profile name changes refresh the headers, mention
+formatting, membership lines, and activity labels that use the changed name.
+When syntax highlighting is ready, the affected body layout is rebuilt.
+The existing image textures and preview measurements remain available as rows
+move through the viewport.
 Egui's eased scroll animation drives jumps and its smoothed scroll input
 drives wheel scrolling.
 
@@ -500,6 +507,32 @@ intervals of 9.21–9.28 ms and 6–18 intervals over 12 ms per run. With
 Metal pacing alone, medians were 8.32–8.33 ms and 0–5 intervals were
 over 12 ms. These are application frame-start intervals on arm64 macOS
 27.2.1 with rustc 1.100.1.
+
+### Native scroll profile with author changes
+
+An optimized native Metal probe compared `97c0999` with targeted row
+invalidation on an Apple M1 Pro running arm64 macOS 27.2.1 and rustc 1.100.1.
+A loopback daemon served four delegated profiles that alternated across 36
+messages with Rust and Python code blocks and 3840 × 2160 PNG attachments.
+The 1180 × 780 point window ran at 2× scale. Each run injected one 108-point
+wheel event per frame, with 480 warm-up and 480 measured frames and a change
+of direction every 240 frames. Each workload ran twice with the build order
+reversed on the second repeat. The update workloads either toggled an
+offscreen saved mark or changed display names, with 20 daemon writes per run.
+
+| Workload | UI p95 before (ms) | UI p95 after (ms) | Frame interval p95 before (ms) | Frame interval p95 after (ms) |
+|---|---:|---:|---:|---:|
+| Scroll with alternating authors | 0.738–1.285 | 1.132–1.213 | 9.572–11.018 | 9.755–10.707 |
+| Scroll with offscreen saved-mark changes | 1.259–1.412 | 0.171–0.875 | 9.543–9.703 | 8.659–9.041 |
+| Scroll with live display-name changes | 1.159–1.587 | 0.596–1.050 | 9.397–9.816 | 8.649–9.354 |
+
+UI timings cover `Chat::show` through paint-shape generation. Frame intervals
+measure time between application frame starts and exclude direct measurement
+of GPU presentation. Both builds showed all four authors and all 20 revised
+names in each profile run. Painted content varied under the same scroll
+input. During the profile runs, code blocks were present in 371–375 of 480
+frames before the change and all 480 after it. The steady scroll measurements
+varied between repeats.
 
 ### Image preview profile
 

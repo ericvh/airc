@@ -1,7 +1,7 @@
 //! Messages saved for later: the list in the left pane, and what the
 //! timeline marks.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use airc_daemon::api::{Channel, LaterItem, LaterList};
@@ -38,7 +38,7 @@ impl Saved {
         })
     }
 
-    fn store(ctx: &Context, list: &LaterList) {
+    fn store(ctx: &Context, list: &LaterList) -> HashSet<String> {
         let saved: HashMap<String, Self> = list
             .items
             .iter()
@@ -52,7 +52,24 @@ impl Saved {
                 )
             })
             .collect();
-        ctx.data_mut(|data| data.insert_temp(Self::id(), Arc::new(saved)));
+        ctx.data_mut(|data| {
+            let previous = data
+                .get_temp::<Arc<HashMap<String, Self>>>(Self::id())
+                .unwrap_or_default();
+            let changed = saved
+                .iter()
+                .filter(|(id, value)| previous.get(*id) != Some(*value))
+                .map(|(id, _)| id.clone())
+                .chain(
+                    previous
+                        .keys()
+                        .filter(|id| !saved.contains_key(*id))
+                        .cloned(),
+                )
+                .collect();
+            data.insert_temp(Self::id(), Arc::new(saved));
+            changed
+        })
     }
 }
 
@@ -80,22 +97,21 @@ pub(crate) struct Labels<'a> {
 }
 
 impl Later {
-    /// Takes the list from the daemon. True when it changed, and with it
-    /// what the timeline marks.
-    pub fn receive(&mut self, ctx: &Context, result: Result<LaterList, String>) -> bool {
+    /// Takes the list from the daemon and returns the messages whose marks changed.
+    pub fn receive(&mut self, ctx: &Context, result: Result<LaterList, String>) -> HashSet<String> {
         match result {
             Ok(list) => {
                 self.error = None;
                 if self.list.as_ref() == Some(&list) {
-                    return false;
+                    return HashSet::new();
                 }
-                Saved::store(ctx, &list);
+                let changed = Saved::store(ctx, &list);
                 self.list = Some(list);
-                true
+                changed
             }
             Err(error) => {
                 self.error = Some(error);
-                false
+                HashSet::new()
             }
         }
     }
@@ -330,13 +346,14 @@ mod tests {
         let ctx = Context::default();
         crate::theme::install(&ctx);
         let mut later = Later::default();
-        assert!(later.receive(
+        let changed = later.receive(
             &ctx,
             Ok(LaterList {
                 items: vec![item("msg:one"), item("msg:two")],
                 more: false,
             }),
-        ));
+        );
+        assert_eq!(changed.len(), 2);
         frame(&ctx, &later, Vec::new());
         let row = ctx
             .read_response(Id::unique(("later", "msg:two")))
