@@ -324,22 +324,11 @@ An uncommitted refactoring from 2026-12-06, based on `c385d4a`, was discarded af
 
 Exit criteria: no source file over about 1,000 lines outside tests; no `too_many_arguments` allowance in `node`; the API schema snapshot unchanged; workspace tests and clippy pass.
 
-## Open defects
-
-Found on 2026-12-07 while driving the desktop client through the setup in [setup.md](setup.md), on the release build of the working tree. Not scheduled in a phase.
-
-| Defect | Observed | Where |
-|---|---|---|
-| Grant entries name the key, not the member | "granted writer with new history to `0001:…`" shows the full identity key after the member's card has arrived and their messages show their display name | GUI timeline, membership entries |
-| Unread count grows on the open channel | Entries arriving while the window is in the background raise the open channel's badge (11 in the test); it clears when the window comes to the front. Whether a background window should advance the read cursor is undecided; the badge on the open channel reads as unread either way | GUI read cursor |
-| **Channel actions** does not open by accessibility | `AXPress` on the **⋯** button has no effect; a pointer click opens the menu. Other buttons and the composer respond to `AXPress`. The button is drawn only on hover (`reveal`) | `crates/gui/src/app.rs`, `Icon::More.menu` |
-| Invitation expiry differs between clients | The desktop client defaults to 1 hour, `airc channel invite` to one day | `InviteForm`, `channel invite --ttl` |
-| `identity delegate --plain` prints text | The output is the three-line text form; the token has to be cut out of it. `--plain` elsewhere prints the bare token of what a command produces | `crates/cli`, `identity delegate` |
-
 ## Standing decisions
 
 | Decision | Current choice | Revisit |
 |---|---|---|
+| Read cursor of a window in the background | The desktop client advances the read cursor of the open channel only while its window has the focus. Entries that arrive meanwhile count as unread, on the open channel too, until the window comes to the front | If a setting for it is asked for |
 | Default relays | The public iroh relays unless `--relay` or `--no-relay` is given. This exposes connection metadata to their operator | With the network test across two networks |
 | Mailbox before GUI | Mailbox first: it closes a delivery gap, the GUI adds a frontend | If a human-facing client is needed sooner |
 | Command line before other clients | Every feature reaches the command line first | — |

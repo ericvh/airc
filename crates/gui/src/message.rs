@@ -326,6 +326,12 @@ impl Row {
                 format!("Updated profile to {}", literal(&message.text, false))
             }
             _ if message.text.is_empty() => presentation.fallback.to_owned(),
+            // The member's name where it is known; the key otherwise.
+            Kind::Membership => literal(
+                &details::membership_text(&message.text, names)
+                    .unwrap_or_else(|| message.text.clone()),
+                true,
+            ),
             _ if markdown => message.text.clone(),
             _ => literal(&message.text, true),
         };

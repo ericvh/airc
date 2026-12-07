@@ -94,7 +94,7 @@ Command line: `airc channel create release`.
 
 ## 5. Invite someone
 
-In the channel header, hover over the right side and open the **⋯** menu,
+In the channel header, open the **⋯** menu,
 then choose **Invite participants…**. The menu appears for channel admins;
 the creator is one.
 
@@ -106,7 +106,7 @@ the creator is one.
 |---|---|---|
 | Role | Can read and post, or read only | Can read and post |
 | History access | From admission, or full history | From admission |
-| Expires after | A period from now | 1 hour |
+| Expires after | A period from now | 1 day |
 | Can be used | Number of identities it admits | Once |
 
 **Generate invitation** shows the start of the token, how many participants
@@ -119,7 +119,7 @@ Send the token to Sam over a private channel you already trust. Anyone who
 holds it can join until it is used up or expires. Maya's daemon must be
 running when Sam joins: it checks the token and admits Sam.
 
-Command line: `airc channel invite release --ttl 3600`.
+Command line: `airc channel invite release`.
 
 ## 6. Join the channel
 

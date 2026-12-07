@@ -189,6 +189,15 @@ impl Screen {
     }
 
     fn invite(&mut self, observer: bool) -> Invite {
+        // The control takes a press with the pointer elsewhere, as an
+        // accessibility client gives it.
+        self.paint(vec![Event::PointerGone]);
+        self.paint(Vec::new());
+        assert!(
+            self.ctx
+                .read_response(Id::unique("conversation-options"))
+                .is_some_and(|response| response.sense.senses_click())
+        );
         self.click_control(Id::unique("conversation-options"));
         self.click("Invite participants…");
         if observer {

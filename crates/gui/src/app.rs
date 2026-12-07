@@ -1720,9 +1720,6 @@ impl Chat {
         let sub = self.app.subchannel();
         theme::panel(BACKGROUND, 19, 10).show(ui, |ui| {
             let width = ui.available_width();
-            let header =
-                egui::Rect::from_min_size(ui.next_widget_position(), egui::vec2(width, 36.0));
-            let reveal = ui.rect_contains_pointer(header.intersect(ui.clip_rect()));
             ui.allocate_ui_with_layout(
                 egui::vec2(width, 36.0),
                 Layout::left_to_right(Align::Center),
@@ -1781,7 +1778,10 @@ impl Chat {
                                     ui,
                                     Id::unique("conversation-options"),
                                     "Channel actions",
-                                    reveal,
+                                    // Always shown: a control that waits
+                                    // for the pointer takes no press from
+                                    // an accessibility client.
+                                    true,
                                     |ui| {
                                         if role == Some(Role::Admin) {
                                             if ui.button("Invite participants…").clicked() {

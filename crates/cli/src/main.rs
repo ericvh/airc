@@ -540,7 +540,7 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 identity::delegate(&paths, passphrase.as_ref(), &subject.identity, terms, now)?;
             let token = text::delegation(&chain);
             Ok(Output {
-                plain: None,
+                plain: Some(token.clone()),
                 text: format!(
                     "Delegation for {}:\n{token}\nThe identity adopts it with 'airc identity adopt DELEGATION'.",
                     subject.identity

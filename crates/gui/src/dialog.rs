@@ -167,7 +167,8 @@ impl InviteForm {
             channel,
             role: Role::Writer,
             history: History::New,
-            minutes: 60,
+            // The default of `airc channel invite`.
+            minutes: 1440,
             uses: 1,
         }
     }

@@ -160,8 +160,10 @@ reads versions other than its own. `daemon.yaml` has no such rule.
 - **Details** shows members and their accountable owners, tasks, leases, and
   owner-counted decisions. A member row opens its details. Hover over the member
   row or focus its menu to copy an identity or remove a non-permanent member.
-  Channel management and individual message actions also reveal on hover or
-  keyboard focus.
+  Individual message actions also reveal on hover or keyboard focus.
+  **Channel actions** in the header is always shown.
+- A membership entry names its subject by display name once the member's
+  card has arrived, and by key before.
 - A sub-identity appears as an ordinary member: its issuer and end time are
   not shown. Creating, renewing, and acting as one take the command line
   (`airc sub`, `--as`); the client acts as the daemon's own identity. Channels

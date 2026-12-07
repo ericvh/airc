@@ -882,6 +882,15 @@ fn an_agent_acts_under_its_owners_delegation() {
     ]);
     assert!(issued["not_after_ms"].is_u64());
     let delegation = text(&issued, "delegation");
+    // `--plain` prints the token alone.
+    let (plain, _, exit) = owner.plain(&["--plain", "identity", "delegate", &agent_contact], None);
+    assert_eq!(exit, 0);
+    let token = plain.strip_suffix('\n').unwrap();
+    assert!(!token.contains(char::is_whitespace), "{plain:?}");
+    assert_eq!(
+        token.split_once(':').unwrap().0,
+        delegation.split_once(':').unwrap().0
+    );
     let adopted = agent.json(&["identity", "adopt", &delegation]);
     assert_eq!(
         (&adopted["owner"], &adopted["kind"]),
