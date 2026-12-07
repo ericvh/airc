@@ -21,7 +21,7 @@ The table records the roadmap sequence and current status.
 | 11 | [macOS menu bar](#macos-menu-bar) | Native menus are installed. A packaged smoke test verified the menu structure and Activity and Home command dispatch |
 | 12 | [Jump to a date](#jump-to-a-date) | Implemented through the daemon API, CLI, MCP, and desktop calendar |
 
-Later, not ordered: steps 2 to 6 of [phase 11](#phase-11-journal-size), which need data from weeks of use; native Windows tests ([phase 9](#phase-9-breadth)); the open items of [phase 10](#phase-10-sub-identities).
+Later, not ordered: [Identity key rotation and recovery](#identity-key-rotation-and-recovery); steps 2 to 6 of [phase 11](#phase-11-journal-size), which need data from weeks of use; native Windows tests ([phase 9](#phase-9-breadth)); the open items of [phase 10](#phase-10-sub-identities).
 
 ## Requirements not yet met
 
@@ -58,6 +58,25 @@ Verification covers warnings and channel history with two real builds, old keys 
 The notice reaches only builds that contain this item. A build from before it drops a newer datagram without a notice; the first protocol version after this item reaches them through the release channel only.
 
 Envelope version 16 reserved a format for forwards before this item. The current build reads that format and version 15 history, and writes version 17 for all new entries.
+
+## Identity key rotation and recovery
+
+State: planned. The proposed design covers [owner key recovery, certified
+channel cutover, and history-key delivery](identity-recovery.md). Existing
+[group rotation](daemon.md#rotating-group-identities) moves a seat within
+one group and suite.
+
+| Step | Work | Exit criteria |
+|---|---|---|
+| 1 | Specify stable owner identifiers, signed rotation records, and enrollment of recovery keys and policies | Canonical records bind their predecessor, replacement keys, and suite. An enrolled recovery authority can retire a stolen key without using it. Test replay, rollback, competing successors, and recovery policy changes |
+| 2 | Persist verified key history and sync notices to contacts without a shared channel | An offline contact verifies the replacement on reconnect. Old-key updates cannot override recovery. Retired keys cease to authorize new contact updates, delegations, and peer authentication once the notice is applied |
+| 3 | Specify and implement channel migration policy and certificates, including legacy groups, permanent seats, and owner recovery | An authenticated electorate certifies one successor and one history boundary. Tests show how conflicting proposals, a compromised signer, a partition, and a missing quorum affect finality |
+| 4 | Link predecessor and successor for group and direct channels. Enforce an authenticated cutoff and start fresh epochs for the approved membership | Peers converge after restart and delayed delivery. Accepted late history remains readable. New writes to the predecessor are refused by upgraded peers. Old keys cannot open the first successor epoch |
+| 5 | Restore historical epoch keys from a trusted local archive or an authorized peer | The recovered member can read exactly the history it was entitled to. Missing epoch keys are reported, and a new member of the successor gains no access to the source. Migration preserves original envelopes and attachment ciphertext byte-for-byte, including message IDs and signatures |
+| 6 | Expose enrollment, retirement, recovery, and migration through the daemon and CLI, then MCP and desktop | Clients verify and show the migration boundary, link both segments as one conversation, and send new messages only to the verified successor. The user can see missing history, conflicts, and pending messages after a cutover |
+| 7 | Validate suite migration and the upgrade path | A multi-peer test migrates between supported suites and opens retained history under the original suite. A peer left behind receives an upgrade notice. Any new composite suite requires vetted signature and KEM implementations and test vectors before it can be a migration target |
+
+Store and wire version changes follow the [upgrade policy](#upgrades-and-version-notices).
 
 ## Waiting
 

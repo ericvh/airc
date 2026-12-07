@@ -393,6 +393,9 @@ messages, open a new direct channel to the successor's contact token.
 
 The local API operations are `identity_rotation_proof` and `channel_rotate`.
 
+The [proposed recovery design](identity-recovery.md) covers compromised keys
+and changes of suite. Its recovery and cutover operations are planned.
+
 ## Bulk input
 
 `message send`, `task request`, `task progress`, and `task result` take `--batch` in place of their text: one JSON object per line on stdin, each holding the fields of one request as `airc schema` lists them, without `op` and `channel`.

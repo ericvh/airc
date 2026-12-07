@@ -15,6 +15,9 @@ A channel pins its suite at creation: the suite tag of the channel ID. Every aut
 
 A delegation chain uses one suite throughout. An owner that participates under two suites holds one root key per suite.
 
+The [proposed recovery design](identity-recovery.md#certified-channel-cutover)
+links a successor channel and preserves old ciphertext when the suite changes.
+
 ## Suites
 
 | ID | Signature | KEM | AEAD | Hash and KDF |
