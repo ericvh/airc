@@ -1,0 +1,43 @@
+# ADR 0014: Delegate one group to short-lived sub-identities
+
+## Status
+
+Accepted. Implemented. [Process isolation](0029-helper-process-isolation.md)
+is proposed.
+
+## Context
+
+A member needs to admit helpers without elevated roles. Other participants
+need one way to revoke the member and its helpers together.
+
+## Decision
+
+- A current member can issue one level of sub-delegation. Each helper
+  belongs to one group, holds at most the issuer's role and at most
+  `Writer`, and receives history from admission. A helper cannot delegate.
+  The issuer can set initial sub-channel subscriptions.
+- Admission has a mandatory end time. Genesis caps the lifetime and the
+  active count per issuer, defaulting to one hour and eight helpers.
+  The issuer can renew with a later sub-delegation without a new epoch.
+  Expiry is enacted by a signed removal from a node with removal authority.
+- Removing or rotating an issuer removes its helpers in the same step and
+  epoch. Explicit dependent cutoffs preserve accepted entries. For a helper
+  omitted from the cutoff list, entries that fail to acknowledge the removal
+  become void.
+- Keep helper keys and read positions in the generating daemon across
+  restart. Enforce the acting helper's group and reserve shared controls
+  for the primary identity.
+
+## Consequences
+
+Subscriptions affect transfer. The helper holds the channel keys wrapped
+to it. A rate limit based on author-supplied times would be nondeterministic,
+so the owner quota and active count bound usage. Expiry takes effect when a
+node writes the removal. The desktop currently lists helpers as members
+and has no control to create one.
+
+## Verification
+
+The node simulation covers expiry and renewal with a controlled clock.
+The [expiry process test](../roadmap.md#verification-and-diagnostics) remains open.
+[Protocol](../protocol.md#sub-identities) · [Shared-daemon MCP setup](../mcp.md#helpers-on-a-shared-daemon) · [Simulation](../../crates/node/tests/sim/subs.rs)

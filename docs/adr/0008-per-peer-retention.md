@@ -1,0 +1,39 @@
+# ADR 0008: Set retention per peer at key epoch boundaries
+
+## Status
+
+Accepted. Implemented.
+
+## Context
+
+A laptop or short-lived worker may need only recent content. Other peers may
+hold years of history, and a member can have access even when its own
+replica no longer holds the ciphertext.
+
+## Decision
+
+Translate a peer's requested per-channel cutoff to a shared key epoch
+boundary. Keep eligible content at and after it and advertise only that
+retained range. Keep membership, key delivery, and contract control
+entries and the indexes needed to restore them. Page sparse summaries and
+subscriptions within the transport limit.
+
+The node selects what can be pruned. The store reclaims space. Explicit
+fetches can retrieve older entries from peers that keep them when the
+requesting identity has the keys. Mailboxes retain everything.
+
+## Consequences
+
+Peers choose their storage cost independently of membership and access.
+An epoch can span more time than requested. A compacted replica preserves
+discarded entry IDs and positions, but cannot prove a fork from a discarded
+signature on its own. An on-demand result can be read without entering
+durable history or advancing a cursor.
+
+## Verification
+
+Join with a cutoff that omits a three-week-old epoch, fetch one old message
+on demand, and restore a checkpoint without importing it. Sync 6 introduced
+retention, paged summaries, and explicit fetches. Journal 8 introduced
+checkpoints with an append-only tail.
+[Retention and checkpoints](../mailbox.md#choose-how-much-a-replica-keeps) · [Mailbox and retention simulation](../../crates/node/tests/sim/mailbox.rs)

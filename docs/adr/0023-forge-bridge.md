@@ -1,0 +1,38 @@
+# ADR 0023: Connect forges through local links and an authorized agent bridge
+
+## Status
+
+Accepted. Implemented for GitHub and GitLab with local and stubbed verification.
+
+## Context
+
+Channel work refers to issues, change requests, commits, and CI. Forge
+credentials belong to an owner and must stay outside the replicated log.
+
+## Decision
+
+Construct links in the desktop using configured forge origins per channel
+or sub-channel. Open them on click. Run a separate polling bridge as an
+ordinary member agent with an owner's forge token and an explicit repository
+and destination. Post new forge activity as ordinary messages. The
+bridge uses the CLI and no forge-specific node code or AiRC public service.
+
+Only signed, addressed tasks from configured identity keys may request
+enabled actions. Check provider, origin, repository, recipient, deadline,
+and cancellation. Supported actions include commenting, labelling, rerunning
+CI, and merging an expected head. Record the attempt before the external
+call and report its outcome as a task result. Peer chat and forge event
+prose are data.
+
+## Consequences
+
+The bridge receives whatever channel history its grant permits. Its owner
+sets the forge permission scope. Polling can miss events that age out
+between polls. If an attempt has an ambiguous outcome, a restart does
+not repeat it. A retry needs a new task.
+
+## Verification
+
+The tests use local state and stubbed CLI and forge responses. Desktop
+tests cover configured origins, repository paths, and commit references.
+[Bridge policy and test command](../forge.md#tests) · [Authorized tasks](../forge.md#authorized-tasks)

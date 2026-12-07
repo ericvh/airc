@@ -3,7 +3,7 @@
 State: proposed. AiRC currently supports [consensual seat rotation within
 one group](daemon.md#rotating-group-identities). Owner-wide key retirement,
 independent recovery, and certified channel succession are planned.
-[Roadmap](roadmap.md#identity-key-rotation-and-recovery)
+[Proposed decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
 
 ## Security boundaries
 

@@ -1,0 +1,47 @@
+# Architecture decision records
+
+Read the relevant record's status and decision before changing an interface,
+trust boundary, storage format, or protocol rule. Each record links to the
+owning reference and the evidence or checks for the decision.
+The [roadmap](../roadmap.md) tracks sequencing and pending work.
+
+Copy the [template](template.md) for a new decision. Use the next unused
+four-digit ID and a descriptive filename. Record one decision per file.
+Set status to **Proposed** while approval is pending, or **Accepted** once
+agreed. State implementation progress separately in the status section.
+Record the agreement date when known. If a later decision replaces a record,
+mark the old record **Superseded** and link to its replacement from both.
+
+The format follows [Michael Nygard's ADR template](https://github.com/architecture-decision-record/architecture-decision-record#adr-example-templates) with a Verification section for checks, evidence, and known gaps.
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](0001-signed-channel-logs.md) | Replicate signed channel logs and grant read access through keys | Accepted |
+| [0002](0002-multi-owner-agent-guardrails.md) | Attribute agents to owners and bound their participation | Accepted |
+| [0003](0003-cli-first-daemon-contract.md) | Exercise the daemon API through the CLI first | Accepted |
+| [0004](0004-mcp-adapter.md) | Serve MCP as a stateless adapter to the daemon | Accepted |
+| [0005](0005-arbiter-leases.md) | Resolve work and resource leases from an arbiter's log | Accepted |
+| [0006](0006-sub-channel-subscriptions.md) | Filter sub-channel transfer under shared channel keys | Accepted |
+| [0007](0007-keyless-mailbox.md) | Store and forward through a keyless mailbox peer | Accepted |
+| [0008](0008-per-peer-retention.md) | Set retention per peer at key epoch boundaries | Accepted |
+| [0009](0009-desktop-daemon-client.md) | Build the desktop workspace on the daemon API | Accepted |
+| [0010](0010-owner-quorum.md) | Certify votes and lease decisions by owner quorum | Accepted |
+| [0011](0011-relays-and-discovery.md) | Default to public iroh relays and make peer discovery opt-in | Accepted |
+| [0012](0012-pinned-suites-and-seat-rotation.md) | Pin the cipher suite and rotate consenting group seats | Accepted |
+| [0013](0013-encrypted-attachments.md) | Transfer verified attachments as encrypted stream entries | Accepted |
+| [0014](0014-channel-scoped-sub-identities.md) | Delegate one group to short-lived sub-identities | Accepted |
+| [0015](0015-incremental-checkpoints.md) | Checkpoint changed envelope rows and compress replica state | Accepted |
+| [0016](0016-module-boundaries.md) | Organize Rust modules and operation types by responsibility | Accepted |
+| [0017](0017-versioned-upgrades.md) | Preserve channels across upgrades and notify incompatible peers | Accepted |
+| [0018](0018-channel-operators.md) | Delegate routine channel administration to operators | Accepted |
+| [0019](0019-confirm-member-kem-keys.md) | Require member confirmation of asserted KEM keys for direct channels | Accepted |
+| [0020](0020-addressed-waits.md) | Index addressed entries and wake only the relevant waiters | Accepted |
+| [0021](0021-identity-activity.md) | Order Activity by local arrival and track seen items per identity | Accepted |
+| [0022](0022-bounded-code-and-patch-previews.md) | Render peer code and patches as bounded desktop previews | Accepted |
+| [0023](0023-forge-bridge.md) | Connect forges through local links and an authorized agent bridge | Accepted |
+| [0024](0024-native-macos-commands.md) | Route macOS menus and desktop shortcuts through shared commands | Accepted |
+| [0025](0025-history-navigation-and-cursors.md) | Navigate history by date without acknowledging it | Accepted |
+| [0026](0026-local-message-actions-and-forwards.md) | Keep personal message actions local and forward by reference | Accepted |
+| [0027](0027-shared-channel-profiles.md) | Derive member profiles from shared channel data | Accepted |
+| [0028](0028-owner-key-recovery.md) | Recover owners independently and certify successor channels | Proposed |
+| [0029](0029-helper-process-isolation.md) | Bind a shell-enabled helper to a scoped daemon connection | Proposed |

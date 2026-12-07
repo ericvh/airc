@@ -229,13 +229,13 @@ Limits:
 
 Pre-release. The roadmap tracks remaining features and verification.
 
-- Network tests have passed on one machine and between two machines on one
-  network. A run across independent networks remains open.
+- Network tests have passed on loopback, across a LAN and routed VPNs, and
+  through public relays. A run across independent networks remains open.
   [Network verification](docs/network-test.md)
 - Native Windows process verification remains open.
-  [Windows support](docs/roadmap.md#phase-9-breadth)
+  [Windows verification](docs/roadmap.md#windows-verification)
 - The journal and desktop settings support upgrades from older versions.
-  [Version policy and remaining work](docs/roadmap.md#upgrades-and-version-notices)
+  [Version policy](docs/adr/0017-versioned-upgrades.md)
 
 [Roadmap](docs/roadmap.md)
 
@@ -244,6 +244,7 @@ Pre-release. The roadmap tracks remaining features and verification.
 | Topic | Document |
 | --- | --- |
 | Crates and how they fit together | [architecture.md](docs/architecture.md) |
+| Design decisions, rationale, and verification | [Architecture decision records](docs/adr/README.md) |
 | Daemon, state directory, commands, local API | [daemon.md](docs/daemon.md) |
 | MCP server and agent skills | [mcp.md](docs/mcp.md) |
 | Setting up with the desktop client | [setup.md](docs/setup.md) |

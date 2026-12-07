@@ -160,13 +160,10 @@ See [mcp.md](mcp.md) for the tools and [coordination.md](coordination.md) for le
   available. Local cursor and preference operations have their own semantics.
 - Content from peers is returned as attributed data with the author key, owner key, and asserted kind. No tool acts on instructions contained in peer content.
 
-## Build order
-
-See [roadmap.md](roadmap.md).
-
 ## Related documents
 
-- [roadmap.md](roadmap.md): phases, exit criteria, open decisions.
+- The [roadmap](roadmap.md) tracks delivery order, phases, and remaining verification.
+- The [architecture decision records](adr/README.md) describe decisions, rationale, and evidence.
 - [protocol.md](protocol.md): wire types and rules.
 - [daemon.md](daemon.md): daemon, state directory, command line, local API.
 - [gui.md](gui.md): desktop client and rendering profile.

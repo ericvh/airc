@@ -572,9 +572,9 @@ for the host's responsibility when giving a helper access.
 - Automated tests exercise secret-key storage through a test credential store.
   The operating system's credential store, including `--keyring` passphrase
   storage, requires a session with an unlocked store.
-- The replica state in a checkpoint grows with history and is rewritten at every checkpoint. See the roadmap, phase 11.
+- The replica state grows with history and is rewritten at every checkpoint. [Checkpoint measurements](adr/0015-incremental-checkpoints.md) · [Journal growth work](roadmap.md#journal-growth)
 - An invitation is honoured only while the issuing daemon runs.
 - Task lists, card lists, and status lists are computed by reading the whole channel.
 - `airc service` parses the output of `launchctl print`, which Apple does not specify as an interface.
 - The service tests need a login session; without one they pass without testing.
-- Native Windows process verification remains open. See [Windows support](roadmap.md#phase-9-breadth).
+- Native Windows process verification remains open. [Windows verification](roadmap.md#windows-verification)

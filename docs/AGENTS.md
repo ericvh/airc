@@ -2,7 +2,8 @@
 
 | Topic | File |
 |---|---|
-| Phases, state of each, open decisions | `roadmap.md` |
+| Delivery phases, sequencing, and remaining verification | [roadmap.md](roadmap.md) |
+| Design decisions, rationale, and verification evidence | [ADR index and template](adr/README.md) |
 | Crates and their boundaries | `architecture.md` |
 | Rust design, refactoring, and profiling | [rust-development.md](rust-development.md) |
 | Envelope, bodies, sync, limits, versions | `protocol.md` |
