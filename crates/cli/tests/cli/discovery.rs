@@ -80,7 +80,7 @@ fn one_bootstrap_address_leads_to_a_direct_connection() {
         .assert(&peer_list, None)
         .success()
         .stdout(predicates::str::contains(format!(
-            "{id}  connected (X25519MLKEM768)\n"
+            "{id}  connected (X25519MLKEM768)"
         )))
         .stderr("");
     let (stdout, stderr, code) = first.plain(&["--plain", "peer", "list"], None);

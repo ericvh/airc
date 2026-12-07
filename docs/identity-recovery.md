@@ -264,8 +264,8 @@ upgrade notice before it can use the successor.
 - Specify how existing contacts enroll a recovery policy safely, which
   verification evidence the daemon retains, and the sync limits for
   portable histories.
-- Specify how a legacy peer authenticates and persists the initial policy
-  pin, how independent vote locks survive recovery, and how the node validates
+- Specify how a legacy peer authenticates the initial policy pin, how vote
+  locks survive recovery from an older backup, and how the node validates
   permanent-seat continuity and the roster and history commitments. Define
   how active contracts are closed or transferred before successor activation.
   Choose how peers obtain evidence after retention or while the source is offline.

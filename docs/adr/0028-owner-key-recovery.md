@@ -51,8 +51,10 @@ exchange only owner frames and stay out of discovery. Retirement tests
 cover intermediate signers, grant retries, helper creation and renewal,
 live and offline delegation adoption, and replay of grants after recovery.
 Detached certificate tests cover incomplete quorums, duplicate authority,
-statement substitution, independent pins, and mixed suites. Pinned-policy
-bootstrap, durable vote locks, partitioned replica certification, retained
-history, and multi-peer suite migration remain open.
+statement substitution, independent pins, and mixed suites. The offline
+migration authority stores authenticated policy pins and records a durable vote
+lock before it signs. Tests cover restart, checkpoint replay, and concurrent
+access to one state directory. Initial policy authentication, partitioned
+replica certification, retained history, and multi-peer suite migration remain open.
 [Detached history and peer binding tests](../../crates/node/tests/owner_history.rs) · [Frozen v1 records](../../crates/node/tests/fixtures/owner-v1)
 [Implementation steps and exit criteria](../roadmap.md#identity-key-rotation-and-recovery) · [Detailed proposal](../identity-recovery.md)
