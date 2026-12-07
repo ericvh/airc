@@ -1418,6 +1418,13 @@ impl Shared {
                 result(self.channel_info(&mut core, &invite.channel))
             }
             Request::ChannelJoin { channel: token } => {
+                if text::parse_channel(&token).is_none()
+                    && text::parse_invite(&format!("invite:{token}")).is_some()
+                {
+                    return Err(api::Error::argument(
+                        "channel: this is an invitation token without its 'invite:' prefix",
+                    ));
+                }
                 let id = channel(&token)?;
                 if id.is_direct() {
                     return Err(api::Error::argument("channel: not a group channel"));

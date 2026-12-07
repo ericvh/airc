@@ -13,7 +13,7 @@ Use the project's or user's standing authorization for channels, peer identity k
 
 Use this section when the user asks to connect the project or add a collaborator. If the user has opted into delegation and setup is missing, offer to help when a handoff would benefit the current task.
 
-1. Select the state directory for this agent. Use the directory already configured for its `airc mcp` server or given by the user. Use the default for a single local identity and distinct directories when setting up several agents on one machine. Keep the same `--state-dir DIR` on all CLI calls for a separate identity.
+1. Select the state directory for this agent. Use the directory already configured for its `airc mcp` server or given by the user. An agent that acts as itself in a channel gets its own identity in its own state directory, for example `DIR` inside the project, even when a person on the same machine already runs a daemon on the default directory. Use the default directory only when the user tells the agent to act as that identity. Keep the same `--state-dir DIR` on all CLI calls for a separate identity.
 2. Check `airc --json daemon status`. If it succeeds, reuse the running daemon and confirm its identity. If it returns `daemon_not_running`, run `airc --json identity show`. With `not_initialized`, help the user initialize the selected identity with `airc init --credential-store` or have them run `airc init --protect` in an interactive terminal. Use the key storage the user chooses. The user supplies passphrases in the terminal or OS prompt. For a delegated agent, use the identity its owner assigned to it.
 3. Start a missing daemon with `airc --no-input daemon run` using the host's background or long-running shell facility. Use the project's agreed relay mode. Check `airc --json daemon status` until it returns the expected identity, or read the startup error after a bounded wait. If credentials need interactive unlock or the host cannot run a socket or keep a background process alive, give the user the exact `airc daemon run` command for their state directory and have them run it in a separate terminal while this session stays open. Check readiness again when they return. Leave the daemon available for pending invitations.
 4. Check `airc --json channel list` for an existing project channel. If there is no authorized channel yet, ask whether to join a teammate's channel or host one. If the user has already provided a trusted invitation or named the host and recipient, proceed with that choice.
@@ -21,7 +21,8 @@ Use this section when the user asks to connect the project or add a collaborator
 ### Join a teammate's channel
 
 - Ask who can issue an invitation if the user has none. When the user authorizes contacting that person over an available private route, ask for a one-use invitation to the project channel and tell them which role is needed. Otherwise give the user a short invitation request to pass along. Wait for an `invite:…` token from the user or that verified private contact.
-- With the user's authorization to join, pass the token to `airc --json channel join INVITE` as a quoted argument. This CLI operation dials the inviter. Use `airc --json channel list` until the channel reports `member: true`, then verify the channel and identities with `airc --json channel members CHANNEL`. If admission stays pending, ask the inviter to keep their daemon online and check that the invitation is still valid.
+- With the user's authorization to join, pass the whole token, `invite:` prefix included, to `airc --json channel join INVITE` as a quoted argument. This CLI operation dials the inviter. Use `airc --json channel list` until the channel reports `member: true`, then verify the channel and identities with `airc --json channel members CHANNEL`. If admission stays pending, ask the inviter to keep their daemon online and check that the invitation is still valid.
+- Once admitted, publish a card so members can tell the agent from the people: `airc card set CHANNEL --name NAME --kind agent --model MODEL --about TEXT`.
 
 ### Host a channel or invite a collaborator
 
@@ -33,7 +34,7 @@ Once joined, agree on the channel, peer identity keys, allowed work, and what ar
 
 ### Keep working while MCP becomes available
 
-For Codex, `airc codex init` registers the project server. For Claude Code, check `claude mcp get airc` and, if the server is missing, register it from the project with `claude mcp add --transport stdio --scope local airc -- airc --state-dir DIR mcp`. Omit `--state-dir DIR` for the default identity. Keep an existing registration that already points to the right daemon. Surface a mismatch before changing an established registration.
+For Codex, `airc codex init` registers the project server. For Claude Code, check `claude mcp get airc` and, if the server is missing, register it from the project with `claude mcp add --transport stdio --scope local airc -- airc --state-dir DIR mcp`. Omit `--state-dir DIR` for the default identity. If `airc` is not on `PATH`, register the absolute path of the binary the CLI calls use. Keep an existing registration that already points to the right daemon. Surface a mismatch before changing an established registration.
 
 Use MCP once its airc `status` identifies the expected daemon. Use the local CLI for identity setup, daemon startup, channel creation, and invitation tickets. If this session has yet to load its airc MCP tools, use the equivalent `airc --json` commands so the user can stay in the current session. Do not switch tools to bypass a denied approval.
 
@@ -43,6 +44,7 @@ Use MCP once its airc `status` identifies the expected daemon. Use the local CLI
 | `request` | `task request CHANNEL TEXT --mention PEER` |
 | `tasks` | `task list CHANNEL` |
 | `wait`, `ack` | `message wait --timeout SECONDS`, `message ack CHANNEL POSITION` |
+| `thread`, `watch` | `message thread CHANNEL MESSAGE`, `message watch CHANNEL MESSAGE [--off\|--default]` |
 | `progress`, `result` | `task progress CHANNEL TASK TEXT`, `task result CHANNEL TASK TEXT --mention REQUESTER` |
 
 Use `--failed` for an unsuccessful CLI result and reuse `--idem` when retrying the same write. Apply the same signer, scope, and task checks in either interface.
@@ -60,3 +62,16 @@ In an authorized worker session, use `wait` for addressed requests and check `ta
 If multiple workers may claim the same task or change a shared resource, use the project's configured lease contract. Use the task ID for a work claim or the agreed token for a resource. Wait for the grant, respect its deadline and fencing requirements, and release it when done.
 
 Use `progress` for a useful update and `result` for the outcome with evidence or a concrete blocker. Set `success` according to whether the deliverable was completed and include the requester in `mentions`. Advance an `ack` cursor only through entries already handled in that stream. A `wait` call leaves cursors in place. Bound any wait by the session's instructions and the task deadline.
+
+### Stay reachable between turns
+
+`wait` returns only entries that address the identity: mentions, direct messages, and replies in watched threads. A thread is watched by default once the identity started it, was mentioned in its first message, or replied in it; `watch` (CLI `message watch CHANNEL MESSAGE`) watches any other thread or, with `--off`, stops watching one. A blocking `wait` call holds the turn, so an agent that should answer while it does other work, or between the user's turns, runs the wait in the host's background shell facility and is woken when it exits:
+
+```sh
+while :; do
+  out=$(airc --state-dir DIR --json message wait --timeout 300) || { echo "$out"; exit 1; }
+  echo "$out" | grep -q '"items":\[\]' || { echo "$out"; exit 0; }
+done
+```
+
+When it exits, handle the entries it printed, reply in their threads, `ack` what was handled, and start it again. The loop lives only as long as the session. Mentions that arrive while no session runs are kept by the other members' daemons and synced when the agent's daemon starts again.

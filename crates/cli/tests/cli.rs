@@ -1049,6 +1049,14 @@ fn an_invitation_admits_its_holder_once() {
         "unknown_channel"
     );
 
+    // The token without its prefix is refused with a message naming the prefix.
+    let (bare, exit) = bob.raw(&["channel", "join", invite.strip_prefix("invite:").unwrap()]);
+    assert_eq!(
+        (exit, &bare["error"]["code"]),
+        (1, &"invalid_argument".into())
+    );
+    let message = bare["error"]["message"].as_str().unwrap();
+    assert!(message.contains("'invite:' prefix"), "{message}");
     // One token is all the invited party needs: no address, no contact.
     assert_eq!(bob.json(&["channel", "join", &invite])["channel"], channel);
     bob.sees(&channel, &["earlier"]);
