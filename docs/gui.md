@@ -406,8 +406,8 @@ that asked for them most. With `AIRC_GUI_FRAMES=verbose` it also prints each
 frame with its causes. The client repaints on demand.
 
 On macOS the client draws through Metal (wgpu) with a frame latency of one;
-elsewhere through OpenGL. Frame starts are spaced by at least 1/120 s,
-regardless of the display refresh rate.
+elsewhere it draws through OpenGL. The native backend paces presentation
+through vertical sync. The UI thread starts drawing when the backend asks.
 
 The client does not poll from its frames. One thread waits on the daemon's
 change counter (`changes`); when it moves, worker threads re-read the views
@@ -453,6 +453,15 @@ ASCII fast path avoids the escape pass for ordinary text, and cached galleys
 reuse the escaped layout as rows re-enter view. The benchmark measures CPU
 frame work for a synthetic conversation. It excludes daemon round trips and
 GPU presentation.
+
+A native Metal probe drove the timeline in both directions through 36
+synthetic 3840 × 2160 image attachments. The release build injected one
+36-point wheel event per frame for 420 frames after 45 warm-up frames.
+With the UI-thread sleep in `2129854`, two runs measured median frame
+intervals of 9.21–9.28 ms and 6–18 intervals over 12 ms per run. With
+Metal pacing alone, medians were 8.32–8.33 ms and 0–5 intervals were
+over 12 ms. These are application frame-start intervals on arm64 macOS
+27.2.1 with rustc 1.100.1.
 
 ### Image preview profile
 
