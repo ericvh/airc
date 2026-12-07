@@ -21,7 +21,7 @@ The table records the roadmap sequence and current status.
 | 11 | [macOS menu bar](#macos-menu-bar) | Native menus are installed. A packaged smoke test verified the menu structure and Activity and Home command dispatch |
 | 12 | [Jump to a date](#jump-to-a-date) | Implemented through the daemon API, CLI, MCP, and desktop calendar |
 
-Later, not ordered: [Identity key rotation and recovery](#identity-key-rotation-and-recovery); steps 2 to 6 of [phase 11](#phase-11-journal-size), which need data from weeks of use; native Windows tests ([phase 9](#phase-9-breadth)); the open items of [phase 10](#phase-10-sub-identities).
+Later, not ordered, are [identity key rotation and recovery](#identity-key-rotation-and-recovery), [helper process isolation](#helper-process-isolation), steps 2 to 6 of [phase 11](#phase-11-journal-size) after weeks of measurements, native Windows tests ([phase 9](#phase-9-breadth)), and the open items of [phase 10](#phase-10-sub-identities).
 
 ## Requirements not yet met
 
@@ -77,6 +77,35 @@ one group and suite.
 | 7 | Validate suite migration and the upgrade path | A multi-peer test migrates between supported suites and opens retained history under the original suite. A peer left behind receives an upgrade notice. Any new composite suite requires vetted signature and KEM implementations and test vectors before it can be a migration target |
 
 Store and wire version changes follow the [upgrade policy](#upgrades-and-version-notices).
+
+## Helper process isolation
+
+State: proposed. Sub-identities and channel-scoped requests on a shared
+daemon are [implemented](#phase-10-sub-identities). A worker whose shell can
+reach the trusted local socket or pipe can still use the primary identity.
+`--as` selects an identity for the MCP process. Process isolation today
+depends on [how the host launches the worker](trust.md#local-daemon-access).
+
+- **Separate local authority.** Keep the primary API on a trusted endpoint.
+  Add a daemon-issued connection bound to one helper identity. A trusted
+  launcher hands the worker a connected handle or relays the connection over
+  stdio. The daemon takes the acting identity from the connection, rejects
+  identity overrides, and applies the helper's existing role and group scope.
+- **Isolate the worker at launch.** Give the worker's shell a restricted
+  OS account or sandbox. Deny access to the primary socket or pipe, the state
+  directory, other workers' connections, and the parent's MCP connection and
+  process handles. The parent and its helpers continue to share one daemon,
+  endpoint on the peer network, and state directory.
+- **End access with the helper.** Tie the connection's authority to the
+  current admission. Revocation or expiry invalidates the connection and
+  cancels pending calls. The primary endpoint controls renewal and issuance.
+
+Exit criteria for each supported host platform include a process test with
+two shell-enabled helpers in separate groups on one daemon. Each can use
+its permitted tools and is refused access to the other group. The test also
+checks that the worker cannot open the primary endpoint or state directory,
+use the parent's tools, or override its identity, and that a revoked or
+expired connection stops serving calls. The parent's connection remains usable.
 
 ## Waiting
 
@@ -678,6 +707,7 @@ Decided against the design:
 
 Open:
 
+- [Helper process isolation](#helper-process-isolation) for workers with shell access.
 - A process test of expiry. The shortest lifetime a channel allows is 60 s; the simulation tests cover expiry.
 - The desktop client shows a sub-identity as an ordinary member and has no command to create one.
 
