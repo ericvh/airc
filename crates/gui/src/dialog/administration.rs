@@ -2,7 +2,7 @@ use airc_daemon::{
     api::{History, Member, Request, Role},
     text,
 };
-use egui::Ui;
+use egui::{Frame, Label, RichText, Sense, Stroke, Ui, vec2};
 
 use crate::theme::{self, caption};
 
@@ -50,11 +50,15 @@ impl GrantForm {
     }
 
     pub fn title(&self) -> &'static str {
-        if self.change.is_some() {
+        if self.is_role_change() {
             "Change role"
         } else {
             "Grant access"
         }
+    }
+
+    pub fn is_role_change(&self) -> bool {
+        self.change.is_some()
     }
 
     fn roles(&self) -> &'static [Role] {
@@ -76,22 +80,38 @@ impl GrantForm {
     }
 
     pub fn show(&mut self, ui: &mut Ui, focus: bool) -> (&'static str, Option<Request>) {
-        let valid_contact = if let Some(change) = &self.change {
-            ui.label(&change.name);
-            ui.label(caption(format!(
-                "Current role · {}",
-                theme::role(change.previous_role)
-            )));
-            true
-        } else {
-            field(ui, "Contact token", &mut self.contact, "contact:…", focus);
-            let token = self.contact.trim();
-            let valid = text::parse_contact(token).is_some();
-            if !valid && !token.is_empty() {
-                ui.label(caption("Paste a valid contact token."));
+        if let Some(change) = &self.change {
+            change.show_member(ui);
+            ui.add_space(8.0);
+            ui.label(RichText::new("New role").small().strong());
+            let options: Vec<_> = self
+                .roles()
+                .iter()
+                .map(|&role| (role, theme::role(role), role_summary(role)))
+                .collect();
+            logicraft_ui::segments_sized(ui, 36.0, &mut self.role, &options);
+            ui.label(caption(role_summary(self.role)));
+
+            let lowering = self.lowering();
+            if lowering {
+                ui.label(caption(
+                    "Helpers stay admitted. Helper roles above the new role are lowered.",
+                ));
             }
-            valid
-        };
+
+            return (
+                "Save role",
+                (self.role != change.previous_role)
+                    .then(|| self.change_role(change, lowering.then_some(change.previous_role))),
+            );
+        }
+
+        field(ui, "Contact token", &mut self.contact, "contact:…", focus);
+        let token = self.contact.trim();
+        let valid_contact = text::parse_contact(token).is_some();
+        if !valid_contact && !token.is_empty() {
+            ui.label(caption("Paste a valid contact token."));
+        }
         ui.label("Role");
         let roles = self.roles();
         egui::ComboBox::from_id_salt("grant-role")
@@ -101,8 +121,7 @@ impl GrantForm {
                     ui.selectable_value(&mut self.role, *role, theme::role(*role));
                 }
             });
-        let lowering = self.lowering();
-        if self.admin && self.change.is_none() {
+        if self.admin {
             ui.label("History access");
             logicraft_ui::segments(
                 ui,
@@ -111,18 +130,6 @@ impl GrantForm {
                     (History::New, "From admission", ""),
                     (History::Full, "Full history", ""),
                 ],
-            );
-        }
-        if let Some(change) = &self.change {
-            if lowering {
-                ui.label(caption(
-                    "Helpers stay admitted. Any helper above the new role moves to that role.",
-                ));
-            }
-            return (
-                "Save role",
-                (self.role != change.previous_role)
-                    .then(|| self.change_role(change, lowering.then_some(change.previous_role))),
             );
         }
         (
@@ -145,6 +152,41 @@ impl GrantForm {
             previous,
             idem: None,
         }
+    }
+}
+
+impl RoleChange {
+    fn show_member(&self, ui: &mut Ui) {
+        Frame::new()
+            .fill(theme::TOOLBAR)
+            .stroke(Stroke::new(1.0, theme::BORDER))
+            .corner_radius(9)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let (rect, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                    crate::people::avatar(ui, rect, &self.identity, Some(&self.name));
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.add(Label::new(RichText::new(&self.name).strong()).truncate());
+                        ui.label(caption(format!(
+                            "Current role · {}",
+                            theme::role(self.previous_role)
+                        )));
+                    });
+                });
+            });
+    }
+}
+
+fn role_summary(role: Role) -> &'static str {
+    match role {
+        Role::Reader => "Read messages.",
+        Role::Writer => "Read and send messages.",
+        Role::Operator => "Manage ordinary members and sub-channels.",
+        Role::Admin => "Manage member roles, history access, and mailboxes.",
     }
 }
 

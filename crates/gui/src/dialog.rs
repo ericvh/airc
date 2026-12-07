@@ -253,6 +253,7 @@ impl Dialog {
 
     pub fn show(&mut self, ctx: &Context, pending: bool) -> Option<DialogAction> {
         let message_details = matches!(&self.content, Content::Message(_));
+        let role_change = matches!(&self.content, Content::Grant(form) if form.is_role_change());
         let modal = Modal::new(Id::unique(("modal", self.content.title()))).frame(
             Frame::popup(&ctx.global_style())
                 .inner_margin(18)
@@ -263,6 +264,9 @@ impl Dialog {
             if message_details {
                 ui.set_width((ctx.content_rect().width() - 64.0).clamp(280.0, 410.0));
                 title = title.family(theme::bold_family());
+            } else if role_change {
+                ui.set_width((ctx.content_rect().width() - 52.0).clamp(220.0, 340.0));
+                title = title.size(18.0).family(theme::bold_family());
             } else {
                 ui.set_width(ui.available_width().clamp(300.0, 450.0));
             }
@@ -279,11 +283,16 @@ impl Dialog {
                     ui.add_enabled_ui(!pending, |ui| self.fields(ui)).inner
                 })
                 .inner;
-            ui.add_space(5.0);
+            ui.add_space(if role_change { 9.0 } else { 5.0 });
             if let Some((label, request)) = form {
-                ui.horizontal(|ui| {
-                    let valid = request.is_some();
-                    if ui.add_enabled(!pending && valid, primary(label)).clicked()
+                let actions = |ui: &mut Ui| {
+                    let enabled = !pending && request.is_some();
+                    let submit = if role_change && !enabled {
+                        egui::Button::new(RichText::new(label).strong().color(theme::MUTED))
+                    } else {
+                        primary(label)
+                    };
+                    if ui.add_enabled(enabled, submit).clicked()
                         && let Some(request) = request
                     {
                         match self.retry.prepare(request) {
@@ -297,8 +306,16 @@ impl Dialog {
                     ui.add_enabled(!pending, egui::Button::new("Cancel"))
                         .clicked()
                         .then_some(DialogAction::Close)
-                })
-                .inner
+                };
+                if role_change {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), actions)
+                            .inner
+                    })
+                    .inner
+                } else {
+                    ui.horizontal(actions).inner
+                }
             } else if message_details {
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

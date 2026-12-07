@@ -73,21 +73,21 @@ fn desktop_changes_the_selected_members_role_without_a_contact_token() {
     screen.click_control(menu);
     screen.click("Change role…");
     screen.until("Current role · Writer");
+    screen.until("Read and send messages.");
     assert!(
         !screen
             .labels
             .iter()
             .any(|(label, _)| label == "Contact token")
     );
-    screen.click("Writer");
     screen.click("Operator");
+    screen.until("Manage ordinary members and sub-channels.");
     screen.click("Save role");
     wait_for_role(&mut screen, &identity, Some(Role::Operator));
 
     screen.click_control(menu);
     screen.click("Change role…");
     screen.until("Current role · Operator");
-    screen.click("Operator");
     screen.click("Reader");
     screen.until("Helpers stay admitted.");
     screen.click("Save role");
