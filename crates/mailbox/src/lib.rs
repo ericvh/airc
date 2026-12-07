@@ -166,7 +166,7 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
         }
         journal.append(&node.take_stored())?;
         journal.checkpoint_if_due(&mut node)?;
-        journal.compact_or_warn();
+        journal.compact_if_due();
 
         while sends.try_join_next().is_some() {}
         for datagram in node.take_outbox() {

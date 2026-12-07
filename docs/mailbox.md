@@ -67,8 +67,10 @@ local keys from the checkpoint's ACL deliveries and replays the later tail.
 A checkpoint contains ciphertext and no secret or decrypted content key.
 The daemon and mailbox attempt to reclaim free SQLite pages after each
 checkpoint. A daemon also checkpoints when its retention cutoff changes.
-A mailbox compaction failure leaves the committed checkpoint available. The
-mailbox retries on its next flush while running. The failure is logged to
-stderr at `warn`. `AIRC_LOG` controls the diagnostic level and defaults to
-`warn`. The daemon and mailbox open journals through the same upgrade path.
+A compaction attempt does not wait for SQLite locks. A mailbox compaction
+failure leaves the committed checkpoint available and is logged to stderr at
+`warn`. While running, the mailbox retries on a flush at least five seconds
+after the failure. Shutdown makes one final attempt after the checkpoint.
+`AIRC_LOG` controls the diagnostic level and defaults to `warn`. The daemon
+and mailbox open journals through the same upgrade path.
 [Supported journal versions and backups](daemon.md#state-directory)

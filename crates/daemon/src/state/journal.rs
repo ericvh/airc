@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use airc_node::{Checkpoint, Node, Stored};
 use airc_proto::{decode_strict, encode};
@@ -29,6 +30,13 @@ pub struct Rehearsal {
 }
 
 const CHECKPOINT_INTERVAL: usize = 256;
+const COMPACTION_RETRY_DELAY: Duration = Duration::from_secs(5);
+
+enum Compaction {
+    Idle,
+    Pending,
+    RetryAfter(Instant),
+}
 
 /// Envelopes, fork proofs, and local renewal policies in the order stored.
 ///
@@ -42,8 +50,7 @@ pub struct Journal {
     path: PathBuf,
     log: airc_store::Log,
     tail_len: usize,
-    /// A checkpoint was written and its free pages are not yet reclaimed.
-    compact_due: bool,
+    compaction: Compaction,
 }
 
 impl Journal {
@@ -120,7 +127,7 @@ impl Journal {
                 path,
                 log,
                 tail_len,
-                compact_due: false,
+                compaction: Compaction::Idle,
             },
             JournalContents {
                 checkpoint: held.checkpoint.map(|state| airc_node::Checkpoint {
@@ -180,7 +187,9 @@ impl Journal {
         self.log.checkpoint(&changes.state, removed.chain(rows))?;
         node.checkpoint_written();
         self.tail_len = 0;
-        self.compact_due = true;
+        if matches!(self.compaction, Compaction::Idle) {
+            self.compaction = Compaction::Pending;
+        }
         Ok(())
     }
 
@@ -188,17 +197,26 @@ impl Journal {
     /// log, if a checkpoint was written since the last successful call.
     /// A failure leaves the space in the file; the next call tries again.
     pub fn compact(&mut self) -> Result<(), Error> {
-        if self.compact_due {
+        if !matches!(self.compaction, Compaction::Idle) {
             self.log.compact()?;
-            self.compact_due = false;
+            self.compaction = Compaction::Idle;
         }
         Ok(())
     }
 
-    /// Attempts compaction and warns on failure. Compaction remains due
-    /// until a later attempt succeeds.
+    /// Attempts pending compaction unless a recent failure delayed the retry.
+    pub fn compact_if_due(&mut self) {
+        if matches!(self.compaction, Compaction::RetryAfter(at) if Instant::now() < at) {
+            return;
+        }
+        self.compact_or_warn();
+    }
+
+    /// Attempts pending compaction immediately, including during shutdown.
+    /// A failure produces a warning and delays retries by `compact_if_due`.
     pub fn compact_or_warn(&mut self) {
         if let Err(error) = self.compact() {
+            self.compaction = Compaction::RetryAfter(Instant::now() + COMPACTION_RETRY_DELAY);
             tracing::warn!(%error, "database compaction failed");
         }
     }

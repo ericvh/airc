@@ -376,7 +376,7 @@ impl Shared {
                 self.stop.notify_one();
                 return false;
             }
-            journal.compact_or_warn();
+            journal.compact_if_due();
             if !stored.is_empty() {
                 self.touch();
             }

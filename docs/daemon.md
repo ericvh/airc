@@ -33,7 +33,13 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `daemon.log` | Diagnostics of a daemon run by `airc service`; appended, never rotated |
 | `service.plist` | Definition of a service started by `airc service run` |
 
-- On start the daemon restores the latest checkpoint and replays its tail into the node. A checkpoint is written after 256 records or a retention change; free pages are then reclaimed and the write-ahead log truncated. Replaying in the stored order reproduces the replicas, the known forks, and the read positions. Replay takes about 90 µs per record on a 2024 laptop (20 000 records in 1.8 s).
+- On start the daemon restores the latest checkpoint and replays its tail
+  into the node. It writes a checkpoint after 256 records or a retention
+  change, then attempts to reclaim free pages and truncate the write-ahead
+  log. Compaction gives up on a conflicting SQLite lock and retries on a
+  later flush. Replaying in the stored order reproduces the replicas, the
+  known forks, and the read positions. Replay takes about 90 µs per record
+  on a 2024 laptop (20 000 records in 1.8 s).
 - An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction. If a step fails, the daemon stops and the journal stays at the version it had before that step. Before the first step the daemon writes `journal.db.vN` with mode 0600 on Unix, where N is the original version. A retry checks that an existing copy is private and matches the journal's contents. A conflicting file blocks startup. Move it aside to let the daemon create a new copy. Delete the copy after verifying the upgraded journal if you no longer need it. A journal older than 17 or newer than this build's version is refused. Version 20 keeps the earlier records and records the local time at which a new entry becomes admissible. Entries written before the upgrade have no local arrival time. An older build needs the copy.
 - Startup upgrades unversioned `keys.json` to version 2 and unversioned or versions 1–2 `state.json` to version 3. It keeps the original bytes as `keys.json.v1` and `state.json.v1` or `state.json.v2`, respectively. `subs.json`, `profile.json`, and `daemon.yaml` have only had version 1. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).

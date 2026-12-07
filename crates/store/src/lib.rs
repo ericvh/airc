@@ -10,6 +10,7 @@
 //! are stored as given.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
@@ -471,27 +472,39 @@ impl Log {
     }
 
     /// Reclaims unused database pages and truncates its write-ahead log.
+    /// Compaction does not wait to acquire conflicting SQLite locks.
+    /// Writes retain their configured busy timeout.
     pub fn compact(&self) -> Result<(), Error> {
         let sqlite = |source| Error::Sqlite {
             path: self.path.clone(),
             source,
         };
-        {
-            let mut vacuum = self
-                .connection
-                .prepare("PRAGMA incremental_vacuum")
-                .map_err(&sqlite)?;
-            let mut pages = vacuum.query([]).map_err(&sqlite)?;
-            while pages.next().map_err(&sqlite)?.is_some() {}
-        }
-        let busy: bool = self
+        let timeout_ms: u32 = self
             .connection
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .map_err(&sqlite)?;
+        self.connection
+            .busy_timeout(Duration::ZERO)
+            .map_err(&sqlite)?;
+        let compacted = self.reclaim_pages().map_err(&sqlite);
+        self.connection
+            .busy_timeout(Duration::from_millis(timeout_ms.into()))
             .map_err(sqlite)?;
-        if busy {
+        if compacted? {
             return Err(Error::Busy(self.path.clone()));
         }
         Ok(())
+    }
+
+    /// Returns whether a reader blocked WAL truncation.
+    fn reclaim_pages(&self) -> rusqlite::Result<bool> {
+        {
+            let mut vacuum = self.connection.prepare("PRAGMA incremental_vacuum")?;
+            let mut pages = vacuum.query([])?;
+            while pages.next()?.is_some() {}
+        }
+        self.connection
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
     }
 }
 

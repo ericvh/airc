@@ -438,6 +438,42 @@ fn rows_change_only_where_a_checkpoint_names_them() {
 }
 
 #[test]
+fn a_reader_can_delay_compaction_without_losing_the_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let (mut log, _) = Log::open(&path).unwrap();
+    log.append([b"tail".as_slice()]).unwrap();
+
+    let mut reader = Connection::open(&path).unwrap();
+    let snapshot = reader.transaction().unwrap();
+    let count: i64 = snapshot
+        .query_row("SELECT count(*) FROM records", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+
+    log.checkpoint(b"state", [Change::Put(b"id", b"entry")])
+        .unwrap();
+    let busy_timeout = Duration::from_secs(10);
+    log.connection.busy_timeout(busy_timeout).unwrap();
+    let started = std::time::Instant::now();
+    assert!(matches!(log.compact(), Err(Error::Busy(_))));
+    let elapsed = started.elapsed();
+    assert!(elapsed < busy_timeout / 2, "compaction waited {elapsed:?}");
+    let timeout_ms: u32 = log
+        .connection
+        .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+        .unwrap();
+    assert_eq!(u128::from(timeout_ms), busy_timeout.as_millis());
+
+    drop(snapshot);
+    log.compact().unwrap();
+    let (_, contents) = Log::open(&path).unwrap();
+    assert_eq!(contents.checkpoint.as_deref(), Some(b"state".as_slice()));
+    assert_eq!(contents.rows, [(b"id".to_vec(), b"entry".to_vec())]);
+    assert!(contents.records.is_empty());
+}
+
+#[test]
 fn a_checkpoint_writes_only_the_rows_it_names() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pages.db");

@@ -65,8 +65,11 @@ locally. [Layout, benchmark command, and measurements](adr/0015-incremental-chec
 4. Measure a post-quantum journal before deciding whether to store
    public keys once. An ML-DSA-65 author key uses 1,952 bytes per entry.
    A storage representation must reproduce canonical envelope bytes.
-5. Report failed mailbox compaction when the mailbox has diagnostics.
-   The mailbox currently ignores a compaction failure and keeps serving.
+
+Failed mailbox compaction now produces a warning and retries while the
+mailbox keeps serving. A process test holds a read transaction open during
+shutdown and verifies the warning and committed checkpoint.
+[Compaction behavior](mailbox.md#checkpoints) · [Process test](../crates/cli/tests/cli/mailbox.rs)
 
 ### Windows verification
 
