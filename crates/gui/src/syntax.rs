@@ -106,18 +106,22 @@ impl Worker {
     }
 
     fn start() -> Option<Self> {
+        Self::start_with_first_use_budget(FIRST_USE_BUDGET)
+    }
+
+    fn start_with_first_use_budget(first_use_budget: Duration) -> Option<Self> {
         let cache = Arc::new(Mutex::new(Cache::default()));
         let shared = Arc::clone(&cache);
         let (queue, jobs) = sync_channel::<Job>(QUEUE);
         std::thread::Builder::new()
             .name("airc-syntax".into())
-            .spawn(move || work(jobs, &shared))
+            .spawn(move || work(jobs, &shared, first_use_budget))
             .ok()?;
         Some(Self { queue, cache })
     }
 }
 
-fn work(jobs: Receiver<Job>, cache: &Mutex<Cache>) {
+fn work(jobs: Receiver<Job>, cache: &Mutex<Cache>, first_use_budget: Duration) {
     let syntaxes = SyntaxSet::load_defaults_newlines();
     let palette = palette();
     let common = STARTUP_RULES
@@ -158,7 +162,7 @@ fn work(jobs: Receiver<Job>, cache: &Mutex<Cache>) {
             .find_syntax_by_token(&key.0)
             .and_then(|syntax| {
                 let budget = if requested.insert(syntax.name.as_str()) {
-                    FIRST_USE_BUDGET
+                    first_use_budget
                 } else {
                     BUDGET
                 };
@@ -269,7 +273,8 @@ mod tests {
 
     #[test]
     fn the_worker_colors_first_blocks_and_reuses_results_across_aliases() {
-        let worker = Worker::start().unwrap();
+        // Cache behavior is independent of how fast the test host compiles a grammar.
+        let worker = Worker::start_with_first_use_budget(Duration::from_secs(4)).unwrap();
         let ctx = Context::default();
         for (language, alias, text) in [
             (
