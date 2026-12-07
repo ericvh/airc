@@ -200,12 +200,17 @@ The client checks `gui.yaml` before opening its window.
 - Click a conversation's date divider to jump to today, yesterday, a week
   or month ago, the beginning, or a day in the calendar. The calendar uses
   the local time zone. Nearby messages open with the read cursor unchanged.
-- Recognized fenced code is coloured in the timeline and thread pane.
-  AiRC caches the result from its syntax worker. Very large blocks, long
-  lines, and blocks the worker cannot highlight in its budget keep the
-  monospaced style. Search previews remain single-line excerpts.
-- A unified diff in a `diff` or `patch` fence has a compact inline
-  preview. **Open patch** shows collapsible file sections, hunk ranges,
+- Fenced code has a panel in the timeline and thread pane, with a language
+  label, wrapped monospaced text, and a **Copy code** button that keeps
+  tabs and line breaks. At startup the background worker loads the bundled
+  grammars while idle and primes matching rules for Rust, Python, JavaScript,
+  and JSON. It gives queued messages priority between grammars. The first
+  block of each language gets extra time for grammar setup. Completed
+  highlighting is cached in memory by language and code text.
+  Unrecognized languages and blocks that exceed its limits keep plain
+  monospaced text. Search previews remain single-line excerpts.
+- A unified diff in a `diff` or `patch` fence has a compact preview in its
+  code panel. **Open patch** shows collapsible file sections, hunk ranges,
   old and new line numbers, colours for additions and deletions, and code
   colouring for supported file extensions.
   **Patch…** on an attachment reads the verified file and recognizes

@@ -1,6 +1,7 @@
 //! Message rows shared by the timeline and thread panes.
 
 mod activity;
+mod body;
 mod details;
 mod kind;
 mod quote;
@@ -12,6 +13,7 @@ use std::{
 };
 
 use activity::Activity;
+use body::BodyLayout;
 use kind::{Kind, Presentation, RowStyle};
 use quote::Quote;
 use toolbar::Toolbar;
@@ -20,13 +22,13 @@ use airc_daemon::api::{Message, MessageActivity};
 use jiff::tz::TimeZone;
 
 use crate::icons::Icon;
+use crate::previews;
 use crate::typography::Typography;
-use crate::{identifiers, previews};
 use egui::{Align2, Color32, FontId, Galley, Rect, RichText, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::theme::{
     self, ACCENT, BORDER, MESSAGE_HOVER, MESSAGE_MARK, MESSAGE_TARGET, MUTED, SURFACE, TEXT,
-    WARNING, caption, literal, short,
+    WARNING, caption, short,
 };
 #[cfg(test)]
 pub(crate) use activity::reaction_probe;
@@ -151,13 +153,6 @@ pub(crate) enum LayoutUpdate<'a> {
     Saved(&'a HashSet<String>),
 }
 
-struct BodyLayout {
-    galley: Arc<Galley>,
-    syntax: crate::syntax::Plan,
-    /// Link hit targets in coordinates relative to the body.
-    links: Vec<(Rect, crate::markdown::Link)>,
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct RowLayout<'a> {
     pub channel: Option<&'a str>,
@@ -201,48 +196,6 @@ impl Header {
     }
 }
 
-/// The area of each link's label in `galley`, one rectangle per line the
-/// label is on.
-fn link_rects(
-    galley: &Galley,
-    links: Vec<crate::markdown::Link>,
-) -> Vec<(Rect, crate::markdown::Link)> {
-    use egui::text::CCursor;
-    let text = galley.text();
-    let mut areas = Vec::new();
-    for link in links {
-        let Some(before) = text.get(..link.label.start) else {
-            continue;
-        };
-        let Some(label) = text.get(link.label.clone()) else {
-            continue;
-        };
-        let first = before.chars().count();
-        let mut line: Option<Rect> = None;
-        for index in first..first + label.chars().count() {
-            let from = galley.pos_from_cursor(CCursor::new(index));
-            let to = galley.pos_from_cursor(CCursor::new(index + 1));
-            // The cursor after a line's last character is on the next line.
-            if to.top() != from.top() || to.left() <= from.left() {
-                continue;
-            }
-            let glyph = Rect::from_min_max(from.left_top(), to.left_bottom());
-            match &mut line {
-                Some(area) if area.top() == glyph.top() => *area = area.union(glyph),
-                _ => {
-                    if let Some(area) = line.replace(glyph) {
-                        areas.push((area, link.clone()));
-                    }
-                }
-            }
-        }
-        if let Some(area) = line {
-            areas.push((area, link));
-        }
-    }
-    areas
-}
-
 /// Offset of the first line's baseline from the top of the galley.
 fn baseline(galley: &Galley, size: f32) -> f32 {
     galley
@@ -250,60 +203,6 @@ fn baseline(galley: &Galley, size: f32) -> f32 {
         .first()
         .and_then(|row| row.glyphs.first().map(|glyph| row.pos.y + glyph.pos.y))
         .unwrap_or(0.8 * size)
-}
-
-impl BodyLayout {
-    fn new(
-        ui: &Ui,
-        message: &Message,
-        names: &HashMap<String, String>,
-        typography: &Typography,
-        layout: RowLayout<'_>,
-        text_width: f32,
-    ) -> Self {
-        let kind = Kind::of(message);
-        let (presentation, body) = kind.present(message, names);
-        if !kind.uses_markdown() {
-            let format = if matches!(presentation.style, RowStyle::Event) {
-                typography.event(MUTED)
-            } else {
-                typography.body(TEXT)
-            };
-            let mut job = egui::text::LayoutJob::default();
-            identifiers::append(&mut job, &body, &format);
-            job.wrap.max_width = text_width;
-            return Self {
-                galley: ui.painter().layout_job(job),
-                syntax: crate::syntax::Plan::default(),
-                links: Vec::new(),
-            };
-        }
-        let addressed = message
-            .mentions
-            .iter()
-            .filter_map(|identity| names.get(identity))
-            .map(|name| format!("@{name}"))
-            .collect::<Vec<_>>();
-        let forge = layout.channel.and_then(|channel| {
-            crate::forge::Links::get(ui.ctx(), channel, message.sub.as_deref())
-        });
-        let (job, targets, syntax) = crate::markdown::layout_message(
-            ui.ctx(),
-            layout.prior_syntax,
-            forge.as_deref(),
-            &body,
-            text_width,
-            typography,
-            &addressed,
-        );
-        let galley = ui.painter().layout_job(job);
-        let links = link_rects(&galley, targets);
-        Self {
-            galley,
-            syntax,
-            links,
-        }
-    }
 }
 
 fn header_layout(
@@ -393,12 +292,12 @@ impl Row {
     /// Width the body text wraps at.
     #[cfg(test)]
     pub(crate) fn wrap_width(&self) -> f32 {
-        self.body.galley.job.wrap.max_width
+        self.body.width
     }
 
     #[cfg(test)]
     pub(crate) fn body_galley(&self) -> &Arc<Galley> {
-        &self.body.galley
+        self.body.first_galley()
     }
 
     pub(super) fn layout(
@@ -435,7 +334,7 @@ impl Row {
             .as_ref()
             .map(|original| Quote::layout(ui, original, text_width, &typography));
         let saved = saved_layout(ui, message, &typography, layout.zone);
-        let height = body.galley.size().y
+        let height = body.height
             + if saved.is_some() { SAVED_HEIGHT } else { 0.0 }
             + quote.as_ref().map_or(0.0, Quote::height)
             + attachments.height
@@ -537,14 +436,14 @@ impl Row {
         }
         let height = self.height;
         let typography = Typography::get(ui.ctx());
-        let text_width = self.body.galley.job.wrap.max_width;
+        let text_width = self.body.width;
         if body_changed {
             let layout = RowLayout {
                 prior_syntax: Some(&self.body.syntax),
                 ..layout
             };
             let body = BodyLayout::new(ui, message, names, &typography, layout, text_width);
-            self.height += body.galley.size().y - self.body.galley.size().y;
+            self.height += body.height - self.body.height;
             self.body = body;
         }
         if changed.header {
@@ -759,61 +658,16 @@ impl Row {
         } else {
             pos2(left, y)
         };
-        ui.push_id(id, |ui| {
-            ui.put(
-                Rect::from_min_size(start, self.body.galley.size()),
-                egui::Label::new(self.body.galley.clone()).selectable(true),
-            );
-        });
-        // A link opens when the reader clicks it, and only a web address
-        // does. The destination is shown before the click.
-        let mut patch_action = None;
-        for (index, (area, link)) in self.body.links.iter().enumerate() {
-            let response = ui.interact(
-                area.translate(start.to_vec2()),
-                id.with(("link", index)),
-                egui::Sense::click(),
-            );
-            if let Some(diff) = &link.diff {
-                #[cfg(test)]
-                ui.ctx().data_mut(|data| {
-                    data.insert_temp(egui::Id::unique(("patch-probe", &message.id)), response.id)
-                });
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Link, true, "Open patch")
-                });
-                if response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    patch_action = Some(Action::Patch(std::sync::Arc::clone(diff)));
-                }
-                continue;
-            }
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Link, link.opens(), literal(&link.url, false))
-            });
-            if link.opens() {
-                if response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(format!("Open {}", literal(&link.url, false)))
-                    .clicked()
-                {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(&link.url));
-                }
-            } else {
-                response.on_hover_text(format!(
-                    "{} is not opened: only http and https addresses are",
-                    literal(&link.url, false)
-                ));
-            }
-        }
+        let mut patch_action = self
+            .body
+            .show(ui, id, start, &message.id)
+            .map(Action::Patch);
 
         let mut action = direct
             .then(|| Action::Direct(message.author.clone()))
             .or_else(|| person.then(|| Action::Person(message.author.clone())));
         // The original a forward names, under its comment.
-        let below_body = start.y + self.body.galley.size().y;
+        let below_body = start.y + self.body.height;
         let quoted = self.quote.as_ref().map_or(0.0, Quote::height);
         if let Some(quote) = &self.quote {
             action = quote

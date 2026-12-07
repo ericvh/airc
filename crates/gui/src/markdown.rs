@@ -52,11 +52,27 @@ pub(crate) fn layout_addressed(
     typography: &Typography,
     addressed: &[String],
 ) -> (LayoutJob, Vec<Link>) {
-    let (job, links, _) = render(None, None, text, width, typography, addressed);
-    (job, links)
+    let view = render(None, None, text, width, typography, addressed);
+    (view.job, view.targets)
 }
 
-/// The GUI layout and whether a code fence awaits asynchronous highlighting.
+pub(crate) struct MessageLayout {
+    pub parts: Vec<Part>,
+    pub syntax: syntax::Plan,
+}
+
+pub(crate) struct Part {
+    pub job: LayoutJob,
+    pub links: Vec<Link>,
+    pub code: Option<Code>,
+}
+
+pub(crate) struct Code {
+    pub language: String,
+    pub text: String,
+}
+
+/// Lays out prose and code separately so the message row can frame each block.
 pub(crate) fn layout_message(
     ctx: &egui::Context,
     prior: Option<&syntax::Plan>,
@@ -65,25 +81,30 @@ pub(crate) fn layout_message(
     width: f32,
     typography: &Typography,
     addressed: &[String],
-) -> (LayoutJob, Vec<Link>, syntax::Plan) {
-    render(
+) -> MessageLayout {
+    let mut view = render(
         Some((ctx, prior)),
         forge,
         text,
         width,
         typography,
         addressed,
-    )
+    );
+    view.finish_text();
+    MessageLayout {
+        parts: view.parts,
+        syntax: view.plan,
+    }
 }
 
-fn render(
-    highlighting: Option<(&egui::Context, Option<&syntax::Plan>)>,
-    forge: Option<&crate::forge::Forge>,
-    text: &str,
+fn render<'a>(
+    highlighting: Option<(&'a egui::Context, Option<&'a syntax::Plan>)>,
+    forge: Option<&'a crate::forge::Forge>,
+    text: &'a str,
     width: f32,
     typography: &Typography,
-    addressed: &[String],
-) -> (LayoutJob, Vec<Link>, syntax::Plan) {
+    addressed: &'a [String],
+) -> Renderer<'a> {
     let mut view = Renderer {
         highlighting,
         forge,
@@ -133,7 +154,7 @@ fn render(
         }
     }
     view.inline(&run.0, run.1);
-    (view.job, view.targets, view.plan)
+    view
 }
 
 /// The first web address written bare in `text`: `http://` or `https://`
@@ -209,6 +230,7 @@ struct Renderer<'a> {
     forge: Option<&'a crate::forge::Forge>,
     block_code: Option<CodeBlock>,
     plan: syntax::Plan,
+    parts: Vec<Part>,
     table_header: bool,
     table_cell: usize,
     pending_break: usize,
@@ -389,92 +411,106 @@ impl<'a> Renderer<'a> {
     }
 
     fn write_block(&mut self, block: CodeBlock) {
-        if matches!(
+        let diff = matches!(
             block.language.to_ascii_lowercase().as_str(),
             "diff" | "patch"
-        ) && let Some(diff) = crate::patch::parse(&block.text)
-        {
-            self.write_diff(diff);
-            return;
-        }
-        const PER_MESSAGE: usize = 6;
-        let Some((ctx, prior)) = self
-            .highlighting
-            .filter(|_| self.plan.tickets.len() < PER_MESSAGE)
-        else {
-            self.write_code(&block.text);
-            return;
-        };
-        let display = theme::literal(&block.text.replace('\t', "    "), true);
-        let index = self.plan.tickets.len();
-        let ticket = prior
-            .and_then(|plan| plan.tickets.get(index))
-            .cloned()
-            .unwrap_or_else(|| syntax::request(ctx, &block.language, &display));
-        self.plan.tickets.push(ticket.clone());
-        let Some(ticket) = ticket else {
-            self.write_code(&display);
-            return;
-        };
-        match ticket.result() {
-            Some(Some(spans)) => self.write_colored(&display, spans),
-            Some(None) => self.write_code(&display),
-            None => {
-                self.plan.pending.push(ticket);
-                self.write_code(&display);
+        )
+        .then(|| crate::patch::parse(&block.text))
+        .flatten();
+        let Some((ctx, prior)) = self.highlighting else {
+            if let Some(diff) = diff {
+                self.flush_break();
+                let style = self.code_style();
+                append_diff(&mut self.job, &diff, &style);
+            } else {
+                self.write_code(&block.text);
             }
-        }
-    }
-
-    fn write_diff(&mut self, diff: crate::patch::Diff) {
-        self.flush_break();
-        let style = self.code_style();
-        let file = &diff.files[0];
-        let heading = crate::patch::path(file);
-        self.job.append(&format!("{heading}\n"), 0.0, style.clone());
-        if file.binary {
-            self.job.append("Binary patch\n", 0.0, style.clone());
+            return;
+        };
+        self.finish_text();
+        let text = theme::code_text(&block.text);
+        let expanded = text.replace('\t', "    ");
+        let display = expanded.strip_suffix('\n').unwrap_or(&expanded);
+        let mut job = LayoutJob::default();
+        let style = self.typography.code(TEXT);
+        let mut links = Vec::new();
+        if let Some(diff) = diff {
+            append_diff(&mut job, &diff, &style);
+            let offset = job.text.len();
+            let mut link = self.typography.body(ACCENT);
+            link.underline = Stroke::new(1.0, ACCENT);
+            job.append("Open patch", 0.0, link);
+            links.push(Link {
+                label: offset..job.text.len(),
+                url: String::new(),
+                diff: Some(std::sync::Arc::new(diff)),
+            });
         } else {
-            for line in file.lines.iter().take(18) {
-                let text = crate::patch::display(&line.text);
-                let cells = crate::patch::numbers(line);
-                self.job.append(
-                    &format!("{cells}{text}\n"),
-                    0.0,
-                    TextFormat {
-                        color: crate::patch::color(line.kind),
-                        ..style.clone()
-                    },
-                );
+            let ticket = self.block_ticket(ctx, prior, &block.language, &expanded);
+            if let Some(Some(spans)) = ticket.as_ref().and_then(syntax::Ticket::result) {
+                for span in spans.iter() {
+                    if span.bytes.start >= display.len() {
+                        break;
+                    }
+                    job.append(
+                        &display[span.bytes.start..span.bytes.end.min(display.len())],
+                        0.0,
+                        TextFormat {
+                            color: span.color,
+                            ..style.clone()
+                        },
+                    );
+                }
+            } else {
+                job.append(display, 0.0, style);
             }
         }
-        if self.highlighting.is_none() {
-            return;
-        }
-        let offset = self.job.text.len();
-        let mut link = self.typography.body(ACCENT);
-        link.underline = Stroke::new(1.0, ACCENT);
-        self.job.append("Open patch", 0.0, link);
-        self.targets.push(Link {
-            label: offset..self.job.text.len(),
-            url: String::new(),
-            diff: Some(std::sync::Arc::new(diff)),
+        self.parts.push(Part {
+            job,
+            links,
+            code: Some(Code {
+                language: language_label(&block.language),
+                text,
+            }),
         });
     }
 
-    fn write_colored(&mut self, text: &str, spans: &[syntax::Span]) {
-        self.flush_break();
-        let style = self.code_style();
-        for span in spans {
-            self.job.append(
-                &text[span.bytes.clone()],
-                0.0,
-                TextFormat {
-                    color: span.color,
-                    ..style.clone()
-                },
-            );
+    fn block_ticket(
+        &mut self,
+        ctx: &egui::Context,
+        prior: Option<&syntax::Plan>,
+        language: &str,
+        display: &str,
+    ) -> Option<syntax::Ticket> {
+        const PER_MESSAGE: usize = 6;
+        let index = self.plan.tickets.len();
+        if index >= PER_MESSAGE {
+            return None;
         }
+        let ticket = prior
+            .and_then(|plan| plan.tickets.get(index))
+            .cloned()
+            .unwrap_or_else(|| syntax::request(ctx, language, display));
+        self.plan.tickets.push(ticket.clone());
+        if let Some(ticket) = &ticket
+            && ticket.result().is_none()
+        {
+            self.plan.pending.push(ticket.clone());
+        }
+        ticket
+    }
+
+    fn finish_text(&mut self) {
+        if self.job.text.is_empty() {
+            return;
+        }
+        let job = std::mem::take(&mut self.job);
+        self.job.wrap.max_width = job.wrap.max_width;
+        self.parts.push(Part {
+            job,
+            links: std::mem::take(&mut self.targets),
+            code: None,
+        });
     }
 
     fn inline(&mut self, mut text: &str, escaped: bool) {
@@ -610,38 +646,88 @@ impl<'a> Renderer<'a> {
     }
 }
 
+fn append_diff(job: &mut LayoutJob, diff: &crate::patch::Diff, style: &TextFormat) {
+    let file = &diff.files[0];
+    let heading = crate::patch::path(file);
+    job.append(&format!("{heading}\n"), 0.0, style.clone());
+    if file.binary {
+        job.append("Binary patch\n", 0.0, style.clone());
+    } else {
+        for line in file.lines.iter().take(18) {
+            let text = crate::patch::display(&line.text);
+            let cells = crate::patch::numbers(line);
+            job.append(
+                &format!("{cells}{text}\n"),
+                0.0,
+                TextFormat {
+                    color: crate::patch::color(line.kind),
+                    ..style.clone()
+                },
+            );
+        }
+    }
+}
+
+fn language_label(language: &str) -> String {
+    let name = match language.to_ascii_lowercase().as_str() {
+        "" => "Code",
+        "rust" | "rs" => "Rust",
+        "python" | "py" => "Python",
+        "js" | "javascript" => "JavaScript",
+        "ts" | "typescript" => "TypeScript",
+        "sh" | "shell" | "bash" | "zsh" => "Shell",
+        "html" => "HTML",
+        "css" => "CSS",
+        "json" => "JSON",
+        "yaml" | "yml" => "YAML",
+        "toml" => "TOML",
+        "diff" | "patch" => "Diff",
+        _ => language,
+    };
+    theme::literal(&name.chars().take(32).collect::<String>(), false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn coloring_a_quoted_fence_preserves_its_text_and_link_offsets() {
-        let source = "previous\n";
-        let text = theme::literal("let café = 3;\n// \u{202e} control\n", true);
-        let boundary = text.find('\n').unwrap() + 1;
-        let spans = [
-            syntax::Span {
-                bytes: 0..boundary,
-                color: theme::ACCENT,
-            },
-            syntax::Span {
-                bytes: boundary..text.len(),
-                color: theme::MUTED,
-            },
-        ];
-        let view = || Renderer {
-            quote: 1,
-            pending_break: 1,
-            ..Renderer::default()
+    fn fences_separate_prose_and_keep_links_and_peer_text_inert() {
+        let ctx = egui::Context::default();
+        let source = "[Before](https://before.test) and `inline`.\n\n\
+            > ```rust\n> \tlet café = 3;\n> // \u{202e} https://example.test\n> ```\n\n\
+            [After](https://after.test).";
+        let layout = layout_message(&ctx, None, None, source, 400.0, &Typography::default(), &[]);
+        let [before, fence, after] = layout.parts.as_slice() else {
+            panic!("expected prose, one code panel, and prose");
         };
-        let mut plain = view();
-        let mut colored = view();
-        for view in [&mut plain, &mut colored] {
-            view.job.text.push_str(source);
+        for (part, label) in [(before, "Before"), (after, "After")] {
+            assert!(part.code.is_none());
+            let link = &part.links[0];
+            assert_eq!(&part.job.text[link.label.clone()], label);
         }
-        plain.write_code(&text);
-        colored.write_colored(&text, &spans);
-        assert_eq!(plain.job.text, colored.job.text);
+        assert!(
+            before
+                .job
+                .sections
+                .iter()
+                .any(|s| s.format.background == SURFACE)
+        );
+        let code = fence.code.as_ref().unwrap();
+        assert_eq!(code.language, "Rust");
+        assert_eq!(code.text, "\tlet café = 3;\n// � https://example.test\n");
+        assert_eq!(
+            fence.job.text,
+            "    let café = 3;\n// � https://example.test"
+        );
+        assert!(fence.links.is_empty());
+        assert!(
+            fence
+                .job
+                .sections
+                .iter()
+                .all(|s| s.format.background == Color32::TRANSPARENT)
+        );
     }
 
     #[test]

@@ -141,6 +141,7 @@ impl Chat {
         paths: Paths,
         settings: &crate::settings::Settings,
     ) -> Self {
+        crate::syntax::prewarm();
         settings.typography.store(ctx);
         ctx.options_mut(|options| options.zoom_with_keyboard = false);
         theme::install(ctx);

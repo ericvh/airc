@@ -275,9 +275,9 @@ The desktop client colours a fenced code block by the language named in the fenc
 
 - **Client only.** Nothing changes in the node, the formats, the daemon API, or the command line.
 - **Library.** Grammars and highlighting come from a maintained crate, added with its row in [dependencies.md](dependencies.md). Candidates: `syntect` with its pure-Rust regex backend, and `tree-sitter-highlight`. The client uses Syntect bundled grammars and the pure-Rust regex backend.
-- **Untrusted input.** The block and its info string are peer text. A background worker bounds block length, per-line length, queue size, and cache size. It checks a 20 ms budget after each line and falls back to plain code if the budget is exceeded. An unknown language or none is shown uncoloured. Highlighting never changes the characters shown, and the escaping of control and direction characters applies first.
+- **Untrusted input.** The block and its info string are peer text. A background worker bounds block length, per-line length, queue size, and cache size. It checks a 20 ms budget after each line, with 300 ms for the first block processed by each grammar to allow for lazy compilation. An unknown language or a block that exceeds the limits is shown in plain monospaced text. The same panel, language label, and copy control are available while highlighting is pending. Control and direction characters are escaped before display and copying.
 - **Theme.** Colours come from the client's palette in `theme.rs` and hold their contrast against the code block's background.
-- **Cost.** Compiled grammars are shared. The worker caches spans by language and displayed text, and only remeasures rows whose syntax is ready.
+- **Cost.** The startup worker loads the contexts for visible bundled grammars while idle. It primes matching rules for Rust, Python, JavaScript, and JSON with a trusted sample line. Queued messages take priority between grammars. The worker caches spans in memory by normalized language and displayed text. The timeline only refreshes rows whose syntax is ready.
 
 Open:
 

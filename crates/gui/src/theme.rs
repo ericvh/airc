@@ -180,15 +180,24 @@ pub(crate) fn role(role: airc_daemon::api::Role) -> &'static str {
 
 /// Keeps peer text inert, including bidirectional controls and line separators.
 pub(crate) fn literal(text: &str, multiline: bool) -> String {
-    if text
-        .bytes()
-        .all(|byte| (b' '..=b'~').contains(&byte) || (multiline && byte == b'\n'))
-    {
+    escape(text, multiline, false)
+}
+
+/// Keeps tabs and line breaks in code copied to the clipboard.
+pub(crate) fn code_text(text: &str) -> String {
+    escape(text, true, true)
+}
+
+fn escape(text: &str, multiline: bool, tabs: bool) -> String {
+    if text.bytes().all(|byte| {
+        (b' '..=b'~').contains(&byte) || (multiline && byte == b'\n') || (tabs && byte == b'\t')
+    }) {
         return text.to_owned();
     }
     let mut output = String::with_capacity(text.len());
     output.extend(text.chars().map(|c| match c {
         '\n' if multiline => '\n',
+        '\t' if tabs => '\t',
         '\n' | '\t' => ' ',
         '\u{00ad}'
         | '\u{061c}'
