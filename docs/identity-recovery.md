@@ -27,21 +27,24 @@ policy. The ID is the hash of the framed opening statement. The same hash
 suite identifies later records even when their operational key suite changes.
 A break of that hash requires a newly trusted anchor.
 
-Version 1 statements are canonical postcard values under the signing domain
-`airc/owner-history/v1`. Each transition binds the owner ID, predecessor ID,
-next sequence number, former key pair, and replacement key pair. Detached
-records carry the original statement and ordered endorsements. A record may
-occupy up to 128 KiB. A recovery policy contains up to eight distinct signers
-with a threshold of at least one. Every key is validated under its specified
-suite. Future channel key deliveries still require the replacement to prove
-possession of the decapsulation key. [Record codec and verifier](../crates/proto/src/owner.rs)
+Version 1 uses postcard. A record is a pair containing the original statement
+bytes and a list of endorsements sorted by public key. Each endorsement
+contains a signer and its signature under `airc/owner-history/v1`. The
+statement starts with the version byte and contains one of the variants
+below. Every transition binds the owner ID, predecessor ID, next sequence
+number, former key pair, and replacement key pair. A record may occupy up
+to 128 KiB. A recovery policy contains up to eight distinct signers with a
+threshold of at least one. The verifier applies the suite's structural checks
+to each key. Future channel key deliveries require a separate proof of
+decapsulation-key possession.
+[Record codec](../crates/proto/src/owner.rs) · [History verifier](../crates/proto/src/owner/history.rs)
 
-| Record | Required signing authority |
-|---|---|
-| Enrollment | Initial operational signer and enrolled recovery threshold |
-| Planned rotation | Former and replacement operational signers |
-| Recovery | Current recovery threshold and replacement operational signer |
-| Recovery policy update | Former and replacement operational signers, and both policy thresholds |
+| Postcard tag | Record | Required signing authority |
+|---|---|---|
+| 0 | Enrollment | Initial operational signer and enrolled recovery threshold |
+| 1 | Planned rotation | Former and replacement operational signers |
+| 2 | Recovery | Current recovery threshold and replacement operational signer |
+| 3 | Recovery policy update | Former and replacement operational signers, and both policy thresholds |
 
 Recovery records and policy updates also cite the last independently signed
 record and increment an independent sequence. Both retire the selected

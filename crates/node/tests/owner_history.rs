@@ -1,10 +1,10 @@
 //! Portable owner enrollment and resolution across independently verified paths.
 
-use airc_crypto::{Registry, SecretKey, SeededEntropy, SuiteId, suites};
+use airc_crypto::{Digest, Registry, SecretKey, SeededEntropy, SuiteId, suites};
 use airc_node::{OwnerConflict, OwnerResolution, resolve_owner};
 use airc_proto::owner::{
-    OwnerChange, OwnerEndorsement, OwnerId, OwnerKeys, OwnerLink, OwnerRecord, RecoveryLink,
-    RecoveryPolicy, VerifiedOwnerHistory,
+    OwnerChange, OwnerEndorsement, OwnerId, OwnerKeys, OwnerLink, OwnerRecord, OwnerRecordId,
+    RecoveryLink, RecoveryPolicy, VerifiedOwnerHistory,
 };
 use airc_proto::{Error, limits};
 
@@ -125,6 +125,36 @@ fn authority(history: &VerifiedOwnerHistory) -> RecoveryLink {
 }
 
 #[test]
+fn reads_the_original_v1_enrollment_and_recovery() {
+    // Frozen Classic records from the initial v1 implementation, signed with
+    // the deterministic Enrollment fixture and its replacement at seed 4.
+    let enrollment = include_bytes!("fixtures/owner-v1/enrollment.postcard");
+    let recovery = include_bytes!("fixtures/owner-v1/recovery.postcard");
+    let pin = OwnerId(OwnerRecordId(Digest::new(
+        suites::Classic::ID,
+        vec![
+            144, 130, 37, 176, 113, 33, 210, 146, 247, 187, 73, 36, 105, 217, 98, 37, 131, 187,
+            160, 139, 32, 8, 250, 78, 198, 85, 127, 51, 99, 8, 153, 6,
+        ],
+    )));
+    let head = OwnerRecordId(Digest::new(
+        suites::Classic::ID,
+        vec![
+            135, 15, 45, 183, 183, 63, 46, 135, 78, 115, 61, 67, 15, 187, 90, 204, 61, 25, 231,
+            106, 152, 145, 68, 94, 82, 254, 30, 207, 58, 87, 100, 190,
+        ],
+    ));
+    let records = [enrollment.as_slice(), recovery.as_slice()].map(|bytes| {
+        let record = OwnerRecord::from_bytes(bytes).unwrap();
+        assert_eq!(record.to_bytes().unwrap(), bytes);
+        record
+    });
+    let verified = VerifiedOwnerHistory::verify(&pin, &records, &Registry::default()).unwrap();
+    assert_eq!(verified.records(), &[pin.0.clone(), head]);
+    assert_eq!(verified.authority(), verified.records());
+}
+
+#[test]
 fn a_replayed_path_cannot_roll_back_an_accepted_successor() {
     let fixture = Enrollment::new();
     let root = fixture.verify(&[]).unwrap();
@@ -232,6 +262,42 @@ fn recovery_policy_requires_the_current_authority_and_cannot_fork_silently() {
     assert_eq!(
         fixture.verify(&[forged]),
         Err(Error::Invalid("insufficient owner endorsements"))
+    );
+    let former_only = sign(
+        &update,
+        [
+            &fixture.owner,
+            &new_owner,
+            &fixture.offline[0],
+            &fixture.offline[1],
+        ],
+        &fixture.registry,
+    );
+    assert_eq!(
+        fixture.verify(&[former_only]),
+        Err(Error::Invalid("insufficient owner endorsements"))
+    );
+    let mut reused = update.clone();
+    let OwnerChange::SetRecovery { replacement, .. } = &mut reused else {
+        unreachable!()
+    };
+    replacement.encapsulation = fixture.owner.keys.encapsulation.clone();
+    let reused = sign(
+        &reused,
+        [
+            &fixture.owner,
+            &new_owner,
+            &fixture.offline[0],
+            &fixture.offline[1],
+            &new_offline,
+        ],
+        &fixture.registry,
+    );
+    assert_eq!(
+        fixture.verify(&[reused]),
+        Err(Error::Invalid(
+            "replacement owner keys must be fresh and independent"
+        ))
     );
     let update = sign(
         &update,

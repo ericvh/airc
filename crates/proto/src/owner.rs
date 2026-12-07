@@ -1,6 +1,8 @@
 //! Detached owner enrollment, key transitions, and recovery proofs.
 
-use std::collections::BTreeSet;
+mod history;
+
+pub use history::VerifiedOwnerHistory;
 
 use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry, SecretKey, Signature, SuiteId};
 use serde::{Deserialize, Serialize};
@@ -243,7 +245,6 @@ impl OwnerRecord {
         policies: &[&RecoveryPolicy],
         registry: &Registry,
     ) -> Result<()> {
-        self.validate_proofs()?;
         let signed = |key: &PublicKey| {
             self.endorsements
                 .binary_search_by(|proof| proof.signer.cmp(key))
@@ -279,173 +280,4 @@ fn encode_statement(change: &OwnerChange) -> Result<Vec<u8>> {
 
 fn record_id(suite: SuiteId, input: &[u8], registry: &Registry) -> Result<OwnerRecordId> {
     Ok(OwnerRecordId(registry.get(suite)?.hash(&[input])))
-}
-
-/// The verified result of one portable history from a pinned enrollment.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct VerifiedOwnerHistory {
-    owner: OwnerId,
-    keys: OwnerKeys,
-    recovery: RecoveryPolicy,
-    records: Vec<OwnerRecordId>,
-    authority: Vec<OwnerRecordId>,
-}
-
-impl VerifiedOwnerHistory {
-    /// Verifies a complete path from `pin`, in predecessor order. Competing
-    /// paths must be reconciled before trusting the current keys.
-    pub fn verify(pin: &OwnerId, records: &[OwnerRecord], registry: &Registry) -> Result<Self> {
-        let (enrollment, updates) = records
-            .split_first()
-            .ok_or(Error::Invalid("empty owner history"))?;
-        let OwnerChange::Enroll { keys, recovery } = enrollment.statement()? else {
-            return Err(Error::Invalid("expected owner enrollment"));
-        };
-        let input = signing_input(DOMAIN, &enrollment.payload);
-        let hash_suite = keys.signing.suite;
-        let id = record_id(hash_suite, &input, registry)?;
-        if pin.0 != id {
-            return Err(Error::Invalid("owner enrollment does not match pin"));
-        }
-        keys.validate(registry)?;
-        recovery.validate(registry)?;
-        if recovery.includes(&keys.signing) {
-            return Err(Error::Invalid(
-                "owner signing and recovery keys must be independent",
-            ));
-        }
-        enrollment.verify_proofs(&input, &[&keys.signing], &[&recovery], registry)?;
-
-        let mut history = Self {
-            owner: pin.clone(),
-            keys,
-            recovery,
-            records: vec![id.clone()],
-            authority: vec![id],
-        };
-        let mut signing = BTreeSet::from([history.keys.signing.clone()]);
-        let mut encapsulation = BTreeSet::from([history.keys.encapsulation.clone()]);
-        let mut recovery_signers: BTreeSet<_> = history.recovery.signers.iter().cloned().collect();
-        for record in updates {
-            let input = signing_input(DOMAIN, &record.payload);
-            let id = record_id(hash_suite, &input, registry)?;
-            let replacement = match record.statement()? {
-                OwnerChange::Enroll { .. } => {
-                    return Err(Error::Invalid("repeated owner enrollment"));
-                }
-                OwnerChange::Rotate { link, replacement } => {
-                    history.check_link(&link)?;
-                    record.verify_proofs(
-                        &input,
-                        &[&history.keys.signing, &replacement.signing],
-                        &[],
-                        registry,
-                    )?;
-                    replacement
-                }
-                OwnerChange::Recover {
-                    link,
-                    authority,
-                    replacement,
-                } => {
-                    history.check_link(&link)?;
-                    history.check_authority(&authority)?;
-                    record.verify_proofs(
-                        &input,
-                        &[&replacement.signing],
-                        &[&history.recovery],
-                        registry,
-                    )?;
-                    history.authority.push(id.clone());
-                    replacement
-                }
-                OwnerChange::SetRecovery {
-                    link,
-                    authority,
-                    replacement,
-                    recovery,
-                } => {
-                    history.check_link(&link)?;
-                    history.check_authority(&authority)?;
-                    recovery.validate(registry)?;
-                    if recovery.signers.iter().any(|key| signing.contains(key)) {
-                        return Err(Error::Invalid(
-                            "owner signing and recovery keys must be independent",
-                        ));
-                    }
-                    record.verify_proofs(
-                        &input,
-                        &[&history.keys.signing, &replacement.signing],
-                        &[&history.recovery, &recovery],
-                        registry,
-                    )?;
-                    recovery_signers.extend(recovery.signers.iter().cloned());
-                    history.recovery = recovery;
-                    history.authority.push(id.clone());
-                    replacement
-                }
-            };
-            replacement.validate(registry)?;
-            if recovery_signers.contains(&replacement.signing)
-                || !signing.insert(replacement.signing.clone())
-                || !encapsulation.insert(replacement.encapsulation.clone())
-            {
-                return Err(Error::Invalid(
-                    "replacement owner keys must be fresh and independent",
-                ));
-            }
-            history.keys = replacement;
-            history.records.push(id);
-        }
-        Ok(history)
-    }
-
-    fn check_link(&self, link: &OwnerLink) -> Result<()> {
-        if link.owner != self.owner
-            || self.records.last() != Some(&link.previous)
-            || usize::try_from(link.sequence).ok() != Some(self.records.len())
-            || link.current != self.keys
-        {
-            return Err(Error::Invalid(
-                "owner transition does not extend its predecessor",
-            ));
-        }
-        Ok(())
-    }
-
-    fn check_authority(&self, link: &RecoveryLink) -> Result<()> {
-        if self.authority.last() != Some(&link.previous)
-            || usize::try_from(link.sequence).ok() != Some(self.authority.len())
-        {
-            return Err(Error::Invalid(
-                "owner recovery does not extend its authority",
-            ));
-        }
-        Ok(())
-    }
-
-    /// Stable enrollment pin this path verifies.
-    pub fn owner(&self) -> &OwnerId {
-        &self.owner
-    }
-
-    /// Active pair at the end of this path.
-    pub fn keys(&self) -> &OwnerKeys {
-        &self.keys
-    }
-
-    /// Current independent policy at the end of this path.
-    pub fn recovery(&self) -> &RecoveryPolicy {
-        &self.recovery
-    }
-
-    /// Statement IDs on this path, starting with enrollment.
-    pub fn records(&self) -> &[OwnerRecordId] {
-        &self.records
-    }
-
-    /// Independently authorized record IDs, starting with enrollment.
-    pub fn authority(&self) -> &[OwnerRecordId] {
-        &self.authority
-    }
 }
