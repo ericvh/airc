@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use airc_daemon::api::{self, Subchannel};
 use egui::{
     Align, Align2, CursorIcon, FontId, Id, Layout, Rect, RichText, Role, ScrollArea, Sense,
-    TextEdit, Ui, WidgetInfo, pos2, vec2,
+    TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use crate::daemon::{Group, Stream};
@@ -17,6 +17,7 @@ pub(crate) const JOIN: &str = "join-conversation";
 pub(crate) const DAEMON_STATUS: &str = "daemon-status";
 pub(crate) const IDENTITY_BUTTON: &str = "rail-identity";
 pub(crate) const RAIL_WIDTH: f32 = 65.0;
+const RAIL_AVATAR_SIZE: f32 = 36.0;
 mod inspector;
 pub(crate) use inspector::{InfoAction, Inspector};
 
@@ -65,88 +66,126 @@ pub(crate) fn rail(
     online: bool,
     me: Option<(&str, Option<&str>)>,
 ) -> Option<RailAction> {
+    const BRAND_SIZE: f32 = 34.0;
+    const ROW_HEIGHT: f32 = 50.0;
+    const ROWS: f32 = 7.0;
+    const BRAND_GAP: f32 = 12.0;
+
+    let spacing = ui.spacing().item_spacing.y;
+    let viewport_height = (ui.available_height() - RAIL_AVATAR_SIZE - spacing).max(0.0);
+    let full_height = BRAND_SIZE + BRAND_GAP + ROWS * (ROW_HEIGHT + spacing);
+    let (row_height, row_spacing, brand_gap) = if viewport_height < full_height {
+        (42.0, 2.0, 4.0)
+    } else {
+        (ROW_HEIGHT, spacing, BRAND_GAP)
+    };
+
     let mut action = None;
     ui.vertical_centered(|ui| {
-        let (badge, response) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-        brand(ui, badge);
-        response.on_hover_text("Agents In Real Conversation");
-        ui.add_space(12.0);
-        for (view, icon, label, id, badge) in [
-            (Scope::Home, Icon::Home, "Home", "rail-home", 0),
-            (Scope::Direct, Icon::Direct, "DMs", "rail-direct", 0),
-            (Scope::Unread, Icon::Unread, "Unread", "rail-unread", unread),
-        ] {
-            if icon
-                .destination(ui, Id::unique(id), label, scope == Some(view), badge)
-                .clicked()
-            {
-                action = Some(RailAction::Scope(view));
-            }
-        }
-        if Icon::Unread
-            .destination(
-                ui,
-                Id::unique("rail-activity"),
-                "Activity",
-                activity.0,
-                activity.1,
-            )
-            .clicked()
-        {
-            action = Some(RailAction::Activity);
-        }
-        if Icon::Bookmark
-            .destination(ui, Id::unique("rail-later"), "Later", later.0, later.1)
-            .on_hover_text("Saved messages and reminders")
-            .clicked()
-        {
-            action = Some(RailAction::Later);
-        }
-    });
-    ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+        ScrollArea::vertical()
+            .id_salt("rail-items")
+            .max_height(viewport_height)
+            .min_scrolled_height(0.0)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = row_spacing;
+                let top = ui.cursor().top();
+                let (badge, response) =
+                    ui.allocate_exact_size(Vec2::splat(BRAND_SIZE), Sense::hover());
+                brand(ui, badge);
+                response.on_hover_text("Agents In Real Conversation");
+                ui.add_space(brand_gap);
+                for (view, icon, label, id, badge) in [
+                    (Scope::Home, Icon::Home, "Home", "rail-home", 0),
+                    (Scope::Direct, Icon::Direct, "DMs", "rail-direct", 0),
+                    (Scope::Unread, Icon::Unread, "Unread", "rail-unread", unread),
+                ] {
+                    if icon
+                        .destination(
+                            ui,
+                            Id::unique(id),
+                            label,
+                            scope == Some(view),
+                            badge,
+                            row_height,
+                        )
+                        .clicked()
+                    {
+                        action = Some(RailAction::Scope(view));
+                    }
+                }
+                if Icon::Unread
+                    .destination(
+                        ui,
+                        Id::unique("rail-activity"),
+                        "Activity",
+                        activity.0,
+                        activity.1,
+                        row_height,
+                    )
+                    .clicked()
+                {
+                    action = Some(RailAction::Activity);
+                }
+                if Icon::Bookmark
+                    .destination(
+                        ui,
+                        Id::unique("rail-later"),
+                        "Later",
+                        later.0,
+                        later.1,
+                        row_height,
+                    )
+                    .on_hover_text("Saved messages and reminders")
+                    .clicked()
+                {
+                    action = Some(RailAction::Later);
+                }
+
+                // Keep the actions near the profile when there is room, and
+                // let them follow the destinations into the scroll area as it shrinks.
+                let actions_top = top + viewport_height - (2.0 * row_height + row_spacing);
+                ui.add_space((actions_top - ui.cursor().top()).max(0.0));
+                if ui
+                    .add_enabled_ui(online, |ui| {
+                        Icon::Join
+                            .destination(ui, Id::unique(JOIN), "Join", false, 0, row_height)
+                            .on_hover_text("Join a channel by invitation")
+                    })
+                    .inner
+                    .clicked()
+                {
+                    action = Some(RailAction::Conversation(NavAction::Join));
+                }
+                if let Some(next) = ui
+                    .add_enabled_ui(online, |ui| {
+                        let id = Id::unique(CREATE_MENU);
+                        let open = egui::Popup::is_id_open(ui.ctx(), id.with("popup"));
+                        let response = Icon::Compose
+                            .destination(ui, id, "New", open, 0, row_height)
+                            .on_hover_text("New conversation");
+                        egui::Popup::menu(&response)
+                            .show(|ui| {
+                                for (label, next) in [
+                                    ("New channel", NavAction::Create),
+                                    ("New direct message", NavAction::Direct),
+                                ] {
+                                    if ui.button(label).clicked() {
+                                        ui.close();
+                                        return Some(next);
+                                    }
+                                }
+                                None
+                            })
+                            .and_then(|response| response.inner)
+                    })
+                    .inner
+                {
+                    action = Some(RailAction::Conversation(next));
+                }
+            });
         if identity_button(ui, me).clicked() {
             action = Some(RailAction::Identity);
-        }
-        ui.add_space(3.0);
-        if let Some(next) = ui
-            .add_enabled_ui(online, |ui| {
-                // Drawn as the destinations above it are, with a menu.
-                let id = Id::unique(CREATE_MENU);
-                let open = egui::Popup::is_id_open(ui.ctx(), id.with("popup"));
-                let response = Icon::Compose
-                    .destination(ui, id, "New", open, 0)
-                    .on_hover_text("New conversation");
-                egui::Popup::menu(&response)
-                    .show(|ui| {
-                        for (label, next) in [
-                            ("New channel", NavAction::Create),
-                            ("New direct message", NavAction::Direct),
-                        ] {
-                            if ui.button(label).clicked() {
-                                ui.close();
-                                return Some(next);
-                            }
-                        }
-                        None
-                    })
-                    .and_then(|response| response.inner)
-            })
-            .inner
-        {
-            action = Some(RailAction::Conversation(next));
-        }
-        // Joining enters a conversation someone else made: it is not one
-        // of the things "New" makes.
-        if ui
-            .add_enabled_ui(online, |ui| {
-                Icon::Join
-                    .destination(ui, Id::unique(JOIN), "Join", false, 0)
-                    .on_hover_text("Join a channel by invitation")
-            })
-            .inner
-            .clicked()
-        {
-            action = Some(RailAction::Conversation(NavAction::Join));
         }
     });
     action
@@ -185,7 +224,7 @@ fn brand(ui: &Ui, badge: Rect) {
 
 /// The local identity's avatar and status, which opens the profile.
 fn identity_button(ui: &mut Ui, me: Option<(&str, Option<&str>)>) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(RAIL_AVATAR_SIZE), Sense::hover());
     let sense = if me.is_some() {
         Sense::click()
     } else {
