@@ -57,7 +57,10 @@ scripts/package-macos.sh
   `APPLE_API_KEY_PATH` are set.
 - Finder lays out the image's window and needs the Automation permission
   for the terminal. Without it the image has Finder's default layout.
-- The bundle has no icon.
+- The icon is `crates/gui/assets/icon/airc.icns` in the bundle and
+  `airc-512.png` on the window and the Dock. `scripts/render-icon.py`
+  draws both; the shapes and colours are constants at its top. It needs
+  `rsvg-convert`, `iconutil`, Pillow, and NumPy.
 
 ### Typography
 

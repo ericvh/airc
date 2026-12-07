@@ -70,6 +70,7 @@ print(json.dumps({
     "binariesDir": os.path.join(root, "target", "release"),
     "binaries": [{"path": "airc-gui", "main": True}],
     "outDir": os.path.join(root, "target", "packager"),
+    "icons": [os.path.join(root, "crates", "gui", "assets", "icon", "airc.icns")],
     "macos": {"signingIdentity": os.environ["IDENTITY"], "minimumSystemVersion": "11.0"},
 }, indent=2))
 EOF

@@ -30,7 +30,8 @@ fn main() -> eframe::Result {
     }
     let viewport = egui::ViewportBuilder::default()
         .with_inner_size(settings.window.size())
-        .with_min_inner_size(Window::MIN.size());
+        .with_min_inner_size(Window::MIN.size())
+        .with_icon(icon());
     // The window controls sit in the toolbar, which also moves the window.
     #[cfg(target_os = "macos")]
     let viewport = viewport
@@ -70,6 +71,13 @@ fn main() -> eframe::Result {
             }))
         }),
     )
+}
+
+/// The icon of the window and, on macOS, of the Dock. Without it eframe
+/// shows its own, even in the bundle.
+fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/airc-512.png"))
+        .expect("the bundled icon is a valid PNG")
 }
 
 fn fail<T>(error: &dyn std::fmt::Display) -> T {
@@ -223,6 +231,12 @@ impl eframe::App for Native {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn icon_is_square() {
+        let icon = icon();
+        assert_eq!((icon.width, icon.height), (512, 512));
+    }
 
     #[test]
     fn frames_begin_at_most_120_times_a_second() {
