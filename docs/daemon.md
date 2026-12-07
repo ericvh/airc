@@ -513,6 +513,18 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `invalid_settings` | A settings file is malformed, of another version, or does not combine with the options given | No |
 | `not_initialized`, `already_initialized`, `state_directory`, `daemon_failed`, `invalid_request`, `internal` | Setup and internal failures | No |
 
+## Local daemon discovery
+
+A running daemon registers its state directory, primary identity, and process
+ID in the user's `airc/running-v1` directory under the platform state location.
+On macOS this is `~/Library/Application Support/airc/running-v1`. The daemon
+removes its own registration at shutdown. The GUI probes the registered Unix
+sockets or Windows named pipes with a bounded status request and ignores
+unreachable or mismatched records. The registry is per user and is independent
+of the state directory chosen for an individual daemon. The GUI also accepts
+a manually selected directory. This discovery stays on the current machine;
+`--discover-lan` advertises peer sync addresses.
+
 ## Local API
 
 The local connection uses the same response format as `--json`. A client

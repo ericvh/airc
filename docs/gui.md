@@ -7,7 +7,7 @@ daemon built from the same revision. Without `--state-dir`, the GUI uses the dae
 [normal state directory](daemon.md). It retries the local socket automatically.
 The toolbar's status button reads **Connected** or **Offline**. It opens the
 [daemon window](#daemon-window) and retries the socket. Its **Connections**
-tab switches the workspace to another local daemon.
+tab switches the workspace to another local daemon or a saved SSH target.
 On macOS the window has no title bar: its controls sit at the toolbar's left
 edge, and dragging or double-clicking the empty toolbar moves or zooms the
 window.
@@ -96,6 +96,7 @@ The client checks `gui.yaml` before opening its window.
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | No version, or a version that is not an integer | Stops with a message on stderr. |
 
+- Version 6 added `ssh_connections`, named targets with a remote socket and pinned identity.
 - Version 5 added `daemon_directories`, the recently selected local state directories.
 - Version 4 added `preferences.quick_reactions`.
 - Give an older build a separate `--state-dir` to keep its settings independent.
@@ -398,15 +399,34 @@ holds no `keys.json`.
   `airc` beside the client's executable, else `~/.local/bin/airc`, else the
   first on `$PATH`, `~/.cargo/bin`, `/opt/homebrew/bin`, and
   `/usr/local/bin`.
-- **Connections** shows the current state directory and the connected
-  identity. Choose another initialized AiRC state directory by its path or
-  with **Choose folder…**. The launcher directory and recent selections are
-  available here. The original launch directory is used again when restarting
-  the GUI. Changing the selection connects the workspace to that directory's
-  local socket or named pipe and acts as the daemon's own identity alongside
-  its agents. Both daemons can keep running as the GUI switches. Unsent drafts
-  stay in this window for their source directory and identity. The active
-  daemon's settings and service controls follow the selection.
+- **Connections** shows the current target and identity. **Running on this
+  machine** lists daemons that answer a local status check. Use **Refresh**
+  to check again. The launcher directory and recent selections are also
+  available. Enter an initialized state directory or use **Choose folder…**
+  to connect directly. [Local discovery](daemon.md#local-daemon-discovery)
+- **Direct peers on LAN or VPN** copies the selected daemon's direct address
+  and accepts an address copied from another daemon. **Add direct peer** saves
+  its direct routes on the selected daemon and starts syncing. Change both
+  daemons' network settings to disable relays for direct-only sync. On a local
+  workspace, **Direct-only settings…** selects **None** for relays and enables
+  **Direct paths** in the Network tab. Save the settings and restart the daemon
+  to apply them.
+- On macOS and Linux, **Add SSH connection…** takes a name, an OpenSSH host
+  alias or `user@host`, an absolute remote `daemon.sock` path, and the complete
+  AiRC identity key shown by `airc --state-dir DIR daemon status` on the
+  remote host. Set up and verify ordinary SSH access first. AiRC uses the
+  host key already trusted by OpenSSH and batch authentication. A successful
+  connection is saved under `ssh_connections` in the launcher's `gui.yaml`.
+  Select its name again to reconnect.
+- SSH forwards the remote socket to a private temporary Unix socket. Each API
+  connection checks the daemon's primary identity over SSH before allowing
+  regular requests. A failed check leaves the current workspace selected.
+  Remote workspaces use the launcher's GUI preferences and show remote daemon
+  status. Service controls and network configuration apply to local targets.
+- Selecting a daemon acts as its own identity alongside its agents. Both daemons
+  can keep running as the GUI switches. Unsent drafts stay in this window for
+  their source connection and identity. A new GUI launch opens the original
+  launch directory.
 - **Status** lists the peers connected, channels, relays, API version, state
   directory, log, command, and endpoint key, then the state of the
   [service](daemon.md#service-macos). **Start** runs `airc service start`,

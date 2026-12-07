@@ -7,7 +7,7 @@ use airc_daemon::state::Paths;
 use egui::{Context, Ui};
 
 use crate::attachment::{self, Destination};
-use crate::daemon::{Anchor, Details, Group, Query, Stream, Worker, Workspace};
+use crate::daemon::{Anchor, Details, Endpoint, Group, Query, Stream, Worker, Workspace};
 use crate::dialog::{Dialog, Retry};
 use crate::discovery::Finder;
 use crate::panels::{Inspector, Scope, Sidebar};
@@ -37,6 +37,7 @@ pub struct Chat {
     ctx: Context,
     paths: Paths,
     connections: Connections,
+    remote: Option<crate::ssh::Tunnel>,
     preferences: Preferences,
     /// Whether the window could be seen when last asked.
     visible: bool,
@@ -144,28 +145,44 @@ impl Chat {
         paths: Paths,
         settings: &crate::settings::Settings,
     ) -> Self {
+        Self::session(ctx, paths, settings, None)
+    }
+
+    fn session(
+        ctx: &Context,
+        paths: Paths,
+        settings: &crate::settings::Settings,
+        remote: Option<crate::ssh::Tunnel>,
+    ) -> Self {
         crate::syntax::prewarm();
         settings.typography.store(ctx);
         ctx.options_mut(|options| options.zoom_with_keyboard = false);
         theme::install(ctx);
         let mut app = App::default();
-        if let Err(error) = crate::forge::Links::install(ctx, &paths.dir) {
+        if remote.is_some() {
+            crate::forge::Links::clear(ctx);
+        } else if let Err(error) = crate::forge::Links::install(ctx, &paths.dir) {
             app.note = Some((literal(&error, false), true));
         }
         let preferences = settings.preferences.clone();
         preferences.clone().store(ctx);
         // A state directory without an identity is set up first.
-        if !cfg!(test) && !paths.keys().is_file() {
-            app.daemon = Some(DaemonPane::new(ctx, &paths));
+        if !cfg!(test) && remote.is_none() && !paths.keys().is_file() {
+            app.daemon = Some(DaemonPane::new(ctx, &paths, None));
         }
-        let worker = Worker::start(ctx.clone(), paths.clone())
+        let endpoint = remote
+            .as_ref()
+            .map(|tunnel| tunnel.endpoint.clone())
+            .unwrap_or_else(|| Endpoint::local(paths.clone()));
+        let worker = Worker::start(ctx.clone(), endpoint)
             .map_err(|error| app.connection_error = Some(error.to_string()))
             .ok();
         Self {
             app,
             ctx: ctx.clone(),
-            connections: Connections::new(paths.clone(), settings.daemon_directories.clone()),
+            connections: Connections::new(paths.clone(), settings),
             paths,
+            remote,
             preferences,
             visible: true,
             worker,
@@ -203,10 +220,14 @@ impl Chat {
         while let Some(event) = self.worker.as_ref().and_then(|w| w.events.try_recv().ok()) {
             self.handle(event);
         }
+        self.poll_ssh_connection();
         self.desktop_shortcut(ui);
         let actions = self.paint_workspace(ui, ctx);
         for action in actions {
-            let switches_daemon = matches!(action, actions::Action::SwitchDaemon(_));
+            let switches_daemon = matches!(
+                action,
+                actions::Action::SwitchDaemon(_) | actions::Action::ConnectSsh(_)
+            );
             self.act(action);
             // Remaining actions were painted for the old connection.
             if switches_daemon {

@@ -24,6 +24,9 @@ pub struct Settings {
     /// Other local daemon state directories selected from this launcher's window.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub daemon_directories: Vec<PathBuf>,
+    /// Named SSH endpoints and their pinned AiRC identities.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ssh_connections: Vec<crate::SshProfile>,
 }
 
 /// The version a file states. [`Settings::VERSION`] by default.
@@ -90,10 +93,10 @@ impl Window {
 
 impl Settings {
     /// Version of `gui.yaml`.
-    pub const VERSION: u32 = 5;
+    pub const VERSION: u32 = 6;
 
     /// One step per earlier version, from 1 on. Each addition has a default.
-    const UPGRADES: &[Upgrade] = &[|_| {}, |_| {}, |_| {}, |_| {}];
+    const UPGRADES: &[Upgrade] = &[|_| {}, |_| {}, |_| {}, |_| {}, |_| {}];
 
     /// Reads `gui.yaml` without changing it. An absent file gives the defaults.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
@@ -150,7 +153,7 @@ mod tests {
         settings.save(&paths).unwrap();
         assert_eq!(
             std::fs::read_to_string(paths.gui_settings()).unwrap(),
-            "version: 5\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n"
+            "version: 6\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n"
         );
         assert_eq!(Settings::load(&paths).unwrap(), settings);
     }
@@ -177,11 +180,13 @@ mod tests {
         let second = "version: 2\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n";
         let third = "version: 3\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\ntypography:\n  size: 19.0\n";
         let fourth = third.replacen("version: 3", "version: 4", 1);
+        let fifth = third.replacen("version: 3", "version: 5", 1);
         for (version, text, pictures) in [
             (1, first, true),
             (2, second, false),
             (3, third, false),
             (4, fourth.as_str(), false),
+            (5, fifth.as_str(), false),
         ] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             let backup = paths.dir.join(format!("gui.yaml.v{version}"));
@@ -189,6 +194,7 @@ mod tests {
             assert_eq!(settings.version, Version(Settings::VERSION));
             assert_eq!(settings.window, Window::of([900.0, 700.0]));
             assert!(settings.daemon_directories.is_empty());
+            assert!(settings.ssh_connections.is_empty());
             assert_eq!(settings.preferences.pictures, pictures);
             assert_eq!(
                 settings.preferences.clock,
@@ -218,7 +224,7 @@ mod tests {
             assert_eq!(Settings::open(&paths).unwrap(), settings);
             assert_eq!(std::fs::read(&backup).unwrap(), text.as_bytes());
             let saved = std::fs::read_to_string(paths.gui_settings()).unwrap();
-            assert!(saved.starts_with("version: 5\n"), "{saved}");
+            assert!(saved.starts_with("version: 6\n"), "{saved}");
             assert_eq!(Settings::open(&paths).unwrap(), settings);
             assert_eq!(
                 std::fs::read_to_string(paths.gui_settings()).unwrap(),
@@ -233,7 +239,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
         let before = Settings::load(&paths).unwrap();
-        let text = "version: 6\nwindow:\n  width: 900\nlayout: wide\n";
+        let text = "version: 7\nwindow:\n  width: 900\nlayout: wide\n";
         std::fs::write(paths.gui_settings(), text).unwrap();
         for error in [
             Settings::load(&paths).unwrap_err(),
@@ -245,8 +251,8 @@ mod tests {
                 error,
                 Error::NewerVersion {
                     path,
-                    found: 6,
-                    supported: 5,
+                    found: 7,
+                    supported: 6,
                 } if path == paths.gui_settings()
             ));
         }
@@ -260,7 +266,7 @@ mod tests {
     fn a_field_update_uses_the_latest_file_and_skips_unchanged_settings() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
-        let current = "# keep this comment\r\nversion: 5\r\nwindow:\r\n  width: 900\r\ntypography:\r\n  size: .nan\r\n";
+        let current = "# keep this comment\r\nversion: 6\r\nwindow:\r\n  width: 900\r\ntypography:\r\n  size: .nan\r\n";
         std::fs::write(paths.gui_settings(), current).unwrap();
         assert_eq!(Settings::open(&paths).unwrap().window.width, 900);
         Settings::update(&paths, |settings| settings.window.width = 900).unwrap();

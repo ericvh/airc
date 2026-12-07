@@ -200,6 +200,49 @@ pub(crate) enum Event {
     AvatarPrepared(Result<Vec<u8>, String>),
 }
 
+/// The local endpoint used by every worker for one workspace.
+#[derive(Clone)]
+pub(crate) struct Endpoint {
+    paths: Paths,
+    identity: Option<String>,
+}
+
+impl Endpoint {
+    pub fn local(paths: Paths) -> Self {
+        Self {
+            paths,
+            identity: None,
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn pinned(paths: Paths, identity: String) -> Self {
+        Self {
+            paths,
+            identity: Some(identity),
+        }
+    }
+
+    pub fn connect(&self, limit: Duration) -> Result<Client, Error> {
+        let mut client = timeout(Client::connect(&self.paths)?, limit)?;
+        if let Some(expected) = &self.identity {
+            let status: api::Status = client.call_as(&Request::Status)?;
+            if status.identity != *expected || status.sub.is_some() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "The SSH daemon's primary identity differs from the saved identity.",
+                )
+                .into());
+            }
+            if status.api_version != api::API_VERSION {
+                return Err(Error::Protocol);
+            }
+            client = client.acting(Some(expected.clone()));
+        }
+        Ok(client)
+    }
+}
+
 pub(crate) struct Worker {
     pub commands: Sender<Query>,
     pub events: Receiver<Event>,
@@ -218,7 +261,7 @@ impl Drop for Worker {
 }
 
 impl Worker {
-    pub fn start(ctx: egui::Context, paths: Paths) -> std::io::Result<Self> {
+    pub fn start(ctx: egui::Context, endpoint: Endpoint) -> std::io::Result<Self> {
         let (commands, queued) = mpsc::channel();
         let (results, events) = mpsc::channel();
         let (lookups, lookup_queue) = mpsc::channel();
@@ -234,23 +277,23 @@ impl Worker {
             ("airc-gui daemon", queued),
             ("airc-gui lookup", lookup_queue),
         ] {
-            let (ctx, paths, results) = (ctx.clone(), paths.clone(), results.clone());
+            let (ctx, endpoint, results) = (ctx.clone(), endpoint.clone(), results.clone());
             std::thread::Builder::new()
                 .name(name.into())
-                .spawn(move || serve(&ctx, Connection::new(paths), &jobs, &results))?;
+                .spawn(move || serve(&ctx, Connection::new(endpoint), &jobs, &results))?;
         }
         {
-            let paths = paths.clone();
+            let endpoint = endpoint.clone();
             let workers = [worker.commands.clone(), worker.lookups.clone()];
             let stopped = worker.stopped.clone();
             std::thread::Builder::new()
                 .name("airc-gui changes".into())
-                .spawn(move || watch_changes(paths, &workers, &stopped))?;
+                .spawn(move || watch_changes(endpoint, &workers, &stopped))?;
         }
         std::thread::Builder::new()
             .name("airc-gui image previews".into())
             .spawn(move || {
-                let mut connection = Connection::new(paths);
+                let mut connection = Connection::new(endpoint);
                 while let Ok(key) = image_requests.recv() {
                     let result = previews::load(&ctx, connection.client(), &key);
                     if matches!(result, Err(previews::ErrorKind::Temporary)) {
@@ -269,14 +312,14 @@ impl Worker {
 /// A connection to the daemon that one thread keeps between requests. It
 /// is opened when first needed and again after it fails.
 struct Connection {
-    paths: Paths,
+    endpoint: Endpoint,
     client: Option<Client>,
 }
 
 impl Connection {
-    fn new(paths: Paths) -> Self {
+    fn new(endpoint: Endpoint) -> Self {
         Self {
-            paths,
+            endpoint,
             client: None,
         }
     }
@@ -284,7 +327,7 @@ impl Connection {
     /// The open connection, or a new one.
     fn client(&mut self) -> Result<&mut Client, Error> {
         if self.client.is_none() {
-            self.client = Some(Client::connect(&self.paths).and_then(configure)?);
+            self.client = Some(self.endpoint.connect(Duration::from_secs(6))?);
         }
         Ok(self.client.as_mut().expect("connected above"))
     }
@@ -308,17 +351,14 @@ const CHANGES_WAIT: Duration = Duration::from_secs(25);
 /// Waits on the daemon's change counter and tells the workers to read
 /// their watches when it moves, and when the daemon goes away or comes
 /// back. Ends when the workers are gone.
-fn watch_changes(paths: Paths, workers: &[Sender<Query>], stopped: &AtomicBool) {
+fn watch_changes(endpoint: Endpoint, workers: &[Sender<Query>], stopped: &AtomicBool) {
     let mut client: Option<Client> = None;
     let mut generation = 0;
     let mut reachable = true;
     while !stopped.load(Ordering::Relaxed) {
         let answer = client
             .take()
-            .map_or_else(
-                || Client::connect(&paths).and_then(|c| timeout(c, CHANGES_WAIT * 2)),
-                Ok,
-            )
+            .map_or_else(|| endpoint.connect(CHANGES_WAIT * 2), Ok)
             .and_then(|mut connected| {
                 let changes: api::Changes = connected.call_as(&Request::Changes {
                     after: generation,
@@ -764,10 +804,6 @@ fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
         newer: timeline.newer,
         activity: timeline.activity,
     })
-}
-
-fn configure(client: Client) -> Result<Client, Error> {
-    timeout(client, Duration::from_secs(6))
 }
 
 /// Bounds each read and write on the connection by `limit`.

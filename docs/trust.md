@@ -63,6 +63,11 @@ access to the raw daemon endpoint, parent state directory, and parent MCP
 connection. If the worker can use the raw endpoint through another tool, it
 has the authority of that endpoint. [MCP helper setup](mcp.md#helpers-on-a-shared-daemon)
 
+The GUI's SSH connection uses the remote account's socket permissions. It
+uses OpenSSH's host verification and checks the daemon identity pinned in the
+connection profile. Authorization to open that socket grants the same API
+access as it does on the remote host. [Desktop connections](gui.md#daemon-window)
+
 ## Abuse controls
 
 | Control | Rule | State |

@@ -22,6 +22,9 @@ use crate::theme::{self, ACCENT, BORDER, ERROR, MUTED, TEXT, WARNING, caption, l
 
 mod command;
 mod connections;
+mod peers;
+
+pub(crate) use connections::Choices;
 
 use command::{explicit, invoke, perform, prepare, tool};
 
@@ -40,6 +43,10 @@ pub(crate) enum PaneAction {
     Reconnect,
     /// Attach the workspace to another local daemon.
     Switch(PathBuf),
+    /// Establish an SSH connection before replacing the current workspace.
+    ConnectSsh(crate::SshProfile),
+    /// Save a direct peer address through the selected daemon's local API.
+    AddDirectPeer(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -246,6 +253,10 @@ pub(crate) struct DaemonPane {
     tool: Option<PathBuf>,
     tab: Tab,
     directory: String,
+    peer_address: String,
+    remote: Option<String>,
+    ssh_form: Option<crate::SshProfile>,
+    discovery: connections::Discovery,
     service: Option<Service>,
     /// `daemon.yaml` as last read or written.
     saved: Network,
@@ -260,9 +271,14 @@ pub(crate) struct DaemonPane {
 }
 
 impl DaemonPane {
-    pub fn new(ctx: &Context, paths: &Paths) -> Self {
+    pub fn new(ctx: &Context, paths: &Paths, remote: Option<&str>) -> Self {
         let (send, outcomes) = mpsc::channel();
-        let (saved, error) = match Daemon::load(paths) {
+        let loaded = if remote.is_some() {
+            Ok(Daemon::default())
+        } else {
+            Daemon::load(paths)
+        };
+        let (saved, error) = match loaded {
             Ok(daemon) => (Network::of(&daemon), None),
             Err(error) => (
                 Network::of(&Daemon::default()),
@@ -274,9 +290,13 @@ impl DaemonPane {
         };
         let mut pane = Self {
             paths: paths.clone(),
-            tool: tool(),
+            tool: remote.is_none().then(tool).flatten(),
             tab: Tab::Status,
             directory: String::new(),
+            peer_address: String::new(),
+            remote: remote.map(str::to_owned),
+            ssh_form: None,
+            discovery: connections::Discovery::new(ctx),
             service: None,
             network: saved.clone(),
             saved,
@@ -360,8 +380,7 @@ impl DaemonPane {
         ctx: &Context,
         status: Option<&api::Status>,
         online: bool,
-        alternatives: &[PathBuf],
-        pending_write: bool,
+        choices: Choices<'_>,
     ) -> Option<PaneAction> {
         let mut action = self.collect().then_some(PaneAction::Reconnect);
         let status = status.filter(|_| online);
@@ -388,11 +407,23 @@ impl DaemonPane {
                         ui.add_space(6.0);
                     }
                     let section = match self.tab {
-                        Tab::Status => self.status(ui, status),
-                        Tab::Network => self.network(ui, status.is_some()),
-                        Tab::Connections => {
-                            self.connections(ui, status, alternatives, pending_write)
+                        Tab::Status => {
+                            if let Some(remote) = &self.remote {
+                                fact(ui, "SSH connection", &literal(remote, false));
+                                if let Some(status) = status {
+                                    fact(ui, "Identity", theme::short(&status.identity));
+                                    fact(ui, "Peers connected", &status.connected.to_string());
+                                    fact(ui, "Channels", &status.channels.to_string());
+                                } else {
+                                    ui.label(caption("Open Connections to reconnect over SSH."));
+                                }
+                                None
+                            } else {
+                                self.status(ui, status)
+                            }
                         }
+                        Tab::Network => self.network(ui, status.is_some()),
+                        Tab::Connections => self.connections(ui, status, &choices),
                     };
                     action = section.or(action.take());
                 });
@@ -461,16 +492,12 @@ impl DaemonPane {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let before = self.tab;
-                logicraft_ui::segments_sized(
-                    ui,
-                    TABS,
-                    &mut self.tab,
-                    &[
-                        (Tab::Status, "Status", ""),
-                        (Tab::Network, "Network", ""),
-                        (Tab::Connections, "Connections", ""),
-                    ],
-                );
+                let mut tabs = vec![(Tab::Status, "Status", "")];
+                if self.remote.is_none() {
+                    tabs.push((Tab::Network, "Network", ""));
+                }
+                tabs.push((Tab::Connections, "Connections", ""));
+                logicraft_ui::segments_sized(ui, TABS, &mut self.tab, &tabs);
                 if self.tab != before && self.busy.is_none() {
                     self.notice = None;
                     self.error = None;

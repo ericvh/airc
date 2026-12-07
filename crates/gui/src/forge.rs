@@ -49,7 +49,7 @@ impl Links {
     const NAME: &'static str = "forge-links.json";
 
     pub(crate) fn install(ctx: &Context, dir: &Path) -> Result<(), String> {
-        ctx.data_mut(|data| data.remove::<Arc<Self>>(Self::id()));
+        Self::clear(ctx);
         let path = dir.join(Self::NAME);
         let file = match std::fs::read(&path) {
             Ok(bytes) => bytes,
@@ -66,6 +66,10 @@ impl Links {
         sub.and_then(|sub| links.subchannels.get(&(channel.to_owned(), sub.to_owned())))
             .or_else(|| links.channels.get(channel))
             .cloned()
+    }
+
+    pub(crate) fn clear(ctx: &Context) {
+        ctx.data_mut(|data| data.remove::<Arc<Self>>(Self::id()));
     }
 
     fn id() -> Id {

@@ -42,6 +42,8 @@ pub(super) enum Action {
     Reconnect,
     Daemon,
     SwitchDaemon(std::path::PathBuf),
+    ConnectSsh(crate::SshProfile),
+    AddDirectPeer(String),
     CloseDaemon,
 }
 
@@ -57,6 +59,7 @@ pub(super) enum PendingWrite {
     Dialog,
     Subchannel(String),
     Direct(String),
+    DirectPeer,
     Profile,
 }
 
@@ -449,7 +452,11 @@ impl Chat {
             }
             Action::Reconnect => self.workspace_poll.invalidate(),
             Action::Daemon => {
-                self.app.daemon = Some(DaemonPane::new(&self.ctx, &self.paths));
+                let remote = self
+                    .remote
+                    .as_ref()
+                    .map(|tunnel| tunnel.profile.name.as_str());
+                self.app.daemon = Some(DaemonPane::new(&self.ctx, &self.paths, remote));
                 self.workspace_poll.invalidate();
             }
             Action::SwitchDaemon(directory) => {
@@ -459,7 +466,20 @@ impl Chat {
                     pane.connection_error(&error);
                 }
             }
-            Action::CloseDaemon => self.app.daemon = None,
+            Action::ConnectSsh(profile) => {
+                if let Err(error) = self.connect_ssh(profile)
+                    && let Some(pane) = &mut self.app.daemon
+                {
+                    pane.connection_error(&error);
+                }
+            }
+            Action::AddDirectPeer(addr) => {
+                self.begin_write(Request::PeerAdd { addr }, PendingWrite::DirectPeer);
+            }
+            Action::CloseDaemon => {
+                self.app.daemon = None;
+                self.connections.connecting = None;
+            }
         }
     }
 
@@ -494,6 +514,15 @@ impl Chat {
                     self.app.drafts.entry(destination).or_default().error =
                         Some(error_text(&error));
                 }
+            }
+            return;
+        }
+        if matches!(target, PendingWrite::DirectPeer) {
+            self.workspace_poll.invalidate();
+            if let Some(pane) = &mut self.app.daemon {
+                pane.peer_added(result.map(|_| ()).map_err(|error| error_text(&error)));
+            } else if let Err(error) = result {
+                self.app.note = Some((error_text(&error), true));
             }
             return;
         }

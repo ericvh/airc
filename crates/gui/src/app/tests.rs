@@ -790,6 +790,10 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     };
     let first_draft = screen.chat.app.drafts.entry(destination(&first_channel));
     first_draft.or_default().text = "Draft for the first identity".into();
+    let discovered = airc_daemon::discovery::running().unwrap();
+    assert!(discovered.iter().any(|daemon| {
+        daemon.directory == second.dir && daemon.identity == second_status.identity
+    }));
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
     screen.click("Connections");
     screen.click("Path to an AiRC state directory");
@@ -859,13 +863,223 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
 
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
     screen.click("Connections");
-    screen.click(&first.dir.display().to_string());
+    let home = first.dir.display().to_string();
+    let row = screen.wait_for_label(&home, |label, _| {
+        label == home
+            || label
+                .strip_prefix(&home)
+                .is_some_and(|suffix| suffix.starts_with(" · "))
+    });
+    screen.click_at(row);
     screen.until("Draft for the first identity");
     let settings = crate::settings::Settings::load(&first).unwrap();
     assert_eq!(
         settings.daemon_directories.as_slice(),
         std::slice::from_ref(&second.dir),
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn ssh_connection_pins_the_daemon_and_leaves_the_local_session_on_mismatch() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+
+    let fixture = Fixture::new(3);
+    let local = fixture.state("local");
+    let remote = fixture.state("remote");
+    let local_api = fixture.start(&local);
+    let remote_api = fixture.start(&remote);
+    let local_status: Status = local_api.call_as(&Request::Status).unwrap();
+    let remote_status: Status = remote_api.call_as(&Request::Status).unwrap();
+    let channel: api::Channel = remote_api
+        .call_as(&Request::ChannelCreate {
+            name: "Remote workspace".into(),
+            observers: Vec::new(),
+            max_hops: None,
+            sub_ttl_ms: None,
+            max_subs: None,
+            idem: None,
+        })
+        .unwrap();
+
+    // On ordinary test runs, a disposable helper maps the requested local
+    // socket to the real fixture daemon. An SSH executable configured for
+    // the loopback host can exercise the same test with actual forwarding.
+    let program = std::env::var_os("AIRC_TEST_SSH").map_or_else(
+        || {
+            let script = fixture.root.path().join("ssh-fixture");
+            std::fs::write(
+                &script,
+                r#"#!/bin/sh
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = "-L" ]; then
+        shift
+        /bin/ln -s "${1#*:}" "${1%%:*}" || exit 1
+        exec /bin/sleep 30
+    fi
+    shift
+done
+exit 1
+"#,
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+            script
+        },
+        PathBuf::from,
+    );
+    let profile = crate::SshProfile {
+        name: "Agent workstation".into(),
+        host: "airc-test".into(),
+        socket: remote.socket().to_str().unwrap().into(),
+        identity: remote_status.identity.clone(),
+    }
+    .checked()
+    .unwrap();
+
+    let mut screen = Screen::new(&local);
+    screen.until("Connected");
+    let wrong = crate::SshProfile {
+        identity: local_status.identity.clone(),
+        ..profile.clone()
+    };
+    let result = crate::ssh::Tunnel::start(wrong, &program);
+    assert!(matches!(result, Err(error) if error.contains("differs from the saved identity")));
+    let (send, receive) = mpsc::channel();
+    screen.chat.connections.connecting = Some(receive);
+    send.send(Err("Mismatched identity".into())).unwrap();
+    screen.paint(Vec::new());
+    assert!(screen.chat.remote.is_none());
+    assert_eq!(
+        screen
+            .chat
+            .app
+            .workspace
+            .as_ref()
+            .unwrap()
+            .identity
+            .identity,
+        local_status.identity
+    );
+
+    let tunnel = crate::ssh::Tunnel::start(profile.clone(), &program).unwrap();
+    let (send, receive) = mpsc::channel();
+    screen.chat.connections.connecting = Some(receive);
+    send.send(Ok(tunnel)).unwrap();
+    screen.until("Message #Remote workspace");
+    assert_eq!(
+        screen
+            .chat
+            .app
+            .workspace
+            .as_ref()
+            .unwrap()
+            .identity
+            .identity,
+        remote_status.identity
+    );
+    let draft = screen.chat.app.drafts.entry(Destination {
+        stream: Stream::main(channel.channel.clone()),
+        reply_to: None,
+    });
+    draft.or_default().text = "Written through the SSH connection".into();
+    screen.click_control(Id::unique("send-message"));
+    screen.wait_for("the remote daemon's acknowledgment", |screen| {
+        screen
+            .chat
+            .app
+            .timeline
+            .page
+            .as_ref()?
+            .items
+            .iter()
+            .any(|message| message.text == "Written through the SSH connection")
+            .then_some(())
+    });
+    let history: api::HistoryPage = remote_api
+        .call_as(&Request::MessageHistory {
+            channel: channel.channel,
+            sub: None,
+            before: None,
+            limit: Some(20),
+        })
+        .unwrap();
+    assert!(history.items.iter().any(|message| {
+        message.text == "Written through the SSH connection"
+            && message.author == remote_status.identity
+    }));
+    assert_eq!(
+        crate::settings::Settings::load(&local)
+            .unwrap()
+            .ssh_connections,
+        [profile]
+    );
+}
+
+#[test]
+fn connections_exchange_direct_peer_addresses_and_stage_no_relay_settings() {
+    let fixture = Fixture::new(3);
+    let first = fixture.state("first");
+    let second = fixture.state("second");
+    let first_daemon = fixture.start(&first);
+    let second_daemon = fixture.start(&second);
+    let first_status: Status = first_daemon.call_as(&Request::Status).unwrap();
+    let show_direct_peers = |screen: &mut Screen| {
+        screen.until("Connected");
+        screen.click_control(Id::unique(panels::DAEMON_STATUS));
+        screen.click("Connections");
+        screen.click("Direct peers on LAN or VPN");
+    };
+    let mut sender = Screen::new(&first);
+    show_direct_peers(&mut sender);
+    sender.click("Copy direct address");
+    let copied = sender.copied_text.as_deref().unwrap();
+    let original = airc_daemon::text::parse_peer_addr(&first_status.addr).unwrap();
+    let mut address = airc_daemon::text::parse_peer_addr(copied).unwrap();
+    assert_eq!(address.peer, original.peer);
+    assert_eq!(address.direct, original.direct);
+    assert!(!address.direct.is_empty());
+    assert!(address.relays.is_empty());
+
+    // A pasted address may also advertise a relay. This form sends only
+    // the direct routes to the selected daemon's peer API.
+    address.relays.push("https://relay.example/".into());
+    let mut receiver = Screen::new(&second);
+    show_direct_peers(&mut receiver);
+    receiver.click("Other daemon's peer address");
+    receiver.input(&airc_daemon::text::peer_addr(&address));
+    receiver.click("Add direct peer");
+    receiver.until("Direct peer added.");
+    let peers = second_daemon.call(&Request::PeerList).unwrap();
+    assert!(
+        peers["peers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|peer| peer["addr"] == copied)
+    );
+    let peers = first_daemon.call(&Request::PeerList).unwrap();
+    assert!(
+        peers["peers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|peer| peer["addr"].is_null())
+    );
+
+    let old_settings = airc_daemon::settings::Daemon::load(&second).unwrap();
+    receiver.click("Direct-only settings…");
+    receiver.until("Review and save these settings");
+    assert_eq!(
+        airc_daemon::settings::Daemon::load(&second).unwrap(),
+        old_settings
+    );
+    receiver.click("Save");
+    let settings = airc_daemon::settings::Daemon::load(&second).unwrap();
+    assert_eq!(settings.relays, airc_net::iroh::Relays::Disabled);
+    assert!(settings.direct);
 }
 
 #[test]

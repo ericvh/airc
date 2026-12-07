@@ -26,6 +26,8 @@ mod previews;
 mod profile;
 mod service;
 pub mod settings;
+mod ssh;
+pub use ssh::Profile as SshProfile;
 mod syntax;
 mod theme;
 mod thread;

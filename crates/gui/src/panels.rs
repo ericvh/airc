@@ -625,7 +625,7 @@ pub(crate) fn centered_actions(ui: &mut Ui, primary: &str, secondary: &str) -> (
     .inner
 }
 
-pub(crate) fn status(ui: &Ui, rect: Rect, online: bool, daemon: &std::path::Path) -> bool {
+pub(crate) fn status(ui: &Ui, rect: Rect, online: bool, daemon: &str) -> bool {
     let (color, label) = if online {
         (ACCENT, "Connected")
     } else {
@@ -665,7 +665,7 @@ pub(crate) fn status(ui: &Ui, rect: Rect, online: bool, daemon: &std::path::Path
         );
         response
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(theme::literal(&daemon.to_string_lossy(), false))
+            .on_hover_text(theme::literal(daemon, false))
             .clicked()
     };
     painter.circle_filled(dot, 3.0, color);

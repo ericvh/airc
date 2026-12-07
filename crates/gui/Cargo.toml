@@ -52,6 +52,9 @@ name = "airc-gui"
 path = "src/main.rs"
 required-features = ["native"]
 
+[target.'cfg(unix)'.dependencies]
+tempfile = "3"
+
 [dev-dependencies]
 airc-net = { workspace = true, features = ["iroh"] }
 tempfile = "3"

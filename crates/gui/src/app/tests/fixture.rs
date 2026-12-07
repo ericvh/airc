@@ -128,6 +128,7 @@ pub(super) struct Screen {
     frame: u64,
     pub(super) size: egui::Vec2,
     pub(super) labels: Vec<(String, Pos2)>,
+    pub(super) copied_text: Option<String>,
 }
 
 impl Screen {
@@ -140,6 +141,7 @@ impl Screen {
             frame: 0,
             size: vec2(1180.0, 780.0),
             labels: Vec::new(),
+            copied_text: None,
         }
     }
 
@@ -155,6 +157,18 @@ impl Screen {
             |ui| self.chat.show(ui),
         );
         out.textures_delta.clear();
+        if let Some(text) = out
+            .platform_output
+            .commands
+            .iter()
+            .rev()
+            .find_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+        {
+            self.copied_text = Some(text);
+        }
         self.labels = labels(out);
     }
 

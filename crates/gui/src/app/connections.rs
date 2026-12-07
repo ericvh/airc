@@ -2,40 +2,54 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use airc_daemon::state::Paths;
 
 use crate::attachment::Destination;
 use crate::settings::Settings;
+use crate::ssh::{Profile, Tunnel};
 use crate::theme::literal;
 
 use super::{Chat, Draft};
 
 const RECENT: usize = 8;
 
+#[derive(Eq, Hash, PartialEq)]
+enum Location {
+    Local(PathBuf),
+    Ssh(String, String),
+}
+
 pub(super) struct Connections {
     home: Paths,
     recent: Vec<PathBuf>,
-    drafts: HashMap<(PathBuf, String), HashMap<Destination, Draft>>,
+    pub(super) ssh: Vec<Profile>,
+    pub(super) connecting: Option<Receiver<Result<Tunnel, String>>>,
+    drafts: HashMap<(Location, String), HashMap<Destination, Draft>>,
 }
 
 impl Connections {
-    pub(super) fn new(home: Paths, recent: Vec<PathBuf>) -> Self {
+    pub(super) fn new(home: Paths, settings: &Settings) -> Self {
         Self {
             home,
-            recent,
+            recent: settings.daemon_directories.clone(),
+            ssh: settings.ssh_connections.clone(),
+            connecting: None,
             drafts: HashMap::new(),
         }
     }
 
-    pub(super) fn alternatives(&self, active: &Paths) -> Vec<PathBuf> {
+    pub(super) fn alternatives(&self, active: Option<&Paths>) -> Vec<PathBuf> {
         let mut paths = vec![self.home.dir.clone()];
         for path in self.recent.iter().take(RECENT) {
             if !paths.contains(path) {
                 paths.push(path.clone());
             }
         }
-        paths.retain(|path| *path != active.dir);
+        if let Some(active) = active {
+            paths.retain(|path| *path != active.dir);
+        }
         paths
     }
 
@@ -52,7 +66,22 @@ impl Connections {
         Ok(paths)
     }
 
-    fn remember(&mut self, path: &Paths) -> Result<(), airc_daemon::state::Error> {
+    fn remember(
+        &mut self,
+        path: &Paths,
+        remote: Option<&Profile>,
+    ) -> Result<(), airc_daemon::state::Error> {
+        if let Some(profile) = remote {
+            self.ssh.retain(|entry| entry.name != profile.name);
+            self.ssh.insert(0, profile.clone());
+            return Settings::update(&self.home, |settings| {
+                settings
+                    .ssh_connections
+                    .retain(|entry| entry.name != profile.name);
+                settings.ssh_connections.insert(0, profile.clone());
+                self.ssh.clone_from(&settings.ssh_connections);
+            });
+        }
         if directory(&path.dir) == directory(&self.home.dir) {
             return Ok(());
         }
@@ -81,32 +110,87 @@ impl Chat {
             return Err("Wait for the current action to finish before switching.".into());
         }
         let paths = self.connections.paths(directory_choice)?;
-        if directory(&self.paths.dir) == directory(&paths.dir) {
+        if self.remote.is_none() && directory(&self.paths.dir) == directory(&paths.dir) {
             return Ok(());
         }
         let settings = Settings::open(&paths).map_err(|error| error.to_string())?;
+        self.change_connection(paths, &settings, None);
+        Ok(())
+    }
+
+    pub(super) fn connect_ssh(&mut self, profile: Profile) -> Result<(), String> {
+        if self.app.pending_write.is_some() || self.connections.connecting.is_some() {
+            return Err("Wait for the current action to finish before switching.".into());
+        }
+        let profile = profile.checked()?;
+        let (send, result) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        std::thread::Builder::new()
+            .name("airc-ssh".into())
+            .spawn(move || {
+                let _ = send.send(Tunnel::open(profile));
+                ctx.request_repaint();
+            })
+            .map_err(|error| error.to_string())?;
+        self.connections.connecting = Some(result);
+        Ok(())
+    }
+
+    pub(super) fn poll_ssh_connection(&mut self) {
+        let Some(result) = &self.connections.connecting else {
+            return;
+        };
+        let result = match result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("The SSH connection worker ended.".into()),
+        };
+        self.connections.connecting = None;
+        let result = result.and_then(|remote| {
+            if self.app.pending_write.is_some() {
+                return Err("Wait for the current action to finish before switching.".into());
+            }
+            let paths = self.connections.home.clone();
+            let settings = Settings::load(&paths).map_err(|error| error.to_string())?;
+            self.change_connection(paths, &settings, Some(remote));
+            Ok(())
+        });
+        if let Err(error) = result
+            && let Some(pane) = &mut self.app.daemon
+        {
+            pane.connection_error(&error);
+        }
+    }
+
+    fn change_connection(&mut self, paths: Paths, settings: &Settings, remote: Option<Tunnel>) {
         self.stash_drafts();
         self.clear_connection_caches();
 
-        let mut next = Self::connect_with_settings(&self.ctx, paths, &settings);
+        let mut next = Self::session(&self.ctx, paths, settings, remote);
         std::mem::swap(&mut next.connections, &mut self.connections);
         next.set_visible(self.visible);
-        if let Err(error) = next.connections.remember(&next.paths) {
+        let profile = next.remote.as_ref().map(|tunnel| &tunnel.profile);
+        if let Err(error) = next.connections.remember(&next.paths, profile) {
             next.app.note = Some((literal(&error.to_string(), false), true));
         }
         *self = next;
         self.ctx.request_repaint();
-        Ok(())
+    }
+
+    fn location(&self) -> Location {
+        match &self.remote {
+            Some(tunnel) => {
+                Location::Ssh(tunnel.profile.host.clone(), tunnel.profile.socket.clone())
+            }
+            None => Location::Local(directory(&self.paths.dir)),
+        }
     }
 
     pub(super) fn stash_drafts(&mut self) {
         let Some(workspace) = &self.app.workspace else {
             return;
         };
-        let account = (
-            directory(&self.paths.dir),
-            workspace.identity.identity.clone(),
-        );
+        let account = (self.location(), workspace.identity.identity.clone());
         let mut drafts = std::mem::take(&mut self.app.drafts);
         drafts.retain(|_, draft| !draft.text.is_empty() || draft.image.is_some());
         for draft in drafts.values_mut() {
@@ -119,7 +203,7 @@ impl Chat {
     }
 
     pub(super) fn restore_drafts(&mut self, identity: &str) {
-        let account = (directory(&self.paths.dir), identity.to_owned());
+        let account = (self.location(), identity.to_owned());
         self.app.drafts = self.connections.drafts.remove(&account).unwrap_or_default();
     }
 

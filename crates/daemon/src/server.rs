@@ -590,6 +590,9 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             stop: Notify::new(),
         }),
     });
+    let _registration = crate::discovery::register(&shared.paths, &text::identity(&shared.me))
+        .inspect_err(|error| tracing::debug!(%error, "local daemon registration unavailable"))
+        .ok();
     ready();
 
     let mut timer = tokio::time::interval(TICK);

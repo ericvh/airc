@@ -13,7 +13,7 @@ use crate::message;
 use crate::panels::{self, NavAction};
 use crate::person;
 use crate::previews;
-use crate::service::PaneAction;
+use crate::service::{Choices, PaneAction};
 use crate::theme::{
     self, ACCENT, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal,
 };
@@ -149,11 +149,22 @@ impl Chat {
                 .workspace
                 .as_ref()
                 .map(|workspace| &workspace.identity);
-            let alternatives = self.connections.alternatives(&self.paths);
-            match pane.show(ctx, status, self.app.online, &alternatives, pending) {
+            let local = self.remote.is_none().then_some(&self.paths);
+            let alternatives = self.connections.alternatives(local);
+            let choices = Choices {
+                alternatives: &alternatives,
+                ssh: &self.connections.ssh,
+                pending_write: pending,
+                connecting: self.connections.connecting.is_some(),
+            };
+            match pane.show(ctx, status, self.app.online, choices) {
                 Some(PaneAction::Close) => actions.push(Action::CloseDaemon),
                 Some(PaneAction::Reconnect) => actions.push(Action::Reconnect),
                 Some(PaneAction::Switch(path)) => actions.push(Action::SwitchDaemon(path)),
+                Some(PaneAction::ConnectSsh(profile)) => actions.push(Action::ConnectSsh(profile)),
+                Some(PaneAction::AddDirectPeer(address)) => {
+                    actions.push(Action::AddDirectPeer(address))
+                }
                 None => {}
             }
         }
@@ -388,7 +399,11 @@ impl Chat {
                 }
                 // The status button ends short of the window's edge.
                 let status = rect.with_max_x(rect.max.x - 6.0);
-                if panels::status(ui, status, self.app.online, &self.paths.dir) {
+                let target = self.remote.as_ref().map_or_else(
+                    || self.paths.dir.to_string_lossy().into_owned(),
+                    |tunnel| format!("{} · SSH", tunnel.profile.name),
+                );
+                if panels::status(ui, status, self.app.online, &target) {
                     actions.push(Action::Daemon);
                 }
             });
@@ -410,11 +425,12 @@ impl Chat {
     fn conversation(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(stream) = self.app.stream.clone() else {
             if self.app.connection_error.is_some() {
-                panels::empty(
-                    ui,
-                    "The daemon is offline",
-                    "Start the daemon to open your workspace.",
-                );
+                let reason = if self.remote.is_some() {
+                    "Check the remote daemon or reconnect from Connections."
+                } else {
+                    "Start the daemon to open your workspace."
+                };
+                panels::empty(ui, "The daemon is offline", reason);
                 ui.add_space(10.0);
                 ui.vertical_centered(|ui| {
                     if ui.button("Show daemon").clicked() {
