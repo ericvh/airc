@@ -218,7 +218,7 @@ impl Timeline {
         }
     }
 
-    pub(crate) fn menu_target(&self) -> Option<String> {
+    pub(crate) fn menu_target(&self) -> Option<&str> {
         let page = self.page.as_ref()?;
         self.highlight
             .as_ref()
@@ -237,13 +237,14 @@ impl Timeline {
                     )
                 })
             })
-            .map(|item| item.id.clone())
+            .map(|item| item.id.as_str())
     }
 
-    pub(crate) fn is_watched(&self, target: &str) -> Option<bool> {
+    pub(crate) fn is_watched(&self, target: &str) -> bool {
+        // The daemon omits activity for unwatched messages with no replies or reactions.
         self.activity
             .get(target)
-            .and_then(|activity| activity.watched)
+            .is_some_and(|activity| activity.watched == Some(true))
     }
 
     pub fn jump_to(&mut self, id: String) {

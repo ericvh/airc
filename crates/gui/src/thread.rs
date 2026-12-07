@@ -21,8 +21,8 @@ pub(crate) struct Thread {
     pub focus: bool,
     pub activity: Option<String>,
     newer: bool,
-    /// Whether the replies of the thread address this identity; `None`
-    /// until the thread is read.
+    /// Whether the replies of the group thread address this identity.
+    /// Absent in direct messages and until the thread is read.
     watched: Option<bool>,
 }
 
@@ -62,7 +62,9 @@ impl Thread {
         let initial = self.root.is_none();
         self.root = Some(page.root.id.clone());
         self.newer = page.newer;
-        self.watched = Some(page.watched);
+        self.watched = airc_daemon::text::parse_channel(&self.key.stream.channel)
+            .filter(|channel| !channel.is_direct())
+            .map(|_| page.watched);
         self.error = None;
         // The pane is the thread: its first message does not count its
         // replies again, and a reply does not point back at it.
@@ -87,6 +89,14 @@ impl Thread {
         }
     }
 
+    /// The loaded group thread's root and whether its replies notify this identity.
+    pub fn watch_target(&self) -> Option<(&str, bool)> {
+        if self.error.is_some() {
+            return None;
+        }
+        Some((self.root.as_deref()?, self.watched?))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
@@ -98,7 +108,7 @@ impl Thread {
         pending: bool,
         cache: &mut previews::Cache,
     ) -> Option<Action> {
-        let watched = self.watched;
+        let watched = self.watch_target().map(|(_, watched)| watched);
         let heading = ui
             .horizontal(|ui| {
                 // In line with the text of the composer below.
@@ -204,8 +214,7 @@ impl Thread {
                     names,
                     message::Permissions {
                         write: can_write && !pending,
-                        watch: airc_daemon::text::parse_channel(&self.key.stream.channel)
-                            .is_some_and(|channel| !channel.is_direct()),
+                        watch: watched.is_some(),
                         unread: true,
                     },
                     COMPOSER_INSET,

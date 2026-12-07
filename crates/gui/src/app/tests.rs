@@ -16,6 +16,7 @@ use crate::theme::short;
 
 const CONVERSATION_LEFT: f32 = 300.0;
 
+mod commands;
 mod fixture;
 use fixture::{Fixture, FixtureApi, Screen};
 

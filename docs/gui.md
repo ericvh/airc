@@ -135,12 +135,9 @@ The client checks `gui.yaml` before opening its window.
   what `message wait` and the mention inbox of that member read. A member
   without a display name cannot be addressed from the composer. An
   addressed name is marked in the message.
-- The thread pane shows the thread's first message and its replies without
-  the reply count and the links back to the first message that the
-  timeline shows. `Watching` or `Watch` in its header tells whether replies
-  in the thread notify this identity, and a click changes it: see
-  `message watch` in [daemon.md](daemon.md). A watched reply is listed
-  under Mentions.
+- The thread pane shows the first message and its replies. In a group,
+  `Watching` or `Watch` in the header controls whether replies notify this
+  identity. A watched reply is listed under Mentions. [Daemon command reference](daemon.md)
 - The avatar at the bottom of the rail opens the profile window:
   - **Profile** sets the display name, description, and picture that the
     daemon publishes in every channel and in channels joined later. A chosen
@@ -196,8 +193,10 @@ The client checks `gui.yaml` before opening its window.
   Unread, and Activity. Option+Up and Option+Down move through the current
   sidebar, and Option+Shift+Down moves to its next unread conversation.
   The Conversation menu acts on the highlighted message, the focused
-  thread, or the latest message in the timeline. Leaving a channel asks
-  for confirmation. The dock and Window menu use the fixed AiRC title.
+  thread, or the latest message in the timeline. **Watch Thread** toggles
+  reply alerts for a group thread, including one with no replies yet.
+  Leaving a channel asks for confirmation. The dock and Window menu use
+  the fixed AiRC title.
 - Configured GitHub and GitLab references open their destinations on a
   click. Configuration and bridge setup are in [Forge integration](forge.md).
 - Click a conversation's date divider to jump to today, yesterday, a week

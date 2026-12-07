@@ -12,6 +12,7 @@ use crate::{
     message,
     panels::{NavAction, RailAction, Scope},
     profile::{ProfilePane, Tab},
+    thread::Thread,
 };
 
 use super::{Chat, actions::Action};
@@ -43,7 +44,7 @@ impl Chat {
             Command::Reply | Command::Reaction => {
                 !overlay && self.app.can_write() && self.message_target().is_some()
             }
-            Command::Watch => self.app.online && !overlay && self.watched().is_some(),
+            Command::Watch => self.app.online && !overlay && self.watch_target().is_some(),
             Command::PreviousConversation | Command::NextConversation | Command::NextUnread => {
                 !overlay && self.nearby(command).is_some()
             }
@@ -72,7 +73,7 @@ impl Chat {
             Command::Activity => self.app.activity.open,
             Command::Details => self.app.details_open,
             Command::FullIds => commands::full_ids(&self.ctx),
-            Command::Watch => self.watched().unwrap_or(false),
+            Command::Watch => self.watch_target().is_some_and(|(_, watched)| watched),
             _ => false,
         }
     }
@@ -151,20 +152,20 @@ impl Chat {
             }
             Command::Reply => {
                 if let Some(message) = self.message_target() {
-                    self.open_thread(message, true, None);
+                    self.open_thread(message.to_owned(), true, None);
                 }
                 return;
             }
             Command::Reaction => {
-                self.app.reaction_menu = self.message_target().map(|message| (message, true));
+                self.app.reaction_menu = self.message_target().map(|id| (id.to_owned(), true));
                 return;
             }
             Command::Watch => {
-                let (Some(id), Some(watched)) = (self.message_target(), self.watched()) else {
+                let Some((id, watched)) = self.watch_target() else {
                     return;
                 };
                 Action::Message(message::Action::Watch {
-                    id,
+                    id: id.to_owned(),
                     watch: !watched,
                 })
             }
@@ -255,12 +256,16 @@ impl Chat {
             .map(|member| member.role)
     }
 
-    fn message_target(&self) -> Option<String> {
+    fn focused_thread(&self) -> Option<&Thread> {
         self.app
             .thread
             .as_ref()
             .filter(|_| composer::has_thread_focus(&self.ctx))
-            .and_then(|thread| thread.root.clone())
+    }
+
+    fn message_target(&self) -> Option<&str> {
+        self.focused_thread()
+            .and_then(|thread| thread.root.as_deref())
             .or_else(|| self.app.timeline.menu_target())
     }
 
@@ -275,8 +280,15 @@ impl Chat {
         Some(Destination { stream, reply_to })
     }
 
-    fn watched(&self) -> Option<bool> {
-        self.app.timeline.is_watched(&self.message_target()?)
+    fn watch_target(&self) -> Option<(&str, bool)> {
+        if !self.app.is_group() {
+            return None;
+        }
+        if let Some(thread) = self.focused_thread() {
+            return thread.watch_target();
+        }
+        let id = self.app.timeline.menu_target()?;
+        Some((id, self.app.timeline.is_watched(id)))
     }
 
     fn nearby(&self, command: Command) -> Option<crate::daemon::Stream> {
