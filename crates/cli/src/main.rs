@@ -877,6 +877,15 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     value,
                 })
             }
+            ChannelCommand::Direct { identity } => {
+                let value = call(Request::ChannelDirect { identity })?;
+                let channel: api::Channel = typed(&value)?;
+                Ok(Output {
+                    plain: Some(channel.channel.clone()),
+                    text: format!("Opened {}", channel_line(&channel)),
+                    value,
+                })
+            }
             ChannelCommand::Members { channel } => {
                 let value = call(Request::ChannelMembers { channel })?;
                 let members: Vec<api::Member> = list(&value, "members")?;

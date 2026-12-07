@@ -190,7 +190,7 @@ impl Screen {
 
     fn invite(&mut self, observer: bool) -> Invite {
         self.click_control(Id::unique("conversation-options"));
-        self.click("Invite participant…");
+        self.click("Invite participants…");
         if observer {
             self.click("Read only");
         }
@@ -345,8 +345,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let observer_invite = screen.invite(true);
     let mut reader = Screen::new(&observer);
     reader.until("Connected");
-    reader.click_control(Id::unique(panels::CREATE_MENU));
-    reader.click("Join by invitation");
+    reader.click_control(Id::unique(panels::JOIN));
     reader.until("Join a channel");
     reader.input(&loopback_ticket(&observer_invite));
     reader.click("Join channel");
@@ -701,6 +700,41 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.click("Members");
     screen.until("Permanent observer");
     let agent = agent_key.to_string();
+    screen.until(short(&agent));
+
+    // A member's name opens the direct channel with it. The channel is
+    // listed before a message is written, and the first message creates
+    // its key.
+    let group = screen.chat.app.stream.clone().unwrap();
+    screen.click(short(&agent));
+    let direct = screen.wait_for("the direct channel", |screen| {
+        let channel = screen.chat.app.channel()?;
+        (channel.peer.as_deref() == Some(agent.as_str())).then(|| channel.channel.clone())
+    });
+    screen.until("DIRECT MESSAGES");
+    let composer = screen.wait_for_label("the composer", |label, _| label.starts_with("Message "));
+    screen.click_at(composer);
+    screen.input("Only for the agent");
+    screen.click_control(Id::unique("send-message"));
+    screen.until("Only for the agent");
+    wait_api(
+        &mut agent_api,
+        Request::MessageHistory {
+            channel: direct.clone(),
+            sub: None,
+            before: None,
+            limit: Some(10),
+        },
+        "items",
+    );
+    // The same name leads to the same channel.
+    screen.chat.select(group.clone());
+    screen.chat.direct(agent.clone(), None);
+    screen.paint(Vec::new());
+    assert_eq!(screen.chat.app.stream.as_ref().unwrap().channel, direct);
+    screen.chat.select(group);
+    screen.click_control(Id::unique("conversation-details"));
+    screen.click("Members");
     screen.until(short(&agent));
     screen.click_control(Id::unique(("member-options", Some(agent.as_str()))));
     screen.click("Remove member…");

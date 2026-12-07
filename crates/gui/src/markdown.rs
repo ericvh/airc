@@ -47,7 +47,14 @@ pub(crate) fn layout_with_links(
     view.job.wrap.max_width = width;
     let options =
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
+    // The parser splits one run of text at characters it considers as
+    // markup, such as an underscore or a bracket inside a web address.
+    // The pieces are joined before they are written.
+    let mut run = (String::new(), false);
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        if !matches!(event, Event::Text(_)) || view.block_code {
+            view.inline(&std::mem::take(&mut run.0), std::mem::take(&mut run.1));
+        }
         match event {
             Event::Start(tag) => view.start(tag),
             Event::End(tag) => view.end(tag),
@@ -55,10 +62,8 @@ pub(crate) fn layout_with_links(
                 if view.block_code {
                     view.write_code(&value);
                 } else {
-                    view.inline(
-                        &value,
-                        text.get(range).is_some_and(|source| source.contains("\\+")),
-                    );
+                    run.0.push_str(&value);
+                    run.1 |= text.get(range).is_some_and(|source| source.contains("\\+"));
                 }
             }
             Event::Code(value) => view.write_code(&value),
@@ -80,7 +85,62 @@ pub(crate) fn layout_with_links(
             }
         }
     }
+    view.inline(&run.0, run.1);
     (view.job, view.targets)
+}
+
+/// The first web address written bare in `text`: `http://` or `https://`
+/// at the start of a word, up to white space or an angle bracket. Closing
+/// punctuation after the address is not part of it, and neither is a
+/// closing bracket the address does not open.
+fn address(text: &str) -> Option<std::ops::Range<usize>> {
+    let lower = text.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(found) = lower[from..].find("http") {
+        let start = from + found;
+        from = start + 4;
+        let scheme = ["https://", "http://"]
+            .into_iter()
+            .find(|scheme| lower[start..].starts_with(scheme));
+        let word = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|before| !before.is_alphanumeric());
+        let Some(scheme) = scheme.filter(|_| word) else {
+            continue;
+        };
+        let rest = &text[start..];
+        let mut end = rest
+            .find(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>'))
+            .unwrap_or(rest.len());
+        loop {
+            let url = &rest[..end];
+            let Some(last) = url.chars().next_back() else {
+                break;
+            };
+            let open = match last {
+                ')' => Some('('),
+                ']' => Some('['),
+                '}' => Some('{'),
+                _ => None,
+            };
+            let trailing = match open {
+                Some(open) => url.matches(open).count() < url.matches(last).count(),
+                None => matches!(
+                    last,
+                    '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '*' | '_'
+                ),
+            };
+            if !trailing {
+                break;
+            }
+            end -= last.len_utf8();
+        }
+        if end > scheme.len() {
+            return Some(start..start + end);
+        }
+    }
+    None
 }
 
 #[derive(Default)]
@@ -263,7 +323,7 @@ impl<'a> Renderer<'a> {
                 && let Some((value, after)) = marked.split_once("++")
                 && !value.trim().is_empty()
             {
-                self.write(before, style.clone());
+                self.plain(before, style.clone());
                 self.write(
                     value,
                     TextFormat {
@@ -273,6 +333,37 @@ impl<'a> Renderer<'a> {
                 );
                 text = after;
             }
+        }
+        if !text.is_empty() {
+            self.plain(text, style);
+        }
+    }
+
+    /// Writes text of the message outside code, with each web address in it
+    /// as a link whose label is the address.
+    fn plain(&mut self, mut text: &str, style: TextFormat) {
+        while self.links.is_empty()
+            && let Some(address) = address(text)
+        {
+            if address.start > 0 {
+                self.write(&text[..address.start], style.clone());
+            }
+            let url = &text[address.clone()];
+            self.flush_break();
+            let offset = self.job.text.len();
+            self.write(
+                url,
+                TextFormat {
+                    color: ACCENT,
+                    underline: Stroke::new(1.0_f32, ACCENT),
+                    ..style.clone()
+                },
+            );
+            self.targets.push(Link {
+                label: offset..self.job.text.len(),
+                url: url.to_owned(),
+            });
+            text = &text[address.end..];
         }
         if !text.is_empty() {
             self.write(text, style);
@@ -346,6 +437,51 @@ mod tests {
                 ("none", "", false),
             ]
         );
+    }
+
+    #[test]
+    fn bare_web_addresses_are_links_labelled_by_the_address() {
+        let source = "Read https://example.test/a_b?q=1#top, then (http://b.test/x_(y)). \
+                      HTTPS://C.test! Not xhttps://d.test, https:// or `https://e.test`; \
+                      [named](https://f.test) and <https://g.test> stay as written.";
+        let (job, links) = layout_with_links(source, 400.0, &Typography::default());
+        let seen: Vec<_> = links
+            .iter()
+            .map(|link| {
+                (
+                    &job.text[link.label.clone()],
+                    link.url.as_str(),
+                    link.opens(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "https://example.test/a_b?q=1#top",
+                    "https://example.test/a_b?q=1#top",
+                    true
+                ),
+                ("http://b.test/x_(y)", "http://b.test/x_(y)", true),
+                ("HTTPS://C.test", "HTTPS://C.test", true),
+                ("named", "https://f.test", true),
+                ("https://g.test", "https://g.test", true),
+            ]
+        );
+        assert!(
+            job.text
+                .contains("Not xhttps://d.test, https:// or https://e.test;")
+        );
+        // An address is underlined in the accent colour like a named link.
+        let section = job
+            .sections
+            .iter()
+            .find(|section| section.byte_range.start == egui::text::ByteIndex(links[0].label.start))
+            .unwrap();
+        assert_eq!(section.format.color, ACCENT);
+        assert_eq!(address("see http://a.test."), Some(4..17));
+        assert_eq!(address("http://"), None);
     }
 
     #[test]

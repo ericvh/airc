@@ -286,6 +286,7 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::ChannelCreate { .. }
         | Request::ChannelJoin { .. }
         | Request::ChannelList
+        | Request::ChannelDirect { .. }
         | Request::MessageDm { .. }
         | Request::MessageSearch { .. }
         | Request::MessageWait { .. }
@@ -305,6 +306,7 @@ fn changes_local_state(request: &Request) -> bool {
         Request::MessageAck { .. }
             | Request::MessageMentionRead { .. }
             | Request::ChannelJoin { .. }
+            | Request::ChannelDirect { .. }
             | Request::PeerAdd { .. }
             | Request::SubchannelSubscribe { .. }
             | Request::ChannelRetain { .. }
@@ -330,6 +332,7 @@ fn open_to_subs(request: &Request) -> bool {
             | Request::ChannelInvite { .. }
             | Request::ChannelRotate { .. }
             | Request::MailboxSet { .. }
+            | Request::ChannelDirect { .. }
             | Request::MessageDm { .. }
             | Request::SubCreate { .. }
             | Request::SubRenew { .. }
@@ -900,6 +903,7 @@ impl Shared {
             channel: text::channel(id),
             kind: if id.is_direct() { "direct" } else { "group" }.to_owned(),
             name,
+            peer: node.direct_peer(&self.me, id).as_ref().map(text::identity),
             member: id.is_direct()
                 || node
                     .members(id)
@@ -1435,6 +1439,14 @@ impl Shared {
                     .map(|id| self.channel_info(&mut core, id))
                     .collect();
                 Ok(json!({ "channels": channels }))
+            }
+            Request::ChannelDirect { identity: token } => {
+                let to = text::parse_identity(&token)
+                    .filter(|to| to != me)
+                    .ok_or_else(|| api::Error::argument("identity"))?;
+                let mut core = self.core();
+                let id = core.node.direct(me, &to)?;
+                result(self.channel_info(&mut core, &id))
             }
             Request::ChannelMembers { channel: token } => {
                 let id = channel(&token)?;

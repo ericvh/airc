@@ -1737,6 +1737,15 @@ impl Channel {
         self.direct.is_some()
     }
 
+    /// The other member of a direct channel that `me` is a member of.
+    pub fn direct_peer(&self, me: &PublicKey) -> Option<&PublicKey> {
+        match &self.direct {
+            Some((a, b)) if a == me => Some(b),
+            Some((a, b)) if b == me => Some(a),
+            _ => None,
+        }
+    }
+
     /// Whether the identity belongs to this channel.
     pub fn has_member(&mut self, identity: &PublicKey) -> bool {
         match &self.direct {

@@ -204,6 +204,15 @@ pub enum Request {
         /// The channel.
         channel: String,
     },
+    /// Opens the direct channel with an identity and tracks it. Writes
+    /// nothing: the first message sent in the channel creates its key. The
+    /// identity is a member of a group channel this daemon tracks, or the
+    /// other member of a direct channel it tracks; any other is refused
+    /// with `no_key`. Result: [`Channel`].
+    ChannelDirect {
+        /// Identity key of the other member.
+        identity: String,
+    },
     /// Admits an identity, or raises its role or history access. Result:
     /// [`Written`].
     ChannelGrant {
@@ -1073,6 +1082,9 @@ pub struct Channel {
     /// Display name of a group channel. Absent until its first entry has
     /// arrived, and for direct channels.
     pub name: Option<String>,
+    /// The other member of a direct channel. Absent for a group channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
     /// Whether this identity is a current member.
     pub member: bool,
     /// The read cursor.
@@ -1754,6 +1766,7 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("channel_invite", "Invite"),
     ("channel_list", "{channels: [Channel]}"),
     ("channel_members", "{members: [Member]}"),
+    ("channel_direct", "Channel"),
     ("channel_grant", "Written"),
     ("channel_rotate", "Written"),
     ("channel_request_keys", "Written"),

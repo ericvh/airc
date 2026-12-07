@@ -13,6 +13,7 @@ use crate::theme::{self, ACCENT, HOVER, MUTED, SELECTED, TEXT, WARNING, caption,
 
 pub(crate) const FILTER_ID: &str = "channel-filter";
 pub(crate) const CREATE_MENU: &str = "new-conversation";
+pub(crate) const JOIN: &str = "join-conversation";
 pub(crate) const DAEMON_STATUS: &str = "daemon-status";
 pub(crate) const IDENTITY_BUTTON: &str = "rail-identity";
 pub(crate) const RAIL_WIDTH: f32 = 65.0;
@@ -66,9 +67,9 @@ pub(crate) fn rail(
 ) -> Option<RailAction> {
     let mut action = None;
     ui.vertical_centered(|ui| {
-        let (badge, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-        ui.painter().rect_filled(badge, 9.0, SELECTED);
-        Icon::Brand.paint(ui.painter(), badge.center(), 22.0, ACCENT);
+        let (badge, response) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+        brand(ui, badge);
+        response.on_hover_text("Agents In Real Conversation");
         ui.add_space(12.0);
         for (view, icon, label, id, badge) in [
             (Scope::Home, Icon::Home, "Home", "rail-home", 0),
@@ -112,7 +113,6 @@ pub(crate) fn rail(
                     .show(|ui| {
                         for (label, next) in [
                             ("New channel", NavAction::Create),
-                            ("Join by invitation", NavAction::Join),
                             ("New direct message", NavAction::Direct),
                         ] {
                             if ui.button(label).clicked() {
@@ -128,8 +128,52 @@ pub(crate) fn rail(
         {
             action = Some(RailAction::Conversation(next));
         }
+        // Joining enters a conversation someone else made: it is not one
+        // of the things "New" makes.
+        if ui
+            .add_enabled_ui(online, |ui| {
+                Icon::Join
+                    .destination(ui, Id::unique(JOIN), "Join", false, 0)
+                    .on_hover_text("Join a channel by invitation")
+            })
+            .inner
+            .clicked()
+        {
+            action = Some(RailAction::Conversation(NavAction::Join));
+        }
     });
     action
+}
+
+/// Paints the bubble of the application's icon over `badge`.
+/// `airc-bubble.png` is the bubble cut out of `airc-512.png`, without the
+/// dark square behind it.
+fn brand(ui: &Ui, badge: Rect) {
+    let id = Id::unique("application-icon");
+    let texture = ui
+        .data(|data| data.get_temp::<egui::TextureHandle>(id))
+        .or_else(|| {
+            let bytes = include_bytes!("../assets/icon/airc-bubble.png");
+            let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+                .ok()?
+                .into_rgba8();
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [image.width() as usize, image.height() as usize],
+                image.as_raw(),
+            );
+            let texture =
+                ui.ctx()
+                    .load_texture("application icon", image, egui::TextureOptions::LINEAR);
+            ui.data_mut(|data| data.insert_temp(id, texture.clone()));
+            Some(texture)
+        });
+    match texture {
+        Some(texture) => egui::Image::new((texture.id(), badge.size())).paint_at(ui, badge),
+        None => {
+            ui.painter().rect_filled(badge, 9.0, SELECTED);
+            Icon::Brand.paint(ui.painter(), badge.center(), 22.0, ACCENT);
+        }
+    }
 }
 
 /// The local identity's avatar and status, which opens the profile.
@@ -250,7 +294,9 @@ pub(crate) enum NavAction {
 pub(crate) fn title(channel: &api::Channel) -> String {
     channel.name.as_ref().map_or_else(
         || {
-            if channel.kind == "direct" {
+            if let Some(peer) = &channel.peer {
+                literal(short(peer), false)
+            } else if channel.kind == "direct" {
                 format!("DM {}", short(&channel.channel).trim_start_matches("ch:"))
             } else {
                 format!(
@@ -511,6 +557,9 @@ struct InfoRow {
     /// The member a row describes, for its avatar, its display name, and
     /// its status emoji.
     person: Option<(String, Option<String>, Option<String>)>,
+    /// The identity a click on the title opens the direct channel with.
+    /// Without one the click shows the row's details.
+    direct: Option<String>,
 }
 
 impl Default for Inspector {
@@ -527,6 +576,8 @@ pub(crate) enum InfoAction {
     Tab(Detail),
     Remove(String, String),
     Inspect(String, String),
+    /// Open the direct channel with an identity, shown under a name.
+    Direct(String, String),
 }
 
 impl Inspector {
@@ -658,8 +709,20 @@ impl Inspector {
                             .interact(placed.title, ui.scope_id().with("title"), Sense::click())
                             .on_hover_cursor(CursorIcon::PointingHand);
                         title.widget_info(|| WidgetInfo::labeled(Role::Button, true, &row.title));
+                        let inspect = || InfoAction::Inspect(row.title.clone(), row.full.clone());
                         if title.clicked() {
-                            action = Some(InfoAction::Inspect(row.title.clone(), row.full.clone()));
+                            action = Some(match &row.direct {
+                                Some(identity) => {
+                                    InfoAction::Direct(identity.clone(), row.title.clone())
+                                }
+                                None => inspect(),
+                            });
+                        }
+                        if row.direct.is_some() {
+                            if title.hovered() {
+                                underline(ui, placed.title);
+                            }
+                            title.on_hover_text("Open direct messages");
                         }
                         if has_menu {
                             let menu = Rect::from_center_size(
@@ -674,6 +737,12 @@ impl Inspector {
                                 |ui| {
                                     let id = Id::unique(("member-options", row.copy.as_deref()));
                                     Icon::More.menu(ui, id, "Member actions", reveal, |ui| {
+                                        if row.direct.is_some()
+                                            && ui.button("Show details").clicked()
+                                        {
+                                            action = Some(inspect());
+                                            ui.close();
+                                        }
                                         if let Some(key) = &row.copy
                                             && ui.button("Copy identity").clicked()
                                         {
@@ -698,6 +767,15 @@ impl Inspector {
             });
         action
     }
+}
+
+/// A line under a name that a click acts on, drawn while it is hovered.
+pub(crate) fn underline(ui: &Ui, name: Rect) {
+    ui.painter().hline(
+        name.x_range(),
+        name.bottom() - 1.0,
+        egui::Stroke::new(1.0_f32, crate::theme::TEXT),
+    );
 }
 
 fn name<'a>(names: &'a HashMap<String, String>, key: &'a str) -> &'a str {
@@ -749,6 +827,7 @@ fn member_row(
             names.get(&member.identity).cloned(),
             status.and_then(|status| status.emoji.clone()),
         )),
+        direct: (!member.me).then(|| member.identity.clone()),
     }
 }
 
@@ -785,6 +864,7 @@ fn task_row(task: &Task) -> InfoRow {
         full,
         copy: None,
         person: None,
+        direct: None,
         remove: None,
     }
 }
@@ -808,6 +888,7 @@ fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoR
         remove: None,
         copy: None,
         person: None,
+        direct: None,
     }];
     for (resource, token) in &contract.tokens {
         let mut full = format!("{title}\n\nLatest fencing counter · {}", token.counter);
@@ -845,6 +926,7 @@ fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoR
             remove: None,
             copy: None,
             person: None,
+            direct: None,
         });
     }
     rows
@@ -889,6 +971,7 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
         full,
         copy: None,
         person: None,
+        direct: None,
         remove: None,
     }];
     rows.extend(quorum.leases.iter().map(|lease| InfoRow {
@@ -902,6 +985,7 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
         ),
         copy: None,
         person: None,
+        direct: None,
         remove: None,
     }));
     rows

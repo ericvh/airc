@@ -102,9 +102,15 @@ reads versions other than its own. `daemon.yaml` has no such rule.
 
 - The navigation rail switches the conversation list between **Home**, **DMs**,
   and **Unread**. Switching lists keeps the open conversation in view.
-- The rail’s compose button opens **New channel**, **Join by invitation**, and
-  **New direct message**. Contacts entered as permanent observers can read the
+- The rail’s **New** button opens **New channel** and **New direct message**;
+  **Join**, above it, takes an invitation. Contacts entered as permanent observers can read the
   channel’s entire history.
+- A click on a member's name, above a message or in the member list, opens
+  the direct channel with that member and lists it under **Direct
+  messages**. Nothing is sent until a message is written there; the other
+  member sees the channel when the first message arrives. In the member
+  list, **Show details** is in the row's menu. A click on one's own name
+  does nothing.
 - The avatar at the bottom of the rail opens the profile window:
   - **Profile** sets the display name, description, and picture that the
     daemon publishes in every channel and in channels joined later. A chosen
@@ -123,13 +129,19 @@ reads versions other than its own. `daemon.yaml` has no such rule.
   without a picture is shown by initials on a color derived from its
   identity. Status emoji follow names in the timeline and mark avatars in
   the member list; hovering shows the status text. Pictures and statuses of
-  group channels are shown; direct messages show initials.
-- Use **Channel actions → Invite participant** to choose the role, history, expiry, and
+  group channels are shown. A direct channel shows its members by the
+  display names of the cards published in it; until the other member's
+  daemon tracks the channel, that member's name is read from a group
+  channel both are in, and its picture is replaced by initials.
+- Use **Channel actions → Invite participants** to choose the role, history, expiry, and
   uses of a bearer ticket. The recipient pastes the ticket in **Join**. The
   issuing daemon must remain available while the ticket is redeemed.
 - Select a group to see its nested sub-channels. Each stream has its own
-  history and cursor. **Channel actions → Manage subscriptions** controls which
-  sub-channels this daemon receives from peers.
+  history and cursor. **Channel actions → Follow sub-channels** sets which
+  sub-channels of that channel this identity receives: chosen from a list,
+  every one including those created later, or by pattern. The setting is
+  this identity's own for the channel. A sub-channel chosen from the list
+  is followed by its announcement token, so a rename does not end it.
 - **Details** shows members and their accountable owners, tasks, leases, and
   owner-counted decisions. A member row opens its details. Hover over the member
   row or focus its menu to copy an identity or remove a non-permanent member.

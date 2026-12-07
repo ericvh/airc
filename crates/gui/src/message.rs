@@ -138,6 +138,8 @@ impl Presentation {
 pub(crate) enum Action {
     Reply(String),
     Inspect(String),
+    /// Open the direct channel with the author of a message.
+    Direct(String),
     Reference {
         id: String,
     },
@@ -474,6 +476,7 @@ impl Row {
             }
         }
 
+        let mut direct = false;
         let header = if let Some((author, metrics)) = self.author.as_ref().zip(self.header) {
             let avatar = Rect::from_min_size(
                 pos2(rect.left() + INSET, top + metrics.avatar),
@@ -498,8 +501,14 @@ impl Row {
             let identity = ui.interact(
                 Rect::from_min_size(pos2(left, top), author.size()),
                 id.with("author"),
-                egui::Sense::hover(),
+                egui::Sense::click(),
             );
+            identity
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, author.text()));
+            if identity.hovered() {
+                crate::panels::underline(ui, identity.rect);
+            }
+            direct = identity.clicked();
             identity.on_hover_ui(|ui| {
                 let kind = message.author_kind.as_deref().unwrap_or("unspecified");
                 ui.label(RichText::new("Author").strong());
@@ -604,7 +613,7 @@ impl Row {
             }
         }
 
-        let mut action = None;
+        let mut action = direct.then(|| Action::Direct(message.author.clone()));
         if let Some((label, target)) = self.reference.zip(message.refers_to.as_ref()) {
             let pos = pos2(start.x, start.y + self.body.size().y + 1.0);
             let target_rect = Rect::from_min_size(pos, vec2((body_right - pos.x).min(160.0), 19.0));

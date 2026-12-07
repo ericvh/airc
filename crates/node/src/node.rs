@@ -1002,30 +1002,82 @@ impl Node {
                 Channel::direct(channel.clone(), me.clone(), to.clone()),
             );
         }
-        if self.existing(me, &channel, Some(idem))?.is_none()
-            && self
-                .replica(&channel)?
-                .epoch_for(me, Chain::Content)
-                .is_none()
-        {
-            let to_kem = to_kem.ok_or(Error::NoKey)?;
-            let draft = self.draft(me, &channel, false)?;
-            let recipients = vec![
-                (me.clone(), self.kem_key(me)?, Vec::new()),
-                (to.clone(), to_kem.clone(), Vec::new()),
-            ];
-            let keys = self.key_update(me, &channel, draft.seq, true, recipients)?;
-            self.commit(
-                me,
-                &channel,
-                draft,
-                Body::Acl(AclOp::Rekey(keys)),
-                None,
-                now_ms,
-            )?;
+        if self.existing(me, &channel, Some(idem))?.is_none() {
+            self.direct_key(me, &channel, to, to_kem, now_ms)?;
         }
         let id = self.send(me, &channel, content, None, idem, now_ms)?;
         Ok((channel, id))
+    }
+
+    /// Opens the direct channel with `to` and returns it. Writes nothing:
+    /// the first entry `me` writes in the channel creates its key.
+    ///
+    /// A channel that is not held yet is opened when `to` is a member of a
+    /// group channel held here, which is where its KEM key is read.
+    pub fn direct(&mut self, me: &PublicKey, to: &PublicKey) -> crate::Result<ChannelId> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let channel = ChannelId::direct(me, to, &self.registry)?;
+        if !self.channels.contains_key(&channel) {
+            self.kem_of(to).ok_or(Error::NoKey)?;
+            self.channels.insert(
+                channel.clone(),
+                Channel::direct(channel.clone(), me.clone(), to.clone()),
+            );
+        }
+        Ok(channel)
+    }
+
+    /// The other member of a direct channel that `me` is a member of.
+    pub fn direct_peer(&self, me: &PublicKey, channel: &ChannelId) -> Option<PublicKey> {
+        self.channels.get(channel)?.direct_peer(me).cloned()
+    }
+
+    /// KEM key of a current member of a group channel held here.
+    pub fn kem_of(&mut self, who: &PublicKey) -> Option<KemPublicKey> {
+        self.channels
+            .values_mut()
+            .filter(|channel| !channel.is_direct())
+            .find_map(|channel| channel.members().get(who).map(|m| m.kem_key.clone()))
+    }
+
+    /// Creates the key of a direct channel unless `me` holds one. Without
+    /// `to_kem` the key of `to` is read from a group channel both are in.
+    fn direct_key(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        to: &PublicKey,
+        to_kem: Option<&KemPublicKey>,
+        now_ms: u64,
+    ) -> crate::Result<()> {
+        if self
+            .replica(channel)?
+            .epoch_for(me, Chain::Content)
+            .is_some()
+        {
+            return Ok(());
+        }
+        let to_kem = match to_kem {
+            Some(key) => key.clone(),
+            None => self.kem_of(to).ok_or(Error::NoKey)?,
+        };
+        let draft = self.draft(me, channel, false)?;
+        let recipients = vec![
+            (me.clone(), self.kem_key(me)?, Vec::new()),
+            (to.clone(), to_kem, Vec::new()),
+        ];
+        let keys = self.key_update(me, channel, draft.seq, true, recipients)?;
+        self.commit(
+            me,
+            channel,
+            draft,
+            Body::Acl(AclOp::Rekey(keys)),
+            None,
+            now_ms,
+        )?;
+        Ok(())
     }
 
     /// Writes `body` as the next entry of `me` in `channel`.
@@ -1058,6 +1110,11 @@ impl Node {
     ) -> crate::Result<MsgId> {
         if let Some(existing) = self.existing(me, channel, idem)? {
             return Ok(existing);
+        }
+        if !matches!(body, Body::Acl(_))
+            && let Some(to) = self.direct_peer(me, channel)
+        {
+            self.direct_key(me, channel, &to, None, now_ms)?;
         }
         let mut draft = self.draft(me, channel, false)?;
         if let Some(sub) = sub {

@@ -738,9 +738,54 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         subchannels: Vec<api::Subchannel>,
     }
 
+    let direct = airc_daemon::text::parse_channel(channel).is_some_and(|id| id.is_direct());
     let channel = || channel.to_owned();
+    let Cards { mut cards } = client.call_as(&Request::CardList { channel: channel() })?;
+    if direct {
+        // The other member has no card here before its daemon tracks the
+        // channel. Its card is then read from a group channel it is in.
+        #[derive(Deserialize)]
+        struct Channels {
+            channels: Vec<api::Channel>,
+        }
+        let Channels { channels } = client.call_as(&Request::ChannelList)?;
+        let peer = channels
+            .iter()
+            .find(|held| held.channel == channel())
+            .and_then(|held| held.peer.clone());
+        if let Some(peer) = peer.filter(|peer| cards.iter().all(|card| &card.identity != peer)) {
+            let found = channels
+                .iter()
+                .filter(|held| held.kind == "group")
+                .find_map(|held| {
+                    let Cards { cards } = client
+                        .call_as(&Request::CardList {
+                            channel: held.channel.clone(),
+                        })
+                        .ok()?;
+                    cards.into_iter().find(|card| card.identity == peer)
+                })
+                // The picture of that card is held by the group channel
+                // and cannot be read through this one.
+                .map(|card| api::Card {
+                    avatar: None,
+                    ..card
+                });
+            cards.extend(found);
+        }
+        // A direct channel has cards and neither a member list nor
+        // sub-channels.
+        return Ok(Group {
+            members: Vec::new(),
+            cards,
+            statuses: Vec::new(),
+            subchannels: Vec::new(),
+            subscriptions: api::Subscriptions {
+                patterns: Default::default(),
+            },
+        });
+    }
     let Members { members } = client.call_as(&Request::ChannelMembers { channel: channel() })?;
-    let Cards { cards } = client.call_as(&Request::CardList { channel: channel() })?;
     let Statuses { statuses } = client.call_as(&Request::StatusList { channel: channel() })?;
     let Subchannels { subchannels } =
         client.call_as(&Request::SubchannelList { channel: channel() })?;
@@ -788,9 +833,9 @@ fn details(client: &mut Client, channel: &str, detail: Detail) -> Result<Details
 
 fn write(client: &mut Client, request: &Request) -> Result<WriteResult, Error> {
     match request {
-        Request::ChannelCreate { .. } | Request::ChannelJoin { .. } => {
-            client.call_as(request).map(WriteResult::Channel)
-        }
+        Request::ChannelCreate { .. }
+        | Request::ChannelJoin { .. }
+        | Request::ChannelDirect { .. } => client.call_as(request).map(WriteResult::Channel),
         Request::ChannelInvite { .. } => client.call_as(request).map(WriteResult::Invite),
         Request::ProfileSet { .. } | Request::ProfileStatus { .. } => {
             client.call_as(request).map(WriteResult::Profile)

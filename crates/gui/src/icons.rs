@@ -13,6 +13,7 @@ pub(crate) enum Icon {
     Unread,
     Mention,
     Compose,
+    Join,
     Person,
     Search,
     Channel,
@@ -133,6 +134,12 @@ impl Icon {
                     FontId::proportional(size),
                     color,
                 );
+            }
+            Self::Join => {
+                // A doorway with an arrow going in.
+                path(&[(13., 4.), (20., 4.), (20., 20.), (13., 20.)]);
+                path(&[(3., 12.), (14., 12.)]);
+                path(&[(10., 8.), (14., 12.), (10., 16.)]);
             }
             Self::Compose => {
                 path(&[(12., 5.), (4., 5.), (4., 20.), (19., 20.), (19., 12.)]);

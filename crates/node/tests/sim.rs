@@ -269,6 +269,43 @@ fn members_converge_and_mentions_address() {
 }
 
 #[test]
+fn a_direct_channel_opens_for_a_member_of_a_shared_channel_and_is_keyed_by_the_first_entry() {
+    let mut world = World::new(2);
+    let (_, carol) = world.add("carol");
+    let (group, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let ((a, alice), (b, bob)) = (parties[0].clone(), parties[1].clone());
+
+    let before = world.node(&a).channels().count();
+    let channel = world.node(&a).direct(&alice, &bob).unwrap();
+    assert!(channel.is_direct());
+    assert_ne!(channel, group);
+    assert_eq!(world.node(&a).direct(&alice, &bob).unwrap(), channel);
+    assert_eq!(world.node(&a).channels().count(), before + 1);
+    assert_eq!(
+        world.node(&a).direct_peer(&alice, &channel),
+        Some(bob.clone())
+    );
+    assert!(world.chats(&a, &alice, &channel).is_empty());
+    // Nothing tells alice the KEM key of an identity she shares no channel
+    // with.
+    assert!(matches!(
+        world.node(&a).direct(&alice, &carol),
+        Err(airc_node::Error::NoKey)
+    ));
+    assert_eq!(world.node(&a).channels().count(), before + 1);
+    // Opening wrote nothing: bob does not hold the channel.
+    world.settle();
+    assert!(!world.node(&b).channels().any(|held| *held == channel));
+
+    world.say(&a, &alice, &channel, "psst");
+    world.settle();
+    world.say(&b, &bob, &channel, "yes?");
+    world.settle();
+    assert_eq!(world.chats(&a, &alice, &channel), ["psst", "yes?"]);
+    assert_eq!(world.chats(&b, &bob, &channel), ["psst", "yes?"]);
+}
+
+#[test]
 fn direct_messages_reach_only_the_two_members() {
     let mut world = World::new(2);
     let (a, alice) = world.add("alice");

@@ -693,10 +693,35 @@ fn two_daemons_share_a_channel_and_a_direct_message() {
             .is_empty()
     );
 
-    // A direct message opens a channel on both sides.
+    // A direct channel opens for a member of a shared channel, by identity
+    // and without a message. The first message creates its key.
+    let opened = bob.json(&["channel", "direct", &text(&a, "identity")]);
+    let direct = text(&opened, "channel");
+    assert_eq!(opened["kind"], "direct");
+    assert_eq!(opened["peer"], a["identity"]);
+    assert_eq!(
+        bob.json(&["channel", "direct", &text(&a, "identity")]),
+        opened
+    );
+    assert_eq!(
+        bob.json(&["message", "history", &direct])["items"],
+        Value::Array(vec![])
+    );
+    assert_eq!(
+        bob.error(&[
+            "channel",
+            "direct",
+            &text(&bob.json(&["identity", "show"]), "identity")
+        ]),
+        ("invalid_argument".into(), 1)
+    );
+    bob.json(&["message", "send", &direct, "first"]);
+    alice.sees(&direct, &["first"]);
+
+    // A direct message to a contact token uses the same channel.
     let dm = bob.json(&["message", "dm", &text(&a, "contact"), "psst"]);
-    let direct = text(&dm, "channel");
-    alice.sees(&direct, &["psst"]);
+    assert_eq!(text(&dm, "channel"), direct);
+    alice.sees(&direct, &["first", "psst"]);
     let kinds: Vec<String> = alice.json(&["channel", "list"])["channels"]
         .as_array()
         .unwrap()
@@ -728,7 +753,7 @@ fn two_daemons_share_a_channel_and_a_direct_message() {
     assert_eq!(bob.error(&["channel", "list"]).1, 3);
     bob.start();
     assert_eq!(bob.chats(&channel), before);
-    assert_eq!(bob.chats(&direct), ["psst"]);
+    assert_eq!(bob.chats(&direct), ["first", "psst"]);
     let listed = bob.json(&["channel", "list"]);
     let entry = listed["channels"]
         .as_array()

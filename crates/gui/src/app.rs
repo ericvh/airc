@@ -68,6 +68,10 @@ struct App {
     newer: bool,
     group: Option<Group>,
     names: HashMap<String, String>,
+    /// Every display name read from a group channel since the client
+    /// started, by identity. A direct channel publishes no names of its
+    /// own: its members are shown by the names read elsewhere.
+    known: HashMap<String, String>,
     dm_labels: HashMap<String, String>,
     group_error: Option<String>,
     details: Option<Details>,
@@ -305,6 +309,7 @@ impl Chat {
             self.act(action);
         }
         self.app.previews.viewer(ctx);
+        theme::pointer(ctx);
         if let Some(worker) = &self.worker {
             self.app.previews.dispatch(&worker.previews);
         }
@@ -371,10 +376,8 @@ impl Chat {
         };
         let online = self.app.online;
         let stream = self.app.stream.clone().filter(|_| online);
-        let group = stream
-            .as_ref()
-            .filter(|_| self.app.is_group())
-            .map(|stream| stream.channel.clone());
+        // A direct channel is read too, for the cards published in it.
+        let group = stream.as_ref().map(|stream| stream.channel.clone());
         self.workspace_poll.watch(
             &worker.commands,
             Slot::Workspace,
@@ -513,8 +516,10 @@ impl Chat {
                                 page.items.iter().find(|item| &item.author != identity)
                         {
                             let label = literal(short(&other.author), false);
-                            if self.app.dm_labels.get(&key.stream.channel) != Some(&label) {
-                                self.app.dm_labels.insert(key.stream.channel, label);
+                            if let std::collections::hash_map::Entry::Vacant(entry) =
+                                self.app.dm_labels.entry(key.stream.channel)
+                            {
+                                entry.insert(label);
                                 self.app.rebuild_sidebar();
                             }
                         }
@@ -560,7 +565,7 @@ impl Chat {
                     Ok(group) => {
                         self.app.group_error = None;
                         if self.app.group.as_ref() != Some(&group) {
-                            let names: HashMap<_, _> = group
+                            let cards: HashMap<_, _> = group
                                 .cards
                                 .iter()
                                 .filter(|card| !card.display_name.trim().is_empty())
@@ -568,6 +573,17 @@ impl Chat {
                                     (card.identity.clone(), literal(&card.display_name, false))
                                 })
                                 .collect();
+                            self.app
+                                .known
+                                .extend(cards.iter().map(|(k, v)| (k.clone(), v.clone())));
+                            // The other member of a direct channel has no
+                            // card in it before its daemon tracks it.
+                            let mut names = if self.app.is_group() {
+                                HashMap::new()
+                            } else {
+                                self.app.direct_names()
+                            };
+                            names.extend(cards);
                             if names != self.app.names {
                                 self.app.names = names;
                                 self.app.timeline.names_changed();
@@ -748,6 +764,9 @@ impl Chat {
             self.app.details = None;
             self.app.detail_error = None;
             self.app.names.clear();
+            if !self.app.is_group() {
+                self.app.names = self.app.direct_names();
+            }
             self.app.refresh_inspector();
             self.group_poll.invalidate();
             self.detail_poll.invalidate();
@@ -767,6 +786,37 @@ impl Chat {
         self.app.note = None;
         self.app.page_error = None;
         self.page_poll.invalidate();
+    }
+
+    /// Shows the direct channel with `identity`, opening it when the daemon
+    /// does not track it yet. `name` is what the click showed; without it
+    /// the name the open channel knows the identity by is used.
+    fn direct(&mut self, identity: String, name: Option<String>) {
+        let Some(workspace) = &self.app.workspace else {
+            return;
+        };
+        if workspace.identity.identity == identity {
+            return;
+        }
+        let label = name
+            .or_else(|| self.app.names.get(&identity).cloned())
+            .or_else(|| self.app.known.get(&identity).cloned())
+            .unwrap_or_else(|| literal(short(&identity), false));
+        let held = workspace
+            .channels
+            .iter()
+            .find(|channel| channel.peer.as_deref() == Some(identity.as_str()))
+            .map(|channel| channel.channel.clone());
+        match held {
+            Some(channel) => {
+                self.app.dm_labels.insert(channel.clone(), label);
+                self.select(Stream::main(channel));
+            }
+            None => self.begin_write(
+                Request::ChannelDirect { identity },
+                PendingWrite::Direct(label),
+            ),
+        }
     }
 
     fn begin_write(&mut self, request: Request, target: PendingWrite) {
@@ -831,6 +881,8 @@ impl Chat {
                 let error = error_text(&error);
                 if let Some(dialog) = &mut self.app.modal {
                     dialog.error = Some(error);
+                } else if matches!(target, PendingWrite::Direct(_)) {
+                    self.app.note = Some((error, true));
                 }
                 return;
             }
@@ -838,6 +890,9 @@ impl Chat {
         self.app.modal = None;
         match result {
             WriteResult::Channel(channel) => {
+                if let PendingWrite::Direct(label) = target {
+                    self.app.dm_labels.insert(channel.channel.clone(), label);
+                }
                 let stream = Stream::main(channel.channel.clone());
                 if let Some(workspace) = &mut self.app.workspace {
                     if let Some(old) = workspace
@@ -977,6 +1032,8 @@ impl Chat {
                     });
                 }
             }
+            Action::Info(InfoAction::Direct(identity, name)) => self.direct(identity, Some(name)),
+            Action::Message(message::Action::Direct(identity)) => self.direct(identity, None),
             Action::Info(InfoAction::Inspect(title, body)) => {
                 self.app.open(Content::Info { title, body })
             }
@@ -1708,7 +1765,7 @@ impl Chat {
                                     reveal,
                                     |ui| {
                                         if role == Some(Role::Admin) {
-                                            if ui.button("Invite participant…").clicked() {
+                                            if ui.button("Invite participants…").clicked() {
                                                 actions.push(Action::Dialog(Content::Invite(
                                                     InviteForm::new(stream.channel.clone()),
                                                 )));
@@ -1757,23 +1814,28 @@ impl Chat {
                                             }
                                             ui.separator();
                                         }
-                                        if ui.button("Manage subscriptions…").clicked() {
-                                            let patterns = self.app.group.as_ref().map_or_else(
-                                                String::new,
-                                                |group| {
-                                                    group
-                                                        .subscriptions
-                                                        .patterns
-                                                        .iter()
-                                                        .cloned()
-                                                        .collect::<Vec<_>>()
-                                                        .join("\n")
-                                                },
+                                        if ui.button("Follow sub-channels…").clicked() {
+                                            let form = crate::dialog::SubscriptionForm::new(
+                                                stream.channel.clone(),
+                                                self.app.channel_title(),
+                                                self.app
+                                                    .group
+                                                    .as_ref()
+                                                    .map_or(&Default::default(), |group| {
+                                                        &group.subscriptions.patterns
+                                                    }),
+                                                self.app.group.iter().flat_map(|group| {
+                                                    group.subchannels.iter().map(|sub| {
+                                                        (
+                                                            sub.id.clone(),
+                                                            sub.path.clone(),
+                                                            panels::sub_title(sub),
+                                                        )
+                                                    })
+                                                }),
                                             );
-                                            actions.push(Action::Dialog(Content::Subscriptions {
-                                                channel: stream.channel.clone(),
-                                                patterns,
-                                            }));
+                                            actions
+                                                .push(Action::Dialog(Content::Subscriptions(form)));
                                             ui.close();
                                         }
                                     },
@@ -1889,7 +1951,32 @@ impl App {
             .find(|sub| &sub.id == id)
     }
 
+    /// The names a direct channel shows its members by: those read from
+    /// group channels, and this identity's own.
+    fn direct_names(&self) -> HashMap<String, String> {
+        let mut names = self.known.clone();
+        if let Some(workspace) = &self.workspace
+            && let Some(card) = &workspace.profile.card
+            && !card.display_name.trim().is_empty()
+        {
+            names.insert(
+                workspace.identity.identity.clone(),
+                literal(&card.display_name, false),
+            );
+        }
+        names
+    }
+
     fn rebuild_sidebar(&mut self) {
+        // A direct channel is listed under the known name of its other
+        // member.
+        if let Some(workspace) = &self.workspace {
+            for channel in &workspace.channels {
+                if let Some(name) = channel.peer.as_ref().and_then(|peer| self.known.get(peer)) {
+                    self.dm_labels.insert(channel.channel.clone(), name.clone());
+                }
+            }
+        }
         let channels = self
             .workspace
             .as_ref()

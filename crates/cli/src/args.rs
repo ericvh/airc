@@ -994,6 +994,11 @@ pub(crate) enum ChannelCommand {
     },
     /// List tracked channels.
     List,
+    /// Open the direct channel with a member of a channel you are in.
+    Direct {
+        /// Identity key of the other member.
+        identity: String,
+    },
     /// List a channel's members.
     Members {
         /// Channel token or name.

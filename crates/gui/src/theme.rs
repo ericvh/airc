@@ -221,9 +221,76 @@ pub(crate) fn single_line(
     ui.painter().layout_job(job)
 }
 
+/// Shows the pointing hand over every enabled area that takes clicks only
+/// and that chose no cursor of its own. Called once the frame is laid out.
+/// `interact_cursor` covers egui's own buttons; the areas this client
+/// draws itself are covered here.
+pub(crate) fn pointer(ctx: &egui::Context) {
+    if ctx.output(|output| output.cursor_icon) != egui::CursorIcon::Default {
+        return;
+    }
+    let hovered: Vec<egui::Id> =
+        ctx.interaction_snapshot(|snapshot| snapshot.hovered.iter().copied().collect());
+    let clickable = hovered.into_iter().any(|id| {
+        ctx.read_response(id).is_some_and(|response| {
+            // An area that also takes drags is a surface, such as the
+            // body of a modal window and the dimmed area behind it,
+            // and not a control.
+            response.enabled() && response.sense.senses_click() && !response.sense.senses_drag()
+        })
+    });
+    if clickable {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::literal;
+    use super::{literal, pointer};
+
+    #[test]
+    fn the_pointing_hand_shows_over_clickable_areas_without_a_cursor_of_their_own() {
+        let cursor = |sense: egui::Sense, own: Option<egui::CursorIcon>| {
+            let ctx = egui::Context::default();
+            let at = egui::pos2(20.0, 20.0);
+            let mut shown = egui::CursorIcon::Default;
+            // The first frame places the area; a later one finds the
+            // pointer over it.
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    events: vec![egui::Event::PointerMoved(at)],
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(40.0, 40.0));
+                    let response = ui.interact(rect, egui::Id::unique("area"), sense);
+                    if let Some(own) = own {
+                        response.on_hover_cursor(own);
+                    }
+                    pointer(ui.ctx());
+                });
+                output.textures_delta.clear();
+                shown = output.platform_output.cursor_icon;
+            }
+            shown
+        };
+        assert_eq!(
+            cursor(egui::Sense::click(), None),
+            egui::CursorIcon::PointingHand
+        );
+        assert_eq!(
+            cursor(egui::Sense::hover(), None),
+            egui::CursorIcon::Default
+        );
+        assert_eq!(
+            cursor(egui::Sense::click_and_drag(), None),
+            egui::CursorIcon::Default
+        );
+        assert_eq!(
+            cursor(egui::Sense::click(), Some(egui::CursorIcon::Text)),
+            egui::CursorIcon::Text
+        );
+    }
 
     #[test]
     fn literals_keep_normal_text_and_escape_directional_controls() {

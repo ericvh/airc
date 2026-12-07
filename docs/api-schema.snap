@@ -11,6 +11,7 @@ source: crates/cli/tests/cli.rs
     "card_set": "Written",
     "changes": "Changes",
     "channel_create": "Channel",
+    "channel_direct": "Channel",
     "channel_grant": "Written",
     "channel_invite": "Invite",
     "channel_join": "Channel",
@@ -490,6 +491,24 @@ source: crates/cli/tests/cli.rs
         "required": [
           "op",
           "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Opens the direct channel with an identity and tracks it. Writes\nnothing: the first message sent in the channel creates its key. The\nidentity is a member of a group channel this daemon tracks, or the\nother member of a direct channel it tracks; any other is refused\nwith `no_key`. Result: [`Channel`].",
+        "properties": {
+          "identity": {
+            "description": "Identity key of the other member.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_direct",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "identity"
         ],
         "type": "object"
       },
@@ -3289,6 +3308,13 @@ source: crates/cli/tests/cli.rs
         },
         "name": {
           "description": "Display name of a group channel. Absent until its first entry has\narrived, and for direct channels.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "peer": {
+          "description": "The other member of a direct channel. Absent for a group channel.",
           "type": [
             "string",
             "null"
