@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds airc.app and a disk image of the desktop client with cargo-packager.
+# Builds AiRC.app and a disk image of the desktop client with cargo-packager.
 # The bundle also holds the airc command, which the client installs at
 # ~/.local/bin/airc before it starts the daemon.
 #
 #   scripts/package-macos.sh
 #
-# Output: target/packager/airc.app and target/packager/airc_VERSION_ARCH.dmg.
+# Output: target/packager/AiRC.app and target/packager/AiRC_VERSION_ARCH.dmg.
 #
 # Signing. The identity is read from the keychain at each run and is written
 # only under target/, which Git ignores:
@@ -63,7 +63,7 @@ print(json.dumps({
     # Without a name, cargo-packager 0.11.8 looks for one beside this file
     # and fails on its path.
     "name": "airc",
-    "productName": "airc",
+    "productName": "AiRC",
     "version": os.environ["VERSION"],
     "identifier": "com.github.hugoferreira.airc",
     "description": "Peer-to-peer chat and coordination for people and coding agents.",

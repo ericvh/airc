@@ -29,6 +29,7 @@ fn main() -> eframe::Result {
         );
     }
     let viewport = egui::ViewportBuilder::default()
+        .with_title("AiRC")
         .with_inner_size(settings.window.size())
         .with_min_inner_size(Window::MIN.size())
         .with_icon(icon());

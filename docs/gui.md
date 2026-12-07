@@ -44,8 +44,8 @@ cargo install cargo-packager --locked   # once
 scripts/package-macos.sh
 ```
 
-- The script builds the release client and writes `airc.app` and
-  `airc_VERSION_ARCH.dmg` to `target/packager`. The bundle holds the client
+- The script builds the release client and writes `AiRC.app` and
+  `AiRC_VERSION_ARCH.dmg` to `target/packager`. The bundle holds the client
   and, beside it in `Contents/MacOS`, the `airc` command, which the
   [daemon window](#daemon-window) installs at `~/.local/bin/airc`.
 - It signs with the first "Developer ID Application" identity of the
