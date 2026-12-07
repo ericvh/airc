@@ -63,9 +63,11 @@ membership, and channel encryption. [Transport setup](../crates/net/src/iroh/tls
 ## Planned hybrid channel suite
 
 The proposed new channel suite pairs X-Wing recipient encapsulation with
-composite ML-DSA-65 and ECDSA P-384 signatures. Existing channels adopt a
-new suite through a certified successor and retain their original suite
-for historical entries. [Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md) · [Certified cutover](identity-recovery.md#certified-channel-cutover)
+composite ML-DSA-65 and ECDSA P-384 signatures. The `hybrid-preview`
+feature exposes the pairing under a private test ID, `0xFF01`, for
+explicitly registered test replicas. The default registry continues to
+serve suites `0x0001` and `0x0002`. The production cutover will require a
+certified successor and keep the original suite for historical entries. [Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md) · [Certified cutover](identity-recovery.md#certified-channel-cutover)
 
 ## Read access
 

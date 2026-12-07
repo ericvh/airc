@@ -2,9 +2,13 @@ use super::*;
 use airc_node::Subscription;
 
 fn mailbox(name: &str) -> (PeerId, Node) {
+    mailbox_with_registry(name, Registry::default())
+}
+
+fn mailbox_with_registry(name: &str, registry: Registry) -> (PeerId, Node) {
     let peer = PeerId(name.as_bytes().to_vec());
     let node = Node::new_mailbox(
-        Registry::default(),
+        registry,
         peer.clone(),
         TransportKind::InMemory,
         Box::new(SeededEntropy::new(name.as_bytes())),
@@ -40,19 +44,28 @@ fn channel_authorization_identifies_a_mailbox_before_a_compatible_sync() {
 
 #[test]
 fn a_mailbox_forwards_ciphertext_between_non_overlapping_members() {
-    let mut world = World::new(626);
+    mailbox_exchange(World::new(626));
+}
+
+#[test]
+fn a_mailbox_delivers_hybrid_group_epochs_between_offline_members() {
+    mailbox_exchange(World::hybrid(626));
+}
+
+fn mailbox_exchange(mut world: World) {
     let (a, alice) = world.add("alice");
     let (b, bob) = world.add("bob");
     let mut offline_bob = world.nodes.remove(&b).unwrap();
-    let (m, node) = mailbox("mailbox");
+    let (m, node) = mailbox_with_registry("mailbox", world.registry.clone());
     world.nodes.insert(m.clone(), node);
-    let (stranger, node) = mailbox("stranger");
+    let (stranger, node) = mailbox_with_registry("stranger", world.registry.clone());
     world.nodes.insert(stranger.clone(), node);
 
     let channel = world
         .node(&a)
         .create_channel(&alice, "offline", &[], idem(1), NOW)
         .unwrap();
+    assert_eq!(channel.suite(), world.suite);
     offline_bob.join(&channel);
     world.node(&m).join(&channel);
     world.node(&stranger).join(&channel);
@@ -99,7 +112,7 @@ fn a_mailbox_forwards_ciphertext_between_non_overlapping_members() {
     world.settle();
     let signed = world.node(&m).export(&channel, &first).unwrap();
     assert!(matches!(
-        Envelope::open(&signed, &Registry::default())
+        Envelope::open(&signed, &world.registry)
             .unwrap()
             .envelope
             .body,

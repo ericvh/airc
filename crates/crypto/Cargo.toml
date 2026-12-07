@@ -11,6 +11,9 @@ publish.workspace = true
 # Registers nothing by default. Exposes `suites::insecure`, a toy suite with
 # unusual key and signature lengths, for tests of suite-agnostic code.
 insecure-test-suite = []
+# Candidate application suite for interoperability tests. The registry never
+# enables it implicitly.
+hybrid-preview = ["dep:p384", "dep:sha2", "dep:x-wing"]
 
 [dependencies]
 serde.workspace = true
@@ -23,6 +26,10 @@ blake3 = "1"
 getrandom = "0.4"
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
 ml-kem = { version = "0.3.4", features = ["hazmat", "zeroize"] }
+
+p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"], optional = true }
+sha2 = { version = "0.11", default-features = false, optional = true }
+x-wing = { version = "=0.1.1", features = ["hazmat", "zeroize"], optional = true }
 
 [lints]
 workspace = true

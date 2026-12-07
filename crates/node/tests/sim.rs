@@ -1,9 +1,12 @@
 //! Nodes on the simulated network.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use airc_crypto::suites::Classic;
-use airc_crypto::{KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy};
+use airc_crypto::suites::{Classic, HybridPreview};
+use airc_crypto::{
+    KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy, SuiteId,
+};
 use airc_net::sim::SimNet;
 use airc_net::{Datagram, PeerId};
 use airc_node::{
@@ -69,6 +72,8 @@ fn idem(n: u64) -> IdemKey {
 
 struct World {
     net: SimNet,
+    registry: Registry,
+    suite: SuiteId,
     nodes: BTreeMap<PeerId, Node>,
     /// KEM key of every identity, as an inviter would have been given it.
     kems: BTreeMap<PublicKey, KemPublicKey>,
@@ -79,8 +84,20 @@ struct World {
 
 impl World {
     fn new(seed: u64) -> Self {
+        Self::with_suite(seed, Registry::default(), Classic::ID)
+    }
+
+    fn hybrid(seed: u64) -> Self {
+        let mut registry = Registry::default();
+        registry.register(Arc::new(HybridPreview)).unwrap();
+        Self::with_suite(seed, registry, HybridPreview::ID)
+    }
+
+    fn with_suite(seed: u64, registry: Registry, suite: SuiteId) -> Self {
         Self {
             net: SimNet::new(seed),
+            registry,
+            suite,
             nodes: BTreeMap::new(),
             kems: BTreeMap::new(),
             sent: Vec::new(),
@@ -96,16 +113,20 @@ impl World {
     /// Adds a node named `device` holding the identity derived from `name`.
     fn add_device(&mut self, device: &str, name: &str) -> (PeerId, PublicKey) {
         let peer = PeerId(device.as_bytes().to_vec());
+        let suite = self.registry.get(self.suite).unwrap();
+        let (secret, _) = suite
+            .sig_keygen(&mut SeededEntropy::new(name.as_bytes()))
+            .unwrap();
+        let (kem_secret, kem_public) = suite
+            .kem_keygen(&mut SeededEntropy::new(format!("kem {name}").as_bytes()))
+            .unwrap();
         let mut node = Node::new(
-            Registry::default(),
+            self.registry.clone(),
             peer.clone(),
             TransportKind::InMemory,
             Box::new(SeededEntropy::new(device.as_bytes())),
         );
-        let (kem_secret, kem_public) = kem(name);
-        let identity = node
-            .add_identity(key(name).0, kem_secret, &[], NOW)
-            .unwrap();
+        let identity = node.add_identity(secret, kem_secret, &[], NOW).unwrap();
         self.kems.insert(identity.clone(), kem_public);
         self.nodes.insert(peer.clone(), node);
         (peer, identity)
@@ -584,18 +605,27 @@ fn an_identity_writes_nothing_where_the_key_recorded_for_it_is_not_its_own() {
 
 #[test]
 fn direct_messages_reach_only_the_two_members() {
-    let mut world = World::new(2);
+    direct_message_exchange(World::new(2));
+}
+
+#[test]
+fn hybrid_direct_epochs_reach_only_the_two_members() {
+    direct_message_exchange(World::hybrid(2));
+}
+
+fn direct_message_exchange(mut world: World) {
     let (a, alice) = world.add("alice");
     let (b, bob) = world.add("bob");
     let (c, _carol) = world.add("carol");
     world.settle();
 
+    let bob_kem = world.kems[&bob].clone();
     let (channel, first) = world
         .node(&a)
         .dm(
             &alice,
             &bob,
-            Some(&kem("bob").1),
+            Some(&bob_kem),
             Content::text("psst"),
             idem(1),
             NOW,
@@ -609,6 +639,7 @@ fn direct_messages_reach_only_the_two_members() {
     world.settle();
 
     assert!(channel.is_direct());
+    assert_eq!(channel.suite(), world.suite);
     assert_eq!(channel, same);
     assert_eq!(world.chats(&a, &alice, &channel), ["psst", "yes?"]);
     assert_eq!(world.chats(&b, &bob, &channel), ["psst", "yes?"]);

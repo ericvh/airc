@@ -48,6 +48,11 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |
 | `serde`, `serde_json`, `postcard`, `thiserror` | several, including `postcard` in `airc-net` | Encoding, errors, and peer discovery replies | — |
 
+| Library | Used by | Purpose |
+|---|---|---|
+| `x-wing` 0.1.1 | `airc-crypto` with `hybrid-preview` | CFRG candidate KEM, using caller-supplied entropy and zeroized key storage |
+| `p384` 0.14 and `sha2` 0.11 | `airc-crypto` with `hybrid-preview` | RFC 10073 ECDSA P-384 component and SHA-512 pre-hash |
+
 Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem` 0.3, `chacha20poly1305`, `blake3`, `getrandom`, `zeroize`) are used only inside `airc-crypto`, behind the suite registry. `argon2` is used by `airc-daemon` for the key file.
 
 ### Tests

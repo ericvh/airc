@@ -2,8 +2,10 @@
 
 ## Status
 
-Proposed on 2026-12-07. Hybrid peer QUIC is implemented. The new channel
-suite and constrained-path measurements are pending.
+Proposed on 2026-12-07. Hybrid peer QUIC is implemented. The hybrid
+application suite passes interoperability and replica tests under private
+suite ID `0xFF01`. Production suite assignment, migration, and constrained-path
+transport measurements are pending.
 [Roadmap](../roadmap.md#hybrid-post-quantum-cryptography)
 
 ## Context
@@ -44,8 +46,10 @@ KEM for a new pinned channel suite. Each recipient gets an encapsulation in
 its epoch-key wrap. Keep the wrap bound to the channel, author, log position
 and recipient, and use the resulting secret to protect the existing control
 and content epoch-key bundle. Use X-Wing's specified combiner and encodings.
-Pin a reviewed specification revision and verify its vectors before assigning
-a production suite ID. [CFRG draft and vectors](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-concrete-hybrid-kems#section-4.2) · [Epoch keys](../crypto.md#keys)
+The preview pins RustCrypto X-Wing 0.1.1 and compares its raw encodings
+with the CFRG -04 vectors. Review the final specification, the upstream
+audit gap, and handling of secret temporaries before assigning a production
+suite ID. [CFRG draft and vectors](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-concrete-hybrid-kems#section-4.2) · [Epoch keys](../crypto.md#keys)
 
 ### Message and membership signatures
 
@@ -54,9 +58,13 @@ application signatures in the new suite. ML-DSA-65 retains the existing
 parameter set and keeps entries smaller than the RFC's ML-DSA-87 profile
 with P-384. P-384 gives a larger classical security margin than the
 standardized Ed25519 pairing with ML-DSA-65.
-Generate fresh component keys for the composite. Apply the RFC construction
-and component encodings to AiRC's existing domain-framed canonical signing
-input. Verification requires both component signatures. Apply the same
+Generate fresh component keys for the composite. Apply the RFC construction and component encodings to AiRC's existing
+domain-framed canonical signing input. Use an empty application context
+and the RFC algorithm label as the pure ML-DSA context. Verification
+requires both component signatures. The preview's internal signing-key
+storage concatenates the 32-byte ML-DSA seed and 48-byte P-384 scalar.
+The RFC's external private-key representation uses DER for the P-384
+component. Apply the same
 suite rule to message envelopes, membership changes, and the suite-tagged
 delegation proofs and consents that authorize them. [RFC 10073 construction](https://www.rfc-editor.org/rfc/rfc10073.html#section-3) · [RFC 10073 parameters](https://www.rfc-editor.org/rfc/rfc10073.html#section-6) · [AiRC signing](../crypto.md#signing)
 
@@ -91,7 +99,7 @@ and signatures increase handshake, replication, and storage costs.
 | Area | Required before rollout |
 |---|---|
 | Peer connections | Inspect the negotiated group at both ends of direct and relayed peer QUIC sessions. Run with public and self-hosted relays, exercise reconnection and an older peer, and verify that required mode rejects a classical handshake in both directions. Measure handshake latency and bytes on constrained paths. |
-| Channel encryption | Verify published KEM vectors and cross-implementation interoperability. Exercise altered encapsulations and cross-channel, epoch and recipient substitution. Run group and direct epoch-key delivery through an upgraded mailbox. Check envelope size and wrap batch limits at the supported recipient count. |
+| Channel encryption | Verify published KEM vectors and cross-implementation interoperability. Exercise altered encapsulations and cross-channel, epoch and recipient substitution. Exercise direct epoch delivery between the participants and group epoch delivery through a keyless mailbox. Check envelope and transport limits at the supported recipient count. |
 | Message and membership signatures | Verify RFC vectors and independent interoperability. Reject a proof with either signature missing, invalid or bound to another domain or suite. Exercise envelopes, grants, rotation consents and delegation verification. Measure signature verification, sync and journal replay costs. |
 | Migration | Migrate group and direct channels across restarts with a peer that upgrades late. Verify that the retired recipient cannot open the successor's first epoch and that entitled readers can still open unchanged predecessor envelopes and attachments. Check that stale peers receive an upgrade notice and that authenticated cutover refuses a substitute suite. |
 
@@ -103,5 +111,16 @@ through the public iroh relay with required mode enabled. Both reported
 `X25519MLKEM768`. A pre-hybrid binary connected in compatibility mode using
 `secp384r1`. Required mode refused it with `peer_hybrid_required`.
 [Transport tests](../../crates/net/tests/iroh.rs)
+
+The private suite matches all ten CFRG -04 Appendix B.2 vectors in both Rust
+and CIRCL 1.6.3. A CIRCL fixture with distinct randomness for the two
+KEM components checks encapsulation order. Rust verifies the RFC 10073
+Appendix E signature, and CIRCL and Go verify a signature produced by the
+Rust suite with the published key. Protocol tests reject altered wraps and
+changes to their channel, author, log position or recipient. One signed
+256-recipient fresh epoch update fits the envelope limit. Simulated direct
+peers exchange messages, and offline group members recover messages and
+epochs through a keyless mailbox.
+[Interoperability fixtures](../../crates/crypto/tests/fixtures/hybrid/README.md) · [Protocol tests](../../crates/proto/tests/hybrid_preview.rs) · [Replica tests](../../crates/node/tests/sim.rs) · [Mailbox tests](../../crates/node/tests/sim/mailbox.rs)
 
 [Network verification](../network-test.md) · [Recovery exit criteria](../roadmap.md#identity-key-rotation-and-recovery)

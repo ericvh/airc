@@ -29,8 +29,8 @@ constrained-path checks remain open.
 | Work | Exit criteria |
 |---|---|
 | Upgrade peer connections first to TLS 1.3 `X25519MLKEM768` | Loopback verifies the group on both ends of direct and relay-only sessions and after reconnection. Compatibility mode reports the classical group with a ring peer. Required mode rejects it in both directions. Both endpoints reported hybrid exchange through a public relay. Independent-network and constrained-path checks remain open. |
-| Validate X-Wing for channel epoch-key wraps | The reviewed `MLKEM768-X25519` revision passes vectors and independent interoperability. Group and direct epochs retain recipient binding and fit the protocol limits. |
-| Validate composite ML-DSA-65 and ECDSA P-384 for message and membership signatures | RFC 10073 vectors and interoperability pass. Each component is required on message envelopes and proofs that authorize membership. |
+| Validate X-Wing for channel epoch-key wraps | The private suite matches the CFRG -04 and CIRCL vectors. Channel and recipient binding, 256 wraps in one envelope, direct delivery, and group delivery through a keyless mailbox pass. Review the final specification and implementation before assigning the production ID. |
+| Validate composite ML-DSA-65 and ECDSA P-384 for message and membership signatures | The private suite passes the RFC 10073 reference vector and independent verification. Altering either component fails verification. Review delegation and rotation proofs, equivalent ECDSA signatures, and sync and replay costs before release. |
 | Release the new suite and migrate existing channels through certified succession | New channels can select the suite. Group and direct cutovers pass the identity recovery exit criteria, including original history, fresh epochs, and upgrade notices for older peers. |
 
 ### Identity key rotation and recovery

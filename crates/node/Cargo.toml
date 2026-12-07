@@ -15,6 +15,7 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+airc-crypto = { workspace = true, features = ["hybrid-preview"] }
 airc-net = { workspace = true, features = ["test-utils"] }
 proptest = "1"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync"] }
