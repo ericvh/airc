@@ -40,8 +40,20 @@ pub(crate) fn layout_with_links(
     width: f32,
     typography: &Typography,
 ) -> (LayoutJob, Vec<Link>) {
+    layout_addressed(text, width, typography, &[])
+}
+
+/// [`layout_with_links`] with each of `addressed`, such as `@Name`, drawn
+/// as a mention where it stands as a word.
+pub(crate) fn layout_addressed(
+    text: &str,
+    width: f32,
+    typography: &Typography,
+    addressed: &[String],
+) -> (LayoutJob, Vec<Link>) {
     let mut view = Renderer {
         typography: *typography,
+        addressed,
         ..Renderer::default()
     };
     view.job.wrap.max_width = width;
@@ -156,6 +168,8 @@ struct Renderer<'a> {
     links: Vec<(pulldown_cmark::CowStr<'a>, usize)>,
     /// The links closed so far.
     targets: Vec<Link>,
+    /// Words drawn as mentions.
+    addressed: &'a [String],
     block_code: bool,
     table_header: bool,
     table_cell: usize,
@@ -346,7 +360,7 @@ impl<'a> Renderer<'a> {
             && let Some(address) = address(text)
         {
             if address.start > 0 {
-                self.write(&text[..address.start], style.clone());
+                self.words(&text[..address.start], style.clone());
             }
             let url = &text[address.clone()];
             self.flush_break();
@@ -364,6 +378,46 @@ impl<'a> Renderer<'a> {
                 url: url.to_owned(),
             });
             text = &text[address.end..];
+        }
+        if !text.is_empty() {
+            self.words(text, style);
+        }
+    }
+
+    /// Writes text that holds no link, with each mention in it marked.
+    fn words(&mut self, mut text: &str, style: TextFormat) {
+        loop {
+            let next = self
+                .addressed
+                .iter()
+                .filter(|word| !word.is_empty())
+                .filter_map(|word| {
+                    text.match_indices(word.as_str())
+                        .map(|(at, _)| at)
+                        .find(|&at| {
+                            let bound = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+                            bound(text[..at].chars().next_back())
+                                && bound(text[at + word.len()..].chars().next())
+                        })
+                        .map(|at| (at, word.len()))
+                })
+                // The first in the text, and of those the longest.
+                .min_by_key(|&(at, len)| (at, std::cmp::Reverse(len)));
+            let Some((at, len)) = next else {
+                break;
+            };
+            if at > 0 {
+                self.write(&text[..at], style.clone());
+            }
+            self.write(
+                &text[at..at + len],
+                TextFormat {
+                    color: ACCENT,
+                    background: theme::SELECTED,
+                    ..style.clone()
+                },
+            );
+            text = &text[at + len..];
         }
         if !text.is_empty() {
             self.write(text, style);
@@ -482,6 +536,23 @@ mod tests {
         assert_eq!(section.format.color, ACCENT);
         assert_eq!(address("see http://a.test."), Some(4..17));
         assert_eq!(address("http://"), None);
+    }
+
+    #[test]
+    fn addressed_names_are_marked_where_they_stand_as_words() {
+        let addressed = ["@Ann".to_owned(), "@Ann Lee".to_owned()];
+        let source =
+            "Hey @Ann Lee, and **@Ann**; not x@Ann, @Annie or `@Ann`. See https://a.test/@Ann";
+        let (job, links) = layout_addressed(source, 600.0, &Typography::default(), &addressed);
+        let marked: Vec<_> = job
+            .sections
+            .iter()
+            .filter(|section| section.format.background == theme::SELECTED)
+            .map(|section| &job.text[section.byte_range.start.0..section.byte_range.end.0])
+            .collect();
+        assert_eq!(marked, ["@Ann Lee", "@Ann"]);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].url, "https://a.test/@Ann");
     }
 
     #[test]

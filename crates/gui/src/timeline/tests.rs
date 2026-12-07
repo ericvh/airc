@@ -216,8 +216,15 @@ fn grouped_row_actions_reveal_for_pointer_and_keyboard_without_reflow() {
             },
             |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    let row =
-                        Row::layout(ui, message, Some("Reviewer"), 660.0, true, &TimeZone::UTC);
+                    let row = Row::layout(
+                        ui,
+                        message,
+                        Some("Reviewer"),
+                        &HashMap::new(),
+                        660.0,
+                        true,
+                        &TimeZone::UTC,
+                    );
                     assert_eq!(*height.get_or_insert(row.height), row.height);
                     let (_, rect) = ui.allocate_space(vec2(660.0, row.height));
                     last_id = ui.make_persistent_id(&message.id).with("info");

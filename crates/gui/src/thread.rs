@@ -19,6 +19,9 @@ pub(crate) struct Thread {
     pub focus: bool,
     pub notice: Option<String>,
     newer: bool,
+    /// Whether the replies of the thread address this identity; `None`
+    /// until the thread is read.
+    watched: Option<bool>,
 }
 
 pub(crate) enum Action {
@@ -28,6 +31,8 @@ pub(crate) enum Action {
         after: Option<u64>,
     },
     Latest,
+    /// Watch the thread, or stop.
+    Watch(bool),
     Message(message::Action),
     Composer(composer::Action),
 }
@@ -47,6 +52,7 @@ impl Thread {
             focus,
             notice,
             newer: false,
+            watched: None,
         }
     }
 
@@ -54,42 +60,77 @@ impl Thread {
         let initial = self.root.is_none();
         self.root = Some(page.root.id.clone());
         self.newer = page.newer;
+        self.watched = Some(page.watched);
         self.error = None;
+        // The pane is the thread: its first message does not count its
+        // replies again, and a reply does not point back at it.
+        self.timeline.thread_root = self.root.clone();
+        let mut activity = page.activity;
+        for item in &mut activity {
+            if Some(&item.message) == self.root.as_ref() {
+                item.replies = 0;
+                item.participants.clear();
+            }
+        }
         self.timeline.accept_with_activity(
             HistoryPage {
                 items: std::iter::once(page.root).chain(page.replies).collect(),
                 cursor: 0,
                 older: page.older,
             },
-            page.activity,
+            activity,
         );
         if initial && self.root.as_ref() != Some(&self.key.message) {
             self.timeline.jump_to(self.key.message.clone());
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut Ui,
         names: &HashMap<String, String>,
+        people: &composer::People,
         draft: Option<&mut Draft>,
         can_write: bool,
         pending: bool,
         cache: &mut previews::Cache,
     ) -> Option<Action> {
+        let watched = self.watched;
         let heading = ui
             .horizontal(|ui| {
+                // In line with the text of the composer below.
+                ui.add_space(10.0);
                 ui.label(RichText::new("Thread").size(18.0).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    Icon::Close
+                    if Icon::Close
                         .button(ui, Id::unique("close-thread"), "Close thread", true, false)
                         .clicked()
+                    {
+                        return Some(Action::Close);
+                    }
+                    let watched = watched?;
+                    let (label, hint) = if watched {
+                        (
+                            RichText::new("Watching").color(theme::ACCENT),
+                            "Replies in this thread notify you. Click to stop.",
+                        )
+                    } else {
+                        (
+                            RichText::new("Watch").color(theme::MUTED),
+                            "Notify me of replies in this thread. A reply that mentions you notifies you either way.",
+                        )
+                    };
+                    ui.add(egui::Button::new(label.size(13.0)).selected(watched))
+                        .on_hover_text(hint)
+                        .clicked()
+                        .then_some(Action::Watch(!watched))
                 })
                 .inner
             })
             .inner;
-        if heading {
-            return Some(Action::Close);
+        if heading.is_some() {
+            return heading;
         }
         if let Some(error) = &self.error {
             ui.label(RichText::new(error).color(theme::WARNING));
@@ -97,7 +138,10 @@ impl Thread {
         if let Some(draft) = draft {
             let mut action = None;
             Panel::bottom("thread-composer")
-                .frame(theme::panel(theme::BACKGROUND, 0, 5))
+                .show_separator_line(false)
+                // With the pane's own margin of 10 by 8, the margins of
+                // the main composer: 19 by 12.
+                .frame(theme::panel(theme::BACKGROUND, 9, 4))
                 .show(ui, |ui| {
                     let focus = self.focus && can_write && !pending;
                     if focus {
@@ -106,6 +150,7 @@ impl Thread {
                     action = composer::show(
                         ui,
                         draft,
+                        people,
                         can_write && !pending,
                         can_write,
                         "Reply in thread",
@@ -150,7 +195,7 @@ impl Thread {
             if page_action.is_some() {
                 return page_action;
             }
-            ui.separator();
+            ui.add_space(4.0);
             self.timeline
                 .show(
                     ui,

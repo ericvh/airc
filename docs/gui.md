@@ -111,6 +111,19 @@ reads versions other than its own. `daemon.yaml` has no such rule.
   member sees the channel when the first message arrives. In the member
   list, **Show details** is in the row's menu. A click on one's own name
   does nothing.
+- `@` followed by letters in the composer lists the other members of the
+  channel whose display name contains them. The arrow keys choose, Tab or
+  Enter writes the name, Escape closes the list. A sent message addresses
+  every member whose display name follows an `@` as a whole word, which is
+  what `message wait` and the mention inbox of that member read. A member
+  without a display name cannot be addressed from the composer. An
+  addressed name is marked in the message.
+- The thread pane shows the thread's first message and its replies without
+  the reply count and the links back to the first message that the
+  timeline shows. `Watching` or `Watch` in its header tells whether replies
+  in the thread notify this identity, and a click changes it: see
+  `message watch` in [daemon.md](daemon.md). A watched reply is listed
+  under Mentions.
 - The avatar at the bottom of the rail opens the profile window:
   - **Profile** sets the display name, description, and picture that the
     daemon publishes in every channel and in channels joined later. A chosen

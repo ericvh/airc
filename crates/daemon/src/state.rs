@@ -757,7 +757,16 @@ pub struct Saved {
     /// Read positions of the sub-identities held, by identity token.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub subs: std::collections::BTreeMap<String, Reads>,
+    /// Threads an identity chose to watch (`true`) or not to (`false`), by
+    /// identity token, channel token, and token of the first message.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub thread_watches: std::collections::BTreeMap<String, ThreadWatches>,
 }
+
+/// Choices of one identity, by channel token and token of the thread's
+/// first message.
+pub type ThreadWatches =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, bool>>;
 
 /// Read positions of one sub-identity.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]

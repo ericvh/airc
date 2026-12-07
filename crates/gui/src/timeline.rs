@@ -28,6 +28,9 @@ pub(crate) struct Timeline {
     pub at_end: bool,
     jump: Option<Jump>,
     highlight: Option<String>,
+    /// In a thread pane, the message the thread starts with. A reply to it
+    /// shows no link back to it.
+    pub thread_root: Option<String>,
     start_at_end: bool,
     /// Set when a new page arrives while the view is at the end: the next
     /// frame places the view at the new end before drawing, so rows that
@@ -103,6 +106,7 @@ impl Default for Timeline {
             at_end: true,
             jump: None,
             highlight: None,
+            thread_root: None,
             start_at_end: true,
             pin_end: false,
             #[cfg(test)]
@@ -235,15 +239,18 @@ impl Timeline {
         let mut measured = false;
         if let Entry::Vacant(row) = self.rows.entry(message.position) {
             let name = names.get(&message.author).map(String::as_str);
+            let in_thread = self.thread_root.is_some() && message.refers_to == self.thread_root;
             row.insert(
                 Row::layout(
                     ui,
                     message,
                     name,
+                    names,
                     self.width,
                     self.chronology[index].continued,
                     &self.zone,
                 )
+                .without_reference(in_thread)
                 .with_activity(self.activity.get(&message.id), names),
             );
             measured = true;

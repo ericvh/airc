@@ -1277,6 +1277,29 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     .collect::<Vec<_>>();
                 Ok(message_page(value, &items))
             }
+            MessageCommand::Watch {
+                channel,
+                message,
+                off,
+                default,
+            } => {
+                let value = call(Request::MessageWatch {
+                    channel,
+                    message,
+                    watch: (!default).then_some(!off),
+                })?;
+                let watch: api::ThreadWatch = typed(&value)?;
+                let state = if watch.watched {
+                    "Watching"
+                } else {
+                    "Not watching"
+                };
+                Ok(Output {
+                    plain: Some(format!("{}\t{}", watch.root, watch.watched)),
+                    text: format!("{state} thread {}", watch.root),
+                    value,
+                })
+            }
             MessageCommand::React {
                 channel,
                 message,

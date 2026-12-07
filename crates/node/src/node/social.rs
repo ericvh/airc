@@ -1,5 +1,7 @@
 //! Access to conversation threads and emoji reactions.
 
+use std::collections::BTreeMap;
+
 use airc_crypto::PublicKey;
 use airc_proto::{Body, ChannelId, IdemKey, MsgId};
 
@@ -29,6 +31,17 @@ pub struct Reaction {
     pub count: usize,
     /// Whether the local reader is one of those identities.
     pub mine: bool,
+}
+
+/// Whether a local identity is addressed by the replies of a thread.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ThreadWatch {
+    /// The message the thread starts with.
+    pub root: MsgId,
+    /// Whether replies address the identity.
+    pub watched: bool,
+    /// The identity's own choice; `None` when `watched` is the default.
+    pub choice: Option<bool>,
 }
 
 /// Thread root and a page of its replies in stream read order.
@@ -102,8 +115,93 @@ impl Node {
         Ok(replica
             .statuses(me, &self.registry)
             .into_iter()
-            .map(|entry| Self::read_item(replica, me, &local.owner, entry))
+            .map(|entry| {
+                Self::read_item(
+                    replica,
+                    me,
+                    &local.owner,
+                    local.agent,
+                    &self.registry,
+                    entry,
+                )
+            })
             .collect())
+    }
+
+    /// Whether `me` watches the thread a readable message belongs to: its
+    /// first message, whether its replies address `me`, and the choice
+    /// `me` made, if any. `None` for a message `me` cannot read.
+    ///
+    /// Without a choice, a thread is watched by the author of its first
+    /// message, by an identity that message mentions by key or by owner,
+    /// and by an identity that replied in it.
+    pub fn thread_watch(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        message: &MsgId,
+    ) -> crate::Result<Option<ThreadWatch>> {
+        let Some((sub, _)) = self.message_position(me, channel, message)? else {
+            return Ok(None);
+        };
+        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        let reader = Reader {
+            identity: me,
+            owner: &local.owner,
+            agent: local.agent,
+        };
+        let replica = self
+            .channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?;
+        let root = replica.root(&reader, sub.as_ref(), message, &self.registry);
+        let watched = replica.watching(&reader, sub.as_ref(), &root, None, &self.registry);
+        Ok(Some(ThreadWatch {
+            choice: replica.watch_choice(me, &root),
+            root,
+            watched,
+        }))
+    }
+
+    /// Sets the choice of `me` for the thread a readable message belongs
+    /// to: `Some(true)` to be addressed by every reply, `Some(false)` by
+    /// none, `None` for the default. A mention in a reply addresses `me`
+    /// whatever the choice. Writes no entry. Returns the state after it.
+    pub fn watch_thread(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        message: &MsgId,
+        choice: Option<bool>,
+    ) -> crate::Result<Option<ThreadWatch>> {
+        let Some(found) = self.thread_watch(me, channel, message)? else {
+            return Ok(None);
+        };
+        self.replica(channel)?
+            .set_watch(me, found.root.clone(), choice);
+        self.thread_watch(me, channel, message)
+    }
+
+    /// Every choice `me` made in a channel, by the thread's first message,
+    /// for the owner of the node to save.
+    pub fn thread_choices(&self, me: &PublicKey, channel: &ChannelId) -> BTreeMap<MsgId, bool> {
+        self.channels
+            .get(channel)
+            .map(|replica| replica.watches(me))
+            .unwrap_or_default()
+    }
+
+    /// Restores a saved choice. The thread need not be held yet.
+    pub fn restore_thread_choice(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        root: MsgId,
+        choice: bool,
+    ) {
+        if let Some(replica) = self.channels.get_mut(channel) {
+            replica.set_watch(me, root, Some(choice));
+        }
     }
 
     /// Opens the thread containing a readable message. A reply centers the first page on itself.
@@ -151,9 +249,16 @@ impl Node {
         let indexes = std::iter::once(root_position as usize - 1)
             .chain(positions[start..end].iter().map(|(index, _)| *index));
         let entries = replica.positioned_thread(reader, sub.as_ref(), indexes, &self.registry);
-        let mut entries = entries
-            .into_iter()
-            .map(|entry| Self::read_item(replica, me, &local.owner, entry));
+        let mut entries = entries.into_iter().map(|entry| {
+            Self::read_item(
+                replica,
+                me,
+                &local.owner,
+                local.agent,
+                &self.registry,
+                entry,
+            )
+        });
         let Some(root) = entries.next().filter(|item| item.id == root) else {
             return Ok(None);
         };

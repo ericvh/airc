@@ -13,10 +13,131 @@ pub(crate) enum Action {
     Send,
 }
 
+/// The members a message can address: identity and display name.
+pub(crate) type People = [(String, String)];
+
+/// Identities whose display name the text addresses as `@Name`.
+pub(crate) fn mentioned(text: &str, people: &People) -> Vec<String> {
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices('@') {
+        if let Some((identity, _)) = addressed(text, at, people)
+            && !found.contains(identity)
+        {
+            found.push(identity.clone());
+        }
+    }
+    found
+}
+
+/// The member whose name follows the `@` at byte `at` of `text`, when the
+/// `@` starts a word and the name ends one. Of several names that fit, the
+/// longest.
+pub(crate) fn addressed<'a>(
+    text: &str,
+    at: usize,
+    people: &'a People,
+) -> Option<&'a (String, String)> {
+    let starts = text[..at]
+        .chars()
+        .next_back()
+        .is_none_or(|before| !before.is_alphanumeric());
+    let rest = &text[at + 1..];
+    people
+        .iter()
+        .filter(|(_, name)| {
+            starts
+                && !name.is_empty()
+                && rest.starts_with(name.as_str())
+                && rest[name.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|after| !after.is_alphanumeric())
+        })
+        .max_by_key(|(_, name)| name.len())
+}
+
+/// A name being typed: the `@` and what follows it up to the cursor.
+struct Completion<'a> {
+    /// Bytes of the `@` and the typed part of the name.
+    typed: std::ops::Range<usize>,
+    /// Characters before the `@`.
+    before: usize,
+    /// The members the typed part fits, best first.
+    matches: Vec<&'a (String, String)>,
+}
+
+/// What the suggestion list remembers between frames: the typed part it
+/// was shown for, the row chosen with the arrow keys, and whether Escape
+/// closed it for that typed part.
+#[derive(Clone, Default)]
+struct Suggesting {
+    typed: String,
+    chosen: usize,
+    closed: bool,
+}
+
+const SUGGESTIONS: usize = 6;
+
+/// The name being typed at the cursor of the input `id`, with the members
+/// it fits. The typed part has no white space, and the `@` starts a word.
+fn completion<'a>(ui: &Ui, id: Id, text: &str, people: &'a People) -> Option<Completion<'a>> {
+    let range = TextEdit::load_state(ui.ctx(), id)?.cursor.char_range()?;
+    if range.primary != range.secondary {
+        return None;
+    }
+    let cursor = text
+        .char_indices()
+        .nth(range.primary.index.0)
+        .map_or(text.len(), |(offset, _)| offset);
+    let head = &text[..cursor];
+    let at = head.rfind('@')?;
+    let query = &head[at + 1..];
+    if query.chars().any(char::is_whitespace)
+        || head[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric)
+    {
+        return None;
+    }
+    let lower = query.to_lowercase();
+    let mut matches: Vec<_> = people
+        .iter()
+        .filter(|(_, name)| name.to_lowercase().contains(&lower))
+        .collect();
+    // Names that start with the typed part come first.
+    matches.sort_by_key(|(_, name)| (!name.to_lowercase().starts_with(&lower), name.clone()));
+    matches.truncate(SUGGESTIONS);
+    (!matches.is_empty()).then(|| Completion {
+        typed: at..cursor,
+        before: head[..at].chars().count(),
+        matches,
+    })
+}
+
+/// Replaces the typed part with the name and a space, and puts the cursor
+/// after them.
+fn complete(
+    ui: &Ui,
+    id: Id,
+    text: &mut String,
+    typed: std::ops::Range<usize>,
+    before: usize,
+    name: &str,
+) {
+    let insert = format!("@{name} ");
+    let cursor = CCursor::new(before + insert.chars().count());
+    text.replace_range(typed, &insert);
+    let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+    state.cursor.set_char_range(Some(CCursorRange::one(cursor)));
+    TextEdit::store_state(ui.ctx(), id, state);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn show(
     ui: &mut egui::Ui,
     draft: &mut Draft,
+    people: &People,
     enabled: bool,
     can_write: bool,
     hint: &str,
@@ -42,6 +163,50 @@ pub(crate) fn show(
             if let Some(edit) = formatting {
                 apply(ui, input_id, &mut draft.text, edit);
                 draft.error = None;
+            }
+            // A name being typed after `@` takes the arrow keys, Tab, Enter,
+            // and Escape before the input and the send key see them.
+            let memory = id.with("mention");
+            let mut suggesting: Suggesting =
+                ui.data(|data| data.get_temp(memory)).unwrap_or_default();
+            let focused = ui.memory(|m| m.has_focus(input_id));
+            if enabled
+                && focused
+                && let Some(found) = completion(ui, input_id, &draft.text, people)
+            {
+                let typed = &draft.text[found.typed.clone()];
+                if suggesting.typed != typed {
+                    suggesting = Suggesting {
+                        typed: typed.to_owned(),
+                        ..Suggesting::default()
+                    };
+                }
+                if !suggesting.closed {
+                    let pressed =
+                        |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+                    let count = found.matches.len();
+                    if pressed(Key::ArrowDown) {
+                        suggesting.chosen = (suggesting.chosen + 1) % count;
+                    }
+                    if pressed(Key::ArrowUp) {
+                        suggesting.chosen = (suggesting.chosen + count - 1) % count;
+                    }
+                    suggesting.chosen = suggesting.chosen.min(count - 1);
+                    if pressed(Key::Escape) {
+                        suggesting.closed = true;
+                    } else if pressed(Key::Enter) || pressed(Key::Tab) {
+                        let name = found.matches[suggesting.chosen].1.clone();
+                        complete(
+                            ui,
+                            input_id,
+                            &mut draft.text,
+                            found.typed,
+                            found.before,
+                            &name,
+                        );
+                        suggesting = Suggesting::default();
+                    }
+                }
             }
             let command_sends = crate::preferences::Preferences::get(ui.ctx()).send
                 == crate::preferences::SendKey::CommandEnter;
@@ -89,6 +254,95 @@ pub(crate) fn show(
             if response.changed() {
                 draft.error = None;
             }
+            // The list is drawn for the text as it is after this frame's
+            // typing.
+            let listed = (enabled && response.has_focus())
+                .then(|| completion(ui, input_id, &draft.text, people))
+                .flatten()
+                .filter(|found| {
+                    !(suggesting.closed && suggesting.typed == draft.text[found.typed.clone()])
+                });
+            if let Some(found) = listed {
+                // While the list shows, Tab and Escape belong to it: the
+                // input keeps the focus, and the keys reach this function
+                // in the next frame. Set after the input, which sets its
+                // own filter each frame.
+                ui.memory_mut(|memory| {
+                    memory.set_focus_lock_filter(
+                        input_id,
+                        egui::EventFilter {
+                            tab: true,
+                            horizontal_arrows: true,
+                            vertical_arrows: true,
+                            escape: true,
+                        },
+                    );
+                });
+                let chosen = if suggesting.typed == draft.text[found.typed.clone()] {
+                    suggesting.chosen.min(found.matches.len() - 1)
+                } else {
+                    0
+                };
+                let picked = egui::Area::new(id.with("mention-list"))
+                    .order(egui::Order::Foreground)
+                    .pivot(egui::Align2::LEFT_BOTTOM)
+                    .fixed_pos(response.rect.left_top() - vec2(0.0, 44.0))
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style())
+                            .corner_radius(8)
+                            .inner_margin(4)
+                            .show(ui, |ui| {
+                                ui.set_width(240.0);
+                                let mut picked = None;
+                                for (index, (identity, name)) in found.matches.iter().enumerate() {
+                                    let (rect, row) =
+                                        ui.allocate_exact_size(vec2(240.0, 30.0), Sense::click());
+                                    row.widget_info(|| {
+                                        WidgetInfo::selected(
+                                            Role::Button,
+                                            true,
+                                            index == chosen,
+                                            name.as_str(),
+                                        )
+                                    });
+                                    if index == chosen || row.hovered() {
+                                        ui.painter().rect_filled(rect, 6.0, crate::theme::SELECTED);
+                                    }
+                                    let face = egui::Rect::from_min_size(
+                                        rect.left_top() + vec2(5.0, 4.0),
+                                        vec2(22.0, 22.0),
+                                    );
+                                    crate::people::avatar(ui, face, identity, Some(name));
+                                    ui.painter().text(
+                                        egui::pos2(face.right() + 8.0, rect.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        name,
+                                        egui::FontId::proportional(14.0),
+                                        TEXT,
+                                    );
+                                    if row.clicked() {
+                                        picked = Some(name.clone());
+                                    }
+                                }
+                                picked
+                            })
+                            .inner
+                    })
+                    .inner;
+                if let Some(name) = picked {
+                    complete(
+                        ui,
+                        input_id,
+                        &mut draft.text,
+                        found.typed,
+                        found.before,
+                        &name,
+                    );
+                    suggesting = Suggesting::default();
+                    response.request_focus();
+                }
+            }
+            ui.data_mut(|data| data.insert_temp(memory, suggesting));
             if let Some(staged) = &draft.image {
                 let name = literal(&staged.image.name, false);
                 ui.add_space(4.0);
@@ -369,4 +623,74 @@ fn send(ui: &mut Ui, id: Id, enabled: bool) -> bool {
         response.on_hover_text("Send message").clicked()
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn people() -> Vec<(String, String)> {
+        [("id:a", "Ann"), ("id:b", "Ann Lee"), ("id:c", "Bo")]
+            .map(|(identity, name)| (identity.to_owned(), name.to_owned()))
+            .into()
+    }
+
+    #[test]
+    fn a_message_addresses_the_members_named_after_an_at_sign() {
+        let people = people();
+        assert_eq!(
+            mentioned("Hey @Bo, ask @Ann Lee. @Bo again", &people),
+            ["id:c", "id:b"]
+        );
+        assert_eq!(mentioned("@Ann: yes", &people), ["id:a"]);
+        // An address inside a word, a longer word, and an unknown name
+        // address nobody.
+        assert!(mentioned("mail a@Bo, @Bob, @Cy, @ Bo", &people).is_empty());
+    }
+
+    #[test]
+    fn a_name_typed_at_the_cursor_is_completed() {
+        let people = people();
+        let ctx = egui::Context::default();
+        let id = Id::unique("input");
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let at = |text: &str, cursor: usize| {
+                let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                state
+                    .cursor
+                    .set_char_range(Some(CCursorRange::one(CCursor::new(cursor))));
+                TextEdit::store_state(ui.ctx(), id, state);
+                completion(ui, id, text, &people).map(|found| {
+                    found
+                        .matches
+                        .iter()
+                        .map(|m| m.1.clone())
+                        .collect::<Vec<_>>()
+                })
+            };
+            assert_eq!(
+                at("Hi @an", 6),
+                Some(vec!["Ann".to_owned(), "Ann Lee".to_owned()])
+            );
+            assert_eq!(at("Hi @", 4).map(|names| names.len()), Some(3));
+            assert_eq!(at("Hi @le", 6), Some(vec!["Ann Lee".to_owned()]));
+            // Not at the name, a name nobody has, and an address inside a
+            // word.
+            assert_eq!(at("Hi @an", 2), None);
+            assert_eq!(at("Hi @zz", 6), None);
+            assert_eq!(at("a@an", 4), None);
+            assert_eq!(at("Hi @an then", 11), None);
+
+            let mut text = "Hi @an, there".to_owned();
+            at(&text, 6);
+            let found = completion(ui, id, &text, &people).unwrap();
+            complete(ui, id, &mut text, found.typed, found.before, "Ann Lee");
+            assert_eq!(text, "Hi @Ann Lee , there");
+            let cursor = TextEdit::load_state(ui.ctx(), id)
+                .and_then(|state| state.cursor.char_range())
+                .unwrap();
+            assert_eq!(cursor.primary.index.0, "Hi @Ann Lee ".chars().count());
+        });
+        output.textures_delta.clear();
+    }
 }

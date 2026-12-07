@@ -1233,6 +1233,24 @@ pub(crate) enum MessageCommand {
         #[arg(long, default_value_t = 100)]
         limit: usize,
     },
+    /// Choose whether the replies of a thread address this identity.
+    ///
+    /// Without a choice, a thread is watched by the author of its first
+    /// message, by an identity that message mentions, and by an identity
+    /// that replied in it. A mention in a reply addresses its target
+    /// whatever the choice.
+    Watch {
+        /// Channel token or name.
+        channel: String,
+        /// Token of the thread's first message or of a reply in it.
+        message: String,
+        /// Stop watching the thread.
+        #[arg(long, conflicts_with = "default")]
+        off: bool,
+        /// Return to the default.
+        #[arg(long)]
+        default: bool,
+    },
     /// Add or remove one emoji reaction.
     React {
         /// Channel token or name.

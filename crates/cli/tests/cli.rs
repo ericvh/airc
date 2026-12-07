@@ -262,6 +262,72 @@ fn threads_and_emoji_reactions_sync_without_entering_the_timeline() {
 }
 
 #[test]
+fn replies_wake_the_identities_that_watch_a_thread_and_the_choice_survives_a_restart() {
+    let (mut alice, mut bob, channel) = pair(("watch-alice", "watch-bob"));
+    let send = |party: &common::Party, body: &str, reply_to: Option<&str>| {
+        let mut args = vec!["message", "send", channel.as_str(), body];
+        if let Some(parent) = reply_to {
+            args.extend(["--reply-to", parent]);
+        }
+        text(&party.json(&args), "id")
+    };
+    let holds = |party: &common::Party, id: &str| {
+        party.until(&["message", "history", &channel], |value| {
+            value["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == id)
+        });
+    };
+    let woken = |party: &common::Party| -> Vec<String> {
+        items(&party.json(&["message", "wait"]), "items")
+            .iter()
+            .map(|item| text(&item["message"], "id"))
+            .collect()
+    };
+
+    let root = send(&alice, "Thread root", None);
+    holds(&bob, &root);
+    // The root mentions nobody: it does not address bob.
+    assert!(woken(&bob).is_empty());
+    let first = send(&bob, "First reply", Some(&root));
+    holds(&alice, &first);
+    // Alice wrote the first message of the thread.
+    assert_eq!(woken(&alice), std::slice::from_ref(&first));
+    let thread = ["message", "thread", &channel, &root];
+    assert_eq!(alice.json(&thread)["watched"], true);
+
+    // Bob replied in the thread.
+    let second = send(&alice, "Second reply", Some(&root));
+    holds(&bob, &second);
+    assert_eq!(woken(&bob), std::slice::from_ref(&second));
+
+    let off = bob.json(&["message", "watch", &channel, &second, "--off"]);
+    assert_eq!(off["root"], root);
+    assert_eq!(off["watched"], false);
+    assert_eq!(off["choice"], false);
+    let third = send(&alice, "Third reply", Some(&root));
+    holds(&bob, &third);
+    assert!(woken(&bob).is_empty());
+    assert_eq!(bob.json(&thread)["watched"], false);
+
+    bob.stop();
+    bob.start();
+    assert!(woken(&bob).is_empty());
+    let default = bob.json(&["message", "watch", &channel, &root, "--default"]);
+    assert_eq!(default["watched"], true);
+    assert_eq!(default["choice"], Value::Null);
+    assert_eq!(woken(&bob), [second, third]);
+    assert_eq!(
+        bob.error(&["message", "watch", &channel, &channel]).0,
+        "invalid_argument"
+    );
+    alice.stop();
+    bob.stop();
+}
+
+#[test]
 fn subchannel_commands_preserve_subscriptions_and_independent_cursors() {
     let (mut alice, mut bob, channel) = pair(("sub-alice", "sub-bob"));
     let bob_key = text(&bob.json(&["identity", "show"]), "identity");

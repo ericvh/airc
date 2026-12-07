@@ -155,6 +155,17 @@ impl Typography {
             Face::Ubuntu => {}
         }
         fonts.families.insert(bold_family(), bold);
+        // egui centres each face in the line by its own ascent and descent,
+        // which leaves the monospaced face above the baseline of the text
+        // around it. The shift is the difference between the two centres,
+        // as a fraction of the monospaced size.
+        let shift = match self.font {
+            Face::Lato => 0.084,
+            Face::Ubuntu => 0.051,
+        };
+        if let Some(mono) = fonts.font_data.get_mut("Hack") {
+            Arc::make_mut(mono).tweak.y_offset_factor = shift;
+        }
         fonts
     }
 
@@ -286,6 +297,7 @@ mod tests {
 
     fn with_ui<T>(typography: Typography, run: impl FnOnce(&Ui) -> T) -> T {
         let ctx = Context::default();
+        ctx.set_pixels_per_point(2.0);
         typography.store(&ctx);
         crate::theme::install(&ctx);
         let mut out = None;
@@ -297,6 +309,34 @@ mod tests {
         });
         output.textures_delta.clear();
         out.unwrap()
+    }
+
+    #[test]
+    fn code_stands_on_the_baseline_of_the_text_around_it() {
+        for font in [Face::Lato, Face::Ubuntu] {
+            for size in [13.0, 15.0, 16.0, 18.0, 22.0] {
+                let typography = Typography {
+                    font,
+                    size,
+                    ..Typography::default()
+                };
+                let (text, code) = with_ui(typography, |ui| {
+                    let mut job = egui::text::LayoutJob::default();
+                    job.append("x", 0.0, typography.body(Color32::WHITE));
+                    job.append("x", 0.0, typography.code(Color32::WHITE));
+                    let galley = ui.painter().layout_job(job);
+                    let glyphs = &galley.rows[0].glyphs;
+                    let bottom = |glyph: &egui::epaint::text::Glyph| {
+                        glyph.pos.y + glyph.uv_rect.offset.y + glyph.uv_rect.size.y
+                    };
+                    (bottom(&glyphs[0]), bottom(&glyphs[1]))
+                });
+                assert!(
+                    (text - code).abs() <= 0.5,
+                    "{font:?} at {size}: text ends at {text}, code at {code}"
+                );
+            }
+        }
     }
 
     #[test]

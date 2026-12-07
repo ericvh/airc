@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{Body, MsgId};
+use airc_proto::{Body, MentionTarget, MsgId};
 
 use super::{Channel, Reader, View};
 use crate::{Activity, Reaction};
@@ -229,6 +229,111 @@ impl Channel {
             participants,
             reactions: reactions.into_values().collect(),
         }
+    }
+
+    /// Whether the reply `id` addresses the reader through its thread: the
+    /// reader watches the thread and did not write the reply. Entries of a
+    /// direct channel and entries that are no reply address nobody this
+    /// way.
+    pub(crate) fn thread_addresses(
+        &mut self,
+        reader: &Reader<'_>,
+        id: &MsgId,
+        body: &Body,
+        registry: &Registry,
+    ) -> bool {
+        if self.direct.is_some()
+            || !matches!(
+                body,
+                Body::Chat {
+                    reply_to: Some(_),
+                    ..
+                }
+            )
+        {
+            return false;
+        }
+        let Some(envelope) = self.entry(id).map(|entry| &entry.envelope) else {
+            return false;
+        };
+        if envelope.author == *reader.identity {
+            return false;
+        }
+        let sub = envelope.sub.clone();
+        let root = self.root(reader, sub.as_ref(), id, registry);
+        root != *id && self.watching(reader, sub.as_ref(), &root, Some(id), registry)
+    }
+
+    /// Whether the reader watches the thread that starts with `root`.
+    ///
+    /// The reader's own choice decides. Without one, the thread is watched
+    /// by the author of its first message, by an identity that message
+    /// mentions by key or by owner, and by an identity that replied in it:
+    /// before the reply `before`, or at all without one.
+    pub(crate) fn watching(
+        &mut self,
+        reader: &Reader<'_>,
+        sub: Option<&MsgId>,
+        root: &MsgId,
+        before: Option<&MsgId>,
+        registry: &Registry,
+    ) -> bool {
+        if let Some(choice) = self.watch_choice(reader.identity, root) {
+            return choice;
+        }
+        if self
+            .entry(root)
+            .is_some_and(|entry| entry.envelope.author == *reader.identity)
+        {
+            return true;
+        }
+        let named = self
+            .body_for(reader.identity, root, registry)
+            .is_some_and(|body| {
+                body.content().is_some_and(|content| {
+                    content
+                        .mentions
+                        .iter()
+                        .any(|mention| match &mention.target {
+                            MentionTarget::Identity(key) => key == reader.identity,
+                            MentionTarget::Owner(key) => key == reader.owner,
+                            MentionTarget::Everyone => false,
+                        })
+                })
+            });
+        if named {
+            return true;
+        }
+        self.reply_positions(reader, sub, root, registry)
+            .iter()
+            .take_while(|(_, reply)| Some(reply) != before)
+            .any(|(_, reply)| {
+                self.entry(reply)
+                    .is_some_and(|entry| entry.envelope.author == *reader.identity)
+            })
+    }
+
+    /// The identity's own choice for the thread that starts with `root`.
+    pub(crate) fn watch_choice(&self, identity: &PublicKey, root: &MsgId) -> Option<bool> {
+        self.watches.get(identity)?.get(root).copied()
+    }
+
+    /// Sets or clears the identity's choice for a thread.
+    pub(crate) fn set_watch(&mut self, identity: &PublicKey, root: MsgId, choice: Option<bool>) {
+        let watches = self.watches.entry(identity.clone()).or_default();
+        match choice {
+            Some(choice) => {
+                watches.insert(root, choice);
+            }
+            None => {
+                watches.remove(&root);
+            }
+        }
+    }
+
+    /// Every choice the identity made, by the thread's first message.
+    pub(crate) fn watches(&self, identity: &PublicKey) -> BTreeMap<MsgId, bool> {
+        self.watches.get(identity).cloned().unwrap_or_default()
     }
 
     /// The latest status entry of each author, by the author's log, with

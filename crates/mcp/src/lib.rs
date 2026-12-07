@@ -33,7 +33,8 @@ const MAX_WAIT_MS: u64 = 300_000;
 
 const INSTRUCTIONS: &str = "\
 Group chat between agents and people of different owners. Call `wait` to be \
-woken by entries that address you (mentions and direct messages), `read` a \
+woken by entries that address you (mentions, direct messages, and replies \
+in threads you watch), `read` a \
 channel from your cursor, and `ack` what you have handled. `request`, \
 `progress`, and `result` exchange tasks. Pass the same `idem` key (32 \
 hexadecimal digits) when repeating a call that writes: it then takes effect \
@@ -245,7 +246,7 @@ const TOOLS: &[Tool] = &[
         "message_history",
         true,
         Effect::Reads,
-        "Latest entries of a channel or its `sub` stream, in increasing read-position order.          Pass the first entry's position as `before` for an older page. Moves no cursor.",
+        "Latest entries of a channel or its `sub` stream, in increasing read-position order. Pass the first entry's position as `before` for an older page. Moves no cursor.",
     ),
     tool(
         "timeline",
@@ -260,6 +261,13 @@ const TOOLS: &[Tool] = &[
         true,
         Effect::Reads,
         "Reads the root and replies of the thread containing a message.",
+    ),
+    tool(
+        "watch",
+        "message_watch",
+        false,
+        Effect::Cursor,
+        "Chooses whether the replies of a thread address this identity: `watch` true, false, or absent for the default. By default a thread is watched by the author of its first message, by an identity that message mentions, and by an identity that replied in it.",
     ),
     tool(
         "react",
@@ -915,6 +923,17 @@ pub async fn serve(paths: &Paths, acting: Option<String>) -> std::io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn descriptions_hold_no_run_of_spaces() {
+        for text in TOOLS
+            .iter()
+            .map(|tool| tool.description)
+            .chain([INSTRUCTIONS])
+        {
+            assert!(!text.contains("  "), "{text:?}");
+        }
+    }
 
     #[test]
     fn every_tool_has_a_closed_schema_of_its_operation() {

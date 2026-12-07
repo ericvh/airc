@@ -190,6 +190,7 @@ fn the_server_follows_the_protocol() {
             "history",
             "timeline",
             "thread",
+            "watch",
             "react",
             "search",
             "message_context",

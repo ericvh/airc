@@ -245,6 +245,7 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::MessageHistory { channel, .. }
         | Request::MessageTimeline { channel, .. }
         | Request::MessageThread { channel, .. }
+        | Request::MessageWatch { channel, .. }
         | Request::MessageReact { channel, .. }
         | Request::MessageContext { channel, .. }
         | Request::MessageMentionRead { channel, .. }
@@ -305,6 +306,7 @@ fn changes_local_state(request: &Request) -> bool {
         request,
         Request::MessageAck { .. }
             | Request::MessageMentionRead { .. }
+            | Request::MessageWatch { .. }
             | Request::ChannelJoin { .. }
             | Request::ChannelDirect { .. }
             | Request::PeerAdd { .. }
@@ -1827,6 +1829,11 @@ impl Shared {
                 after,
                 limit,
             } => self.thread(&channel(&token)?, &message(&target)?, before, after, limit),
+            Request::MessageWatch {
+                channel: token,
+                message: target,
+                watch,
+            } => self.watch(&channel(&token)?, &message(&target)?, watch),
             Request::MessageReact {
                 channel: token,
                 message: target,
@@ -2272,6 +2279,21 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         node.restore(record);
     }
     node.restored();
+    for (identity, channels) in &saved.thread_watches {
+        let Some(identity) = text::parse_identity(identity) else {
+            continue;
+        };
+        for (token, threads) in channels {
+            let Some(id) = text::parse_channel(token) else {
+                continue;
+            };
+            for (root, choice) in threads {
+                if let Some(root) = text::parse_message(root) {
+                    node.restore_thread_choice(&identity, &id, root, *choice);
+                }
+            }
+        }
+    }
     for (token, position) in &saved.cursors {
         if let Some(id) = text::parse_channel(token) {
             node.ack(&me, &id, *position);

@@ -513,6 +513,21 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Sets whether the replies of a thread address this identity, as a
+    /// mention does. Result: [`ThreadWatch`].
+    ///
+    /// Without a choice, a thread is watched by the author of its first
+    /// message, by an identity that message mentions, and by an identity
+    /// that replied in it. The choice is local: no entry is written.
+    MessageWatch {
+        /// Channel token.
+        channel: String,
+        /// Token of the thread's first message or of a reply in it.
+        message: String,
+        /// `true` to watch, `false` to stop, absent for the default.
+        #[serde(default)]
+        watch: Option<bool>,
+    },
     /// Adds or removes one emoji on a readable message. Result: [`Written`].
     MessageReact {
         /// Channel token.
@@ -1208,6 +1223,21 @@ pub struct ThreadPage {
     pub newer: bool,
     /// Thread and reaction data for the returned messages.
     pub activity: Vec<MessageActivity>,
+    /// Whether the replies of the thread address this identity.
+    #[serde(default)]
+    pub watched: bool,
+}
+
+/// Whether the replies of a thread address this identity.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ThreadWatch {
+    /// Token of the thread's first message.
+    pub root: String,
+    /// Whether replies address this identity.
+    pub watched: bool,
+    /// The choice made with `message_watch`; absent when `watched` is the
+    /// default.
+    pub choice: Option<bool>,
 }
 
 /// A history page centered on a requested entry.
@@ -1791,6 +1821,7 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("message_history", "HistoryPage"),
     ("message_timeline", "TimelinePage"),
     ("message_thread", "ThreadPage"),
+    ("message_watch", "ThreadWatch"),
     ("message_react", "Written"),
     ("message_search", "SearchResults"),
     ("message_context", "MessageContext"),
@@ -1861,6 +1892,7 @@ pub fn schema() -> serde_json::Value {
             "HistoryPage": schema_for!(HistoryPage),
             "TimelinePage": schema_for!(TimelinePage),
             "ThreadPage": schema_for!(ThreadPage),
+            "ThreadWatch": schema_for!(ThreadWatch),
             "SearchResults": schema_for!(SearchResults),
             "MessageContext": schema_for!(MessageContext),
             "MentionResults": schema_for!(MentionResults),

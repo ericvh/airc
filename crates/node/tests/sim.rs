@@ -269,6 +269,139 @@ fn members_converge_and_mentions_address() {
 }
 
 #[test]
+fn replies_address_the_identities_that_watch_their_thread() {
+    let mut world = World::new(3);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol", "dave"]);
+    let [(a, alice), (b, bob), (c, carol), (d, dave)] = [0, 1, 2, 3].map(|i| parties[i].clone());
+    let mut key = 100;
+    let mut send = |world: &mut World,
+                    peer: &PeerId,
+                    me: &PublicKey,
+                    text: &str,
+                    mention: Option<&PublicKey>,
+                    reply_to: Option<&MsgId>| {
+        key += 1;
+        let content = Content {
+            text: text.into(),
+            mentions: mention
+                .map(|target| Mention {
+                    target: MentionTarget::Identity(target.clone()),
+                    span: None,
+                })
+                .into_iter()
+                .collect(),
+            attachments: Vec::new(),
+        };
+        let id = world
+            .node(peer)
+            .send(me, &channel, content, reply_to.cloned(), idem(key), NOW)
+            .unwrap();
+        world.settle();
+        id
+    };
+    let addressed = |world: &mut World, peer: &PeerId, me: &PublicKey| -> Vec<MsgId> {
+        world
+            .node(peer)
+            .read(me, &channel, 0, usize::MAX)
+            .unwrap()
+            .into_iter()
+            .filter(|item| item.addressed)
+            .map(|item| item.id)
+            .collect()
+    };
+
+    // Alice starts a thread that mentions bob. Carol and dave are neither
+    // its author nor mentioned in it.
+    let root = send(&mut world, &a, &alice, "@bob look", Some(&bob), None);
+    let first = send(&mut world, &c, &carol, "first", None, Some(&root));
+    assert_eq!(
+        addressed(&mut world, &a, &alice),
+        std::slice::from_ref(&first)
+    );
+    assert_eq!(
+        addressed(&mut world, &b, &bob),
+        [root.clone(), first.clone()]
+    );
+    assert!(addressed(&mut world, &c, &carol).is_empty());
+    assert!(addressed(&mut world, &d, &dave).is_empty());
+
+    // Carol replied, so later replies address her; her own do not. A reply
+    // to a reply belongs to the same thread.
+    let second = send(&mut world, &b, &bob, "second", None, Some(&first));
+    assert_eq!(
+        addressed(&mut world, &c, &carol),
+        std::slice::from_ref(&second)
+    );
+    assert_eq!(
+        addressed(&mut world, &b, &bob),
+        [root.clone(), first.clone()]
+    );
+    assert!(addressed(&mut world, &d, &dave).is_empty());
+
+    // Dave chooses to watch, from a reply of the thread. The choice covers
+    // the replies already held.
+    let watch = world
+        .node(&d)
+        .watch_thread(&dave, &channel, &second, Some(true))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (watch.root.clone(), watch.watched, watch.choice),
+        (root.clone(), true, Some(true))
+    );
+    assert_eq!(
+        addressed(&mut world, &d, &dave),
+        [first.clone(), second.clone()]
+    );
+
+    // Bob stops watching. A reply that mentions him still addresses him.
+    let watch = world
+        .node(&b)
+        .thread_watch(&bob, &channel, &root)
+        .unwrap()
+        .unwrap();
+    assert_eq!((watch.watched, watch.choice), (true, None));
+    world
+        .node(&b)
+        .watch_thread(&bob, &channel, &root, Some(false))
+        .unwrap();
+    let third = send(&mut world, &a, &alice, "third", None, Some(&root));
+    let fourth = send(
+        &mut world,
+        &a,
+        &alice,
+        "@bob fourth",
+        Some(&bob),
+        Some(&root),
+    );
+    assert_eq!(
+        addressed(&mut world, &b, &bob),
+        [root.clone(), fourth.clone()]
+    );
+    assert_eq!(
+        addressed(&mut world, &c, &carol),
+        [second.clone(), third.clone(), fourth.clone()]
+    );
+    assert_eq!(
+        world.node(&b).thread_choices(&bob, &channel),
+        [(root.clone(), false)].into_iter().collect()
+    );
+
+    // Clearing the choice restores the default.
+    let watch = world
+        .node(&b)
+        .watch_thread(&bob, &channel, &root, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!((watch.watched, watch.choice), (true, None));
+    assert!(world.node(&b).thread_choices(&bob, &channel).is_empty());
+
+    // A message outside the thread addresses nobody through it.
+    let aside = send(&mut world, &c, &carol, "aside", None, None);
+    assert!(!addressed(&mut world, &a, &alice).contains(&aside));
+}
+
+#[test]
 fn a_direct_channel_opens_for_a_member_of_a_shared_channel_and_is_keyed_by_the_first_entry() {
     let mut world = World::new(2);
     let (_, carol) = world.add("carol");

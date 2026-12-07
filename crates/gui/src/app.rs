@@ -165,6 +165,8 @@ pub(crate) struct Draft {
 enum PendingWrite {
     Send(Destination),
     Reaction,
+    /// A choice to watch a thread or to stop.
+    Watch,
     Dialog,
     Subchannel(String),
     Direct(String),
@@ -865,7 +867,7 @@ impl Chat {
             }
             return;
         }
-        if matches!(target, PendingWrite::Reaction) {
+        if matches!(target, PendingWrite::Reaction | PendingWrite::Watch) {
             match result {
                 Ok(_) => {
                     self.page_poll.invalidate();
@@ -1095,6 +1097,18 @@ impl Chat {
                 }
             }
             Action::Thread(thread::Action::Close) => self.app.thread = None,
+            Action::Thread(thread::Action::Watch(watch)) => {
+                if let Some(thread) = &self.app.thread {
+                    self.begin_write(
+                        Request::MessageWatch {
+                            channel: thread.key.stream.channel.clone(),
+                            message: thread.key.message.clone(),
+                            watch: Some(watch),
+                        },
+                        PendingWrite::Watch,
+                    );
+                }
+            }
             Action::Thread(thread::Action::Message(action)) => self.act(Action::Message(action)),
             Action::Thread(thread::Action::Page { before, after }) => {
                 if let Some(thread) = &mut self.app.thread {
@@ -1297,6 +1311,7 @@ impl Chat {
         if !self.app.can_write() || self.app.pending_write.is_some() {
             return;
         }
+        let people = self.app.people();
         let Some(draft) = self.app.drafts.get_mut(&destination) else {
             return;
         };
@@ -1328,7 +1343,7 @@ impl Chat {
                             channel: destination.stream.channel.clone(),
                             sub: destination.stream.sub.clone(),
                             text: draft.text.clone(),
-                            mentions: Vec::new(),
+                            mentions: composer::mentioned(&draft.text, &people),
                             reply_to: destination.reply_to.clone(),
                             idem: None,
                         })
@@ -1384,6 +1399,7 @@ impl Chat {
 
     fn thread_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let can_write = self.app.can_write();
+        let people = self.app.people();
         if let Some(thread) = &mut self.app.thread {
             let draft = thread.root.as_ref().map(|root| {
                 self.app
@@ -1397,6 +1413,7 @@ impl Chat {
             if let Some(action) = thread.show(
                 ui,
                 &self.app.names,
+                &people,
                 draft,
                 can_write,
                 self.app.pending_write.is_some(),
@@ -1518,6 +1535,7 @@ impl Chat {
 
         let sub = self.app.subchannel();
         let archived = sub.is_some_and(|sub| sub.archived);
+        let people = self.app.people();
         let member = self
             .app
             .group
@@ -1572,6 +1590,7 @@ impl Chat {
                 if let Some(action) = composer::show(
                     ui,
                     draft,
+                    &people,
                     enabled,
                     can_write,
                     &hint,
@@ -1949,6 +1968,23 @@ impl App {
             .subchannels
             .iter()
             .find(|sub| &sub.id == id)
+    }
+
+    /// The other members of the open channel that have a display name, by
+    /// name: those a message can address with `@`.
+    fn people(&self) -> Vec<(String, String)> {
+        let me = self
+            .workspace
+            .as_ref()
+            .map(|w| w.identity.identity.as_str());
+        let mut people: Vec<_> = self
+            .names
+            .iter()
+            .filter(|(identity, _)| Some(identity.as_str()) != me)
+            .map(|(identity, name)| (identity.clone(), name.clone()))
+            .collect();
+        people.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+        people
     }
 
     /// The names a direct channel shows its members by: those read from

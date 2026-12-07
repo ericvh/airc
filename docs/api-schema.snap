@@ -46,6 +46,7 @@ source: crates/cli/tests/cli.rs
     "message_thread": "ThreadPage",
     "message_timeline": "TimelinePage",
     "message_wait": "{items: [Addressed]}",
+    "message_watch": "ThreadWatch",
     "peer_add": "Peer",
     "peer_discover": "{peers: [PeerHint]}",
     "peer_list": "{peers: [Peer]}",
@@ -1406,6 +1407,37 @@ source: crates/cli/tests/cli.rs
           "op": {
             "const": "message_thread",
             "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Sets whether the replies of a thread address this identity, as a\nmention does. Result: [`ThreadWatch`].\n\nWithout a choice, a thread is watched by the author of its first\nmessage, by an identity that message mentions, and by an identity\nthat replied in it. The choice is local: no entry is written.",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Token of the thread's first message or of a reply in it.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_watch",
+            "type": "string"
+          },
+          "watch": {
+            "default": null,
+            "description": "`true` to watch, `false` to stop, absent for the default.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5841,6 +5873,11 @@ source: crates/cli/tests/cli.rs
             "string",
             "null"
           ]
+        },
+        "watched": {
+          "default": false,
+          "description": "Whether the replies of the thread address this identity.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -5851,6 +5888,33 @@ source: crates/cli/tests/cli.rs
         "activity"
       ],
       "title": "ThreadPage",
+      "type": "object"
+    },
+    "ThreadWatch": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Whether the replies of a thread address this identity.",
+      "properties": {
+        "choice": {
+          "description": "The choice made with `message_watch`; absent when `watched` is the\ndefault.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "root": {
+          "description": "Token of the thread's first message.",
+          "type": "string"
+        },
+        "watched": {
+          "description": "Whether replies address this identity.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "root",
+        "watched"
+      ],
+      "title": "ThreadWatch",
       "type": "object"
     },
     "TimelinePage": {

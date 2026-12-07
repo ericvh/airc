@@ -174,6 +174,11 @@ pub(crate) struct Channel {
     /// Operations whose wrap for a local identity did not open.
     #[serde(skip)]
     failed: Vec<(PublicKey, MsgId)>,
+    /// What each local identity chose for a thread, by the thread's first
+    /// message: true to be addressed by every reply, false by none. The
+    /// node's owner saves it; it is not part of a checkpoint.
+    #[serde(skip)]
+    watches: BTreeMap<PublicKey, BTreeMap<MsgId, bool>>,
 }
 
 fn is_acl(envelope: &Envelope) -> bool {
@@ -217,6 +222,7 @@ impl Channel {
             pruned: false,
             requests: BTreeMap::new(),
             failed: Vec::new(),
+            watches: BTreeMap::new(),
         }
     }
 

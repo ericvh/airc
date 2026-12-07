@@ -91,6 +91,7 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `history` | `message_history` | read recent or older entries |
 | `timeline` | `message_timeline` | top-level messages and reply or reaction summaries |
 | `thread` | `message_thread` | thread root with replies |
+| `watch` | `message_watch` | whether replies of the thread address this identity |
 | `react` | `message_react` | set or remove one emoji reaction |
 | `search` | `message_search` | find locally readable message text |
 | `message_context` | `message_context` | open a message with its neighbors |

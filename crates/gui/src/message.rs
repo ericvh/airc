@@ -19,6 +19,21 @@ pub(crate) use details::Details;
 pub(crate) const INSET: f32 = 20.0;
 const TEXT_LEFT: f32 = 66.0;
 const ACTION_GUTTER: f32 = 96.0;
+/// A card: where its label and its text start below the top of its frame,
+/// the space kept below the frame, and the height all of it adds to a row.
+const CARD_LABEL: f32 = 9.0;
+const CARD_TEXT: f32 = 31.0;
+const CARD_BELOW: f32 = 7.0;
+const CARD_HEIGHT: f32 = CARD_TEXT + CARD_BELOW + 7.0;
+/// The height of the line that links an entry to the one it refers to.
+const REFERENCE_HEIGHT: f32 = 22.0;
+
+/// The space kept clear at the right of a row's text. A wide row keeps
+/// its text out from under the actions that appear on hover; a narrow one,
+/// as in a thread pane, gives the width to the text.
+fn gutter(width: f32) -> f32 {
+    if width < 520.0 { 0.0 } else { ACTION_GUTTER }
+}
 const AVATAR_OVERSHOOT: f32 = 1.0;
 const ACTION_WIDTH: f32 = 28.0;
 const ACTION_HEIGHT: f32 = 25.0;
@@ -267,6 +282,7 @@ impl Row {
         ui: &Ui,
         message: &Message,
         name: Option<&str>,
+        names: &HashMap<String, String>,
         width: f32,
         continued: bool,
         zone: &TimeZone,
@@ -324,11 +340,20 @@ impl Row {
         // the space left of the actions that appear on hover.
         let text_width = typography.column(
             ui,
-            (width - TEXT_LEFT - INSET - ACTION_GUTTER - if card { 24.0 } else { 0.0 }).max(40.0),
+            (width - TEXT_LEFT - INSET - gutter(width) - if card { 24.0 } else { 0.0 }).max(40.0),
         );
         let mut links = Vec::new();
         let body = if markdown {
-            let (job, targets) = crate::markdown::layout_with_links(&body, text_width, &typography);
+            // The names of the identities the entry addresses, as written
+            // after `@`.
+            let addressed: Vec<String> = message
+                .mentions
+                .iter()
+                .filter_map(|identity| names.get(identity))
+                .map(|name| format!("@{name}"))
+                .collect();
+            let (job, targets) =
+                crate::markdown::layout_addressed(&body, text_width, &typography, &addressed);
             let galley = ui.painter().layout_job(job);
             links = link_rects(&galley, targets);
             galley
@@ -357,8 +382,12 @@ impl Row {
             } else {
                 typography.above_group() + typography.author_line()
             }
-            + if card { 30.0 } else { 0.0 }
-            + if reference.is_some() { 22.0 } else { 0.0 }
+            + if card { CARD_HEIGHT } else { 0.0 }
+            + if reference.is_some() {
+                REFERENCE_HEIGHT
+            } else {
+                0.0
+            }
             + if continued && matches!(presentation.style, RowStyle::Event) {
                 17.0
             } else {
@@ -400,6 +429,14 @@ impl Row {
                 replies: activity.replies,
                 reactions: activity.reactions.clone(),
             });
+        }
+        self
+    }
+
+    /// Drops the link to the entry this one refers to, when `drop` is set.
+    pub(super) fn without_reference(mut self, drop: bool) -> Self {
+        if drop && self.reference.take().is_some() {
+            self.height -= REFERENCE_HEIGHT;
         }
         self
     }
@@ -557,9 +594,10 @@ impl Row {
         };
 
         let y = top + header;
-        let body_right = rect.right() - INSET - ACTION_GUTTER;
+        let body_right = rect.right() - INSET - gutter(rect.width());
         if card {
-            let frame = Rect::from_min_max(pos2(left, y), pos2(body_right, rect.bottom() - 3.0));
+            let frame =
+                Rect::from_min_max(pos2(left, y), pos2(body_right, rect.bottom() - CARD_BELOW));
             ui.painter().rect(
                 frame,
                 7.0,
@@ -568,7 +606,7 @@ impl Row {
                 StrokeKind::Inside,
             );
             ui.painter().text(
-                pos2(left + 11.0, y + 4.0),
+                pos2(left + 12.0, y + CARD_LABEL),
                 Align2::LEFT_TOP,
                 self.presentation.label,
                 FontId::proportional(13.0),
@@ -576,7 +614,7 @@ impl Row {
             );
         }
         let start = if card {
-            pos2(left + 11.0, y + 22.0)
+            pos2(left + 12.0, y + CARD_TEXT)
         } else {
             pos2(left, y)
         };
@@ -654,8 +692,8 @@ impl Row {
             ui.painter().rect(
                 strip,
                 8.0,
-                TOOLBAR,
-                Stroke::new(1.0_f32, BORDER),
+                theme::ACTIONS,
+                Stroke::new(1.0_f32, theme::ACTIONS_BORDER),
                 StrokeKind::Inside,
             );
         }

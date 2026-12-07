@@ -30,7 +30,7 @@ mod sync;
 
 pub(crate) use attachments::attachment_digest;
 pub use attachments::{Attachment, AttachmentUpload};
-pub use social::{Activity, Reaction, Thread};
+pub use social::{Activity, Reaction, Thread, ThreadWatch};
 pub use subs::SubGrant;
 
 /// How long an admin other than the first waits before creating a missing
@@ -1642,7 +1642,7 @@ impl Node {
                 &self.registry,
             )
             .into_iter()
-            .map(|entry| Self::read_item(replica, me, owner, entry))
+            .map(|entry| Self::read_item(replica, me, owner, agent, &self.registry, entry))
             .collect();
         Ok(items)
     }
@@ -1651,8 +1651,16 @@ impl Node {
         replica: &mut Channel,
         me: &PublicKey,
         owner: &PublicKey,
+        agent: bool,
+        registry: &Registry,
         (position, id, body, hops): (u64, MsgId, Body, u8),
     ) -> Item {
+        let reader = Reader {
+            identity: me,
+            owner,
+            agent,
+        };
+        let watched = replica.thread_addresses(&reader, &id, &body, registry);
         let envelope = replica
             .entry(&id)
             .expect("read returns held entries")
@@ -1663,7 +1671,7 @@ impl Node {
             position,
             owner: author_owner,
             kind,
-            addressed: envelope.addresses(&body, me, owner),
+            addressed: watched || envelope.addresses(&body, me, owner),
             hops,
             id,
             envelope,

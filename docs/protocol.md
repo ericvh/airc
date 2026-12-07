@@ -174,6 +174,7 @@ Who works on a task is not a body of its own. It is a lease under a coordination
 - A mention may carry a byte span locating it in the text. Spans lie on character boundaries, ascend, and do not overlap. (stateless)
 - Addressing is decided by the signed list alone. Text is never parsed for `@`. A message whose text contains `@name` without a mention entry addresses no one, and a display name cannot redirect a mention.
 - `Envelope::addresses(identity, owner)` is true for a group envelope that mentions the identity, its owner, or everyone, and for every direct envelope from the other member. An author is never addressed by its own envelope.
+- A node also treats a reply as addressing the local identities that watch its thread. That is local reading state and no part of an envelope: see `message watch` in [daemon.md](daemon.md).
 - Clients resolve `@name` typed by a user to a key at composition time and show the choice when names collide.
 - Whether a role may mention everyone is channel policy. (node)
 
