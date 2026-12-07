@@ -6,7 +6,8 @@ Run `cargo run -p airc-gui -- --state-dir DIR` with an initialized, running
 daemon built from the same revision. Without `--state-dir`, the GUI uses the daemon's
 [normal state directory](daemon.md). It retries the local socket automatically.
 The toolbar's status button reads **Connected** or **Offline**. It opens the
-[daemon window](#daemon-window) and retries the socket.
+[daemon window](#daemon-window) and retries the socket. Its **Connections**
+tab switches the workspace to another local daemon.
 On macOS the window has no title bar: its controls sit at the toolbar's left
 edge, and dragging or double-clicking the empty toolbar moves or zooms the
 window.
@@ -95,6 +96,7 @@ The client checks `gui.yaml` before opening its window.
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | No version, or a version that is not an integer | Stops with a message on stderr. |
 
+- Version 5 added `daemon_directories`, the recently selected local state directories.
 - Version 4 added `preferences.quick_reactions`.
 - Give an older build a separate `--state-dir` to keep its settings independent.
 - A version that renames or removes a key adds a step to
@@ -396,6 +398,15 @@ holds no `keys.json`.
   `airc` beside the client's executable, else `~/.local/bin/airc`, else the
   first on `$PATH`, `~/.cargo/bin`, `/opt/homebrew/bin`, and
   `/usr/local/bin`.
+- **Connections** shows the current state directory and the connected
+  identity. Choose another initialized AiRC state directory by its path or
+  with **Choose folder…**. The launcher directory and recent selections are
+  available here. The original launch directory is used again when restarting
+  the GUI. Changing the selection connects the workspace to that directory's
+  local socket or named pipe and acts as the daemon's own identity alongside
+  its agents. Both daemons can keep running as the GUI switches. Unsent drafts
+  stay in this window for their source directory and identity. The active
+  daemon's settings and service controls follow the selection.
 - **Status** lists the peers connected, channels, relays, API version, state
   directory, log, command, and endpoint key, then the state of the
   [service](daemon.md#service-macos). **Start** runs `airc service start`,

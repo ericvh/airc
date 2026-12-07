@@ -37,6 +37,11 @@ fn id() -> Id {
     Id::unique("forwarded-originals")
 }
 
+/// Releases originals read through the previous connection.
+pub(crate) fn clear(ctx: &Context) {
+    ctx.data_mut(|data| data.remove::<Arc<HashMap<Key, Original>>>(id()));
+}
+
 /// What is known of the original `key`, if it was asked for.
 pub(crate) fn get(ctx: &Context, key: &Key) -> Option<Original> {
     ctx.data(|data| {

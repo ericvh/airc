@@ -41,6 +41,7 @@ pub(super) enum Action {
     Ack(u64),
     Reconnect,
     Daemon,
+    SwitchDaemon(std::path::PathBuf),
     CloseDaemon,
 }
 
@@ -450,6 +451,13 @@ impl Chat {
             Action::Daemon => {
                 self.app.daemon = Some(DaemonPane::new(&self.ctx, &self.paths));
                 self.workspace_poll.invalidate();
+            }
+            Action::SwitchDaemon(directory) => {
+                if let Err(error) = self.switch_daemon(&directory)
+                    && let Some(pane) = &mut self.app.daemon
+                {
+                    pane.connection_error(&error);
+                }
             }
             Action::CloseDaemon => self.app.daemon = None,
         }

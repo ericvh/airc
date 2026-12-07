@@ -165,7 +165,12 @@ impl Chat {
                             old.identity.identity != workspace.identity.identity
                         });
                         if fresh_identity {
+                            self.stash_drafts();
+                            self.clear_connection_caches();
                             self.app = App::default();
+                        }
+                        if self.app.workspace.is_none() {
+                            self.restore_drafts(&workspace.identity.identity);
                         }
                         if !self.app.online {
                             self.page_poll.invalidate();

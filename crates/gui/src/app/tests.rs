@@ -758,6 +758,117 @@ fn clicking_offline_status_retries_before_the_next_poll() {
 }
 
 #[test]
+fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
+    let fixture = Fixture::new(3);
+    let first = fixture.state("first");
+    let second = fixture.state("second");
+    let first_daemon = fixture.start(&first);
+    let second_daemon = fixture.start(&second);
+    let channel = |daemon: &FixtureApi<'_>, name: &str| -> api::Channel {
+        daemon
+            .call_as(&Request::ChannelCreate {
+                name: name.into(),
+                observers: Vec::new(),
+                max_hops: None,
+                sub_ttl_ms: None,
+                max_subs: None,
+                idem: None,
+            })
+            .unwrap()
+    };
+    let first_channel = channel(&first_daemon, "First workspace");
+    let second_channel = channel(&second_daemon, "Second workspace");
+    let second_status: Status = second_daemon.call_as(&Request::Status).unwrap();
+
+    let mut screen = Screen::new(&first);
+    screen.until("Message #First workspace");
+    assert!(screen.chat.switch_daemon(fixture.root.path()).is_err());
+    assert_eq!(screen.chat.paths.dir, first.dir);
+    let destination = |channel: &api::Channel| Destination {
+        stream: Stream::main(channel.channel.clone()),
+        reply_to: None,
+    };
+    let first_draft = screen.chat.app.drafts.entry(destination(&first_channel));
+    first_draft.or_default().text = "Draft for the first identity".into();
+    screen.click_control(Id::unique(panels::DAEMON_STATUS));
+    screen.click("Connections");
+    screen.click("Path to an AiRC state directory");
+    screen.input(second.dir.to_str().unwrap());
+    screen.click("Connect");
+
+    screen.until("Message #Second workspace");
+    assert_eq!(
+        screen
+            .chat
+            .app
+            .workspace
+            .as_ref()
+            .unwrap()
+            .identity
+            .identity,
+        second_status.identity
+    );
+    assert!(
+        screen
+            .chat
+            .app
+            .drafts
+            .values()
+            .all(|draft| draft.text.is_empty())
+    );
+    let second_draft = screen.chat.app.drafts.entry(destination(&second_channel));
+    second_draft.or_default().text = "Sent as the second identity".into();
+    screen.click_control(Id::unique("send-message"));
+    screen.wait_for(
+        "the sent message in the second daemon’s timeline",
+        |screen| {
+            screen
+                .chat
+                .app
+                .timeline
+                .page
+                .as_ref()?
+                .items
+                .iter()
+                .any(|message| message.text == "Sent as the second identity")
+                .then_some(())
+        },
+    );
+
+    let history = |channel: String| Request::MessageHistory {
+        channel,
+        sub: None,
+        before: None,
+        limit: Some(20),
+    };
+    let second_history: api::HistoryPage = second_daemon
+        .call_as(&history(second_channel.channel))
+        .unwrap();
+    assert!(second_history.items.iter().any(|message| {
+        message.author == second_status.identity && message.text == "Sent as the second identity"
+    }));
+    let first_history: api::HistoryPage = first_daemon
+        .call_as(&history(first_channel.channel))
+        .unwrap();
+    assert!(
+        first_history
+            .items
+            .iter()
+            .all(|message| message.kind != "chat")
+    );
+
+    screen.click_control(Id::unique(panels::DAEMON_STATUS));
+    screen.click("Connections");
+    screen.click(&first.dir.display().to_string());
+    screen.until("Draft for the first identity");
+    let settings = crate::settings::Settings::load(&first).unwrap();
+    assert_eq!(
+        settings.daemon_directories.as_slice(),
+        std::slice::from_ref(&second.dir),
+    );
+}
+
+#[test]
 fn empty_workspace_centers_its_actions_beneath_the_heading() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");

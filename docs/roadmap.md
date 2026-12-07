@@ -50,7 +50,7 @@ Work:
 |---|---|---|
 | Notice on receipt | Implemented. The node records incompatible sync versions and newer envelope headers from known endpoints. Daemon status reports counts by layer, and the CLI and desktop display an update notice | `net`, `node`, `daemon`, `cli`, `gui` |
 | Notice on send | Implemented. A peer that receives an older sync datagram from a known endpoint answers with a fixed control notice at most once per interval. The loopback wire fixture checks the response, and the two-build process test checks both update directions. [Version notices](protocol.md#version-notices) | `node`, `daemon` |
-| Upgrades of local files | Startup upgrades `keys.json` to version 2, `state.json` to version 3, and `gui.yaml` from versions 1–3 to 4. Each leaves the original bytes beside the upgraded file. Journal version 20 upgrades versions 17–19. `subs.json`, `profile.json`, and `daemon.yaml` remain readable in their initial formats. A daemon restart test checks preserved keys, endpoint, channel history, and read cursor | `daemon`, `cli`, `gui` |
+| Upgrades of local files | Startup upgrades `keys.json` to version 2, `state.json` to version 3, and `gui.yaml` from versions 1–4 to 5. Each leaves the original bytes beside the upgraded file. Journal version 20 upgrades versions 17–19. `subs.json`, `profile.json`, and `daemon.yaml` remain readable in their initial formats. A daemon restart test checks preserved keys, endpoint, channel history, and read cursor | `daemon`, `cli`, `gui` |
 | Rules | [Protocol version notices](protocol.md#version-notices), [daemon state](daemon.md#state-directory), and [desktop settings versions](gui.md#versions-of-guiyaml) document the implemented behavior. [AGENTS.md](../AGENTS.md) states the rules for format changes | docs |
 
 Verification covers warnings and channel history with two real builds, old keys and saved state across process restarts, old desktop preference files, and refusal of newer versioned local files.
@@ -712,7 +712,7 @@ State: implemented; design agreed on 2026-12-07. The desktop client's message to
 
 | Action | Change |
 |---|---|
-| Quick reactions | One-click reactions on the toolbar, 👀 and 👍 by default, up to three, set in **Preferences** (`gui.yaml` version 4) |
+| Quick reactions | One-click reactions on the toolbar, 👀 and 👍 by default, up to three, set in **Preferences** (introduced in `gui.yaml` version 4) |
 | Mark unread | `message unread` moves a read cursor back to just before a message: the one exception to cursors moving forward only. The MCP server offers no tool for it |
 | Saved and reminders | `message save` and `message later` keep a list per identity in `state.json`, writing no entry. A saved message may carry a reminder; a due reminder wakes `message wait`. The client lists them under **Later** |
 | Notify about replies | The menu sets `message watch`. A timeline's activity carries each message's watch state |
