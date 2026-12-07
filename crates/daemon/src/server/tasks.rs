@@ -3,9 +3,98 @@
 use airc_node::Item;
 use airc_proto::{Body, ChannelId};
 
-use super::{Core, Shared, api, message_out, text};
+use serde_json::{Value, json};
+
+use super::{Core, Request, Shared, api, channel, content, message, message_out, text};
 
 impl Shared {
+    pub(super) fn handle_task(&self, request: Request) -> Result<Value, api::Error> {
+        let me = &self.me;
+        match request {
+            Request::TaskRequest {
+                channel: token,
+                text: body,
+                mentions,
+                deadline_ms,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let body = Body::Request {
+                    content: content(body, &mentions)?,
+                    deadline_ms,
+                };
+                self.author(&id, body, key.as_deref())
+            }
+            Request::TaskProgress {
+                channel: token,
+                task,
+                text: body,
+                mentions,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let body = Body::Progress {
+                    task: message(&task)?,
+                    content: content(body, &mentions)?,
+                };
+                self.author(&id, body, key.as_deref())
+            }
+            Request::TaskResult {
+                channel: token,
+                task,
+                success,
+                text: body,
+                mentions,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let body = Body::Result {
+                    task: message(&task)?,
+                    outcome: if success {
+                        airc_proto::Outcome::Success
+                    } else {
+                        airc_proto::Outcome::Failure
+                    },
+                    content: content(body, &mentions)?,
+                };
+                self.author(&id, body, key.as_deref())
+            }
+            Request::TaskCancel {
+                channel: token,
+                task,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let task = message(&task)?;
+                let mine = {
+                    let mut core = self.core();
+                    self.tasks(&mut core, &id)?
+                        .into_iter()
+                        .find(|held| held.task == text::message(&task))
+                        .is_some_and(|held| held.request.author == text::identity(me))
+                };
+                if !mine {
+                    return Err(api::Error::new(
+                        "not_found",
+                        "no task of this identity with that token in the channel",
+                    ));
+                }
+                self.author(&id, Body::Cancel { task }, key.as_deref())
+            }
+            Request::TaskList {
+                channel: token,
+                state,
+            } => {
+                let id = channel(&token)?;
+                let mut core = self.core();
+                let mut tasks = self.tasks(&mut core, &id)?;
+                tasks.retain(|task| state.is_none_or(|wanted| task.state == wanted));
+                Ok(json!({ "tasks": tasks }))
+            }
+            _ => unreachable!("request belongs to the task dispatcher"),
+        }
+    }
+
     /// The tasks of a channel, oldest first.
     ///
     /// A task ends with the earliest of its results and its requester's

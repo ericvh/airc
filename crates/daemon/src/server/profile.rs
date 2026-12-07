@@ -4,9 +4,9 @@ use std::hash::{DefaultHasher, Hasher};
 
 use airc_crypto::PublicKey;
 use airc_proto::{Avatar, AvatarFormat, Body, ChannelId, IdemKey, ParticipantKind, limits};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::{Core, Shared, api, now, result, text};
+use super::{Core, Request, Shared, api, channel, now, result, text};
 use crate::identity::Identity;
 
 /// Ticks between attempts to publish the profile where it is missing.
@@ -34,7 +34,7 @@ pub(super) fn format_out(format: AvatarFormat) -> api::AvatarFormat {
     }
 }
 
-pub(super) fn avatar_info(avatar: &Avatar) -> api::AvatarInfo {
+fn avatar_info(avatar: &Avatar) -> api::AvatarInfo {
     let mut hasher = DefaultHasher::new();
     hasher.write(&avatar.bytes);
     api::AvatarInfo {
@@ -60,10 +60,7 @@ fn avatar_in(hex: &str) -> Result<Avatar, api::Error> {
 
 /// The card for `card`, checked against the protocol's limits and the
 /// identity's delegation.
-pub(super) fn card_body(
-    identity: &Identity,
-    card: &api::ProfileCard,
-) -> Result<airc_proto::Card, api::Error> {
+fn card_body(identity: &Identity, card: &api::ProfileCard) -> Result<airc_proto::Card, api::Error> {
     check_label("display name", &card.display_name)?;
     if let Some(model) = &card.model {
         check_label("model", model)?;
@@ -106,7 +103,7 @@ pub(super) fn card_body(
 }
 
 /// The status entry for `status`, checked against the protocol's limits.
-pub(super) fn status_body(status: &api::StatusText) -> Result<airc_proto::Status, api::Error> {
+fn status_body(status: &api::StatusText) -> Result<airc_proto::Status, api::Error> {
     if status.text.len() > limits::MAX_STATUS_BYTES {
         return Err(argument(format!(
             "status too large: limit {} bytes",
@@ -143,6 +140,107 @@ fn revision_key(nonce: [u8; 7], tag: u8, revision: u64) -> IdemKey {
 }
 
 impl Shared {
+    pub(super) fn handle_profile(&self, request: Request) -> Result<Value, api::Error> {
+        match request {
+            Request::CardSet {
+                channel: token,
+                display_name,
+                kind,
+                model,
+                skills,
+                about,
+                avatar,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let card = {
+                    let core = self.core();
+                    card_body(
+                        self.acting(&core)?,
+                        &api::ProfileCard {
+                            display_name,
+                            kind,
+                            model,
+                            skills,
+                            about,
+                            avatar,
+                        },
+                    )?
+                };
+                self.author(&id, Body::Card(card), key.as_deref())
+            }
+            Request::CardList { channel: token } => {
+                let id = channel(&token)?;
+                let mut core = self.core();
+                let cards = self.cards(&mut core, &id)?;
+                Ok(json!({ "cards": cards }))
+            }
+            Request::AvatarGet {
+                channel: token,
+                identity,
+            } => self.avatar_get(&token, &identity),
+            Request::StatusSet {
+                channel: token,
+                status,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let status = status_body(&status)?;
+                self.author(&id, Body::Status(status), key.as_deref())
+            }
+            Request::StatusList { channel: token } => self.status_list(&token),
+            Request::ProfileGet => self.profile_get(),
+            Request::ProfileSet { card } => self.profile_set(card),
+            Request::ProfileStatus { status } => self.profile_status(status),
+            _ => unreachable!("request belongs to the profile dispatcher"),
+        }
+    }
+
+    /// The latest card of each identity in a channel, by identity.
+    fn cards(&self, core: &mut Core, id: &ChannelId) -> Result<Vec<api::Card>, api::Error> {
+        let items = core.node.read(&self.me, id, 0, usize::MAX)?;
+        let mut cards: std::collections::BTreeMap<PublicKey, (u64, api::Card)> = Default::default();
+        for item in &items {
+            let Body::Card(card) = &item.body else {
+                continue;
+            };
+            let author = &item.envelope.author;
+            // The latest by the author's own log, whatever order the
+            // entries arrived in.
+            if cards
+                .get(author)
+                .is_some_and(|(seq, _)| *seq > item.envelope.seq)
+            {
+                continue;
+            }
+            cards.insert(
+                author.clone(),
+                (
+                    item.envelope.seq,
+                    api::Card {
+                        identity: text::identity(author),
+                        // Owner and kind as the channel's membership records
+                        // them, as for the author's other entries.
+                        owner: text::identity(&item.owner),
+                        display_name: card.display_name.clone(),
+                        kind: match card.kind {
+                            ParticipantKind::Human => api::Kind::Human,
+                            ParticipantKind::Agent => api::Kind::Agent,
+                        },
+                        kind_verified: item.kind == Some(card.kind),
+                        model: card.model.clone(),
+                        skills: card.skills.clone(),
+                        about: card.about.clone(),
+                        timestamp_ms: item.envelope.timestamp_ms,
+                        me: *author == self.me,
+                        avatar: card.avatar.as_ref().map(avatar_info),
+                    },
+                ),
+            );
+        }
+        Ok(cards.into_values().map(|(_, card)| card).collect())
+    }
+
     /// The latest card of `identity` in a channel, by its log.
     fn latest_card(
         &self,

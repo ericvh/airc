@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use airc_crypto::PublicKey;
 use airc_proto::{Body, ChannelId, Content, IdemKey, MsgId};
 
-use super::{Error, Item, Node, ReadOrder};
+use super::{Error, Item, Node};
+use crate::channel::ReadOrder;
 
 /// Visible reply and reaction summaries for a message.
 #[derive(Debug)]

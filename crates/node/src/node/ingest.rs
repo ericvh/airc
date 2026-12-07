@@ -4,17 +4,12 @@ use airc_net::PeerId;
 use airc_proto::{AclOp, Body, ChannelId, Envelope, Signed};
 
 use super::Node;
+use super::quota::QuotaAction;
 use crate::channel::{Channel, EntrySource, Incoming};
 
 pub(super) enum Arrival<'a> {
     Network { from: &'a PeerId, now_ms: u64 },
     Journal,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum QuotaAction {
-    Check,
-    Charge,
 }
 
 impl Node {

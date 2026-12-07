@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::{Body, MentionTarget, MsgId};
 
-use super::{Channel, Reader, View};
+use super::{Channel, Reader};
 use crate::{Activity, Reaction};
 
 /// A read position, entry ID, readable body, and hop count.
@@ -17,15 +17,6 @@ pub(super) struct Index {
     parents: BTreeMap<MsgId, MsgId>,
     children: BTreeMap<MsgId, Vec<(usize, MsgId)>>,
     reactions: BTreeMap<MsgId, Vec<MsgId>>,
-}
-
-impl View {
-    fn stream(&self, sub: Option<&MsgId>) -> &[MsgId] {
-        match sub {
-            Some(sub) => self.tagged.get(sub).map_or(&[], Vec::as_slice),
-            None => &self.order,
-        }
-    }
 }
 
 impl Channel {

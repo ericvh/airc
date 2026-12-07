@@ -1,7 +1,7 @@
 //! Avatars, statuses, and the profile.
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use airc_daemon::api::{self, Request};
@@ -10,14 +10,15 @@ use airc_proto::AvatarFormat;
 use airc_proto::limits::MAX_AVATAR_BYTES;
 use serde_json::{Value, json};
 
-use crate::args::{KindArg, ProfileCommand, StatusArgs, StatusCommand};
+use crate::args::{CardCommand, ProfileCommand, StatusArgs, StatusCommand};
+use crate::files;
 use crate::output::{
-    Failure, Output, failure, field, label, list, now_ms, optional, printable, records, typed, utc,
-    written, yes,
+    Failure, Output, failure, field, label, list, list_field, now_ms, optional, printable, records,
+    short, typed, utc, written, yes,
 };
 
 /// Reads an avatar file: at most 16 KiB of PNG, JPEG, or WebP. Hexadecimal.
-pub(crate) fn read_avatar(path: &Path) -> Result<String, Failure> {
+fn read_avatar(path: &Path) -> Result<String, Failure> {
     let mut bytes = Vec::new();
     File::open(path)
         .and_then(|file| {
@@ -41,7 +42,7 @@ pub(crate) fn read_avatar(path: &Path) -> Result<String, Failure> {
 }
 
 /// Saves the avatar of an identity's card to a new file.
-pub(crate) fn save_avatar(
+fn save_avatar(
     channel: String,
     identity: String,
     file: PathBuf,
@@ -52,16 +53,8 @@ pub(crate) fn save_avatar(
     let bytes = text::unhex(&avatar.data)
         .filter(|bytes| bytes.len() as u64 == avatar.info.bytes)
         .ok_or_else(|| failure("connection_failed", "unexpected avatar data"))?;
-    let directory = file
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let file_error = |error| failure("invalid_argument", format!("cannot save avatar: {error}"));
-    let mut temporary = tempfile::NamedTempFile::new_in(directory).map_err(file_error)?;
-    temporary.write_all(&bytes).map_err(file_error)?;
-    temporary
-        .persist_noclobber(&file)
-        .map_err(|error| file_error(error.error))?;
+    files::write_new(&file, &bytes)
+        .map_err(|error| failure("invalid_argument", format!("cannot save avatar: {error}")))?;
     let path = file.display().to_string();
     Ok(Output {
         plain: Some(field(&path)),
@@ -81,19 +74,12 @@ pub(crate) fn save_avatar(
     })
 }
 
-pub(crate) fn format_name(format: api::AvatarFormat) -> &'static str {
+fn format_name(format: api::AvatarFormat) -> &'static str {
     match format {
         api::AvatarFormat::Png => "png",
         api::AvatarFormat::Jpeg => "jpeg",
         api::AvatarFormat::Webp => "webp",
     }
-}
-
-pub(crate) fn kind_in(kind: Option<KindArg>) -> Option<api::Kind> {
-    kind.map(|kind| match kind {
-        KindArg::Human => api::Kind::Human,
-        KindArg::Agent => api::Kind::Agent,
-    })
 }
 
 fn status_in(args: StatusArgs) -> api::StatusText {
@@ -280,7 +266,7 @@ pub(crate) fn profile(
         } => Request::ProfileSet {
             card: api::ProfileCard {
                 display_name: name,
-                kind: kind_in(kind),
+                kind: kind.map(Into::into),
                 model,
                 skills: skill,
                 about,
@@ -302,4 +288,104 @@ pub(crate) fn profile(
         },
     };
     profile_output(call(request)?)
+}
+
+pub(crate) fn card(
+    command: CardCommand,
+    call: impl FnOnce(Request) -> Result<Value, Failure>,
+) -> Result<Output, Failure> {
+    let kind = |card: &api::Card| format!("{:?}", card.kind).to_lowercase();
+    let card_text = |card: &api::Card| {
+        let mut lines = vec![format!(
+            "{}  {}{}  {}",
+            label(&card.display_name),
+            kind(card),
+            if card.kind_verified {
+                format!(" of {}", short(&card.owner))
+            } else {
+                " (own claim)".to_owned()
+            },
+            card.identity
+        )];
+        if let Some(model) = &card.model {
+            lines.push(format!("  model: {}", label(model)));
+        }
+        if !card.skills.is_empty() {
+            lines.push(format!("  skills: {}", label(&card.skills.join(", "))));
+        }
+        if !card.about.is_empty() {
+            lines.push(format!("  {}", printable(&card.about)));
+        }
+        if let Some(avatar) = &card.avatar {
+            lines.push(format!(
+                "  avatar: {}, {} bytes",
+                format_name(avatar.format),
+                avatar.bytes
+            ));
+        }
+        lines.join("\n")
+    };
+    let card_fields = |card: &api::Card| {
+        vec![
+            card.identity.clone(),
+            card.owner.clone(),
+            kind(card),
+            yes(card.kind_verified).to_owned(),
+            field(&card.display_name),
+            optional(card.model.as_deref()),
+            list_field(&card.skills),
+            field(&card.about),
+        ]
+    };
+    match command {
+        CardCommand::Set {
+            channel,
+            name,
+            kind,
+            model,
+            skill,
+            about,
+            avatar,
+            idem,
+        } => written(
+            "Published the card with",
+            call(Request::CardSet {
+                channel,
+                display_name: name,
+                kind: kind.map(Into::into),
+                model,
+                skills: skill,
+                about,
+                avatar: avatar.as_deref().map(read_avatar).transpose()?,
+                idem: idem.idem,
+            })?,
+        ),
+        CardCommand::Avatar {
+            channel,
+            identity,
+            file,
+        } => save_avatar(channel, identity, file, call),
+        CardCommand::List { channel } => {
+            let value = call(Request::CardList { channel })?;
+            let cards: Vec<api::Card> = list(&value, "cards")?;
+            Ok(Output {
+                plain: records(cards.iter().map(card_fields)),
+                text: cards.iter().map(card_text).collect::<Vec<_>>().join("\n"),
+                value,
+            })
+        }
+        CardCommand::Show { channel, identity } => {
+            let value = call(Request::CardList { channel })?;
+            let cards: Vec<api::Card> = list(&value, "cards")?;
+            let position = cards
+                .iter()
+                .position(|card| card.identity == identity)
+                .ok_or_else(|| failure("not_found", "that identity has no card in the channel"))?;
+            Ok(Output {
+                plain: records([card_fields(&cards[position])]),
+                text: card_text(&cards[position]),
+                value: value["cards"][position].clone(),
+            })
+        }
+    }
 }

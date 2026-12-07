@@ -1,0 +1,378 @@
+//! The entries a local identity can read and their positions in its streams.
+
+use airc_crypto::{PublicKey, Registry};
+use airc_proto::{Body, Envelope, MsgId, ParticipantKind, Role, Slot, Verified, verify_chain};
+
+use super::{Channel, Locals, View};
+
+#[derive(Clone, Copy)]
+pub(crate) struct Reader<'a> {
+    pub identity: &'a PublicKey,
+    pub owner: &'a PublicKey,
+    pub agent: bool,
+}
+
+pub(crate) enum ReadOrder {
+    After(u64),
+    Before(Option<u64>),
+    TopAfter(u64),
+    TopBefore(Option<u64>),
+}
+
+impl View {
+    pub(super) fn stream(&self, sub: Option<&MsgId>) -> &[MsgId] {
+        match sub {
+            Some(sub) => self.tagged.get(sub).map_or(&[], Vec::as_slice),
+            None => &self.order,
+        }
+    }
+}
+
+impl Channel {
+    /// Hops of entry `id` as local identity `reader` can establish them:
+    /// the author's claim, raised to what the chain of answered entries
+    /// implies where their authors are known to be agents.
+    ///
+    /// In a direct channel no kind is known and the claims alone count.
+    pub fn hops(&mut self, reader: &PublicKey, id: &MsgId, registry: &Registry) -> u8 {
+        // Walk towards the start of the chain, no further than can matter.
+        let mut chain: Vec<(u8, bool)> = Vec::new();
+        let mut next = Some(id.clone());
+        while let Some(current) = next.take() {
+            let Some(entry) = self.entries.get(&current) else {
+                break;
+            };
+            // The kind is the one recorded when the entry was written, so
+            // that an agent removed since then still counts.
+            let (author, auth, claim) = (
+                entry.envelope.author.clone(),
+                entry.envelope.auth.clone(),
+                entry.envelope.hops,
+            );
+            let agent = self
+                .acl
+                .state_at(&auth)
+                .members
+                .get(&author)
+                .is_some_and(|member| member.kind == Some(ParticipantKind::Agent));
+            chain.push((claim, agent));
+            if !agent || chain.len() > usize::from(self.max_hops) + 1 {
+                break;
+            }
+            next = self
+                .body_for(reader, &current, registry)
+                .and_then(|body| body.refers_to().cloned());
+        }
+        chain.iter().rev().fold(0u8, |answered, (claim, agent)| {
+            let implied = if *agent {
+                answered.saturating_add(1)
+            } else {
+                0
+            };
+            implied.max(*claim)
+        })
+    }
+
+    /// Extends reader views at the same per-entry boundary used by journal replay.
+    pub(super) fn refresh(&mut self, locals: &Locals, accepted: &MsgId, registry: &Registry) {
+        for local in locals.keys() {
+            let candidates = if self.dirty.remove(local) {
+                self.order.clone()
+            } else {
+                vec![accepted.clone()]
+            };
+            for id in candidates {
+                if self.views.get(local).is_some_and(|v| v.seen.contains(&id)) {
+                    continue;
+                }
+                if let Some(body) = self.body_for(local, &id, registry) {
+                    let view = self.views.entry(local.clone()).or_default();
+                    view.seen.insert(id.clone());
+                    match body {
+                        Body::BlobChunk(_) => continue,
+                        Body::Contract(_) => view.contracts.push(id.clone()),
+                        Body::Quorum(_) => view.quorum.push(id.clone()),
+                        Body::Subchannel(_) => {
+                            view.announcements.push(id.clone());
+                            self.subchannel_cache.remove(local);
+                        }
+                        _ => {}
+                    }
+                    if let Some(sub) = &self.entries[&id].envelope.sub {
+                        view.tagged.entry(sub.clone()).or_default().push(id);
+                    } else {
+                        view.order.push(id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Body of an entry as readable by local identity `reader`: an ACL
+    /// operation if the reader takes part in the channel, a sealed body if
+    /// the reader holds its key and it decrypts to a valid body.
+    pub(super) fn body_for(
+        &mut self,
+        reader: &PublicKey,
+        id: &MsgId,
+        registry: &Registry,
+    ) -> Option<Body> {
+        let entry = self.entries.get(id)?;
+        entry.signed.as_ref()?;
+        let envelope = &entry.envelope;
+        let Body::Sealed(sealed) = &envelope.body else {
+            let takes_part = match &self.direct {
+                Some((a, b)) => reader == a || reader == b,
+                None => {
+                    let current = self.acl.current();
+                    current.members.contains_key(reader) || current.cutoffs.contains_key(reader)
+                }
+            };
+            return takes_part.then(|| self.entries[id].envelope.body.clone());
+        };
+        let keys = self.keyring.get(reader)?.get(&sealed.epoch)?;
+        keys.key(sealed.chain)?;
+        if let Some(body) = self.opened.get(id) {
+            return Some(body.clone());
+        }
+        let slot = Slot {
+            channel: &self.id,
+            author: &envelope.author,
+            seq: envelope.seq,
+        };
+        let body = sealed.open(slot, keys, registry).ok()?;
+        if !self.valid_decrypted(envelope, &body, registry) {
+            return None;
+        }
+        if !matches!(body, Body::BlobChunk(_)) {
+            self.opened.insert(id.clone(), body.clone());
+        }
+        Some(body)
+    }
+
+    fn valid_decrypted(&self, envelope: &Envelope, body: &Body, registry: &Registry) -> bool {
+        if envelope.opened(body).is_err() {
+            return false;
+        }
+        match body {
+            Body::Card(card) => verify_chain(
+                &card.chain,
+                &envelope.author,
+                Some(&self.id),
+                envelope.timestamp_ms,
+                registry,
+            )
+            .is_ok_and(|owner| owner.kind.is_none_or(|kind| kind == card.kind)),
+            Body::SubMention { source, .. } => envelope.prev.as_ref() == Some(source),
+            _ => true,
+        }
+    }
+
+    pub(super) fn visible_hops(
+        &mut self,
+        reader: &Reader<'_>,
+        envelope: &Envelope,
+        body: &Body,
+        kind: Option<ParticipantKind>,
+        registry: &Registry,
+    ) -> Option<u8> {
+        let hops = match body {
+            Body::Subchannel(_) => {
+                if self
+                    .acl
+                    .state_at(&envelope.auth)
+                    .members
+                    .get(&envelope.author)
+                    .is_none_or(|member| member.role != Role::Admin)
+                {
+                    return None;
+                }
+                envelope
+                    .hops
+                    .max(u8::from(kind == Some(ParticipantKind::Agent)))
+            }
+            Body::SubMention { sub, source, .. } => {
+                let Body::Sealed(sealed) = &envelope.body else {
+                    return None;
+                };
+                let has_content = self
+                    .keyring
+                    .get(reader.identity)
+                    .and_then(|keys| keys.get(&sealed.epoch))
+                    .is_some_and(|keys| keys.content.is_some());
+                if !has_content
+                    || !envelope.addresses(body, reader.identity, reader.owner)
+                    || self
+                        .entries
+                        .get(source)
+                        .is_some_and(|entry| entry.envelope.sub.as_ref() != Some(sub))
+                    || self
+                        .acl
+                        .state_at(&envelope.auth)
+                        .members
+                        .get(&envelope.author)
+                        .is_none_or(|member| member.role < Role::Writer)
+                {
+                    return None;
+                }
+                envelope
+                    .hops
+                    .max(self.hops(reader.identity, source, registry))
+            }
+            _ if kind == Some(ParticipantKind::Agent) => {
+                let answered = body
+                    .refers_to()
+                    .map_or(0, |id| self.hops(reader.identity, id, registry));
+                envelope.hops.max(answered.saturating_add(1))
+            }
+            _ => envelope.hops,
+        };
+        (!reader.agent || hops <= self.max_hops).then_some(hops)
+    }
+
+    /// Validates and reads an explicitly requested entry without inserting it.
+    pub fn history(
+        &mut self,
+        reader: Reader<'_>,
+        fetched: Verified,
+        registry: &Registry,
+    ) -> Option<crate::Item> {
+        let Verified { id, envelope } = fetched;
+        if envelope.auth.iter().any(|id| !self.acl.contains(id)) {
+            return None;
+        }
+        if self
+            .slots
+            .get(&(envelope.author.clone(), envelope.seq))
+            .is_some_and(|held| held != &id)
+            || !self.links_held(&id, &envelope)
+            || !self.valid_envelope(&id, &envelope)
+        {
+            return None;
+        }
+        let body = match &envelope.body {
+            Body::Sealed(sealed) => {
+                let keys = self.keyring.get(reader.identity)?.get(&sealed.epoch)?;
+                let slot = Slot {
+                    channel: &self.id,
+                    author: &envelope.author,
+                    seq: envelope.seq,
+                };
+                sealed.open(slot, keys, registry).ok()?
+            }
+            _ => self.body_for(reader.identity, &id, registry)?,
+        };
+        if !self.valid_decrypted(&envelope, &body, registry) {
+            return None;
+        }
+        let (owner, kind) = self.principal_for(envelope.clone(), &id);
+        let hops = self.visible_hops(&reader, &envelope, &body, kind, registry)?;
+        Some(crate::Item {
+            position: 0,
+            id,
+            addressed: envelope.addresses(&body, reader.identity, reader.owner),
+            envelope,
+            body,
+            owner,
+            kind,
+            hops,
+        })
+    }
+
+    pub(crate) fn stream_position(
+        &self,
+        reader: &PublicKey,
+        target: &MsgId,
+    ) -> Option<(Option<MsgId>, u64)> {
+        let view = self.views.get(reader)?;
+        if !view.seen.contains(target) {
+            return None;
+        }
+        let sub = &self.entries.get(target)?.envelope.sub;
+        view.stream(sub.as_ref())
+            .iter()
+            .position(|id| id == target)
+            .map(|index| (sub.clone(), index as u64 + 1))
+    }
+
+    pub(crate) fn read(
+        &mut self,
+        reader: Reader<'_>,
+        sub: Option<&MsgId>,
+        order: ReadOrder,
+        limit: usize,
+        registry: &Registry,
+    ) -> Vec<(u64, MsgId, Body, u8)> {
+        let Some(view) = self.views.get(reader.identity) else {
+            return Vec::new();
+        };
+        let len = view.stream(sub).len();
+        let top_level = matches!(order, ReadOrder::TopAfter(_) | ReadOrder::TopBefore(_));
+        match order {
+            ReadOrder::After(after) | ReadOrder::TopAfter(after) => {
+                let start = usize::try_from(after).unwrap_or(usize::MAX);
+                self.read_positions(reader, sub, start..len, limit, registry, top_level)
+            }
+            ReadOrder::Before(before) | ReadOrder::TopBefore(before) => {
+                let end = before
+                    .map(|position| {
+                        usize::try_from(position.saturating_sub(1)).unwrap_or(usize::MAX)
+                    })
+                    .unwrap_or(len)
+                    .min(len);
+                self.read_positions(reader, sub, (0..end).rev(), limit, registry, top_level)
+            }
+        }
+    }
+
+    /// Valid entries at the given zero-based positions in the view of local identity
+    /// `reader`, with their positions, readable bodies, and hops. With
+    /// `agent`, entries beyond the hop limit are left out.
+    pub(super) fn read_positions(
+        &mut self,
+        reader: Reader<'_>,
+        sub: Option<&MsgId>,
+        positions: impl Iterator<Item = usize>,
+        limit: usize,
+        registry: &Registry,
+        top_level: bool,
+    ) -> Vec<(u64, MsgId, Body, u8)> {
+        let mut out = Vec::new();
+        for index in positions {
+            if out.len() == limit {
+                break;
+            }
+            let Some(id) = self
+                .views
+                .get(reader.identity)
+                .and_then(|view| view.stream(sub).get(index))
+                .cloned()
+            else {
+                break;
+            };
+            if !self.is_valid(&id) {
+                continue;
+            }
+            if let Some(body) = self.body_for(reader.identity, &id, registry) {
+                if matches!(body, Body::Reaction { .. } | Body::Status(_)) {
+                    continue;
+                }
+                if top_level
+                    && let Body::Chat {
+                        reply_to: Some(parent),
+                        ..
+                    } = &body
+                    && self.visible_parent(&reader, sub, parent, registry)
+                {
+                    continue;
+                }
+                let envelope = self.entries[&id].envelope.clone();
+                let (_, kind) = self.principal_for(envelope.clone(), &id);
+                if let Some(hops) = self.visible_hops(&reader, &envelope, &body, kind, registry) {
+                    out.push((index as u64 + 1, id, body, hops));
+                }
+            }
+        }
+        out
+    }
+}

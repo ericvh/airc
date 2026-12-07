@@ -1,0 +1,171 @@
+//! Identity creation, delegation, and key management.
+
+use airc_daemon::api::{self, Request};
+use airc_daemon::client::Client;
+use airc_daemon::state::{Keys, Paths};
+use airc_daemon::{identity, text};
+use airc_proto::ParticipantKind;
+use serde_json::json;
+
+use super::{Passphrases, Session};
+use crate::args::{IdentityCommand, KindArg, SuiteArg};
+use crate::output::{Failure, Output, failure, identity_text, identity_value, now_ms, typed};
+
+pub(super) fn init(
+    protect: bool,
+    credential_store: bool,
+    suite: SuiteArg,
+    paths: &Paths,
+    input: &Passphrases,
+) -> Result<Output, Failure> {
+    let passphrase = if protect {
+        Some(input.choose(input.file.as_ref())?)
+    } else {
+        None
+    };
+    let suite = match suite {
+        SuiteArg::Classic => airc_crypto::suites::Classic::ID,
+        SuiteArg::PostQuantum => airc_crypto::suites::PostQuantum::ID,
+    };
+    if credential_store {
+        Keys::create_in_credential_store(paths, suite)?;
+    } else {
+        Keys::create_with_suite(paths, suite, passphrase.as_ref())?;
+    }
+    let value = identity_value(paths, &identity::load(paths, now_ms())?);
+    Ok(Output {
+        plain: None,
+        text: format!(
+            "Created keys in {}\n{}\nStart the daemon with 'airc daemon run'.",
+            paths.dir.display(),
+            identity_text(&value)
+        ),
+        value,
+    })
+}
+
+pub(super) fn execute(
+    command: IdentityCommand,
+    session: &Session,
+    input: &Passphrases,
+) -> Result<Output, Failure> {
+    let paths = &session.paths;
+    match command {
+        IdentityCommand::Show => {
+            let value = identity_value(paths, &identity::load(paths, now_ms())?);
+            Ok(Output {
+                plain: None,
+                text: identity_text(&value),
+                value,
+            })
+        }
+        IdentityCommand::Delegate {
+            contact,
+            kind,
+            expires_days,
+            may_delegate,
+            channel,
+        } => {
+            let argument = |what: &str| failure("invalid_argument", format!("invalid {what}"));
+            let subject = text::parse_contact(&contact).ok_or_else(|| argument("contact"))?;
+            let channels = channel
+                .iter()
+                .map(|token| text::parse_channel(token).ok_or_else(|| argument("channel")))
+                .collect::<Result<Vec<_>, _>>()?;
+            let now = now_ms();
+            let terms = identity::Terms {
+                kind: match kind {
+                    KindArg::Agent => ParticipantKind::Agent,
+                    KindArg::Human => ParticipantKind::Human,
+                },
+                may_delegate,
+                channels,
+                not_after_ms: terms_end(expires_days, now),
+            };
+            let passphrase = input.unlock(paths)?;
+            let chain =
+                identity::delegate(paths, passphrase.as_ref(), &subject.identity, terms, now)?;
+            let token = text::delegation(&chain);
+            Ok(Output {
+                plain: Some(token.clone()),
+                text: format!(
+                    "Delegation for {}:\n{token}\nThe identity adopts it with 'airc identity adopt DELEGATION'.",
+                    subject.identity
+                ),
+                value: json!({
+                    "delegation": token,
+                    "subject": text::identity(&subject.identity),
+                    "not_after_ms": terms_end(expires_days, now),
+                }),
+            })
+        }
+        IdentityCommand::Adopt { delegation } => {
+            let chain = text::parse_delegation(&delegation)
+                .ok_or_else(|| failure("invalid_argument", "invalid delegation"))?;
+            let adopted = identity::adopt(paths, &chain, now_ms())?;
+            // A running daemon takes the chain up at once.
+            let reloaded = match Client::connect(paths) {
+                Ok(mut client) => {
+                    client.call(&Request::IdentityReload)?;
+                    true
+                }
+                Err(_) => false,
+            };
+            let mut value = identity_value(paths, &adopted);
+            value["daemon_reloaded"] = reloaded.into();
+            Ok(Output {
+                plain: None,
+                text: format!("Adopted delegation\n{}", identity_text(&value)),
+                value,
+            })
+        }
+        IdentityCommand::Protect {
+            new_passphrase_file,
+            keyring,
+        } => {
+            let current = input.unlock(paths)?;
+            if keyring {
+                Keys::protect_with_stored_passphrase(paths, current.as_ref())?;
+            } else {
+                let new = input.choose(new_passphrase_file.as_ref())?;
+                Keys::protect(paths, current.as_ref(), Some(&new))?;
+            }
+            Ok(Output {
+                plain: None,
+                value: json!({ "protected": true }),
+                text: "The secret keys are encrypted under the passphrase".to_owned(),
+            })
+        }
+        IdentityCommand::RotationProof { channel, former } => {
+            let value = session.call(Request::IdentityRotationProof { channel, former })?;
+            let consent: api::RotationOffer = typed(&value)?;
+            Ok(Output {
+                plain: Some(consent.rotation.clone()),
+                text: consent.rotation,
+                value,
+            })
+        }
+        IdentityCommand::Store => {
+            let current = input.unlock(paths)?;
+            Keys::move_to_credential_store(paths, current.as_ref())?;
+            Ok(Output {
+                plain: None,
+                value: json!({ "key_storage": "credential_store" }),
+                text: "Stored the private keys in the system credential store".to_owned(),
+            })
+        }
+        IdentityCommand::Unprotect => {
+            let current = input.unlock(paths)?;
+            Keys::protect(paths, current.as_ref(), None)?;
+            Ok(Output {
+                plain: None,
+                value: json!({ "protected": false }),
+                text: "The secret keys are stored unencrypted".to_owned(),
+            })
+        }
+    }
+}
+
+fn terms_end(expires_days: Option<u64>, now: u64) -> Option<u64> {
+    expires_days.map(|days| now + days.saturating_mul(86_400_000))
+}

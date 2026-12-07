@@ -1,6 +1,7 @@
 //! Failures, results, and how they are printed.
 
-use std::io::{IsTerminal, Read};
+use std::io::{IsTerminal, Read, Write};
+use std::process::ExitCode;
 
 use airc_daemon::api;
 use airc_daemon::client;
@@ -293,6 +294,60 @@ pub(crate) struct Output {
     /// Stable projection for `--plain`: tab-separated records or a bare
     /// value. The text when absent.
     pub(crate) plain: Option<String>,
+}
+
+/// Presentation chosen by the caller.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Text,
+    Plain,
+    Json,
+    Quiet,
+}
+
+/// A command either returns one buffered result or has already emitted its stream.
+pub(crate) enum CommandOutput {
+    Buffered(Output),
+    Streamed(ExitCode),
+}
+
+pub(crate) fn json_result(result: Result<&Value, &api::Error>) -> Value {
+    match result {
+        Ok(value) => json!({ "ok": true, "result": value }),
+        Err(error) => json!({ "ok": false, "error": error }),
+    }
+}
+
+pub(crate) fn finish(mode: Mode, result: Result<CommandOutput, Failure>) -> ExitCode {
+    match result {
+        Ok(CommandOutput::Streamed(status)) => status,
+        Ok(CommandOutput::Buffered(output)) => {
+            let text = match mode {
+                Mode::Json => json_result(Ok(&output.value)).to_string(),
+                Mode::Plain => output.plain.unwrap_or(output.text),
+                Mode::Text => output.text,
+                Mode::Quiet => String::new(),
+            };
+            // A reader that has gone away is no failure of the command.
+            if !text.is_empty() {
+                let _ = writeln!(std::io::stdout().lock(), "{text}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(failure) => {
+            if mode == Mode::Json {
+                println!("{}", json_result(Err(&failure.error)));
+            } else {
+                let retry = if failure.error.retryable {
+                    " (may succeed if retried)"
+                } else {
+                    ""
+                };
+                eprintln!("airc: {}{retry}", failure.error.message);
+            }
+            ExitCode::from(failure.exit)
+        }
+    }
 }
 
 /// A field of a `--plain` record. Backslash, tab, newline, and carriage

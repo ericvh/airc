@@ -369,6 +369,8 @@ The local API operations are `identity_rotation_proof` and `channel_rotate`.
 
 `message send`, `task request`, `task progress`, and `task result` take `--batch` in place of their text: one JSON object per line on stdin, each holding the fields of one request as `airc schema` lists them, without `op` and `channel`.
 
+The command supplies the operation and channel for every record. An explicit `message send --sub` also supplies the sub-channel for every record. These values take precedence over fields in the input. Blank lines are skipped.
+
 ```
 printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c0d0e0f"}' |
   airc --json message send ch:… --batch

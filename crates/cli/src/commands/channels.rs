@@ -1,0 +1,233 @@
+//! Channel lifecycle, membership, and retention commands.
+
+use airc_daemon::api::{self, Request};
+use serde_json::Value;
+
+use super::Session;
+use crate::args::ChannelCommand;
+use crate::output::{
+    Failure, Output, channel_line, list, optional, records, short, typed, utc, written, yes,
+};
+
+pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Output, Failure> {
+    match command {
+        ChannelCommand::Rotate {
+            channel,
+            rotation,
+            idem,
+        } => written(
+            "Rotated",
+            session.call(Request::ChannelRotate {
+                channel,
+                rotation,
+                idem: idem.idem,
+            })?,
+        ),
+        ChannelCommand::Retention { channel } => {
+            retention_output(session.call(Request::ChannelRetention { channel })?)
+        }
+        ChannelCommand::Retain {
+            channel,
+            since_ms,
+            idem,
+            ..
+        } => retention_output(session.call(Request::ChannelRetain {
+            channel,
+            since_ms,
+            idem: idem.idem,
+        })?),
+        ChannelCommand::Create {
+            name,
+            observer,
+            max_hops,
+            sub_ttl,
+            max_subs,
+            idem,
+        } => {
+            let value = session.call(Request::ChannelCreate {
+                name,
+                observers: observer,
+                max_hops: Some(max_hops),
+                sub_ttl_ms: Some(sub_ttl.saturating_mul(1000)),
+                max_subs: Some(max_subs),
+                idem: idem.idem,
+            })?;
+            let channel: api::Channel = typed(&value)?;
+            Ok(Output {
+                plain: Some(channel.channel.clone()),
+                text: format!("Created channel {}", channel.channel),
+                value,
+            })
+        }
+        ChannelCommand::Join { channel } => {
+            let value = session.call(Request::ChannelJoin { channel })?;
+            let channel: api::Channel = typed(&value)?;
+            Ok(Output {
+                plain: Some(channel.channel.clone()),
+                text: format!("Tracking channel {}", channel.channel),
+                value,
+            })
+        }
+        ChannelCommand::Invite {
+            channel,
+            role,
+            history,
+            ttl,
+            uses,
+        } => {
+            let value = session.call(Request::ChannelInvite {
+                channel,
+                role: role.into(),
+                history: history.into(),
+                ttl_ms: ttl.saturating_mul(1000),
+                uses,
+            })?;
+            let invite: api::Invite = typed(&value)?;
+            Ok(Output {
+                plain: None,
+                text: invite.invite,
+                value,
+            })
+        }
+        ChannelCommand::List => {
+            let value = session.call(Request::ChannelList)?;
+            let channels: Vec<api::Channel> = list(&value, "channels")?;
+            let lines: Vec<String> = channels.iter().map(channel_line).collect();
+            Ok(Output {
+                plain: records(channels.iter().map(|c| {
+                    vec![
+                        c.channel.clone(),
+                        c.kind.clone(),
+                        yes(c.member).to_owned(),
+                        c.unread.to_string(),
+                        c.cursor.to_string(),
+                        optional(c.name.as_deref()),
+                    ]
+                })),
+                text: if lines.is_empty() {
+                    "No channels. Create one with 'airc channel create NAME'.".to_owned()
+                } else {
+                    lines.join("\n")
+                },
+                value,
+            })
+        }
+        ChannelCommand::Direct { identity } => {
+            let value = session.call(Request::ChannelDirect { identity })?;
+            let channel: api::Channel = typed(&value)?;
+            Ok(Output {
+                plain: Some(channel.channel.clone()),
+                text: format!("Opened {}", channel_line(&channel)),
+                value,
+            })
+        }
+        ChannelCommand::Members { channel } => {
+            let value = session.call(Request::ChannelMembers { channel })?;
+            let members: Vec<api::Member> = list(&value, "members")?;
+            let lines: Vec<String> = members
+                .iter()
+                .map(|m| {
+                    let mut line = format!(
+                        "{:<6}  {:<4}  {}",
+                        format!("{:?}", m.role).to_lowercase(),
+                        format!("{:?}", m.history).to_lowercase(),
+                        m.identity
+                    );
+                    match &m.kind {
+                        Some(kind) => {
+                            line.push_str(&format!("  {kind} of {}", short(&m.owner)));
+                        }
+                        None => line.push_str("  own owner"),
+                    }
+                    if m.permanent {
+                        line.push_str("  permanent");
+                    }
+                    if let (Some(issuer), Some(end)) = (&m.issuer, m.expires_ms) {
+                        line.push_str(&format!("  sub of {} until {}", short(issuer), utc(end)));
+                    }
+                    if m.me {
+                        line.push_str("  (you)");
+                    }
+                    line
+                })
+                .collect();
+            Ok(Output {
+                plain: records(members.iter().map(|m| {
+                    vec![
+                        m.identity.clone(),
+                        m.owner.clone(),
+                        optional(m.kind.as_deref()),
+                        format!("{:?}", m.role).to_lowercase(),
+                        format!("{:?}", m.history).to_lowercase(),
+                        yes(m.permanent).to_owned(),
+                        yes(m.me).to_owned(),
+                        optional(m.issuer.as_deref()),
+                        m.expires_ms
+                            .map_or_else(|| "-".to_owned(), |end| end.to_string()),
+                    ]
+                })),
+                text: lines.join("\n"),
+                value,
+            })
+        }
+        ChannelCommand::Grant {
+            channel,
+            contact,
+            role,
+            history,
+            idem,
+        } => written(
+            "Granted access with",
+            session.call(Request::ChannelGrant {
+                channel,
+                contact,
+                role: role.into(),
+                history: history.into(),
+                idem: idem.idem,
+            })?,
+        ),
+        ChannelCommand::Revoke {
+            channel,
+            identity,
+            idem,
+        } => written(
+            "Removed member with",
+            session.call(Request::ChannelRevoke {
+                channel,
+                identity,
+                idem: idem.idem,
+            })?,
+        ),
+        ChannelCommand::RequestKeys { channel } => written(
+            "Asked for the keys with",
+            session.call(Request::ChannelRequestKeys { channel })?,
+        ),
+        ChannelCommand::Leave { channel, idem } => written(
+            "Left channel with",
+            session.call(Request::ChannelLeave {
+                channel,
+                idem: idem.idem,
+            })?,
+        ),
+    }
+}
+
+fn retention_output(value: Value) -> Result<Output, Failure> {
+    let policy: api::Retention = typed(&value)?;
+    let since = policy
+        .since_ms
+        .map_or_else(|| "all".to_owned(), |since| since.to_string());
+    let epoch = policy.epoch_ms.map(|epoch| epoch.to_string());
+    let description = match (policy.since_ms, policy.epoch_ms) {
+        (None, _) => "Retaining all available history".to_owned(),
+        (Some(since), Some(epoch)) => {
+            format!("Requested cutoff {since} ms, retaining epochs from {epoch} ms")
+        }
+        (Some(since), None) => format!("Requested cutoff {since} ms, awaiting epoch history"),
+    };
+    Ok(Output {
+        plain: records([vec![since, optional(epoch.as_deref())]]),
+        text: description,
+        value,
+    })
+}

@@ -1,0 +1,500 @@
+//! Conversation commands and streamed reads.
+
+use std::io::Write;
+use std::process::ExitCode;
+
+use airc_daemon::api::{self, Request};
+use airc_daemon::client::Client;
+
+use super::Session;
+use super::batch::{self, BatchCommand};
+use crate::args::{Batch, MessageCommand};
+use crate::attachments;
+use crate::output::{
+    CommandOutput, Failure, Mode, Output, field, list, message_fields, message_line, optional,
+    printable, records, text_argument, typed, utc, written, yes,
+};
+
+pub(super) fn execute(
+    command: MessageCommand,
+    session: &Session,
+    mode: Mode,
+) -> Result<CommandOutput, Failure> {
+    let call = |request| session.call(request);
+    let output = match command {
+        MessageCommand::Attach(args) => attachments::attach(args, call),
+        MessageCommand::Download(args) => attachments::download(args, call),
+        MessageCommand::Send {
+            channel,
+            sub,
+            batch: Batch { batch: true },
+            ..
+        } => return batch::run(BatchCommand::Send { sub }, channel, session, mode),
+        MessageCommand::Send {
+            channel,
+            sub,
+            text,
+            mention,
+            reply_to,
+            idem,
+            ..
+        } => written(
+            "Sent",
+            call(Request::MessageSend {
+                channel,
+                sub,
+                text: text_argument(text.unwrap_or_default())?,
+                mentions: mention,
+                reply_to,
+                idem: idem.idem,
+            })?,
+        ),
+        MessageCommand::Forward {
+            channel,
+            from,
+            message,
+            text,
+            sub,
+            mention,
+            idem,
+        } => written(
+            "Forwarded",
+            call(Request::MessageForward {
+                channel,
+                sub,
+                from,
+                message,
+                text: text_argument(text)?,
+                mentions: mention,
+                idem: idem.idem,
+            })?,
+        ),
+        MessageCommand::Dm {
+            contact,
+            text,
+            idem,
+        } => {
+            let value = call(Request::MessageDm {
+                contact,
+                text: text_argument(text)?,
+                idem: idem.idem,
+            })?;
+            let entry: api::Written = typed(&value)?;
+            Ok(Output {
+                plain: None,
+                text: format!("Sent {} in {}", entry.id, entry.channel),
+                value,
+            })
+        }
+        MessageCommand::Fetch {
+            channel,
+            message,
+            wait,
+        } => {
+            let value = call(Request::MessageFetch {
+                channel,
+                message,
+                wait_ms: Some(wait.saturating_mul(1000)),
+            })?;
+            let item: api::Message = typed(&value)?;
+            Ok(Output {
+                plain: records([message_fields(&item)]),
+                text: message_line(&item),
+                value,
+            })
+        }
+        MessageCommand::Read {
+            channel,
+            sub,
+            after,
+            limit,
+            ack,
+            follow: true,
+            ..
+        } => {
+            return follow(
+                &mut session.connect()?,
+                channel,
+                sub,
+                after,
+                limit,
+                ack,
+                mode,
+            );
+        }
+        MessageCommand::Read {
+            channel,
+            sub,
+            after,
+            limit,
+            wait,
+            ack,
+            follow: false,
+            max_bytes,
+        } => {
+            let value = call(Request::MessageRead {
+                channel,
+                sub,
+                after,
+                limit: Some(limit),
+                wait_ms: wait.saturating_mul(1000),
+                ack,
+                max_bytes,
+            })?;
+            let messages: api::Messages = typed(&value)?;
+            Ok(message_page(value, &messages.items))
+        }
+        MessageCommand::History {
+            channel,
+            sub,
+            before,
+            limit,
+        } => {
+            let value = call(Request::MessageHistory {
+                channel,
+                sub,
+                before,
+                limit: Some(limit),
+            })?;
+            let page: api::HistoryPage = typed(&value)?;
+            Ok(message_page(value, &page.items))
+        }
+        MessageCommand::Timeline {
+            channel,
+            sub,
+            before,
+            after,
+            limit,
+        } => {
+            let value = call(Request::MessageTimeline {
+                channel,
+                sub,
+                before,
+                after,
+                limit: Some(limit),
+            })?;
+            let timeline: api::TimelinePage = typed(&value)?;
+            Ok(message_page(value, &timeline.page.items))
+        }
+        MessageCommand::Thread {
+            channel,
+            message,
+            before,
+            after,
+            limit,
+        } => {
+            let value = call(Request::MessageThread {
+                channel,
+                message,
+                before,
+                after,
+                limit: Some(limit),
+            })?;
+            let thread: api::ThreadPage = typed(&value)?;
+            let items = std::iter::once(thread.root)
+                .chain(thread.replies)
+                .collect::<Vec<_>>();
+            Ok(message_page(value, &items))
+        }
+        MessageCommand::Watch {
+            channel,
+            message,
+            off,
+            default,
+        } => {
+            let value = call(Request::MessageWatch {
+                channel,
+                message,
+                watch: (!default).then_some(!off),
+            })?;
+            let watch: api::ThreadWatch = typed(&value)?;
+            let state = if watch.watched {
+                "Watching"
+            } else {
+                "Not watching"
+            };
+            Ok(Output {
+                plain: Some(format!("{}\t{}", watch.root, watch.watched)),
+                text: format!("{state} thread {}", watch.root),
+                value,
+            })
+        }
+        MessageCommand::React {
+            channel,
+            message,
+            emoji,
+            remove,
+            idem,
+        } => written(
+            "Reaction updated",
+            call(Request::MessageReact {
+                channel,
+                message,
+                emoji,
+                active: !remove,
+                idem: idem.idem,
+            })?,
+        ),
+        MessageCommand::Search { query, limit } => {
+            let value = call(Request::MessageSearch {
+                query,
+                limit: Some(limit),
+            })?;
+            let found: api::SearchResults = typed(&value)?;
+            Ok(Output {
+                plain: records(found.items.iter().map(|hit| {
+                    vec![
+                        hit.channel.clone(),
+                        hit.sub.clone().unwrap_or_default(),
+                        hit.message.clone(),
+                        field(&hit.preview),
+                    ]
+                })),
+                text: found
+                    .items
+                    .iter()
+                    .map(|hit| {
+                        format!(
+                            "{}  {}  {}",
+                            hit.channel,
+                            hit.message,
+                            printable(&hit.preview).replace('\n', " ")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                value,
+            })
+        }
+        MessageCommand::Context {
+            channel,
+            message,
+            radius,
+        } => {
+            let value = call(Request::MessageContext {
+                channel,
+                message,
+                radius: Some(radius),
+            })?;
+            let page: api::MessageContext = typed(&value)?;
+            Ok(message_page(value, &page.page.items))
+        }
+        MessageCommand::Wait { timeout, limit } => {
+            let value = call(Request::MessageWait {
+                wait_ms: timeout.saturating_mul(1000),
+                limit: Some(limit),
+            })?;
+            let items: Vec<api::Addressed> = list(&value, "items")?;
+            let reminders: Vec<api::LaterItem> = if value.get("reminders").is_some() {
+                list(&value, "reminders")?
+            } else {
+                Vec::new()
+            };
+            let lines: Vec<String> = items
+                .iter()
+                .map(|item| format!("{}  {}", item.channel, message_line(&item.message)))
+                .chain(reminders.iter().map(later_line))
+                .collect();
+            Ok(Output {
+                plain: records(items.iter().map(|item| {
+                    let mut row = vec![item.channel.clone(), item.channel_kind.clone()];
+                    row.extend(message_fields(&item.message));
+                    row
+                })),
+                text: lines.join("\n"),
+                value,
+            })
+        }
+        MessageCommand::Mentions { limit } => {
+            let value = call(Request::MessageMentions { limit: Some(limit) })?;
+            let mentions: api::MentionResults = typed(&value)?;
+            Ok(Output {
+                plain: records(mentions.items.iter().map(|item| {
+                    vec![
+                        item.target.channel.clone(),
+                        item.target.sub.clone().unwrap_or_default(),
+                        item.notice.clone(),
+                        item.target.message.clone(),
+                        field(&item.target.preview),
+                    ]
+                })),
+                text: mentions
+                    .items
+                    .iter()
+                    .map(|item| {
+                        format!(
+                            "{}  {}  {}  {}",
+                            item.target.channel,
+                            item.notice,
+                            item.target.message,
+                            printable(&item.target.preview).replace('\n', " ")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                value,
+            })
+        }
+        MessageCommand::MentionRead { channel, notice } => {
+            let value = call(Request::MessageMentionRead { channel, notice })?;
+            Ok(Output {
+                plain: None,
+                text: "Mention marked read".to_owned(),
+                value,
+            })
+        }
+        MessageCommand::Ack {
+            channel,
+            sub,
+            position,
+        } => {
+            let value = call(Request::MessageAck {
+                channel,
+                sub,
+                position,
+            })?;
+            Ok(Output {
+                plain: Some(value["cursor"].to_string()),
+                text: format!("Read cursor at {}", value["cursor"]),
+                value,
+            })
+        }
+        MessageCommand::Save {
+            channel,
+            message,
+            remind_in,
+            remove,
+        } => {
+            let remind_ms = remind_in.map(|seconds| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |now| now.as_millis() as u64)
+                    .saturating_add(seconds.saturating_mul(1000))
+            });
+            let value = call(Request::MessageSave {
+                channel,
+                message,
+                remind_ms,
+                remove,
+            })?;
+            let state: api::LaterState = typed(&value)?;
+            let text = match (state.saved, state.remind_ms) {
+                (false, _) => format!("Removed {} from later", state.message),
+                (true, None) => format!("Saved {} for later", state.message),
+                (true, Some(at)) => {
+                    format!("Saved {} for later, reminder at {}", state.message, utc(at))
+                }
+            };
+            Ok(Output {
+                plain: records([vec![
+                    state.message.clone(),
+                    yes(state.saved).to_owned(),
+                    optional(state.remind_ms.map(|at| at.to_string()).as_deref()),
+                ]]),
+                text,
+                value,
+            })
+        }
+        MessageCommand::Later { limit } => {
+            let value = call(Request::MessageLater { limit: Some(limit) })?;
+            let later: api::LaterList = typed(&value)?;
+            Ok(Output {
+                plain: records(later.items.iter().map(|item| {
+                    vec![
+                        item.channel.clone(),
+                        item.message.clone(),
+                        item.saved_ms.to_string(),
+                        optional(item.remind_ms.map(|at| at.to_string()).as_deref()),
+                        yes(item.due).to_owned(),
+                        item.entry
+                            .as_ref()
+                            .map_or_else(|| "-".to_owned(), |entry| field(&entry.text)),
+                    ]
+                })),
+                text: later
+                    .items
+                    .iter()
+                    .map(later_line)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                value,
+            })
+        }
+        MessageCommand::Unread { channel, message } => {
+            let value = call(Request::MessageUnread { channel, message })?;
+            let sub = value["sub"].as_str();
+            Ok(Output {
+                plain: Some(format!("{}\t{}", value["cursor"], sub.unwrap_or("-"))),
+                text: match sub {
+                    Some(sub) => format!("Read cursor of {sub} at {}", value["cursor"]),
+                    None => format!("Read cursor at {}", value["cursor"]),
+                },
+                value,
+            })
+        }
+    }?;
+    Ok(CommandOutput::Buffered(output))
+}
+
+fn message_page(value: serde_json::Value, messages: &[api::Message]) -> Output {
+    let lines: Vec<String> = messages.iter().map(message_line).collect();
+    Output {
+        plain: records(messages.iter().map(message_fields)),
+        text: lines.join("\n"),
+        value,
+    }
+}
+
+fn follow(
+    client: &mut Client,
+    channel: String,
+    sub: Option<String>,
+    mut after: Option<u64>,
+    limit: usize,
+    ack: bool,
+    mode: Mode,
+) -> Result<CommandOutput, Failure> {
+    let mut out = std::io::stdout().lock();
+    loop {
+        let messages: api::Messages = client.call_as(&Request::MessageRead {
+            channel: channel.clone(),
+            sub: sub.clone(),
+            after,
+            limit: Some(limit),
+            wait_ms: 30_000,
+            ack,
+            max_bytes: None,
+        })?;
+        for message in &messages.items {
+            let line = match mode {
+                Mode::Json => serde_json::to_string(message).expect("message serializes"),
+                Mode::Plain => message_fields(message).join("\t"),
+                Mode::Text | Mode::Quiet => message_line(message),
+            };
+            // A closed pipe ends the stream.
+            if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+                return Ok(CommandOutput::Streamed(ExitCode::SUCCESS));
+            }
+        }
+        if let Some(last) = messages.items.last() {
+            after = Some(last.position);
+        } else if after.is_none() {
+            after = Some(messages.cursor);
+        }
+    }
+}
+
+/// One message saved for later, as text: a due reminder is marked
+/// `reminder`, one to come shows its time.
+fn later_line(item: &api::LaterItem) -> String {
+    let when = match item.remind_ms {
+        Some(_) if item.due => "reminder".to_owned(),
+        Some(at) => format!("remind {}", utc(at)),
+        None => "saved".to_owned(),
+    };
+    let entry = item
+        .entry
+        .as_ref()
+        .map_or_else(|| format!("{}  (not held)", item.message), message_line);
+    format!("{}  {when}  {entry}", item.channel)
+}

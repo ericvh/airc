@@ -6,7 +6,7 @@ use airc_proto::{
 };
 use serde_json::{Value, json};
 
-use super::{Request, Shared, api, channel, idem, kind_out, message, now, text};
+use super::{Request, Shared, api, channel, idem, kind_out, message, now, role_in, text};
 
 fn declaration(
     name: String,
@@ -17,11 +17,7 @@ fn declaration(
         return Err(api::Error::argument("electorate"));
     }
     let electorate = if options.owners.is_empty() {
-        Electorate::Role(match options.role.unwrap_or(api::Role::Writer) {
-            api::Role::Reader => airc_proto::Role::Reader,
-            api::Role::Writer => airc_proto::Role::Writer,
-            api::Role::Admin => airc_proto::Role::Admin,
-        })
+        Electorate::Role(role_in(options.role.unwrap_or(api::Role::Writer)))
     } else {
         let mut owners: Vec<_> = options
             .owners

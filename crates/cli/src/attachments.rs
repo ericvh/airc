@@ -1,8 +1,7 @@
 //! Local file I/O for the attachment commands.
 
 use std::fs::File;
-use std::io::{Read, Write};
-use std::path::Path;
+use std::io::Read;
 
 use airc_daemon::api::{self, Request};
 use airc_daemon::text;
@@ -10,6 +9,7 @@ use airc_proto::limits::MAX_BLOB_BYTES;
 use serde_json::{Value, json};
 
 use crate::args::{AttachArgs, DownloadArgs};
+use crate::files;
 use crate::output::{Failure, Output, failure, field, printable, typed, written};
 
 pub(crate) fn attach(
@@ -61,22 +61,12 @@ pub(crate) fn download(
     let bytes = text::unhex(&result.data)
         .filter(|bytes| bytes.len() as u64 == result.attachment.size)
         .ok_or_else(|| failure("connection_failed", "unexpected attachment data"))?;
-    let directory = args
-        .file
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let file_error = |error| {
+    files::write_new(&args.file, &bytes).map_err(|error| {
         failure(
             "invalid_argument",
             format!("cannot save attachment: {error}"),
         )
-    };
-    let mut temporary = tempfile::NamedTempFile::new_in(directory).map_err(file_error)?;
-    temporary.write_all(&bytes).map_err(file_error)?;
-    temporary
-        .persist_noclobber(&args.file)
-        .map_err(|error| file_error(error.error))?;
+    })?;
     let path = args.file.display().to_string();
     Ok(Output {
         text: format!("Saved attachment to {}", printable(&path)),

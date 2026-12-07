@@ -12,10 +12,11 @@ use airc_proto::{
 
 use authoring::DraftKind;
 use epochs::{KEYS_PER_ENTRY, KeyRecovery, KeyUpdateKind, Recipient, recipients_of};
-use ingest::{Arrival, QuotaAction};
+use ingest::Arrival;
+use quota::Bucket;
 
 use crate::acl::Member;
-use crate::channel::{Channel, Locals, ReadOrder, Reader, Reject, Retention};
+use crate::channel::{Channel, Locals, Reader, Reject, Retention};
 use crate::subchannel::Subscription;
 
 mod attachments;
@@ -23,11 +24,14 @@ mod authoring;
 mod checkpoint;
 
 pub use checkpoint::Checkpoint;
+pub use quota::Quota;
 mod epochs;
 mod history;
 mod ingest;
 mod leases;
 mod quorum;
+mod quota;
+mod reading;
 mod rotation;
 mod social;
 mod subchannels;
@@ -212,42 +216,6 @@ pub enum Stored {
         /// Original outcome before any further epochs arrived.
         policy: Retention,
     },
-}
-
-/// Bound on what a node accepts from one owner in one channel.
-///
-/// The allowance is a token bucket per owner and channel: it starts full
-/// and refills continuously. An envelope that does not fit is dropped; the
-/// sync exchange offers it again later. The bound is local policy and has
-/// no effect on which entries are valid.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Quota {
-    /// Envelopes accepted at once.
-    pub burst_entries: u64,
-    /// Envelopes regained per second.
-    pub entries_per_second: u64,
-    /// Bytes accepted at once.
-    pub burst_bytes: u64,
-    /// Bytes regained per second.
-    pub bytes_per_second: u64,
-}
-
-impl Default for Quota {
-    fn default() -> Self {
-        Self {
-            burst_entries: 4096,
-            entries_per_second: 32,
-            burst_bytes: 16 << 20,
-            bytes_per_second: 128 << 10,
-        }
-    }
-}
-
-/// Remaining allowance of one owner in one channel, in thousandths.
-struct Bucket {
-    entries: u64,
-    bytes: u64,
-    at_ms: u64,
 }
 
 /// A protocol participant holding one or more identities.
@@ -555,89 +523,6 @@ impl Node {
             }
         }
         Ok(id)
-    }
-
-    /// Sets the bound on what is accepted from one owner in one channel.
-    /// `None` removes it.
-    pub fn set_quota(&mut self, quota: Option<Quota>) {
-        self.quota = quota;
-        self.buckets.clear();
-    }
-
-    /// Number of envelopes dropped for exceeding the quota.
-    pub fn throttled(&self) -> u64 {
-        self.throttled
-    }
-
-    /// Whether one envelope of `bytes` fits the allowance of `owner` in
-    /// `channel`. A charge also deducts the cost from the allowance.
-    fn admit(
-        &mut self,
-        channel: &ChannelId,
-        owner: &PublicKey,
-        bytes: u64,
-        now_ms: u64,
-        action: QuotaAction,
-    ) -> bool {
-        let Some(quota) = self.quota else {
-            return true;
-        };
-        let full = (
-            quota.burst_entries.saturating_mul(1000),
-            quota.burst_bytes.saturating_mul(1000),
-        );
-        let bucket = self
-            .buckets
-            .entry((channel.clone(), owner.clone()))
-            .or_insert(Bucket {
-                entries: full.0,
-                bytes: full.1,
-                at_ms: now_ms,
-            });
-        let elapsed = now_ms.saturating_sub(bucket.at_ms);
-        bucket.at_ms = bucket.at_ms.max(now_ms);
-        bucket.entries = full.0.min(
-            bucket
-                .entries
-                .saturating_add(elapsed.saturating_mul(quota.entries_per_second)),
-        );
-        bucket.bytes = full.1.min(
-            bucket
-                .bytes
-                .saturating_add(elapsed.saturating_mul(quota.bytes_per_second)),
-        );
-        let cost = bytes.saturating_mul(1000);
-        if bucket.entries < 1000 || bucket.bytes < cost {
-            self.throttled += 1;
-            return false;
-        }
-        if action == QuotaAction::Charge {
-            bucket.entries -= 1000;
-            bucket.bytes -= cost;
-        }
-        true
-    }
-
-    /// Forgets the allowances that have refilled.
-    fn prune_buckets(&mut self, now_ms: u64) {
-        let Some(quota) = self.quota else {
-            self.buckets.clear();
-            return;
-        };
-        let full = (
-            quota.burst_entries.saturating_mul(1000),
-            quota.burst_bytes.saturating_mul(1000),
-        );
-        self.buckets.retain(|_, bucket| {
-            let elapsed = now_ms.saturating_sub(bucket.at_ms);
-            let entries = bucket
-                .entries
-                .saturating_add(elapsed.saturating_mul(quota.entries_per_second));
-            let bytes = bucket
-                .bytes
-                .saturating_add(elapsed.saturating_mul(quota.bytes_per_second));
-            entries < full.0 || bytes < full.1
-        });
     }
 
     /// Envelopes, fork proofs, and local policies stored since the last
@@ -1022,204 +907,6 @@ impl Node {
 
     fn replica(&mut self, channel: &ChannelId) -> crate::Result<&mut Channel> {
         self.channels.get_mut(channel).ok_or(Error::UnknownChannel)
-    }
-
-    // ---- reading ----------------------------------------------------------
-
-    /// Valid entries of `channel` that `me` holds the key for, after read
-    /// position `after`, oldest first, at most `limit`.
-    ///
-    /// Positions are local to this identity on this node and follow the
-    /// order in which entries became readable. An entry returned once can
-    /// later be voided by a revoke or a fork proof and then stops being
-    /// returned.
-    pub fn read(
-        &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        after: u64,
-        limit: usize,
-    ) -> crate::Result<Vec<Item>> {
-        self.read_in(me, channel, None, after, limit)
-    }
-
-    /// Reads one stream with positions independent of other streams.
-    pub fn read_in(
-        &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        sub: Option<&MsgId>,
-        after: u64,
-        limit: usize,
-    ) -> crate::Result<Vec<Item>> {
-        self.read_stream(me, channel, sub, ReadOrder::After(after), limit)
-    }
-
-    /// Reads up to `limit` valid entries before a stream position, newest first.
-    /// Without a position, starts at the end of the local stream.
-    pub fn read_before(
-        &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        sub: Option<&MsgId>,
-        before: Option<u64>,
-        limit: usize,
-    ) -> crate::Result<Vec<Item>> {
-        self.read_stream(me, channel, sub, ReadOrder::Before(before), limit)
-    }
-
-    /// Finds a currently readable message in its original stream.
-    pub fn message_position(
-        &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        target: &MsgId,
-    ) -> crate::Result<Option<(Option<MsgId>, u64)>> {
-        if !self.locals.contains_key(me) {
-            return Err(Error::UnknownIdentity);
-        }
-        let Some((sub, position)) = self.replica(channel)?.stream_position(me, target) else {
-            return Ok(None);
-        };
-        if let Some(sub) = &sub
-            && matches!(
-                self.subchannel(me, channel, sub),
-                Err(Error::UnknownSubchannel)
-            )
-        {
-            return Ok(None);
-        }
-        let readable = self
-            .read_in(me, channel, sub.as_ref(), position - 1, 1)?
-            .first()
-            .is_some_and(|item| item.id == *target);
-        Ok(readable.then_some((sub, position)))
-    }
-
-    fn read_stream(
-        &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        sub: Option<&MsgId>,
-        order: ReadOrder,
-        limit: usize,
-    ) -> crate::Result<Vec<Item>> {
-        if let Some(sub) = sub {
-            self.subchannel(me, channel, sub)?;
-        }
-        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let reader = local.reader(me);
-        let replica = self
-            .channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?;
-        let items = replica
-            .read(reader, sub, order, limit, &self.registry)
-            .into_iter()
-            .map(|entry| Self::read_item(replica, &reader, &self.registry, entry))
-            .collect();
-        Ok(items)
-    }
-
-    fn read_item(
-        replica: &mut Channel,
-        reader: &Reader<'_>,
-        registry: &Registry,
-        (position, id, body, hops): (u64, MsgId, Body, u8),
-    ) -> Item {
-        let watched = replica.thread_addresses(reader, &id, &body, registry);
-        let envelope = replica
-            .entry(&id)
-            .expect("read returns held entries")
-            .envelope
-            .clone();
-        let (author_owner, kind) = replica.principal(&id).expect("read returns held entries");
-        Item {
-            position,
-            owner: author_owner,
-            kind,
-            addressed: watched || envelope.addresses(&body, reader.identity, reader.owner),
-            hops,
-            id,
-            envelope,
-            body,
-        }
-    }
-
-    /// Moves the read cursor of `me` in `channel` forward to `position`. A
-    /// position behind the cursor is ignored.
-    pub fn ack(&mut self, me: &PublicKey, channel: &ChannelId, position: u64) {
-        self.ack_in(me, channel, None, position);
-    }
-
-    /// Advances the read cursor of one stream.
-    pub fn ack_in(
-        &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        sub: Option<&MsgId>,
-        position: u64,
-    ) {
-        let cursor = self
-            .cursors
-            .entry((me.clone(), channel.clone(), sub.cloned()))
-            .or_insert(0);
-        *cursor = (*cursor).max(position);
-    }
-
-    /// Moves the read cursor of `me` back to just before a readable
-    /// message, in the stream that holds it, so that the message and the
-    /// entries after it are unread. A cursor already before the message is
-    /// left in place. Returns the stream and the cursor after the move, or
-    /// `None` for a message `me` cannot read. This is the only call that
-    /// moves a cursor back.
-    pub fn mark_unread(
-        &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        message: &MsgId,
-    ) -> crate::Result<Option<(Option<MsgId>, u64)>> {
-        let Some((sub, position)) = self.message_position(me, channel, message)? else {
-            return Ok(None);
-        };
-        let cursor = self
-            .cursors
-            .entry((me.clone(), channel.clone(), sub.clone()))
-            .or_insert(0);
-        *cursor = (*cursor).min(position - 1);
-        let cursor = *cursor;
-        Ok(Some((sub, cursor)))
-    }
-
-    /// Read cursor of `me` in `channel`.
-    pub fn cursor(&self, me: &PublicKey, channel: &ChannelId) -> u64 {
-        self.cursor_in(me, channel, None)
-    }
-
-    /// Reads the cursor of one stream.
-    pub fn cursor_in(&self, me: &PublicKey, channel: &ChannelId, sub: Option<&MsgId>) -> u64 {
-        self.cursors
-            .get(&(me.clone(), channel.clone(), sub.cloned()))
-            .copied()
-            .unwrap_or(0)
-    }
-
-    /// Entries of `channel` after the read cursor of `me` that another
-    /// identity wrote. An identity's own entries are never unread to it.
-    pub fn unread(&mut self, me: &PublicKey, channel: &ChannelId) -> usize {
-        self.unread_in(me, channel, None)
-    }
-
-    /// Unread entries of one stream, as for [`Node::unread`].
-    pub fn unread_in(&mut self, me: &PublicKey, channel: &ChannelId, sub: Option<&MsgId>) -> usize {
-        let cursor = self.cursor_in(me, channel, sub);
-        self.read_in(me, channel, sub, cursor, usize::MAX)
-            .map_or(0, |items| {
-                items
-                    .iter()
-                    .filter(|item| item.envelope.author != *me)
-                    .count()
-            })
     }
 
     /// Current members of a group channel.

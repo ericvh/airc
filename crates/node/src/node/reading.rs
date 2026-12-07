@@ -1,0 +1,205 @@
+//! Local stream reads, read positions, and per-identity cursors.
+
+use airc_crypto::{PublicKey, Registry};
+use airc_proto::{Body, ChannelId, MsgId};
+
+use super::{Error, Item, Node};
+use crate::channel::{Channel, ReadOrder, Reader};
+
+impl Node {
+    /// Valid entries of `channel` that `me` holds the key for, after read
+    /// position `after`, oldest first, at most `limit`.
+    ///
+    /// Positions are local to this identity on this node and follow the
+    /// order in which entries became readable. An entry returned once can
+    /// later be voided by a revoke or a fork proof and then stops being
+    /// returned.
+    pub fn read(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        after: u64,
+        limit: usize,
+    ) -> crate::Result<Vec<Item>> {
+        self.read_in(me, channel, None, after, limit)
+    }
+
+    /// Reads one stream with positions independent of other streams.
+    pub fn read_in(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        after: u64,
+        limit: usize,
+    ) -> crate::Result<Vec<Item>> {
+        self.read_stream(me, channel, sub, ReadOrder::After(after), limit)
+    }
+
+    /// Reads up to `limit` valid entries before a stream position, newest first.
+    /// Without a position, starts at the end of the local stream.
+    pub fn read_before(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        before: Option<u64>,
+        limit: usize,
+    ) -> crate::Result<Vec<Item>> {
+        self.read_stream(me, channel, sub, ReadOrder::Before(before), limit)
+    }
+
+    /// Finds a currently readable message in its original stream.
+    pub fn message_position(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        target: &MsgId,
+    ) -> crate::Result<Option<(Option<MsgId>, u64)>> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let Some((sub, position)) = self.replica(channel)?.stream_position(me, target) else {
+            return Ok(None);
+        };
+        if let Some(sub) = &sub
+            && matches!(
+                self.subchannel(me, channel, sub),
+                Err(Error::UnknownSubchannel)
+            )
+        {
+            return Ok(None);
+        }
+        let readable = self
+            .read_in(me, channel, sub.as_ref(), position - 1, 1)?
+            .first()
+            .is_some_and(|item| item.id == *target);
+        Ok(readable.then_some((sub, position)))
+    }
+
+    pub(super) fn read_stream(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        order: ReadOrder,
+        limit: usize,
+    ) -> crate::Result<Vec<Item>> {
+        if let Some(sub) = sub {
+            self.subchannel(me, channel, sub)?;
+        }
+        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        let reader = local.reader(me);
+        let replica = self
+            .channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?;
+        let items = replica
+            .read(reader, sub, order, limit, &self.registry)
+            .into_iter()
+            .map(|entry| Self::read_item(replica, &reader, &self.registry, entry))
+            .collect();
+        Ok(items)
+    }
+
+    pub(super) fn read_item(
+        replica: &mut Channel,
+        reader: &Reader<'_>,
+        registry: &Registry,
+        (position, id, body, hops): (u64, MsgId, Body, u8),
+    ) -> Item {
+        let watched = replica.thread_addresses(reader, &id, &body, registry);
+        let envelope = replica
+            .entry(&id)
+            .expect("read returns held entries")
+            .envelope
+            .clone();
+        let (author_owner, kind) = replica.principal(&id).expect("read returns held entries");
+        Item {
+            position,
+            owner: author_owner,
+            kind,
+            addressed: watched || envelope.addresses(&body, reader.identity, reader.owner),
+            hops,
+            id,
+            envelope,
+            body,
+        }
+    }
+
+    /// Moves the read cursor of `me` in `channel` forward to `position`. A
+    /// position behind the cursor is ignored.
+    pub fn ack(&mut self, me: &PublicKey, channel: &ChannelId, position: u64) {
+        self.ack_in(me, channel, None, position);
+    }
+
+    /// Advances the read cursor of one stream.
+    pub fn ack_in(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        position: u64,
+    ) {
+        let cursor = self
+            .cursors
+            .entry((me.clone(), channel.clone(), sub.cloned()))
+            .or_insert(0);
+        *cursor = (*cursor).max(position);
+    }
+
+    /// Moves the read cursor of `me` back to just before a readable
+    /// message, in the stream that holds it, so that the message and the
+    /// entries after it are unread. A cursor already before the message is
+    /// left in place. Returns the stream and the cursor after the move, or
+    /// `None` for a message `me` cannot read. This is the only call that
+    /// moves a cursor back.
+    pub fn mark_unread(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        message: &MsgId,
+    ) -> crate::Result<Option<(Option<MsgId>, u64)>> {
+        let Some((sub, position)) = self.message_position(me, channel, message)? else {
+            return Ok(None);
+        };
+        let cursor = self
+            .cursors
+            .entry((me.clone(), channel.clone(), sub.clone()))
+            .or_insert(0);
+        *cursor = (*cursor).min(position - 1);
+        let cursor = *cursor;
+        Ok(Some((sub, cursor)))
+    }
+
+    /// Read cursor of `me` in `channel`.
+    pub fn cursor(&self, me: &PublicKey, channel: &ChannelId) -> u64 {
+        self.cursor_in(me, channel, None)
+    }
+
+    /// Reads the cursor of one stream.
+    pub fn cursor_in(&self, me: &PublicKey, channel: &ChannelId, sub: Option<&MsgId>) -> u64 {
+        self.cursors
+            .get(&(me.clone(), channel.clone(), sub.cloned()))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Entries of `channel` after the read cursor of `me` that another
+    /// identity wrote. An identity's own entries are never unread to it.
+    pub fn unread(&mut self, me: &PublicKey, channel: &ChannelId) -> usize {
+        self.unread_in(me, channel, None)
+    }
+
+    /// Unread entries of one stream, as for [`Node::unread`].
+    pub fn unread_in(&mut self, me: &PublicKey, channel: &ChannelId, sub: Option<&MsgId>) -> usize {
+        let cursor = self.cursor_in(me, channel, sub);
+        self.read_in(me, channel, sub, cursor, usize::MAX)
+            .map_or(0, |items| {
+                items
+                    .iter()
+                    .filter(|item| item.envelope.author != *me)
+                    .count()
+            })
+    }
+}

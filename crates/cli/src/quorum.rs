@@ -3,18 +3,14 @@
 use airc_daemon::api::{self, Request};
 use serde_json::{Value, json};
 
-use crate::args::{BallotArg, ElectorateArgs, QuorumCommand, RoleArg, ThresholdArg, VoteCommand};
+use crate::args::{BallotArg, ElectorateArgs, QuorumCommand, ThresholdArg, VoteCommand};
 use crate::output::{Failure, Output, field, label, list, optional, records, utc, written};
 
 impl From<ElectorateArgs> for api::QuorumOptions {
     fn from(args: ElectorateArgs) -> Self {
         Self {
             owners: args.owner,
-            role: args.role.map(|role| match role {
-                RoleArg::Reader => api::Role::Reader,
-                RoleArg::Writer => api::Role::Writer,
-                RoleArg::Admin => api::Role::Admin,
-            }),
+            role: args.role.map(Into::into),
             threshold: match args.threshold {
                 ThresholdArg::Majority => api::Threshold::Majority,
                 ThresholdArg::TwoThirds => api::Threshold::TwoThirds,

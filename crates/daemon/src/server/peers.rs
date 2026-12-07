@@ -1,10 +1,12 @@
 //! Local access to transport peer discovery.
 
+use std::collections::BTreeSet;
+
 use airc_net::PeerId;
 use airc_net::iroh::{Error, PeerAddr};
 use serde_json::{Value, json};
 
-use super::{Shared, api, text};
+use super::{Core, Request, Shared, api, now, result, text};
 
 fn hint(addr: PeerAddr) -> api::PeerHint {
     api::PeerHint {
@@ -14,6 +16,65 @@ fn hint(addr: PeerAddr) -> api::PeerHint {
 }
 
 impl Shared {
+    pub(super) async fn handle_peer(&self, request: Request) -> Result<Value, api::Error> {
+        match request {
+            Request::PeerAdd { addr } => {
+                let parsed =
+                    text::parse_peer_addr(&addr).ok_or_else(|| api::Error::argument("address"))?;
+                self.transport
+                    .add_peer(&parsed)
+                    .map_err(|_| api::Error::argument("address"))?;
+                let mut core = self.core();
+                core.saved.peers.retain(|held| {
+                    text::parse_peer_addr(held).is_none_or(|a| a.peer != parsed.peer)
+                });
+                core.saved.peers.push(addr.clone());
+                core.saved.store(&self.paths)?;
+                core.node.sync(&parsed.peer, now())?;
+                result(api::Peer {
+                    peer: text::peer(&parsed.peer),
+                    addr: Some(addr),
+                    connected: self.transport.connected().contains(&parsed.peer),
+                })
+            }
+            Request::PeerList => {
+                let core = self.core();
+                let connected = self.transport.connected();
+                let peers: Vec<api::Peer> = self
+                    .peers(&core)
+                    .into_iter()
+                    .map(|peer| api::Peer {
+                        addr: core
+                            .saved
+                            .peers
+                            .iter()
+                            .find(|t| text::parse_peer_addr(t).is_some_and(|a| a.peer == peer))
+                            .cloned(),
+                        connected: connected.contains(&peer),
+                        peer: text::peer(&peer),
+                    })
+                    .collect();
+                Ok(json!({ "peers": peers }))
+            }
+            Request::PeerDiscover { addr } => self.discover_peers(&addr).await,
+            Request::PeerLookup { peer } => self.lookup_peer(&peer).await,
+            _ => unreachable!("request belongs to the peer dispatcher"),
+        }
+    }
+
+    /// Connected endpoints and endpoints saved by address.
+    pub(super) fn peers(&self, core: &Core) -> BTreeSet<PeerId> {
+        let mut peers: BTreeSet<PeerId> = self.transport.connected().into_iter().collect();
+        peers.extend(
+            core.saved
+                .peers
+                .iter()
+                .filter_map(|token| text::parse_peer_addr(token))
+                .map(|addr| addr.peer),
+        );
+        peers
+    }
+
     pub(super) async fn lookup_peer(&self, endpoint: &str) -> Result<Value, api::Error> {
         let id = text::unhex(endpoint).ok_or_else(|| api::Error::argument("endpoint ID"))?;
         let addr = self
