@@ -4,14 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{KemSecretKey, PublicKey, Registry};
 use airc_proto::{
-    AuthorLog, Body, Chain, ChannelId, ContractOp, EntryRef, Envelope, EpochKeys, HistoryAccess,
-    IdemKey, LogWindow, MsgId, ParticipantKind, Principal, Role, Signed, Slot, SubOp, Summary,
-    TransportKind, Verified, limits, verify_chain,
+    AuthorLog, Body, Chain, ChannelId, Envelope, EpochKeys, HistoryAccess, IdemKey, LogWindow,
+    MsgId, ParticipantKind, Principal, Role, Signed, Slot, SubOp, Summary, TransportKind, Verified,
+    limits, verify_chain,
 };
 
 mod admission;
 mod attachments;
 mod checkpoint;
+mod contracts;
 mod epochs;
 mod quorum;
 mod retention;
@@ -22,7 +23,6 @@ pub(crate) use checkpoint::{decode_row, row_key, version_3};
 pub use retention::Retention;
 
 use crate::acl::{AclGraph, Member, is_cut};
-use crate::contract::{ArbiterLog, Contract, Known, Move, resolve};
 use crate::subchannel::{self, Subchannel};
 
 /// KEM secret keys of the identities held by this node.
@@ -655,179 +655,6 @@ impl Channel {
             .members
             .get(&envelope.author)
             .map(|member| member.role)
-    }
-
-    /// The contract entry `id` as `reader` reads it, if it is valid.
-    fn contract_move(
-        &mut self,
-        reader: &PublicKey,
-        id: &MsgId,
-        registry: &Registry,
-    ) -> Option<Move> {
-        if !self.is_valid(id) {
-            return None;
-        }
-        let Body::Contract(op) = self.body_for(reader, id, registry)? else {
-            return None;
-        };
-        let role = self.author_role(id)?;
-        let envelope = &self.entries.get(id)?.envelope;
-        if matches!(op, ContractOp::Request { .. }) && role < Role::Writer {
-            return None;
-        }
-        Some(Move {
-            id: id.clone(),
-            author: envelope.author.clone(),
-            seq: envelope.seq,
-            timestamp_ms: envelope.timestamp_ms,
-            admin: role == Role::Admin,
-            op,
-        })
-    }
-
-    /// An authenticated position for a held dependency.
-    pub fn entry_ref(&self, id: &MsgId) -> Option<EntryRef> {
-        let entry = self.entries.get(id)?;
-        Some(EntryRef {
-            id: id.clone(),
-            author: entry.envelope.author.clone(),
-            seq: entry.envelope.seq,
-        })
-    }
-
-    /// Whether the dependency is available or can be ruled out by a fork.
-    fn dependency_known(&self, reader: &PublicKey, entry: &EntryRef) -> Known {
-        if self
-            .forks
-            .get(&entry.author)
-            .is_some_and(|fork| entry.seq >= fork.seq)
-        {
-            Known::Settled
-        } else {
-            self.known(reader, &entry.id)
-        }
-    }
-
-    /// Whether `reader` holds entry `id` and, if it is sealed, its key.
-    fn known(&self, reader: &PublicKey, id: &MsgId) -> Known {
-        let readable = self
-            .entries
-            .get(id)
-            .is_some_and(|entry| match &entry.envelope.body {
-                Body::Sealed(sealed) => self
-                    .keyring
-                    .get(reader)
-                    .and_then(|ring| ring.get(&sealed.epoch))
-                    .is_some_and(|keys| keys.key(sealed.chain).is_some()),
-                _ => true,
-            });
-        if readable { Known::Settled } else { Known::Not }
-    }
-
-    /// The readable prefix of the arbiter's encrypted control log, and
-    /// whether it reaches the latest known entry before any fork.
-    fn arbiter_log(
-        &mut self,
-        reader: &PublicKey,
-        arbiter: &PublicKey,
-        registry: &Registry,
-    ) -> ArbiterLog {
-        let fork = self.forks.get(arbiter).map(|fork| fork.seq);
-        let mut control_ids = Vec::new();
-        let mut previous = None;
-        let mut complete = true;
-        for (_, id) in self
-            .slots
-            .range((arbiter.clone(), 0)..=(arbiter.clone(), u64::MAX))
-            .take_while(|((_, seq), _)| fork.is_none_or(|fork| *seq < fork))
-        {
-            let envelope = &self.entries[id].envelope;
-            if envelope.control_prev.as_ref() != previous {
-                complete = false;
-                break;
-            }
-            if envelope.is_sealed_control() {
-                control_ids.push(id.clone());
-                previous = Some(id);
-            }
-        }
-        let mut moves = Vec::new();
-        for id in &control_ids {
-            if self.known(reader, id) == Known::Not {
-                return (moves, false);
-            }
-            moves.extend(self.contract_move(reader, id, registry));
-        }
-        (moves, complete)
-    }
-
-    /// Readable contract entries and their local order of receipt.
-    pub fn contract_positions(&self, reader: &PublicKey) -> BTreeMap<MsgId, usize> {
-        self.views
-            .get(reader)
-            .into_iter()
-            .flat_map(|view| view.contracts.iter())
-            .enumerate()
-            .map(|(position, id)| (id.clone(), position))
-            .collect()
-    }
-
-    /// Derived state of every contract `reader` can read, by declaration ID.
-    pub fn contracts(&mut self, reader: &PublicKey, registry: &Registry) -> Vec<Contract> {
-        let ids = self
-            .views
-            .get(reader)
-            .map(|view| view.contracts.clone())
-            .unwrap_or_default();
-        let moves: Vec<Move> = ids
-            .iter()
-            .filter_map(|id| self.contract_move(reader, id, registry))
-            .collect();
-        let current = self.members();
-        let mut logs: BTreeMap<PublicKey, ArbiterLog> = BTreeMap::new();
-        let mut out = Vec::new();
-        for declared in &moves {
-            let ContractOp::Declare(declaration) = &declared.op else {
-                continue;
-            };
-            // The arbiter is a member under the membership the
-            // declaration cites.
-            let auth = self.entries[&declared.id].envelope.auth.clone();
-            let named = match &self.direct {
-                Some((a, b)) => declaration.arbiter == *a || declaration.arbiter == *b,
-                None => self.members_at(&auth).contains_key(&declaration.arbiter),
-            };
-            if !named {
-                continue;
-            }
-            let arbiter = &declaration.arbiter;
-            if !logs.contains_key(arbiter) {
-                let log = self.arbiter_log(reader, arbiter, registry);
-                logs.insert(arbiter.clone(), log);
-            }
-            let present = match &self.direct {
-                Some(_) => true,
-                None => current.contains_key(arbiter),
-            };
-            let Some((owner, kind)) = self.principal(&declared.id) else {
-                continue;
-            };
-            out.push(resolve(
-                declared,
-                Principal {
-                    owner,
-                    kind,
-                    sub: None,
-                },
-                declaration,
-                &moves,
-                &logs[arbiter],
-                &|entry| self.dependency_known(reader, entry),
-                present,
-            ));
-        }
-        out.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-        out
     }
 
     /// Whether a held entry currently counts. Validity can be withdrawn by a
