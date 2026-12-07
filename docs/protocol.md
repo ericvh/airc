@@ -348,6 +348,17 @@ byte comes first, followed by the canonical encoding.
 - A direct channel is offered to the other member without being summarized by it, since that member cannot know of the channel before the first envelope.
 - Entries that fail verification or authorization are dropped.
 
+### Owner history control frames
+
+Owner history exchange has independent framing. The bytes `00 41 49 52 43
+02 01` precede a canonical version 1 postcard payload. Its four variants
+are `List`, `Tip`, `Read`, and `Page` in that order. The transport authenticates
+the endpoint and the complete record path authenticates the history. Each
+endpoint pairs the owner and recipient explicitly. An empty final page
+indicates that a requested path is no longer available. Older peers ignore
+this frame family during channel sync.
+[Contact exchange](identity-recovery.md#contact-exchange) · [Frame codec](../crates/proto/src/owner/exchange.rs)
+
 ### Version notices
 
 A version notice is seven bytes: `00 41 49 52 43 01` followed by the

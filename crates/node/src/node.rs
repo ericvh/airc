@@ -32,6 +32,7 @@ mod history;
 mod ingest;
 mod leases;
 mod membership;
+mod owner_exchange;
 mod quorum;
 mod quota;
 mod reading;
@@ -277,6 +278,7 @@ pub struct Node {
     key_recovery: KeyRecovery,
     channels: BTreeMap<ChannelId, Channel>,
     contacts: contacts::Contacts,
+    owner_exchanges: owner_exchange::Exchanges,
     /// Identities each endpoint has proven it speaks for, with the latest
     /// expiration time of each signed binding.
     peers: BTreeMap<PeerId, BTreeMap<PublicKey, u64>>,
@@ -328,6 +330,7 @@ impl Node {
             key_recovery: KeyRecovery::default(),
             channels: BTreeMap::new(),
             contacts: contacts::Contacts::default(),
+            owner_exchanges: owner_exchange::Exchanges::default(),
             peers: BTreeMap::new(),
             cursors: BTreeMap::new(),
             subscriptions: BTreeMap::new(),
@@ -968,6 +971,7 @@ impl Node {
     /// Creates missing key epochs and advances coordination contracts.
     pub fn tick(&mut self, now_ms: u64) {
         self.expire_version_observations(now_ms);
+        self.owner_exchanges.expire(now_ms);
         self.maintain(now_ms);
         self.expire_subs(now_ms);
         self.coordinate(now_ms);

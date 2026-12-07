@@ -4,11 +4,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use airc_crypto::suites::Classic;
-use airc_crypto::{KemPublicKey, OsEntropy, PublicKey, Registry, SeededEntropy};
+use airc_crypto::{Digest, KemPublicKey, OsEntropy, PublicKey, Registry, SeededEntropy};
 use airc_net::PeerId;
 use airc_net::iroh::testing::Relay;
 use airc_net::iroh::{Config, PeerAddr, Relays, Transport};
-use airc_node::Node;
+use airc_node::{Node, OwnerResolution};
+use airc_proto::owner::{OwnerId, OwnerRecord, OwnerRecordId};
 use airc_proto::{Body, ChannelId, Content, HistoryAccess, IdemKey, Observer, Role, TransportKind};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -133,6 +134,62 @@ impl Peer {
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_contact_learns_recovery_through_a_relay_without_a_channel() {
+    let relay = Relay::spawn().await;
+    let provider = Peer::start("owner history provider", &relay).await;
+    let contact = Peer::start("owner history contact", &relay).await;
+    let owner = OwnerId(OwnerRecordId(Digest::new(
+        Classic::ID,
+        include_bytes!("fixtures/owner-v1/enrollment.digest").to_vec(),
+    )));
+    let enrollment =
+        OwnerRecord::from_bytes(include_bytes!("fixtures/owner-v1/enrollment.postcard")).unwrap();
+    let recovery =
+        OwnerRecord::from_bytes(include_bytes!("fixtures/owner-v1/recovery.postcard")).unwrap();
+
+    let registry = Registry::default();
+    let suite = registry.get(Classic::ID).unwrap();
+    let mut seed = SeededEntropy::new(&[4; 32]);
+    let (secret, replacement) = suite.sig_keygen(&mut seed).unwrap();
+    let (kem, _) = suite.kem_keygen(&mut seed).unwrap();
+    {
+        let mut node = provider.node.lock().unwrap();
+        node.add_identity(secret, kem, &[], now()).unwrap();
+        node.pin_owner(owner.clone(), &[enrollment.clone(), recovery])
+            .unwrap();
+        node.share_owner_with(contact.transport.peer_id(), owner.clone())
+            .unwrap();
+    }
+    {
+        let mut node = contact.node.lock().unwrap();
+        node.pin_owner(owner.clone(), &[enrollment]).unwrap();
+        node.watch_owner_at(provider.transport.peer_id(), owner.clone())
+            .unwrap();
+    }
+    assert!(provider.transport.addr().direct.is_empty());
+    contact.knows(&provider.transport.addr());
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if matches!(contact.node.lock().unwrap().owner_contact(&owner), OwnerResolution::Active(history) if history.keys().signing == replacement) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await.expect("contact learns the recovered key across the relay");
+    for peer in [&contact, &provider] {
+        assert!(
+            peer.node
+                .lock()
+                .unwrap()
+                .checkpoint()
+                .unwrap()
+                .rows
+                .is_empty()
+        );
     }
 }
 

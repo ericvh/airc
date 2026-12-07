@@ -40,6 +40,14 @@ pub const MAX_SCOPE_CHANNELS: usize = 64;
 pub const MAX_RECOVERY_SIGNERS: usize = 8;
 /// Maximum size of a detached owner record, including its proofs.
 pub const MAX_OWNER_RECORD_BYTES: usize = 128 * 1024;
+/// Maximum number of records in one owner history page.
+pub const MAX_OWNER_PAGE_RECORDS: usize = 4;
+/// Maximum number of prior verified record IDs offered as transfer prefixes.
+pub const MAX_OWNER_PREFIXES: usize = 32;
+/// Maximum size of an owner history transfer, across all its pages.
+pub const MAX_OWNER_TRANSFER_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum number of records in one owner history transfer.
+pub const MAX_OWNER_TRANSFER_RECORDS: usize = 1024;
 /// Longest life of a sub-delegation in a channel whose creator sets none,
 /// in milliseconds.
 pub const DEFAULT_SUB_LIFETIME_MS: u64 = 60 * 60 * 1000;

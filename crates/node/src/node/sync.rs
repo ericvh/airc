@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
 use airc_net::{Datagram, MAX_DATAGRAM_BYTES, PeerId};
+use airc_proto::owner::OwnerExchange;
 use airc_proto::{
     Body, ChannelId, Envelope, MsgId, Signed, Summary, TransportBinding, Wire, limits,
 };
@@ -81,7 +82,8 @@ impl Node {
     /// Starts an anti-entropy round with `peer`.
     pub fn sync(&mut self, peer: &PeerId, now_ms: u64) -> crate::Result<()> {
         let frames = self.sync_messages(peer, false, now_ms)?;
-        frames.iter().try_for_each(|wire| self.emit(peer, wire))
+        frames.iter().try_for_each(|wire| self.emit(peer, wire))?;
+        self.sync_owners_at(peer, now_ms)
     }
 
     /// Processes a datagram. Malformed or unverifiable input is dropped.
@@ -98,6 +100,14 @@ impl Node {
         known_address: impl FnOnce() -> bool,
     ) {
         if datagram.bytes.len() > MAX_DATAGRAM_BYTES {
+            return;
+        }
+        if OwnerExchange::recognizes(&datagram.bytes) {
+            if self.owner_exchanges.paired(&datagram.from)
+                && let Ok(frame) = OwnerExchange::from_bytes(&datagram.bytes)
+            {
+                self.on_owner_exchange(&datagram.from, frame, now_ms);
+            }
             return;
         }
         let Ok(wire) = Wire::from_bytes(&datagram.bytes) else {

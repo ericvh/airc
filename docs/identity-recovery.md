@@ -3,8 +3,9 @@
 AiRC supports [consensual seat rotation within one group](daemon.md#rotating-group-identities).
 The protocol and node libraries verify detached owner histories. The node
 can persist pinned histories and enforce retirement on application peer
-bindings. Contact enrollment and exchange between daemons, delegation
-integration, and certified channel succession are planned.
+bindings. Paired node endpoints can exchange owner histories. Daemon contact
+configuration, delegation integration, and certified channel succession are
+planned.
 [Recovery decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
 
 ## Security boundaries
@@ -76,10 +77,39 @@ are still queued in the node. Active bindings also expire at their signed
 deadline. Explicit mailbox grants use the channel's separate endpoint
 authorization. [Contact evidence](../crates/node/src/node/contacts.rs)
 
-The next step relays contact updates without a shared group and applies
-retirement to new delegations. An offline peer will learn of retirement when
-it receives the evidence. Historical signatures remain verifiable under
-the keys and rules at their relevant boundary.
+## Contact exchange
+
+An embedding driver uses `Node::watch_owner_at` to associate an already
+pinned owner with an authenticated transport endpoint. The owner-side driver
+uses `Node::share_owner_with` to authorize a particular contact endpoint. A
+node can share an owner's signed proofs when it holds a signing key on one
+of that owner's verified paths. This permits sharing existing evidence when
+an owner's status is disputed. The driver re-registers the endpoint routes
+after restart. The verified records themselves are journaled.
+
+On sync, the contact lists available path tips in record ID order, skips
+verified tips, and requests missing records by offset. It offers its latest
+verified tip and earlier checkpoints so the provider can choose a shared
+prefix when their paths diverge. Once the whole path
+verifies against the local pin and the advertised tip, the node stores it
+and updates binding authorization. A lost reply can be requested again.
+Interrupted transfers expire after one minute without progress. Each path
+transfer carries up to 1,024 missing records and 16 MiB, with up to four
+records per page. A contact buffers at most 32 MiB across transfers. A
+provider sends up to eight responses per endpoint per second. Contacts
+rotate their watches when an endpoint serves several owners. A contact
+that is missing more than a transfer can carry needs a newer independently
+authenticated starting history.
+Peers need no common channel or channel roster to exchange these records.
+[Owner exchange handler](../crates/node/src/node/owner_exchange.rs)
+
+Through automatic exchange, the node retains two competing ordinary tips
+per independent authority position and the evidence of a dispute between
+independent authorities. Late ordinary paths supply retirement evidence
+without displacing verified recovery. Locally supplied evidence can still
+be retained.
+Historical signatures remain verifiable under the keys and rules at their
+relevant boundary.
 
 Without an enrolled independent recovery authority, a notice signed by the
 compromised key cannot establish continuity. Contacts verify the new key

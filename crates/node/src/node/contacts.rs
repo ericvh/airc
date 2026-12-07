@@ -1,12 +1,14 @@
 //! Pinned owner histories and the durable evidence used to resolve them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Unbounded};
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::owner::{OwnerId, OwnerRecord, OwnerRecordId, VerifiedOwnerHistory};
+use airc_proto::limits;
+use airc_proto::owner::{OwnerExchange, OwnerId, OwnerRecord, OwnerRecordId, VerifiedOwnerHistory};
 
 use super::{Node, Stored};
-use crate::owner::{OwnerResolution, resolve_histories};
+use crate::owner::{OwnerConflict, OwnerResolution, resolve_histories};
 
 type EncodedPath = Vec<Vec<u8>>;
 pub(super) type SavedContacts = BTreeMap<OwnerId, Vec<EncodedPath>>;
@@ -26,6 +28,21 @@ pub(super) struct Contacts {
 
 fn contact_resolution(paths: &ContactPaths) -> OwnerResolution<'_> {
     resolve_histories(paths.values().map(|path| &path.history))
+}
+
+fn path_prefix<'a>(paths: &'a ContactPaths, tip: &OwnerRecordId) -> Option<&'a [Vec<u8>]> {
+    paths
+        .get(tip)
+        .map(|path| path.records.as_slice())
+        .or_else(|| {
+            paths.values().find_map(|path| {
+                path.history
+                    .records()
+                    .iter()
+                    .position(|id| id == tip)
+                    .map(|end| &path.records[..=end])
+            })
+        })
 }
 
 impl Contacts {
@@ -55,11 +72,7 @@ impl Contacts {
         records: EncodedPath,
         registry: &Registry,
     ) -> crate::Result<bool> {
-        let decoded = records
-            .iter()
-            .map(|bytes| OwnerRecord::from_bytes(bytes))
-            .collect::<airc_proto::Result<Vec<_>>>()?;
-        let history = VerifiedOwnerHistory::verify(owner, &decoded, registry)?;
+        let history = verify_path(owner, &records, registry)?;
         Ok(self.accept(history, records))
     }
 
@@ -103,6 +116,56 @@ impl Contacts {
             );
         }
     }
+
+    pub(super) fn holds_tip(&self, owner: &OwnerId, tip: &OwnerRecordId) -> bool {
+        self.known_prefix(owner, tip).is_some()
+    }
+
+    pub(super) fn known_prefix(&self, owner: &OwnerId, tip: &OwnerRecordId) -> Option<&[Vec<u8>]> {
+        path_prefix(self.paths.get(owner)?, tip)
+    }
+
+    pub(super) fn preferred_prefixes(&self, owner: &OwnerId) -> Vec<OwnerRecordId> {
+        let Some(paths) = self.paths.get(owner) else {
+            return Vec::new();
+        };
+        let OwnerResolution::Active(path) = contact_resolution(paths) else {
+            return vec![owner.0.clone()];
+        };
+        let records = path.records();
+        let mut prefixes = Vec::new();
+        let mut index = records.len() - 1;
+        let mut step = 1usize;
+        while index != 0 && prefixes.len() + 1 < limits::MAX_OWNER_PREFIXES {
+            prefixes.push(records[index].clone());
+            index = index.saturating_sub(step);
+            step = step.saturating_mul(2);
+        }
+        prefixes.push(owner.0.clone());
+        prefixes
+    }
+
+    fn accepts_network_path(&self, history: &VerifiedOwnerHistory) -> bool {
+        let Some(paths) = self.paths.get(history.owner()) else {
+            return false;
+        };
+        if contact_resolution(paths) == OwnerResolution::Disputed(OwnerConflict::Recovery) {
+            return false;
+        }
+        let authority = history.authority();
+        let mut competing = 0;
+        let mut extends = false;
+        for path in paths.values() {
+            let known = path.history.authority();
+            if known == authority {
+                extends |= history.records().starts_with(path.history.records());
+                competing += 1;
+            }
+        }
+        // Two tips witness ordinary equivocation. More tips under the same
+        // authority cannot change that result or supersede independent recovery.
+        extends || competing < 2
+    }
 }
 
 impl Node {
@@ -115,16 +178,86 @@ impl Node {
             .iter()
             .map(OwnerRecord::to_bytes)
             .collect::<airc_proto::Result<Vec<_>>>()?;
+        Ok(self.accept_owner_history(history, records))
+    }
+
+    fn accept_owner_history(
+        &mut self,
+        history: VerifiedOwnerHistory,
+        records: EncodedPath,
+    ) -> bool {
+        let owner = history.owner().clone();
         if self.contacts.accept(history, records.clone()) {
-            self.stored.push(Stored::OwnerHistory {
-                owner: pin,
-                records,
-            });
+            self.stored.push(Stored::OwnerHistory { owner, records });
             self.refresh_contact_bindings();
-            Ok(true)
+            true
         } else {
-            Ok(false)
+            false
         }
+    }
+
+    pub(super) fn learn_owner_path(
+        &mut self,
+        owner: &OwnerId,
+        tip: &OwnerRecordId,
+        records: EncodedPath,
+    ) -> crate::Result<bool> {
+        if !self.contacts.paths.contains_key(owner) {
+            return Ok(false);
+        }
+        let history = verify_path(owner, &records, &self.registry)?;
+        if history.records().last() != Some(tip) {
+            return Err(airc_proto::Error::Invalid("owner transfer tip mismatch").into());
+        }
+        if !self.contacts.accepts_network_path(&history) {
+            return Ok(false);
+        }
+        Ok(self.accept_owner_history(history, records))
+    }
+
+    fn local_owner_paths(&self, owner: &OwnerId) -> Option<&ContactPaths> {
+        self.contacts.paths.get(owner).filter(|paths| {
+            paths.values().any(|path| {
+                path.history
+                    .signing_keys()
+                    .any(|key| self.locals.contains_key(key))
+            })
+        })
+    }
+
+    pub(super) fn holds_owner_signer(&self, owner: &OwnerId) -> bool {
+        self.local_owner_paths(owner).is_some()
+    }
+
+    pub(super) fn local_owner_listing(
+        &self,
+        owner: OwnerId,
+        after: Option<OwnerRecordId>,
+        have: Vec<OwnerRecordId>,
+    ) -> Option<OwnerExchange> {
+        let paths = self.local_owner_paths(&owner)?;
+        let start = after.as_ref().map_or(Unbounded, Excluded);
+        let next = paths.range((start, Unbounded)).next();
+        let tip = next.map(|(tip, _)| tip.clone());
+        let shared = next.and_then(|(_, path)| {
+            have.into_iter()
+                .find(|id| path.history.records().contains(id))
+        });
+        Some(OwnerExchange::Tip {
+            owner,
+            after,
+            tip,
+            shared,
+        })
+    }
+
+    pub(super) fn local_owner_records(
+        &self,
+        owner: &OwnerId,
+        tip: &OwnerRecordId,
+    ) -> Option<Option<&[Vec<u8>]>> {
+        let paths = self.local_owner_paths(owner)?;
+        Some(path_prefix(paths, tip))
     }
 
     /// Learns a verified path for a contact with an existing trusted pin.
@@ -173,4 +306,16 @@ impl Node {
         self.outbox
             .retain(|datagram| !invalidated.contains(&datagram.to));
     }
+}
+
+fn verify_path(
+    owner: &OwnerId,
+    records: &[Vec<u8>],
+    registry: &Registry,
+) -> crate::Result<VerifiedOwnerHistory> {
+    let decoded = records
+        .iter()
+        .map(|bytes| OwnerRecord::from_bytes(bytes))
+        .collect::<airc_proto::Result<Vec<_>>>()?;
+    Ok(VerifiedOwnerHistory::verify(owner, &decoded, registry)?)
 }

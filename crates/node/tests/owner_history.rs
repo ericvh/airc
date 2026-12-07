@@ -4,8 +4,8 @@ use airc_crypto::{Digest, KemSecretKey, Registry, SecretKey, SeededEntropy, Suit
 use airc_net::{Datagram, PeerId};
 use airc_node::{Node, OwnerConflict, OwnerResolution, Stored, resolve_owner};
 use airc_proto::owner::{
-    OwnerChange, OwnerEndorsement, OwnerId, OwnerKeys, OwnerLink, OwnerRecord, OwnerRecordId,
-    RecoveryLink, RecoveryPolicy, VerifiedOwnerHistory,
+    OwnerChange, OwnerEndorsement, OwnerExchange, OwnerId, OwnerKeys, OwnerLink, OwnerRecord,
+    OwnerRecordId, RecoveryLink, RecoveryPolicy, VerifiedOwnerHistory,
 };
 use airc_proto::{Content, Error, IdemKey, Signed, TransportBinding, TransportKind, Wire, limits};
 
@@ -128,12 +128,131 @@ fn authority(history: &VerifiedOwnerHistory) -> RecoveryLink {
 }
 
 fn contact_replica() -> Node {
+    replica_at(b"contact replica")
+}
+
+fn replica_at(endpoint: &[u8]) -> Node {
     Node::new(
         Registry::default(),
-        PeerId(b"contact replica".to_vec()),
+        PeerId(endpoint.to_vec()),
         TransportKind::InMemory,
         Box::new(SeededEntropy::new(b"contact replica")),
     )
+}
+
+fn exchange_owner_round(
+    contact: &mut Node,
+    provider: &mut Node,
+    interrupted_offset: Option<u32>,
+) -> Vec<u32> {
+    contact.sync(provider.peer_id(), 2).unwrap();
+    let mut pages = Vec::new();
+    for _ in 0..20 {
+        let requests = contact.take_outbox();
+        if requests.is_empty() {
+            return pages;
+        }
+        for datagram in requests {
+            provider.handle(&datagram, 2);
+        }
+        for mut datagram in provider.take_outbox() {
+            if let Ok(OwnerExchange::Page { offset, .. }) =
+                OwnerExchange::from_bytes(&datagram.bytes)
+            {
+                pages.push(offset);
+                if Some(offset) == interrupted_offset {
+                    // The same authentic proof from an unpaired endpoint
+                    // must not complete this endpoint's transfer.
+                    datagram.from = PeerId(b"other endpoint".to_vec());
+                }
+            }
+            contact.handle(&datagram, 2);
+        }
+    }
+    panic!("bounded owner exchange did not settle");
+}
+
+#[test]
+fn a_reconnecting_contact_learns_paged_recovery_without_a_shared_channel() {
+    let fixture = Enrollment::new();
+    let mut contact = contact_replica();
+    let mut provider = replica_at(b"owner endpoint");
+    let contact_endpoint = contact.peer_id().clone();
+    let provider_endpoint = provider.peer_id().clone();
+    assert!(
+        contact
+            .watch_owner_at(provider_endpoint.clone(), fixture.pin.clone())
+            .is_err()
+    );
+    contact
+        .pin_owner(fixture.pin.clone(), std::slice::from_ref(&fixture.root))
+        .unwrap();
+    let initial = contact.checkpoint().unwrap();
+    // The contact is offline while the owner's history grows and recovers.
+    drop(contact);
+
+    let mut path = vec![fixture.root.clone()];
+    let mut former = &fixture.owner;
+    let intermediate = [4, 5, 6, 7].map(|seed| fixture.classic(seed));
+    for next in &intermediate {
+        let history = fixture.verify(&path[1..]).unwrap();
+        path.push(fixture.rotation(&history, former, next));
+        former = next;
+    }
+    let next = fixture.classic(8);
+    let history = fixture.verify(&path[1..]).unwrap();
+    path.push(sign(
+        &fixture.recovery(&history, &next),
+        [&fixture.offline[0], &fixture.offline[1], &next],
+        &fixture.registry,
+    ));
+    provider
+        .add_identity(next.secret.clone(), next.kem.clone(), &[], 1)
+        .unwrap();
+    provider.pin_owner(fixture.pin.clone(), &path).unwrap();
+
+    let mut restarted = contact_replica();
+    restarted.restore_checkpoint(&initial).unwrap();
+    restarted
+        .watch_owner_at(provider_endpoint.clone(), fixture.pin.clone())
+        .unwrap();
+    assert!(
+        exchange_owner_round(&mut restarted, &mut provider, None).is_empty(),
+        "provider has not enabled sharing"
+    );
+    assert_eq!(
+        restarted.owner_contact(&fixture.pin),
+        OwnerResolution::Active(&fixture.verify(&[]).unwrap())
+    );
+    provider
+        .share_owner_with(contact_endpoint, fixture.pin.clone())
+        .unwrap();
+
+    assert_eq!(
+        exchange_owner_round(&mut restarted, &mut provider, Some(5)),
+        [1, 5]
+    );
+    assert_eq!(
+        restarted.owner_contact(&fixture.pin),
+        OwnerResolution::Active(&fixture.verify(&[]).unwrap())
+    );
+    assert!(restarted.take_stored().is_empty());
+    assert_eq!(
+        exchange_owner_round(&mut restarted, &mut provider, None),
+        [5]
+    );
+    assert!(
+        matches!(restarted.owner_contact(&fixture.pin), OwnerResolution::Active(history) if history.keys() == &next.keys)
+    );
+    assert_eq!(restarted.take_stored().len(), 1);
+    assert!(provider.checkpoint().unwrap().rows.is_empty());
+    assert!(restarted.checkpoint().unwrap().rows.is_empty());
+
+    assert!(exchange_owner_round(&mut restarted, &mut provider, None).is_empty());
+    assert!(
+        restarted.take_stored().is_empty(),
+        "known tip is not downloaded again"
+    );
 }
 
 #[test]

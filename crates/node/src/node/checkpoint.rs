@@ -174,6 +174,7 @@ impl Node {
         self.subscriptions = snapshot.subscriptions;
         self.retention_retries = snapshot.retention_retries;
         self.contacts = contacts;
+        self.owner_exchanges = super::owner_exchange::Exchanges::default();
         self.refresh_contact_bindings();
         for replica in self.channels.values_mut() {
             replica.restore_keys(&self.kem_secrets, &self.registry);

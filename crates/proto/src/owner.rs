@@ -1,7 +1,9 @@
 //! Detached owner enrollment, key transitions, and recovery proofs.
 
+mod exchange;
 mod history;
 
+pub use exchange::OwnerExchange;
 pub use history::VerifiedOwnerHistory;
 
 use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry, SecretKey, Signature, SuiteId};
