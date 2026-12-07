@@ -71,8 +71,9 @@ redundant prefixes and keeps competing tips for restart. A learned history
 must match a locally pinned enrollment. New peer bindings require the active
 signing key for any known owner on that path. If any pinned history marks a
 key retired or disputed, peer binding authorization for that key is refused.
-The node removes cached bindings and drops pending datagrams to their
-endpoints. Explicit mailbox grants use the channel's separate endpoint
+The node removes cached bindings and drops their endpoints' datagrams that
+are still queued in the node. Active bindings also expire at their signed
+deadline. Explicit mailbox grants use the channel's separate endpoint
 authorization. [Contact evidence](../crates/node/src/node/contacts.rs)
 
 The next step relays contact updates without a shared group and applies

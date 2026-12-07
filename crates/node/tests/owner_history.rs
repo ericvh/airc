@@ -174,8 +174,9 @@ fn known_owner_forks_and_recovery_survive_checkpoint_and_tail_replay() {
         [&fixture.offline[0], &fixture.offline[1], &next],
         &fixture.registry,
     );
+    let recovered_path = [fixture.root.clone(), recovery];
     assert!(
-        node.learn_owner_history(&fixture.pin, &[fixture.root.clone(), recovery])
+        node.learn_owner_history(&fixture.pin, &recovered_path)
             .unwrap()
     );
     for record in node.take_stored() {
@@ -193,6 +194,26 @@ fn known_owner_forks_and_recovery_survive_checkpoint_and_tail_replay() {
     for path in [&a, &b] {
         assert!(!restarted.learn_owner_history(&fixture.pin, path).unwrap());
     }
+
+    let mut recovery_first = contact_replica();
+    recovery_first
+        .pin_owner(fixture.pin.clone(), &recovered_path)
+        .unwrap();
+    for path in [&b, &a] {
+        assert!(
+            recovery_first
+                .learn_owner_history(&fixture.pin, path)
+                .unwrap()
+        );
+        assert_eq!(
+            recovery_first.owner_contact(&fixture.pin),
+            node.owner_contact(&fixture.pin)
+        );
+    }
+    assert_eq!(
+        recovery_first.checkpoint().unwrap(),
+        restarted.checkpoint().unwrap()
+    );
 }
 
 #[test]
@@ -201,8 +222,10 @@ fn recovery_retires_cached_bindings_and_the_output_they_authorized() {
     let root = fixture.verify(&[]).unwrap();
     let alice = fixture.classic(5);
     let next = fixture.classic(6);
+    let abandoned = fixture.classic(7);
     let old_endpoint = PeerId(b"former endpoint".to_vec());
     let new_endpoint = PeerId(b"replacement endpoint".to_vec());
+    let abandoned_endpoint = PeerId(b"abandoned endpoint".to_vec());
     let mut receiver = contact_replica();
     receiver
         .add_identity(alice.secret.clone(), alice.kem.clone(), &[], 1)
@@ -210,7 +233,7 @@ fn recovery_retires_cached_bindings_and_the_output_they_authorized() {
     receiver
         .pin_owner(fixture.pin.clone(), std::slice::from_ref(&fixture.root))
         .unwrap();
-    for (index, contact) in [&fixture.owner, &next].into_iter().enumerate() {
+    for (index, contact) in [&fixture.owner, &next, &abandoned].into_iter().enumerate() {
         receiver
             .dm(
                 &alice.keys.signing,
@@ -285,6 +308,13 @@ fn recovery_retires_cached_bindings_and_the_output_they_authorized() {
     );
     assert!(!sync(&mut receiver, &old_endpoint, Some(&fixture.owner)));
     assert!(sync(&mut receiver, &new_endpoint, Some(&next)));
+    let late = fixture.rotation(&root, &fixture.owner, &abandoned);
+    assert!(
+        receiver
+            .learn_owner_history(&fixture.pin, &[fixture.root.clone(), late])
+            .unwrap()
+    );
+    assert!(!sync(&mut receiver, &abandoned_endpoint, Some(&abandoned)));
 
     let mut restarted = contact_replica();
     restarted
@@ -294,7 +324,111 @@ fn recovery_retires_cached_bindings_and_the_output_they_authorized() {
         .restore_checkpoint(&receiver.checkpoint().unwrap())
         .unwrap();
     assert!(!sync(&mut restarted, &old_endpoint, Some(&fixture.owner)));
+    assert!(!sync(&mut restarted, &abandoned_endpoint, Some(&abandoned)));
     assert!(sync(&mut restarted, &new_endpoint, Some(&next)));
+}
+
+#[test]
+fn an_expired_binding_cannot_receive_fetch_sync_or_pushed_entries() {
+    let fixture = Enrollment::new();
+    let alice = fixture.classic(5);
+    let bob = fixture.classic(6);
+    let endpoint = PeerId(b"bob endpoint".to_vec());
+    let mut node = contact_replica();
+    node.add_identity(alice.secret, alice.kem, &[], 1).unwrap();
+    let post = |node: &mut Node, message: u8, now_ms| {
+        node.dm(
+            &alice.keys.signing,
+            &bob.keys.signing,
+            Some(&bob.keys.encapsulation),
+            Content::text("direct message"),
+            IdemKey([message; 16]),
+            now_ms,
+        )
+        .unwrap()
+    };
+    let (channel, message) = post(&mut node, 1, 1);
+    let binding = Signed::seal(
+        &TransportBinding {
+            identity: bob.keys.signing.clone(),
+            transport: TransportKind::InMemory,
+            node_id: endpoint.0.clone(),
+            not_after_ms: 100,
+        },
+        &bob.secret,
+        &fixture.registry,
+    )
+    .unwrap();
+    let receive = |node: &mut Node, frame: Wire, now_ms| {
+        node.handle(
+            &Datagram {
+                from: endpoint.clone(),
+                to: node.peer_id().clone(),
+                bytes: frame.to_bytes().unwrap(),
+            },
+            now_ms,
+        );
+    };
+    let take = |node: &mut Node| {
+        node.take_outbox()
+            .into_iter()
+            .map(|datagram| Wire::from_bytes(&datagram.bytes).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let contains_entries = |frames: &[Wire]| {
+        frames
+            .iter()
+            .any(|wire| matches!(wire, Wire::Envelopes(items) if !items.is_empty()))
+    };
+    receive(
+        &mut node,
+        Wire::Sync {
+            bindings: vec![binding],
+            summaries: Vec::new(),
+            reply: false,
+        },
+        2,
+    );
+    assert!(contains_entries(&take(&mut node)));
+
+    for (now_ms, live) in [(99, true), (100, false)] {
+        receive(
+            &mut node,
+            Wire::Fetch {
+                channel: channel.clone(),
+                message: message.clone(),
+            },
+            now_ms,
+        );
+        assert_eq!(
+            take(&mut node)
+                .iter()
+                .any(|wire| matches!(wire, Wire::History(_))),
+            live
+        );
+
+        receive(
+            &mut node,
+            Wire::Sync {
+                bindings: Vec::new(),
+                summaries: Vec::new(),
+                reply: false,
+            },
+            now_ms,
+        );
+        assert_eq!(contains_entries(&take(&mut node)), live);
+
+        node.sync(&endpoint, now_ms).unwrap();
+        assert_eq!(
+            take(&mut node)
+                .iter()
+                .any(|wire| matches!(wire, Wire::Sync { summaries, .. } if !summaries.is_empty())),
+            live
+        );
+
+        post(&mut node, now_ms as u8, now_ms);
+        assert_eq!(contains_entries(&take(&mut node)), live);
+    }
 }
 
 #[test]

@@ -82,6 +82,7 @@ The daemon's [state module](../crates/daemon/src/state.rs) owns file paths and a
 | Sync, history requests, and replication by author log | [node/sync.rs](../crates/node/src/node/sync.rs), [node/history.rs](../crates/node/src/node/history.rs), and [channel/replication.rs](../crates/node/src/channel/replication.rs) |
 | Per-identity read positions and social views | [channel/views.rs](../crates/node/src/channel/views.rs) and [channel/social.rs](../crates/node/src/channel/social.rs) |
 | Replica checkpoint encoding and restoration | [node/checkpoint.rs](../crates/node/src/node/checkpoint.rs) and [channel/checkpoint.rs](../crates/node/src/channel/checkpoint.rs) |
+| Pinned owner histories and retirement of peer bindings | [node/contacts.rs](../crates/node/src/node/contacts.rs) |
 
 ## Network
 

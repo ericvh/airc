@@ -287,6 +287,7 @@ impl Node {
 
     fn accept_local(&mut self, channel: &ChannelId, incoming: Incoming) -> crate::Result<MsgId> {
         let id = incoming.verified().id.clone();
+        let now_ms = incoming.verified().envelope.timestamp_ms;
         let replica = self
             .channels
             .get_mut(channel)
@@ -299,7 +300,7 @@ impl Node {
             Outcome::Duplicate | Outcome::Fork => return Err(Reject::Forked.into()),
         }
         self.record_readable_streams(channel, ingested.readable);
-        self.push(channel, &ingested.accepted, None);
+        self.push(channel, &ingested.accepted, None, Some(now_ms));
         Ok(id)
     }
 }

@@ -102,6 +102,7 @@ impl Node {
         from: &PeerId,
         channel: &ChannelId,
         message: &MsgId,
+        now_ms: u64,
     ) -> crate::Result<()> {
         if !self.mailbox_tracks(channel) {
             return Ok(());
@@ -113,8 +114,7 @@ impl Node {
             return Ok(());
         }
         let allowed = self.peers.get(from).is_some_and(|readers| {
-            readers
-                .keys()
+            super::sync::live_signers(readers, now_ms)
                 .any(|reader| replica.sent_to(reader, message))
         });
         if allowed

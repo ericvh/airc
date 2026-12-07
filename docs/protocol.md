@@ -26,8 +26,8 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - A chain presented in a genesis, a grant, or a card is evaluated at that envelope's own timestamp, so every peer reaches the same verdict. A delegation that expires later does not end a membership; removal does. (node)
 - A **sub-delegation** is a delegation with the `sub` flag. It has an end time, does not permit further delegation, and is the last link of its chain. A sub-delegation issued by an agent names an agent. Its subject is a **sub-identity** of the issuer. The signed statement's domain is `airc/delegation/v2`. See "Sub-identities".
 - The detached [owner history format](identity-recovery.md#owner-key-history)
-  verifies continuity from an enrolled owner ID. Channel membership and
-  peer authentication still use the operational key and delegation rules above.
+  verifies continuity from an enrolled owner ID. The node also checks known
+  owner retirement and disputes when authorizing transport bindings.
 
 ## Channels
 
@@ -335,7 +335,12 @@ byte comes first, followed by the canonical encoding.
   retention cutoff and the effective floor known to its sender. Both ends
   use signed epoch creation times to skip content below the floor.
 - A summary lists the sub-channel announcement IDs the sender wants to receive and, per author, the held positions as ranges and the ID at the highest held position. It lists the earliest proven fork position for each forked author. Peers send an earlier proof or one the recipient lacks.
-- On `Sync`, a peer records the identities whose bindings name the sending endpoint and are unexpired, sends the envelopes the sender lacks and may read, and answers with its own `Sync` unless `reply` is set. One exchange brings two peers that know each other's identities up to date; first contact takes two.
+- On `Sync`, a peer records the identities whose bindings name the sending
+  endpoint and are unexpired and authorized. Each use of a cached binding
+  for summaries, pushed entries, or history fetches checks its expiry.
+  The peer sends the envelopes the sender lacks and may read and answers
+  with its own `Sync` unless `reply` is set. One exchange brings two peers
+  that know each other's identities up to date. First contact takes two.
 - If an advertised head differs from the envelope held at that position, the response prioritizes the conflicting envelope before backfill so that a shared prefix cannot delay fork evidence.
 - A newly stored envelope is forwarded at once to connected endpoints that may read it and requested its sub-channel if tagged.
 - What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. This saves transfer and is not a confidentiality mechanism.

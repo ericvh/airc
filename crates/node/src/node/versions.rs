@@ -139,11 +139,7 @@ impl Node {
         let identities = self.peers.get(peer);
         self.channels.values_mut().any(|replica| {
             identities.is_some_and(|identities| {
-                replica.shared_with(
-                    identities
-                        .iter()
-                        .filter_map(|(identity, end)| (now_ms < *end).then_some(identity)),
-                )
+                replica.shared_with(super::sync::live_signers(identities, now_ms))
             }) || replica.allows_mailbox(self.transport, &peer.0)
         })
     }

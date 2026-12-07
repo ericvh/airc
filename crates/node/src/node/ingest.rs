@@ -95,7 +95,12 @@ impl Node {
                 &replay_peer
             }
         };
-        self.push(&channel, &ingested.accepted, Some(from));
+        self.push(
+            &channel,
+            &ingested.accepted,
+            Some(from),
+            network.map(|(_, now_ms)| now_ms),
+        );
         for author in &ingested.forked {
             self.announce_fork(&channel, author, Some(from));
         }

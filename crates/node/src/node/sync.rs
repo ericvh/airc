@@ -16,6 +16,15 @@ const PAGE_SUBSCRIPTIONS: usize = 128;
 const PAGES_PER_SYNC: usize = 4;
 const BINDINGS_PER_FRAME: usize = 32;
 
+pub(super) fn live_signers(
+    bindings: &BTreeMap<PublicKey, u64>,
+    now_ms: u64,
+) -> impl Iterator<Item = &PublicKey> {
+    bindings
+        .iter()
+        .filter_map(move |(key, expires)| (now_ms < *expires).then_some(key))
+}
+
 fn envelope_batches(envelopes: Vec<Signed<Envelope>>) -> Vec<Wire> {
     let mut frames = Vec::new();
     let mut batch = Vec::new();
@@ -122,7 +131,7 @@ impl Node {
                 self.on_fork(Some(from), first, second);
                 Ok(())
             }
-            Wire::Fetch { channel, message } => self.on_fetch(from, &channel, &message),
+            Wire::Fetch { channel, message } => self.on_fetch(from, &channel, &message, now_ms),
             Wire::History(signed) => {
                 self.on_history(signed, now_ms);
                 Ok(())
@@ -169,7 +178,7 @@ impl Node {
             .peers
             .get(from)
             .into_iter()
-            .flat_map(BTreeMap::keys)
+            .flat_map(|bindings| live_signers(bindings, now_ms))
             .cloned()
             .collect();
         let mut out = Vec::new();
@@ -263,7 +272,13 @@ impl Node {
 
     /// Forwards newly stored entries to every connected endpoint that may
     /// read them, except `source`.
-    pub(super) fn push(&mut self, channel: &ChannelId, ids: &[MsgId], source: Option<&PeerId>) {
+    pub(super) fn push(
+        &mut self,
+        channel: &ChannelId,
+        ids: &[MsgId],
+        source: Option<&PeerId>,
+        now_ms: Option<u64>,
+    ) {
         if !self.mailbox_tracks(channel) {
             return;
         }
@@ -281,6 +296,8 @@ impl Node {
                     })
                 }),
         );
+        // Journal replay rebuilds the replica without authorizing transfers.
+        let Some(now_ms) = now_ms else { return };
         if self.mailbox && !replica.allows_mailbox(self.transport, &self.peer.0) {
             return;
         }
@@ -313,7 +330,7 @@ impl Node {
                 );
                 if mailbox
                     || removes_mailbox
-                    || (wanted && identities.keys().any(|i| replica.sent_to(i, id)))
+                    || (wanted && live_signers(identities, now_ms).any(|i| replica.sent_to(i, id)))
                 {
                     readable.extend(replica.entry(id).and_then(|entry| entry.signed.clone()));
                 }
@@ -400,7 +417,11 @@ impl Node {
             .filter(|(channel, _)| mailbox_scope.is_none_or(|scope| scope.contains(*channel)))
             .filter_map(|(channel, replica)| {
                 ((replica.awaiting_genesis() && (!self.mailbox || !reply))
-                    || replica.shared_with(identities.into_iter().flat_map(BTreeMap::keys))
+                    || replica.shared_with(
+                        identities
+                            .into_iter()
+                            .flat_map(|bindings| live_signers(bindings, now_ms)),
+                    )
                     || replica.mailbox_access(self.transport, &peer.0) != MailboxAccess::None)
                     .then(|| {
                         let subscriptions = self
