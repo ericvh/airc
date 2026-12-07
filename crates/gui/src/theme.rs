@@ -44,6 +44,8 @@ pub(crate) fn install(ctx: &Context) {
     visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
     visuals.hyperlink_color = ACCENT;
     visuals.warn_fg_color = WARNING;
+    // Buttons and other clickable controls show the pointing hand.
+    visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
     visuals.error_fg_color = ERROR;
     for (widget, background, border) in [
         (&mut visuals.widgets.inactive, SURFACE, BORDER),
@@ -95,6 +97,61 @@ pub(crate) fn primary(text: &str) -> egui::Button<'_> {
     egui::Button::new(RichText::new(text).strong().color(ON_ACCENT))
         .fill(ACCENT)
         .stroke(Stroke::NONE)
+}
+
+/// A button of an action that stops or removes something: the tint and
+/// outline of a selected control, in the colour of errors.
+pub(crate) fn danger(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    tinted(
+        ui,
+        text,
+        ERROR,
+        [
+            ((64, 36, 41), (150, 92, 100)),
+            ((88, 46, 53), (205, 128, 138)),
+            ((106, 54, 62), (245, 157, 166)),
+        ],
+    )
+}
+
+/// A button of an action that interrupts something and brings it back: as
+/// [`danger`], in the colour of warnings.
+pub(crate) fn caution(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    tinted(
+        ui,
+        text,
+        WARNING,
+        [
+            ((64, 50, 33), (150, 120, 84)),
+            ((86, 67, 43), (205, 164, 115)),
+            ((104, 81, 52), (240, 192, 134)),
+        ],
+    )
+}
+
+type Rgb = (u8, u8, u8);
+
+/// A button with a fill and an outline for each of its states: at rest,
+/// under the pointer, and pressed.
+fn tinted(ui: &mut egui::Ui, text: &str, label: Color, states: [(Rgb, Rgb); 3]) -> egui::Response {
+    ui.scope(|ui| {
+        // A fill given to the button itself would not change under the
+        // pointer, so the states are set where the button reads them.
+        let widgets = &mut ui.visuals_mut().widgets;
+        let [rest, hovered, pressed] = states;
+        for (state, (fill, outline)) in [
+            (&mut widgets.inactive, rest),
+            (&mut widgets.hovered, hovered),
+            (&mut widgets.active, pressed),
+        ] {
+            state.weak_bg_fill = Color::from_rgb(fill.0, fill.1, fill.2);
+            let outline = Color::from_rgb(outline.0, outline.1, outline.2);
+            state.bg_stroke = Stroke::new(1.0_f32, outline);
+            state.expansion = 0.0;
+        }
+        ui.button(RichText::new(text).color(label))
+    })
+    .inner
 }
 
 pub(crate) fn role(role: airc_daemon::api::Role) -> &'static str {

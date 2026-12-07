@@ -308,7 +308,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let observer_status: Status = observer_api.call_as(&Request::Status).unwrap();
 
     let mut screen = Screen::new(&owner);
-    screen.until("Daemon connected");
+    screen.until("Connected");
     screen.click_control(Id::unique(panels::CREATE_MENU));
     screen.click("New channel");
     screen.until("Create a channel");
@@ -344,7 +344,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         .unwrap();
     let observer_invite = screen.invite(true);
     let mut reader = Screen::new(&observer);
-    reader.until("Daemon connected");
+    reader.until("Connected");
     reader.click_control(Id::unique(panels::CREATE_MENU));
     reader.click("Join by invitation");
     reader.until("Join a channel");
@@ -878,7 +878,7 @@ fn clicking_offline_status_retries_before_the_next_poll() {
         .build()
         .unwrap();
     let mut screen = Screen::new(&paths);
-    screen.until("Daemon offline");
+    screen.until("Offline");
     let deadline = Instant::now() + Duration::from_secs(5);
     while screen.chat.workspace_poll.busy {
         assert!(
@@ -905,7 +905,7 @@ fn clicking_offline_status_retries_before_the_next_poll() {
     let mut api = start(&runtime, &paths);
     assert!(!screen.chat.app.online);
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    screen.until("Daemon connected");
+    screen.until("Connected");
     assert!(screen.chat.app.online);
     api.call(&Request::Stop).unwrap();
 }
@@ -976,7 +976,7 @@ fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
         })
         .unwrap();
     let mut screen = Screen::new(&paths);
-    screen.until("Daemon connected");
+    screen.until("Connected");
     screen.click_control(Id::unique(panels::IDENTITY_BUTTON));
     screen.until("No display name");
 

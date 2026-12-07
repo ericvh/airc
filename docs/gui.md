@@ -3,7 +3,8 @@
 Run `cargo run -p airc-gui -- --state-dir DIR` with an initialized, running
 daemon built from the same revision. Without `--state-dir`, the GUI uses the daemon's
 [normal state directory](daemon.md). It retries the local socket automatically.
-Click **Daemon offline** in the toolbar to retry immediately.
+The toolbar's status button reads **Connected** or **Offline**. It opens the
+[daemon window](#daemon-window) and retries the socket.
 On macOS the window has no title bar: its controls sit at the toolbar's left
 edge, and dragging or double-clicking the empty toolbar moves or zooms the
 window.
@@ -45,7 +46,8 @@ scripts/package-macos.sh
 
 - The script builds the release client and writes `airc.app` and
   `airc_VERSION_ARCH.dmg` to `target/packager`. The bundle holds the client
-  only; the `airc` command and its daemon are installed separately.
+  and, beside it in `Contents/MacOS`, the `airc` command, which the
+  [daemon window](#daemon-window) installs at `~/.local/bin/airc`.
 - It signs with the first "Developer ID Application" identity of the
   keychain, else the first identity valid for code signing, else ad hoc.
   `AIRC_SIGNING_IDENTITY` names another. The identity is read at each run
@@ -197,6 +199,59 @@ cursor. Older history is paged independently of the cursor. Peer text is
 shown literally and directional controls are escaped. Names and participant
 kinds are claims. The member and message detail views show the accountable
 owner and identity keys.
+
+## Daemon window
+
+The window shows the running daemon, runs it as a service, edits its network
+settings, and sets up a state directory that has no identity. It opens from
+the toolbar's status button, and by itself at launch when the state directory
+holds no `keys.json`.
+
+- The service and the setup are verbs of the `airc` command, run as a child
+  process with `--json --no-input`, and with `--state-dir` when the client
+  was given one. Without a command the window shows information only.
+- An application bundle holds the command only to install it. Before the
+  window starts or restarts the daemon from a bundle, it copies the bundled
+  command to `~/.local/bin/airc` unless that file already holds the same
+  bytes, and runs the copy. The service therefore names a path that does
+  not move with the application, and a newer application replaces the
+  command at the next start or restart. A file of another origin at that
+  path is replaced. The copy is one rename and carries no extended
+  attribute. `~/.local/bin` is not added to the shell's search path.
+- The command used in a bundle is `~/.local/bin/airc` while it equals the
+  bundled one, else the bundled one. Outside a bundle it is the file named
+  `airc` beside the client's executable, else `~/.local/bin/airc`, else the
+  first on `$PATH`, `~/.cargo/bin`, `/opt/homebrew/bin`, and
+  `/usr/local/bin`.
+- **Status** lists the peers connected, channels, relays, API version, state
+  directory, log, command, and endpoint key, then the state of the
+  [service](daemon.md#service-macos). **Start** runs `airc service start`,
+  **Restart** `airc service restart`, **Stop** `airc service stop`. For a
+  daemon started outside the service, **Stop** runs `airc daemon stop`, and
+  **Restart daemon** runs `airc daemon stop` and then `airc service start`:
+  the daemon comes back as a service, without the options it was started
+  with.
+- Before the window starts, restarts, or registers a daemon it runs
+  [`airc daemon check`](daemon.md#running). When the check fails, a running
+  daemon is left running and the window shows why. The check does not
+  cover what needs the secret keys: when the service then cannot start, as
+  with keys protected by a passphrase and no passphrase file, the daemon
+  stays stopped and the window shows why.
+- A service whose definition names a program that no longer exists is
+  registered again by **Start**: `service stop`, then `service start`.
+  Options recorded in the old definition are lost.
+- Without an identity, **Status** offers the suite and where the secret keys
+  are kept (the state directory, or the credential store), runs `airc init`
+  with them, and then `airc service start`. Keys protected by a passphrase
+  are created with the command line only.
+- **Network** edits [`daemon.yaml`](daemon.md#settings): relays, direct
+  paths, local discovery, sharing of known peers, and the DNS discovery
+  zone. Combinations the daemon refuses are refused before the file is
+  written. The daemon reads the file at its next start; **Restart daemon**
+  restarts it as on **Status**.
+- Outside macOS there is no service: the window shows information, creates
+  the identity, and edits the settings. The daemon is started with
+  `airc daemon run`.
 
 ## Rendering
 

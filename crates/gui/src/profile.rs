@@ -260,8 +260,15 @@ impl ProfilePane {
         pending: bool,
         action: &mut Option<ProfileAction>,
     ) {
+        // The header's own fill follows the window's round top corners.
         Frame::new()
             .fill(theme::TOOLBAR)
+            .corner_radius(egui::CornerRadius {
+                nw: 14,
+                ne: 14,
+                sw: 0,
+                se: 0,
+            })
             .inner_margin(Margin {
                 left: 22,
                 right: 22,
@@ -575,7 +582,7 @@ impl ProfilePane {
 
 /// "Done" at the right end of a row of buttons, as tall as they are, with
 /// a spinner while `busy`. True when it was clicked.
-fn done(ui: &mut Ui, busy: bool) -> bool {
+pub(crate) fn done(ui: &mut Ui, busy: bool) -> bool {
     let height = ui.spacing().interact_size.y;
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let clicked = ui
@@ -606,7 +613,7 @@ fn plural(count: usize, one: &'static str, many: &'static str) -> &'static str {
     if count == 1 { one } else { many }
 }
 
-fn label(ui: &mut Ui, text: &str) {
+pub(crate) fn label(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).strong());
 }
 
@@ -697,7 +704,7 @@ fn identity_section(ui: &mut Ui, status: &api::Status) {
     }
 }
 
-fn key_row(ui: &mut Ui, title: &str, key: &str, help: &str) {
+pub(crate) fn key_row(ui: &mut Ui, title: &str, key: &str, help: &str) {
     label(ui, title);
     // The row of an identifier in a message's details.
     Frame::new()

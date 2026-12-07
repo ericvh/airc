@@ -1,5 +1,7 @@
 #!/bin/sh
 # Builds airc.app and a disk image of the desktop client with cargo-packager.
+# The bundle also holds the airc command, which the client installs at
+# ~/.local/bin/airc before it starts the daemon.
 #
 #   scripts/package-macos.sh
 #
@@ -45,7 +47,7 @@ case $identity in
 *) echo "package-macos: '${identity%% (*}' is no Developer ID Application identity; other machines will warn about the image" >&2 ;;
 esac
 
-cargo build --release --locked -p airc-gui
+cargo build --release --locked -p airc-gui -p airc-cli
 
 version=$(cargo metadata --no-deps --format-version 1 --locked |
     python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "airc-gui"))')
@@ -68,7 +70,7 @@ print(json.dumps({
     "category": "SocialNetworking",
     "licenseFile": os.path.join(root, "LICENSE"),
     "binariesDir": os.path.join(root, "target", "release"),
-    "binaries": [{"path": "airc-gui", "main": True}],
+    "binaries": [{"path": "airc-gui", "main": True}, {"path": "airc", "main": False}],
     "outDir": os.path.join(root, "target", "packager"),
     "icons": [os.path.join(root, "crates", "gui", "assets", "icon", "airc.icns")],
     "macos": {"signingIdentity": os.environ["IDENTITY"], "minimumSystemVersion": "11.0"},

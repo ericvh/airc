@@ -23,6 +23,7 @@ use crate::people::{self, People};
 use crate::preferences::Preferences;
 use crate::previews;
 use crate::profile::{self, ProfileAction, ProfilePane};
+use crate::service::{DaemonPane, PaneAction};
 use crate::theme::{
     self, ACCENT, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal, short,
 };
@@ -90,6 +91,8 @@ struct App {
     ack_retry: Option<Instant>,
     note: Option<(String, bool)>,
     profile: Option<ProfilePane>,
+    /// The daemon window, while it is open.
+    daemon: Option<DaemonPane>,
     /// Avatar textures by token, and the tokens asked for.
     faces: HashMap<String, egui::TextureHandle>,
     face_requests: HashSet<String>,
@@ -173,6 +176,10 @@ impl Chat {
         let mut app = App::default();
         let preferences = settings.preferences;
         preferences.store(ctx);
+        // A state directory without an identity is set up first.
+        if !cfg!(test) && !paths.keys().is_file() {
+            app.daemon = Some(DaemonPane::new(ctx, &paths));
+        }
         let worker = Worker::start(ctx.clone(), paths.clone())
             .map_err(|error| app.connection_error = Some(error.to_string()))
             .ok();
@@ -275,8 +282,21 @@ impl Chat {
         {
             actions.push(Action::DialogAction(action));
         }
+        if let Some(pane) = &mut self.app.daemon {
+            let status = self
+                .app
+                .workspace
+                .as_ref()
+                .map(|workspace| &workspace.identity);
+            match pane.show(ctx, status, self.app.online) {
+                Some(PaneAction::Close) => actions.push(Action::CloseDaemon),
+                Some(PaneAction::Reconnect) => actions.push(Action::Reconnect),
+                None => {}
+            }
+        }
         if self.app.modal.is_none()
             && self.app.profile.is_none()
+            && self.app.daemon.is_none()
             && let Some(action) = self.app.finder.show(ctx, self.app.pending_jump.is_some())
         {
             actions.push(Action::Finder(action));
@@ -1086,6 +1106,11 @@ impl Chat {
                 }
             }
             Action::Reconnect => self.workspace_poll.invalidate(),
+            Action::Daemon => {
+                self.app.daemon = Some(DaemonPane::new(&self.ctx, &self.paths));
+                self.workspace_poll.invalidate();
+            }
+            Action::CloseDaemon => self.app.daemon = None,
         }
     }
 
@@ -1374,8 +1399,10 @@ impl Chat {
                 ) {
                     actions.push(Action::OpenSearch);
                 }
-                if panels::status(ui, rect, self.app.online) {
-                    actions.push(Action::Reconnect);
+                // The status button ends short of the window's edge.
+                let status = rect.with_max_x(rect.max.x - 6.0);
+                if panels::status(ui, status, self.app.online) {
+                    actions.push(Action::Daemon);
                 }
             });
     }
@@ -1395,12 +1422,17 @@ impl Chat {
 
     fn conversation(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(stream) = self.app.stream.clone() else {
-            if let Some(error) = &self.app.connection_error {
-                panels::empty(ui, "Connect to your daemon", error);
+            if self.app.connection_error.is_some() {
+                panels::empty(
+                    ui,
+                    "The daemon is offline",
+                    "Start the daemon to open your workspace.",
+                );
+                ui.add_space(10.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(caption(
-                        "Start the daemon for this state directory to open your workspace.",
-                    ));
+                    if ui.button("Show daemon").clicked() {
+                        actions.push(Action::Daemon);
+                    }
                 });
             } else if self.app.online {
                 panels::empty(
@@ -1462,17 +1494,6 @@ impl Chat {
             .show_separator_line(false)
             .frame(theme::panel(BACKGROUND, 19, 12))
             .show(ui, |ui| {
-                if self.app.anchor == Anchor::Latest && !self.app.timeline.at_end {
-                    // A right-to-left layout takes all the height it is
-                    // offered; the row bounds it to the button's.
-                    ui.horizontal(|ui| {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Jump to latest").clicked() {
-                                actions.push(Action::Latest);
-                            }
-                        });
-                    });
-                }
                 let reply_disabled = if !self.app.online {
                     "Connect to the daemon to send messages."
                 } else if archived {
@@ -1505,17 +1526,31 @@ impl Chat {
                 }
             });
 
-        if !self.app.online
-            && let Some(error) = &self.app.connection_error
-        {
-            ui.label(RichText::new(error).color(WARNING));
+        // Offline, every request fails for the one reason the banner gives.
+        if !self.app.online && self.app.connection_error.is_some() {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(19, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(
+                                "The daemon is offline. Nothing is sent or received until \
+                                 it runs.",
+                            )
+                            .color(WARNING),
+                        );
+                        if ui.button("Show daemon").clicked() {
+                            actions.push(Action::Daemon);
+                        }
+                    });
+                });
         }
         if matches!(self.app.anchor, Anchor::Detached(_)) {
             ui.label(caption(
                 "Surrounding history is unavailable on this device.",
             ));
         }
-        if let Some(error) = &self.app.page_error {
+        if let Some(error) = self.app.page_error.as_ref().filter(|_| self.app.online) {
             ui.label(RichText::new(error).color(WARNING));
         }
         if let Some((note, error)) = &self.app.note
@@ -1558,12 +1593,29 @@ impl Chat {
             cache: &mut self.app.previews,
             channel: &stream.channel,
         };
+        let pane = ui.available_rect_before_wrap();
         if let Some(action) = self
             .app
             .timeline
             .show(ui, &self.app.names, can_write, Some(previews))
         {
             actions.push(Action::Message(action));
+        }
+        // Drawn over the messages: a row of its own would change the height
+        // of the pane, and with it the place of every message, as it comes
+        // and goes.
+        if self.app.anchor == Anchor::Latest && !self.app.timeline.at_end {
+            let button = egui::Rect::from_center_size(
+                egui::pos2(pane.center().x, pane.bottom() - 24.0),
+                egui::vec2(124.0, 28.0),
+            );
+            let jump = egui::Button::new("Jump to latest")
+                .fill(theme::TOOLBAR)
+                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                .corner_radius(14);
+            if ui.put(button, jump).clicked() {
+                actions.push(Action::Latest);
+            }
         }
         if self.app.online
             && self.app.anchor == Anchor::Latest
@@ -1879,6 +1931,8 @@ enum Action {
     Composer(Destination, composer::Action),
     Ack(u64),
     Reconnect,
+    Daemon,
+    CloseDaemon,
 }
 
 fn error_text(error: &airc_daemon::client::Error) -> String {

@@ -581,9 +581,14 @@ impl Inspector {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Channel details").size(15.0).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(egui::Button::new("×").frame(false))
-                    .on_hover_text("Close channel details")
+                if Icon::Close
+                    .button(
+                        ui,
+                        Id::unique("close-channel-details"),
+                        "Close channel details",
+                        true,
+                        false,
+                    )
                     .clicked()
                 {
                     action = Some(InfoAction::Close);
@@ -935,35 +940,48 @@ pub(crate) fn centered_actions(ui: &mut Ui, primary: &str, secondary: &str) -> (
 
 pub(crate) fn status(ui: &Ui, rect: Rect, online: bool) -> bool {
     let (color, label) = if online {
-        (ACCENT, "Daemon connected")
+        (ACCENT, "Connected")
     } else {
-        (WARNING, "Daemon offline")
+        (WARNING, "Offline")
     };
     let painter = ui.painter();
     let dot = rect.right_center() - vec2(4.0, 0.0);
     let text = painter.layout_no_wrap(label.into(), FontId::proportional(11.5), MUTED);
     let origin = dot - vec2(text.size().x + 10.0, text.size().y / 2.0);
     let mut foreground = MUTED;
-    let mut retry = false;
-    if !online {
+    let clicked = {
         let hit = Rect::from_min_max(
-            pos2(origin.x - 7.0, rect.center().y - 11.0),
-            pos2(rect.right() + 3.0, rect.center().y + 11.0),
+            pos2(origin.x - 9.0, rect.center().y - 11.0),
+            pos2(rect.right() + 5.0, rect.center().y + 11.0),
         );
         let response = ui.interact(hit, Id::unique(DAEMON_STATUS), Sense::click());
         response.widget_info(|| {
-            WidgetInfo::labeled(Role::Button, true, "Daemon offline. Retry connection")
+            WidgetInfo::labeled(
+                Role::Button,
+                true,
+                if online {
+                    "Daemon connected. Show the daemon"
+                } else {
+                    "Daemon offline. Show the daemon and retry the connection"
+                },
+            )
         });
         if response.hovered() || response.has_focus() {
-            painter.rect_filled(hit, 5.0, HOVER);
+            painter.rect_filled(hit, 6.0, HOVER);
             foreground = TEXT;
         }
-        retry = response
+        painter.rect_stroke(
+            hit,
+            6.0,
+            egui::Stroke::new(1.0_f32, theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        response
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Retry daemon connection")
-            .clicked();
-    }
+            .on_hover_text("Daemon")
+            .clicked()
+    };
     painter.circle_filled(dot, 3.0, color);
     painter.galley_with_override_text_color(origin, text, foreground);
-    retry
+    clicked
 }

@@ -16,6 +16,7 @@ mod people;
 pub mod preferences;
 mod previews;
 mod profile;
+mod service;
 pub mod settings;
 mod theme;
 mod thread;

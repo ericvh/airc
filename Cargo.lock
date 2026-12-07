@@ -302,6 +302,7 @@ dependencies = [
  "pulldown-cmark",
  "rfd",
  "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "wgpu",
