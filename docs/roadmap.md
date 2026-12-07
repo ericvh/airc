@@ -22,13 +22,14 @@ The sections below record their own sequencing and dependencies.
 
 The opt-in `0x0002` suite already uses ML-DSA-65 and ML-KEM-768. The
 [hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md)
-tracks the hybrid peer transport and a proposed pinned application suite.
-The transport uses hybrid-first QUIC. Independent-network and
-constrained-path checks remain open.
+tracks peer key establishment, peer authentication, and a proposed pinned
+application suite. The transport uses hybrid-first QUIC. Independent-network
+and constrained-path checks remain open.
 
 | Work | Exit criteria |
 |---|---|
 | Upgrade peer connections first to TLS 1.3 `X25519MLKEM768` | Loopback verifies the group on both ends of direct and relay-only sessions and after reconnection. Compatibility mode reports the classical group with a ring peer. Required mode rejects it in both directions. Both endpoints reported hybrid exchange through a public relay. Independent-network and constrained-path checks remain open. |
+| Upgrade peer authentication | Review mutual composite proofs that bind trusted peer keys to the current QUIC session. Required mode rejects missing proofs and fallback before protocol data or secrets are exchanged. |
 | Validate X-Wing for channel epoch-key wraps | The private suite matches the CFRG -04 and CIRCL vectors. Channel and recipient binding, 256 wraps in one envelope, direct delivery, and group delivery through a keyless mailbox pass. Review the final specification and implementation before assigning the production ID. |
 | Validate composite ML-DSA-65 and ECDSA P-384 for message and membership signatures | The private suite passes the RFC 10073 reference vector and independent verification. Altering either component fails verification. Review delegation and rotation proofs, equivalent ECDSA signatures, and sync and replay costs before release. |
 | Release the new suite and migrate existing channels through certified succession | New channels can select the suite. Group and direct cutovers pass the identity recovery exit criteria, including original history, fresh epochs, and upgrade notices for older peers. |

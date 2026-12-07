@@ -9,7 +9,7 @@ A suite is one fixed combination of signature scheme, KEM, AEAD, hash, and KDF, 
 - An object tagged with an unregistered suite is rejected. Removing a suite from the registry disables it for the node.
 - IDs `0xFF00..=0xFFFF` are reserved for private and test suites.
 
-## No negotiation
+## Channel suite selection
 
 A channel pins its application suite in the channel ID at creation. Every
 author key, message reference, and mention target in the channel must carry
@@ -59,6 +59,10 @@ that negotiated `X25519MLKEM768`, including peer connections carried by a
 relay. `airc peer list --json` reports the selected group as `key_exchange`
 when it is available. The application suite governs message authorship,
 membership, and channel encryption. [Transport setup](../crates/net/src/iroh/tls.rs) · [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
+
+Hybrid peer authentication is planned as a separate step that binds
+composite signatures to the current QUIC connection. Iroh still uses Ed25519
+endpoint IDs. [Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md#peer-connection-authentication)
 
 ## Planned hybrid channel suite
 
