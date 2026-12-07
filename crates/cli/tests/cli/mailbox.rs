@@ -43,6 +43,7 @@ impl Mailbox {
                 peer,
                 "--no-relay",
             ])
+            .env_remove("AIRC_LOG")
             .stdin(Stdio::null());
         let mut process = LineProcess::spawn(command);
         let line = process
@@ -83,7 +84,7 @@ impl Mailbox {
         }
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self) -> String {
         let mut process = self.process.take().unwrap();
         #[cfg(unix)]
         {
@@ -96,6 +97,7 @@ impl Mailbox {
         // The test observes the stored journal before each restart.
         #[cfg(not(unix))]
         process.kill().unwrap();
+        process.stderr().unwrap()
     }
 }
 
@@ -142,6 +144,49 @@ fn mailbox_delivers_across_restarts_with_the_members_offline_in_turn() {
     alice.sees(&channel, &["Alice was here", "Bob was here"]);
     assert!(!mailbox.state.path().join("keys.json").exists());
     mailbox.stop();
+    alice.stop();
+}
+
+#[cfg(unix)]
+#[test]
+fn mailbox_reports_busy_compaction_and_keeps_its_checkpoint() {
+    let mut alice = Party::new("busy-mailbox");
+    let mut mailbox = Mailbox::new();
+    alice.start();
+    let dial = text(&alice.json(&["daemon", "status"]), "addr");
+    let channel = text(&alice.json(&["channel", "create", "stored"]), "channel");
+    let addr = mailbox.start(&channel, &dial);
+    alice.json(&["mailbox", "allow", &channel, &addr]);
+    alice.json(&["peer", "add", &addr]);
+    let id = text(&alice.json(&["message", "send", &channel, "stored"]), "id");
+    mailbox.holds(&addr, &channel, &id);
+
+    let paths = Paths::at(mailbox.state.path());
+    let mut reader = rusqlite::Connection::open_with_flags(
+        paths.journal(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let snapshot = reader.transaction().unwrap();
+    let held_tail: bool = snapshot
+        .query_row("SELECT EXISTS (SELECT 1 FROM records)", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(
+        held_tail,
+        "the read transaction pins an uncheckpointed tail"
+    );
+
+    let stderr = mailbox.stop();
+    assert!(stderr.contains("database compaction failed"), "{stderr}");
+    drop(snapshot);
+    drop(reader);
+
+    let (_, contents) = Journal::open(&paths).unwrap();
+    assert!(contents.checkpoint.is_some());
+    assert!(contents.records.is_empty());
+    mailbox.holds(&addr, &channel, &id);
     alice.stop();
 }
 

@@ -25,6 +25,18 @@ mod task;
 
 use passphrases::Passphrases;
 
+/// Sends daemon and mailbox diagnostics to stderr at the level in `AIRC_LOG`.
+fn init_service_diagnostics() {
+    let level = std::env::var("AIRC_LOG")
+        .ok()
+        .and_then(|level| level.parse().ok())
+        .unwrap_or(tracing_subscriber::filter::LevelFilter::WARN);
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_max_level(level)
+        .try_init();
+}
+
 /// Access to the selected daemon, including the identity used on each call.
 struct Session {
     paths: Paths,

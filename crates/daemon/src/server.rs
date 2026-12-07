@@ -376,9 +376,7 @@ impl Shared {
                 self.stop.notify_one();
                 return false;
             }
-            if let Err(error) = journal.compact() {
-                tracing::warn!(%error, "database compaction failed");
-            }
+            journal.compact_or_warn();
             if !stored.is_empty() {
                 self.touch();
             }

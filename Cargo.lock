@@ -230,6 +230,7 @@ dependencies = [
  "predicates",
  "proptest",
  "rpassword",
+ "rusqlite",
  "secrecy",
  "serde",
  "serde_json",

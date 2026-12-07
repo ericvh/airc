@@ -30,7 +30,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `toml_edit` 0.25 | `airc-cli` | Edit project Codex configuration while preserving comments and other settings | Nothing; new config editing |
 | `rmcp` 3 (`server`, `transport-io`) | `airc-mcp` | MCP: lifecycle, revision negotiation, JSON-RPC framing, concurrency, cancellation | The hand-written JSON-RPC loop, version table, batch handling, ID recovery, and thread pool for waiting calls |
 | `schemars` 1 | `airc-daemon`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
-| `rusqlite` 0.43 (`bundled`) | `airc-store` | Daemon and mailbox checkpoints, durable appends, and compaction | The journal file format: header, length and payload checks, cutting off an interrupted record |
+| `rusqlite` 0.43 (`bundled`) | `airc-store`, `airc-cli` (test) | Daemon and mailbox checkpoints, durable appends, compaction, and testing compaction blocked by a reader | The journal file format: header, length and payload checks, cutting off an interrupted record |
 | `zstd` 0.14 | `airc-store` | Compression of the checkpoint's replica state | Nothing; the state was stored uncompressed |
 | `tempfile` 3 | `airc-daemon`, `airc-cli`, `airc-store`, `airc-gui` on Unix | Atomic state replacement, attachment downloads, journal backup staging, daemon registrations, and private SSH forwarding sockets | Hand-written temporary names and renames |
 | `same-file` 1 | `airc-store` | Check that a journal upgrade backup has an independent file identity | Platform-specific file identity checks |
@@ -40,7 +40,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `keyring` 4 | `airc-daemon` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
 | `hex` 0.4 | `airc-daemon` | Hex in tokens | A hand-written encoder and decoder |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
-| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-daemon`, `airc-cli` | Daemon diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
+| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-daemon`, `airc-cli` | Daemon and mailbox diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
 | `tokio` | `airc-net`, `airc-daemon`, `airc-cli`, `airc-mcp`, `airc-gui` tests | Runtime for iroh, `rmcp`, test daemons, and test subprocess I/O | — |
 | `interprocess` 2.4, `widestring` 1 | `airc-daemon` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
 | `iroh` | `airc-net` | Transport: QUIC, hole punching, relays | — |

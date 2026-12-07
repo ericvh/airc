@@ -132,17 +132,7 @@ fn run_daemon(
     args: DaemonRunArgs,
     passphrase: Option<SecretString>,
 ) -> Result<Output, Failure> {
-    // Diagnostics of the daemon and the transport go to stderr, from the
-    // level $AIRC_LOG names (error, warn, info, debug, trace); warn when
-    // unset.
-    let level = std::env::var("AIRC_LOG")
-        .ok()
-        .and_then(|level| level.parse().ok())
-        .unwrap_or(tracing_subscriber::filter::LevelFilter::WARN);
-    let _ = tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_max_level(level)
-        .try_init();
+    super::init_service_diagnostics();
     let loopback = args.loopback;
     let settings::Daemon {
         version: _,

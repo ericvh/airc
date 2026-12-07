@@ -83,6 +83,7 @@ fn run_mailbox(
         relays,
         direct,
     };
+    super::init_service_diagnostics();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

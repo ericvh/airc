@@ -166,9 +166,7 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
         }
         journal.append(&node.take_stored())?;
         journal.checkpoint_if_due(&mut node)?;
-        // A failed compaction leaves free space in the file and is
-        // retried after the next flush.
-        let _ = journal.compact();
+        journal.compact_or_warn();
 
         while sends.try_join_next().is_some() {}
         for datagram in node.take_outbox() {
@@ -184,6 +182,6 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
     }
     journal.append(&node.take_stored())?;
     journal.checkpoint(&mut node)?;
-    let _ = journal.compact();
+    journal.compact_or_warn();
     Ok(())
 }

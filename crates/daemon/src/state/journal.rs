@@ -194,6 +194,14 @@ impl Journal {
         }
         Ok(())
     }
+
+    /// Attempts compaction and warns on failure. Compaction remains due
+    /// until a later attempt succeeds.
+    pub fn compact_or_warn(&mut self) {
+        if let Err(error) = self.compact() {
+            tracing::warn!(%error, "database compaction failed");
+        }
+    }
 }
 
 #[cfg(test)]

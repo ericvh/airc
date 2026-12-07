@@ -94,6 +94,12 @@ impl LineProcess {
             .map_err(|error| self.error(error.kind(), &format!("waiting for exit: {error}")))
     }
 
+    /// Returns diagnostics written so far.
+    pub fn stderr(&self) -> io::Result<String> {
+        let bytes = self.stderr.reopen().and_then(read_output)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     #[cfg(unix)]
     pub fn id(&self) -> u32 {
         self.child.id().expect("subprocess is running")
@@ -114,15 +120,8 @@ impl LineProcess {
     }
 
     fn error(&self, kind: io::ErrorKind, message: &str) -> io::Error {
-        let stderr = self
-            .stderr
-            .reopen()
-            .and_then(read_output)
-            .unwrap_or_default();
-        io::Error::new(
-            kind,
-            format!("{message}\n{}", String::from_utf8_lossy(&stderr)),
-        )
+        let stderr = self.stderr().unwrap_or_default();
+        io::Error::new(kind, format!("{message}\n{stderr}"))
     }
 }
 
