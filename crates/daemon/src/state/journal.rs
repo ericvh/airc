@@ -140,6 +140,29 @@ impl Journal {
         ))
     }
 
+    /// Restores journaled owner evidence without reading entry rows or
+    /// upgrading the journal. Version 21 first stored owner histories.
+    pub(crate) fn restore_owner_evidence(paths: &Paths, node: &mut Node) -> Result<(), Error> {
+        Self::refuse_earlier_file(paths)?;
+        let path = paths.journal();
+        if !airc_store::inspect(&path)?.is_some_and(|version| version >= 21) {
+            return Ok(());
+        }
+        let malformed = || Error::Malformed(path.clone());
+        let held = airc_store::read_state_and_tail(&path)?;
+        if let Some(state) = held.checkpoint {
+            node.restore_owner_checkpoint(&state)
+                .map_err(|_| malformed())?;
+        }
+        for bytes in held.records {
+            let record = decode_strict(&bytes).map_err(|_| malformed())?;
+            if matches!(record, Stored::OwnerHistory { .. }) {
+                node.restore(record).map_err(|_| malformed())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Appends records and flushes them to the device.
     pub fn append(&mut self, records: &[Stored]) -> Result<(), Error> {
         if records.is_empty() {

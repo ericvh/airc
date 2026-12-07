@@ -246,6 +246,74 @@ fn step(
     }
 }
 
+/// The checkpoint value and appended records, without its envelope rows.
+pub struct StateAndTail {
+    /// The latest checkpoint state, if present.
+    pub checkpoint: Option<Vec<u8>>,
+    /// Records in append order.
+    pub records: Vec<Vec<u8>>,
+}
+
+/// Reads current-format checkpoint state and tail in one read-only
+/// transaction. The per-entry checkpoint rows are not loaded.
+pub fn read_state_and_tail(path: &Path) -> Result<StateAndTail, Error> {
+    let sqlite = |source| Error::Sqlite {
+        path: path.to_owned(),
+        source,
+    };
+    let mut connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(sqlite)?;
+    let transaction = connection.transaction().map_err(sqlite)?;
+    let found = format_version(&transaction)
+        .map_err(sqlite)?
+        .unwrap_or_default();
+    if found != VERSION {
+        return Err(Error::Version {
+            path: path.to_owned(),
+            found,
+        });
+    }
+    let head = read_head(&transaction, path)?;
+    transaction.commit().map_err(sqlite)?;
+    Ok(head)
+}
+
+fn read_head(connection: &Connection, path: &Path) -> Result<StateAndTail, Error> {
+    let sqlite = |source| Error::Sqlite {
+        path: path.to_owned(),
+        source,
+    };
+    let records = {
+        let mut statement = connection
+            .prepare("SELECT record FROM records ORDER BY position")
+            .map_err(sqlite)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, Vec<u8>>(0))
+            .map_err(sqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(sqlite)?
+    };
+    let compressed: Option<Vec<u8>> = connection
+        .query_row("SELECT contents FROM checkpoint WHERE id = 1", [], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(sqlite)?;
+    let checkpoint = compressed
+        .map(|bytes| zstd::decode_all(bytes.as_slice()))
+        .transpose()
+        .map_err(|error| Error::Damaged {
+            path: path.to_owned(),
+            detail: format!("checkpoint: {error}"),
+        })?;
+    Ok(StateAndTail {
+        checkpoint,
+        records,
+    })
+}
+
 impl Log {
     /// As [`Log::open`], after bringing a database of a version from
     /// [`OLDEST`] on to [`VERSION`].
@@ -360,28 +428,10 @@ impl Log {
             });
         }
         let transaction = connection.transaction().map_err(sqlite)?;
-        let records = {
-            let mut statement = transaction
-                .prepare("SELECT record FROM records ORDER BY position")
-                .map_err(sqlite)?;
-            let rows = statement
-                .query_map([], |row| row.get::<_, Vec<u8>>(0))
-                .map_err(sqlite)?;
-            rows.collect::<Result<Vec<_>, _>>().map_err(sqlite)?
-        };
-        let compressed: Option<Vec<u8>> = transaction
-            .query_row("SELECT contents FROM checkpoint WHERE id = 1", [], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map_err(sqlite)?;
-        let checkpoint = compressed
-            .map(|bytes| zstd::decode_all(bytes.as_slice()))
-            .transpose()
-            .map_err(|error| Error::Damaged {
-                path: path.to_owned(),
-                detail: format!("checkpoint: {error}"),
-            })?;
+        let StateAndTail {
+            checkpoint,
+            records,
+        } = read_head(&transaction, path)?;
         let rows = {
             let mut statement = transaction
                 .prepare("SELECT key, value FROM rows ORDER BY key")

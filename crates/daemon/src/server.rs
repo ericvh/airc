@@ -1,10 +1,11 @@
 //! The daemon process: one node, its endpoint, its files, and the socket.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use airc_crypto::{Entropy, OsEntropy, PublicKey, Registry};
+use airc_net::PeerId;
 use airc_net::iroh::{Config, Relays, Transport};
 use airc_node::{Item, Node, ReadableStream};
 use airc_proto::{
@@ -30,6 +31,7 @@ mod later;
 mod leases;
 mod mentions;
 mod messages;
+pub(crate) mod owner_contacts;
 mod peers;
 mod presentation;
 mod profile;
@@ -86,6 +88,9 @@ pub enum Error {
     /// The state directory is unusable.
     #[error(transparent)]
     State(#[from] state::Error),
+    /// An owner-contact setting could not be used.
+    #[error(transparent)]
+    OwnerContacts(state::Error),
     /// Another daemon serves this state directory.
     #[error("a daemon is already running for {0}")]
     Running(std::path::PathBuf),
@@ -128,6 +133,7 @@ struct Core {
     /// Their secret keys on disk.
     store: SubStore,
     saved: Saved,
+    owner_routes: BTreeSet<PeerId>,
     /// The card and status published in every channel.
     profile: Profile,
     journal: Journal,
@@ -177,7 +183,7 @@ impl From<airc_node::Error> for api::Error {
         use airc_node::Error as E;
         let (code, retryable) = match &error {
             E::UnknownChannel => ("unknown_channel", false),
-            E::Rejected(airc_node::Reject::Chain) => ("delegation", false),
+            E::Rejected(airc_node::Reject::Chain) | E::UnavailableSigner => ("delegation", false),
             E::Rejected(_) | E::ArchivedSubchannel | E::MemberRoleChanged => ("rejected", false),
             // Both clear once more of the channel has arrived.
             E::NotSynced => ("not_synced", true),
@@ -439,11 +445,21 @@ impl Shared {
     }
 }
 
+/// Checks the owner-contact file's structure and any supplied signed paths.
+pub fn check_owner_contacts(paths: &Paths) -> Result<(), state::Error> {
+    owner_contacts::Pairings::load(paths)?.verify_paths(&Registry::default())
+}
+
 /// Runs a daemon until it is asked to stop, by `stop` on the API or by
 /// SIGINT or SIGTERM. `ready` is called once the socket accepts requests.
 pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let paths = options.paths;
     let keys = Keys::load(&paths, options.passphrase.as_ref())?;
+    let pairings = owner_contacts::Pairings::load(&paths).map_err(Error::OwnerContacts)?;
+    let registry = Registry::default();
+    pairings
+        .verify_paths(&registry)
+        .map_err(Error::OwnerContacts)?;
 
     let listener = local::Listener::bind(&paths).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AddrInUse {
@@ -456,9 +472,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let mut store = SubStore::open(&paths, &keys.identity)?;
     let identity = identity::load(&paths, now())?;
     let saved = Saved::prepare(&paths)?;
-    let (journal, contents) = Journal::open(&paths)?;
-    let saved = saved.finish()?;
-    Keys::upgrade(&paths)?;
+    let (mut journal, contents) = Journal::open(&paths)?;
 
     let transport = Transport::bind(Config {
         secret: Some(keys.endpoint),
@@ -471,128 +485,147 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         ..Config::default()
     })
     .await?;
-    let _ = tokio::time::timeout(ONLINE_WAIT, transport.online()).await;
-
-    let registry = Registry::default();
-    let mut node = Node::new(
-        registry,
-        transport.peer_id(),
-        TransportKind::Iroh,
-        Box::new(OsEntropy),
-    );
-    let me = node.add_identity(keys.identity, keys.kem, &identity.chain, now())?;
-    // The sub-identities held: those whose keys open and whose
-    // sub-delegation has not ended. The others are dropped from the file;
-    // the node removes from its channel what it issued and has ended.
-    let mut held = BTreeMap::new();
-    for record in &store.records {
-        let Some((secret, kem)) = store.keys(record) else {
-            continue;
-        };
-        let Some((public, sub)) = subs::held(record, &secret, &kem, now()) else {
-            continue;
-        };
-        if node
-            .add_identity(secret, kem, &sub.identity.chain, now())
-            .is_ok()
-        {
-            held.insert(public, sub);
-        }
-    }
-    for token in &saved.channels {
-        if let Some(id) = text::parse_channel(token) {
-            node.join(&id);
-        }
-    }
-    if let Some(checkpoint) = contents.checkpoint {
-        node.restore_checkpoint(&checkpoint)?;
-    }
-    for record in contents.records {
-        node.restore(record)?;
-    }
-    node.restored();
-    held.retain(|identity, helper| {
-        if let Some((generation, end)) = helper.effective_admission(&mut node, identity)
-            && end > now()
-        {
-            helper.generation = Some(generation);
-            helper.admission.send_replace(end);
-            return true;
-        }
-        node.remove_identity(identity);
-        false
-    });
-    store.remove(&paths, |token| {
-        !text::parse_identity(token).is_some_and(|identity| held.contains_key(&identity))
-    })?;
-    for (identity, channels) in &saved.thread_watches {
-        let Some(identity) = text::parse_identity(identity) else {
-            continue;
-        };
-        for (token, threads) in channels {
-            let Some(id) = text::parse_channel(token) else {
+    let prepared = (|| -> Result<_, Error> {
+        let mut node = Node::new(
+            registry,
+            transport.peer_id(),
+            TransportKind::Iroh,
+            Box::new(OsEntropy),
+        );
+        let me = node.add_identity(keys.identity, keys.kem, &identity.chain, now())?;
+        // The sub-identities held: those whose keys open and whose
+        // sub-delegation has not ended. The others are dropped from the file;
+        // the node removes from its channel what it issued and has ended.
+        let mut held = BTreeMap::new();
+        for record in &store.records {
+            let Some((secret, kem)) = store.keys(record) else {
                 continue;
             };
-            for (root, choice) in threads {
-                if let Some(root) = text::parse_message(root) {
-                    node.restore_thread_choice(&identity, &id, root, *choice);
-                }
+            let Some((public, sub)) = subs::held(record, &secret, &kem, now()) else {
+                continue;
+            };
+            if node
+                .add_identity(secret, kem, &sub.identity.chain, now())
+                .is_ok()
+            {
+                held.insert(public, sub);
             }
         }
-    }
-    for (token, position) in &saved.cursors {
-        if let Some(id) = text::parse_channel(token) {
-            node.ack(&me, &id, *position);
-        }
-    }
-    for (token, cursors) in &saved.sub_cursors {
-        if let Some(id) = text::parse_channel(token) {
-            for (sub, position) in cursors {
-                if let Some(sub) = text::parse_message(sub) {
-                    node.ack_in(&me, &id, Some(&sub), *position);
-                }
-            }
-        }
-    }
-    for (identity, reads) in &saved.subs {
-        let Some(identity) = text::parse_identity(identity).filter(|i| held.contains_key(i)) else {
-            continue;
-        };
-        for (token, position) in &reads.cursors {
+        for token in &saved.current().channels {
             if let Some(id) = text::parse_channel(token) {
-                node.ack(&identity, &id, *position);
+                node.join(&id);
             }
         }
-        for (token, cursors) in &reads.sub_cursors {
-            if let Some(id) = text::parse_channel(token) {
-                for (sub, position) in cursors {
-                    if let Some(sub) = text::parse_message(sub) {
-                        node.ack_in(&identity, &id, Some(&sub), *position);
+        if let Some(checkpoint) = contents.checkpoint {
+            node.restore_checkpoint(&checkpoint)?;
+        }
+        for record in contents.records {
+            node.restore(record)?;
+        }
+        node.restored();
+        held.retain(|identity, helper| {
+            if let Some((generation, end)) = helper.effective_admission(&mut node, identity)
+                && end > now()
+            {
+                helper.generation = Some(generation);
+                helper.admission.send_replace(end);
+                return true;
+            }
+            node.remove_identity(identity);
+            false
+        });
+        let owner_routes = pairings
+            .install(&mut node, &transport)
+            .map_err(Error::OwnerContacts)?;
+        let saved = saved.finish()?;
+        Keys::upgrade(&paths)?;
+        store.remove(&paths, |token| {
+            !text::parse_identity(token).is_some_and(|identity| held.contains_key(&identity))
+        })?;
+        for (identity, channels) in &saved.thread_watches {
+            let Some(identity) = text::parse_identity(identity) else {
+                continue;
+            };
+            for (token, threads) in channels {
+                let Some(id) = text::parse_channel(token) else {
+                    continue;
+                };
+                for (root, choice) in threads {
+                    if let Some(root) = text::parse_message(root) {
+                        node.restore_thread_choice(&identity, &id, root, *choice);
                     }
                 }
             }
         }
-    }
-    for token in &saved.peers {
-        if let Some(addr) = text::parse_peer_addr(token) {
-            let _ = transport.add_peer(&addr);
+        for (token, position) in &saved.cursors {
+            if let Some(id) = text::parse_channel(token) {
+                node.ack(&me, &id, *position);
+            }
         }
-    }
+        for (token, cursors) in &saved.sub_cursors {
+            if let Some(id) = text::parse_channel(token) {
+                for (sub, position) in cursors {
+                    if let Some(sub) = text::parse_message(sub) {
+                        node.ack_in(&me, &id, Some(&sub), *position);
+                    }
+                }
+            }
+        }
+        for (identity, reads) in &saved.subs {
+            let Some(identity) = text::parse_identity(identity).filter(|i| held.contains_key(i))
+            else {
+                continue;
+            };
+            for (token, position) in &reads.cursors {
+                if let Some(id) = text::parse_channel(token) {
+                    node.ack(&identity, &id, *position);
+                }
+            }
+            for (token, cursors) in &reads.sub_cursors {
+                if let Some(id) = text::parse_channel(token) {
+                    for (sub, position) in cursors {
+                        if let Some(sub) = text::parse_message(sub) {
+                            node.ack_in(&identity, &id, Some(&sub), *position);
+                        }
+                    }
+                }
+            }
+        }
+        for token in &saved.peers {
+            if let Some(addr) = text::parse_peer_addr(token) {
+                let _ = transport.add_peer(&addr);
+            }
+        }
 
-    node.prepare_addressing();
-    let shared = Arc::new(Shared {
-        me: me.clone(),
-        inner: Arc::new(Inner {
-            core: Mutex::new(Core {
+        journal.append(&node.take_stored())?;
+        node.prepare_addressing();
+        Ok((
+            me,
+            Core {
                 node,
                 identity,
                 subs: held,
                 store,
                 saved,
+                owner_routes,
                 profile,
                 journal,
                 journal_failed: false,
-            }),
+            },
+        ))
+    })();
+    let (me, core) = match prepared {
+        Ok(ready) => ready,
+        Err(error) => {
+            transport.close().await;
+            return Err(error);
+        }
+    };
+    let _ = tokio::time::timeout(ONLINE_WAIT, transport.online()).await;
+    let shared = Arc::new(Shared {
+        me: me.clone(),
+        inner: Arc::new(Inner {
+            core: Mutex::new(core),
             transport,
             paths,
             main: me,
@@ -619,9 +652,13 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                 Some(datagram) => {
                     let mut core = shared.core();
                     let revision = core.node.version_revision();
-                    core.node.handle_with_address_check(&datagram, now(), || {
-                        shared.transport.has_address(&datagram.from)
-                    });
+                    if shared.owner_only(&core, &datagram.from) {
+                        core.node.handle_owner_contact(&datagram, now());
+                    } else {
+                        core.node.handle_with_address_check(&datagram, now(), || {
+                            shared.transport.has_address(&datagram.from)
+                        });
+                    }
                     if core.node.version_revision() != revision {
                         shared.touch();
                     }
@@ -637,8 +674,13 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                 }
                 ticks += 1;
                 if ticks.is_multiple_of(SYNC_EVERY) {
-                    for peer in shared.peers(&core) {
-                        let _ = core.node.sync(&peer, now());
+                    let peers = shared.peers(&core);
+                    for peer in &peers {
+                        let _ = core.node.sync(peer, now());
+                    }
+                    let Core { node, owner_routes, .. } = &mut *core;
+                    for peer in owner_routes.difference(&peers) {
+                        let _ = node.sync_owner_contact(peer, now());
                     }
                     shared.rejoin(&mut core);
                     sweep_helpers = true;

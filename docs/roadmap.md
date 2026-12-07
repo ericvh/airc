@@ -21,9 +21,12 @@ identity recovery and journal growth are ordered.
 
 ### Identity key rotation and recovery
 
-Detached owner history verification, journal persistence, and peer binding
-retirement are implemented. Paired nodes can exchange signed histories on
-reconnect. Consensual group seat rotation is already available.
+Detached owner history verification, journal persistence, and retirement
+of peer bindings and fresh delegations are implemented. Paired daemons
+can exchange signed histories on reconnect. Consensual group seat rotation
+is already available. Detached cutover certificates verify against a pinned
+electorate. Policy bootstrap, node vote locks, and authenticated history and
+roster validation are still needed for step 3.
 The [recovery design](identity-recovery.md) specifies which authority can
 recover an owner, certify a cutover, and deliver history keys.
 [Recovery decision](adr/0028-owner-key-recovery.md)
@@ -31,7 +34,7 @@ recover an owner, certify a cutover, and deliver history keys.
 | Step | Work | Exit criteria |
 |---|---|---|
 | 1 | Verify a detached stable owner ID, signed key history, and recovery enrollment | Implemented and tested. Records bind the predecessor, replacement keys, and suite. Enrolled recovery retires a compromised key without its signature. Tests cover replay, rollback, competing successors, and recovery policy changes |
-| 2 | Persist verified key history and notify contacts without a shared channel | Journal restart, peer binding retirement, interrupted transfer, and proof delivery through a local relay without a shared channel pass. Add durable daemon contact pairing and reject new delegations from retired keys |
+| 2 | Persist verified key history and notify contacts without a shared channel | Journal restart, peer binding retirement, interrupted transfer, proof delivery through a local relay without a shared channel, configured daemon pairing, and local rejection of fresh delegations signed by retired keys pass |
 | 3 | Specify and implement channel migration policy and certificates for legacy groups, permanent seats, and recovered owners | An authenticated electorate certifies one successor and one history boundary. Test competing proposals, a compromised signer, a partition, and a missing quorum |
 | 4 | Link group and direct predecessors and successors. Apply a certified cutoff and fresh epochs | Peers converge after restart and delayed delivery. Accepted late history stays readable. Upgraded peers refuse new writes to the predecessor. Retired keys cannot open the first successor epoch |
 | 5 | Restore entitled history keys from a trusted archive or an authorized peer | Report missing epochs. A new successor member gains no predecessor access. Envelopes and attachment ciphertext, IDs, and signatures stay byte-for-byte intact |

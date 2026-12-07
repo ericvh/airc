@@ -184,6 +184,14 @@ pub struct PeerAddr {
 }
 
 impl PeerAddr {
+    /// Checks the endpoint key, relay URLs, and advertised socket addresses.
+    pub fn validate(&self) -> Result<(), Error> {
+        if let Some(unusable) = self.direct.iter().find(|addr| !usable(addr)) {
+            return Err(Error::Address(unusable.to_string()));
+        }
+        self.to_iroh().map(drop)
+    }
+
     fn to_iroh(&self) -> Result<EndpointAddr, Error> {
         let mut addr = EndpointAddr::new(endpoint_id(&self.peer)?);
         for relay in &self.relays {
@@ -204,6 +212,10 @@ impl PeerAddr {
     }
 }
 
+fn usable(addr: &SocketAddr) -> bool {
+    addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast()
+}
+
 fn relay_url(url: &str) -> Result<RelayUrl, Error> {
     url.parse().map_err(|_| Error::Address(url.to_owned()))
 }
@@ -217,13 +229,36 @@ fn endpoint_id(peer: &PeerId) -> Result<EndpointId, Error> {
     EndpointId::from_bytes(bytes).map_err(|_| Error::PeerId)
 }
 
+#[derive(Default)]
+struct AddressBook {
+    advertised: HashMap<EndpointId, EndpointAddr>,
+    private: HashMap<EndpointId, EndpointAddr>,
+}
+
+impl AddressBook {
+    fn contains(&self, peer: &EndpointId) -> bool {
+        self.advertised.contains_key(peer) || self.private.contains_key(peer)
+    }
+
+    fn route(&self, peer: &EndpointId) -> Option<EndpointAddr> {
+        match (self.advertised.get(peer), self.private.get(peer)) {
+            (Some(public), Some(private)) => Some(EndpointAddr::from_parts(
+                *peer,
+                public.addrs.union(&private.addrs).cloned(),
+            )),
+            (Some(addr), None) | (None, Some(addr)) => Some(addr.clone()),
+            (None, None) => None,
+        }
+    }
+}
+
 struct Shared {
     endpoint: Endpoint,
     /// One connection per peer, used for sending. Datagrams are received on
     /// every connection, including ones not listed here.
     connections: Mutex<HashMap<EndpointId, Connection>>,
     /// Addresses given by the application.
-    addresses: Mutex<HashMap<EndpointId, EndpointAddr>>,
+    addresses: Mutex<AddressBook>,
     inbox: mpsc::Sender<Datagram>,
     limits: Limits,
     share_known_peers: bool,
@@ -236,10 +271,10 @@ impl Shared {
     /// with endpoints the application did not name.
     ///
     /// A connection this endpoint opened, and one with an endpoint given
-    /// to [`Transport::add_peer`], is bounded per endpoint only. Unknown
+    /// an application address book, is bounded per endpoint only. Unknown
     /// endpoints can therefore not take the places of chosen peers.
     fn admit(&self, remote: EndpointId, outbound: bool) -> Option<bool> {
-        let named = outbound || self.addresses.lock().expect("lock").contains_key(&remote);
+        let named = outbound || self.addresses.lock().expect("lock").contains(&remote);
         let mut live = self.live.lock().expect("lock");
         let held = live.per_peer.get(&remote).copied().unwrap_or(0);
         if held >= self.limits.max_connections_per_peer
@@ -341,8 +376,7 @@ impl Shared {
             .addresses
             .lock()
             .expect("lock")
-            .get(&remote)
-            .cloned()
+            .route(&remote)
             .unwrap_or_else(|| EndpointAddr::new(remote));
         self.dial(addr).await
     }
@@ -483,19 +517,45 @@ impl Transport {
             .addresses
             .lock()
             .expect("lock")
+            .advertised
             .insert(addr.id, addr);
         Ok(())
     }
 
-    /// Whether this endpoint was explicitly added by address.
-    pub fn has_address(&self, peer: &PeerId) -> bool {
+    /// Adds a route for dialing that is withheld from peer discovery.
+    pub fn add_private_peer(&self, addr: &PeerAddr) -> Result<(), Error> {
+        let addr = addr.to_iroh()?;
+        self.shared
+            .addresses
+            .lock()
+            .expect("lock")
+            .private
+            .insert(addr.id, addr);
+        Ok(())
+    }
+
+    /// All explicitly configured address hints for this endpoint.
+    pub fn configured_address(&self, peer: &PeerId) -> Option<PeerAddr> {
+        let id = endpoint_id(peer).ok()?;
+        let addr = self.shared.addresses.lock().expect("lock").route(&id)?;
+        Some(PeerAddr::from_iroh(&addr))
+    }
+
+    /// Whether this endpoint has a regular address eligible for discovery.
+    pub fn has_public_address(&self, peer: &PeerId) -> bool {
         endpoint_id(peer).is_ok_and(|id| {
             self.shared
                 .addresses
                 .lock()
                 .expect("lock")
+                .advertised
                 .contains_key(&id)
         })
+    }
+
+    /// Whether this endpoint was explicitly added by address.
+    pub fn has_address(&self, peer: &PeerId) -> bool {
+        endpoint_id(peer).is_ok_and(|id| self.shared.addresses.lock().expect("lock").contains(&id))
     }
 
     /// Endpoints with an open connection.

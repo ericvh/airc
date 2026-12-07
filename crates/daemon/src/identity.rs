@@ -6,10 +6,13 @@
 use std::fs;
 use std::io;
 
-use airc_crypto::{KemPublicKey, PublicKey, Registry};
+use airc_crypto::{KemPublicKey, OsEntropy, PublicKey, Registry};
+use airc_net::PeerId;
+use airc_node::Node;
 use airc_proto::{ChannelId, ChannelScope, Delegation, ParticipantKind, Signed, verify_chain};
 
-use crate::state::{Error, Keys, Paths};
+use crate::server::owner_contacts::Pairings;
+use crate::state::{Error, Journal, Keys, Paths, io_at};
 use crate::text;
 
 /// The public side of a state directory's identity.
@@ -94,6 +97,10 @@ pub fn delegate(
     let issuer = registry
         .get(keys.identity.suite)?
         .sig_public(&keys.identity)?;
+    let mut chain = stored_chain(paths)?;
+    let authority = owner_authority(paths)?;
+    verify_current(&authority, &chain, &issuer, now_ms)?;
+    verify_current(&authority, &[], subject, now_ms)?;
     let link = Delegation {
         issuer,
         subject: subject.clone(),
@@ -108,19 +115,47 @@ pub fn delegate(
         not_after_ms: terms.not_after_ms,
         sub: false,
     };
-    let mut chain = stored_chain(paths)?;
     chain.push(Signed::seal(&link, &keys.identity, &registry).map_err(chain_error)?);
     verify_chain(&chain, subject, None, now_ms, &registry).map_err(chain_error)?;
     Ok(chain)
 }
 
-/// Stores `chain` as this identity's delegation, after checking that it
-/// ends at this identity and is valid at `now_ms`. Replaces an earlier one.
-/// A running daemon uses it after `identity_reload` or a restart.
+/// Adopts a delegation while the daemon is stopped. The directory lock
+/// covers reading pinned owner evidence and replacing the chain. A running
+/// daemon exposes the same policy through the local adoption request.
 pub fn adopt(paths: &Paths, chain: &[Signed<Delegation>], now_ms: u64) -> Result<Identity, Error> {
-    let registry = Registry::default();
     let public = Keys::public(paths)?.identity;
-    verify_chain(chain, &public, None, now_ms, &registry).map_err(chain_error)?;
+    let lock = paths.dir.join("daemon.lock");
+    let _lock = crate::local::claim_daemon(paths).map_err(io_at(&lock))?;
+    // A daemon from before directory locking can still own its listener.
+    if crate::local::connect_blocking(paths).is_ok() {
+        return Err(io_at(&lock)(io::ErrorKind::AddrInUse.into()));
+    }
+    verify_current(&owner_authority(paths)?, chain, &public, now_ms)?;
     crate::state::replace(&paths.delegation(), text::delegation(chain).as_bytes())?;
     load(paths, now_ms)
+}
+
+fn owner_authority(paths: &Paths) -> Result<Node, Error> {
+    let mut authority = Node::new(
+        Registry::default(),
+        PeerId(Vec::new()),
+        airc_proto::TransportKind::InMemory,
+        Box::new(OsEntropy),
+    );
+    Journal::restore_owner_evidence(paths, &mut authority)?;
+    Pairings::load(paths)?.restore_pins(&mut authority)?;
+    Ok(authority)
+}
+
+fn verify_current(
+    authority: &Node,
+    chain: &[Signed<Delegation>],
+    subject: &PublicKey,
+    now_ms: u64,
+) -> Result<(), Error> {
+    authority
+        .verify_current_delegation(chain, subject, None, now_ms)
+        .map(drop)
+        .map_err(|error| Error::Delegation(error.to_string()))
 }

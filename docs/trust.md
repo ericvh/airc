@@ -37,8 +37,14 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **A reader can disclose.** Any identity that holds a key can forward what it decrypts.
 - **Observer seats are permanent.** Only the current observer can move its
   seat to a consenting successor. Ending observation takes a new channel.
-- **Delegations** are checked when a grant is written, at the grant's timestamp. Expiry prevents new grants and does not end existing memberships; that takes a revoke in each channel. There is no global revocation list.
-- **Owner-wide key recovery** is [proposed](identity-recovery.md). The current protocol supports rotation within a group with the former and replacement keys.
+- **Delegations** in channel history are verified at the grant's timestamp.
+  Live checks also refuse keys retired or disputed in a pinned owner history.
+  Existing memberships remain governed by the channel ACL.
+  [Live delegation checks](identity-recovery.md#live-delegations)
+- **Owner key recovery** can retire a signing key for peers that have pinned
+  the owner's verified history. Channel-wide cutover is planned. A group
+  seat can already rotate with the former and replacement keys.
+  [Recovery design](identity-recovery.md)
 - **Sub-identities are not rate-limited.** No rule bounds how often a member admits or renews them: timestamps are untrusted, so peers could not agree on a rate. The count per member and the owner's quota are the bounds.
 - **A sub-identity's expiry needs a running node.** The removal at the end of its lifetime is written by a node of its issuer, its owner, or an admin. While none runs, it stays a member.
 - **A sub-identity holds the channel's keys.** Its subscriptions select what is transferred to it; they are no access boundary. Earlier content stays unreadable because its keys are never wrapped to it.

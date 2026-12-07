@@ -87,6 +87,7 @@ fn changes_local_state(request: &Request) -> bool {
             | Request::SubchannelSubscribe { .. }
             | Request::ChannelRetain { .. }
             | Request::IdentityReload
+            | Request::IdentityAdopt { .. }
             | Request::ProfileSet { .. }
             | Request::ProfileStatus { .. }
     )

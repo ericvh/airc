@@ -16,7 +16,7 @@ pub mod settings;
 pub mod state;
 pub mod text;
 
-pub use server::{Error, Options, run};
+pub use server::{Error, Options, check_owner_contacts, run};
 
 /// Registers process shutdown handlers. Await the result for an interrupt,
 /// or for termination on a Unix host.

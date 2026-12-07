@@ -6,6 +6,7 @@
 use airc_crypto::{Digest, KemPublicKey, PublicKey, SuiteId};
 use airc_net::PeerId;
 use airc_net::iroh::PeerAddr;
+use airc_proto::owner::OwnerId;
 use airc_proto::{
     ChannelId, Delegation, IdemKey, MsgId, QuorumProposal, QuorumStatement, Signed, decode_strict,
     encode,
@@ -131,6 +132,16 @@ pub fn quorum_statement(statement: &Signed<QuorumStatement>) -> String {
 /// The canonical preimage of a quorum candidate ID.
 pub fn quorum_proposal(proposal: &QuorumProposal) -> String {
     token("quorum-proposal", proposal)
+}
+
+/// A stable owner enrollment ID.
+pub fn owner(id: &OwnerId) -> String {
+    token("owner", id)
+}
+
+/// Parses an owner ID independently of its signed history.
+pub fn parse_owner(text: &str) -> Option<OwnerId> {
+    parse("owner", text)
 }
 
 /// How to reach an endpoint.

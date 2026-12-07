@@ -9,7 +9,11 @@ use airc_proto::owner::{
     OwnerChange, OwnerEndorsement, OwnerExchange, OwnerId, OwnerKeys, OwnerLink, OwnerRecord,
     OwnerRecordId, RecoveryLink, RecoveryPolicy, VerifiedOwnerHistory,
 };
-use airc_proto::{Content, Error, IdemKey, Signed, TransportBinding, TransportKind, Wire, limits};
+use airc_proto::{
+    AclOp, Body, ChannelScope, Content, Delegation, Error, Grant, HistoryAccess, IdemKey,
+    KeyUpdate, ParticipantKind, Role, Rotation, Signed, TransportBinding, TransportKind, Wire,
+    limits,
+};
 
 struct Identity {
     secret: SecretKey,
@@ -950,5 +954,263 @@ fn pin_and_canonical_public_keys_are_required() {
     assert_eq!(
         fixture.verify(&[rotate]),
         Err(Error::Crypto(airc_crypto::Error::InvalidKey))
+    );
+}
+
+impl Enrollment {
+    fn delegated(&self, issuer: &Identity, subject: &Identity) -> Signed<Delegation> {
+        let link = Delegation {
+            issuer: issuer.keys.signing.clone(),
+            subject: subject.keys.signing.clone(),
+            kind: ParticipantKind::Human,
+            may_delegate: true,
+            channels: ChannelScope::Any,
+            not_before_ms: 0,
+            not_after_ms: None,
+            sub: false,
+        };
+        Signed::seal(&link, &issuer.secret, &self.registry).unwrap()
+    }
+
+    fn recovered(&self, next: &Identity) -> [OwnerRecord; 2] {
+        let proof = self.recovery(&self.verify(&[]).unwrap(), next);
+        [
+            self.root.clone(),
+            sign(
+                &proof,
+                [&self.offline[0], &self.offline[1], next],
+                &self.registry,
+            ),
+        ]
+    }
+}
+
+#[test]
+fn retired_delegations_cannot_create_grants_but_existing_grants_replay() {
+    let fixture = Enrollment::new();
+    let admin = fixture.classic(70);
+    let old_delegate = fixture.classic(71);
+    let candidate = fixture.classic(72);
+    let active_owner = fixture.classic(73);
+    let chain = [fixture.delegated(&fixture.owner, &old_delegate)];
+    let stale = [fixture.delegated(&fixture.owner, &candidate)];
+    let active = [fixture.delegated(&active_owner, &candidate)];
+    let mut node = contact_replica();
+    let restore_identity = |node: &mut Node| {
+        node.add_identity(admin.secret.clone(), admin.kem.clone(), &[], 1)
+            .unwrap();
+        node.add_identity(
+            old_delegate.secret.clone(),
+            old_delegate.kem.clone(),
+            &chain,
+            1,
+        )
+        .unwrap();
+    };
+    restore_identity(&mut node);
+    let by = &admin.keys.signing;
+    let channel = node
+        .create_channel(by, "Delegation authority", &[], IdemKey([80; 16]), 1)
+        .unwrap();
+    let grant = |node: &mut Node, subject: &Identity, chain: &[Signed<Delegation>], idem, now| {
+        node.grant(
+            by,
+            &channel,
+            airc_node::MemberAdmission {
+                subject: &subject.keys.signing,
+                kem_key: &subject.keys.encapsulation,
+                chain,
+                role: Role::Writer,
+                history: HistoryAccess::Full,
+            },
+            idem,
+            now,
+        )
+    };
+    let retry = IdemKey([81; 16]);
+    let prior = grant(&mut node, &old_delegate, &chain, retry, 2).unwrap();
+    let message = node
+        .send(
+            &old_delegate.keys.signing,
+            &channel,
+            Content::text("History remains readable"),
+            None,
+            IdemKey([82; 16]),
+            3,
+        )
+        .unwrap();
+    let history = node.take_stored();
+    let recovered = fixture.recovered(&active_owner);
+    node.pin_owner(fixture.pin.clone(), &recovered).unwrap();
+    node.take_stored();
+
+    assert_eq!(
+        grant(&mut node, &old_delegate, &chain, retry, 4).unwrap(),
+        prior
+    );
+    assert!(matches!(
+        grant(&mut node, &candidate, &stale, IdemKey([83; 16]), 4),
+        Err(airc_node::Error::UnavailableSigner)
+    ));
+    let raw = Body::Acl(AclOp::Grant(Grant {
+        subject: candidate.keys.signing.clone(),
+        chain: stale.to_vec(),
+        role: Role::Writer,
+        history: HistoryAccess::Full,
+        kem_key: candidate.keys.encapsulation.clone(),
+        keys: KeyUpdate::default(),
+    }));
+    assert!(matches!(
+        node.author(by, &channel, raw, None, 4),
+        Err(airc_node::Error::UnavailableSigner)
+    ));
+    assert!(node.take_stored().is_empty());
+    assert!(!node.has_member(&channel, &candidate.keys.signing));
+    grant(&mut node, &candidate, &active, IdemKey([83; 16]), 4).unwrap();
+
+    let mut restarted = contact_replica();
+    restore_identity(&mut restarted);
+    restarted
+        .pin_owner(fixture.pin.clone(), &recovered)
+        .unwrap();
+    for record in history {
+        restarted.restore(record).unwrap();
+    }
+    assert!(restarted.has_member(&channel, &old_delegate.keys.signing));
+    assert!(restarted.valid_ids(&channel).unwrap().contains(&message));
+    assert!(
+        restarted
+            .read(by, &channel, 0, 10)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.id == message)
+    );
+    assert!(matches!(
+        grant(&mut restarted, &candidate, &stale, IdemKey([83; 16]), 5),
+        Err(airc_node::Error::UnavailableSigner)
+    ));
+}
+
+#[test]
+fn retirement_checks_cover_intermediate_keys_and_fresh_helper_authority() {
+    let fixture = Enrollment::new();
+    let root = &fixture.owner;
+    let sponsor = fixture.classic(74);
+    let delegate = fixture.classic(75);
+    let successor = fixture.classic(76);
+    let mut node = contact_replica();
+    let issuer = node
+        .add_identity(root.secret.clone(), root.kem.clone(), &[], 1)
+        .unwrap();
+    let channel = node
+        .create_channel(&issuer, "Helper retirement", &[], IdemKey([84; 16]), 1)
+        .unwrap();
+    let (direct, _) = node
+        .dm(
+            &issuer,
+            &sponsor.keys.signing,
+            Some(&sponsor.keys.encapsulation),
+            Content::text("Existing direct epoch"),
+            IdemKey([89; 16]),
+            1,
+        )
+        .unwrap();
+    let helper = fixture.classic(77);
+    let admission = |identity: &Identity| airc_node::SubIdentityAdmission {
+        secret: identity.secret.clone(),
+        kem_secret: identity.kem.clone(),
+        kind: ParticipantKind::Agent,
+        role: Role::Reader,
+        lifetime_ms: 60_000,
+    };
+    let key = IdemKey([85; 16]);
+    let held = node
+        .admit_sub(&issuer, &channel, admission(&helper), key, 2)
+        .unwrap();
+    node.pin_owner(fixture.pin.clone(), &fixture.recovered(&successor))
+        .unwrap();
+    node.take_stored();
+
+    assert!(matches!(
+        node.author(
+            &issuer,
+            &direct,
+            Body::Acl(AclOp::Rekey(KeyUpdate {
+                fresh: true,
+                wraps: Vec::new()
+            })),
+            None,
+            3,
+        ),
+        Err(airc_node::Error::UnavailableSigner)
+    ));
+    let via_retired = [
+        fixture.delegated(&sponsor, root),
+        fixture.delegated(root, &delegate),
+    ];
+    assert!(matches!(
+        node.verify_current_delegation(&via_retired, &delegate.keys.signing, Some(&channel), 3),
+        Err(airc_node::Error::UnavailableSigner)
+    ));
+    assert!(matches!(
+        node.add_identity(
+            delegate.secret.clone(),
+            delegate.kem.clone(),
+            &via_retired,
+            3
+        ),
+        Err(airc_node::Error::UnavailableSigner)
+    ));
+    assert!(matches!(
+        node.request_join(&issuer, &PeerId(vec![1]), &channel, [0; 16], 3),
+        Err(airc_node::Error::UnavailableSigner)
+    ));
+    assert!(matches!(
+        node.admit_sub(
+            &issuer,
+            &channel,
+            admission(&delegate),
+            IdemKey([86; 16]),
+            3
+        ),
+        Err(airc_node::Error::UnavailableSigner)
+    ));
+    assert!(matches!(
+        node.renew_sub(
+            &issuer,
+            &channel,
+            &held.subject,
+            60_000,
+            IdemKey([87; 16]),
+            3
+        ),
+        Err(airc_node::Error::UnavailableSigner)
+    ));
+    assert!(matches!(
+        node.rotation_proof(&issuer, &channel, &delegate.keys.signing, 3),
+        Err(airc_node::Error::UnavailableSigner)
+    ));
+    let rotation = Signed::seal(
+        &Rotation {
+            channel: channel.clone(),
+            former: issuer.clone(),
+            replacement: delegate.keys.signing.clone(),
+            replacement_kem: delegate.keys.encapsulation.clone(),
+            replacement_chain: via_retired.to_vec(),
+        },
+        &delegate.secret,
+        &fixture.registry,
+    )
+    .unwrap();
+    assert!(matches!(
+        node.rotate_identity(&issuer, &channel, rotation, IdemKey([88; 16]), 3),
+        Err(airc_node::Error::UnavailableSigner)
+    ));
+    assert!(node.has_member(&channel, &held.subject));
+    assert!(node.take_stored().is_empty());
+    assert_eq!(
+        node.admit_sub(&issuer, &channel, admission(&helper), key, 3)
+            .unwrap(),
+        held
     );
 }

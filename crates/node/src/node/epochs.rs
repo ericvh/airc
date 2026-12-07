@@ -81,6 +81,7 @@ impl Node {
         {
             return Ok(());
         }
+        self.require_current_direct_parties(me, to)?;
         let to_kem = match to_kem {
             Some(key) => key.clone(),
             None => self.kem_of(to).ok_or(Error::UnconfirmedKey)?,

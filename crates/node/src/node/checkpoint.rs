@@ -71,6 +71,14 @@ type Snapshot = State<
     BTreeMap<(ChannelId, IdemKey), Retention>,
 >;
 
+fn decode_checkpoint_state(state: &[u8]) -> crate::Result<(Snapshot, SavedContacts)> {
+    match state.first().copied() {
+        Some(VERSION_WITH_ROWS) => Ok((decode_strict(state)?, SavedContacts::new())),
+        Some(VERSION) => Ok(decode_strict(state)?),
+        _ => Err(airc_proto::Error::Invalid("incompatible replica checkpoint").into()),
+    }
+}
+
 impl Node {
     /// Encodes replica indexes and every held signed envelope, excluding
     /// local secret keys, decrypted bodies, and transient network state.
@@ -141,6 +149,17 @@ impl Node {
         })
     }
 
+    /// Restores only the pinned histories in trusted local checkpoint state.
+    /// A caller doing a local authority check needs neither entry rows nor
+    /// decryption keys. Subsequent owner history records can be replayed
+    /// through `restore`.
+    pub fn restore_owner_checkpoint(&mut self, state: &[u8]) -> crate::Result<()> {
+        let (_, owners) = decode_checkpoint_state(state)?;
+        self.contacts = Contacts::restore(owners, &self.registry)?;
+        self.refresh_contact_bindings();
+        Ok(())
+    }
+
     /// Loads this node's trusted local checkpoint after adding its identities
     /// and before restoring records appended since the checkpoint.
     pub fn restore_checkpoint(&mut self, checkpoint: &Checkpoint) -> crate::Result<()> {
@@ -148,14 +167,7 @@ impl Node {
         if !checkpoint.removed.is_empty() {
             return Err(incompatible().into());
         }
-        let (mut snapshot, owners): (Snapshot, SavedContacts) =
-            match checkpoint.state.first().copied() {
-                Some(VERSION_WITH_ROWS) => {
-                    (decode_strict(&checkpoint.state)?, SavedContacts::new())
-                }
-                Some(VERSION) => decode_strict(&checkpoint.state)?,
-                _ => return Err(incompatible().into()),
-            };
+        let (mut snapshot, owners) = decode_checkpoint_state(&checkpoint.state)?;
         if snapshot.mailbox != self.mailbox {
             return Err(incompatible().into());
         }

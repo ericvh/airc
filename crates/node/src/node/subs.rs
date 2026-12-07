@@ -4,7 +4,7 @@
 use airc_crypto::{KemSecretKey, PublicKey, SecretKey};
 use airc_proto::{
     AclOp, Body, ChannelId, ChannelScope, Delegation, Dependent, HistoryAccess, IdemKey, MsgId,
-    ParticipantKind, Role, Signed, limits, verify_chain,
+    ParticipantKind, Role, Signed, limits,
 };
 
 use super::{Error, Node};
@@ -108,8 +108,12 @@ impl Node {
         };
         let mut chain = local.chain.clone();
         chain.push(Signed::seal(&link, &local.secret, &self.registry)?);
-        verify_chain(&chain, subject, Some(channel), now_ms, &self.registry)
-            .map_err(|_| Error::SubLimit("the issuer's delegation does not permit it"))?;
+        self.require_current_signer(me)?;
+        self.verify_current_delegation(&chain, subject, Some(channel), now_ms)
+            .map_err(|error| match error {
+                Error::UnavailableSigner => error,
+                _ => Error::SubLimit("the issuer's delegation does not permit it"),
+            })?;
         Ok((chain, expires_ms))
     }
 

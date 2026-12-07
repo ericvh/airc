@@ -28,6 +28,7 @@ source: crates/cli/tests/cli/output.rs
     "channel_rotate": "Written",
     "contract_declare": "Written",
     "contract_list": "{contracts: [Contract]}",
+    "identity_adopt": "Status",
     "identity_reload": "Status",
     "identity_rotation_proof": "RotationOffer",
     "lease_release": "Written",
@@ -316,6 +317,24 @@ source: crates/cli/tests/cli/output.rs
         },
         "required": [
           "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Verifies and stores the daemon identity's delegation. Result: [`Status`].",
+        "properties": {
+          "delegation": {
+            "description": "Signed delegation-chain token for this daemon's identity.",
+            "type": "string"
+          },
+          "op": {
+            "const": "identity_adopt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "delegation"
         ],
         "type": "object"
       },
