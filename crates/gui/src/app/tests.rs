@@ -2,14 +2,17 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use airc_daemon::{
-    api::{Invite, Status, Written},
+    api::{self, Invite, Request, Status, Written},
     identity::{self, Terms},
     state::Keys,
 };
 use airc_proto::ParticipantKind;
-use egui::{Key, Modifiers};
+use egui::{Id, Key, Modifiers};
 
-use super::*;
+use crate::attachment::Destination;
+use crate::daemon::{Anchor, Stream};
+use crate::panels::{self, Scope};
+use crate::theme::short;
 
 const CONVERSATION_LEFT: f32 = 300.0;
 

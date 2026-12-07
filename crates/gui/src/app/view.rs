@@ -1,0 +1,713 @@
+//! Workspace layout and panel rendering.
+
+use airc_daemon::api::Role;
+use egui::{Align, Context, Id, Layout, Panel, RichText, Ui};
+
+use crate::attachment::Destination;
+use crate::composer;
+use crate::daemon::{Anchor, Detail, Stream};
+use crate::dialog::{Content, InviteForm, SubEdit};
+use crate::icons::Icon;
+use crate::identifiers;
+use crate::message;
+use crate::panels::{self, NavAction};
+use crate::person;
+use crate::previews;
+use crate::service::PaneAction;
+use crate::theme::{
+    self, ACCENT, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal,
+};
+
+use super::{Chat, actions::Action};
+
+impl Chat {
+    pub(super) fn paint_workspace(&mut self, ui: &mut Ui, ctx: &Context) -> Vec<Action> {
+        let mut actions = Vec::new();
+        self.top_bar(ui, &mut actions);
+        let width = ctx.content_rect().width();
+        self.left_navigation(ui, width, &mut actions);
+        let wide_inspector = width >= 1020.0;
+        let person = self.app.person.is_some();
+        if person && width >= 900.0 {
+            Panel::right("person")
+                .exact_size(300.0)
+                .resizable(false)
+                .frame(theme::panel(SIDEBAR, 13, 12))
+                .show(ui, |ui| self.person_pane(ui, &mut actions));
+        }
+        // The profile pane takes the place of the thread and the details
+        // while it is open.
+        if !person && self.app.thread.is_some() && width >= 900.0 {
+            Panel::right("conversation-thread")
+                .default_size((width * 0.32).clamp(320.0, 410.0))
+                .size_range(300.0..=width * 0.5)
+                .frame(theme::panel(BACKGROUND, 10, 8))
+                .show(ui, |ui| self.thread_panel(ui, &mut actions));
+        }
+        if !person && self.app.thread.is_none() && self.app.details_open && wide_inspector {
+            Panel::right("details")
+                .exact_size(275.0)
+                .resizable(false)
+                .frame(theme::panel(SIDEBAR, 13, 12))
+                .show(ui, |ui| self.inspector(ui, &mut actions));
+        }
+        egui::CentralPanel::default()
+            .frame(theme::panel(BACKGROUND, 0, 0))
+            .show(ui, |ui| {
+                self.conversation(ui, &mut actions);
+            });
+        if person && width < 900.0 {
+            egui::Window::new("Profile")
+                .id(Id::unique("floating-person"))
+                .title_bar(false)
+                .default_width(300.0)
+                .default_height((ctx.content_rect().height() - 96.0).max(360.0))
+                .anchor(egui::Align2::RIGHT_TOP, [-12.0, 50.0])
+                .show(ctx, |ui| self.person_pane(ui, &mut actions));
+        }
+        if !person && self.app.thread.is_some() && width < 900.0 {
+            egui::Window::new("Thread")
+                .id(Id::unique("floating-thread"))
+                .title_bar(false)
+                .default_width((width - 90.0).clamp(285.0, 425.0))
+                .default_height((ctx.content_rect().height() - 96.0).max(360.0))
+                .anchor(egui::Align2::RIGHT_TOP, [-12.0, 50.0])
+                .show(ctx, |ui| self.thread_panel(ui, &mut actions));
+        }
+        if !person && self.app.thread.is_none() && self.app.details_open && !wide_inspector {
+            egui::Window::new("Channel details")
+                .id(Id::unique("floating-inspector"))
+                .title_bar(false)
+                .default_width(292.0)
+                .default_height(420.0)
+                .anchor(egui::Align2::RIGHT_TOP, [-12.0, 61.0])
+                .show(ctx, |ui| self.inspector(ui, &mut actions));
+        }
+
+        let pending = self.app.pending_write.is_some();
+        if let (Some(pane), Some(workspace)) = (&mut self.app.profile, &self.app.workspace)
+            && let Some(action) = pane.show(
+                ctx,
+                workspace,
+                self.app.own_face.as_ref().map(|(_, face)| face),
+                &self.preferences,
+                pending,
+            )
+        {
+            actions.push(Action::Profile(action));
+        }
+        if let Some(dialog) = &mut self.app.modal
+            && let Some(action) = dialog.show(ctx, pending)
+        {
+            actions.push(Action::DialogAction(action));
+        }
+        if let Some(pane) = &mut self.app.daemon {
+            let status = self
+                .app
+                .workspace
+                .as_ref()
+                .map(|workspace| &workspace.identity);
+            match pane.show(ctx, status, self.app.online) {
+                Some(PaneAction::Close) => actions.push(Action::CloseDaemon),
+                Some(PaneAction::Reconnect) => actions.push(Action::Reconnect),
+                None => {}
+            }
+        }
+        if self.app.modal.is_none()
+            && self.app.profile.is_none()
+            && self.app.daemon.is_none()
+            && let Some(action) = self.app.finder.show(ctx, self.app.pending_jump.is_some())
+        {
+            actions.push(Action::Finder(action));
+        }
+        actions
+    }
+
+    fn left_navigation(&mut self, ui: &mut Ui, width: f32, actions: &mut Vec<Action>) {
+        Panel::left("workspace-rail")
+            .exact_size(panels::RAIL_WIDTH)
+            .resizable(false)
+            .frame(theme::panel(RAIL, 6, 9))
+            .show(ui, |ui| {
+                if let Some(action) = panels::rail(
+                    ui,
+                    (!self.app.later.open).then_some(self.app.scope),
+                    self.app.sidebar.unread(),
+                    (
+                        self.app.finder.showing_mentions(),
+                        self.app.finder.unread_mentions(),
+                    ),
+                    (self.app.later.open, self.app.later.due()),
+                    self.app.online,
+                    self.app.workspace.as_ref().map(|workspace| {
+                        (
+                            workspace.identity.identity.as_str(),
+                            workspace
+                                .profile
+                                .card
+                                .as_ref()
+                                .map(|card| card.display_name.as_str()),
+                        )
+                    }),
+                ) {
+                    actions.push(Action::Rail(action));
+                }
+            });
+        Panel::left("channels")
+            .exact_size(if width < 860.0 { 186.0 } else { 237.0 })
+            .resizable(false)
+            .frame(theme::panel(SIDEBAR, 10, 13))
+            .show(ui, |ui| {
+                if self.app.later.open {
+                    ui.label(RichText::new("Later").strong().size(18.0));
+                    ui.add_space(10.0);
+                    let labels = crate::later::Labels {
+                        channels: self
+                            .app
+                            .workspace
+                            .as_ref()
+                            .map_or(&[][..], |workspace| workspace.channels.as_slice()),
+                        dms: &self.app.dm_labels,
+                        names: &self.app.names,
+                    };
+                    if let Some(action) = self.app.later.show(ui, &labels) {
+                        actions.push(Action::Later(action));
+                    }
+                    return;
+                }
+                panels::sidebar_title(ui, self.app.scope);
+                if panels::filter_field(
+                    ui,
+                    &mut self.app.filter,
+                    self.app.modal.is_none() && !self.app.finder.open,
+                ) {
+                    self.app.rebuild_sidebar();
+                }
+                ui.add_space(11.0);
+                if let Some(action) = self.app.sidebar.show(
+                    ui,
+                    self.app.stream.as_ref(),
+                    !self.app.filter.trim().is_empty(),
+                ) {
+                    actions.push(Action::Navigation(action));
+                }
+            });
+    }
+
+    fn person_pane(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let Some(view) = &self.app.person else {
+            return;
+        };
+        let face = view
+            .profile
+            .as_ref()
+            .and_then(|profile| profile.card.as_ref())
+            .and_then(|card| card.avatar.as_ref())
+            .filter(|_| self.preferences.pictures)
+            .and_then(|avatar| self.app.faces.get(&avatar.token));
+        if let Some(action) = person::pane(ui, view, face) {
+            actions.push(Action::Person(action));
+        }
+    }
+
+    fn thread_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let can_write = self.app.can_write();
+        let people = self.app.people();
+        if let Some(thread) = &mut self.app.thread {
+            let draft = thread.root.as_ref().map(|root| {
+                self.app
+                    .drafts
+                    .entry(Destination {
+                        stream: thread.key.stream.clone(),
+                        reply_to: Some(root.clone()),
+                    })
+                    .or_default()
+            });
+            if let Some(action) = thread.show(
+                ui,
+                &self.app.names,
+                &people,
+                draft,
+                can_write,
+                self.app.pending_write.is_some(),
+                &mut self.app.previews,
+            ) {
+                actions.push(Action::Thread(action));
+            }
+        }
+    }
+
+    fn top_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        // On macOS the window has no title bar: its controls sit at the
+        // toolbar's left edge.
+        let margin = if cfg!(target_os = "macos") { 4 } else { 7 };
+        Panel::top("toolbar")
+            .frame(theme::panel(TOOLBAR, 14, margin))
+            .show(ui, |ui| {
+                let bar = ui.max_rect().expand2(egui::vec2(14.0, f32::from(margin)));
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 26.0),
+                    egui::Sense::hover(),
+                );
+                // Empty toolbar moves and zooms the window, as a title bar
+                // would. Controls added after it take their own clicks.
+                let sense = if cfg!(target_os = "macos") {
+                    egui::Sense::click_and_drag()
+                } else {
+                    egui::Sense::hover()
+                };
+                let handle = ui.interact(bar, Id::unique("toolbar-drag"), sense);
+                if handle.drag_started_by(egui::PointerButton::Primary) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                if handle.double_clicked() {
+                    let zoomed = ui.input(|input| input.viewport().maximized == Some(true));
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Maximized(!zoomed));
+                }
+                if crate::discovery::search_button(
+                    ui,
+                    rect,
+                    self.app.modal.is_none() && !self.app.finder.open,
+                ) {
+                    actions.push(Action::OpenSearch);
+                }
+                // The status button ends short of the window's edge.
+                let status = rect.with_max_x(rect.max.x - 6.0);
+                if panels::status(ui, status, self.app.online) {
+                    actions.push(Action::Daemon);
+                }
+            });
+    }
+
+    fn inspector(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let (loading, error) = match self.app.inspector.tab {
+            Detail::Members => (self.group_poll.busy, self.app.group_error.as_deref()),
+            _ => (
+                self.detail_poll.busy || self.app.details.is_none(),
+                self.app.detail_error.as_deref(),
+            ),
+        };
+        if let Some(action) = self.app.inspector.show(ui, loading, error) {
+            actions.push(Action::Info(action));
+        }
+    }
+
+    fn conversation(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(stream) = self.app.stream.clone() else {
+            if self.app.connection_error.is_some() {
+                panels::empty(
+                    ui,
+                    "The daemon is offline",
+                    "Start the daemon to open your workspace.",
+                );
+                ui.add_space(10.0);
+                ui.vertical_centered(|ui| {
+                    if ui.button("Show daemon").clicked() {
+                        actions.push(Action::Daemon);
+                    }
+                });
+            } else if self.app.online {
+                panels::empty(
+                    ui,
+                    "Open a conversation",
+                    "Create a channel or join with an invitation.",
+                );
+                ui.add_space(14.0);
+                let (create, join) =
+                    panels::centered_actions(ui, "Create channel", "Join a channel");
+                if create {
+                    actions.push(Action::Navigation(NavAction::Create));
+                }
+                if join {
+                    actions.push(Action::Navigation(NavAction::Join));
+                }
+            } else {
+                panels::empty(
+                    ui,
+                    "Connecting to the daemon",
+                    "Opening the local workspace…",
+                );
+            }
+            return;
+        };
+
+        let sub = self.app.subchannel();
+        let archived = sub.is_some_and(|sub| sub.archived);
+        let people = self.app.people();
+        let member = self
+            .app
+            .group
+            .as_ref()
+            .and_then(|group| group.members.iter().find(|m| m.me));
+        let role = member.map(|member| member.role);
+        let group = self.app.is_group();
+        let can_write = self.app.can_write();
+        let channel_title = self.app.channel_title();
+        let heading = sub.map_or_else(
+            || channel_title.clone(),
+            |sub| {
+                format!(
+                    "{channel_title}  /  {}",
+                    panels::sub_title(sub).replace('.', "  /  ")
+                )
+            },
+        );
+        let destination = sub.map_or(channel_title.as_str(), |sub| {
+            sub.path.as_deref().unwrap_or(sub.name.as_str())
+        });
+        let destination = literal(destination, false);
+        let hint = if group {
+            format!("Message #{destination}")
+        } else {
+            format!("Message {destination}")
+        };
+        self.header(ui, &stream, &heading, role, actions);
+
+        Panel::bottom("compose")
+            .show_separator_line(false)
+            .frame(theme::panel(BACKGROUND, 19, 12))
+            .show(ui, |ui| {
+                let reply_disabled = if !self.app.online {
+                    "Connect to the daemon to send messages."
+                } else if archived {
+                    "This sub-channel is archived."
+                } else if role == Some(Role::Reader) {
+                    "You have read-only access."
+                } else if group && member.is_none() {
+                    "Posting is available after your membership syncs."
+                } else {
+                    "This conversation is read only."
+                };
+                let destination = Destination {
+                    stream: stream.clone(),
+                    reply_to: None,
+                };
+                let draft = self.app.drafts.entry(destination.clone()).or_default();
+                let enabled = can_write && self.app.pending_write.is_none();
+                let focus = std::mem::take(&mut self.app.focus_composer);
+                if let Some(action) = composer::show(
+                    ui,
+                    draft,
+                    &people,
+                    enabled,
+                    can_write,
+                    &hint,
+                    reply_disabled,
+                    focus,
+                    Id::unique("send-message"),
+                ) {
+                    actions.push(Action::Composer(destination, action));
+                }
+            });
+
+        // Offline, every request fails for the one reason the banner gives.
+        if !self.app.online && self.app.connection_error.is_some() {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(19, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(
+                                "The daemon is offline. Nothing is sent or received until \
+                                 it runs.",
+                            )
+                            .color(WARNING),
+                        );
+                        if ui.button("Show daemon").clicked() {
+                            actions.push(Action::Daemon);
+                        }
+                    });
+                });
+        }
+        if matches!(self.app.anchor, Anchor::Detached(_)) {
+            ui.label(caption(
+                "Surrounding history is unavailable on this device.",
+            ));
+        }
+        if let Some(error) = self.app.page_error.as_ref().filter(|_| self.app.online) {
+            ui.label(RichText::new(error).color(WARNING));
+        }
+        if let Some((note, error)) = &self.app.note
+            && ui
+                .horizontal(|ui| {
+                    ui.label(RichText::new(note).color(if *error { WARNING } else { ACCENT }));
+                    ui.button("Dismiss").clicked()
+                })
+                .inner
+        {
+            self.app.note = None;
+        }
+
+        if self
+            .app
+            .timeline
+            .page
+            .as_ref()
+            .is_none_or(|page| page.items.is_empty())
+        {
+            let (title, description) = if self.app.page_error.is_some() {
+                ("History unavailable", "The view will retry automatically.")
+            } else if self.app.timeline.page.is_none() {
+                ("Loading conversation", "Waiting for the daemon…")
+            } else if self.app.anchor != Anchor::Latest {
+                (
+                    "No messages on this page",
+                    "Use Back to latest to return to the conversation.",
+                )
+            } else {
+                (
+                    "No messages yet",
+                    "Messages in this conversation appear here.",
+                )
+            };
+            panels::empty(ui, title, description);
+            return;
+        }
+        let can = message::Permissions {
+            write: can_write,
+            watch: self.app.online && self.app.is_group(),
+            unread: self.app.online,
+        };
+        let previews = previews::View {
+            cache: &mut self.app.previews,
+            channel: &stream.channel,
+        };
+        let pane = ui.available_rect_before_wrap();
+        if let Some(action) = self
+            .app
+            .timeline
+            .show(ui, &self.app.names, can, Some(previews))
+        {
+            actions.push(Action::Message(action));
+        }
+        // Drawn over the messages: a row of its own would change the height
+        // of the pane, and with it the place of every message, as it comes
+        // and goes.
+        if self.app.anchor == Anchor::Latest && !self.app.timeline.at_end {
+            let button = egui::Rect::from_center_size(
+                egui::pos2(pane.center().x, pane.bottom() - 24.0),
+                egui::vec2(124.0, 28.0),
+            );
+            let jump = egui::Button::new("Jump to latest")
+                .fill(theme::TOOLBAR)
+                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                .corner_radius(14);
+            if ui.put(button, jump).clicked() {
+                actions.push(Action::Latest);
+            }
+        }
+        if self.app.online
+            && self.app.anchor == Anchor::Latest
+            && self.app.held_unread.is_none()
+            && self.app.pending_jump.is_none()
+            && self.app.timeline.at_end
+            && self.app.modal.is_none()
+            && !self.app.finder.open
+            && ui.input(|input| input.focused)
+            && let Some(page) = &self.app.timeline.page
+            && let Some(last) = page.items.last()
+            && last.position > page.cursor
+        {
+            actions.push(Action::Ack(last.position));
+        }
+    }
+
+    fn header(
+        &self,
+        ui: &mut egui::Ui,
+        stream: &Stream,
+        heading: &str,
+        role: Option<Role>,
+        actions: &mut Vec<Action>,
+    ) {
+        let is_group = self.app.is_group();
+        let sub = self.app.subchannel();
+        theme::panel(BACKGROUND, 19, 10).show(ui, |ui| {
+            let width = ui.available_width();
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, 36.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    let icon = if sub.is_some() {
+                        Icon::Branch
+                    } else if is_group {
+                        Icon::Channel
+                    } else {
+                        Icon::Direct
+                    };
+                    let (bounds, _) =
+                        ui.allocate_exact_size(egui::vec2(24.0, 30.0), egui::Sense::hover());
+                    icon.paint(ui.painter(), bounds.center(), 20.0, theme::MUTED);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(
+                            (ui.available_width() - if is_group { 76.0 } else { 0.0 }).max(40.0),
+                            30.0,
+                        ),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(identifiers::styled(
+                                    heading,
+                                    egui::FontId::new(20.0, theme::bold_family()),
+                                    theme::TEXT,
+                                ))
+                                .truncate(),
+                            )
+                            .on_hover_ui(|ui| {
+                                ui.label(identifiers::label(heading, 12.0, theme::TEXT));
+                            })
+                        },
+                    );
+                    if is_group {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let label = if self.app.details_open {
+                                "Hide channel details"
+                            } else {
+                                "Show channel details"
+                            };
+                            if Icon::Details
+                                .button(
+                                    ui,
+                                    Id::unique("conversation-details"),
+                                    label,
+                                    true,
+                                    self.app.details_open,
+                                )
+                                .clicked()
+                            {
+                                actions.push(Action::Details);
+                            }
+                            if self.app.online && role.is_some() {
+                                Icon::More.menu(
+                                    ui,
+                                    Id::unique("conversation-options"),
+                                    "Channel actions",
+                                    // Always shown: a control that waits
+                                    // for the pointer takes no press from
+                                    // an accessibility client.
+                                    true,
+                                    |ui| {
+                                        if role == Some(Role::Admin) {
+                                            if ui.button("Invite participants…").clicked() {
+                                                actions.push(Action::Dialog(Content::Invite(
+                                                    InviteForm::new(stream.channel.clone()),
+                                                )));
+                                                ui.close();
+                                            }
+                                            if ui.button("Create sub-channel here…").clicked() {
+                                                actions.push(Action::Dialog(Content::CreateSub {
+                                                    stream: stream.clone(),
+                                                    name: String::new(),
+                                                    description: String::new(),
+                                                }));
+                                                ui.close();
+                                            }
+                                            if let Some(sub) = sub {
+                                                for (label, edit) in [
+                                                    (
+                                                        "Rename sub-channel…",
+                                                        SubEdit::Name(sub.name.clone()),
+                                                    ),
+                                                    (
+                                                        "Edit description…",
+                                                        SubEdit::Description(
+                                                            sub.description.clone(),
+                                                        ),
+                                                    ),
+                                                    (
+                                                        if sub.archived {
+                                                            "Reopen…"
+                                                        } else {
+                                                            "Archive…"
+                                                        },
+                                                        SubEdit::Archive(!sub.archived),
+                                                    ),
+                                                ] {
+                                                    if ui.button(label).clicked() {
+                                                        actions.push(Action::Dialog(
+                                                            Content::edit_sub(
+                                                                stream.channel.clone(),
+                                                                sub,
+                                                                edit,
+                                                            ),
+                                                        ));
+                                                        ui.close();
+                                                    }
+                                                }
+                                            }
+                                            ui.separator();
+                                        }
+                                        if ui.button("Follow sub-channels…").clicked() {
+                                            let form = crate::dialog::SubscriptionForm::new(
+                                                stream.channel.clone(),
+                                                self.app.channel_title(),
+                                                self.app
+                                                    .group
+                                                    .as_ref()
+                                                    .map_or(&Default::default(), |group| {
+                                                        &group.subscriptions.patterns
+                                                    }),
+                                                self.app.group.iter().flat_map(|group| {
+                                                    group.subchannels.iter().map(|sub| {
+                                                        (
+                                                            sub.id.clone(),
+                                                            sub.path.clone(),
+                                                            panels::sub_title(sub),
+                                                        )
+                                                    })
+                                                }),
+                                            );
+                                            actions
+                                                .push(Action::Dialog(Content::Subscriptions(form)));
+                                            ui.close();
+                                        }
+                                    },
+                                );
+                            }
+                        });
+                    }
+                },
+            );
+            if let Some(sub) = sub
+                && (sub.archived || !sub.description.is_empty())
+            {
+                ui.horizontal(|ui| {
+                    if sub.archived {
+                        ui.label(caption("Archived"));
+                    }
+                    if !sub.description.is_empty() {
+                        ui.add(
+                            egui::Label::new(caption(literal(&sub.description, false))).truncate(),
+                        )
+                        .on_hover_text(literal(&sub.description, true));
+                    }
+                });
+            }
+            let older = self
+                .app
+                .timeline
+                .page
+                .as_ref()
+                .is_some_and(|page| page.older);
+            if older || self.app.anchor != Anchor::Latest {
+                ui.horizontal(|ui| {
+                    if older && ui.button("Load earlier messages").clicked() {
+                        actions.push(Action::Earlier);
+                    }
+                    if self.app.anchor != Anchor::Latest {
+                        if self.app.newer && ui.button("Newer").clicked() {
+                            actions.push(Action::Newer);
+                        }
+                        if ui.button("Back to latest").clicked() {
+                            actions.push(Action::Latest);
+                        }
+                    }
+                });
+            }
+        });
+        let (line, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+        ui.painter().rect_filled(line, 0.0, BORDER);
+    }
+}

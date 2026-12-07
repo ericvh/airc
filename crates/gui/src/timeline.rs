@@ -187,7 +187,8 @@ impl Timeline {
         }
     }
 
-    pub fn names_changed(&mut self) {
+    /// Clears cached row geometry so visible messages are laid out again.
+    pub(crate) fn invalidate_layout(&mut self) {
         self.rows.clear();
         self.reindex();
     }
@@ -327,7 +328,7 @@ impl Timeline {
         if self.width != width || self.scale != scale {
             self.width = width;
             self.scale = scale;
-            self.names_changed();
+            self.invalidate_layout();
         }
         let viewport_height = ui.available_height();
         if (self.at_end && self.jump.is_none()) || self.start_at_end {

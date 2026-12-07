@@ -1,0 +1,159 @@
+use std::collections::HashMap;
+
+use airc_daemon::api::{Forwarded, Message};
+use egui::{Context, RawInput};
+use jiff::tz::TimeZone;
+
+use super::Row;
+use crate::forward::{self, Original};
+
+#[test]
+fn a_forward_shows_its_original_once_it_is_read() {
+    let ctx = Context::default();
+    crate::theme::install(&ctx);
+    let message = Message {
+        position: 1,
+        id: "msg:forward".into(),
+        sub: None,
+        author: "0001:aa".into(),
+        owner: "0001:aa".into(),
+        author_kind: None,
+        timestamp_ms: 1_785_000_000_000,
+        kind: "forward".into(),
+        text: "for review".into(),
+        refers_to: None,
+        mentions: Vec::new(),
+        attachments: Vec::new(),
+        forwarded: Some(Forwarded {
+            channel: "ch:source".into(),
+            message: "msg:original".into(),
+        }),
+        addressed: false,
+        hops: 0,
+    };
+    let layout = |ctx: &Context| {
+        let mut out = None;
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            let row = Row::layout(
+                ui,
+                &message,
+                Some("Alice"),
+                &HashMap::new(),
+                600.0,
+                false,
+                &TimeZone::UTC,
+            );
+            let (body, target) = row.quote.as_ref().unwrap().rendered();
+            out = Some((row.height, body, target));
+        });
+        output.textures_delta.clear();
+        out.unwrap()
+    };
+    let (loading_height, text, target) = layout(&ctx);
+    assert_eq!(
+        (text.as_str(), target),
+        ("Loading the forwarded message…", None)
+    );
+
+    let key = ("ch:source".to_owned(), "msg:original".to_owned());
+    forward::store(
+        &ctx,
+        key.clone(),
+        Original::Held {
+            author: "Bob".into(),
+            location: "#secret".into(),
+            timestamp_ms: 0,
+            text: "the **plan**\n\nin two paragraphs".into(),
+        },
+    );
+    let (held_height, text, target) = layout(&ctx);
+    // The heading names author, conversation, and time; the text is
+    // Markdown as rendered, without its markers.
+    assert!(text.starts_with("Bob  #secret  ·  "), "{text}");
+    assert!(
+        text.contains("\nthe plan") && text.contains("in two paragraphs"),
+        "{text}"
+    );
+    assert!(!text.contains("**"));
+    assert_eq!(target, Some(key.clone()));
+    assert!(held_height > loading_height);
+
+    forward::store(&ctx, key, Original::Unreadable);
+    let (_, text, target) = layout(&ctx);
+    assert_eq!(
+        (text.as_str(), target),
+        ("Forwarded from a conversation you cannot read", None)
+    );
+}
+
+#[test]
+fn a_saved_message_says_so_above_its_author() {
+    use airc_daemon::api::{LaterItem, LaterList};
+
+    let ctx = Context::default();
+    crate::theme::install(&ctx);
+    let message = |id: &str| Message {
+        position: 1,
+        id: id.into(),
+        sub: None,
+        author: "0001:aa".into(),
+        owner: "0001:aa".into(),
+        author_kind: None,
+        timestamp_ms: 1_785_000_000_000,
+        kind: "chat".into(),
+        text: "hello".into(),
+        refers_to: None,
+        mentions: Vec::new(),
+        attachments: Vec::new(),
+        forwarded: None,
+        addressed: false,
+        hops: 0,
+    };
+    let item = |id: &str, remind_ms: Option<u64>, due: bool| LaterItem {
+        channel: "ch:a".into(),
+        message: id.into(),
+        saved_ms: 1,
+        remind_ms,
+        due,
+        entry: None,
+    };
+    let mut later = crate::later::Later::default();
+    assert!(later.receive(
+        &ctx,
+        Ok(LaterList {
+            items: vec![
+                item("msg:due", Some(5), true),
+                item("msg:kept", None, false)
+            ],
+            more: false,
+        }),
+    ));
+    let layout = |id: &str| {
+        let mut out = None;
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            let row = Row::layout(
+                ui,
+                &message(id),
+                Some("Alice"),
+                &HashMap::new(),
+                600.0,
+                false,
+                &TimeZone::UTC,
+            );
+            out = Some((
+                row.height,
+                row.saved.map(|(galley, _)| galley.text().to_owned()),
+            ));
+        });
+        output.textures_delta.clear();
+        out.unwrap()
+    };
+    let (plain, none) = layout("msg:other");
+    let (due_height, due) = layout("msg:due");
+    let (_, kept) = layout("msg:kept");
+    assert_eq!(
+        (none, due.as_deref(), kept.as_deref()),
+        (None, Some("Reminder due"), Some("Saved for later"))
+    );
+    assert_eq!(due_height, plain + super::SAVED_HEIGHT);
+}

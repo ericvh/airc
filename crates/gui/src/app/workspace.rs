@@ -1,0 +1,404 @@
+//! Conversation selection and the state shared by workspace panels.
+
+use std::collections::HashMap;
+
+use airc_daemon::api::{self, Request, Role};
+
+use crate::daemon::{Anchor, Query, Stream, Target};
+use crate::dialog::{Content, Dialog};
+use crate::panels;
+use crate::people::{self, People};
+use crate::person::{self, PersonView};
+use crate::preferences::Preferences;
+use crate::profile::{self, ProfilePane};
+use crate::theme::{literal, short};
+use crate::thread::Thread;
+
+use super::{App, Chat, actions::PendingWrite};
+
+impl Chat {
+    pub(super) fn select(&mut self, stream: Stream) {
+        if self.app.stream.as_ref() == Some(&stream) {
+            return;
+        }
+        let same_group = self.app.in_channel(&stream.channel);
+        self.app.held_unread = None;
+        self.app.stream = Some(stream);
+        self.app.thread = None;
+        self.app.anchor = Anchor::Latest;
+        self.app.newer = false;
+        self.app.page_error = None;
+        self.app.note = None;
+        self.app.timeline.reset(true);
+        self.page_poll.invalidate();
+        if !same_group {
+            self.app.group = None;
+            self.app.group_error = None;
+            self.app.details = None;
+            self.app.detail_error = None;
+            self.app.names.clear();
+            if !self.app.is_group() {
+                self.app.names = self.app.direct_names();
+            }
+            self.app.refresh_inspector();
+            self.group_poll.invalidate();
+            self.detail_poll.invalidate();
+        }
+        if !self.app.is_group() {
+            self.app.details_open = false;
+        }
+        self.app.rebuild_sidebar();
+    }
+
+    pub(super) fn history(&mut self, anchor: Anchor) {
+        self.app
+            .timeline
+            .reset(matches!(anchor, Anchor::Latest | Anchor::Before(_)));
+        self.app.anchor = anchor;
+        self.app.newer = false;
+        self.app.note = None;
+        self.app.page_error = None;
+        self.page_poll.invalidate();
+    }
+
+    pub(super) fn jump(&mut self, target: Target) {
+        self.lookup_serial += 1;
+        if self.lookup(Query::Jump(self.lookup_serial, target)) {
+            self.app.pending_jump = Some(self.lookup_serial);
+            self.app.finder.jump_error = None;
+        }
+    }
+
+    /// Shows the direct channel with `identity`, opening it when the daemon
+    /// does not track it yet. `name` is what the click showed; without it
+    /// the name the open channel knows the identity by is used.
+    pub(super) fn direct(&mut self, identity: String, name: Option<String>) {
+        let Some(workspace) = &self.app.workspace else {
+            return;
+        };
+        if workspace.identity.identity == identity {
+            return;
+        }
+        let label = name
+            .or_else(|| self.app.names.get(&identity).cloned())
+            .or_else(|| self.app.known.get(&identity).cloned())
+            .unwrap_or_else(|| literal(short(&identity), false));
+        let held = workspace
+            .channels
+            .iter()
+            .find(|channel| channel.peer.as_deref() == Some(identity.as_str()))
+            .map(|channel| channel.channel.clone());
+        match held {
+            Some(channel) => {
+                self.app.dm_labels.insert(channel.clone(), label);
+                self.select(Stream::main(channel));
+            }
+            None => self.begin_write(
+                Request::ChannelDirect { identity },
+                PendingWrite::Direct(label),
+            ),
+        }
+    }
+
+    pub(super) fn open_thread(&mut self, message: String, focus: bool, notice: Option<String>) {
+        if let Some(stream) = self.app.stream.clone() {
+            self.app.person = None;
+            self.app.thread = Some(Thread::new(stream, message, focus, notice));
+            self.thread_poll.invalidate();
+        }
+    }
+
+    /// Opens the profile pane of `identity`, or the profile window for this
+    /// identity's own.
+    pub(super) fn open_person(&mut self, identity: String) {
+        let Some(workspace) = &self.app.workspace else {
+            return;
+        };
+        if workspace.identity.identity == identity {
+            let tab = profile::Tab::Profile;
+            self.app.profile = Some(ProfilePane::new(workspace, tab));
+            return;
+        }
+        if self.app.person.as_ref().map(|view| &view.identity) != Some(&identity) {
+            self.app.person = Some(PersonView::new(identity));
+        }
+        self.person_poll.invalidate();
+    }
+
+    /// Asks for the picture of the participant whose profile is open.
+    pub(super) fn request_person_face(&mut self) {
+        if !self.preferences.pictures {
+            return;
+        }
+        let Some((profile, channel)) = self.app.person.as_ref().and_then(|view| {
+            let profile = view.profile.as_ref()?;
+            Some((profile, profile.card_channel.clone()?))
+        }) else {
+            return;
+        };
+        let Some(token) = profile
+            .card
+            .as_ref()
+            .and_then(|card| card.avatar.as_ref())
+            .map(|avatar| avatar.token.clone())
+        else {
+            return;
+        };
+        let identity = profile.identity.clone();
+        if !self.app.faces.contains_key(&token) && self.app.face_requests.insert(token.clone()) {
+            self.lookup(Query::Avatar {
+                channel,
+                identity,
+                token,
+            });
+        }
+    }
+
+    /// Decodes the profile's own avatar when it changes.
+    pub(super) fn refresh_own_face(&mut self) {
+        let hex = self
+            .app
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.profile.card.as_ref())
+            .and_then(|card| card.avatar.clone());
+        if self.app.own_face.as_ref().map(|(old, _)| old) == hex.as_ref() {
+            return;
+        }
+        self.app.own_face = hex.and_then(|hex| {
+            let face = hex::decode(&hex)
+                .ok()
+                .and_then(|bytes| people::texture(&self.ctx, &bytes))?;
+            Some((hex, face))
+        });
+        self.refresh_people();
+    }
+
+    /// Asks for the avatars of the channel in view that are not loaded.
+    pub(super) fn request_faces(&mut self) {
+        let Some(group) = &self.app.group else {
+            return;
+        };
+        let Some(stream) = &self.app.stream else {
+            return;
+        };
+        let wanted: Vec<_> = group
+            .cards
+            .iter()
+            .filter(|card| self.preferences.pictures || card.me)
+            .filter_map(|card| Some((card.identity.clone(), card.avatar.as_ref()?.token.clone())))
+            .filter(|(_, token)| !self.app.faces.contains_key(token))
+            .collect();
+        for (identity, token) in wanted {
+            if self.app.face_requests.insert(token.clone()) {
+                self.lookup(Query::Avatar {
+                    channel: stream.channel.clone(),
+                    identity,
+                    token,
+                });
+            }
+        }
+    }
+
+    /// Publishes pictures and statuses of the channel in view, and of the
+    /// local identity, to the views painted from now on.
+    pub(super) fn refresh_people(&self) {
+        let mut people = People::default();
+        if let Some(group) = &self.app.group {
+            for card in &group.cards {
+                if let Some(face) = card
+                    .avatar
+                    .as_ref()
+                    .filter(|_| self.preferences.pictures || card.me)
+                    .and_then(|avatar| self.app.faces.get(&avatar.token))
+                {
+                    people.faces.insert(card.identity.clone(), face.clone());
+                }
+            }
+            people.glances = person::glances(&group.cards);
+            for status in &group.statuses {
+                people
+                    .statuses
+                    .insert(status.identity.clone(), status.status.clone());
+            }
+        }
+        if let Some(workspace) = &self.app.workspace {
+            let me = &workspace.identity.identity;
+            if let Some((_, face)) = &self.app.own_face {
+                people
+                    .faces
+                    .entry(me.clone())
+                    .or_insert_with(|| face.clone());
+            }
+            match &workspace.profile.status {
+                Some(status) => {
+                    people.statuses.insert(me.clone(), status.clone());
+                }
+                None => {
+                    people.statuses.remove(me);
+                }
+            }
+        }
+        people.store(&self.ctx);
+    }
+
+    pub(super) fn set_preferences(&mut self, preferences: Preferences) {
+        let before = std::mem::replace(&mut self.preferences, preferences.clone());
+        preferences.clone().store(&self.ctx);
+        let saved = crate::settings::Settings::load(&self.paths).and_then(|settings| {
+            crate::settings::Settings {
+                preferences: preferences.clone(),
+                ..settings
+            }
+            .save(&self.paths)
+        });
+        if let Err(error) = saved
+            && let Some(pane) = &mut self.app.profile
+        {
+            pane.error = Some(format!("Could not save preferences: {error}"));
+        }
+        if before.clock != preferences.clock {
+            self.app.invalidate_timeline_layouts();
+        }
+        if before.pictures != preferences.pictures {
+            self.request_faces();
+            self.refresh_people();
+        }
+    }
+}
+
+impl App {
+    pub(super) fn invalidate_timeline_layouts(&mut self) {
+        self.timeline.invalidate_layout();
+        if let Some(thread) = &mut self.thread {
+            thread.timeline.invalidate_layout();
+        }
+    }
+
+    pub(super) fn open(&mut self, content: Content) {
+        if self.pending_write.is_none() {
+            self.modal = Some(Dialog::new(content));
+        }
+    }
+
+    pub(super) fn in_channel(&self, channel: &str) -> bool {
+        self.stream.as_ref().is_some_and(|s| s.channel == channel)
+    }
+
+    pub(super) fn channel(&self) -> Option<&api::Channel> {
+        let current = &self.stream.as_ref()?.channel;
+        self.workspace
+            .as_ref()?
+            .channels
+            .iter()
+            .find(|c| &c.channel == current)
+    }
+
+    pub(super) fn is_group(&self) -> bool {
+        self.channel().map_or_else(
+            || {
+                self.stream.as_ref().is_some_and(|s| {
+                    airc_daemon::text::parse_channel(&s.channel).is_some_and(|id| !id.is_direct())
+                })
+            },
+            |channel| channel.kind == "group",
+        )
+    }
+
+    pub(super) fn can_write(&self) -> bool {
+        self.online
+            && self.stream.as_ref().is_some_and(|stream| {
+                let sub = self.subchannel();
+                (stream.sub.is_none() || sub.is_some_and(|sub| !sub.archived))
+                    && (!self.is_group()
+                        || self.group.as_ref().is_some_and(|group| {
+                            group.members.iter().any(|member| {
+                                member.me && matches!(member.role, Role::Writer | Role::Admin)
+                            })
+                        }))
+            })
+    }
+
+    pub(super) fn channel_title(&self) -> String {
+        self.stream
+            .as_ref()
+            .and_then(|s| self.dm_labels.get(&s.channel))
+            .cloned()
+            .or_else(|| self.channel().map(panels::title))
+            .unwrap_or_else(|| "Conversation".to_owned())
+    }
+
+    pub(super) fn subchannel(&self) -> Option<&api::Subchannel> {
+        let id = self.stream.as_ref()?.sub.as_ref()?;
+        self.group
+            .as_ref()?
+            .subchannels
+            .iter()
+            .find(|sub| &sub.id == id)
+    }
+
+    /// The other members of the open channel that have a display name, by
+    /// name: those a message can address with `@`.
+    pub(super) fn people(&self) -> Vec<(String, String)> {
+        let me = self
+            .workspace
+            .as_ref()
+            .map(|w| w.identity.identity.as_str());
+        let mut people: Vec<_> = self
+            .names
+            .iter()
+            .filter(|(identity, _)| Some(identity.as_str()) != me)
+            .map(|(identity, name)| (identity.clone(), name.clone()))
+            .collect();
+        people.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+        people
+    }
+
+    /// The names a direct channel shows its members by: those read from
+    /// group channels, and this identity's own.
+    pub(super) fn direct_names(&self) -> HashMap<String, String> {
+        let mut names = self.known.clone();
+        if let Some(workspace) = &self.workspace
+            && let Some(card) = &workspace.profile.card
+            && !card.display_name.trim().is_empty()
+        {
+            names.insert(
+                workspace.identity.identity.clone(),
+                literal(&card.display_name, false),
+            );
+        }
+        names
+    }
+
+    pub(super) fn rebuild_sidebar(&mut self) {
+        // A direct channel is listed under the known name of its other
+        // member.
+        if let Some(workspace) = &self.workspace {
+            for channel in &workspace.channels {
+                if let Some(name) = channel.peer.as_ref().and_then(|peer| self.known.get(peer)) {
+                    self.dm_labels.insert(channel.channel.clone(), name.clone());
+                }
+            }
+        }
+        let channels = self
+            .workspace
+            .as_ref()
+            .map_or(&[][..], |w| w.channels.as_slice());
+        self.sidebar.rebuild(
+            channels,
+            self.stream.as_ref(),
+            self.group.as_ref(),
+            &self.filter,
+            &self.dm_labels,
+            self.scope,
+        );
+    }
+
+    pub(super) fn refresh_inspector(&mut self) {
+        if !self.details_open {
+            return;
+        }
+        self.inspector
+            .refresh(self.group.as_ref(), self.details.as_ref(), &self.names);
+    }
+}

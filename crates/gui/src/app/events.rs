@@ -1,0 +1,550 @@
+//! Daemon watches and completed queries for the desktop workspace.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use crate::daemon::{Anchor, Detail, Event, PageKey, Query, Slot, Stream, Watch};
+use crate::panels::{self, Scope};
+use crate::theme::{literal, short};
+
+use super::{App, Chat, error_text};
+
+// Watches are read again when the daemon reports a change; these
+// intervals catch what changes with time alone, such as an expired status
+// or a peer that connected.
+const PAGE_REFRESH: Duration = Duration::from_secs(30);
+const WORKSPACE_REFRESH: Duration = Duration::from_secs(15);
+const GROUP_REFRESH: Duration = Duration::from_secs(30);
+const DETAIL_REFRESH: Duration = Duration::from_secs(30);
+const MENTIONS_REFRESH: Duration = Duration::from_secs(30);
+
+/// One view the worker keeps fresh. The worker re-reads the watch on its
+/// own and wakes the window only when the answer changes.
+#[derive(Default)]
+pub(super) struct Poll {
+    /// The watch the worker holds for this view.
+    declared: Option<Watch>,
+    /// Waiting for the first answer since the watch was declared or
+    /// refreshed.
+    pub(super) busy: bool,
+    /// A refresh is wanted at the end of this frame.
+    stale: bool,
+}
+
+impl Poll {
+    pub(super) fn invalidate(&mut self) {
+        self.stale = true;
+    }
+
+    /// Declares the watch the view wants now. Sends nothing when it is the
+    /// one declared already and no refresh is wanted.
+    fn watch(
+        &mut self,
+        sender: &std::sync::mpsc::Sender<Query>,
+        slot: Slot,
+        wanted: Option<Watch>,
+        every: Duration,
+    ) {
+        if wanted != self.declared {
+            self.stale = false;
+            if sender
+                .send(Query::Watch(
+                    slot,
+                    wanted.clone().map(|watch| (watch, every)),
+                ))
+                .is_ok()
+            {
+                self.busy = wanted.is_some();
+                self.declared = wanted;
+            }
+        } else if std::mem::take(&mut self.stale)
+            && self.declared.is_some()
+            && sender.send(Query::Refresh(slot)).is_ok()
+        {
+            self.busy = true;
+        }
+    }
+}
+
+impl Chat {
+    /// Declares what the worker keeps fresh for the current view.
+    pub(super) fn poll(&mut self) {
+        let Some(worker) = &self.worker else {
+            return;
+        };
+        let online = self.app.online;
+        let stream = self.app.stream.clone().filter(|_| online);
+        // A direct channel is read too, for the cards published in it.
+        let group = stream.as_ref().map(|stream| stream.channel.clone());
+        self.workspace_poll.watch(
+            &worker.commands,
+            Slot::Workspace,
+            Some(Watch::Workspace),
+            WORKSPACE_REFRESH,
+        );
+        self.mentions_poll.watch(
+            &worker.lookups,
+            Slot::Mentions,
+            online.then_some(Watch::Mentions),
+            MENTIONS_REFRESH,
+        );
+        self.later_poll.watch(
+            &worker.lookups,
+            Slot::Later,
+            online.then_some(Watch::Later),
+            MENTIONS_REFRESH,
+        );
+        self.page_poll.watch(
+            &worker.commands,
+            Slot::Page,
+            stream.clone().map(|stream| {
+                Watch::Page(PageKey {
+                    stream,
+                    anchor: self.app.anchor.clone(),
+                })
+            }),
+            PAGE_REFRESH,
+        );
+        self.thread_poll.watch(
+            &worker.commands,
+            Slot::Thread,
+            self.app
+                .thread
+                .as_ref()
+                .filter(|_| online)
+                .map(|thread| Watch::Thread(thread.key.clone())),
+            PAGE_REFRESH,
+        );
+        self.group_poll.watch(
+            &worker.commands,
+            Slot::Group,
+            group.clone().map(Watch::Group),
+            GROUP_REFRESH,
+        );
+        self.person_poll.watch(
+            &worker.lookups,
+            Slot::Person,
+            self.app
+                .person
+                .as_ref()
+                .filter(|_| online)
+                .map(|view| Watch::Person(view.identity.clone())),
+            GROUP_REFRESH,
+        );
+        let tab = self.app.inspector.tab;
+        self.detail_poll.watch(
+            &worker.commands,
+            Slot::Detail,
+            group
+                .filter(|_| self.app.details_open && tab != Detail::Members)
+                .map(|channel| Watch::Detail(channel, tab)),
+            DETAIL_REFRESH,
+        );
+    }
+
+    pub(super) fn enqueue(&self, query: Query) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|w| w.commands.send(query).is_ok())
+    }
+
+    pub(super) fn lookup(&self, query: Query) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| worker.lookups.send(query).is_ok())
+    }
+
+    pub(super) fn handle(&mut self, event: Event) {
+        match event {
+            Event::Preview(key, result) => self.app.previews.complete(key, result),
+            Event::Workspace(result) => {
+                self.workspace_poll.busy = false;
+                match *result {
+                    Ok(workspace) => {
+                        let fresh_identity = self.app.workspace.as_ref().is_some_and(|old| {
+                            old.identity.identity != workspace.identity.identity
+                        });
+                        if fresh_identity {
+                            self.app = App::default();
+                        }
+                        if !self.app.online {
+                            self.page_poll.invalidate();
+                            self.group_poll.invalidate();
+                            self.detail_poll.invalidate();
+                            self.mentions_poll.invalidate();
+                        }
+                        self.app.online = true;
+                        self.app.connection_error = None;
+                        let channels_changed = self
+                            .app
+                            .workspace
+                            .as_ref()
+                            .is_none_or(|old| old.channels != workspace.channels);
+                        if channels_changed {
+                            self.mentions_poll.invalidate();
+                        }
+                        self.app.workspace = Some(workspace);
+                        self.refresh_own_face();
+                        if self.app.stream.is_none()
+                            && let Some(channel) = self.app.workspace.as_ref().and_then(|w| {
+                                w.channels.iter().max_by_key(|channel| channel.unread)
+                            })
+                        {
+                            self.select(Stream::main(channel.channel.clone()));
+                        } else if channels_changed {
+                            self.app.rebuild_sidebar();
+                        }
+                    }
+                    Err(error) => {
+                        self.app.online = false;
+                        self.app.connection_error = Some(error_text(&error));
+                    }
+                }
+            }
+            Event::Page(key, result) => {
+                self.page_poll.busy = false;
+                if self.app.stream.as_ref() != Some(&key.stream) || self.app.anchor != key.anchor {
+                    return;
+                }
+                match result {
+                    Ok(page) => {
+                        self.app.page_error = None;
+                        self.app.newer = page.newer;
+                        if let Anchor::Detached(target) = &self.app.anchor {
+                            let target = target.clone();
+                            if let Some(root) = page
+                                .activity
+                                .iter()
+                                .find(|activity| activity.message == target)
+                                .and_then(|activity| activity.root.clone())
+                            {
+                                self.history(Anchor::Around(root.clone()));
+                                self.app.timeline.jump_to(root);
+                                self.open_thread(target, false, None);
+                                return;
+                            }
+                            self.history(Anchor::Around(target.clone()));
+                            self.app.newer = page.newer;
+                            self.app.timeline.jump_to(target);
+                        }
+                        let activity = page.activity;
+                        let page = page.history;
+                        if !self.app.is_group()
+                            && let Some(identity) =
+                                self.app.workspace.as_ref().map(|w| &w.identity.identity)
+                            && let Some(other) =
+                                page.items.iter().find(|item| &item.author != identity)
+                        {
+                            let label = literal(short(&other.author), false);
+                            if let std::collections::hash_map::Entry::Vacant(entry) =
+                                self.app.dm_labels.entry(key.stream.channel)
+                            {
+                                entry.insert(label);
+                                self.app.rebuild_sidebar();
+                            }
+                        }
+                        self.request_originals(&page.items);
+                        self.app.timeline.accept_with_activity(page, activity);
+                    }
+                    Err(airc_daemon::client::Error::Api(error))
+                        if matches!(key.anchor, Anchor::Detached(_))
+                            && error.code == "not_found" => {}
+                    Err(error) => {
+                        if matches!(key.anchor, Anchor::Around(_)) {
+                            self.app.timeline.reset(false);
+                        }
+                        self.app.page_error = Some(error_text(&error));
+                    }
+                }
+            }
+            Event::Thread(key, result) => {
+                self.thread_poll.busy = false;
+                let Some(thread) = self.app.thread.as_mut().filter(|thread| thread.key == key)
+                else {
+                    return;
+                };
+                match result {
+                    Ok(page) if page.sub == key.stream.sub => {
+                        let wanted = crate::forward::unknown(
+                            &self.ctx,
+                            std::iter::once(&page.root).chain(&page.replies),
+                        );
+                        thread.accept(*page);
+                        let notice = thread.notice.take();
+                        for wanted in wanted {
+                            self.lookup(Query::Original(wanted));
+                        }
+                        if let Some(notice) = notice {
+                            self.lookup(Query::MentionRead(key.stream.channel, notice));
+                        }
+                    }
+                    Ok(_) => thread.error = Some("This message belongs to another stream.".into()),
+                    Err(error) => {
+                        thread.timeline.reset(false);
+                        thread.error = Some(error_text(&error));
+                    }
+                }
+            }
+            Event::Group(channel, result) => {
+                self.group_poll.busy = false;
+                if !self.app.in_channel(&channel) {
+                    return;
+                }
+                match result {
+                    Ok(group) => {
+                        self.app.group_error = None;
+                        if self.app.group.as_ref() != Some(&group) {
+                            let cards: HashMap<_, _> = group
+                                .cards
+                                .iter()
+                                .filter(|card| !card.display_name.trim().is_empty())
+                                .map(|card| {
+                                    (card.identity.clone(), literal(&card.display_name, false))
+                                })
+                                .collect();
+                            self.app
+                                .known
+                                .extend(cards.iter().map(|(k, v)| (k.clone(), v.clone())));
+                            // The other member of a direct channel has no
+                            // card in it before its daemon tracks it.
+                            let mut names = if self.app.is_group() {
+                                HashMap::new()
+                            } else {
+                                self.app.direct_names()
+                            };
+                            names.extend(cards);
+                            if names != self.app.names {
+                                self.app.names = names;
+                                self.app.invalidate_timeline_layouts();
+                            }
+                            self.app.group = Some(group);
+                            self.request_faces();
+                            self.refresh_people();
+                            self.app.rebuild_sidebar();
+                            self.app.refresh_inspector();
+                        }
+                    }
+                    Err(error) => self.app.group_error = Some(error_text(&error)),
+                }
+            }
+            Event::Detail(channel, tab, result) => {
+                self.detail_poll.busy = false;
+                if self.app.in_channel(&channel) && self.app.inspector.tab == tab {
+                    match result {
+                        Ok(details) => {
+                            self.app.detail_error = None;
+                            if self.app.details.as_ref() != Some(&details) {
+                                self.app.details = Some(details);
+                                self.app.refresh_inspector();
+                            }
+                        }
+                        Err(error) => self.app.detail_error = Some(error_text(&error)),
+                    }
+                }
+            }
+            Event::Person(identity, result) => {
+                self.person_poll.busy = false;
+                if let Some(view) = self
+                    .app
+                    .person
+                    .as_mut()
+                    .filter(|view| view.identity == identity)
+                {
+                    match result {
+                        Ok(profile) => {
+                            view.error = None;
+                            view.profile = Some(*profile);
+                        }
+                        Err(error) => view.error = Some(error_text(&error)),
+                    }
+                    self.request_person_face();
+                }
+            }
+            Event::Write(result) => self.finish_write(result),
+            Event::Avatar(token, face) => {
+                if let Some(face) = face {
+                    self.app.faces.insert(token, face);
+                    self.refresh_people();
+                }
+            }
+            Event::AvatarPrepared(result) => {
+                if let Some(pane) = &mut self.app.profile {
+                    pane.picture_ready(&self.ctx, result);
+                }
+            }
+            Event::AttachmentLoaded(destination, result) => {
+                if let Some(draft) = self.app.drafts.get_mut(&destination) {
+                    draft.loading_image = false;
+                    draft.focus = true;
+                    match result {
+                        Ok(image) => draft.image = Some(image),
+                        Err(error) => draft.error = Some(error),
+                    }
+                }
+            }
+            Event::Ack(stream, position, result) => {
+                self.app.pending_ack = None;
+                match result {
+                    Ok(()) => {
+                        self.app.ack_retry = None;
+                        if self.app.stream.as_ref() == Some(&stream)
+                            && let Some(page) = &mut self.app.timeline.page
+                        {
+                            page.cursor = page.cursor.max(position);
+                        }
+                        self.workspace_poll.invalidate();
+                        self.mentions_poll.invalidate();
+                    }
+                    Err(error) => {
+                        self.app.ack_retry = Some(self.now + WORKSPACE_REFRESH);
+                        self.app.note = Some((error_text(&error), true));
+                    }
+                }
+            }
+            Event::Search(serial, result) => {
+                self.app.finder.receive(
+                    serial,
+                    result.map_err(|error| error_text(&error)),
+                    self.app
+                        .workspace
+                        .as_ref()
+                        .map_or(&[][..], |workspace| workspace.channels.as_slice()),
+                    &self.app.dm_labels,
+                );
+            }
+            Event::Mentions(result) => {
+                self.mentions_poll.busy = false;
+                self.app.finder.receive_mentions(
+                    result.map_err(|error| error_text(&error)),
+                    self.app
+                        .workspace
+                        .as_ref()
+                        .map_or(&[][..], |workspace| workspace.channels.as_slice()),
+                    &self.app.dm_labels,
+                );
+            }
+            Event::Later(result) => {
+                self.later_poll.busy = false;
+                let changed = self
+                    .app
+                    .later
+                    .receive(&self.ctx, result.map_err(|error| error_text(&error)));
+                if changed {
+                    self.app.invalidate_timeline_layouts();
+                }
+            }
+            Event::Original(key, result) => {
+                let original = match result {
+                    Ok(message) if !message.text.is_empty() || message.forwarded.is_some() => {
+                        let location = self
+                            .app
+                            .dm_labels
+                            .get(&key.0)
+                            .cloned()
+                            .or_else(|| {
+                                self.app.workspace.as_ref().and_then(|workspace| {
+                                    workspace
+                                        .channels
+                                        .iter()
+                                        .find(|channel| channel.channel == key.0)
+                                        .map(|channel| {
+                                            if channel.kind == "group" {
+                                                format!("#{}", panels::title(channel))
+                                            } else {
+                                                panels::title(channel)
+                                            }
+                                        })
+                                })
+                            })
+                            .unwrap_or_else(|| short(&key.0).to_owned());
+                        crate::forward::Original::Held {
+                            author: self
+                                .app
+                                .names
+                                .get(&message.author)
+                                .cloned()
+                                .unwrap_or_else(|| short(&message.author).to_owned()),
+                            location,
+                            timestamp_ms: message.timestamp_ms,
+                            text: message.text,
+                        }
+                    }
+                    _ => crate::forward::Original::Unreadable,
+                };
+                crate::forward::store(&self.ctx, key, original);
+                self.app.invalidate_timeline_layouts();
+            }
+            Event::MentionRead(notice, result) => {
+                match result {
+                    Ok(()) => self.app.finder.remove_mention(&notice),
+                    Err(error) => self.app.note = Some((error_text(&error), true)),
+                }
+                self.mentions_poll.invalidate();
+            }
+            Event::Jump(serial, target, result) => {
+                if self.app.pending_jump != Some(serial) {
+                    return;
+                }
+                self.app.pending_jump = None;
+                match result {
+                    Ok(context) => {
+                        self.app.finder.open = false;
+                        self.app.scope = Scope::Home;
+                        self.app.filter.clear();
+                        self.select(Stream {
+                            channel: target.channel.clone(),
+                            sub: context.sub,
+                        });
+                        self.app.rebuild_sidebar();
+                        let detached = context
+                            .page
+                            .items
+                            .first()
+                            .is_some_and(|item| item.position == 0);
+                        let root = context
+                            .activity
+                            .iter()
+                            .find(|activity| activity.message == target.message)
+                            .and_then(|activity| activity.root.clone());
+                        if let Some(root) = root {
+                            self.history(Anchor::Around(root.clone()));
+                            self.app.timeline.jump_to(root);
+                            self.open_thread(target.message, false, target.notice);
+                        } else {
+                            self.app.thread = None;
+                            self.history(if detached {
+                                Anchor::Detached(target.message.clone())
+                            } else {
+                                Anchor::Around(target.message.clone())
+                            });
+                            self.app.newer = context.newer;
+                            self.app
+                                .timeline
+                                .accept_with_activity(context.page, context.activity);
+                            self.app.timeline.jump_to(target.message);
+                            if let Some(notice) = target.notice {
+                                self.lookup(Query::MentionRead(target.channel, notice));
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        let note = error_text(&error);
+                        if self.app.finder.open {
+                            self.app.finder.jump_error = Some(note);
+                        } else {
+                            self.app.note = Some((note, true));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Asks for the originals that forwards among `messages` name, once
+    /// each.
+    fn request_originals(&self, messages: &[airc_daemon::api::Message]) {
+        for key in crate::forward::unknown(&self.ctx, messages) {
+            self.lookup(Query::Original(key));
+        }
+    }
+}

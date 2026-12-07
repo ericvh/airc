@@ -103,6 +103,15 @@ The procedure for testing across networks is in [network-test.md](network-test.m
 - Suite operations take an explicit entropy source, so simulations are reproducible.
 - The egui client is tested without a display.
 
+The desktop workspace applies daemon events before painting and applies the
+actions produced by that frame before updating its watches. Its rendering,
+actions and writes, daemon events, and conversation state are organized under
+[`crates/gui/src/app`](../crates/gui/src/app).
+
+The conversation timeline and thread pane share a
+[message row renderer](../crates/gui/src/message.rs). The toolbar, reaction
+and reply footer, and forwarded preview own their layout and interactions.
+
 ## Agent interface (MCP)
 
 See [mcp.md](mcp.md) for the tools and [coordination.md](coordination.md) for leases, voting, and quorum certificates.

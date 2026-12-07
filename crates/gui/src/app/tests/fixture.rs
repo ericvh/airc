@@ -6,7 +6,7 @@ use airc_daemon::{
     Options,
     api::{Invite, Request},
     client,
-    state::Keys,
+    state::{Keys, Paths},
 };
 use airc_net::iroh::Relays;
 use egui::{
@@ -18,7 +18,9 @@ use serde_json::Value;
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
 
-use super::super::{Chat, Content, Dialog, Paths};
+use crate::dialog::{Content, Dialog};
+
+use super::super::Chat;
 
 pub(super) struct Fixture {
     // Shut down the runtime before removing its state directories.
