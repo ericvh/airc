@@ -88,7 +88,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // Before a first start there is no journal.
     assert_eq!(
         party.json(&["daemon", "check"]),
-        json!({"journal_version": null, "reads_version": 22, "upgrade": false, "backup": null})
+        json!({"journal_version": null, "reads_version": 23, "upgrade": false, "backup": null})
     );
     assert_eq!(
         party.plain(&["daemon", "check"], None),
@@ -102,7 +102,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // While a daemon serves the directory, and after it stopped.
     party.start();
     let current = json!({
-        "journal_version": 22, "reads_version": 22, "upgrade": false, "backup": null
+        "journal_version": 23, "reads_version": 23, "upgrade": false, "backup": null
     });
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(

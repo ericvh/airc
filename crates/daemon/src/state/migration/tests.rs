@@ -1,0 +1,215 @@
+use super::*;
+use crate::state::{Error as StateError, Paths, create_state_dir};
+use airc_crypto::{SeededEntropy, suites::Classic};
+use airc_proto::migration::{MigrationCertificate, MigrationOwner, MigrationVoter};
+use airc_proto::{ChannelId, MsgId};
+
+struct Fixture {
+    registry: Registry,
+    policy: MigrationPolicy,
+    proposal: MigrationProposal,
+    authority: SecretKey,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let registry = Registry::default();
+        let suite = registry.get(Classic::ID).unwrap();
+        let mut entropy = SeededEntropy::new(b"offline cutover");
+        let (authority, authority_key) = suite.sig_keygen(&mut entropy).unwrap();
+        let (_, legacy) = suite.sig_keygen(&mut entropy).unwrap();
+        let source = ChannelId::Group(suite.hash(&[b"source"]));
+        let policy = MigrationPolicy::new(
+            source.clone(),
+            1,
+            0,
+            vec![MigrationVoter {
+                owner: MigrationOwner::Legacy(legacy),
+                authority: authority_key,
+            }],
+            &registry,
+        )
+        .unwrap();
+        let proposal = MigrationProposal {
+            source,
+            policy: policy.id(&registry).unwrap(),
+            previous: None,
+            acl: vec![MsgId(suite.hash(&[b"source acl"]))],
+            history: suite.hash(&[b"accepted history"]),
+            successor: ChannelId::Group(suite.hash(&[b"successor"])),
+            successor_version: airc_proto::PROTOCOL_VERSION,
+            roster: suite.hash(&[b"successor roster"]),
+        };
+        Self {
+            registry,
+            policy,
+            proposal,
+            authority,
+        }
+    }
+
+    fn competing(&self) -> MigrationProposal {
+        MigrationProposal {
+            history: self
+                .registry
+                .get(Classic::ID)
+                .unwrap()
+                .hash(&[b"competing history"]),
+            ..self.proposal.clone()
+        }
+    }
+
+    fn pin_record(&self, node: &mut Node) -> Stored {
+        node.prepare_migration_policy(&self.proposal.policy, &self.policy)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn node(&self) -> Node {
+        Node::new(
+            self.registry.clone(),
+            PeerId(Vec::new()),
+            TransportKind::InMemory,
+            Box::new(OsEntropy),
+        )
+    }
+}
+
+fn initialized(name: &str) -> (tempfile::TempDir, Paths) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().join(name));
+    create_state_dir(&paths.dir).unwrap();
+    Keys::create(&paths, None).unwrap();
+    (dir, paths)
+}
+
+#[test]
+fn migration_vote_is_unavailable_until_durable_replay() {
+    let f = Fixture::new();
+    let mut node = f.node();
+    assert!(
+        node.prepare_migration_vote(&f.proposal, &f.authority)
+            .is_err()
+    );
+
+    let pin = f.pin_record(&mut node);
+    assert!(
+        node.prepare_migration_vote(&f.proposal, &f.authority)
+            .is_err()
+    );
+    assert!(node.checkpoint().is_err());
+    node.restore(pin).unwrap();
+
+    let record = node
+        .prepare_migration_vote(&f.proposal, &f.authority)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        node.prepare_migration_vote(&f.proposal, &f.authority)
+            .unwrap(),
+        Some(record.clone())
+    );
+    assert!(node.endorse_migration(&f.proposal, &f.authority).is_err());
+    assert!(
+        node.prepare_migration_vote(&f.competing(), &f.authority)
+            .is_err()
+    );
+    assert!(node.checkpoint().is_err());
+
+    // Replay after append confirms the lock. Both replay and endorsement
+    // can be retried without changing the first decision.
+    node.restore(record.clone()).unwrap();
+    node.restore(record).unwrap();
+    assert!(
+        node.prepare_migration_vote(&f.proposal, &f.authority)
+            .unwrap()
+            .is_none()
+    );
+    let vote = node.endorse_migration(&f.proposal, &f.authority).unwrap();
+    let certificate = MigrationCertificate::new(f.proposal.clone(), vec![vote]).unwrap();
+    assert_eq!(
+        node.verify_migration_certificate(&certificate).unwrap(),
+        f.proposal.id(&f.registry).unwrap()
+    );
+    assert!(
+        node.endorse_migration(&f.competing(), &f.authority)
+            .is_err()
+    );
+}
+
+#[test]
+fn offline_migration_votes_survive_restart_and_compaction() {
+    let (_directory, paths) = initialized("migration");
+    let f = Fixture::new();
+    let mut authority = MigrationAuthority::open(&paths, f.registry.clone()).unwrap();
+    let competing_pin = airc_proto::migration::MigrationPolicyId(f.competing().history);
+    assert!(authority.pin_policy(&competing_pin, &f.policy).is_err());
+    assert!(authority.endorse(&f.proposal, &f.authority).is_err());
+    assert!(matches!(
+        MigrationAuthority::open(&paths, f.registry.clone()),
+        Err(Error::State(StateError::Io { source, .. })) if source.kind() == std::io::ErrorKind::AddrInUse
+    ));
+
+    authority.pin_policy(&f.proposal.policy, &f.policy).unwrap();
+    authority.pin_policy(&f.proposal.policy, &f.policy).unwrap();
+    let vote = authority.endorse(&f.proposal, &f.authority).unwrap();
+    drop(authority);
+
+    {
+        let mut restarted = MigrationAuthority::open(&paths, f.registry.clone()).unwrap();
+        assert!(restarted.endorse(&f.competing(), &f.authority).is_err());
+        let retried = restarted.endorse(&f.proposal, &f.authority).unwrap();
+        assert_eq!(retried, vote);
+    }
+
+    let (mut journal, contents) = Journal::open(&paths).unwrap();
+    assert_eq!(contents.records.len(), 2);
+    let mut full_node = f.node();
+    let blank = full_node.checkpoint().unwrap();
+    for record in contents.records {
+        full_node.restore(record).unwrap();
+    }
+    assert!(full_node.restore_checkpoint(&blank).is_err());
+    journal.checkpoint(&mut full_node).unwrap();
+    journal.compact().unwrap();
+    drop(journal);
+
+    let mut restarted = MigrationAuthority::open(&paths, f.registry.clone()).unwrap();
+    assert!(restarted.endorse(&f.competing(), &f.authority).is_err());
+    assert_eq!(restarted.endorse(&f.proposal, &f.authority).unwrap(), vote);
+}
+
+#[test]
+fn a_trusted_migration_policy_cannot_be_replaced() {
+    let f = Fixture::new();
+    let (_, replacement_key) = f
+        .registry
+        .get(Classic::ID)
+        .unwrap()
+        .sig_keygen(&mut SeededEntropy::new(b"other voting authority"))
+        .unwrap();
+    let mut node = f.node();
+    let initial = f.pin_record(&mut node);
+    let replacement = MigrationPolicy::new(
+        f.proposal.source.clone(),
+        1,
+        0,
+        vec![MigrationVoter {
+            owner: MigrationOwner::Legacy(replacement_key.clone()),
+            authority: replacement_key,
+        }],
+        &f.registry,
+    )
+    .unwrap();
+    let pin = replacement.id(&f.registry).unwrap();
+    assert_ne!(pin, f.proposal.policy);
+    assert!(node.prepare_migration_policy(&pin, &replacement).is_err());
+    node.restore(initial).unwrap();
+    assert!(node.prepare_migration_policy(&pin, &replacement).is_err());
+    assert!(
+        node.restore(Stored::MigrationPolicy {
+            policy: replacement
+        })
+        .is_err()
+    );
+}

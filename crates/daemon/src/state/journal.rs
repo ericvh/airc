@@ -307,6 +307,70 @@ mod tests {
         IdemKey(key)
     }
 
+    #[test]
+    fn version_22_journal_keeps_version_5_checkpoint_and_tail() {
+        let (_directory, paths) = scratch("migration-journal-upgrade");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let (mut node, me) = seeded_node(b"migration journal upgrade");
+        let (mut journal, _) = Journal::open(&paths).unwrap();
+        let channel = node
+            .create_channel(&me, "prior channel", &[], retry_key(1), 1)
+            .unwrap();
+        journal.append(&node.take_stored()).unwrap();
+        let old_checkpoint = node.checkpoint_version_5().unwrap();
+        assert_eq!(old_checkpoint.state.first(), Some(&5));
+        journal
+            .write_checkpoint(&mut node, &old_checkpoint)
+            .unwrap();
+        let next = node
+            .send(
+                &me,
+                &channel,
+                Content::text("after the old checkpoint"),
+                None,
+                retry_key(2),
+                2,
+            )
+            .unwrap();
+        journal.append(&node.take_stored()).unwrap();
+        journal.compact().unwrap();
+        drop(journal);
+
+        // The v22 fixture has the same SQL layout, a genuine v5 checkpoint,
+        // and one tail record whose format is available to the v22 reader.
+        let path = paths.journal();
+        let mut database = fs::read(&path).unwrap();
+        assert_eq!(&database[..16], b"SQLite format 3\0");
+        database[60..64].copy_from_slice(&22u32.to_be_bytes());
+        fs::write(&path, database).unwrap();
+
+        let (mut restored, me) = seeded_node(b"migration journal upgrade");
+        Journal::restore_owner_evidence(&paths, &mut restored).unwrap();
+        assert_eq!(airc_store::inspect(&path).unwrap(), Some(22));
+        let (mut upgraded, contents) = Journal::open(&paths).unwrap();
+        let checkpoint = contents.checkpoint.unwrap();
+        assert_eq!(checkpoint.state, old_checkpoint.state);
+        assert_eq!(checkpoint.rows, old_checkpoint.rows);
+        restored.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(contents.records.len(), 1);
+        for record in contents.records {
+            restored.restore(record).unwrap();
+        }
+        restored.restored();
+        let messages = restored.read(&me, &channel, 0, 8).unwrap();
+        assert!(messages.iter().any(|item| item.id == next));
+        upgraded.checkpoint(&mut restored).unwrap();
+        drop(upgraded);
+        let (_, contents) = Journal::open(&paths).unwrap();
+        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&6));
+        assert!(contents.records.is_empty());
+        assert_eq!(airc_store::inspect(&path).unwrap(), Some(23));
+        assert_eq!(
+            airc_store::inspect(&paths.dir.join("journal.db.v22")).unwrap(),
+            Some(22)
+        );
+    }
+
     #[derive(Default)]
     struct JournalSizes {
         database: u64,
