@@ -40,7 +40,9 @@ pub use profiles::{
     StatusText,
 };
 pub use request::{Call, Request};
-pub use runtime::{API_VERSION, Changes, Peer, PeerHint, RotationOffer, Status, Sub};
+pub use runtime::{
+    API_VERSION, Changes, Peer, PeerHint, PeerVersion, RotationOffer, Status, Sub, VersionLayer,
+};
 pub use schema::{RESULTS, schema};
 
 /// Why a request failed.

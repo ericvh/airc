@@ -532,12 +532,25 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     loop {
         tokio::select! {
             datagram = shared.transport.recv() => match datagram {
-                Some(datagram) => shared.core().node.handle(&datagram, now()),
+                Some(datagram) => {
+                    let mut core = shared.core();
+                    let revision = core.node.version_revision();
+                    core.node.handle_with_address_check(&datagram, now(), || {
+                        shared.transport.has_address(&datagram.from)
+                    });
+                    if core.node.version_revision() != revision {
+                        shared.touch();
+                    }
+                }
                 None => break,
             },
             _ = timer.tick() => {
                 let mut core = shared.core();
+                let revision = core.node.version_revision();
                 core.node.tick(now());
+                if core.node.version_revision() != revision {
+                    shared.touch();
+                }
                 ticks += 1;
                 if ticks.is_multiple_of(SYNC_EVERY) {
                     for peer in shared.peers(&core) {

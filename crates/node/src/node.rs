@@ -37,11 +37,13 @@ mod social;
 mod subchannels;
 mod subs;
 mod sync;
+mod versions;
 
 pub(crate) use attachments::attachment_digest;
 pub use attachments::{Attachment, AttachmentUpload};
 pub use social::{Activity, Reaction, Thread, ThreadWatch};
 pub use subs::SubGrant;
+pub use versions::{VersionKind, VersionObservation};
 
 /// Join requests held for the driver. Further ones are dropped.
 const MAX_JOIN_REQUESTS: usize = 256;
@@ -230,12 +232,14 @@ pub struct Node {
     entropy: Box<dyn Entropy + Send>,
     key_recovery: KeyRecovery,
     channels: BTreeMap<ChannelId, Channel>,
-    /// Identities each endpoint has proven it speaks for.
-    peers: BTreeMap<PeerId, BTreeSet<PublicKey>>,
+    /// Identities each endpoint has proven it speaks for, with the latest
+    /// expiration time of each signed binding.
+    peers: BTreeMap<PeerId, BTreeMap<PublicKey, u64>>,
     cursors: BTreeMap<(PublicKey, ChannelId, Option<MsgId>), u64>,
     subscriptions: BTreeMap<ChannelId, subchannels::ChannelSubscriptions>,
     peer_interest: BTreeMap<PeerId, BTreeMap<ChannelId, sync::PeerInterest>>,
     sync_offsets: BTreeMap<PeerId, [usize; 2]>,
+    versions: versions::Observations,
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<Datagram>,
@@ -279,6 +283,7 @@ impl Node {
             subscriptions: BTreeMap::new(),
             peer_interest: BTreeMap::new(),
             sync_offsets: BTreeMap::new(),
+            versions: versions::Observations::default(),
             retention_retries: BTreeMap::new(),
             history: BTreeMap::new(),
             outbox: Vec::new(),
@@ -951,6 +956,7 @@ impl Node {
     ///
     /// Creates missing key epochs and advances coordination contracts.
     pub fn tick(&mut self, now_ms: u64) {
+        self.expire_version_observations(now_ms);
         self.maintain(now_ms);
         self.expire_subs(now_ms);
         self.coordinate(now_ms);

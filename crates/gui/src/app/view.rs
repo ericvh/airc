@@ -24,6 +24,26 @@ impl Chat {
     pub(super) fn paint_workspace(&mut self, ui: &mut Ui, ctx: &Context) -> Vec<Action> {
         let mut actions = Vec::new();
         self.top_bar(ui, &mut actions);
+        if self.app.online
+            && let Some(notice) = self.app.workspace.as_ref().and_then(|workspace| {
+                workspace
+                    .identity
+                    .version_notices
+                    .iter()
+                    .max_by_key(|notice| notice.version > notice.supported)
+            })
+        {
+            Panel::top("peer-version-notice")
+                .frame(theme::panel(TOOLBAR, 14, 5))
+                .show(ui, |ui| {
+                    if ui
+                        .link(RichText::new(notice.update_message()).color(WARNING))
+                        .clicked()
+                    {
+                        actions.push(Action::Daemon);
+                    }
+                });
+        }
         let width = ctx.content_rect().width();
         self.left_navigation(ui, width, &mut actions);
         let wide_inspector = width >= 1020.0;

@@ -1,5 +1,5 @@
 ---
-source: crates/cli/tests/cli.rs
+source: crates/cli/tests/cli/output.rs
 ---
 {
   "api_version": 1,
@@ -5952,6 +5952,47 @@ source: crates/cli/tests/cli.rs
     },
     "Status": {
       "$defs": {
+        "PeerVersion": {
+          "description": "A recent incompatible version observed from a known endpoint.",
+          "properties": {
+            "count": {
+              "description": "How often the current version has been observed while active.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "layer": {
+              "$ref": "#/$defs/VersionLayer",
+              "description": "Where the version appeared."
+            },
+            "peer": {
+              "description": "The sending endpoint in hexadecimal.",
+              "type": "string"
+            },
+            "supported": {
+              "description": "The highest version of this layer supported locally.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "version": {
+              "description": "The version observed.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "peer",
+            "layer",
+            "version",
+            "supported",
+            "count"
+          ],
+          "type": "object"
+        },
         "Sub": {
           "description": "A sub-identity held by this daemon.",
           "properties": {
@@ -5993,6 +6034,21 @@ source: crates/cli/tests/cli.rs
             "member"
           ],
           "type": "object"
+        },
+        "VersionLayer": {
+          "description": "Where an incompatible version was seen.",
+          "oneOf": [
+            {
+              "const": "sync",
+              "description": "Sync datagram or explicit version notice.",
+              "type": "string"
+            },
+            {
+              "const": "envelope",
+              "description": "Signed envelope payload header.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6066,6 +6122,13 @@ source: crates/cli/tests/cli.rs
             }
           ],
           "description": "Set when the request acts as a sub-identity."
+        },
+        "version_notices": {
+          "description": "Recent incompatible versions observed from known endpoints.",
+          "items": {
+            "$ref": "#/$defs/PeerVersion"
+          },
+          "type": "array"
         }
       },
       "required": [

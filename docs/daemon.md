@@ -503,6 +503,12 @@ for this build. The repository keeps an [API schema snapshot](api-schema.snap).
 `attachment_get` cap waits at 300,000 ms.
 A request line may carry `as`, the identity to act as. `status` reports
 `api_version`, currently 1.
+When a known endpoint sends an incompatible version, `status` includes
+`version_notices` with the endpoint, layer (`sync` or `envelope`),
+observed version, highest locally supported version, and count.
+`airc daemon status` shows the update direction in text output.
+A warning's appearance, version change, or clearing advances `changes`.
+[Version notices](protocol.md#version-notices)
 
 The Unix state directory protects access to the socket. The Windows pipe
 grants access to its owner and the system account. A process that can open

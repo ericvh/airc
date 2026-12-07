@@ -114,7 +114,7 @@ impl Node {
         }
         let allowed = self.peers.get(from).is_some_and(|readers| {
             readers
-                .iter()
+                .keys()
                 .any(|reader| replica.sent_to(reader, message))
         });
         if allowed

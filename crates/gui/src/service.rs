@@ -476,6 +476,22 @@ impl DaemonPane {
             };
             fact(ui, "Relays", &relays);
             fact(ui, "API version", &status.api_version.to_string());
+            for notice in &status.version_notices {
+                let layer = match notice.layer {
+                    api::VersionLayer::Sync => "Sync",
+                    api::VersionLayer::Envelope => "Envelope",
+                };
+                fact(
+                    ui,
+                    layer,
+                    &format!(
+                        "Version {} from {}. Seen {} times.",
+                        notice.version,
+                        theme::short(&notice.peer),
+                        notice.count
+                    ),
+                );
+            }
         } else {
             ui.label(caption(
                 "No daemon answers for this state directory. Nothing is sent or received \

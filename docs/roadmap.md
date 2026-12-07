@@ -31,7 +31,9 @@ Later, not ordered: the rest of [phase 12](#phase-12-code-structure); steps 2 to
 
 ## Upgrades and version notices
 
-State: not started. Policy decided on 2026-12-07; it replaces "no migration while nothing is deployed".
+State: in progress. The notice frame and status presentation are
+implemented with sync version 7. Local file upgrades and verification with
+two versioned builds remain open. Policy decided on 2026-12-07.
 
 Policy:
 
@@ -43,8 +45,8 @@ Work:
 
 | Item | Change | Crates |
 |---|---|---|
-| Notice on receipt | A sync datagram of a newer version than the build, and an envelope whose version can be read and is newer, are counted per peer, not only dropped. The sync version is the first byte of a datagram, so every build reads it. The daemon reports the count in `status`; the command line prints it; the desktop client shows "Update AiRC: a peer uses a newer version" | `net`, `node`, `daemon`, `cli`, `gui` |
-| Notice on send | A peer that receives a datagram of an older version answers once per interval with a fixed notice of its own version, which the older build understands. The newer side shows the peer as needing an update | `node`, `daemon` |
+| Notice on receipt | Implemented. The node records incompatible sync versions and newer envelope headers from known endpoints. Daemon status reports counts by layer, and the CLI and desktop display an update notice | `net`, `node`, `daemon`, `cli`, `gui` |
+| Notice on send | Implemented. A peer that receives an older sync datagram from a known endpoint answers with a fixed control notice at most once per interval. A loopback wire fixture checks both directions. [Version notices](protocol.md#version-notices) | `node`, `daemon` |
 | Upgrades of local files | `keys.json`, `subs.json`, `profile.json`, and `daemon.yaml` gain upgrade steps, as the journal and `gui.yaml` have them. `state.json` carries no version today; it gains one, and a file without it is read as version 1 | `daemon` |
 | Rules | The versioning text of [protocol.md](protocol.md) and [daemon.md](daemon.md) states the policy once it holds. [AGENTS.md](../AGENTS.md) states it for new work since 2026-12-07 | docs |
 

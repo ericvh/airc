@@ -15,6 +15,13 @@ pub const PROTOCOL_VERSION: u8 = 15;
 /// misses that forward alone, as a gap in the author's content.
 pub const FORWARD_VERSION: u8 = 16;
 
+/// Highest envelope version this build can open.
+pub const MAX_ENVELOPE_VERSION: u8 = if PROTOCOL_VERSION > FORWARD_VERSION {
+    PROTOCOL_VERSION
+} else {
+    FORWARD_VERSION
+};
+
 /// One entry in an author's log of one channel.
 ///
 /// Each author keeps a separate hash-chained log per channel: `seq` counts
@@ -169,6 +176,16 @@ impl Signable for Envelope {
 }
 
 impl Envelope {
+    /// Reads a newer version from the first byte of the canonical payload.
+    /// The version is a header observation before envelope verification.
+    pub fn newer_version(signed: &Signed<Self>) -> Option<u8> {
+        signed
+            .payload()
+            .first()
+            .copied()
+            .filter(|version| *version > MAX_ENVELOPE_VERSION)
+    }
+
     /// Entry with no parents, no ACL references, timestamp 0, no hops, and no retry key.
     pub fn new(
         channel: ChannelId,

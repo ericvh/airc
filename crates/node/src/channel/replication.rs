@@ -44,12 +44,16 @@ impl Channel {
     }
 
     /// Whether any of `identities` is a member.
-    pub fn shared_with(&mut self, identities: &BTreeSet<PublicKey>) -> bool {
+    pub fn shared_with<'a>(&mut self, identities: impl IntoIterator<Item = &'a PublicKey>) -> bool {
         match &self.direct {
-            Some((a, b)) => identities.contains(a) || identities.contains(b),
+            Some((a, b)) => identities
+                .into_iter()
+                .any(|identity| identity == a || identity == b),
             None => {
                 let current = self.acl.current();
-                identities.iter().any(|i| current.members.contains_key(i))
+                identities
+                    .into_iter()
+                    .any(|identity| current.members.contains_key(identity))
             }
         }
     }

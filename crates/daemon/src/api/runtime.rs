@@ -34,9 +34,49 @@ pub struct Status {
     pub connected: usize,
     /// Number of tracked channels.
     pub channels: usize,
+    /// Recent incompatible versions observed from known endpoints.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub version_notices: Vec<PeerVersion>,
     /// Set when the request acts as a sub-identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub: Option<Sub>,
+}
+
+/// Where an incompatible version was seen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionLayer {
+    /// Sync datagram or explicit version notice.
+    Sync,
+    /// Signed envelope payload header.
+    Envelope,
+}
+
+/// A recent incompatible version observed from a known endpoint.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PeerVersion {
+    /// The sending endpoint in hexadecimal.
+    pub peer: String,
+    /// Where the version appeared.
+    pub layer: VersionLayer,
+    /// The version observed.
+    pub version: u8,
+    /// The highest version of this layer supported locally.
+    pub supported: u8,
+    /// How often the current version has been observed while active.
+    pub count: u64,
+}
+
+impl PeerVersion {
+    /// The recommended action for a version mismatch.
+    #[must_use]
+    pub fn update_message(&self) -> &'static str {
+        match (self.version > self.supported, self.layer) {
+            (true, VersionLayer::Envelope) => "Update AiRC: received a newer envelope format",
+            (true, VersionLayer::Sync) => "Update AiRC: a peer uses a newer version",
+            _ => "A peer needs to update AiRC",
+        }
+    }
 }
 
 /// A sub-identity held by this daemon.

@@ -487,6 +487,17 @@ impl Transport {
         Ok(())
     }
 
+    /// Whether this endpoint was explicitly added by address.
+    pub fn has_address(&self, peer: &PeerId) -> bool {
+        endpoint_id(peer).is_ok_and(|id| {
+            self.shared
+                .addresses
+                .lock()
+                .expect("lock")
+                .contains_key(&id)
+        })
+    }
+
     /// Endpoints with an open connection.
     pub fn connected(&self) -> Vec<PeerId> {
         let connections = self.shared.connections.lock().expect("lock");

@@ -42,10 +42,27 @@ pub(super) fn execute(
             } else {
                 status.relays.join(", ")
             };
+            let notices: String = status
+                .version_notices
+                .iter()
+                .map(|notice| {
+                    let layer = match notice.layer {
+                        api::VersionLayer::Sync => "sync",
+                        api::VersionLayer::Envelope => "envelope",
+                    };
+                    format!(
+                        "\n{} (endpoint {}, {layer} version {}, seen {} times)",
+                        notice.update_message(),
+                        notice.peer,
+                        notice.version,
+                        notice.count
+                    )
+                })
+                .collect();
             Ok(Output {
                 plain: None,
                 text: format!(
-                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}\nConnected: {} peers\nChannels:  {}\nPID:       {}{}",
+                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}\nConnected: {} peers\nChannels:  {}\nPID:       {}{}{notices}",
                     status.identity,
                     status.contact,
                     status.endpoint,

@@ -12,8 +12,9 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
   version is checked against its decoded type after decryption. A peer that
   accepts sync version 7 and only envelope version 15 sees a gap where a
   forward appears. [Envelope validation](../crates/proto/src/envelope.rs)
-- Sync version 7 is the first byte of each peer datagram. Datagrams with any
-  other version are dropped. (stateless)
+- Sync version 7 is the first byte of each sync datagram. Other sync
+  versions are refused. [Version notices](#version-notices) have separate
+  fixed framing. (stateless)
 
 ## Identities
 
@@ -326,7 +327,32 @@ byte comes first, followed by the canonical encoding.
 - What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. This saves transfer and is not a confidentiality mechanism.
 - A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node. This reveals interest in the channel ID.
 - A direct channel is offered to the other member without being summarized by it, since that member cannot know of the channel before the first envelope.
-- Malformed, unverifiable, and unauthorized input is dropped without reply.
+- Entries that fail verification or authorization are dropped.
+
+### Version notices
+
+A version notice is seven bytes: `00 41 49 52 43 01` followed by the
+sender's nonzero sync version. The zero byte reserves this control frame
+outside the postcard sync format. A notice carries no application identity
+or channel data. Nodes neither reply to notices nor forward them.
+
+A known endpoint is one added by address, one with an unexpired proven
+binding for a current member of a shared channel, or one authorized as a
+mailbox. Bindings are learned through compatible sync and are rebuilt after
+restart. A first connection between incompatible builds can report a
+mismatch when the endpoints are added by address. A
+known endpoint sending an older sync datagram receives this build's notice
+at most once every five seconds. An incompatible notice or a sync
+datagram with another version is recorded against the sending endpoint.
+A supported `Sync` message clears that endpoint's sync warning. In a
+supported sync frame, the receiver also checks the first byte of signed
+envelope payloads for newer versions before verification. This records
+what the endpoint sent and confers no authority on the envelope.
+Counts cover consecutive observations of the same version within a
+layer. An observation expires 60 seconds after it was last seen. The node
+tracks up to 256 endpoints at once. Once full, new warnings and their
+replies wait for an existing entry to expire.
+[Daemon status](daemon.md#local-api)
 
 ### Invitations
 

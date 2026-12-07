@@ -1,6 +1,6 @@
 //! Anti-entropy, envelope transfer, and fork propagation.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
 use airc_net::{Datagram, MAX_DATAGRAM_BYTES, PeerId};
@@ -77,13 +77,32 @@ impl Node {
 
     /// Processes a datagram. Malformed or unverifiable input is dropped.
     pub fn handle(&mut self, datagram: &Datagram, now_ms: u64) {
+        self.handle_with_address_check(datagram, now_ms, || false);
+    }
+
+    /// Processes an authenticated datagram. Version warnings can also
+    /// use the driver's knowledge of which endpoints it added by address.
+    pub fn handle_with_address_check(
+        &mut self,
+        datagram: &Datagram,
+        now_ms: u64,
+        known_address: impl FnOnce() -> bool,
+    ) {
         if datagram.bytes.len() > MAX_DATAGRAM_BYTES {
             return;
         }
         let Ok(wire) = Wire::from_bytes(&datagram.bytes) else {
+            if datagram
+                .bytes
+                .first()
+                .is_some_and(|first| *first != airc_proto::WIRE_VERSION)
+            {
+                self.received_version_frame(datagram, now_ms, known_address);
+            }
             return;
         };
         let from = &datagram.from;
+        self.inspect_wire_versions(&wire, from, now_ms, known_address);
         // Failures here are local encoding or signing errors, not peer input.
         let _ = match wire {
             Wire::Sync {
@@ -140,10 +159,18 @@ impl Node {
                 self.peers
                     .entry(from.clone())
                     .or_default()
-                    .insert(binding.identity);
+                    .entry(binding.identity)
+                    .and_modify(|expires| *expires = (*expires).max(binding.not_after_ms))
+                    .or_insert(binding.not_after_ms);
             }
         }
-        let identities = self.peers.get(from).cloned().unwrap_or_default();
+        let identities: BTreeSet<_> = self
+            .peers
+            .get(from)
+            .into_iter()
+            .flat_map(BTreeMap::keys)
+            .cloned()
+            .collect();
         let mut out = Vec::new();
         // A peer that has not yet opened a direct channel cannot summarize it.
         let mut unopened: Vec<Summary> = Vec::new();
@@ -277,7 +304,7 @@ impl Node {
                 );
                 if mailbox
                     || removes_mailbox
-                    || (wanted && identities.iter().any(|i| replica.sent_to(i, id)))
+                    || (wanted && identities.keys().any(|i| replica.sent_to(i, id)))
                 {
                     readable.extend(replica.entry(id).and_then(|entry| entry.signed.clone()));
                 }
@@ -319,7 +346,7 @@ impl Node {
             .iter()
             .filter(|(peer, identities)| {
                 Some(*peer) != source
-                    && (replica.shared_with(identities)
+                    && (replica.shared_with(identities.keys())
                         || replica.allows_mailbox(self.transport, &peer.0))
             })
             .map(|(peer, _)| peer.clone())
@@ -356,7 +383,7 @@ impl Node {
             }
             bindings.extend(local.binding.as_ref().map(|(_, signed)| signed.clone()));
         }
-        let identities = self.peers.get(peer).cloned().unwrap_or_default();
+        let identities = self.peers.get(peer);
         let mailbox_scope = self.mailbox_scope.as_ref();
         let pages: Vec<_> = self
             .channels
@@ -364,7 +391,7 @@ impl Node {
             .filter(|(channel, _)| mailbox_scope.is_none_or(|scope| scope.contains(*channel)))
             .filter_map(|(channel, replica)| {
                 ((replica.awaiting_genesis() && (!self.mailbox || !reply))
-                    || replica.shared_with(&identities)
+                    || replica.shared_with(identities.into_iter().flat_map(BTreeMap::keys))
                     || replica.mailbox_access(self.transport, &peer.0) != MailboxAccess::None)
                     .then(|| {
                         let subscriptions = self

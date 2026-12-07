@@ -13,6 +13,32 @@ fn mailbox(name: &str) -> (PeerId, Node) {
 }
 
 #[test]
+fn channel_authorization_identifies_a_mailbox_before_a_compatible_sync() {
+    let mut world = World::new(626);
+    let (a, alice) = world.add("alice");
+    let (m, _) = mailbox("mailbox");
+    let channel = world
+        .node(&a)
+        .create_channel(&alice, "offline", &[], idem(1), NOW)
+        .unwrap();
+    let frame = airc_net::Datagram {
+        from: m.clone(),
+        to: a.clone(),
+        bytes: vec![airc_proto::WIRE_VERSION + 1, 0],
+    };
+    world.node(&a).handle(&frame, NOW);
+    assert_eq!(world.node(&a).version_observations().count(), 0);
+    world
+        .node(&a)
+        .set_mailbox(&alice, &channel, &m, true, idem(2), NOW)
+        .unwrap();
+    world.node(&a).handle(&frame, NOW);
+    let (peer, _, observation) = world.node(&a).version_observations().next().unwrap();
+    assert_eq!(peer, &m);
+    assert_eq!(observation.version, airc_proto::WIRE_VERSION + 1);
+}
+
+#[test]
 fn a_mailbox_forwards_ciphertext_between_non_overlapping_members() {
     let mut world = World::new(626);
     let (a, alice) = world.add("alice");

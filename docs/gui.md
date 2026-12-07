@@ -330,6 +330,10 @@ with it show it. It is read again when the daemon reports a change.
 
 ## Daemon window
 
+An incompatible version seen from a known peer displays an update notice
+under the toolbar. Click it to open the daemon window and inspect the
+endpoint and version it sent. [Version notices](protocol.md#version-notices)
+
 The window shows the running daemon, runs it as a service, edits its network
 settings, and sets up a state directory that has no identity. It opens from
 the toolbar's status button, and by itself at launch when the state directory

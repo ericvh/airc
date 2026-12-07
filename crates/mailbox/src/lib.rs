@@ -149,6 +149,7 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
         tokio::select! {
             _ = ticks.tick() => {
                 let now = now();
+                node.expire_version_observations(now);
                 let mut peers = dial.clone();
                 peers.extend(transport.connected());
                 for peer in peers {
@@ -157,7 +158,9 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
             }
             datagram = transport.recv() => {
                 let Some(datagram) = datagram else { break; };
-                node.handle(&datagram, now());
+                node.handle_with_address_check(&datagram, now(), || {
+                    transport.has_address(&datagram.from)
+                });
             }
             _ = &mut shutdown => break,
         }

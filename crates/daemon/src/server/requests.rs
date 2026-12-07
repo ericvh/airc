@@ -192,6 +192,28 @@ impl Shared {
         let mut core = self.core();
         let sub = self.sub_out(&mut core, me);
         let identity = self.acting(&core)?;
+        let version_notices = core
+            .node
+            .version_observations()
+            .map(|(peer, kind, notice)| {
+                let (layer, supported) = match kind {
+                    airc_node::VersionKind::Sync => {
+                        (api::VersionLayer::Sync, airc_proto::WIRE_VERSION)
+                    }
+                    airc_node::VersionKind::Envelope => (
+                        api::VersionLayer::Envelope,
+                        airc_proto::MAX_ENVELOPE_VERSION,
+                    ),
+                };
+                api::PeerVersion {
+                    peer: text::peer(peer),
+                    layer,
+                    version: notice.version,
+                    supported,
+                    count: notice.count,
+                }
+            })
+            .collect();
         result(api::Status {
             api_version: api::API_VERSION,
             pid: std::process::id(),
@@ -204,6 +226,7 @@ impl Shared {
             relays: addr.relays,
             connected: self.transport.connected().len(),
             channels: core.node.channels().count(),
+            version_notices,
             sub,
         })
     }

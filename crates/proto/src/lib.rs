@@ -32,7 +32,7 @@ pub use delegation::{
 };
 pub use emoji::is_reaction_emoji;
 pub use encoding::{decode_strict, encode};
-pub use envelope::{Envelope, FORWARD_VERSION, PROTOCOL_VERSION, Verified};
+pub use envelope::{Envelope, FORWARD_VERSION, MAX_ENVELOPE_VERSION, PROTOCOL_VERSION, Verified};
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
 pub use keys::{Chain, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
@@ -43,7 +43,7 @@ pub use quorum::{
 pub use rotation::Rotation;
 pub use signed::{Opened, Signable, Signed, signing_input};
 pub use subchannel::{SubChange, SubOp, validate_sub_name};
-pub use sync::{AuthorLog, JoinRequest, LogWindow, Summary, WIRE_VERSION, Wire};
+pub use sync::{AuthorLog, JoinRequest, LogWindow, Summary, VersionNotice, WIRE_VERSION, Wire};
 
 /// Result alias for this crate.
 pub type Result<T> = core::result::Result<T, Error>;

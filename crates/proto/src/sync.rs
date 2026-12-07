@@ -8,9 +8,37 @@ use crate::{
     limits,
 };
 
-/// Version of the peer-to-peer message format. It is the first byte of every
+/// Version of the peer-to-peer sync format. It is the first byte of a sync
 /// datagram.
 pub const WIRE_VERSION: u8 = 7;
+
+/// A control datagram a peer can read independently of the sync version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VersionNotice(pub std::num::NonZeroU8);
+
+impl VersionNotice {
+    const PREFIX: [u8; 6] = *b"\0AIRC\x01";
+
+    /// The notice for the sync version this build uses.
+    pub const CURRENT: Self = Self(std::num::NonZeroU8::new(WIRE_VERSION).unwrap());
+
+    /// Encodes the fixed notice independently of the normal wire codec.
+    pub fn to_bytes(self) -> [u8; 7] {
+        let mut bytes = [0; 7];
+        bytes[..6].copy_from_slice(&Self::PREFIX);
+        bytes[6] = self.0.get();
+        bytes
+    }
+
+    /// Reads only a complete, recognized notice.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (version, prefix) = bytes.split_last()?;
+        if prefix != Self::PREFIX {
+            return None;
+        }
+        std::num::NonZeroU8::new(*version).map(Self)
+    }
+}
 
 /// What a peer holds of one author's log in one channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -165,6 +193,28 @@ impl Wire {
             Some((&WIRE_VERSION, rest)) => decode_strict(rest),
             Some(_) => Err(Error::Invalid("unsupported wire version")),
             None => Err(Error::Invalid("empty datagram")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_notice_keeps_a_fixed_frame_outside_the_wire_codec() {
+        let frozen = *b"\0AIRC\x01\x07";
+        let notice = VersionNotice(std::num::NonZeroU8::new(7).unwrap());
+        assert_eq!(notice.to_bytes(), frozen);
+        assert_eq!(VersionNotice::from_bytes(&frozen), Some(notice));
+        assert!(Wire::from_bytes(&frozen).is_err());
+        for invalid in [
+            &b"\0AIRC\x01"[..],
+            b"\0AIRC\x01\0",
+            b"\0AIRC\x01\x07x",
+            b"\0AIRC\x02\x07",
+        ] {
+            assert_eq!(VersionNotice::from_bytes(invalid), None);
         }
     }
 }
