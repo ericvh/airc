@@ -9,6 +9,7 @@ use egui::{
 };
 
 use crate::daemon::{Detail, Details, Group};
+use crate::dialog::LeaseRelease;
 use crate::icons::Icon;
 use crate::theme::{self, WARNING, caption, literal, short};
 
@@ -44,6 +45,7 @@ struct InfoRow {
 enum Administration {
     None,
     ChangeRole { member: Member, actor: api::Role },
+    ReleaseLeases(Vec<LeaseRelease>),
 }
 
 impl Default for Inspector {
@@ -64,6 +66,7 @@ pub(crate) enum InfoAction {
         actor: api::Role,
         name: String,
     },
+    ReleaseLease(LeaseRelease),
     Inspect(String, String),
     /// Open the direct channel with an identity, shown under a name.
     Direct(String, String),
@@ -115,7 +118,7 @@ impl Inspector {
             Detail::Leases => match details {
                 Some(Details::Leases { contracts, quorums }) => contracts
                     .iter()
-                    .flat_map(|c| lease_rows(c, names))
+                    .flat_map(|c| lease_rows(c, names, actor))
                     .chain(quorums.iter().flat_map(quorum_rows))
                     .collect(),
                 _ => Vec::new(),
@@ -185,7 +188,14 @@ impl Inspector {
                             vec2(ui.available_width(), INFO_ROW),
                             Sense::hover(),
                         );
-                        let has_menu = row.remove.is_some() || row.copy.is_some();
+                        let releases = match &row.administration {
+                            Administration::ReleaseLeases(releases) if online => {
+                                releases.as_slice()
+                            }
+                            _ => &[],
+                        };
+                        let has_menu =
+                            row.remove.is_some() || row.copy.is_some() || !releases.is_empty();
                         let text =
                             rect.with_max_x(rect.right() - if has_menu { MENU } else { 0.0 });
                         let side = if row.person.is_some() {
@@ -252,8 +262,32 @@ impl Inspector {
                                     .max_rect(menu)
                                     .layout(Layout::right_to_left(Align::Center)),
                                 |ui| {
-                                    let id = Id::unique(("member-options", row.copy.as_deref()));
-                                    Icon::More.menu(ui, id, "Member actions", reveal, |ui| {
+                                    let (id, label) = match releases.first() {
+                                        Some(lease) => (
+                                            Id::unique(("lease-options", lease.request.as_str())),
+                                            "Lease actions",
+                                        ),
+                                        None => (
+                                            Id::unique(("member-options", row.copy.as_deref())),
+                                            "Member actions",
+                                        ),
+                                    };
+                                    Icon::More.menu(ui, id, label, reveal, |ui| {
+                                        for lease in releases {
+                                            let label = if releases.len() == 1 {
+                                                "Release lease…".to_owned()
+                                            } else {
+                                                format!(
+                                                    "Release {}’s lease · fence {}…",
+                                                    lease.holder, lease.fence
+                                                )
+                                            };
+                                            if ui.button(label).clicked() {
+                                                action =
+                                                    Some(InfoAction::ReleaseLease(lease.clone()));
+                                                ui.close();
+                                            }
+                                        }
                                         if let Some((identity, _, _)) = &row.person
                                             && ui.button("Show profile").clicked()
                                         {
@@ -423,7 +457,11 @@ fn task_row(task: &Task) -> InfoRow {
     }
 }
 
-fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoRow> {
+fn lease_rows(
+    contract: &Contract,
+    names: &HashMap<String, String>,
+    actor: Option<&Member>,
+) -> Vec<InfoRow> {
     let title = literal(&contract.name, false);
     let state = if !contract.arbiter_present {
         "Arbiter absent"
@@ -446,6 +484,7 @@ fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoR
         direct: None,
     }];
     for (resource, token) in &contract.tokens {
+        let resource = literal(resource, false);
         let mut full = format!("{title}\n\nLatest fencing counter · {}", token.counter);
         for lease in &token.leases {
             let state = if lease.released.is_some() {
@@ -474,13 +513,31 @@ fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoR
             ),
             None => format!("{} waiting · fence {}", token.waiting.len(), token.counter),
         };
+        let releases = token
+            .leases
+            .iter()
+            .filter(|lease| {
+                lease.released.is_none()
+                    && actor.is_some_and(|actor| {
+                        actor.role.manages_channel() || actor.identity == lease.holder
+                    })
+            })
+            .map(|lease| LeaseRelease {
+                contract: contract.id.clone(),
+                contract_name: title.clone(),
+                request: lease.request.clone(),
+                resource: resource.clone(),
+                holder: name(names, &lease.holder).to_owned(),
+                fence: lease.counter,
+            })
+            .collect();
         rows.push(InfoRow {
-            title: literal(resource, false),
+            title: resource,
             summary,
             full,
             remove: None,
             copy: None,
-            administration: Administration::None,
+            administration: Administration::ReleaseLeases(releases),
             person: None,
             direct: None,
         });

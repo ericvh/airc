@@ -147,3 +147,35 @@ impl GrantForm {
         }
     }
 }
+
+#[derive(Clone)]
+pub(crate) struct LeaseRelease {
+    pub contract: String,
+    pub contract_name: String,
+    pub request: String,
+    pub resource: String,
+    pub holder: String,
+    pub fence: u64,
+}
+
+impl LeaseRelease {
+    pub fn show(&self, ui: &mut Ui, channel: &str) -> Request {
+        ui.label(format!(
+            "Release {}’s lease for {}?",
+            self.holder, self.resource
+        ));
+        ui.label(caption(format!(
+            "{} · Fence {}",
+            self.contract_name, self.fence
+        )));
+        ui.label(caption(
+            "The arbiter ends the lease after it receives the release.",
+        ));
+        Request::LeaseRelease {
+            channel: channel.to_owned(),
+            contract: self.contract.clone(),
+            request: self.request.clone(),
+            idem: None,
+        }
+    }
+}

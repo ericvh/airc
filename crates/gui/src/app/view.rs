@@ -781,6 +781,12 @@ impl Chat {
                                             }
                                             ui.separator();
                                         }
+                                        if ui.button("Request channel keys…").clicked() {
+                                            actions.push(Action::Dialog(Content::RequestKeys {
+                                                channel: stream.channel.clone(),
+                                            }));
+                                            ui.close();
+                                        }
                                         if ui.button("Follow sub-channels…").clicked()
                                             && let Some(form) = self.app.subscriptions()
                                         {

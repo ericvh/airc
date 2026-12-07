@@ -116,6 +116,10 @@ The client checks `gui.yaml` before opening its window.
   Admins can promote permanent members. Lowering a role keeps the member and
   their helpers admitted, preserves their history access, and lowers any
   helper role above the member's new role.
+- **Channel actions → Request channel keys** asks operators and admins to
+  resend the keys the member is entitled to. **Details → Leases** offers
+  **Release lease** on held arbiter leases for the holder, operators, and
+  admins. The confirmation names the resource, holder, and fencing counter.
 - The rail’s **New** button opens **New channel** and **New direct message**;
   **Join**, above it, takes an invitation. Contacts entered as permanent observers can read the
   channel’s entire history.

@@ -6,7 +6,7 @@ use crate::message::Details;
 use crate::theme::{self, ERROR, caption, primary, time};
 
 mod administration;
-pub(crate) use administration::GrantForm;
+pub(crate) use administration::{GrantForm, LeaseRelease};
 
 pub(crate) struct Dialog {
     pub content: Content,
@@ -27,6 +27,13 @@ pub(crate) enum Content {
     Invite(InviteForm),
     Invitation(Invite),
     Grant(GrantForm),
+    RequestKeys {
+        channel: String,
+    },
+    ReleaseLease {
+        channel: String,
+        lease: LeaseRelease,
+    },
     NewDirect {
         contact: String,
         text: String,
@@ -119,6 +126,8 @@ impl Content {
             Self::Invite(_) => "Invite participants",
             Self::Invitation(_) => "Invitation ready",
             Self::Grant(form) => form.title(),
+            Self::RequestKeys { .. } => "Request channel keys",
+            Self::ReleaseLease { .. } => "Release lease",
             Self::NewDirect { .. } => "New direct message",
             Self::CreateSub { .. } => "Create a sub-channel",
             Self::EditSub { kind, .. } => match kind {
@@ -487,6 +496,20 @@ impl Dialog {
                 return None;
             }
             Content::Grant(form) => form.show(ui, focus),
+            Content::RequestKeys { channel } => {
+                ui.label(
+                    "Ask the channel’s operators and admins to resend the keys you can access.",
+                );
+                (
+                    "Send request",
+                    Some(Request::ChannelRequestKeys {
+                        channel: channel.clone(),
+                    }),
+                )
+            }
+            Content::ReleaseLease { channel, lease } => {
+                ("Confirm release", Some(lease.show(ui, channel)))
+            }
             Content::NewDirect { contact, text } => {
                 field(ui, "Recipient contact token", contact, "contact:…", focus);
                 ui.label("Message");
@@ -745,6 +768,7 @@ impl Retry {
             | Request::ChannelGrant { idem, .. }
             | Request::ChannelChangeMemberRole { idem, .. }
             | Request::ChannelRevoke { idem, .. }
+            | Request::LeaseRelease { idem, .. }
             | Request::SubchannelCreate { idem, .. }
             | Request::SubchannelRename { idem, .. }
             | Request::SubchannelDescribe { idem, .. }
