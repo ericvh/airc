@@ -162,6 +162,7 @@ fn a_bound_connection_follows_renewal_then_closes_at_expiry() {
     assert!(renewed["expires_ms"].as_u64() > granted["expires_ms"].as_u64());
     bound.send(wait_for_chat(&group));
     bound.expect_waiting(old_end + Duration::from_millis(200));
+    bound.expect_waiting(new_end - Duration::from_millis(500));
     bound.expect_closed(new_end + Duration::from_secs(2));
     assert_eq!(
         parent.error(&["sub", "connect", &helper]),
@@ -224,5 +225,51 @@ fn removal_ends_the_relay_even_when_the_helper_leaves_output_unread() {
             .unwrap()
             .unwrap();
     });
+    parent.stop();
+}
+
+#[test]
+fn an_oversized_frame_ends_the_relay_before_the_next_request() {
+    let mut parent = Party::new("large-helper-frame");
+    parent.start();
+    let group = create_channel(&parent, "large-frame");
+    let helper = text(&parent.json(&["sub", "create", &group]), "identity");
+    let mut input = " ".repeat(9 * 1024 * 1024);
+    input.push_str("\n{\"op\":\"status\"}\n");
+    let (stdout, stderr, exit) = parent.plain(&["sub", "connect", &helper], Some(&input));
+    assert_eq!((stdout.as_str(), exit), ("", 1));
+    assert!(
+        stderr.contains("the helper request exceeds the local API line limit"),
+        "{stderr}"
+    );
+    parent.stop();
+}
+
+#[test]
+fn a_newer_secret_file_cannot_extend_the_last_durable_admission() {
+    let mut parent = Party::new("renewal-recovery");
+    parent.start();
+    let group = create_channel(&parent, "renewal");
+    let grant = parent.json(&["sub", "create", &group, "--ttl", "20"]);
+    let helper = text(&grant, "identity");
+    parent.stop();
+    let journal = airc_daemon::state::Paths::at(&parent.dir).journal();
+    let older_journal = std::fs::read(&journal).unwrap();
+
+    parent.start();
+    let renewal = parent.json(&["sub", "renew", &group, &helper, "--ttl", "60"]);
+    assert!(renewal["expires_ms"].as_u64() > grant["expires_ms"].as_u64());
+    parent.stop();
+
+    // Reproduce a crash after persisting the newer chain but before its
+    // grant reached the journal. The previous admission is still usable.
+    std::fs::write(&journal, older_journal).unwrap();
+    parent.start();
+    let mut relay = HelperRelay::start(&parent, &helper);
+    assert_eq!(
+        relay.call(json!({"op": "status"}))["result"]["sub"]["expires_ms"],
+        grant["expires_ms"]
+    );
+    drop(relay);
     parent.stop();
 }

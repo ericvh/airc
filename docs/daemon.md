@@ -163,9 +163,9 @@ printf '%s\n' '{"op":"status"}' | airc --state-dir DIR sub connect IDENTITY
 
 The relay reads JSON request lines and emits the daemon's JSON response lines
 on stdout. Global output flags select how startup failures are reported. Each
-request is answered before the relay reads the next one. The relay exits
-successfully on input EOF or when the daemon closes a revoked or expired
-helper's connection, including while a reply is pending. A bind failure
+request is answered before the relay reads the next one. EOF between
+requests ends the relay. Revocation or expiry closes the connection even
+while a reply is pending. A bind failure
 ends the relay before it reads a worker request. This command uses piped
 input and an unselected daemon connection, so omit `--as`.
 
@@ -579,7 +579,8 @@ for this build. The repository keeps an [API schema snapshot](api-schema.snap).
 `attachment_get` cap waits at 300,000 ms.
 A trusted request line may carry `as`, the identity to act as. A trusted
 launcher sends `{"op":"sub_bind","identity":"IDENTITY"}` without `as` to bind
-that connection to the helper. Success returns its `Sub` status. Later
+that connection to the helper. Success returns its `Sub` status. Failure
+closes the connection after the error response. Later
 requests use the bound identity and reject overrides with `invalid_request`.
 The bound stream closes at removal or expiry. Renewal extends a live stream
 along with the admission. A bound request line is limited to 9 MiB, including

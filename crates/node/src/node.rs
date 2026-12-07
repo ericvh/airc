@@ -907,6 +907,18 @@ impl Node {
             .is_some_and(|replica| replica.has_member(identity))
     }
 
+    /// Grant ID and end of this helper's current admission under `issuer`.
+    pub fn helper_admission(
+        &mut self,
+        channel: &ChannelId,
+        identity: &PublicKey,
+        issuer: &PublicKey,
+    ) -> Option<(MsgId, u64)> {
+        self.channels
+            .get_mut(channel)?
+            .helper_admission(identity, issuer)
+    }
+
     /// IDs of every valid entry held for `channel`, regardless of reader.
     pub fn valid_ids(&mut self, channel: &ChannelId) -> crate::Result<BTreeSet<MsgId>> {
         Ok(self

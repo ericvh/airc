@@ -145,9 +145,7 @@ pub async fn relay_helper(
         line.clear();
         tokio::select! {
             biased;
-            pending = stream.fill_buf() => {
-                return if pending?.is_empty() { Ok(()) } else { Err(Error::Protocol) };
-            }
+            ended = relay_end(&mut stream) => return ended,
             count = local::read_helper_line(&mut input, &mut line) => {
                 if count? == 0 {
                     return Ok(());
@@ -159,22 +157,28 @@ pub async fn relay_helper(
         }
         stream.get_mut().write_all(&line).await?;
         answer.clear();
-        if stream.read_line(&mut answer).await? == 0 {
-            return Ok(());
-        }
+        stream.read_line(&mut answer).await?;
         if !answer.ends_with('\n') {
-            return Err(Error::Protocol);
+            // Expiry can interrupt a daemon write. Forward only complete replies.
+            return Ok(());
         }
         tokio::select! {
             biased;
-            pending = stream.fill_buf() => {
-                return if pending?.is_empty() { Ok(()) } else { Err(Error::Protocol) };
-            }
+            ended = relay_end(&mut stream) => return ended,
             written = async {
                 output.write_all(answer.as_bytes()).await?;
                 output.flush().await
             } => written?,
         }
+    }
+}
+
+/// A bound daemon sends nothing until the relay forwards a request.
+async fn relay_end(stream: &mut (impl AsyncBufRead + Unpin)) -> Result<(), Error> {
+    if stream.fill_buf().await?.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Protocol)
     }
 }
 
@@ -194,5 +198,97 @@ fn response_value(answer: &str) -> Result<serde_json::Value, Error> {
         (true, Some(result), _) => Ok(result),
         (false, _, Some(error)) => Err(error.into()),
         _ => Err(Error::Protocol),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_socket() -> (tempfile::TempDir, Paths, local::Listener) {
+        #[cfg(unix)]
+        let temporary = tempfile::tempdir_in("/tmp").unwrap();
+        #[cfg(not(unix))]
+        let temporary = tempfile::tempdir().unwrap();
+        let paths = Paths::at(temporary.path());
+        let listener = local::Listener::bind(&paths).unwrap();
+        (temporary, paths, listener)
+    }
+
+    #[tokio::test]
+    async fn helper_relay_never_forwards_input_when_binding_is_unsupported() {
+        let (_directory, paths, listener) = test_socket();
+        let helper = format!("0001:{}", "11".repeat(32));
+        let received = async {
+            let mut daemon = tokio::io::BufReader::new(listener.accept().await.unwrap());
+            let mut line = String::new();
+            daemon.read_line(&mut line).await.unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(
+                request,
+                serde_json::json!({"op": "sub_bind", "identity": helper})
+            );
+            daemon.get_mut().write_all(b"{\"ok\":false,\"error\":{\"code\":\"invalid_request\",\"message\":\"unknown variant `sub_bind`, expected `status`\",\"retryable\":false}}\n").await.unwrap();
+            line.clear();
+            assert_eq!(daemon.read_line(&mut line).await.unwrap(), 0, "{line}");
+        };
+        let mut output = Vec::new();
+        let relay = relay_helper(
+            &paths,
+            &helper,
+            b"{\"op\":\"status\"}\n".as_slice(),
+            &mut output,
+        );
+        let (outcome, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(relay, received)
+        })
+        .await
+        .unwrap();
+        assert!(outcome.unwrap_err().unknown_operation("sub_bind"));
+        assert!(output.is_empty());
+    }
+
+    #[tokio::test]
+    async fn helper_relay_discards_a_reply_interrupted_by_connection_close() {
+        let (_directory, paths, listener) = test_socket();
+        let helper = format!("0001:{}", "11".repeat(32));
+        let daemon = async {
+            let mut stream = tokio::io::BufReader::new(listener.accept().await.unwrap());
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            let result = api::Sub {
+                identity: helper.clone(),
+                channel: "ch:fixture".into(),
+                issuer: helper.clone(),
+                expires_ms: 60_000,
+                remaining_ms: 60_000,
+                member: true,
+            };
+            let response = serde_json::json!({"ok": true, "result": result});
+            stream
+                .get_mut()
+                .write_all(format!("{response}\n").as_bytes())
+                .await
+                .unwrap();
+            line.clear();
+            stream.read_line(&mut line).await.unwrap();
+            let request: Request = serde_json::from_str(&line).unwrap();
+            assert!(matches!(request, Request::Status));
+            stream.get_mut().write_all(b"{\"ok\":true,").await.unwrap();
+        };
+        let mut output = Vec::new();
+        let relay = relay_helper(
+            &paths,
+            &helper,
+            b"{\"op\":\"status\"}\n".as_slice(),
+            &mut output,
+        );
+        let (outcome, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(relay, daemon)
+        })
+        .await
+        .unwrap();
+        outcome.unwrap();
+        assert!(output.is_empty());
     }
 }

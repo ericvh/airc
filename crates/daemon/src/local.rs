@@ -178,7 +178,9 @@ pub(crate) async fn read_helper_line(
         .take(MAX_HELPER_LINE + 1)
         .read_until(b'\n', line)
         .await?;
-    if bytes as u64 > MAX_HELPER_LINE {
+    // A final line without a newline must also have room for the delimiter.
+    if bytes as u64 > MAX_HELPER_LINE || (bytes as u64 == MAX_HELPER_LINE && !line.ends_with(b"\n"))
+    {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "the helper request exceeds the local API line limit",

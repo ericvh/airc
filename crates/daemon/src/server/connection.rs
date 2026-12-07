@@ -223,9 +223,16 @@ impl Shared {
             let mut stop = false;
             let outcome = match call {
                 Ok(Call {
-                    acting: None,
+                    acting,
                     request: Request::SubBind { identity },
-                }) => match self.bind(&identity) {
+                }) => match if acting.is_none() {
+                    self.bind(&identity)
+                } else {
+                    Err(api::Error::new(
+                        "invalid_request",
+                        "sub_bind requires a trusted connection without as",
+                    ))
+                } {
                     Ok(Bound {
                         actor,
                         expires,
@@ -239,7 +246,10 @@ impl Shared {
                         }
                         return;
                     }
-                    Err(error) => Err(error),
+                    Err(error) => {
+                        self.reply(&mut connection, Err(error), false).await;
+                        return;
+                    }
                 },
                 Ok(call) => match self.as_identity(call.acting.as_deref()) {
                     Ok(actor) => {

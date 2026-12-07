@@ -108,6 +108,8 @@ struct Held {
     channel: ChannelId,
     /// The local identity that created it.
     issuer: PublicKey,
+    /// The grant that first admitted this helper, as resolved by the ACL.
+    generation: Option<airc_proto::MsgId>,
     /// End of its latest sub-delegation, Unix milliseconds. Bound connections
     /// follow renewal and close when this sender is dropped on removal.
     admission: watch::Sender<u64>,
@@ -510,11 +512,15 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     }
     node.restored();
     held.retain(|identity, helper| {
-        let member = node.has_member(&helper.channel, identity);
-        if !member {
-            node.remove_identity(identity);
+        if let Some((generation, end)) = helper.effective_admission(&mut node, identity)
+            && end > now()
+        {
+            helper.generation = Some(generation);
+            helper.admission.send_replace(end);
+            return true;
         }
-        member
+        node.remove_identity(identity);
+        false
     });
     store.remove(&paths, |token| {
         !text::parse_identity(token).is_some_and(|identity| held.contains_key(&identity))

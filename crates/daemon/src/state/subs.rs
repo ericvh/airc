@@ -210,3 +210,56 @@ impl SubStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{Keys, scratch};
+
+    #[test]
+    fn removing_helper_keys_retries_after_a_failed_atomic_replace() {
+        let (_directory, paths) = scratch("remove-helper-keys");
+        let keys = Keys::create(&paths, None).unwrap();
+        let mut store = SubStore::open(&paths, &keys.identity).unwrap();
+        store
+            .put(
+                &paths,
+                "helper".into(),
+                "channel".into(),
+                "chain".into(),
+                "idem".into(),
+                1000,
+                &keys.identity,
+                &keys.kem,
+            )
+            .unwrap();
+
+        let file = paths.subs();
+        let previous = paths.dir.join("previous-subs.json");
+        fs::rename(&file, &previous).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(
+            store
+                .remove(&paths, |identity| identity == "helper")
+                .is_err()
+        );
+        assert!(store.records.is_empty());
+
+        fs::remove_dir(&file).unwrap();
+        fs::rename(previous, &file).unwrap();
+        assert_eq!(
+            SubStore::open(&paths, &keys.identity)
+                .unwrap()
+                .records
+                .len(),
+            1
+        );
+        store.retry_removals(&paths).unwrap();
+        assert!(
+            SubStore::open(&paths, &keys.identity)
+                .unwrap()
+                .records
+                .is_empty()
+        );
+    }
+}

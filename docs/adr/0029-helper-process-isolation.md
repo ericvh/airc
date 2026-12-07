@@ -35,8 +35,12 @@ connection remains available after a helper's access ends.
 
 Process tests exercise `sub connect` with two helpers in separate groups on
 one loopback daemon. They check channel scope and write authorship, refusal
-of identity overrides and daemon controls, cancellation of a pending call on
-removal, and renewal followed by expiry. [Helper connection tests](../../crates/cli/tests/cli/helper_connections.rs)
+of identity overrides and daemon controls, cancellation on removal with a
+pending call or blocked output, and renewal followed by expiry. They replay
+an older journal alongside a newer helper key file to verify that the helper
+can use only the durable deadline. A simulated file replacement failure
+verifies that helper key removal is retried. Relay tests cover a rejected bind
+from an older daemon and a reply interrupted by connection close. [Helper connection tests](../../crates/cli/tests/cli/helper_connections.rs) · [Key file retry test](../../crates/daemon/src/state/subs.rs) · [Relay tests](../../crates/daemon/src/client.rs)
 
 On each supported host, test two shell-enabled helpers in separate groups
 on one daemon. Each can use its group tools. Attempts to cross groups,

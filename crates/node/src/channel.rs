@@ -563,6 +563,19 @@ impl Channel {
         }
     }
 
+    pub(crate) fn helper_admission(
+        &mut self,
+        identity: &PublicKey,
+        issuer: &PublicKey,
+    ) -> Option<(MsgId, u64)> {
+        self.acl
+            .current()
+            .members
+            .get(identity)
+            .filter(|member| member.issuer.as_ref() == Some(issuer))
+            .and_then(|member| Some((member.admitted_by.clone(), member.expires_ms?)))
+    }
+
     /// Whether the identity may post content to this channel.
     pub fn may_write(&mut self, identity: &PublicKey) -> bool {
         if self.is_direct() {

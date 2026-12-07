@@ -36,6 +36,17 @@ impl Held {
         *self.admission.borrow()
     }
 
+    /// The helper may only use the overlap of its held chain and the
+    /// membership the node has accepted for the same issuer.
+    pub(super) fn effective_admission(
+        &self,
+        node: &mut airc_node::Node,
+        identity: &PublicKey,
+    ) -> Option<(airc_proto::MsgId, u64)> {
+        node.helper_admission(&self.channel, identity, &self.issuer)
+            .map(|(generation, end)| (generation, end.min(self.expires_ms())))
+    }
+
     /// When `message_wait` starts to report the end, Unix milliseconds.
     pub(super) fn warn_at_ms(&self) -> u64 {
         self.expires_ms()
@@ -69,6 +80,7 @@ pub(super) fn held(
         },
         channel,
         issuer: terms.issuer,
+        generation: None,
         admission: watch::Sender::new(terms.not_after_ms),
         window_ms: terms.not_after_ms.saturating_sub(terms.not_before_ms),
         warned: false,
@@ -122,7 +134,12 @@ impl Shared {
     pub(super) fn active_helper<'a>(&self, core: &'a mut Core) -> Result<&'a Held, api::Error> {
         let Core { subs, node, .. } = core;
         subs.get(&self.me)
-            .filter(|held| held.expires_ms() > now() && node.has_member(&held.channel, &self.me))
+            .filter(|held| {
+                held.effective_admission(node, &self.me)
+                    .is_some_and(|(generation, end)| {
+                        held.generation.as_ref() == Some(&generation) && end > now()
+                    })
+            })
             .ok_or_else(|| {
                 api::Error::new(
                     "unknown_identity",
@@ -194,13 +211,17 @@ impl Shared {
         in_scope: impl Fn(&ChannelId) -> bool,
     ) {
         let Core { subs, node, .. } = &mut *core;
-        let gone: Vec<PublicKey> = subs
-            .iter()
-            .filter(|(identity, held)| {
-                in_scope(&held.channel) && !node.has_member(&held.channel, identity)
-            })
-            .map(|(identity, _)| identity.clone())
-            .collect();
+        let mut gone = Vec::new();
+        for (identity, held) in subs.iter().filter(|(_, held)| in_scope(&held.channel)) {
+            match held.effective_admission(node, identity) {
+                Some((generation, end)) if held.generation.as_ref() == Some(&generation) => {
+                    if end < held.expires_ms() {
+                        held.admission.send_replace(end);
+                    }
+                }
+                _ => gone.push(identity.clone()),
+            }
+        }
         if gone.is_empty() {
             if let Err(error) = core.store.retry_removals(&self.paths) {
                 tracing::warn!(%error, "could not flush removed helper keys");
@@ -242,12 +263,22 @@ impl Shared {
             &registry,
         )
         .map_err(|e| api::Error::new("internal", e.to_string()))?;
+        let (generation, end) = core
+            .node
+            .helper_admission(channel, &granted.subject, &self.me)
+            .ok_or_else(|| {
+                api::Error::new("unknown_identity", "the helper has no current admission")
+            })?;
+        let expires_ms = end.min(granted.expires_ms);
         let admission = match core.subs.remove(&granted.subject) {
-            Some(previous) if previous.expires_ms() > now() => {
-                previous.admission.send_replace(granted.expires_ms);
+            Some(previous)
+                if previous.generation.as_ref() == Some(&generation)
+                    && previous.expires_ms() > now() =>
+            {
+                previous.admission.send_replace(expires_ms);
                 previous.admission
             }
-            _ => watch::Sender::new(granted.expires_ms),
+            _ => watch::Sender::new(expires_ms),
         };
         core.subs.insert(
             granted.subject.clone(),
@@ -261,6 +292,7 @@ impl Shared {
                 },
                 channel: channel.clone(),
                 issuer: self.me.clone(),
+                generation: Some(generation),
                 admission,
                 window_ms: window_ms(&granted.chain, &registry),
                 warned: false,
