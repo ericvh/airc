@@ -45,7 +45,7 @@ Work:
 | Notice on receipt | A sync datagram of a newer version than the build, and an envelope whose version can be read and is newer, are counted per peer, not only dropped. The sync version is the first byte of a datagram, so every build reads it. The daemon reports the count in `status`; the command line prints it; the desktop client shows "Update AiRC: a peer uses a newer version" | `net`, `node`, `daemon`, `cli`, `gui` |
 | Notice on send | A peer that receives a datagram of an older version answers once per interval with a fixed notice of its own version, which the older build understands. The newer side shows the peer as needing an update | `node`, `daemon` |
 | Upgrades of local files | `keys.json`, `subs.json`, `profile.json`, and `daemon.yaml` gain upgrade steps, as the journal and `gui.yaml` have them. `state.json` carries no version today; it gains one, and a file without it is read as version 1 | `daemon` |
-| Rules | [AGENTS.md](../AGENTS.md) and the versioning text of [protocol.md](protocol.md) and [daemon.md](daemon.md) state the policy | docs |
+| Rules | The versioning text of [protocol.md](protocol.md) and [daemon.md](daemon.md) states the policy once it holds. [AGENTS.md](../AGENTS.md) states it for new work since 2026-12-07 | docs |
 
 Exit criteria: a build with a newer sync version and one without it show each other's notice in a process test; every local file of the previous release opens after upgrade in a test.
 
