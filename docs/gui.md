@@ -210,9 +210,10 @@ The client checks `gui.yaml` before opening its window.
   Unrecognized languages and blocks that exceed its limits keep plain
   monospaced text. Search previews remain single-line excerpts.
 - A unified diff in a `diff` or `patch` fence has a compact preview in its
-  code panel. The **Open patch** expand icon in the header shows collapsible
-  file sections, hunk ranges, old and new line numbers, colours for additions
-  and deletions, and code colouring for supported file extensions. The
+  code panel. The **Open patch** expand icon opens a review dialog with a file
+  list and a scrollable view of the selected file. Narrow windows use a file
+  picker. The dialog shows hunk ranges, old and new line numbers, shaded rows
+  for additions and deletions, and code colouring for supported file extensions. The
   line-number columns fit the numbers shown in each view.
   **Patch…** on an attachment reads the verified file and recognizes
   unified diffs by content up to 4 MiB. Any author, date, and subject

@@ -952,7 +952,8 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
     screen.size = egui::vec2(1180.0, 780.0);
     screen.until("Message #Preview checks");
 
-    let patch = "--- a/file.rs\n+++ b/file.rs\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;\n";
+    let patch = "--- a/file.rs\n+++ b/file.rs\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;\n\
+                 --- a/utils.rs\n+++ b/utils.rs\n@@ -4 +4 @@\n-let b = 3;\n+let b = 4;\n";
     let fenced: Written = api
         .call_as(&Request::MessageSend {
             channel: channel.channel.clone(),
@@ -967,7 +968,9 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
         ctx.data(|data| data.get_temp::<Id>(Id::unique(("patch-probe", &fenced.id))))
     });
     screen.until("+ let a = 2;");
-    screen.click("Close");
+    screen.click("utils.rs");
+    screen.until("+ let b = 4;");
+    screen.click_control(Id::unique("close-patch"));
     screen.wait_for("patch viewer to close", |screen| {
         screen.chat.app.patch.is_none().then_some(())
     });
@@ -984,6 +987,7 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
             idem: None,
         })
         .unwrap();
+    screen.size = egui::vec2(650.0, 560.0);
     screen.click_widget("open attached patch", |ctx| {
         ctx.data(|data| data.get_temp::<Id>(Id::unique(("patch-attachment-probe", &attached.id))))
     });
@@ -999,7 +1003,9 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
             .ok()
             .map(|_| ())
     });
-    screen.click("Close");
+    screen.until("+ let a = 2;");
+    screen.click_control(Id::unique("close-patch"));
+    screen.size = egui::vec2(1180.0, 780.0);
     let date = jiff::Timestamp::now()
         .to_zoned_datetime(jiff::tz::TimeZone::system())
         .strftime("%A, %B %-d, %Y")

@@ -18,6 +18,8 @@ pub(crate) struct File {
     pub binary: bool,
     pub lines: Vec<Line>,
     pub max_numbers: (u32, u32),
+    pub added: usize,
+    pub removed: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -172,6 +174,8 @@ pub(crate) fn parse(text: &str) -> Option<Diff> {
                     text: line[1..].to_owned(),
                 };
                 file.max_numbers = line.include_numbers(file.max_numbers);
+                file.added += usize::from(kind == Kind::Add);
+                file.removed += usize::from(kind == Kind::Remove);
                 file.lines.push(line);
                 continue;
             }
@@ -268,6 +272,7 @@ mod tests {
         assert_eq!((file.lines[1].old, file.lines[1].new), (Some(2), None));
         assert_eq!((file.lines[2].old, file.lines[2].new), (None, Some(4)));
         assert_eq!((file.lines[3].old, file.lines[3].new), (Some(3), Some(5)));
+        assert_eq!((file.added, file.removed), (1, 1));
         let quoted = parse(
             "diff --git \"a/one\\tname\" \"b/two\\tname\"\nold mode 100644\nnew mode 100755\n",
         )
