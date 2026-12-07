@@ -22,9 +22,9 @@ The sections below record their own sequencing and dependencies.
 
 The opt-in `0x0002` suite already uses ML-DSA-65 and ML-KEM-768. The
 [hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md)
-tracks peer key establishment, peer authentication, and a proposed pinned
-application suite. The transport uses hybrid-first QUIC. Independent-network
-and constrained-path checks remain open.
+tracks peer key establishment and authentication independently of the
+pinned application suite. Peer QUIC prefers hybrid exchange. Production
+channel migration depends on certified succession.
 
 | Work | Exit criteria |
 |---|---|

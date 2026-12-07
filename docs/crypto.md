@@ -58,11 +58,8 @@ older peers. `--require-hybrid` permits AiRC traffic only on connections
 that negotiated `X25519MLKEM768`, including peer connections carried by a
 relay. `airc peer list --json` reports the selected group as `key_exchange`
 when it is available. The application suite governs message authorship,
-membership, and channel encryption. [Transport setup](../crates/net/src/iroh/tls.rs) · [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
-
-Hybrid peer authentication is planned as a separate step that binds
-composite signatures to the current QUIC connection. Iroh still uses Ed25519
-endpoint IDs. [Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md#peer-connection-authentication)
+membership, and channel encryption. The proposed peer authentication step
+adds composite signatures bound to each connection. [Peer authentication](adr/0031-hybrid-post-quantum-cryptography.md#peer-connection-authentication) · [Transport setup](../crates/net/src/iroh/tls.rs) · [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
 
 ## Planned hybrid channel suite
 

@@ -2,26 +2,25 @@
 
 ## Status
 
-Proposed on 2026-12-07. Hybrid peer QUIC is implemented. The hybrid
-application suite passes interoperability and replica tests under private
-suite ID `0xFF01`. Hybrid peer authentication, production suite assignment,
-channel migration, and constrained-path transport measurements are pending.
-[Roadmap](../roadmap.md#hybrid-post-quantum-cryptography)
+Proposed on 2026-12-07. Hybrid peer QUIC is implemented. The application
+suite is available to tests as private suite `0xFF01`. Hybrid peer
+authentication, production suite assignment, and channel migration remain
+open. [Roadmap](../roadmap.md#hybrid-post-quantum-cryptography)
 
 ## Context
 
 AiRC defaults to the Ed25519/X25519 channel suite. The opt-in `0x0002`
 suite signs with ML-DSA-65 and wraps channel epoch keys with ML-KEM-768.
-The earlier iroh build used the Rustls ring provider with classical QUIC
-key exchange groups. Changing the channel suite and changing the
-peer handshake protect different data and have different compatibility
+Iroh previously used the Rustls ring provider and classical QUIC key
+exchange groups. Changing the channel suite and changing the peer
+handshake protect different data and have different compatibility
 requirements. [Shipped suites](../crypto.md#suites) · [iroh endpoint setup](../../crates/net/src/iroh.rs) · [Rustls ring key exchange groups](https://github.com/rustls/rustls/blob/v/0.23.48/rustls/src/crypto/ring/mod.rs#L178-L182)
 
 The December 2026 NSA advisory urges National Security Systems to
 accelerate post-quantum deployment. Valsorda's discussion motivates
 prioritizing recorded traffic and treating authentication as a separate
 upgrade. AiRC's choices here address its peer transport and signed channel
-logs. CNSA 2.0 compliance is outside the scope of this decision. [NSA advisory announcement](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/NSA-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/) · [Valsorda's analysis](https://words.filippo.io/nsa-advisory/)
+logs. CNSA 2.0 compliance is outside the scope of this decision. [NSA advisory](https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF) · [Valsorda's analysis](https://words.filippo.io/nsa-advisory/) · [NIST ML-KEM](https://csrc.nist.gov/pubs/fips/203/final) · [NIST ML-DSA](https://csrc.nist.gov/pubs/fips/204/final)
 
 ## Decision
 
@@ -31,13 +30,12 @@ Prefer TLS 1.3 `X25519MLKEM768` in end-to-end iroh peer QUIC. Configure a
 provider that implements RFC 10024 for every peer endpoint, including
 mailboxes. Report the group actually negotiated. During rollout, permit
 classical negotiation in compatibility mode and label those connections
-accordingly. `--require-hybrid` admits a peer after its QUIC handshake
-only if the negotiated group is `X25519MLKEM768`. The check covers both
-dialing and accepting endpoints before AiRC opens or reads protocol streams.
-The provider retains classical groups for iroh's relay HTTPS and DNS clients.
-Deploy this first, independently of application suite migration. Iroh
-authenticates endpoint IDs with Ed25519. The hybrid group protects
-transport key establishment. [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html#section-4) · [AiRC transport](../architecture.md#iroh-transport)
+accordingly. `--require-hybrid` admits a peer after its QUIC handshake only if the
+negotiated group is `X25519MLKEM768`. The check covers both dialing and
+accepting endpoints before AiRC opens or reads protocol streams, including
+mailbox connections. The provider retains classical groups for iroh's relay
+HTTPS and DNS clients. This phase can ship independently of application
+suite migration. Iroh continues to authenticate endpoint IDs with Ed25519. [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html#section-4) · [AiRC transport](../architecture.md#iroh-transport)
 
 ### Peer connection authentication
 
@@ -63,12 +61,11 @@ KEM for a new pinned channel suite. Each recipient gets an encapsulation in
 its epoch-key wrap. Keep the wrap bound to the channel, author, log position
 and recipient, and use the resulting secret to protect the existing control
 and content epoch-key bundle. Use X-Wing's specified combiner and encodings.
-The preview pins RustCrypto X-Wing 0.1.1 and compares its raw encodings
-with the CFRG -04 vectors. Review the final specification, the upstream
-audit gap, and handling of secret temporaries before assigning a production
-suite ID. ChaCha20-Poly1305 continues to seal channel bodies with symmetric
-epoch keys. A long-lived recipient key can still open recorded wraps addressed
-to that key. [CFRG draft and vectors](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-concrete-hybrid-kems#section-4.2) · [Epoch keys](../crypto.md#keys)
+The preview pins RustCrypto X-Wing 0.1.1 and checks it against CFRG
+revision `-04`. Before assigning a production suite ID, review the chosen
+revision, the implementation and its handling of key material. ChaCha20-Poly1305 continues to seal channel bodies with symmetric
+epoch keys. A recipient's long-lived decapsulation key can still open
+recorded wraps addressed to that key. [CFRG draft and vectors](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-concrete-hybrid-kems-04#section-4.2) · [Epoch keys](../crypto.md#keys)
 
 ### Message and membership signatures
 
@@ -77,15 +74,17 @@ application signatures in the new suite. ML-DSA-65 retains the existing
 parameter set and keeps entries smaller than the RFC's ML-DSA-87 profile
 with P-384. P-384 gives a larger classical security margin than the
 standardized Ed25519 pairing with ML-DSA-65.
-Generate fresh component keys for the composite. Apply the RFC construction and component encodings to AiRC's existing
-domain-framed canonical signing input. Use an empty application context
-and the RFC algorithm label as the pure ML-DSA context. Verification
-requires both component signatures. The preview's internal signing-key
-storage concatenates the 32-byte ML-DSA seed and 48-byte P-384 scalar.
-The RFC's external private-key representation uses DER for the P-384
-component. Apply the same suite to message envelopes, membership changes,
-and the delegation proofs and consents authorizing them. The successor roster
-and admissions bind members and delegates to fresh keys for the new suite. [RFC 10073 construction](https://www.rfc-editor.org/rfc/rfc10073.html#section-3) · [RFC 10073 parameters](https://www.rfc-editor.org/rfc/rfc10073.html#section-6) · [AiRC signing](../crypto.md#signing)
+Generate fresh component keys for the composite. Apply the RFC construction
+and component encodings to AiRC's existing domain-framed canonical signing
+input with an empty RFC application context. Pure ML-DSA takes the RFC
+algorithm label as its context. The preview stores a 32-byte ML-DSA seed
+and a 48-byte P-384 scalar internally. The RFC's external format encodes the
+P-384 private key in DER. Verification requires both component signatures. Use the composite for message envelopes and
+membership changes, including genesis, admissions, removals, and key
+rotation. Require it on the delegation proofs and consents that authorize
+those writes. The successor's roster and admissions bind members and
+delegates to fresh keys for the new suite.
+[RFC 10073 construction](https://www.rfc-editor.org/rfc/rfc10073.html#section-3) · [RFC 10073 parameters](https://www.rfc-editor.org/rfc/rfc10073.html#section-6) · [AiRC signing](../crypto.md#signing)
 
 ### Suite and migration
 
@@ -97,8 +96,9 @@ cutover pins the exact successor suite, roster, and history boundary. Create
 fresh signing and KEM keys and wrap the first successor epoch only to approved
 active recipients. Keep original suite readers for predecessor history and
 apply the source channel's history entitlements when delivering old keys.
-Each predecessor entry keeps its original bytes, ID, and verification rules.
-Verify the certificate against an independently authenticated source policy.
+Each entry keeps its original bytes, ID, and cryptographic verification
+rules. Accept a migration certificate only under an independently
+authenticated source policy.
 Extend [version notices](../protocol.md#version-notices) to report an
 unsupported successor suite over a working peer connection. A peer that cannot
 complete the required QUIC handshake needs a transport diagnostic or an
@@ -109,9 +109,9 @@ out-of-band upgrade notice.
 
 Hybrid QUIC protects newly negotiated sessions against passive collection
 followed by a break of X25519. Mutual peer authentication addresses active
-impersonation separately. Archived envelopes
-and key wraps retain the protection of their original suite, including
-copies held by mailboxes and copies already collected by another party.
+impersonation separately. Archived envelopes and key wraps retain the
+protection of their original suite, including copies held by mailboxes
+and copies already collected by another party.
 The new channel suite protects new epochs after cutover. It retains AiRC's
 epoch-based key access and forward-secrecy limits. Hybrid key shares, wraps,
 and signatures increase handshake, replication, and storage costs.
@@ -121,9 +121,9 @@ and signatures increase handshake, replication, and storage costs.
 
 | Area | Required before rollout |
 |---|---|
-| Peer key establishment | Inspect the negotiated group at both ends of direct and relayed peer QUIC sessions. Run with public and self-hosted relays, exercise reconnection and an older peer, and verify that required mode rejects a classical handshake in both directions. Measure handshake latency and bytes on constrained paths. |
+| Peer key establishment | Inspect the negotiated group at both ends of direct and relayed peer QUIC sessions. Run with public and self-hosted relays, exercise reconnection and an older peer, and verify that required mode rejects a classical connection in both directions. Measure handshake latency and bytes on constrained paths. |
 | Peer authentication | Require both signatures and a trusted peer key on each side. Reject proofs from another session, reflected proofs, unknown and retired keys, and attempts to fall back before sync or mailbox traffic. Verify pairing and authenticated rotation on both direct and relayed paths. |
-| Channel encryption | Verify published KEM vectors and cross-implementation interoperability. Exercise altered encapsulations and cross-channel, epoch and recipient substitution. Exercise direct epoch delivery between the participants and group epoch delivery through a keyless mailbox. Check envelope and transport limits at the supported recipient count. |
+| Channel encryption | Verify published KEM vectors and cross-implementation interoperability. Exercise altered encapsulations and cross-channel, epoch and recipient substitution. Run group and direct epoch-key delivery through an upgraded mailbox. Check envelope size and wrap batch limits at the supported recipient count. |
 | Message and membership signatures | Verify RFC vectors and independent interoperability. Reject a proof with either signature missing, invalid or bound to another domain or suite. Exercise envelopes, grants, rotation consents and delegation verification. Measure signature verification, sync and journal replay costs. |
 | Migration | Migrate group and direct channels across restarts with a peer that upgrades late. Verify that the retired recipient cannot open the successor's first epoch and that entitled readers can still open unchanged predecessor envelopes and attachments. Check that stale peers receive an upgrade notice and that authenticated cutover refuses a substitute suite. |
 
