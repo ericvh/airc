@@ -7,7 +7,8 @@ use airc_proto::{ChannelId, MsgId};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use super::{Core, DEFAULT_LIMIT, MAX_WAIT, Shared, api, message_out, now, result, text};
+use super::waiting::{self, Wait};
+use super::{Core, DEFAULT_LIMIT, Shared, api, message_out, now, result, text};
 
 /// Per channel, the last scanned position and entries addressing the identity.
 pub(super) type Scan = BTreeMap<ChannelId, (u64, Vec<api::Addressed>)>;
@@ -38,52 +39,48 @@ impl Shared {
         if limit == Some(0) {
             return Err(api::Error::argument("limit"));
         }
-        let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
-        let deadline = Instant::now() + wait;
-        loop {
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            {
-                let mut core = self.core();
-                let from = after.unwrap_or_else(|| core.node.cursor_in(me, id, sub));
-                let mut items: Vec<_> = core
-                    .node
-                    .read_in(me, id, sub, from, limit.unwrap_or(DEFAULT_LIMIT))?
-                    .iter()
-                    .map(message_out)
-                    .collect();
-                if !items.is_empty() || Instant::now() >= deadline {
-                    if let Some(budget) = max_bytes {
-                        // The first entry is returned whatever its
-                        // size, so that a reader always advances.
-                        let mut used = 0u64;
-                        let mut keep = 0;
-                        for item in &items {
-                            used = used.saturating_add(item.text.len() as u64);
-                            if keep > 0 && used > budget {
-                                break;
-                            }
-                            keep += 1;
-                        }
-                        items.truncate(keep);
-                    }
-                    let next = items.last().map_or(from, |last| last.position);
-                    let cursor = match items.last() {
-                        Some(last) if ack => self.ack(&mut core, id, sub, last.position)?,
-                        _ => core.node.cursor_in(me, id, sub),
-                    };
-                    let more = !core.node.read_in(me, id, sub, next, 1)?.is_empty();
-                    return result(api::Messages {
-                        items,
-                        cursor,
-                        next,
-                        more,
-                    });
-                }
+        let deadline = waiting::deadline(wait_ms);
+        waiting::until(self.changed.subscribe(), || {
+            let mut core = self.core();
+            let from = after.unwrap_or_else(|| core.node.cursor_in(me, id, sub));
+            let mut items: Vec<_> = core
+                .node
+                .read_in(me, id, sub, from, limit.unwrap_or(DEFAULT_LIMIT))?
+                .iter()
+                .map(message_out)
+                .collect();
+            if items.is_empty() && Instant::now() < deadline {
+                return Ok(Wait::Until(deadline));
             }
-            let _ = tokio::time::timeout_at(deadline, changed).await;
-        }
+            if let Some(budget) = max_bytes {
+                // The first entry is returned whatever its size so that
+                // a reader always advances.
+                let mut used = 0u64;
+                let mut keep = 0;
+                for item in &items {
+                    used = used.saturating_add(item.text.len() as u64);
+                    if keep > 0 && used > budget {
+                        break;
+                    }
+                    keep += 1;
+                }
+                items.truncate(keep);
+            }
+            let next = items.last().map_or(from, |last| last.position);
+            let cursor = match items.last() {
+                Some(last) if ack => self.ack(&mut core, id, sub, last.position)?,
+                _ => core.node.cursor_in(me, id, sub),
+            };
+            let more = !core.node.read_in(me, id, sub, next, 1)?.is_empty();
+            result(api::Messages {
+                items,
+                cursor,
+                next,
+                more,
+            })
+            .map(Wait::Ready)
+        })
+        .await
     }
 
     pub(super) fn message_history(
@@ -111,17 +108,15 @@ impl Shared {
     }
 
     pub(super) async fn wait_changes(&self, after: u64, wait_ms: u64) -> Result<Value, api::Error> {
-        let deadline = Instant::now() + Duration::from_millis(wait_ms).min(MAX_WAIT);
-        loop {
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let generation = self.generation();
+        let deadline = waiting::deadline(wait_ms);
+        waiting::until(self.changed.subscribe(), || {
+            let generation = *self.changed.borrow();
             if generation != after || Instant::now() >= deadline {
-                return result(api::Changes { generation });
+                return result(api::Changes { generation }).map(Wait::Ready);
             }
-            let _ = tokio::time::timeout_at(deadline, changed).await;
-        }
+            Ok(Wait::Until(deadline))
+        })
+        .await
     }
 
     pub(super) async fn wait_messages(
@@ -129,50 +124,49 @@ impl Shared {
         wait_ms: u64,
         limit: Option<usize>,
     ) -> Result<Value, api::Error> {
-        let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
-        let deadline = Instant::now() + wait;
+        let deadline = waiting::deadline(wait_ms);
         let limit = limit.unwrap_or(DEFAULT_LIMIT);
         if limit == 0 {
             return Err(api::Error::argument("limit"));
         }
         let mut scan = Scan::new();
-        loop {
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let wake = {
-                let mut core = self.core();
-                let items = self.addressed(&mut core, limit, &mut scan, false);
-                let at = now();
-                let reminders = self.due_reminders(&mut core, at);
-                let after =
-                    |due_ms: u64| Instant::now() + Duration::from_millis(due_ms.saturating_sub(at));
-                // A sub-identity is told once, when it asks, that
-                // little of its lifetime is left.
-                let mut wake = match self.expiring(&mut core) {
-                    Ok(Some(sub)) => {
-                        let mut out = json!({ "items": items, "expiring": sub });
-                        if !reminders.is_empty() {
-                            out["reminders"] = json!(reminders);
-                        }
-                        return Ok(out);
-                    }
-                    Ok(None) => deadline,
-                    Err(due_ms) => deadline.min(after(due_ms)),
-                };
-                if let Some(due_ms) = self.next_reminder(&core, at) {
-                    wake = wake.min(after(due_ms));
-                }
-                if !reminders.is_empty() {
-                    return Ok(json!({ "items": items, "reminders": reminders }));
-                }
-                if !items.is_empty() || Instant::now() >= deadline {
-                    return Ok(json!({ "items": items }));
-                }
-                wake
+        waiting::until(self.changed.subscribe(), || {
+            let mut core = self.core();
+            let items = self.addressed(&mut core, limit, &mut scan, false);
+            let at = now();
+            let instant = Instant::now();
+            let reminders = self.due_reminders(&mut core, at);
+            let after = |due_ms: u64| {
+                let delay = Duration::from_millis(due_ms.saturating_sub(at));
+                instant + delay.min(deadline.saturating_duration_since(instant))
             };
-            let _ = tokio::time::timeout_at(wake, changed).await;
-        }
+            // A sub-identity is told once, when it asks, that
+            // little of its lifetime is left.
+            let mut wake = match self.expiring(&mut core) {
+                Ok(Some(sub)) => {
+                    let mut out = json!({ "items": items, "expiring": sub });
+                    if !reminders.is_empty() {
+                        out["reminders"] = json!(reminders);
+                    }
+                    return Ok(Wait::Ready(out));
+                }
+                Ok(None) => deadline,
+                Err(due_ms) => deadline.min(after(due_ms)),
+            };
+            if let Some(due_ms) = self.next_reminder(&core, at) {
+                wake = wake.min(after(due_ms));
+            }
+            if !reminders.is_empty() {
+                return Ok(Wait::Ready(
+                    json!({ "items": items, "reminders": reminders }),
+                ));
+            }
+            if !items.is_empty() || Instant::now() >= deadline {
+                return Ok(Wait::Ready(json!({ "items": items })));
+            }
+            Ok(Wait::Until(wake))
+        })
+        .await
     }
 
     /// Unread entries that address this identity, at most `limit`, taken

@@ -11,7 +11,7 @@ use airc_proto::{
     Body, ChannelId, Content, IdemKey, Mention, MentionTarget, ParticipantKind, TransportKind,
 };
 use serde_json::Value;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 
 use crate::api::{self, Request};
@@ -40,6 +40,7 @@ mod social;
 mod subchannels;
 mod subs;
 mod tasks;
+mod waiting;
 
 use presentation::message_out;
 
@@ -136,11 +137,9 @@ struct Inner {
     paths: Paths,
     /// The daemon's own identity.
     main: PublicKey,
-    /// Signalled when envelopes were stored.
-    changed: Notify,
     /// Counts changes of what clients read: stored entries and local state
     /// such as read cursors. Reported by `changes`.
-    generation: std::sync::atomic::AtomicU64,
+    changed: watch::Sender<u64>,
     stop: Notify,
 }
 
@@ -281,13 +280,8 @@ fn message(text: &str) -> Result<airc_proto::MsgId, api::Error> {
 impl Inner {
     /// Records a change of what clients read and wakes those waiting.
     fn touch(&self) {
-        self.generation
-            .fetch_add(1, std::sync::atomic::Ordering::Release);
-        self.changed.notify_waiters();
-    }
-
-    fn generation(&self) -> u64 {
-        self.generation.load(std::sync::atomic::Ordering::Acquire)
+        self.changed
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 }
 
@@ -523,8 +517,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             transport,
             paths,
             main: me,
-            changed: Notify::new(),
-            generation: std::sync::atomic::AtomicU64::new(1),
+            changed: watch::Sender::new(1),
             stop: Notify::new(),
         }),
     });

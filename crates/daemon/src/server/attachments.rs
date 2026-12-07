@@ -1,13 +1,12 @@
 //! Attachment operations for local clients.
 
-use std::time::Duration;
-
 use airc_node::{AttachmentUpload, Error};
 use airc_proto::{BlobRef, Content, limits};
 use serde_json::Value;
 use tokio::time::Instant;
 
-use super::{MAX_WAIT, Request, Shared, api, channel, idem, message, now, result, text};
+use super::waiting::{self, Wait};
+use super::{Request, Shared, api, channel, idem, message, now, result, text};
 
 pub(super) fn reference_out(reference: &BlobRef) -> api::AttachmentRef {
     api::AttachmentRef {
@@ -64,29 +63,25 @@ impl Shared {
                 let message = message(&target)?;
                 let hash = text::parse_blob(&blob)
                     .ok_or_else(|| api::Error::argument("attachment token"))?;
-                let wait = Duration::from_millis(wait_ms.unwrap_or(5_000)).min(MAX_WAIT);
-                let deadline = Instant::now() + wait;
-                loop {
-                    let changed = self.changed.notified();
-                    tokio::pin!(changed);
-                    changed.as_mut().enable();
+                let deadline = waiting::deadline(wait_ms.unwrap_or(5_000));
+                waiting::until(self.changed.subscribe(), || {
                     let attachment = self
                         .core()
                         .node
                         .attachment(&self.me, &channel, &message, &hash);
                     match attachment {
-                        Ok(attachment) => {
-                            return result(api::AttachmentData {
-                                attachment: reference_out(&attachment.reference),
-                                data: text::hex(&attachment.bytes),
-                            });
-                        }
+                        Ok(attachment) => result(api::AttachmentData {
+                            attachment: reference_out(&attachment.reference),
+                            data: text::hex(&attachment.bytes),
+                        })
+                        .map(Wait::Ready),
                         Err(Error::NotSynced) if Instant::now() < deadline => {
-                            let _ = tokio::time::timeout_at(deadline, changed).await;
+                            Ok(Wait::Until(deadline))
                         }
-                        Err(error) => return Err(error.into()),
+                        Err(error) => Err(error.into()),
                     }
-                }
+                })
+                .await
             }
             _ => unreachable!("attachment request"),
         }

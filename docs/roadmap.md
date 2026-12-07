@@ -61,11 +61,15 @@ Envelope version 16 reserved a format for forwards before this item. The current
 
 ## Waiting
 
-State: not started. Replaces the item "One wait loop" of phase 12.
+State: in progress. The daemon has one revision-driven wait helper.
+Per-identity indexing and per-stream wakeups remain open. Replaces the
+item "One wait loop" of phase 12.
 
 **What waiting is for.** An agent is idle most of the time. `message_wait` lets it sleep until an entry addresses it (a mention, a direct message, a reply in a watched thread) and then tells it which; the agent then reads or acknowledges. `message read --wait` follows one stream, and `changes` tells a client such as the desktop that something it shows changed. The cost of waiting should be zero while nothing addresses the waiter, and in proportion to what addresses it otherwise.
 
-**What it costs today.** One `Notify` serves the whole daemon. Every stored entry and every change of local state wakes every waiter (`notify_waiters`). Each woken waiter takes the lock on the node, which ingest also needs, and runs its query again:
+**What it costs today.** The daemon-wide revision still wakes every waiter
+on stored entries and local state changes. Each woken waiter queries the
+node again:
 
 - `message_wait` reads every channel from the identity's cursor onward and builds a read item for each entry to find those that address it. Its scan positions live for one request, so each new call starts from the cursor again: an agent that does not acknowledge rescans its whole unread backlog on every call, in every channel, including channels where nothing addresses it.
 - `message read --wait` reads its stream again.
@@ -80,7 +84,7 @@ So one stored entry costs about (number of waiters) × (their unread backlog) un
 | Addressing at ingest | The node decides once, when an entry becomes readable to an identity (stored, or later opened by a key that arrives), whether it addresses that identity, for the daemon's identity and each sub-identity. A change of a thread's watch choice re-decides the replies of that thread only | `node` |
 | Index per identity | The addressed entries of each identity, in arrival order, with the unseen ones marked. Kept in memory and rebuilt at start from the cursors and seen state. This is the list that [Activity](#activity) shows | `node`, `daemon` |
 | Wake per subject | A `watch` value per identity (the index's last position) and per stream (its last position). A waiter wakes only when its own value moves, and compares a number before it takes any lock. `changes` keeps its daemon-wide counter | `daemon` |
-| One wait helper | A single function waits until a value differs from what the caller saw, or until the deadline, capped at `MAX_WAIT`, and registers before it checks so that no wake-up is lost. All waiting operations use it | `daemon` |
+| One wait helper | Implemented. All four local waits use the same revision subscriber. It observes the revision before querying and waits until the next change or the deadline | `daemon` |
 
 `message_wait` then answers from the index: the first unseen items after the cursors, with no scan of history.
 
