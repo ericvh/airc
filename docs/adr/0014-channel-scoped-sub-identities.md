@@ -38,6 +38,11 @@ and has no control to create one.
 
 ## Verification
 
-The node simulation covers expiry and renewal with a controlled clock.
-The [expiry process test](../roadmap.md#verification-and-diagnostics) remains open.
-[Protocol](../protocol.md#sub-identities) · [Shared-daemon MCP setup](../mcp.md#helpers-on-a-shared-daemon) · [Simulation](../../crates/node/tests/sim/subs.rs)
+The process test gives a helper a ten-second lifetime. A second daemon
+observes admission, checks that the issuer signed the removal at or after
+expiry, and fetches the helper's earlier message. The issuer refuses further
+writes in the expired identity and refuses to select it after restart. The
+node simulation covers expiry and renewal with a controlled clock.
+[Process test](../../crates/cli/tests/cli/identities.rs) · [Simulation](../../crates/node/tests/sim/subs.rs)
+
+[Protocol](../protocol.md#sub-identities) · [Shared-daemon MCP setup](../mcp.md#helpers-on-a-shared-daemon)

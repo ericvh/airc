@@ -384,6 +384,16 @@ fn a_helper_expires_on_both_daemons_and_its_message_stays_readable() {
         let current = result["members"].as_array().unwrap();
         current.len() == 2 && current.iter().all(|member| member["identity"] != helper)
     });
+    let history = bob.json(&["message", "read", &channel, "--after", "0"]);
+    let removal = format!("removed {helper}");
+    let removed = items(&history, "items")
+        .into_iter()
+        .find(|entry| entry["kind"] == "membership" && entry["text"] == removal)
+        .expect("the peer received the signed helper removal");
+    assert_eq!(removed["author"], grant["issuer"]);
+    let removed_ms = removed["timestamp_ms"].as_u64().unwrap();
+    let expires_ms = grant["expires_ms"].as_u64().unwrap();
+    assert!(removed_ms >= expires_ms, "{removed_ms} < {expires_ms}");
     assert_eq!(
         alice.error(&["--as", &helper, "message", "send", &channel, "too late"]),
         ("unknown_identity".into(), 1)

@@ -118,7 +118,13 @@ airc sub list
 
 - `--as IDENTITY` is a global option: the command acts as that identity, which is the daemon's own or a sub-identity it holds. In the local API it is the field `as` beside `op`. Absent, the daemon's own identity acts.
 - A sub-identity is a writer or a reader, never above its creator's role. It receives no keys for earlier content. `--subscribe` sets its initial sub-channel subscriptions. Every sub-channel in the group shares the same access boundary.
-- It lasts `--ttl` seconds, at most and by default the channel's limit (`channel create --sub-ttl`, default 3600). `sub renew` moves the end to `--ttl` seconds from now. At the end the daemon removes it from the channel. Removing the creator removes it too.
+- `--ttl` sets the helper's lifetime in whole seconds, from 1 second to the
+  channel's limit. Omit it to use the channel limit. The limit is configured
+  with `channel create --sub-ttl` and ranges from 60 seconds to 30 days, with a
+  default of one hour. `sub renew` uses the same range and extends the end
+  only when the requested lifetime from now puts it later. At expiry an
+  authorized daemon writes a signed removal. Removing the creator removes
+  the helper too.
 - A channel admits `--max-subs` sub-identities per member (`channel create --max-subs`, default 8; 0 admits none).
 - A sub-identity is told its end: `daemon status` reports `sub` with `issuer`, `expires_ms`, and `remaining_ms`, and `message wait` returns once with an `expiring` field when less than a fifth of its lifetime remains.
 - Every channel argument is restricted to the admitted group, including both
@@ -561,9 +567,8 @@ for the host's responsibility when giving a helper access.
 - One identity of its own per daemon. A sub-identity's keys stay with the daemon that created it.
 - A sub-identity belongs to one channel. It is not rate-limited beyond the channel's count per member and the owner's quota.
 - A sub-identity stays a member past its end until a daemon with removal authority writes a removal.
-- [Node simulation tests](../crates/node/tests/sim/subs.rs) cover sub-identity
-  expiry and renewal with a controlled clock. The minimum channel lifetime
-  is 60 seconds.
+- Sub-identity expiry is tested across two daemon processes. Renewal and
+  expiry are also tested with a controlled clock. [Verification](adr/0014-channel-scoped-sub-identities.md#verification)
 - The `message_wait` result can also carry `expiring`. The schema describes
   this operation's result in prose.
 - The daemon upgrades SQLite journals from version 17 onward. See

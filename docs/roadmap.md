@@ -78,7 +78,6 @@ Windows. [Local API decision](adr/0003-cli-first-daemon-contract.md) · [Daemon 
 
 | Area | Remaining check |
 |---|---|
-| Helper expiry | Add a process test for expiry. The minimum lifetime is 60 seconds and the node simulation already covers expiry and renewal. [Sub-identities](adr/0014-channel-scoped-sub-identities.md) |
 | macOS menus | Check every item in a packaged `AiRC.app`, including clipboard commands in the composer, search, and filter, and Emoji & Symbols insertion. Menu structure and Activity and Home dispatch passed a packaged smoke test. [Native menu verification](adr/0024-native-macos-commands.md#verification) |
 | Forge bridge | Local and stubbed tests cover the bridge. Live GitHub and GitLab verification remains unrecorded. [Bridge verification](adr/0023-forge-bridge.md#verification) |
 
@@ -111,7 +110,7 @@ Windows. [Local API decision](adr/0003-cli-first-daemon-contract.md) · [Daemon 
 | 7. Desktop | [Workspace client](adr/0009-desktop-daemon-client.md) and [published cards and statuses](adr/0027-shared-channel-profiles.md) |
 | 8. Quorum | [Votes, certificates, and frozen electorates](adr/0010-owner-quorum.md) |
 | 9. Breadth | [Post-quantum channels and group rotation](adr/0012-pinned-suites-and-seat-rotation.md), [discovery](adr/0011-relays-and-discovery.md), [attachments](adr/0013-encrypted-attachments.md), credential storage, and the Windows local API |
-| 10. Helpers | [Channel-scoped sub-identities](adr/0014-channel-scoped-sub-identities.md) |
+| 10. Helpers | [Channel-scoped sub-identities](adr/0014-channel-scoped-sub-identities.md) and [automatic expiry verified across two daemon processes](adr/0014-channel-scoped-sub-identities.md#verification) |
 | 11. Journal size | [Changed envelope rows and compressed state](adr/0015-incremental-checkpoints.md) |
 | 12. Code structure | [Rust module and operation boundaries](adr/0016-module-boundaries.md) |
 
