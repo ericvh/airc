@@ -213,12 +213,16 @@ The client checks `gui.yaml` before opening its window.
   displayed in the preview come from the patch metadata. Use
   `airc message download` for the complete file when it exceeds the
   viewer’s file or line budget.
-- **Activity** groups direct messages, mentions, watched replies, task and
+- **Activity** opens in the right side pane beside the conversation. It
+  groups direct messages, mentions, watched replies, task and
   lease updates, votes awaiting your ballot, and reactions. Filter by kind,
   **Unread only**, or search the text, and use **Older** and **Newer** to
   page through the list. The rail badge includes unread reactions. Open an
   item to show its message with nearby history and mark that item seen.
-  Both stream cursors stay in place. The row uses names and pictures from
+  The pane stays open while you read the message. A watched reply opens
+  its thread in that side pane. At the narrowest layouts, Activity uses
+  the area beside the rail and selecting a row brings the conversation
+  back into view. Both stream cursors stay in place. The row uses names and pictures from
   readable profiles in its channel. Pictures load for visible rows and
   follow the Pictures preference. If a tagged mention's message has
   yet to sync, the desktop requests it from a peer and fills in nearby

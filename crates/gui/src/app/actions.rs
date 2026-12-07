@@ -30,6 +30,8 @@ pub(super) enum Action {
     Thread(thread::Action),
     Person(PersonAction),
     OpenSearch,
+    CloseActivity,
+    OpenActivity(Target),
     Finder(FinderAction),
     Later(LaterAction),
     Earlier,
@@ -62,6 +64,7 @@ impl Chat {
         match action {
             Action::Rail(RailAction::Scope(scope)) => {
                 self.app.later.open = false;
+                self.act(Action::CloseActivity);
                 if scope != self.app.scope {
                     self.app.scope = scope;
                     self.app.filter.clear();
@@ -70,10 +73,22 @@ impl Chat {
             }
             Action::Rail(RailAction::Conversation(action)) => self.act(Action::Navigation(action)),
             Action::Rail(RailAction::Activity) => {
-                self.app.finder.open_activity();
-                self.activity_poll.invalidate();
+                if self.app.activity.open {
+                    self.act(Action::CloseActivity);
+                } else {
+                    self.app.later.open = false;
+                    self.app.activity.open = true;
+                    self.app.activity.jump_error = None;
+                    self.activity_poll.invalidate();
+                }
             }
+            Action::CloseActivity => {
+                self.app.activity.open = false;
+                self.app.cancel_jump(super::JumpSource::Activity);
+            }
+            Action::OpenActivity(target) => self.jump(target),
             Action::Rail(RailAction::Later) => {
+                self.act(Action::CloseActivity);
                 self.app.later.open = true;
                 self.later_poll.invalidate();
             }
@@ -154,7 +169,11 @@ impl Chat {
                 self.begin_write(request, target);
             }
             Action::Details => {
-                self.app.details_open = self.app.person.take().is_some() || !self.app.details_open;
+                let was_showing =
+                    self.app.details_open && self.app.person.is_none() && !self.app.activity.open;
+                self.act(Action::CloseActivity);
+                self.app.person = None;
+                self.app.details_open = !was_showing;
                 self.app.refresh_inspector();
                 self.detail_poll.invalidate();
             }
@@ -243,7 +262,10 @@ impl Chat {
                 if let Some(stream) = self.app.stream.clone() {
                     self.lookup_serial += 1;
                     if self.lookup(Query::JumpDate(self.lookup_serial, stream, at_ms)) {
-                        self.app.pending_jump = Some(self.lookup_serial);
+                        self.app.pending_jump = Some(super::PendingJump {
+                            serial: self.lookup_serial,
+                            source: super::JumpSource::Conversation,
+                        });
                     }
                 }
             }
@@ -406,12 +428,12 @@ impl Chat {
             }
             Action::OpenSearch => self.app.finder.open(),
             Action::Finder(FinderAction::Close) => {
-                self.app.pending_jump = None;
+                self.app.cancel_jump(super::JumpSource::Search);
                 self.app.finder.open = false;
             }
             Action::Finder(FinderAction::Open(target)) => self.jump(target),
             Action::Finder(FinderAction::Search(query)) => {
-                self.app.pending_jump = None;
+                self.app.cancel_jump(super::JumpSource::Search);
                 self.lookup_serial += 1;
                 let serial = self.lookup_serial;
                 if self.lookup(Query::Search(serial, query.clone())) {

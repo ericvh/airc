@@ -64,12 +64,12 @@ impl Chat {
 
     /// Current checked state of a native menu item.
     pub fn command_checked(&self, command: Command) -> bool {
-        let browsing = !self.app.finder.showing_activity() && !self.app.later.open;
+        let browsing = !self.app.activity.open && !self.app.later.open;
         match command {
             Command::Home => browsing && self.app.scope == Scope::Home,
             Command::Direct => browsing && self.app.scope == Scope::Direct,
             Command::Unread => browsing && self.app.scope == Scope::Unread,
-            Command::Activity => self.app.finder.showing_activity(),
+            Command::Activity => self.app.activity.open,
             Command::Details => self.app.details_open,
             Command::FullIds => commands::full_ids(&self.ctx),
             Command::Watch => self.watched().unwrap_or(false),
@@ -117,6 +117,9 @@ impl Chat {
             Command::Filter => {
                 self.act(Action::Finder(FinderAction::Close));
                 self.app.later.open = false;
+                if crate::app::view::compact_activity(self.ctx.content_rect().width()) {
+                    self.act(Action::CloseActivity);
+                }
                 self.ctx
                     .data_mut(|data| data.insert_temp(commands::filter_focus(), true));
                 return;

@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use airc_daemon::api::{
     ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Channel, Request,
 };
-use egui::{Align2, Context, FontId, Id, Pos2, Rect, ScrollArea, Sense, TextureHandle, Ui, vec2};
+use egui::{Align2, FontId, Id, Pos2, Rect, ScrollArea, Sense, TextureHandle, Ui, vec2};
 use jiff::tz::TimeZone;
 
 use crate::{
     daemon::{AvatarRequest, Target},
-    discovery::{FinderAction, location},
+    discovery::location,
     icons::Icon,
     people,
     theme::{self, ACCENT, ERROR, MUTED, SELECTED, TEXT, caption, literal, short},
@@ -65,6 +65,8 @@ impl Filter {
 
 #[derive(Default)]
 pub(crate) struct Feed {
+    pub open: bool,
+    pub jump_error: Option<String>,
     kind: Option<ActivityKind>,
     unread_only: bool,
     query: String,
@@ -87,6 +89,14 @@ struct Row {
 }
 
 impl Feed {
+    pub fn watch(&self) -> Filter {
+        if self.open {
+            self.filter()
+        } else {
+            Filter::Badge
+        }
+    }
+
     pub fn filter(&self) -> Filter {
         Filter::Rows {
             kind: self.kind,
@@ -159,19 +169,31 @@ impl Feed {
     pub fn show(
         &mut self,
         ui: &mut Ui,
-        ctx: &Context,
+        jumping: bool,
         names: &HashMap<String, String>,
         faces: Option<&HashMap<String, TextureHandle>>,
-    ) -> Option<FinderAction> {
+    ) -> Option<Target> {
         let previous = self.filter();
-        ui.horizontal_wrapped(|ui| {
-            for (kind, label) in TABS {
-                if ui.selectable_label(self.kind == kind, label).clicked() {
-                    self.kind = kind;
+        if ui.available_width() < 280.0 {
+            let selected = TABS
+                .iter()
+                .find_map(|(kind, label)| (*kind == self.kind).then_some(*label))
+                .unwrap_or("All");
+            egui::ComboBox::from_id_salt("activity-kind")
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    for (kind, label) in TABS {
+                        ui.selectable_value(&mut self.kind, kind, label);
+                    }
+                });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                for (kind, label) in TABS {
+                    ui.selectable_value(&mut self.kind, kind, label);
                 }
-            }
-        });
-        ui.horizontal(|ui| {
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.query_input)
                     .hint_text("Search activity…")
@@ -186,6 +208,14 @@ impl Feed {
                 ui.checkbox(&mut self.unread_only, "Unread only");
             });
         });
+        if jumping {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(caption("Opening activity…"));
+            });
+        } else if let Some(error) = &self.jump_error {
+            ui.colored_label(ERROR, error);
+        }
         let filter = self.filter();
         if previous != filter {
             self.pages.clear();
@@ -207,8 +237,8 @@ impl Feed {
         }
         let action = ScrollArea::vertical()
             .id_salt(("activity-results", self.pages.last().map(|at| &at.event)))
-            .max_height((ctx.content_rect().height() * 0.55).max(95.0))
-            .auto_shrink([false, true])
+            .max_height((ui.available_height() - 34.0).max(56.0))
+            .auto_shrink([false, false])
             .show_rows(ui, 62.0, self.entries.len(), |ui, range| {
                 let mut action = None;
                 for index in range {
@@ -224,13 +254,13 @@ impl Feed {
                         });
                     }
                     let starts_day = index == 0 || self.entries[index - 1].date != row.date;
-                    if row.show(ui, names, faces, starts_day) {
-                        action = Some(FinderAction::Open(Target {
+                    if row.show(ui, names, faces, starts_day, !jumping) {
+                        action = Some(Target {
                             channel: row.item.target.channel.clone(),
                             message: row.item.target.message.clone(),
                             fetch: true,
                             activity: Some(row.item.cursor.event.clone()),
-                        }));
+                        });
                     }
                 }
                 action
@@ -308,6 +338,7 @@ impl Row {
         names: &HashMap<String, String>,
         faces: Option<&HashMap<String, TextureHandle>>,
         starts_day: bool,
+        enabled: bool,
     ) -> bool {
         let (_, cell) = ui.allocate_space(vec2(ui.available_width(), 62.0));
         if starts_day {
@@ -325,7 +356,11 @@ impl Row {
         let response = ui.interact(
             rect,
             Id::unique(("activity-results", self.item.cursor.event.as_str())),
-            Sense::click(),
+            if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
         );
         let author = &self.item.target.author;
         let name = self
@@ -355,7 +390,7 @@ impl Row {
         response.widget_info(|| {
             egui::WidgetInfo::labeled(
                 egui::Role::Button,
-                true,
+                enabled,
                 format!("{author_label} · {} · {}", self.location, self.preview),
             )
         });

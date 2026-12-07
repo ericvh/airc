@@ -229,7 +229,7 @@ Decided:
 
 State: implemented in the node, local API, CLI, MCP, and desktop. The journal records local arrival from version 20 and local seen state is stored in `state.json` version 3.
 
-The desktop client's **Mentions** view becomes **Activity**: one list of the entries and events that concern this identity, newest first, under date separators. It replaces Mentions in the rail and keeps its badge, which counts unseen items.
+The desktop client shows **Activity** in a docked right pane with the events that concern this identity, newest first, under date separators. It replaces Mentions in the rail and keeps its badge, which counts unseen items.
 
 ```
 Activity                                              [Unread only] [⌕]

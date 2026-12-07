@@ -85,7 +85,7 @@ impl Chat {
         self.activity_poll.watch(
             &worker.lookups,
             Slot::Activity,
-            online.then(|| Watch::Activity(self.app.finder.activity_filter())),
+            online.then(|| Watch::Activity(self.app.activity.watch())),
             ACTIVITY_REFRESH,
         );
         self.later_poll.watch(
@@ -418,11 +418,11 @@ impl Chat {
                 );
             }
             Event::Activity(filter, result) => {
-                if filter != self.app.finder.activity_filter() {
+                if filter != self.app.activity.watch() {
                     return;
                 }
                 self.activity_poll.busy = false;
-                self.app.finder.activity.receive(
+                self.app.activity.receive(
                     filter,
                     result.map_err(|error| error_text(&error)),
                     self.app
@@ -485,7 +485,7 @@ impl Chat {
             }
             Event::ActivityRead(event, result) => {
                 match result {
-                    Ok(read) => self.app.finder.activity.mark_seen(&event, read.marked),
+                    Ok(read) => self.app.activity.mark_seen(&event, read.marked),
                     Err(error) => self.app.note = Some((error_text(&error), true)),
                 }
                 self.activity_poll.invalidate();
@@ -498,7 +498,11 @@ impl Chat {
                 }
             }
             Event::Date(serial, stream, result) => {
-                if self.app.pending_jump != Some(serial) {
+                if self
+                    .app
+                    .pending_jump
+                    .is_none_or(|jump| jump.serial != serial)
+                {
                     return;
                 }
                 self.app.pending_jump = None;
@@ -517,13 +521,24 @@ impl Chat {
                 }
             }
             Event::Jump(serial, target, result) => {
-                if self.app.pending_jump != Some(serial) {
+                if self
+                    .app
+                    .pending_jump
+                    .is_none_or(|jump| jump.serial != serial)
+                {
                     return;
                 }
                 self.app.pending_jump = None;
+                let from_activity = target.activity.is_some();
                 match result {
                     Ok(context) => {
-                        self.app.finder.open = false;
+                        if !from_activity {
+                            self.app.finder.open = false;
+                        } else if super::view::activity_fills_workspace(
+                            self.ctx.content_rect().width(),
+                        ) {
+                            self.app.activity.open = false;
+                        }
                         self.app.scope = Scope::Home;
                         self.app.filter.clear();
                         self.select(Stream {
@@ -542,6 +557,7 @@ impl Chat {
                             .find(|activity| activity.message == target.message)
                             .and_then(|activity| activity.root.clone());
                         if let Some(root) = root {
+                            self.app.activity.open = false;
                             self.history(Anchor::Around(root.clone()));
                             self.app.timeline.jump_to(root);
                             self.open_thread(target.message, false, target.activity);
@@ -564,7 +580,9 @@ impl Chat {
                     }
                     Err(error) => {
                         let note = error_text(&error);
-                        if self.app.finder.open {
+                        if from_activity {
+                            self.app.activity.jump_error = Some(note);
+                        } else if self.app.finder.open {
                             self.app.finder.jump_error = Some(note);
                         } else {
                             self.app.note = Some((note, true));

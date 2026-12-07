@@ -126,6 +126,7 @@ pub(super) struct Screen {
     pub(super) ctx: Context,
     pub(super) chat: Chat,
     frame: u64,
+    pub(super) size: egui::Vec2,
     pub(super) labels: Vec<(String, Pos2)>,
 }
 
@@ -137,6 +138,7 @@ impl Screen {
             ctx,
             chat,
             frame: 0,
+            size: vec2(1180.0, 780.0),
             labels: Vec::new(),
         }
     }
@@ -145,7 +147,7 @@ impl Screen {
         self.frame += 1;
         let mut out = self.ctx.run_ui(
             RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 780.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
                 time: Some(self.frame as f64 / 60.0),
                 events,
                 ..Default::default()

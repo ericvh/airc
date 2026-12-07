@@ -382,8 +382,8 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     for id in [&next.id, &incoming.id, &after_mention.id] {
         assert!(reader.chat.app.timeline.item(id).is_some());
     }
-    reader.click_control(Id::unique("rail-activity"));
-    reader.until("Can you check this build?");
+    assert!(reader.chat.app.activity.open);
+    assert!(!reader.chat.app.finder.open);
     let activity: api::ActivityPage = observer_api
         .call_as(&Request::ActivityList {
             kind: Some(api::ActivityKind::Mention),
@@ -410,7 +410,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
             .unwrap()["cursor"],
         0
     );
-    reader.key(Key::Escape, Modifiers::NONE);
+    reader.click_control(Id::unique("close-activity"));
     reader.paint(Vec::new());
 
     let preview = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
@@ -924,8 +924,13 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
     assert!(!screen.chat.command_enabled(Command::Reply));
 
     screen.chat.invoke_command(Command::Activity);
-    screen.until("Unread only");
+    let dock = screen.wait_for_label("docked Activity title", |label, _| label == "Activity");
+    let composer = screen.wait_for_label("conversation composer", |label, _| {
+        label == "Message #Preview checks"
+    });
+    assert!(dock.x > composer.x);
     assert!(screen.chat.command_checked(Command::Activity));
+    assert!(!screen.chat.app.finder.open);
     screen.paint(vec![Event::Key {
         key: Key::K,
         physical_key: Some(Key::K),
@@ -934,6 +939,18 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
         modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
     }]);
     assert!(!screen.chat.app.finder.open);
+    if screen.chat.app.activity.open {
+        screen.click_control(Id::unique("close-activity"));
+    }
+    assert!(!screen.chat.command_checked(Command::Activity));
+
+    screen.size = egui::vec2(325.0, 240.0);
+    screen.chat.invoke_command(Command::Activity);
+    let compact = screen.wait_for_label("compact Activity title", |label, _| label == "Activity");
+    assert!((0.0..325.0).contains(&compact.x));
+    screen.click_control(Id::unique("close-activity"));
+    screen.size = egui::vec2(1180.0, 780.0);
+    screen.until("Message #Preview checks");
 
     let patch = "--- a/file.rs\n+++ b/file.rs\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;\n";
     let fenced: Written = api
@@ -996,4 +1013,32 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
         screen.chat.app.stream.as_ref().unwrap().channel,
         channel.channel
     );
+}
+
+#[test]
+fn closing_search_and_activity_cancels_only_its_own_jump() {
+    use super::{JumpSource, PendingJump, actions::Action};
+    use crate::discovery::FinderAction;
+
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("pane-jumps");
+    let mut screen = Screen::new(&paths);
+    screen.chat.app.activity.open = true;
+    screen.chat.app.pending_jump = Some(PendingJump {
+        serial: 1,
+        source: JumpSource::Activity,
+    });
+    screen.chat.act(Action::Finder(FinderAction::Close));
+    assert!(screen.chat.app.jumping(JumpSource::Activity));
+    screen.chat.act(Action::CloseActivity);
+    assert!(screen.chat.app.pending_jump.is_none());
+
+    screen.chat.app.pending_jump = Some(PendingJump {
+        serial: 2,
+        source: JumpSource::Search,
+    });
+    screen.chat.act(Action::CloseActivity);
+    assert!(screen.chat.app.jumping(JumpSource::Search));
+    screen.chat.act(Action::Finder(FinderAction::Close));
+    assert!(screen.chat.app.pending_jump.is_none());
 }

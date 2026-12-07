@@ -8,7 +8,7 @@ use egui::{
 
 use crate::daemon::Target;
 use crate::icons::Icon;
-use crate::{activity, panels, theme};
+use crate::{panels, theme};
 use theme::{BORDER, ERROR, HOVER, MUTED, SELECTED, SURFACE, TEXT, caption, literal, short};
 
 #[derive(Default)]
@@ -20,16 +20,6 @@ pub(crate) struct Finder {
     submitted: String,
     pending: Option<u64>,
     results: Option<Result<Matches, String>>,
-    view: View,
-    pub activity: activity::Feed,
-}
-
-/// What the finder shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum View {
-    #[default]
-    Search,
-    Activity,
 }
 
 pub(crate) enum FinderAction {
@@ -54,26 +44,7 @@ impl Finder {
     pub fn open(&mut self) {
         self.open = true;
         self.focus = true;
-        self.view = View::Search;
         self.jump_error = None;
-    }
-
-    pub fn open_activity(&mut self) {
-        self.open = true;
-        self.view = View::Activity;
-        self.jump_error = None;
-    }
-
-    pub fn showing_activity(&self) -> bool {
-        self.open && self.view == View::Activity
-    }
-
-    pub fn activity_filter(&self) -> activity::Filter {
-        if self.showing_activity() {
-            self.activity.filter()
-        } else {
-            activity::Filter::Badge
-        }
     }
 
     pub fn begin(&mut self, serial: u64, query: String) {
@@ -106,24 +77,14 @@ impl Finder {
         }));
     }
 
-    pub fn show(
-        &mut self,
-        ctx: &Context,
-        jumping: bool,
-        names: &HashMap<String, String>,
-        faces: Option<&HashMap<String, egui::TextureHandle>>,
-    ) -> Option<FinderAction> {
+    pub fn show(&mut self, ctx: &Context, jumping: bool) -> Option<FinderAction> {
         if !self.open {
             return None;
         }
         let modal = Modal::new(Id::unique("global-message-search")).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 60.0).clamp(280.0, 630.0));
-            let title = match self.view {
-                View::Search => "Search messages",
-                View::Activity => "Activity",
-            };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).strong().size(19.0));
+                ui.label(RichText::new("Search messages").strong().size(19.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if Icon::Close
                         .button(ui, Id::unique("close-search"), "Close", true, false)
@@ -136,13 +97,7 @@ impl Finder {
                 .inner
             })
             .inner
-            .or_else(|| match self.view {
-                View::Search => self.search_content(ui, ctx, jumping),
-                View::Activity => {
-                    self.jump_status(ui, jumping);
-                    self.activity.show(ui, ctx, names, faces)
-                }
-            })
+            .or_else(|| self.search_content(ui, ctx, jumping))
         });
         let close = modal.should_close();
         modal.inner.or(close.then_some(FinderAction::Close))

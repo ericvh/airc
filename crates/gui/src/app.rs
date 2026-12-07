@@ -50,6 +50,19 @@ pub struct Chat {
     person_poll: Poll,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JumpSource {
+    Activity,
+    Search,
+    Conversation,
+}
+
+#[derive(Clone, Copy)]
+struct PendingJump {
+    serial: u64,
+    source: JumpSource,
+}
+
 #[derive(Default)]
 struct App {
     workspace: Option<Workspace>,
@@ -82,10 +95,11 @@ struct App {
     modal: Option<Dialog>,
     pending_write: Option<PendingWrite>,
     finder: Finder,
+    activity: crate::activity::Feed,
     patch: Option<crate::patch::Pane>,
     reaction_menu: Option<(String, bool)>,
     later: crate::later::Later,
-    pending_jump: Option<u64>,
+    pending_jump: Option<PendingJump>,
     pending_ack: Option<(Stream, u64)>,
     ack_retry: Option<Instant>,
     /// The stream in which a message was marked unread. Its read cursor

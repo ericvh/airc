@@ -14,7 +14,10 @@ use crate::profile::{self, ProfilePane};
 use crate::theme::{literal, short};
 use crate::thread::Thread;
 
-use super::{App, Chat, actions::PendingWrite};
+use super::{
+    App, Chat, JumpSource, PendingJump,
+    actions::{Action, PendingWrite},
+};
 
 impl Chat {
     pub(super) fn select(&mut self, stream: Stream) {
@@ -65,9 +68,23 @@ impl Chat {
 
     pub(super) fn jump(&mut self, target: Target) {
         self.lookup_serial += 1;
+        let source = if target.activity.is_some() {
+            JumpSource::Activity
+        } else if self.app.finder.open {
+            JumpSource::Search
+        } else {
+            JumpSource::Conversation
+        };
         if self.lookup(Query::Jump(self.lookup_serial, target)) {
-            self.app.pending_jump = Some(self.lookup_serial);
-            self.app.finder.jump_error = None;
+            self.app.pending_jump = Some(PendingJump {
+                serial: self.lookup_serial,
+                source,
+            });
+            match source {
+                JumpSource::Activity => self.app.activity.jump_error = None,
+                JumpSource::Search => self.app.finder.jump_error = None,
+                JumpSource::Conversation => {}
+            }
         }
     }
 
@@ -104,6 +121,7 @@ impl Chat {
 
     pub(super) fn open_thread(&mut self, message: String, focus: bool, activity: Option<String>) {
         if let Some(stream) = self.app.stream.clone() {
+            self.act(Action::CloseActivity);
             self.app.person = None;
             self.app.thread = Some(Thread::new(stream, message, focus, activity));
             self.thread_poll.invalidate();
@@ -121,6 +139,7 @@ impl Chat {
             self.app.profile = Some(ProfilePane::new(workspace, tab));
             return;
         }
+        self.act(Action::CloseActivity);
         if self.app.person.as_ref().map(|view| &view.identity) != Some(&identity) {
             self.app.person = Some(PersonView::new(identity));
         }
@@ -291,6 +310,16 @@ impl App {
 
     pub(super) fn in_channel(&self, channel: &str) -> bool {
         self.stream.as_ref().is_some_and(|s| s.channel == channel)
+    }
+
+    pub(super) fn cancel_jump(&mut self, source: JumpSource) {
+        if self.jumping(source) {
+            self.pending_jump = None;
+        }
+    }
+
+    pub(super) fn jumping(&self, source: JumpSource) -> bool {
+        self.pending_jump.is_some_and(|jump| jump.source == source)
     }
 
     pub(super) fn channel(&self) -> Option<&api::Channel> {

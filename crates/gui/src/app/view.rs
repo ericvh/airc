@@ -18,7 +18,15 @@ use crate::theme::{
     self, ACCENT, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal,
 };
 
-use super::{Chat, actions::Action};
+use super::{Chat, JumpSource, actions::Action};
+
+pub(super) fn compact_activity(width: f32) -> bool {
+    width < 910.0
+}
+
+pub(super) fn activity_fills_workspace(width: f32) -> bool {
+    width < 600.0
+}
 
 impl Chat {
     pub(super) fn paint_workspace(&mut self, ui: &mut Ui, ctx: &Context) -> Vec<Action> {
@@ -46,9 +54,13 @@ impl Chat {
         }
         let width = ctx.content_rect().width();
         self.left_navigation(ui, width, &mut actions);
+        let activity = self.app.activity.open;
         let wide_inspector = width >= 1020.0;
+        if activity {
+            self.activity_pane(ui, width, &mut actions);
+        }
         let person = self.app.person.is_some();
-        if person && width >= 900.0 {
+        if !activity && person && width >= 900.0 {
             Panel::right("person")
                 .exact_size(300.0)
                 .resizable(false)
@@ -57,26 +69,31 @@ impl Chat {
         }
         // The profile pane takes the place of the thread and the details
         // while it is open.
-        if !person && self.app.thread.is_some() && width >= 900.0 {
+        if !activity && !person && self.app.thread.is_some() && width >= 900.0 {
             Panel::right("conversation-thread")
                 .default_size((width * 0.32).clamp(320.0, 410.0))
                 .size_range(300.0..=width * 0.5)
                 .frame(theme::panel(BACKGROUND, 10, 8))
                 .show(ui, |ui| self.thread_panel(ui, &mut actions));
         }
-        if !person && self.app.thread.is_none() && self.app.details_open && wide_inspector {
+        if !activity
+            && !person
+            && self.app.thread.is_none()
+            && self.app.details_open
+            && wide_inspector
+        {
             Panel::right("details")
                 .exact_size(275.0)
                 .resizable(false)
                 .frame(theme::panel(SIDEBAR, 13, 12))
                 .show(ui, |ui| self.inspector(ui, &mut actions));
         }
-        egui::CentralPanel::default()
-            .frame(theme::panel(BACKGROUND, 0, 0))
-            .show(ui, |ui| {
-                self.conversation(ui, &mut actions);
-            });
-        if person && width < 900.0 {
+        if !activity || !activity_fills_workspace(width) {
+            egui::CentralPanel::default()
+                .frame(theme::panel(BACKGROUND, 0, 0))
+                .show(ui, |ui| self.conversation(ui, &mut actions));
+        }
+        if !activity && person && width < 900.0 {
             egui::Window::new("Profile")
                 .id(Id::unique("floating-person"))
                 .title_bar(false)
@@ -85,7 +102,7 @@ impl Chat {
                 .anchor(egui::Align2::RIGHT_TOP, [-12.0, 50.0])
                 .show(ctx, |ui| self.person_pane(ui, &mut actions));
         }
-        if !person && self.app.thread.is_some() && width < 900.0 {
+        if !activity && !person && self.app.thread.is_some() && width < 900.0 {
             egui::Window::new("Thread")
                 .id(Id::unique("floating-thread"))
                 .title_bar(false)
@@ -94,7 +111,12 @@ impl Chat {
                 .anchor(egui::Align2::RIGHT_TOP, [-12.0, 50.0])
                 .show(ctx, |ui| self.thread_panel(ui, &mut actions));
         }
-        if !person && self.app.thread.is_none() && self.app.details_open && !wide_inspector {
+        if !activity
+            && !person
+            && self.app.thread.is_none()
+            && self.app.details_open
+            && !wide_inspector
+        {
             egui::Window::new("Channel details")
                 .id(Id::unique("floating-inspector"))
                 .title_bar(false)
@@ -136,12 +158,10 @@ impl Chat {
         if self.app.modal.is_none()
             && self.app.profile.is_none()
             && self.app.daemon.is_none()
-            && let Some(action) = self.app.finder.show(
-                ctx,
-                self.app.pending_jump.is_some(),
-                &self.app.known,
-                self.preferences.pictures.then_some(&self.app.faces),
-            )
+            && let Some(action) = self
+                .app
+                .finder
+                .show(ctx, self.app.jumping(JumpSource::Search))
         {
             actions.push(Action::Finder(action));
         }
@@ -169,10 +189,54 @@ impl Chat {
                 self.app.reaction_menu = None;
             }
         }
-        for request in self.app.finder.activity.take_faces() {
+        for request in self.app.activity.take_faces() {
             self.request_face(request);
         }
         actions
+    }
+
+    fn activity_pane(&mut self, ui: &mut Ui, width: f32, actions: &mut Vec<Action>) {
+        let left_width = panels::RAIL_WIDTH + if compact_activity(width) { 0.0 } else { 237.0 };
+        let panel = Panel::right("activity-pane");
+        let panel = if activity_fills_workspace(width) {
+            panel.exact_size((width - left_width - 4.0).max(110.0))
+        } else {
+            let max = (width - left_width - 280.0).clamp(290.0, 490.0);
+            panel
+                .default_size((width * 0.36).clamp(290.0, max))
+                .size_range(290.0..=max)
+        };
+        panel.frame(theme::panel(SIDEBAR, 11, 10)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Activity").strong().size(18.0));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if Icon::Close
+                        .button(
+                            ui,
+                            Id::unique("close-activity"),
+                            "Close Activity",
+                            true,
+                            false,
+                        )
+                        .clicked()
+                    {
+                        actions.push(Action::CloseActivity);
+                    }
+                });
+            });
+            if !self.app.online {
+                ui.label(caption("Connect to the daemon to view Activity."));
+                return;
+            }
+            if let Some(target) = self.app.activity.show(
+                ui,
+                self.app.jumping(JumpSource::Activity),
+                &self.app.known,
+                self.preferences.pictures.then_some(&self.app.faces),
+            ) {
+                actions.push(Action::OpenActivity(target));
+            }
+        });
     }
 
     fn left_navigation(&mut self, ui: &mut Ui, width: f32, actions: &mut Vec<Action>) {
@@ -183,12 +247,9 @@ impl Chat {
             .show(ui, |ui| {
                 if let Some(action) = panels::rail(
                     ui,
-                    (!self.app.later.open).then_some(self.app.scope),
+                    (!self.app.later.open && !self.app.activity.open).then_some(self.app.scope),
                     self.app.sidebar.unread(),
-                    (
-                        self.app.finder.showing_activity(),
-                        self.app.finder.activity.unread(),
-                    ),
+                    (self.app.activity.open, self.app.activity.unread()),
                     (self.app.later.open, self.app.later.due()),
                     self.app.online,
                     self.app.workspace.as_ref().map(|workspace| {
@@ -205,6 +266,9 @@ impl Chat {
                     actions.push(Action::Rail(action));
                 }
             });
+        if self.app.activity.open && compact_activity(width) {
+            return;
+        }
         Panel::left("channels")
             .exact_size(if width < 860.0 { 186.0 } else { 237.0 })
             .resizable(false)
