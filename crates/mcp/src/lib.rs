@@ -13,6 +13,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use airc_daemon::api::{self, Request};
 use airc_daemon::client;
@@ -288,16 +289,10 @@ fn waits(request: &Request) -> bool {
     }
 }
 
-/// Runs a request against the daemon and returns the tool result. A
+/// Converts a daemon answer into the tool result. A
 /// failure of the operation is a result with `isError`, which the calling
 /// model can read.
-async fn run(
-    paths: &Paths,
-    acting: Option<&str>,
-    tool: &Tool,
-    request: &Request,
-) -> CallToolResult {
-    let answer = client::call_as(paths, acting, request).await;
+fn tool_result(tool: &Tool, answer: Result<Value, client::Error>) -> CallToolResult {
     match answer {
         Ok(mut result) => {
             let mut content = Vec::new();
@@ -312,6 +307,11 @@ async fn run(
             out.structured_content = Some(result);
             out
         }
+        Err(error) if error.unknown_operation("sub_bind") => failed(
+            "unsupported_daemon",
+            "restart the daemon with a build that supports helper-bound connections",
+            false,
+        ),
         Err(client::Error::Api(api::Error {
             code,
             message,
@@ -335,12 +335,17 @@ impl Drop for Slot {
     }
 }
 
+#[derive(Clone)]
+enum Access {
+    Trusted(Option<String>),
+    Helper(String),
+}
+
 /// The MCP server of one state directory.
 #[derive(Clone)]
 pub struct Server {
     paths: Paths,
-    /// Identity every call acts as. The daemon's own when absent.
-    acting: Option<String>,
+    access: Access,
     /// Number of calls that may be waiting for an entry.
     waiting: Arc<AtomicUsize>,
 }
@@ -350,7 +355,7 @@ impl Server {
     pub fn new(paths: Paths) -> Self {
         Self {
             paths,
-            acting: None,
+            access: Access::Trusted(None),
             waiting: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -359,8 +364,17 @@ impl Server {
     /// identity or of a sub-identity it holds.
     #[must_use]
     pub fn acting(mut self, identity: Option<String>) -> Self {
-        self.acting = identity;
+        self.access = Access::Trusted(identity);
         self
+    }
+
+    async fn request(&self, request: &Request) -> Result<Value, client::Error> {
+        match &self.access {
+            Access::Trusted(identity) => {
+                client::call_as(&self.paths, identity.as_deref(), request).await
+            }
+            Access::Helper(identity) => client::call_helper(&self.paths, identity, request).await,
+        }
     }
 }
 
@@ -368,9 +382,11 @@ impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("airc", env!("CARGO_PKG_VERSION")))
-            .with_instructions(match &self.acting {
-                Some(_) => format!("{INSTRUCTIONS} {SUB_INSTRUCTIONS}"),
-                None => INSTRUCTIONS.to_owned(),
+            .with_instructions(match &self.access {
+                Access::Trusted(None) => INSTRUCTIONS.to_owned(),
+                Access::Trusted(Some(_)) | Access::Helper(_) => {
+                    format!("{INSTRUCTIONS} {SUB_INSTRUCTIONS}")
+                }
             })
     }
 
@@ -406,7 +422,7 @@ impl ServerHandler for Server {
             None
         };
         let outcome = tokio::select! {
-            outcome = run(&self.paths, self.acting.as_deref(), tool, &request) => outcome,
+            answer = self.request(&request) => tool_result(tool, answer),
             () = context.ct.cancelled() => failed("io", "the request was cancelled", true),
         };
         Ok(outcome.into())
@@ -417,8 +433,36 @@ impl ServerHandler for Server {
 /// ends, acting as `acting` if given: the token of the daemon's own
 /// identity or of a sub-identity it holds.
 pub async fn serve(paths: &Paths, acting: Option<String>) -> std::io::Result<()> {
-    let running = Server::new(paths.clone())
-        .acting(acting)
+    serve_stdio(Server::new(paths.clone()).acting(acting)).await
+}
+
+/// Serves MCP only through connections that the daemon binds to `identity`.
+/// A trusted launcher runs this server and provides only its MCP pipes to
+/// the worker. The worker's access to other resources is set by the host.
+pub async fn serve_helper(paths: &Paths, identity: String) -> std::io::Result<()> {
+    let server = Server {
+        access: Access::Helper(identity),
+        ..Server::new(paths.clone())
+    };
+    tokio::time::timeout(Duration::from_secs(5), server.request(&Request::Status))
+        .await
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out binding the helper")
+        })?
+        .map_err(|error| {
+            if error.unknown_operation("sub_bind") {
+                std::io::Error::other(
+                    "restart the daemon with a build that supports helper-bound connections",
+                )
+            } else {
+                std::io::Error::other(error)
+            }
+        })?;
+    serve_stdio(server).await
+}
+
+async fn serve_stdio(server: Server) -> std::io::Result<()> {
+    let running = server
         .serve(rmcp::transport::stdio())
         .await
         .map_err(std::io::Error::other)?;

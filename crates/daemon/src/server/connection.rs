@@ -204,7 +204,13 @@ impl Shared {
                         },
                     ..
                 }) if limit > super::DEFAULT_LIMIT => Err(api::Error::argument("limit")),
-                Ok(call) => self.dispatch(call.request).await,
+                Ok(call) => tokio::select! {
+                    biased;
+                    outcome = self.dispatch(call.request) => outcome,
+                    // A bound request and response are sequential. EOF or an
+                    // unsolicited request during a wait ends the connection.
+                    _ = connection.stream.fill_buf() => return,
+                },
                 Err(error) => Err(error),
             };
             let outcome = self.flush_outcome(outcome);

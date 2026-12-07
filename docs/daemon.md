@@ -116,7 +116,7 @@ with that daemon's state directory and the helper's identity.
 ```
 airc sub create ops [--role reader|writer] [--kind agent|human] [--ttl SECONDS] [--subscribe PATTERN]…
 airc --as IDENTITY message send ops 'from the helper'
-airc --as IDENTITY mcp                       # use the same --state-dir as the issuer
+airc mcp --helper IDENTITY                  # run from the trusted launcher with the issuer's state directory
 airc sub renew ops IDENTITY [--ttl SECONDS]
 airc sub remove ops IDENTITY
 airc sub list
@@ -377,7 +377,7 @@ shapes used by JSON clients.
 | `profile status [TEXT] [--emoji E] [--expires-in SECONDS]`, `profile clear-status` | Set or clear the status in every channel |
 | `schema` | The JSON schema of every request and result |
 | `completions SHELL`, `man` | Print shell completions or the manual page |
-| `mcp` | Serve the Model Context Protocol on stdin and stdout. See [mcp.md](mcp.md) |
+| `mcp [--helper IDENTITY]` | Serve the Model Context Protocol on stdin and stdout. `--helper` binds each daemon connection to that helper. See [mcp.md](mcp.md) |
 
 - Reading does not move the read cursor. `--ack` or `message ack` does, and only forward. `message unread` is the one command that moves it back: to just before the message it names, in the stream that holds it, so that the message and every entry after it are unread again. A cursor already before the message stays. Mentions already marked seen stay seen. The MCP server offers no tool for it.
 - `--wait` returns as soon as an entry is available. `--follow` prints entries until interrupted.
@@ -582,7 +582,8 @@ launcher sends `{"op":"sub_bind","identity":"IDENTITY"}` without `as` to bind
 that connection to the helper. Success returns its `Sub` status. Failure
 closes the connection after the error response. Later
 requests use the bound identity and reject overrides with `invalid_request`.
-The bound stream closes at removal or expiry. Renewal extends a live stream
+Send one request at a time on a bound connection. A client disconnect cancels
+an outstanding wait. The bound stream also closes at removal or expiry. Renewal extends a live stream
 along with the admission. A bound request line is limited to 9 MiB, including
 the newline. `message_read` and `message_wait` accept up to 100 entries per
 bound request. `status` reports `api_version`, currently 1.

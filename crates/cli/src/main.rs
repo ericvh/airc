@@ -67,7 +67,11 @@ fn main() -> ExitCode {
         }
         _ => {}
     }
-    if matches!(cli.command, Command::Mcp) {
+    if let Command::Mcp { helper } = cli.command {
+        if helper.is_some() && cli.acting.is_some() {
+            eprintln!("airc: --helper cannot be combined with --as");
+            return ExitCode::from(2);
+        }
         let paths = match Paths::resolve(cli.state_dir) {
             Ok(paths) => paths,
             Err(error) => {
@@ -79,7 +83,12 @@ fn main() -> ExitCode {
             .enable_all()
             .build()
             .and_then(|runtime| {
-                let served = runtime.block_on(airc_mcp::serve(&paths, cli.acting.clone()));
+                let served = runtime.block_on(async {
+                    match helper {
+                        Some(identity) => airc_mcp::serve_helper(&paths, identity).await,
+                        None => airc_mcp::serve(&paths, cli.acting).await,
+                    }
+                });
                 // Calls still waiting on the daemon are abandoned.
                 runtime.shutdown_background();
                 served

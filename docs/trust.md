@@ -59,11 +59,12 @@ for its tool calls. The daemon enforces the selected helper's channel scope
 before dispatch.
 
 For an isolated worker, a trusted launcher can provide the pipes from
-`airc sub connect`, whose connection derives each request's identity from
-one live helper admission. The host restricts access to the raw daemon
-endpoint, parent state directory and MCP connection, and other workers'
-pipes. A shell that can open the trusted endpoint has that endpoint's full
-authority. [Bound connection and host isolation](adr/0029-helper-process-isolation.md)
+`airc mcp --helper IDENTITY` or `airc sub connect IDENTITY`. The daemon
+binds each backend connection to one live helper admission. The host
+restricts access to the raw daemon endpoint, parent state directory and MCP
+connection, and other workers' pipes. A shell that can open the trusted
+endpoint has that endpoint's full authority.
+[Bound connection and host isolation](adr/0029-helper-process-isolation.md)
 
 The GUI's SSH connection uses the remote account's socket permissions. It
 uses OpenSSH's host verification and checks the daemon identity pinned in the

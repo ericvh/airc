@@ -99,15 +99,68 @@ pub async fn call_as(
     identity: Option<&str>,
     request: &Request,
 ) -> Result<serde_json::Value, Error> {
-    let mut stream = local::connect(paths)
+    let mut stream = async_connection(paths).await?;
+    response_value(&exchange(&mut stream, request, identity).await?)
+}
+
+/// Binds a connection to a currently admitted helper and sends one request
+/// over it. A daemon that cannot bind the helper never receives the request.
+pub async fn call_helper(
+    paths: &Paths,
+    identity: &str,
+    request: &Request,
+) -> Result<serde_json::Value, Error> {
+    let mut stream = bind_helper(paths, identity).await?;
+    bound_response(&exchange(&mut stream, request, None).await?)
+}
+
+async fn async_connection(paths: &Paths) -> Result<tokio::io::BufReader<local::Stream>, Error> {
+    local::connect(paths)
         .await
-        .map_err(|_| Error::NotRunning(paths.dir.clone()))?;
-    stream.write_all(&request_line(request, identity)?).await?;
-    let mut answer = String::new();
-    tokio::io::BufReader::new(stream)
-        .read_line(&mut answer)
+        .map(tokio::io::BufReader::new)
+        .map_err(|_| Error::NotRunning(paths.dir.clone()))
+}
+
+async fn exchange(
+    stream: &mut tokio::io::BufReader<local::Stream>,
+    request: &Request,
+    acting: Option<&str>,
+) -> Result<String, Error> {
+    stream
+        .get_mut()
+        .write_all(&request_line(request, acting)?)
         .await?;
-    response_value(&answer)
+    let mut answer = String::new();
+    stream.read_line(&mut answer).await?;
+    Ok(answer)
+}
+
+fn bound_response(answer: &str) -> Result<serde_json::Value, Error> {
+    if !answer.ends_with('\n') {
+        return Err(Error::Io(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "the daemon closed the connection before replying",
+        )));
+    }
+    response_value(answer)
+}
+
+async fn bind_helper(
+    paths: &Paths,
+    identity: &str,
+) -> Result<tokio::io::BufReader<local::Stream>, Error> {
+    let mut stream = async_connection(paths).await?;
+    let bind = Request::SubBind {
+        identity: identity.to_owned(),
+    };
+    let bound: api::Sub =
+        serde_json::from_value(bound_response(&exchange(&mut stream, &bind, None).await?)?)
+            .map_err(|_| Error::Protocol)?;
+    let canonical = crate::text::parse_identity(identity).map(|key| crate::text::identity(&key));
+    if canonical.as_deref() != Some(&bound.identity) || !bound.member {
+        return Err(Error::Protocol);
+    }
+    Ok(stream)
 }
 
 /// Binds a trusted daemon connection to `identity` before reading any
@@ -119,27 +172,8 @@ pub async fn relay_helper(
     mut input: impl AsyncBufRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
 ) -> Result<(), Error> {
-    let stream = local::connect(paths)
-        .await
-        .map_err(|_| Error::NotRunning(paths.dir.clone()))?;
-    let mut stream = tokio::io::BufReader::new(stream);
-    let bind = Request::SubBind {
-        identity: identity.to_owned(),
-    };
-    stream
-        .get_mut()
-        .write_all(&request_line(&bind, None)?)
-        .await?;
+    let mut stream = bind_helper(paths, identity).await?;
     let mut answer = String::new();
-    stream.read_line(&mut answer).await?;
-    // An older daemon can reject the operation. Never relay to an unbound
-    // connection, even when the first request from the worker is ready.
-    let bound: api::Sub =
-        serde_json::from_value(response_value(&answer)?).map_err(|_| Error::Protocol)?;
-    if bound.identity != identity || !bound.member {
-        return Err(Error::Protocol);
-    }
-
     let mut line = Vec::new();
     loop {
         line.clear();

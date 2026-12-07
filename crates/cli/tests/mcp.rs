@@ -1,7 +1,8 @@
 //! `airc mcp`, driven as a process over stdin and stdout.
 
+use std::io::ErrorKind;
 use std::process::Stdio;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -27,7 +28,15 @@ impl Mcp {
             Some(identity) => vec!["--as", identity, "mcp"],
             None => vec!["mcp"],
         };
-        let mut command = party.command(&args);
+        Self::launch(party, &args, identity.is_some())
+    }
+
+    fn start_helper(party: &Party, identity: &str) -> Self {
+        Self::launch(party, &["mcp", "--helper", identity], true)
+    }
+
+    fn launch(party: &Party, args: &[&str], scoped: bool) -> Self {
+        let mut command = party.command(args);
         command.stdin(Stdio::piped());
         let mut mcp = Self {
             process: LineProcess::spawn(command),
@@ -50,7 +59,7 @@ impl Mcp {
                 .as_str()
                 .unwrap()
                 .contains("You act as a sub-identity"),
-            identity.is_some()
+            scoped
         );
         mcp.write(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
         mcp
@@ -70,10 +79,13 @@ impl Mcp {
     /// end, and a line the server could not attribute carries no ID:
     /// other lines are set aside.
     fn answer(&mut self, id: u64) -> Value {
+        self.answer_before(id, Instant::now() + WAIT)
+    }
+
+    fn answer_before(&mut self, id: u64, deadline: Instant) -> Value {
         if let Some(at) = self.aside.iter().position(|held| held["id"] == id) {
             return self.aside.remove(at);
         }
-        let deadline = Instant::now() + WAIT;
         loop {
             let line = self
                 .process
@@ -895,7 +907,7 @@ fn a_helper_is_confined_to_its_group_on_a_shared_daemon() {
         ),
         "id",
     );
-    let mut sub = Mcp::start_as(&party, Some(&helper));
+    let mut sub = Mcp::start_helper(&party, &helper);
     let parent_status = parent.call("status", json!({}));
     let helper_status = sub.call("status", json!({}));
     assert_eq!(helper_status["pid"], parent_status["pid"]);
@@ -1011,7 +1023,70 @@ fn a_helper_is_confined_to_its_group_on_a_shared_daemon() {
     assert_eq!(items(&read, "items").len(), 1);
     assert_eq!(read["items"][0]["id"], forwarded["id"]);
     assert_eq!(read["items"][0]["author"], helper);
+
+    let other_identity = text(
+        &parent.call("create_sub", json!({"channel": outside})),
+        "identity",
+    );
+    let mut other = Mcp::start_helper(&party, &other_identity);
+    assert_eq!(
+        sub.fails("read", json!({"channel": channel, "limit": 101})),
+        "invalid_argument"
+    );
+    let waiting = sub.send(
+        "tools/call",
+        json!({"name": "read", "arguments": {"channel": channel, "after": 100_000, "wait_ms": 60_000}}),
+    );
+    assert_eq!(sub.call("status", json!({}))["identity"], helper);
+    assert!(!sub.aside.iter().any(|answer| answer["id"] == waiting));
+    assert_eq!(
+        sub.process
+            .read_before(Instant::now() + Duration::from_millis(250))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::TimedOut
+    );
+    parent.call("revoke", json!({"channel": channel, "identity": helper}));
+    let ended = sub.answer_before(waiting, Instant::now() + Duration::from_secs(3));
+    assert_eq!(ended["result"]["isError"], true);
+    assert_eq!(ended["result"]["structuredContent"]["code"], "io");
+    assert_eq!(sub.fails("status", json!({})), "unknown_identity");
+    assert_eq!(other.call("status", json!({}))["identity"], other_identity);
+    assert_eq!(
+        other.fails("members", json!({"channel": channel})),
+        "unknown_channel"
+    );
+    assert_eq!(
+        parent.call("status", json!({}))["identity"],
+        parent_status["identity"]
+    );
     assert_eq!(sub.close(), 0);
+    assert_eq!(other.close(), 0);
     assert_eq!(parent.close(), 0);
+    party.stop();
+}
+
+#[test]
+fn a_bound_mcp_server_requires_an_admitted_helper_before_starting() {
+    let mut party = Party::new("m-helper-start");
+    party.start();
+    let primary = text(&party.json(&["daemon", "status"]), "identity");
+    let rejected = party.run(&["mcp", "--helper", &primary]);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(rejected.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("no active helper"));
+
+    for args in [
+        ["--json", "--as", &primary, "mcp", "--helper", &primary],
+        ["--json", "mcp", "--helper", &primary, "--as", &primary],
+    ] {
+        let conflict = party.run(&args);
+        assert_eq!(conflict.status.code(), Some(2));
+        assert!(conflict.stdout.is_empty());
+        assert_eq!(
+            conflict.stderr,
+            b"airc: --helper cannot be combined with --as\n"
+        );
+    }
     party.stop();
 }

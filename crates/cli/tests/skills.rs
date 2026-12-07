@@ -310,7 +310,7 @@ fn keeps_an_existing_codex_state_directory_and_records_it_in_the_skill() {
     let config = root.join(".codex/config.toml");
     fs::write(
         &config,
-        "[mcp_servers.airc]\nargs = ['mcp', '--state-dir=agent']\ncwd = 'runtime'\n",
+        "[mcp_servers.airc]\nargs = ['mcp', '--state-dir=agent', '--helper', '0001:fixture']\ncwd = 'runtime'\n",
     )
     .unwrap();
     init(&root, "codex", &[]).assert().success().stderr("");
@@ -323,6 +323,15 @@ fn keeps_an_existing_codex_state_directory_and_records_it_in_the_skill() {
     assert_eq!(
         server["args"].as_array().unwrap().get(1).unwrap().as_str(),
         Some(format!("--state-dir={}", state.display()).as_str())
+    );
+    let args = server["args"].as_array().unwrap();
+    assert_eq!(
+        args.get(2).and_then(toml_edit::Value::as_str),
+        Some("--helper")
+    );
+    assert_eq!(
+        args.get(3).and_then(toml_edit::Value::as_str),
+        Some("0001:fixture")
     );
 
     let attempt = init(&root, "codex", &["--json", "--state-dir", "another"]);

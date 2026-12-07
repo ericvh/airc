@@ -99,7 +99,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Profile(command) => profile::profile(command, call),
         Command::Claude(_)
         | Command::Codex(_)
-        | Command::Mcp
+        | Command::Mcp { .. }
         | Command::Completions { .. }
         | Command::Man => {
             unreachable!("handled before a result is formed")

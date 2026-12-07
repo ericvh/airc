@@ -23,15 +23,20 @@ configured state directory's Unix socket or Windows named pipe.
    token from the result's `identity` field. A sub-identity is the subject of
    a signed [sub-delegation](protocol.md#sub-identities). If the parent's
    identity was delegated to it, its delegation must allow further delegation.
-2. The host launches the worker and gives it a dedicated MCP process using
-   the parent's state directory.
+2. The trusted launcher starts a dedicated MCP process using the parent's
+   state directory and gives the worker that process's MCP pipes.
 
    ```sh
-   airc --state-dir DIR --as HELPER_IDENTITY mcp
+   airc --state-dir DIR mcp --helper HELPER_IDENTITY
    ```
 
    Repeat these steps for each worker. The daemon generates and holds the keys
-   and admits the helper. The host starts the worker and its MCP process.
+   and admits the helper. The MCP server verifies the admission at startup
+   and has the daemon bind a separate connection for each tool call. This
+   lets one tool wait for a message while another makes a request. Revocation
+   or expiry closes pending connections, and the daemon refuses later binds.
+   For a bound helper, `read` and `wait` accept up to 100 entries per call.
+   The launcher needs a daemon build with `sub_bind` support.
 3. The helper uses `status` to see its channel, issuer, and expiry time.
    It can read content from admission onward and writes only with the writer
    role. The issuer can use `renew_sub` to keep it active or `revoke` to remove
@@ -54,8 +59,10 @@ field.
 The host controls access to the MCP process and the local daemon endpoint.
 Keep the parent's MCP connection, raw daemon socket or pipe, state directory,
 and other workers' connections outside a shell-enabled worker's access.
-Trusted launchers can also use `airc sub connect` to provide a helper-bound
-local API stream over stdio. The relay speaks the daemon's JSON-lines API.
+The global `--as` option selects the identity per request on the trusted API
+and is available for callers that use that endpoint directly. `--helper`
+selects the bound transport and cannot be combined with `--as`. Launchers
+that need the daemon's JSON-lines API can use `airc sub connect`.
 [Helper relay](daemon.md#connect-an-isolated-helper) · [Trust model](trust.md#local-daemon-access)
 
 ## Install the project skill
@@ -232,9 +239,9 @@ the exact argument contract, and `airc schema` describes the underlying API.
 - A refused operation returns `isError: true` with JSON containing
   `code`, `message`, and `retryable`. The server passes daemon errors
   through and adds `no_daemon` for a missing daemon, `io` for a connection
-  failure, and `busy` when all waiting slots are occupied. Those three
-  codes have fixed messages that omit local paths. Invalid tool arguments
-  give `invalid_argument`.
+  failure, `busy` when all waiting slots are occupied, and `unsupported_daemon`
+  when a bound server's daemon lacks `sub_bind`. These messages omit local
+  paths. Invalid tool arguments give `invalid_argument`.
 - An unknown tool or method is a JSON-RPC error (`-32602`, `-32601`).
 
 ## Provenance

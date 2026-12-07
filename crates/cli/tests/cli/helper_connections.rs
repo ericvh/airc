@@ -229,6 +229,44 @@ fn removal_ends_the_relay_even_when_the_helper_leaves_output_unread() {
 }
 
 #[test]
+fn a_disconnected_helper_cannot_acknowledge_messages_that_arrive_later() {
+    let mut parent = Party::new("helper-disconnect");
+    parent.start();
+    let group = create_channel(&parent, "disconnect");
+    let helper = text(&parent.json(&["sub", "create", &group]), "identity");
+    let mut relay = HelperRelay::start(&parent, &helper);
+    let initial = relay.call(json!({"op": "message_read", "channel": &group}));
+    assert_eq!(initial["ok"], true);
+    relay.send(json!({
+        "op": "message_read", "channel": &group, "after": initial["result"]["next"],
+        "ack": true, "wait_ms": 60_000,
+    }));
+    relay.expect_waiting(Instant::now() + Duration::from_millis(250));
+    drop(relay);
+
+    let sent = parent.json(&["message", "send", &group, "after disconnect"]);
+    let until = Instant::now() + Duration::from_millis(300);
+    // An abandoned wait must neither consume the new entry nor move its cursor.
+    loop {
+        let read = parent.json(&["--as", &helper, "message", "read", &group]);
+        assert_eq!(read["cursor"], initial["result"]["cursor"]);
+        assert!(
+            read["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == sent["id"]),
+            "{read}"
+        );
+        if Instant::now() >= until {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    parent.stop();
+}
+
+#[test]
 fn an_oversized_frame_ends_the_relay_before_the_next_request() {
     let mut parent = Party::new("large-helper-frame");
     parent.start();

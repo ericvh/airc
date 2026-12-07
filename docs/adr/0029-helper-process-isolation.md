@@ -2,8 +2,9 @@
 
 ## Status
 
-The daemon's bound connection and launcher relay are implemented. Host
-isolation and its verification on supported hosts remain open.
+The daemon's bound connection, stdio relay, and `mcp --helper` launcher
+mode are implemented. Host isolation and its verification on supported
+hosts remain open.
 
 ## Context
 
@@ -41,6 +42,11 @@ an older journal alongside a newer helper key file to verify that the helper
 can use only the durable deadline. A simulated file replacement failure
 verifies that helper key removal is retried. Relay tests cover a rejected bind
 from an older daemon and a reply interrupted by connection close. [Helper connection tests](../../crates/cli/tests/cli/helper_connections.rs) · [Key file retry test](../../crates/daemon/src/state/subs.rs) · [Relay tests](../../crates/daemon/src/client.rs)
+
+MCP process tests check two bound helpers on one daemon. They verify the
+tool scope, that a pending read allows parallel calls and ends on revocation,
+and that revoking one helper leaves the other and the primary usable.
+[MCP process tests](../../crates/cli/tests/mcp.rs)
 
 On each supported host, test two shell-enabled helpers in separate groups
 on one daemon. Each can use its group tools. Attempts to cross groups,

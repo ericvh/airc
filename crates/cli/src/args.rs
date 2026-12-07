@@ -208,7 +208,12 @@ pub(crate) enum Command {
     /// Started by an agent's host, one server per agent identity. Each
     /// tool is one operation of the running daemon. --json, --plain, and
     /// --quiet have no effect.
-    Mcp,
+    Mcp {
+        /// Bind every tool call to this local helper. Run from the trusted
+        /// launcher and pass only the MCP pipes to the worker. Omit --as.
+        #[arg(long, value_name = "IDENTITY")]
+        helper: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]

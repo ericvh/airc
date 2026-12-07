@@ -41,9 +41,9 @@ Store and wire changes follow the [upgrade policy](adr/0017-versioned-upgrades.m
 ### Helper process isolation
 
 The shared daemon supports connections bound to a single helper. Process
-tests cover scope, revocation, and expiry through the stdio relay. Pair the
-relay with host isolation and verify access restrictions on each supported
-host.
+tests cover those connections through the stdio relay and `mcp --helper`.
+Pair the launcher with host isolation and verify access restrictions on
+each supported host.
 [Isolation design and exit tests](adr/0029-helper-process-isolation.md) · [Current sub-identities](adr/0014-channel-scoped-sub-identities.md)
 
 ### Journal growth
