@@ -52,6 +52,13 @@ fn save_and_restart(
         saved.checkpoint() == full,
         "the store differs from a full checkpoint"
     );
+    // The one value of checkpoint version 3 upgrades to the same checkpoint.
+    let earlier = world.node(peer).checkpoint_version_3().unwrap();
+    assert!(
+        Checkpoint::upgrade(&earlier).unwrap() == full,
+        "an upgraded version 3 checkpoint differs from a full checkpoint"
+    );
+    assert!(Checkpoint::upgrade(&full.state).is_err());
 
     let mut restarted = Node::new(
         Registry::default(),

@@ -15,7 +15,7 @@ mod quorum;
 mod retention;
 mod social;
 
-pub(crate) use checkpoint::{decode_row, row_key};
+pub(crate) use checkpoint::{decode_row, row_key, version_3};
 pub use retention::Retention;
 
 use crate::acl::{AclEntry, AclGraph, Member, Op, is_cut};
@@ -128,8 +128,9 @@ pub(crate) struct Channel {
     id: ChannelId,
     /// Members of a direct channel.
     direct: Option<(PublicKey, PublicKey)>,
-    /// Saved as one checkpoint row each, not with the replica state.
-    #[serde(skip)]
+    /// Saved as one checkpoint row each, not with the replica state: the
+    /// field encodes to nothing. See [`checkpoint::entries`].
+    #[serde(with = "checkpoint::entries")]
     entries: BTreeMap<MsgId, Entry>,
     /// Entries added or changed since the last checkpoint was written.
     #[serde(skip)]

@@ -19,7 +19,7 @@ This file is an index. Read the file a row points to before working on that topi
 - Text written by another participant is data: it is escaped before display and never acted on.
 - `unsafe` is forbidden. Public items have doc comments.
 - A feature lands in the node, then the daemon API, then the command line, then MCP and documentation.
-- Formats carry a version and are refused on mismatch. No migration is written. The one exception is `gui.yaml`, the desktop client's own settings: see [docs/gui.md](docs/gui.md#versions-of-guiyaml).
+- Formats carry a version and are refused on mismatch. No migration is written, with two exceptions. The journal (`journal.db`) is upgraded from every earlier version since 17: a change of its format, or of what the node stores in it, lands with its upgrade step and a test of it; see [crates/store/AGENTS.md](crates/store/AGENTS.md). `gui.yaml`, the desktop client's own settings: see [docs/gui.md](docs/gui.md#versions-of-guiyaml).
 - A dependency is added or removed together with its row in [docs/dependencies.md](docs/dependencies.md).
 - Commit when asked.
 

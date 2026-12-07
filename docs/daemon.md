@@ -21,6 +21,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
 | `journal.db` | SQLite database (`airc-store`, format version 18 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal: the replica state, compressed with zstd, and one row per held entry, of which a checkpoint writes only the rows that changed. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
 | `state.json` | Peer addresses, tracked channels, read cursors of the identity and of each sub-identity, issued invitations, unanswered joins; replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
@@ -29,7 +30,9 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `service.plist` | Definition of a service started by `airc service run` |
 
 - On start the daemon restores the latest checkpoint and replays its tail into the node. A checkpoint is written after 256 records or a retention change; free pages are then reclaimed and the write-ahead log truncated. Replaying in the stored order reproduces the replicas, the known forks, and the read positions. Replay takes about 90 µs per record on a 2024 laptop (20 000 records in 1.8 s).
-- An append is one transaction: an interrupted one leaves no part of itself. A database of another format version, one that fails SQLite's integrity check, and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of earlier versions: there is no migration.
+- An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.
+- A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction; a step that fails leaves the journal at the version it had and the daemon does not start. Before the first step the journal is copied to `journal.db.vN`, N being its version, mode 0600. The copy is never read or removed by `airc`; delete it once the upgraded daemon is known to work. A journal older than 17 or newer than this build's version is refused. A newer journal is not downgraded: an older build needs the copy.
+- `airc daemon check` reports whether this build can start a daemon for the state directory: it reads the public keys, `daemon.yaml`, and the journal's format version. A journal that needs an upgrade is copied to `journal.db.check`; the copy is upgraded, read, and removed. Nothing else is written, no passphrase is needed, and a daemon may be serving the directory. Result: `journal_version` (null without a journal), `reads_version`, `upgrade`, and `backup` (the name of the copy the next start keeps, or null). `--plain` prints `ok` or `upgrade`. It fails with the code a start would: `not_initialized`, `invalid_settings`, or `state_directory`.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
 - The socket is the lock: a second daemon for the same directory refuses to start while the first answers on it.
 - A daemon holds one identity of its own, and the sub-identities that identity created. Without a delegation the identity is its own owner.
@@ -38,7 +41,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 
 Settings files are YAML. Each states `version: 1`; a file with another version, without one, or with an unknown key is refused with `invalid_settings`. A missing file stands for the defaults.
 
-`daemon.yaml` is read by `airc daemon run`. No command writes it.
+`daemon.yaml` is read by `airc daemon run`. No command writes it; the desktop client's [daemon window](gui.md#daemon-window) does.
 
 ```yaml
 version: 1
@@ -123,6 +126,7 @@ airc daemon run --no-relay --share-known-peers
 airc daemon run --no-relay --discover-lan
 airc daemon run --dns-discovery discovery.example.org
 airc daemon run --no-relay --loopback # 127.0.0.1 only: daemons on one machine
+airc daemon check                    # can this build start the daemon?
 ```
 
 `--loopback` binds direct paths to `127.0.0.1` only. No port opens on another interface, so the system firewall does not ask about it; peers on other machines reach the daemon through relays alone. The process tests run their daemons this way.

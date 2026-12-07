@@ -14,8 +14,13 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 /// Version of the database layout and of the records in it, kept in
-/// SQLite's `user_version`. A database of another version is refused.
+/// SQLite's `user_version`.
 pub const VERSION: u32 = 18;
+
+/// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
+/// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
+/// every database written since this version stays readable.
+pub const OLDEST: u32 = 17;
 
 /// Bytes of write-ahead log kept on disk after SQLite resets it.
 const WAL_LIMIT: u64 = 1 << 20;
@@ -49,6 +54,17 @@ pub enum Error {
         path: PathBuf,
         /// The version found.
         found: u32,
+    },
+    /// The database could not be brought to the current version. It is
+    /// left as it was.
+    #[error("{path} could not be upgraded from format version {from}: {detail}")]
+    Upgrade {
+        /// The database file.
+        path: PathBuf,
+        /// The version the failed step started from.
+        from: u32,
+        /// Why the step failed.
+        detail: String,
     },
     /// A live reader is preventing write-ahead log truncation.
     #[error("{0} is busy during compaction")]
@@ -89,9 +105,226 @@ pub struct Log {
     connection: Connection,
 }
 
+/// The contents of a database of version `from`, rewritten for the next
+/// version by [`Log::open_upgrading`]'s caller, or why they cannot be.
+pub type Upgrade<'a> = &'a mut dyn FnMut(u32, Contents) -> Result<Contents, String>;
+
+/// Suffix of the copy [`Log::open_upgrading`] keeps of a database of
+/// version `from` before it changes it.
+pub fn backup_suffix(from: u32) -> String {
+    format!(".v{from}")
+}
+
+/// The version of the database at `path`, read without changing it and
+/// while another process may have it open. `None`: no file, or an empty
+/// one. Fails for a file that is no database and for a version outside
+/// [`OLDEST`]`..=`[`VERSION`].
+pub fn inspect(path: &Path) -> Result<Option<u32>, Error> {
+    let sqlite = |source| Error::Sqlite {
+        path: path.to_owned(),
+        source,
+    };
+    if !path.exists() {
+        return Ok(None);
+    }
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(sqlite)?;
+    let found: u32 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(sqlite)?;
+    let tables: u32 = connection
+        .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
+        .map_err(sqlite)?;
+    if tables == 0 {
+        return Ok(None);
+    }
+    if !(OLDEST..=VERSION).contains(&found) {
+        return Err(Error::Version {
+            path: path.to_owned(),
+            found,
+        });
+    }
+    Ok(Some(found))
+}
+
+/// Writes a consistent copy of the database at `path` to `to`, readable by
+/// the user only, without changing the database and while another process
+/// may have it open. Replaces `to` in one rename.
+pub fn copy(path: &Path, to: &Path) -> Result<(), Error> {
+    let sqlite = |source| Error::Sqlite {
+        path: path.to_owned(),
+        source,
+    };
+    let io = |source| Error::Io {
+        path: to.to_owned(),
+        source,
+    };
+    let mut partial = to.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    match std::fs::remove_file(&partial) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(io(error)),
+        _ => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&partial).map_err(io)?;
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(sqlite)?;
+    // Into an empty file: one read transaction, whatever the write-ahead
+    // log holds.
+    let copied = connection
+        .execute("VACUUM INTO ?1", [partial.to_string_lossy()])
+        .map_err(sqlite)
+        .and_then(|_| std::fs::rename(&partial, to).map_err(io));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    copied
+}
+
+/// Brings a database of version `from` to version `from + 1` inside
+/// `transaction`: reads its contents in the old layout, changes the layout,
+/// has `upgrade` rewrite the contents, and stores them in the new layout.
+///
+/// A new [`VERSION`] adds an arm here. An arm reads with the SQL of its own
+/// version, never with code that later versions change.
+fn step(
+    transaction: &rusqlite::Transaction<'_>,
+    from: u32,
+    upgrade: Upgrade<'_>,
+) -> Result<(), String> {
+    let sqlite = |error: rusqlite::Error| error.to_string();
+    match from {
+        // 17: the checkpoint is one uncompressed value that holds every
+        // entry. 18: the value is compressed and entries are rows.
+        17 => {
+            let checkpoint: Option<Vec<u8>> = transaction
+                .query_row("SELECT contents FROM checkpoint WHERE id = 1", [], |row| {
+                    row.get(0)
+                })
+                .optional()
+                .map_err(sqlite)?;
+            let records = {
+                let mut statement = transaction
+                    .prepare("SELECT record FROM records ORDER BY position")
+                    .map_err(sqlite)?;
+                let rows = statement
+                    .query_map([], |row| row.get::<_, Vec<u8>>(0))
+                    .map_err(sqlite)?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(sqlite)?
+            };
+            let contents = upgrade(
+                from,
+                Contents {
+                    checkpoint,
+                    rows: Vec::new(),
+                    records,
+                },
+            )?;
+            transaction
+                .execute_batch(
+                    "CREATE TABLE rows (
+                         key BLOB PRIMARY KEY,
+                         value BLOB NOT NULL
+                     ) STRICT;
+                     DELETE FROM checkpoint;
+                     DELETE FROM records;",
+                )
+                .map_err(sqlite)?;
+            if let Some(value) = &contents.checkpoint {
+                let compressed =
+                    zstd::bulk::compress(value, LEVEL).map_err(|error| error.to_string())?;
+                transaction
+                    .execute(
+                        "INSERT INTO checkpoint (id, contents) VALUES (1, ?1)",
+                        [compressed],
+                    )
+                    .map_err(sqlite)?;
+            }
+            let mut row = transaction
+                .prepare("INSERT INTO rows (key, value) VALUES (?1, ?2)")
+                .map_err(sqlite)?;
+            for (key, value) in &contents.rows {
+                row.execute([key, value]).map_err(sqlite)?;
+            }
+            let mut record = transaction
+                .prepare("INSERT INTO records (record) VALUES (?1)")
+                .map_err(sqlite)?;
+            for bytes in &contents.records {
+                record.execute([bytes]).map_err(sqlite)?;
+            }
+            Ok(())
+        }
+        _ => Err("this build holds no upgrade from that version".to_owned()),
+    }
+}
+
 impl Log {
+    /// As [`Log::open`], after bringing a database of a version from
+    /// [`OLDEST`] on to [`VERSION`].
+    ///
+    /// Each version is one step and one transaction: the layout changes
+    /// here, and `upgrade` rewrites what the caller stored, given the
+    /// version the step starts from. A step that fails leaves the database
+    /// at the version it had. Before the first step the database is copied
+    /// beside itself, under its name and [`backup_suffix`], readable by the
+    /// user only; the copy is never read or removed here.
+    pub fn open_upgrading(path: &Path, upgrade: Upgrade<'_>) -> Result<(Self, Contents), Error> {
+        let sqlite = |source| Error::Sqlite {
+            path: path.to_owned(),
+            source,
+        };
+        if let Some(found) = inspect(path)?.filter(|found| *found < VERSION) {
+            let mut connection = Connection::open_with_flags(
+                path,
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .map_err(sqlite)?;
+            let detail: String = connection
+                .query_row("PRAGMA quick_check", [], |row| row.get(0))
+                .map_err(sqlite)?;
+            if detail != "ok" {
+                return Err(Error::Damaged {
+                    path: path.to_owned(),
+                    detail,
+                });
+            }
+            let mut backup = path.as_os_str().to_owned();
+            backup.push(backup_suffix(found));
+            let backup = PathBuf::from(backup);
+            // A copy left by an interrupted upgrade is of the same database.
+            if !backup.exists() {
+                copy(path, &backup)?;
+            }
+            for from in found..VERSION {
+                let failed = |detail| Error::Upgrade {
+                    path: path.to_owned(),
+                    from,
+                    detail,
+                };
+                let transaction = connection.transaction().map_err(sqlite)?;
+                step(&transaction, from, upgrade).map_err(failed)?;
+                transaction
+                    .execute_batch(&format!("PRAGMA user_version = {}", from + 1))
+                    .map_err(sqlite)?;
+                transaction.commit().map_err(sqlite)?;
+            }
+        }
+        Self::open(path)
+    }
+
     /// Opens the log at `path`, creating it readable by the user only, and
-    /// returns its checkpoint and tail.
+    /// returns its checkpoint and tail. A database of another version than
+    /// [`VERSION`] is refused.
     pub fn open(path: &Path) -> Result<(Self, Contents), Error> {
         let sqlite = |source| Error::Sqlite {
             path: path.to_owned(),
@@ -302,6 +535,134 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A database as version 17 wrote it.
+    fn version_17(path: &Path, checkpoint: Option<&[u8]>, records: &[&[u8]]) {
+        let connection = Connection::open(path).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA auto_vacuum = INCREMENTAL;
+                 PRAGMA journal_mode = WAL;
+                 CREATE TABLE checkpoint (
+                     id INTEGER PRIMARY KEY CHECK (id = 1),
+                     contents BLOB NOT NULL
+                 ) STRICT;
+                 CREATE TABLE records (
+                     position INTEGER PRIMARY KEY AUTOINCREMENT,
+                     record BLOB NOT NULL
+                 ) STRICT;
+                 PRAGMA user_version = 17;",
+            )
+            .unwrap();
+        if let Some(value) = checkpoint {
+            connection
+                .execute(
+                    "INSERT INTO checkpoint (id, contents) VALUES (1, ?1)",
+                    [value],
+                )
+                .unwrap();
+        }
+        for record in records {
+            connection
+                .execute("INSERT INTO records (record) VALUES (?1)", [record])
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn an_older_database_is_upgraded_once_and_a_copy_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.db");
+        version_17(&path, Some(b"entries and state"), &[b"one", b"two"]);
+        assert_eq!(inspect(&path).unwrap(), Some(17));
+        assert!(matches!(
+            Log::open(&path),
+            Err(Error::Version { found: 17, .. })
+        ));
+
+        let mut steps = Vec::new();
+        let (mut log, contents) = Log::open_upgrading(&path, &mut |from, mut held| {
+            steps.push(from);
+            assert_eq!(
+                held.checkpoint.as_deref(),
+                Some(b"entries and state".as_slice())
+            );
+            assert_eq!(held.records, [b"one".to_vec(), b"two".to_vec()]);
+            held.checkpoint = Some(b"state".to_vec());
+            held.rows = vec![(b"a".to_vec(), b"entry".to_vec())];
+            Ok(held)
+        })
+        .unwrap();
+        assert_eq!(steps, [17]);
+        let expected = Contents {
+            checkpoint: Some(b"state".to_vec()),
+            rows: vec![(b"a".to_vec(), b"entry".to_vec())],
+            records: vec![b"one".to_vec(), b"two".to_vec()],
+        };
+        assert_eq!(contents, expected);
+        log.append([b"three".as_slice()]).unwrap();
+        drop(log);
+
+        // The database is current: nothing is upgraded again.
+        assert_eq!(inspect(&path).unwrap(), Some(VERSION));
+        let (_, contents) =
+            Log::open_upgrading(&path, &mut |_, _| panic!("upgraded twice")).unwrap();
+        assert_eq!(contents.records.len(), 3);
+
+        // The copy is the database as it was.
+        let backup = dir.path().join("journal.db.v17");
+        assert_eq!(inspect(&backup).unwrap(), Some(17));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&backup).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let (_, contents) = Log::open_upgrading(&backup, &mut |_, held| Ok(held)).unwrap();
+        assert_eq!(
+            contents.checkpoint.as_deref(),
+            Some(b"entries and state".as_slice())
+        );
+    }
+
+    #[test]
+    fn a_failed_upgrade_leaves_the_database_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.db");
+        version_17(&path, Some(b"value"), &[b"one"]);
+        let failed = Log::open_upgrading(&path, &mut |_, _| Err("not understood".into()));
+        assert!(matches!(
+            failed,
+            Err(Error::Upgrade { from: 17, ref detail, .. }) if detail == "not understood"
+        ));
+        assert_eq!(inspect(&path).unwrap(), Some(17));
+        let (_, contents) = Log::open_upgrading(&path, &mut |_, held| Ok(held)).unwrap();
+        assert_eq!(contents.checkpoint.as_deref(), Some(b"value".as_slice()));
+        assert_eq!(contents.records, [b"one".to_vec()]);
+    }
+
+    #[test]
+    fn versions_outside_the_upgrade_range_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for version in [OLDEST - 1, VERSION + 1] {
+            let path = dir.path().join(format!("{version}.db"));
+            version_17(&path, None, &[]);
+            Connection::open(&path)
+                .unwrap()
+                .execute_batch(&format!("PRAGMA user_version = {version}"))
+                .unwrap();
+            assert!(matches!(
+                inspect(&path),
+                Err(Error::Version { found, .. }) if found == version
+            ));
+            let opened = Log::open_upgrading(&path, &mut |_, held| Ok(held));
+            assert!(matches!(
+                opened,
+                Err(Error::Version { found, .. }) if found == version
+            ));
+        }
+        assert_eq!(inspect(&dir.path().join("absent.db")).unwrap(), None);
+    }
 
     #[test]
     fn records_are_kept_in_order_across_openings() {

@@ -2093,3 +2093,82 @@ fn the_change_counter_moves_with_entries_and_read_cursors() {
     let woke: u64 = waiter.join().unwrap().trim().parse().unwrap();
     assert_ne!(woke.to_string(), current);
 }
+
+#[test]
+fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
+    let mut party = Party::new("check");
+    // Before a first start there is no journal.
+    assert_eq!(
+        party.json(&["daemon", "check"]),
+        json!({"journal_version": null, "reads_version": 18, "upgrade": false, "backup": null})
+    );
+    assert_eq!(
+        party.plain(&["daemon", "check"], None),
+        (
+            "This build can start the daemon\nJournal: none yet\n".to_owned(),
+            String::new(),
+            0
+        )
+    );
+
+    // While a daemon serves the directory, and after it stopped.
+    party.start();
+    let current = json!({
+        "journal_version": 18, "reads_version": 18, "upgrade": false, "backup": null
+    });
+    assert_eq!(party.json(&["daemon", "check"]), current);
+    assert_eq!(
+        party.plain(&["--plain", "daemon", "check"], None),
+        ("ok\n".to_owned(), String::new(), 0)
+    );
+    party.stop();
+    assert_eq!(party.json(&["daemon", "check"]), current);
+    assert_eq!(
+        party.plain(&["daemon", "check"], None).0,
+        "This build can start the daemon\nJournal: format version 18\n"
+    );
+    let files = |party: &Party| {
+        let mut names: Vec<_> = std::fs::read_dir(&party.dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = files(&party);
+    party.json(&["daemon", "check"]);
+    assert_eq!(files(&party), before);
+
+    // Each thing a start would refuse is refused here.
+    std::fs::write(party.dir.join("daemon.yaml"), "version: 9\n").unwrap();
+    assert_eq!(
+        party.error(&["daemon", "check"]),
+        ("invalid_settings".to_owned(), 1)
+    );
+    std::fs::remove_file(party.dir.join("daemon.yaml")).unwrap();
+    let journal = party.dir.join("journal.db");
+    let held = std::fs::read(&journal).unwrap();
+    std::fs::write(
+        &journal,
+        b"not a database, and long enough to be read as one",
+    )
+    .unwrap();
+    assert_eq!(
+        party.error(&["daemon", "check"]),
+        ("state_directory".to_owned(), 1)
+    );
+    std::fs::write(&journal, held).unwrap();
+    assert_eq!(party.json(&["daemon", "check"]), current);
+
+    let empty = tempfile::tempdir().unwrap();
+    let output = Command::new(assert_cmd::cargo::cargo_bin("airc"))
+        .arg("--json")
+        .arg("--state-dir")
+        .arg(empty.path().join("state"))
+        .args(["daemon", "check"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer["error"]["code"], "not_initialized");
+}

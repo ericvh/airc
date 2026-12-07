@@ -45,6 +45,89 @@ pub(crate) fn decode_row(key: &[u8], value: &[u8]) -> airc_proto::Result<(MsgId,
     Ok((id, Entry { signed, envelope }))
 }
 
+thread_local! {
+    /// Whether [`entries`] encodes and decodes as checkpoint version 3 did.
+    static VERSION_3: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `encoding` with replicas encoded and decoded as checkpoint version
+/// 3 did: with their entries in the replica state. Used to upgrade such a
+/// checkpoint, and by the test that writes one.
+pub(crate) fn version_3<T>(encoding: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            VERSION_3.set(false);
+        }
+    }
+    VERSION_3.set(true);
+    let _reset = Reset;
+    encoding()
+}
+
+/// The entries of a replica within its encoded state.
+///
+/// Since checkpoint version 4 they are rows of their own and this field
+/// encodes to nothing: a unit takes no byte in the canonical encoding, so
+/// the state reads as if the field were absent. Inside [`version_3`] the
+/// field is the map of entries that version 3 wrote in this place.
+pub(super) mod entries {
+    use std::collections::BTreeMap;
+
+    use airc_proto::{Envelope, MsgId, PROTOCOL_VERSION, Signed, decode_strict};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+
+    use super::{EntryState, VERSION_3};
+    use crate::channel::Entry;
+
+    pub(in crate::channel) fn serialize<S: Serializer>(
+        entries: &BTreeMap<MsgId, Entry>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if !VERSION_3.get() {
+            return serializer.serialize_unit();
+        }
+        let states: BTreeMap<_, _> = entries
+            .iter()
+            .map(|(id, entry)| {
+                let state = match &entry.signed {
+                    Some(signed) => EntryState::Held(signed),
+                    None => EntryState::Pruned(&entry.envelope),
+                };
+                (id, state)
+            })
+            .collect();
+        states.serialize(serializer)
+    }
+
+    pub(in crate::channel) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<MsgId, Entry>, D::Error> {
+        if !VERSION_3.get() {
+            <()>::deserialize(deserializer)?;
+            return Ok(BTreeMap::new());
+        }
+        type HeldEntries = BTreeMap<MsgId, EntryState<Signed<Envelope>, Envelope>>;
+        HeldEntries::deserialize(deserializer)?
+            .into_iter()
+            .map(|(id, state)| {
+                let (signed, envelope) = match state {
+                    EntryState::Held(signed) => {
+                        let envelope =
+                            decode_strict(signed.payload()).map_err(de::Error::custom)?;
+                        (Some(signed), envelope)
+                    }
+                    EntryState::Pruned(envelope) => (None, envelope),
+                };
+                if envelope.version != PROTOCOL_VERSION {
+                    return Err(de::Error::custom("unsupported checkpoint envelope version"));
+                }
+                Ok((id, Entry { signed, envelope }))
+            })
+            .collect()
+    }
+}
+
 impl Channel {
     /// Rows of every held entry, or of those not yet saved.
     pub(crate) fn rows(&self, all: bool) -> airc_proto::Result<Vec<(Vec<u8>, Vec<u8>)>> {

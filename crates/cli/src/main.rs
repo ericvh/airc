@@ -662,6 +662,37 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 value,
             })
         }
+        Command::Daemon(DaemonCommand::Check) => {
+            Keys::public(&paths)?;
+            settings::Daemon::load(&paths)?;
+            let journal = state::Journal::rehearse(&paths)?;
+            let line = match (journal.found, &journal.backup) {
+                (None, _) => "none yet".to_owned(),
+                (Some(found), Some(backup)) => format!(
+                    "format version {found}; the next start upgrades it to {} and keeps a \
+                     copy as {backup}",
+                    journal.reads
+                ),
+                (Some(found), None) => format!("format version {found}"),
+            };
+            Ok(Output {
+                plain: Some(
+                    if journal.backup.is_some() {
+                        "upgrade"
+                    } else {
+                        "ok"
+                    }
+                    .to_owned(),
+                ),
+                text: format!("This build can start the daemon\nJournal: {line}"),
+                value: json!({
+                    "journal_version": journal.found,
+                    "reads_version": journal.reads,
+                    "upgrade": journal.backup.is_some(),
+                    "backup": journal.backup,
+                }),
+            })
+        }
         Command::Daemon(DaemonCommand::Stop) => Ok(Output {
             plain: None,
             value: call(Request::Stop)?,

@@ -11,7 +11,7 @@ use airc_proto::{ChannelId, IdemKey, MsgId, decode_strict, encode};
 use serde::{Deserialize, Serialize};
 
 use super::{Node, subchannels::ChannelSubscriptions};
-use crate::channel::{Channel, Retention, decode_row, row_key};
+use crate::channel::{Channel, Retention, decode_row, row_key, version_3};
 
 const VERSION: u8 = 4;
 
@@ -25,6 +25,28 @@ pub struct Checkpoint {
     pub rows: BTreeMap<Vec<u8>, Vec<u8>>,
     /// Keys of rows that no longer exist. Applied before `rows`.
     pub removed: BTreeSet<Vec<u8>>,
+}
+
+impl Checkpoint {
+    /// The checkpoint that holds what `value` holds, where `value` is the
+    /// one value of checkpoint version 3, which kept every entry inside the
+    /// replica state. Nothing but the encoding changes.
+    pub fn upgrade(value: &[u8]) -> crate::Result<Self> {
+        if value.first() != Some(&3) {
+            return Err(airc_proto::Error::Invalid("not a version 3 replica checkpoint").into());
+        }
+        let mut snapshot: Snapshot = version_3(|| decode_strict(value))?;
+        snapshot.version = VERSION;
+        let mut rows = BTreeMap::new();
+        for replica in snapshot.channels.values() {
+            rows.extend(replica.rows(true)?);
+        }
+        Ok(Self {
+            state: encode(&snapshot)?,
+            rows,
+            removed: BTreeSet::new(),
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -67,6 +89,23 @@ impl Node {
             replica.saved();
         }
         self.removed_rows.clear();
+    }
+
+    /// The one value checkpoint version 3 wrote for this node. For tests of
+    /// [`Checkpoint::upgrade`]: nothing else writes that version.
+    #[doc(hidden)]
+    pub fn checkpoint_version_3(&self) -> crate::Result<Vec<u8>> {
+        Ok(version_3(|| {
+            encode(&State {
+                version: 3,
+                mailbox: self.mailbox,
+                channels: &self.channels,
+                cursors: &self.cursors,
+                renewing: &self.renewing,
+                subscriptions: &self.subscriptions,
+                retention_retries: &self.retention_retries,
+            })
+        })?)
     }
 
     fn encode_checkpoint(&self, all: bool) -> crate::Result<Checkpoint> {

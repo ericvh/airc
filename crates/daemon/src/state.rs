@@ -926,6 +926,18 @@ pub struct JournalContents {
     pub records: Vec<Stored>,
 }
 
+/// What [`Journal::rehearse`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rehearsal {
+    /// Format version of the journal; `None` without a journal.
+    pub found: Option<u32>,
+    /// Format version this build writes.
+    pub reads: u32,
+    /// Name of the copy the next [`Journal::open`] keeps of the journal as
+    /// it is, when it will upgrade it.
+    pub backup: Option<String>,
+}
+
 const CHECKPOINT_INTERVAL: usize = 256;
 
 /// Envelopes, fork proofs, and local renewal policies in the order stored.
@@ -945,18 +957,84 @@ pub struct Journal {
 }
 
 impl Journal {
-    /// Opens the journal and returns its records. A database of another
-    /// format version, a damaged one, and one holding a record that does
-    /// not decode are refused.
+    /// Opens the journal and returns its records. A database of an earlier
+    /// format version, from [`airc_store::OLDEST`] on, is first brought to
+    /// the current one; the store keeps a copy of it as it was. A database
+    /// of any other version, a damaged one, and one holding a record that
+    /// does not decode are refused.
     pub fn open(paths: &Paths) -> Result<(Self, JournalContents), Error> {
-        let path = paths.journal();
-        // The journal file of earlier versions. Starting without its
-        // entries would write new ones at log positions already used.
+        Self::refuse_earlier_file(paths)?;
+        Self::open_at(paths.journal())
+    }
+
+    /// The journal file of versions before the database. Starting without
+    /// its entries would write new ones at log positions already used.
+    fn refuse_earlier_file(paths: &Paths) -> Result<(), Error> {
         let earlier = paths.dir.join("journal");
         if earlier.exists() {
             return Err(Error::Malformed(earlier));
         }
-        let (log, held) = airc_store::Log::open(&path)?;
+        Ok(())
+    }
+
+    /// Checks that [`Journal::open`] would succeed, without changing the
+    /// journal and while a daemon may have it open. A journal of an earlier
+    /// format version is copied, the copy is upgraded and read, and the
+    /// copy is removed.
+    pub fn rehearse(paths: &Paths) -> Result<Rehearsal, Error> {
+        Self::refuse_earlier_file(paths)?;
+        let path = paths.journal();
+        let found = airc_store::inspect(&path)?;
+        if found.is_some_and(|found| found < airc_store::VERSION) {
+            let trial = paths.dir.join("journal.db.check");
+            let leftovers = |trial: &Path| {
+                let mut names = vec![trial.to_owned()];
+                for suffix in ["-wal", "-shm"]
+                    .map(str::to_owned)
+                    .into_iter()
+                    .chain(found.map(airc_store::backup_suffix))
+                {
+                    let mut name = trial.as_os_str().to_owned();
+                    name.push(suffix);
+                    names.push(PathBuf::from(name));
+                }
+                for name in names {
+                    let _ = fs::remove_file(name);
+                }
+            };
+            leftovers(&trial);
+            let opened = airc_store::copy(&path, &trial)
+                .map_err(Error::from)
+                .and_then(|()| Self::open_at(trial.clone()).map(drop));
+            leftovers(&trial);
+            opened?;
+        }
+        Ok(Rehearsal {
+            found,
+            reads: airc_store::VERSION,
+            backup: found
+                .filter(|found| *found < airc_store::VERSION)
+                .map(|found| format!("journal.db{}", airc_store::backup_suffix(found))),
+        })
+    }
+
+    fn open_at(path: PathBuf) -> Result<(Self, JournalContents), Error> {
+        // What this crate stores changed with these versions of the store.
+        let mut upgrade = |from: u32, mut held: airc_store::Contents| match from {
+            // 17: one checkpoint value with every entry inside the replica
+            // state. 18: the state, and a row for each entry.
+            17 => {
+                if let Some(value) = held.checkpoint.take() {
+                    let checkpoint = airc_node::Checkpoint::upgrade(&value)
+                        .map_err(|error| format!("the replica checkpoint: {error}"))?;
+                    held.checkpoint = Some(checkpoint.state);
+                    held.rows = checkpoint.rows.into_iter().collect();
+                }
+                Ok(held)
+            }
+            _ => Err("this build holds no upgrade from that version".to_owned()),
+        };
+        let (log, held) = airc_store::Log::open_upgrading(&path, &mut upgrade)?;
         let records = held
             .records
             .iter()
