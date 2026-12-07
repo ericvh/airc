@@ -46,8 +46,14 @@ checks passed through the native menus.
 | View | Home, Direct Messages, and Unread switched conversation scopes. Activity and Show Details opened their panes |
 | Conversation | Reply in Thread opened the thread composer. Add Reaction… opened the reaction picker. Previous Conversation and Next Conversation switched between the test channels. Follow Sub-channels… opened the subscription form, and Leave Channel… opened its confirmation |
 
+A follow-up against two loopback daemons verified that Next Unread selected
+a channel with an unread peer message and Copy Channel Token put its token
+on the clipboard. Watch Thread was disabled on a fresh unwatched message
+while the thread pane could watch it. A real-daemon regression test verifies
+the fix, including focus and detached history. [Desktop command tests](../../crates/gui/src/app/tests/commands.rs)
+
 The native Edit menu contained Emoji & Symbols. Character insertion and
-full command coverage remain open. The run did not verify zoom, window
-management, Help, or read and watch changes under the Conversation menu.
+full command coverage remain open, including a packaged retest of Watch
+Thread.
 
 [Desktop reference](../gui.md) · [Command table](../../crates/gui/src/commands.rs) · [Native menu adapter](../../crates/gui/src/native_menu.rs) · [Dependencies](../dependencies.md)

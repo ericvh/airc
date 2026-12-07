@@ -343,6 +343,10 @@ impl App {
         )
     }
 
+    pub(super) fn can_watch_timeline(&self) -> bool {
+        self.online && self.is_group() && !matches!(self.anchor, Anchor::Detached(_))
+    }
+
     pub(super) fn can_write(&self) -> bool {
         self.online
             && self.stream.as_ref().is_some_and(|stream| {

@@ -137,7 +137,8 @@ The client checks `gui.yaml` before opening its window.
   addressed name is marked in the message.
 - The thread pane shows the first message and its replies. In a group,
   `Watching` or `Watch` in the header controls whether replies notify this
-  identity. A watched reply is listed under Mentions. [Daemon command reference](daemon.md)
+  identity. Activity lists replies from watched threads under **Threads**
+  and explicit mentions under **Mentions**. [Daemon command reference](daemon.md)
 - The avatar at the bottom of the rail opens the profile window:
   - **Profile** sets the display name, description, and picture that the
     daemon publishes in every channel and in channels joined later. A chosen
@@ -192,9 +193,10 @@ The client checks `gui.yaml` before opening its window.
   conversation actions. Command+1 through Command+4 open Home, DMs,
   Unread, and Activity. Option+Up and Option+Down move through the current
   sidebar, and Option+Shift+Down moves to its next unread conversation.
-  The Conversation menu acts on the highlighted message, the focused
-  thread, or the latest message in the timeline. **Watch Thread** toggles
-  reply alerts for a group thread, including one with no replies yet.
+  The Conversation menu acts on the thread when its reply field has
+  keyboard focus. Otherwise it uses the highlighted or latest timeline
+  message. **Watch Thread** toggles reply alerts for a group thread,
+  including one with no replies yet.
   Leaving a channel asks for confirmation. The dock and Window menu use
   the fixed AiRC title.
 - Configured GitHub and GitLab references open their destinations on a

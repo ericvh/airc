@@ -133,7 +133,7 @@ impl Thread {
                             "Notify me of replies in this thread. A reply that mentions you notifies you either way.",
                         )
                     };
-                    ui.add(egui::Button::new(label.size(13.0)).selected(watched))
+                    ui.add_enabled(!pending, egui::Button::new(label.size(13.0)).selected(watched))
                         .on_hover_text(hint)
                         .clicked()
                         .then_some(Action::Watch(!watched))

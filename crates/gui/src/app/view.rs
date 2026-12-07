@@ -596,7 +596,7 @@ impl Chat {
         }
         let can = message::Permissions {
             write: can_write,
-            watch: self.app.online && self.app.is_group(),
+            watch: self.app.can_watch_timeline(),
             unread: self.app.online,
         };
         let previews = previews::View {

@@ -380,6 +380,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         Anchor::Detached(incoming.id.clone())
     );
     assert!(reader.chat.app.timeline.item(&incoming.id).is_some());
+    assert!(!reader.chat.command_enabled(crate::commands::Command::Watch));
 
     observer_api
         .call(&Request::SubchannelSubscribe {
@@ -391,6 +392,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let after_mention = send_context(&owner_api, "Ready for installation");
     reader.until("Ready for installation");
     assert_eq!(reader.chat.app.anchor, Anchor::Around(incoming.id.clone()));
+    assert!(reader.chat.command_enabled(crate::commands::Command::Watch));
     for id in [&next.id, &incoming.id, &after_mention.id] {
         assert!(reader.chat.app.timeline.item(id).is_some());
     }
@@ -1415,126 +1417,6 @@ fn a_hidden_window_reads_nothing_until_it_shows_again() {
     screen.chat.set_visible(true);
     screen.until("sent while hidden");
     api.call(&Request::Stop).unwrap();
-}
-
-#[test]
-fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
-    use crate::commands::Command;
-    use egui::Event;
-
-    let fixture = Fixture::new(1);
-    let owner = fixture.state("desktop-controls");
-    let api = fixture.start(&owner);
-    let channel: api::Channel = api
-        .call_as(&Request::ChannelCreate {
-            name: "Preview checks".into(),
-            observers: Vec::new(),
-            max_hops: None,
-            sub_ttl_ms: None,
-            max_subs: None,
-            idem: None,
-        })
-        .unwrap();
-    let mut screen = Screen::new(&owner);
-    screen.until("Message #Preview checks");
-    assert!(!screen.chat.command_enabled(Command::Reply));
-
-    screen.chat.invoke_command(Command::Activity);
-    let dock = screen.wait_for_label("docked Activity title", |label, _| label == "Activity");
-    let composer = screen.wait_for_label("conversation composer", |label, _| {
-        label == "Message #Preview checks"
-    });
-    assert!(dock.x > composer.x);
-    assert!(screen.chat.command_checked(Command::Activity));
-    assert!(!screen.chat.app.finder.open);
-    screen.paint(vec![Event::Key {
-        key: Key::K,
-        physical_key: Some(Key::K),
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
-    }]);
-    assert!(!screen.chat.app.finder.open);
-    if screen.chat.app.activity.open {
-        screen.click_control(Id::unique("close-activity"));
-    }
-    assert!(!screen.chat.command_checked(Command::Activity));
-
-    screen.size = egui::vec2(325.0, 240.0);
-    screen.chat.invoke_command(Command::Activity);
-    let compact = screen.wait_for_label("compact Activity title", |label, _| label == "Activity");
-    assert!((0.0..325.0).contains(&compact.x));
-    screen.click_control(Id::unique("close-activity"));
-    screen.size = egui::vec2(1180.0, 780.0);
-    screen.until("Message #Preview checks");
-
-    let patch = "--- a/file.rs\n+++ b/file.rs\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;\n\
-                 --- a/utils.rs\n+++ b/utils.rs\n@@ -4 +4 @@\n-let b = 3;\n+let b = 4;\n";
-    let fenced: Written = api
-        .call_as(&Request::MessageSend {
-            channel: channel.channel.clone(),
-            sub: None,
-            text: format!("```diff\n{patch}```"),
-            mentions: Vec::new(),
-            reply_to: None,
-            idem: None,
-        })
-        .unwrap();
-    screen.click_widget("open inline patch", |ctx| {
-        ctx.data(|data| data.get_temp::<Id>(Id::unique(("patch-probe", &fenced.id))))
-    });
-    screen.until("+ let a = 2;");
-    screen.click("utils.rs");
-    screen.until("+ let b = 4;");
-    screen.click_control(Id::unique("close-patch"));
-    screen.wait_for("patch viewer to close", |screen| {
-        screen.chat.app.patch.is_none().then_some(())
-    });
-
-    let attached: Written = api
-        .call_as(&Request::MessageAttach {
-            channel: channel.channel.clone(),
-            sub: None,
-            text: "Verified diff".into(),
-            reply_to: None,
-            data: hex::encode(patch),
-            media_type: Some("application/octet-stream".into()),
-            name: Some("opaque.bin".into()),
-            idem: None,
-        })
-        .unwrap();
-    screen.size = egui::vec2(650.0, 560.0);
-    screen.click_widget("open attached patch", |ctx| {
-        ctx.data(|data| data.get_temp::<Id>(Id::unique(("patch-attachment-probe", &attached.id))))
-    });
-    screen.wait_for("verified diff to display", |screen| {
-        screen
-            .chat
-            .app
-            .patch
-            .as_ref()?
-            .result
-            .as_ref()?
-            .as_ref()
-            .ok()
-            .map(|_| ())
-    });
-    screen.until("+ let a = 2;");
-    screen.click_control(Id::unique("close-patch"));
-    screen.size = egui::vec2(1180.0, 780.0);
-    let date = jiff::Timestamp::now()
-        .to_zoned_datetime(jiff::tz::TimeZone::system())
-        .strftime("%A, %B %-d, %Y")
-        .to_string();
-    screen.click(&date);
-    screen.click("The very beginning");
-    screen.wait_for("date jump", |screen| {
-        matches!(screen.chat.app.anchor, Anchor::Around(_)).then_some(())
-    });
-    assert_eq!(
-        screen.chat.app.stream.as_ref().unwrap().channel,
-        channel.channel
-    );
 }
 
 #[test]

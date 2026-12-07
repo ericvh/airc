@@ -44,7 +44,12 @@ impl Chat {
             Command::Reply | Command::Reaction => {
                 !overlay && self.app.can_write() && self.message_target().is_some()
             }
-            Command::Watch => self.app.online && !overlay && self.watch_target().is_some(),
+            Command::Watch => {
+                self.app.online
+                    && !overlay
+                    && self.app.pending_write.is_none()
+                    && self.watch_target().is_some()
+            }
             Command::PreviousConversation | Command::NextConversation | Command::NextUnread => {
                 !overlay && self.nearby(command).is_some()
             }
@@ -281,11 +286,11 @@ impl Chat {
     }
 
     fn watch_target(&self) -> Option<(&str, bool)> {
-        if !self.app.is_group() {
-            return None;
-        }
         if let Some(thread) = self.focused_thread() {
             return thread.watch_target();
+        }
+        if !self.app.can_watch_timeline() {
+            return None;
         }
         let id = self.app.timeline.menu_target()?;
         Some((id, self.app.timeline.is_watched(id)))
