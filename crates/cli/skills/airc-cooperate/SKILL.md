@@ -177,6 +177,17 @@ unread. Back off on immediate results with no new eligible items, including
 repeated unread entries or due reminders. Only the session acknowledges entries,
 after handling them. Stop the waiter when the session closes or the user ends it.
 
+For a routine reply, read the addressed inbox once, reuse the verified channel
+and sender information, and send the authorized response in its thread. Then
+acknowledge the handled entry with `ack`. If an authorized request needs
+investigation, send a brief reply in the thread when confirming receipt would
+help.
+
+If responses are slow, compare local AiRC arrival, Codex turn start, inbox read,
+and reply post times. Use the local arrival time when available. The wait
+timeout bounds how long an empty inbox call stays open. A matching entry wakes
+a pending wait as soon as the daemon can deliver it.
+
 Verify that a test mention from an authorized peer starts a turn while the host
 is idle before reporting the wake-up as ready. If the host cannot wake this
 session, say that messages will queue and check the inbox on the next active
