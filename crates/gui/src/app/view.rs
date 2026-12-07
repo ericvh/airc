@@ -136,7 +136,10 @@ impl Chat {
         if self.app.modal.is_none()
             && self.app.profile.is_none()
             && self.app.daemon.is_none()
-            && let Some(action) = self.app.finder.show(ctx, self.app.pending_jump.is_some())
+            && let Some(action) =
+                self.app
+                    .finder
+                    .show(ctx, self.app.pending_jump.is_some(), &self.app.known)
         {
             actions.push(Action::Finder(action));
         }
@@ -154,8 +157,8 @@ impl Chat {
                     (!self.app.later.open).then_some(self.app.scope),
                     self.app.sidebar.unread(),
                     (
-                        self.app.finder.showing_mentions(),
-                        self.app.finder.unread_mentions(),
+                        self.app.finder.showing_activity(),
+                        self.app.finder.activity.unread(),
                     ),
                     (self.app.later.open, self.app.later.due()),
                     self.app.online,

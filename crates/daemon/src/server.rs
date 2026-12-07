@@ -20,6 +20,7 @@ use crate::local;
 use crate::state::{self, Journal, Keys, Paths, Profile, Saved, SubStore};
 use crate::text;
 
+mod activity;
 mod attachments;
 mod channels;
 mod cursors;

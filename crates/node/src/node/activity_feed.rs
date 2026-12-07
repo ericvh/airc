@@ -1,0 +1,91 @@
+//! Activity rows assembled from this identity's readable channel indexes.
+
+use airc_crypto::PublicKey;
+use airc_proto::{ChannelId, MsgId, ParticipantKind};
+
+use super::{Error, Node};
+
+/// Category of an activity row.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ActivityKind {
+    /// An entry in a direct conversation.
+    Direct,
+    /// An explicit mention in a group.
+    Mention,
+    /// A reply in a watched thread.
+    Thread,
+    /// A task update, lease end, or vote awaiting this owner.
+    Task,
+    /// A group of active reactions to one of this identity's entries.
+    Reaction,
+}
+
+/// A paging key. Entries from before local arrival recording come first.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct ActivityOrder {
+    /// A local arrival time is available.
+    pub local: bool,
+    /// Local arrival time, or the author's timestamp for an earlier entry.
+    pub timestamp_ms: u64,
+    /// Entry defining this activity row.
+    pub event: MsgId,
+}
+
+/// A group of current reactions with the same emoji and target.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ActivityReaction {
+    /// Emoji shared by the group.
+    pub emoji: String,
+    /// Number of other identities with an active reaction.
+    pub count: usize,
+}
+
+/// Activity visible to one local identity.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ActivityEntry {
+    /// Position in the activity list and identity of the source entry.
+    pub order: ActivityOrder,
+    /// Category of the event.
+    pub kind: ActivityKind,
+    /// Conversation containing the source and target.
+    pub channel: ChannelId,
+    /// Stream of the target, if tagged.
+    pub sub: Option<MsgId>,
+    /// Entry to open from the row.
+    pub target: MsgId,
+    /// Author of the event, or the latest reactor.
+    pub author: PublicKey,
+    /// Owner accountable for the author.
+    pub owner: PublicKey,
+    /// Kind asserted by the author's owner.
+    pub participant_kind: Option<ParticipantKind>,
+    /// Target position where available, for checking the read cursor.
+    pub read_position: Option<(Option<MsgId>, u64)>,
+    /// Untrusted readable text for the row.
+    pub preview: String,
+    /// Group details for reaction events.
+    pub reaction: Option<ActivityReaction>,
+    /// This event has seen state separate from the read cursor.
+    pub individually_unread: bool,
+}
+
+impl Node {
+    /// Activity for `me`, newest first, from readable entries in tracked channels.
+    pub fn activity_entries(
+        &mut self,
+        me: &PublicKey,
+        now_ms: u64,
+    ) -> crate::Result<Vec<ActivityEntry>> {
+        let reader = self
+            .locals
+            .get(me)
+            .ok_or(Error::UnknownIdentity)?
+            .reader(me);
+        let mut events = Vec::new();
+        for channel in self.channels.values_mut() {
+            events.extend(channel.feed(reader, now_ms, &self.registry));
+        }
+        events.sort_unstable_by(|a, b| b.order.cmp(&a.order));
+        Ok(events)
+    }
+}

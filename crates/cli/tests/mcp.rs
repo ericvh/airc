@@ -184,6 +184,8 @@ fn the_server_follows_the_protocol() {
             "ack",
             "wait",
             "mentions",
+            "activity",
+            "activity_read",
             "mention_read",
             "save",
             "later",

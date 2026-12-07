@@ -19,6 +19,7 @@ use crate::acl::Member;
 use crate::channel::{Channel, Locals, Reader, Reject, Retention};
 use crate::subchannel::Subscription;
 
+pub(crate) mod activity_feed;
 mod attachments;
 mod authoring;
 mod checkpoint;

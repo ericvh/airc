@@ -316,6 +316,20 @@ const TOOLS: &[Tool] = &[
         "Lists unread group mentions and the original message destinations.",
     ),
     tool(
+        "activity",
+        "activity_list",
+        true,
+        Effect::Reads,
+        "Lists direct messages, mentions, watched replies, tasks, leases, votes, and reactions for the acting identity. Supports category filters, unread only, and paging.",
+    ),
+    tool(
+        "activity_read",
+        "activity_read",
+        false,
+        Effect::Cursor,
+        "Marks one activity row or all rows through a paging position seen without moving message cursors.",
+    ),
+    tool(
         "mention_read",
         "message_mention_read",
         false,

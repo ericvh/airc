@@ -1,6 +1,94 @@
 use super::*;
 
 #[test]
+fn activity_groups_other_reactors_and_keeps_mentions_and_watched_replies() {
+    let mut world = World::new(723);
+    let (channel, parties) = shared_channel(&mut world, &["author", "first", "second"]);
+    let [(a, author), (b, first), (c, second)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let root = world.say(a, author, &channel, "a thread");
+    world.settle();
+    // Initialize the view before subsequent updates so this exercises incremental additions.
+    assert!(
+        world
+            .node(a)
+            .activity_entries(author, NOW)
+            .unwrap()
+            .is_empty()
+    );
+    let reply = world
+        .node(b)
+        .send(
+            first,
+            &channel,
+            Content::text("a reply"),
+            Some(root.clone()),
+            idem(770),
+            NOW,
+        )
+        .unwrap();
+    let mut content = Content::text("for the author");
+    content.mentions.push(Mention {
+        target: MentionTarget::Identity(author.clone()),
+        span: None,
+    });
+    let mention = world
+        .node(c)
+        .send(second, &channel, content, None, idem(771), NOW)
+        .unwrap();
+    for (peer, reader, key) in [(b, first, 772), (c, second, 773)] {
+        world
+            .node(peer)
+            .react(
+                reader,
+                &channel,
+                root.clone(),
+                "👀".into(),
+                true,
+                idem(key),
+                NOW,
+            )
+            .unwrap();
+    }
+    world.settle();
+    let feed = world.node(a).activity_entries(author, NOW).unwrap();
+    assert!(feed.windows(2).all(|pair| pair[0].order > pair[1].order));
+    assert!(
+        feed.iter()
+            .any(|row| row.target == reply && row.kind == airc_node::ActivityKind::Thread)
+    );
+    assert!(
+        feed.iter()
+            .any(|row| row.target == mention && row.kind == airc_node::ActivityKind::Mention)
+    );
+    let reactions: Vec<_> = feed.iter().filter(|row| row.reaction.is_some()).collect();
+    assert_eq!(reactions.len(), 1);
+    assert_eq!(reactions[0].target, root);
+    assert_eq!(reactions[0].reaction.as_ref().unwrap().count, 2);
+
+    world
+        .node(c)
+        .react(
+            second,
+            &channel,
+            root.clone(),
+            "👀".into(),
+            false,
+            idem(774),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    let feed = world.node(a).activity_entries(author, NOW).unwrap();
+    let grouped = feed.iter().find(|row| row.reaction.is_some()).unwrap();
+    assert_eq!(
+        (&grouped.author, grouped.reaction.as_ref().unwrap().count),
+        (first, 1)
+    );
+}
+
+#[test]
 fn reactions_and_reply_counts_agree_after_replaying_entries_in_reverse() {
     let mut world = World::new(721);
     let (channel, parties) = shared_channel(&mut world, &["author", "reviewer"]);
@@ -351,4 +439,79 @@ fn a_forward_names_its_original_and_reveals_it_only_to_readers_of_its_channel() 
         ),
         Err(airc_node::Error::UnknownMessage)
     ));
+}
+
+#[test]
+fn activity_keeps_only_task_updates_that_affect_a_readable_request() {
+    let mut world = World::new(726);
+    let (channel, parties) = shared_channel(&mut world, &["requester", "worker"]);
+    let [(a, requester), (b, worker)] = parties.as_slice() else {
+        unreachable!();
+    };
+    let mut content = Content::text("check the build");
+    content.mentions.push(Mention {
+        target: MentionTarget::Identity(worker.clone()),
+        span: None,
+    });
+    let task = world
+        .node(a)
+        .author(
+            requester,
+            &channel,
+            Body::Request {
+                content,
+                deadline_ms: None,
+            },
+            Some(idem(781)),
+            NOW,
+        )
+        .unwrap();
+    let chat = world.say(a, requester, &channel, "ordinary chat");
+    world.settle();
+    let incoming = world.node(b).activity_entries(worker, NOW).unwrap();
+    assert!(
+        incoming
+            .iter()
+            .any(|row| row.kind == airc_node::ActivityKind::Task && row.target == task)
+    );
+
+    for (index, body) in [
+        Body::Cancel { task: task.clone() },
+        Body::Progress {
+            task: chat,
+            content: Content::text("forged progress"),
+        },
+        Body::Progress {
+            task: task.clone(),
+            content: Content::text("valid progress"),
+        },
+        Body::Result {
+            task: task.clone(),
+            outcome: airc_proto::Outcome::Success,
+            content: Content::text("valid result"),
+        },
+        Body::Progress {
+            task: task.clone(),
+            content: Content::text("late progress"),
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let offset = index as u64;
+        world
+            .node(b)
+            .author(
+                worker,
+                &channel,
+                body,
+                Some(idem(782 + offset)),
+                NOW + offset + 1,
+            )
+            .unwrap();
+    }
+    world.settle();
+    let feed = world.node(a).activity_entries(requester, NOW + 10).unwrap();
+    let previews: BTreeSet<_> = feed.iter().map(|entry| entry.preview.as_str()).collect();
+    assert_eq!(previews, BTreeSet::from(["valid progress", "valid result"]));
 }

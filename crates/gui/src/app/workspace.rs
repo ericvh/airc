@@ -100,10 +100,10 @@ impl Chat {
         }
     }
 
-    pub(super) fn open_thread(&mut self, message: String, focus: bool, notice: Option<String>) {
+    pub(super) fn open_thread(&mut self, message: String, focus: bool, activity: Option<String>) {
         if let Some(stream) = self.app.stream.clone() {
             self.app.person = None;
-            self.app.thread = Some(Thread::new(stream, message, focus, notice));
+            self.app.thread = Some(Thread::new(stream, message, focus, activity));
             self.thread_poll.invalidate();
         }
     }

@@ -106,6 +106,12 @@ pub struct Contract {
 /// holds and can read the log to its end.
 pub(crate) type ArbiterLog = (Vec<Move>, bool);
 
+pub(crate) struct ResolveEvents<'a> {
+    pub known: &'a dyn Fn(&EntryRef) -> Known,
+    pub arbiter_present: bool,
+    pub ended: &'a mut dyn FnMut(&MsgId, &Lease, EndReason),
+}
+
 /// Evaluates one contract.
 ///
 /// `moves` are the valid contract entries the reader can read. `log` is the
@@ -116,8 +122,7 @@ pub(crate) fn resolve(
     declaration: &Declaration,
     moves: &[Move],
     log: &ArbiterLog,
-    known: &dyn Fn(&EntryRef) -> Known,
-    arbiter_present: bool,
+    events: ResolveEvents<'_>,
 ) -> Contract {
     let id = &declared.id;
     let mine = |op: &ContractOp| op.contract() == Some(id);
@@ -146,7 +151,7 @@ pub(crate) fn resolve(
         match &entry.op {
             ContractOp::Grant { request, .. } => {
                 let Some((asked, token)) = requests.get(&request.id) else {
-                    if known(request) == Known::Not {
+                    if (events.known)(request) == Known::Not {
                         complete = false;
                         break;
                     }
@@ -194,7 +199,7 @@ pub(crate) fn resolve(
                         && *of == grant
                 });
                 if !asked {
-                    if known(renew) == Known::Not {
+                    if (events.known)(renew) == Known::Not {
                         complete = false;
                         break;
                     }
@@ -210,9 +215,15 @@ pub(crate) fn resolve(
                     lease.extensions += 1;
                 }
             }
-            ContractOp::End { grant, .. } => {
+            ContractOp::End { grant, reason, .. } => {
                 for token in tokens.values_mut() {
-                    token.leases.retain(|lease| lease.grant != *grant);
+                    if let Some(position) =
+                        token.leases.iter().position(|lease| lease.grant == *grant)
+                    {
+                        let lease = token.leases.remove(position);
+                        (events.ended)(&entry.id, &lease, *reason);
+                        break;
+                    }
                 }
             }
             _ => {}
@@ -270,7 +281,7 @@ pub(crate) fn resolve(
         declared_kind: principal.kind,
         declaration: declaration.clone(),
         complete,
-        arbiter_present,
+        arbiter_present: events.arbiter_present,
         tokens,
     }
 }
@@ -363,8 +374,11 @@ mod tests {
             &declaration,
             moves,
             &(log, true),
-            &known,
-            true,
+            ResolveEvents {
+                known: &known,
+                arbiter_present: true,
+                ended: &mut |_, _, _| {},
+            },
         )
     }
 

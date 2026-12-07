@@ -94,6 +94,36 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
         Err(Error::Rejected(Reject::Role))
     );
 
+    // A peer can sign an advisory release, but only the arbiter's accepted
+    // transition changes the holder's activity.
+    world
+        .node(&c)
+        .author(
+            &next,
+            &channel,
+            Body::Contract(ContractOp::Release {
+                contract: contract.clone(),
+                request: first.clone(),
+            }),
+            Some(idem(55)),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    assert!(
+        world
+            .node(&b)
+            .activity_entries(&holder, NOW)
+            .unwrap()
+            .is_empty()
+    );
+    let elapsed = world
+        .node(&b)
+        .activity_entries(&holder, NOW + 1_000)
+        .unwrap();
+    assert_eq!(elapsed.len(), 1);
+    assert_eq!(elapsed[0].preview, "Lease expired by the local clock");
+
     // The first holder disappears. The waiter's request crosses a lossy
     // network while the observer is isolated with the old grant.
     let first_fence =

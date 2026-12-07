@@ -105,12 +105,21 @@ impl Channel {
                     if seen {
                         // A refetched entry keeps its old stream position.
                         let view = self.views.get_mut(local).expect("reader view");
+                        if super::activity_feed::feed_candidate(&body, sub.is_some()) {
+                            view.feed = None;
+                        }
                         view.social.remove(sub);
                         view.addressed.dirty |= sub.is_none();
                         continue;
                     }
                     let view = self.views.entry(local.clone()).or_default();
                     view.seen.insert(id.clone());
+                    if super::activity_feed::feed_candidate(&body, sub.is_some()) {
+                        let position = view.stream(sub.as_ref()).len() as u64 + 1;
+                        if let Some(feed) = &mut view.feed {
+                            feed.insert(id.clone(), position);
+                        }
+                    }
                     match body {
                         Body::BlobChunk(_) => continue,
                         Body::Contract(_) => view.contracts.push(id.clone()),

@@ -188,11 +188,14 @@ The client checks `gui.yaml` before opening its window.
   original stream, with nearby messages and the exact match outlined. Use
   **Load earlier messages**, **Newer**, or **Back to latest** to keep reading.
   Searching and opening context leave the read cursors in place.
-- **Mentions** shows unread group mentions and a badge in the rail. Open a
-  mention to go to the original message with nearby history. This marks that
-  mention seen without moving either stream's read cursor. If the original
-  sub-channel message has not synced, the desktop requests it from a peer.
-  The surrounding timeline fills in when that stream becomes available.
+- **Activity** groups direct messages, mentions, watched replies, task and
+  lease updates, votes awaiting your ballot, and reactions. Filter by kind,
+  **Unread only**, or search the text, and use **Older** and **Newer** to
+  page through the list. The rail badge includes unread reactions. Open an
+  item to show its message with nearby history and mark that item seen.
+  Both stream cursors stay in place. If a tagged mention's message has
+  yet to sync, the desktop requests it from a peer and fills in nearby
+  context when it becomes available.
 - Hover over a row or focus one of its actions to reveal the toolbar. Chat,
   task requests, progress, and results offer **Forward message** in the
   connected timeline, including in read-only streams. In a writable stream
@@ -238,7 +241,7 @@ The client checks `gui.yaml` before opening its window.
   up to 30 seconds late.
 - Use **Reply in thread** or the reply count beneath a message to open the side
   panel. Participant icons show up to four recent reply authors. Search and
-  mentions open the thread directly when the matching message is a reply.
+  activity rows open the thread directly when the matching message is a reply.
 - **Message details** shows the entry above its identifiers. Use the copy
   controls for full values or select **Show full IDs** to read them in place.
 - **Add emoji reaction** opens the emoji browser. Browse by category, search by

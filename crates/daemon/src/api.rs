@@ -16,6 +16,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod activity;
 mod channels;
 mod coordination;
 mod messages;
@@ -24,6 +25,9 @@ mod request;
 mod runtime;
 mod schema;
 
+pub use activity::{
+    ActivityCursor, ActivityItem, ActivityKind, ActivityPage, ActivityReaction, ActivityRead,
+};
 pub use channels::{Channel, History, Invite, Member, Retention, Role, Subchannel, Subscriptions};
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumLease, QuorumOptions,

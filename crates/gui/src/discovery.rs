@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use airc_daemon::api::{Channel, MentionResults, SearchHit, SearchResults};
+use airc_daemon::api::{Channel, SearchHit, SearchResults};
 use egui::{
     Align2, Context, FontId, Id, Key, KeyboardShortcut, Modal, Modifiers, Rect, RichText, Role,
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
@@ -8,7 +8,7 @@ use egui::{
 
 use crate::daemon::Target;
 use crate::icons::Icon;
-use crate::{panels, theme};
+use crate::{activity, panels, theme};
 use theme::{BORDER, ERROR, HOVER, MUTED, SELECTED, SURFACE, TEXT, caption, literal, short};
 
 #[derive(Default)]
@@ -21,9 +21,7 @@ pub(crate) struct Finder {
     pending: Option<u64>,
     results: Option<Result<Matches, String>>,
     view: View,
-    mentions: Option<MentionResults>,
-    mention_rows: Vec<ResultRow>,
-    mention_error: Option<String>,
+    pub activity: activity::Feed,
 }
 
 /// What the finder shows.
@@ -31,7 +29,7 @@ pub(crate) struct Finder {
 enum View {
     #[default]
     Search,
-    Mentions,
+    Activity,
 }
 
 pub(crate) enum FinderAction {
@@ -60,57 +58,22 @@ impl Finder {
         self.jump_error = None;
     }
 
-    pub fn open_mentions(&mut self) {
+    pub fn open_activity(&mut self) {
         self.open = true;
-        self.view = View::Mentions;
+        self.view = View::Activity;
         self.jump_error = None;
     }
 
-    pub fn showing_mentions(&self) -> bool {
-        self.open && self.view == View::Mentions
+    pub fn showing_activity(&self) -> bool {
+        self.open && self.view == View::Activity
     }
 
-    pub fn unread_mentions(&self) -> usize {
-        self.mentions.as_ref().map_or(0, |mentions| {
-            mentions.items.len() + usize::from(mentions.more)
-        })
-    }
-
-    pub fn receive_mentions(
-        &mut self,
-        result: Result<MentionResults, String>,
-        channels: &[Channel],
-        dms: &HashMap<String, String>,
-    ) {
-        match result {
-            Ok(mentions) => {
-                self.mention_error = None;
-                if self.mentions.as_ref() != Some(&mentions) {
-                    self.mention_rows = mentions
-                        .items
-                        .iter()
-                        .map(|item| {
-                            ResultRow::from_hit(
-                                &item.target,
-                                channels,
-                                dms,
-                                Some(item.notice.clone()),
-                            )
-                        })
-                        .collect();
-                    self.mentions = Some(mentions);
-                }
-            }
-            Err(error) => self.mention_error = Some(error),
+    pub fn activity_filter(&self) -> activity::Filter {
+        if self.showing_activity() {
+            self.activity.filter()
+        } else {
+            activity::Filter::Badge
         }
-    }
-
-    pub fn remove_mention(&mut self, notice: &str) {
-        if let Some(mentions) = &mut self.mentions {
-            mentions.items.retain(|item| item.notice != notice);
-        }
-        self.mention_rows
-            .retain(|row| row.target.notice.as_deref() != Some(notice));
     }
 
     pub fn begin(&mut self, serial: u64, query: String) {
@@ -137,13 +100,18 @@ impl Finder {
                 rows: results
                     .items
                     .iter()
-                    .map(|hit| ResultRow::from_hit(hit, channels, dms, None))
+                    .map(|hit| ResultRow::from_hit(hit, channels, dms))
                     .collect(),
             }
         }));
     }
 
-    pub fn show(&mut self, ctx: &Context, jumping: bool) -> Option<FinderAction> {
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        jumping: bool,
+        names: &HashMap<String, String>,
+    ) -> Option<FinderAction> {
         if !self.open {
             return None;
         }
@@ -151,13 +119,13 @@ impl Finder {
             ui.set_width((ctx.content_rect().width() - 60.0).clamp(280.0, 630.0));
             let title = match self.view {
                 View::Search => "Search messages",
-                View::Mentions => "Unread mentions",
+                View::Activity => "Activity",
             };
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).strong().size(19.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if Icon::Close
-                        .button(ui, Id::unique("close-search"), "Close search", true, false)
+                        .button(ui, Id::unique("close-search"), "Close", true, false)
                         .clicked()
                     {
                         return Some(FinderAction::Close);
@@ -169,35 +137,14 @@ impl Finder {
             .inner
             .or_else(|| match self.view {
                 View::Search => self.search_content(ui, ctx, jumping),
-                View::Mentions => self.mention_content(ui, ctx, jumping),
+                View::Activity => {
+                    self.jump_status(ui, jumping);
+                    self.activity.show(ui, ctx, names)
+                }
             })
         });
         let close = modal.should_close();
         modal.inner.or(close.then_some(FinderAction::Close))
-    }
-
-    fn mention_content(&self, ui: &mut Ui, ctx: &Context, jumping: bool) -> Option<FinderAction> {
-        ui.add_space(7.0);
-        self.jump_status(ui, jumping);
-        if let Some(error) = &self.mention_error {
-            ui.label(RichText::new(error).color(ERROR));
-        }
-        if let Some(mentions) = &self.mentions {
-            if mentions.items.is_empty() {
-                ui.label(caption("No unread mentions."));
-            }
-            if mentions.more {
-                ui.label(caption(
-                    "More unread mentions will appear as you open these.",
-                ));
-            }
-            show_rows(ui, ctx, "mention-results", &self.mention_rows)
-        } else if self.mention_error.is_none() {
-            ui.spinner();
-            None
-        } else {
-            None
-        }
     }
 
     fn search_content(
@@ -271,12 +218,7 @@ impl Finder {
 }
 
 impl ResultRow {
-    fn from_hit(
-        hit: &SearchHit,
-        channels: &[Channel],
-        dms: &HashMap<String, String>,
-        notice: Option<String>,
-    ) -> Self {
+    fn from_hit(hit: &SearchHit, channels: &[Channel], dms: &HashMap<String, String>) -> Self {
         let path = hit.sub_path.as_deref().or(hit.sub.as_deref().map(short));
         Self {
             location: location(channels, dms, &hit.channel, path),
@@ -284,8 +226,8 @@ impl ResultRow {
             target: Target {
                 channel: hit.channel.clone(),
                 message: hit.message.clone(),
-                fetch: notice.is_some(),
-                notice,
+                fetch: false,
+                activity: None,
             },
             preview: literal(&hit.preview, false),
         }

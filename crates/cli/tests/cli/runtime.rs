@@ -198,21 +198,23 @@ fn startup_upgrades_legacy_keys_and_saved_state_with_history_intact() {
         (
             &keys_path,
             "keys.json.v1",
+            2,
             serde_json::to_vec_pretty(&legacy_keys).unwrap(),
         ),
         (
             &saved_path,
             "state.json.v1",
+            3,
             serde_json::to_vec_pretty(&legacy_saved).unwrap(),
         ),
     ];
-    for (path, backup, bytes) in &files {
+    for (path, backup, _, bytes) in &files {
         fs::write(path, bytes).unwrap();
         assert!(!party.dir.join(backup).exists());
     }
 
     party.json(&["daemon", "check"]);
-    for (path, backup, bytes) in &files {
+    for (path, backup, _, bytes) in &files {
         assert_eq!(&fs::read(path).unwrap(), bytes);
         assert!(!party.dir.join(backup).exists());
     }
@@ -232,8 +234,8 @@ fn startup_upgrades_legacy_keys_and_saved_state_with_history_intact() {
             json!([])
         );
         party.stop();
-        for (path, backup, bytes) in &files {
-            assert_eq!(read_json(path)["version"], 2);
+        for (path, backup, version, bytes) in &files {
+            assert_eq!(read_json(path)["version"], *version);
             assert_eq!(&fs::read(party.dir.join(backup)).unwrap(), bytes);
         }
     }

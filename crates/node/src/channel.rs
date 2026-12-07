@@ -8,6 +8,7 @@ use airc_proto::{
     Principal, Role, Signed, SubOp, limits,
 };
 
+mod activity_feed;
 mod addressing;
 mod admission;
 mod attachments;
@@ -88,6 +89,8 @@ struct View {
     social: BTreeMap<Option<MsgId>, social::Index>,
     #[serde(skip)]
     addressed: addressing::Index,
+    #[serde(skip)]
+    feed: Option<BTreeMap<MsgId, u64>>,
     order: Vec<MsgId>,
     seen: BTreeSet<MsgId>,
     /// The contract entries among them.

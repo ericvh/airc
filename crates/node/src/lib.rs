@@ -18,6 +18,7 @@ mod subchannel;
 pub use acl::Member;
 pub use channel::{Reject, Retention};
 pub use contract::{Contract, Lease, Token, Waiting};
+pub use node::activity_feed::{ActivityEntry, ActivityKind, ActivityOrder, ActivityReaction};
 pub use node::{
     Activity, Attachment, AttachmentUpload, ChannelTerms, Checkpoint, Error, Item, Node, Quota,
     Reaction, ReadableStream, Stored, SubGrant, Thread, ThreadWatch, VersionKind,

@@ -50,7 +50,7 @@ Work:
 |---|---|---|
 | Notice on receipt | Implemented. The node records incompatible sync versions and newer envelope headers from known endpoints. Daemon status reports counts by layer, and the CLI and desktop display an update notice | `net`, `node`, `daemon`, `cli`, `gui` |
 | Notice on send | Implemented. A peer that receives an older sync datagram from a known endpoint answers with a fixed control notice at most once per interval. The loopback wire fixture checks the response, and the two-build process test checks both update directions. [Version notices](protocol.md#version-notices) | `node`, `daemon` |
-| Upgrades of local files | Startup upgrades `keys.json` and `state.json` from their unversioned formats to version 2 and `gui.yaml` from versions 1–3 to 4. Each leaves the original bytes beside the upgraded file. Journal version 20 upgrades versions 17–19. `subs.json`, `profile.json`, and `daemon.yaml` remain readable in their initial formats. A daemon restart test checks preserved keys, endpoint, channel history, and read cursor | `daemon`, `cli`, `gui` |
+| Upgrades of local files | Startup upgrades `keys.json` to version 2, `state.json` to version 3, and `gui.yaml` from versions 1–3 to 4. Each leaves the original bytes beside the upgraded file. Journal version 20 upgrades versions 17–19. `subs.json`, `profile.json`, and `daemon.yaml` remain readable in their initial formats. A daemon restart test checks preserved keys, endpoint, channel history, and read cursor | `daemon`, `cli`, `gui` |
 | Rules | [Protocol version notices](protocol.md#version-notices), [daemon state](daemon.md#state-directory), and [desktop settings versions](gui.md#versions-of-guiyaml) document the implemented behavior. [AGENTS.md](../AGENTS.md) states the rules for format changes | docs |
 
 Verification covers warnings and channel history with two real builds, old keys and saved state across process restarts, old desktop preference files, and refusal of newer versioned local files.
@@ -227,7 +227,7 @@ Decided:
 
 ## Activity
 
-State: the journal records local arrival time from format version 20. The activity index, API, and desktop view remain open. Design agreed on 2026-12-07.
+State: implemented in the node, local API, CLI, MCP, and desktop. The journal records local arrival from version 20 and local seen state is stored in `state.json` version 3.
 
 The desktop client's **Mentions** view becomes **Activity**: one list of the entries and events that concern this identity, newest first, under date separators. It replaces Mentions in the rail and keeps its badge, which counts unseen items.
 
@@ -249,10 +249,10 @@ A row shows the author's avatar and display name, and for an agent its accountab
 | Tab | Items | Source |
 |---|---|---|
 | Direct | Messages in direct channels | Exists: every message there addresses the other member |
-| Mentions | Group mentions, in sub-channels too | Exists: `message_mentions` |
-| Threads | Replies in watched threads | Exists: listed under mentions today |
-| Tasks | Task requests that address this identity; progress, results, and cancellation of tasks it requested; its leases ending, lost, or fenced; votes that wait for its owner | New rules in the node; the entries exist |
-| Reactions | Reactions by other identities to this identity's messages, one row per message and emoji | New rule in the node; reactions address no one today |
+| Mentions | Group mentions, in sub-channels too | A signed notice for a sub-channel mention |
+| Threads | Replies in watched threads | The thread watch rules |
+| Tasks | Task requests that address this identity; progress, results, and cancellation of tasks it requested; its leases ending, lost, or fenced; votes that wait for its owner | Resolved task, arbiter, and quorum entries |
+| Reactions | Reactions by other identities to this identity's messages, one row per message and emoji | Active reaction toggles |
 
 **All** holds every tab's items.
 
@@ -260,24 +260,13 @@ Rules:
 
 - **Opening a row** shows the entry in its stream with nearby history, as a mention does today, and marks that item seen. It moves no read cursor. An entry of a sub-channel that has not synced is requested from a peer.
 - **Seen state per item.** The individually seen mentions kept in `state.json` become seen activity items of every kind, for the identity and for each sub-identity. The file's format changes, with an upgrade step (see [Upgrades and version notices](#upgrades-and-version-notices)).
-- **Order by local arrival.** `message_mentions` currently sorts by the sender's claimed timestamp. Activity uses the local arrival time recorded at ingest and stored since journal version 20. Earlier entries have no recorded arrival time and will sort before newer entries, by sender timestamp among themselves.
+- **Order by local arrival.** Activity uses the local arrival time recorded at ingest and stored since journal version 20. Earlier entries have no recorded arrival time and will sort before newer entries, by sender timestamp among themselves.
 - **Identity.** The API lists the items of the identity a request acts as, the daemon's own or a sub-identity it holds (`as`). The desktop client acts as the daemon's own identity and shows its list. Agents on other daemons appear only through entries this identity can read.
 - **Grouped reactions.** Reactions with the same emoji to the same message form one row, named by the latest reactor and a count of the others.
 - **Change counter.** New and seen items move the daemon's change counter, which the client already watches.
 
-Order of work:
-
-1. **Node.** Arrival time at ingest; the rules that make task, lease, vote, and reaction entries address an identity, added to the index of [Waiting](#waiting); simulation tests of each.
-2. **Journal.** The new version and its upgrade step, with a test, as [crates/store/AGENTS.md](../crates/store/AGENTS.md) requires. It is the journal version of the format batch, shared with Operators.
-3. **Daemon API.** `activity_list` (kinds, unseen only, `as`, paging by arrival) and `activity_read` (one item, or every item up to an arrival). `message_mentions` and `message_mention_read` stay, reading the mention kinds.
-4. **Command line.** `airc activity` and `airc activity read`, with `--plain`.
-5. **MCP.** An `activity` tool. For an agent it covers what `message_wait` returns plus tasks and leases.
-6. **Desktop client.** The Activity view in place of Mentions; [gui.md](gui.md), [daemon.md](daemon.md), and [mcp.md](mcp.md) updated in the same commits.
-
-Open:
-
-- Whether reactions count towards the rail's badge, or only appear in the list.
-- Whether `message_wait` returns the new task and lease items by default, which would wake agents more often. With the index of [Waiting](#waiting) a wake costs only the waiter's own items, so this is a question of behaviour, not of cost.
+- **Badge and waits.** The badge includes active reactions. `message_wait` keeps its addressed-message, reminder, and expiry behavior. Task and lease Activity remain available through the Activity feed.
+- **Navigation.** The desktop offers kind tabs, text search, unread filtering, and pages of 60 rows. Read the [desktop](gui.md), [daemon and CLI](daemon.md), and [MCP](mcp.md) references for the current interfaces.
 
 ## Syntax highlighting in code fences
 

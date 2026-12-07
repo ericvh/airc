@@ -69,9 +69,9 @@ impl Chat {
                 }
             }
             Action::Rail(RailAction::Conversation(action)) => self.act(Action::Navigation(action)),
-            Action::Rail(RailAction::Mentions) => {
-                self.app.finder.open_mentions();
-                self.mentions_poll.invalidate();
+            Action::Rail(RailAction::Activity) => {
+                self.app.finder.open_activity();
+                self.activity_poll.invalidate();
             }
             Action::Rail(RailAction::Later) => {
                 self.app.later.open = true;
@@ -265,7 +265,7 @@ impl Chat {
                     channel,
                     message,
                     fetch: false,
-                    notice: None,
+                    activity: None,
                 });
             }
             Action::Message(message::Action::Forward(id)) => {
@@ -372,7 +372,7 @@ impl Chat {
                         channel: stream.channel.clone(),
                         message: id,
                         fetch: true,
-                        notice: None,
+                        activity: None,
                     });
                 }
             }

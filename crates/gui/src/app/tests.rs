@@ -345,9 +345,19 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
                 .unwrap()
         };
     let incoming = send_mention(&owner_api, "Can you check this build?", Some(sub.clone()));
-    reader.click_control(Id::unique("rail-mentions"));
+    reader.click_control(Id::unique("rail-activity"));
     reader.until("Mention in a sub-channel");
-    reader.click_control(Id::unique(("mention-results", incoming.id.as_str())));
+    let activity: api::ActivityPage = observer_api
+        .call_as(&Request::ActivityList {
+            kind: Some(api::ActivityKind::Mention),
+            unread_only: true,
+            query: None,
+            before: None,
+            limit: Some(1),
+        })
+        .unwrap();
+    let event = &activity.items[0].cursor.event;
+    reader.click_control(Id::unique(("activity-results", event.as_str())));
     reader.until("Can you check this build?");
     assert_eq!(
         reader.chat.app.stream.as_ref().unwrap().sub.as_ref(),
@@ -372,8 +382,34 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     for id in [&next.id, &incoming.id, &after_mention.id] {
         assert!(reader.chat.app.timeline.item(id).is_some());
     }
-    reader.click_control(Id::unique("rail-mentions"));
-    reader.until("No unread mentions.");
+    reader.click_control(Id::unique("rail-activity"));
+    reader.until("Can you check this build?");
+    let activity: api::ActivityPage = observer_api
+        .call_as(&Request::ActivityList {
+            kind: Some(api::ActivityKind::Mention),
+            unread_only: false,
+            query: Some("Can you check this build?".into()),
+            before: None,
+            limit: None,
+        })
+        .unwrap();
+    assert_eq!(activity.items.len(), 1);
+    assert_eq!(activity.items[0].cursor.event, *event);
+    assert!(!activity.items[0].unread);
+    assert_eq!(
+        observer_api
+            .call(&Request::MessageRead {
+                channel: channel.clone(),
+                sub: Some(sub.clone()),
+                after: None,
+                max_bytes: None,
+                wait_ms: 0,
+                ack: false,
+                limit: Some(1),
+            })
+            .unwrap()["cursor"],
+        0
+    );
     reader.key(Key::Escape, Modifiers::NONE);
     reader.paint(Vec::new());
 

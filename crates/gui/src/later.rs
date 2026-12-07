@@ -155,7 +155,7 @@ fn row(ui: &mut Ui, item: &LaterItem, labels: &Labels<'_>) -> Option<LaterAction
         channel: item.channel.clone(),
         message: item.message.clone(),
         fetch: false,
-        notice: None,
+        activity: None,
     };
     let (status, tone) = status(item);
     let status = ui

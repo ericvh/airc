@@ -95,6 +95,8 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::MessageSearch { .. }
         | Request::MessageWait { .. }
         | Request::MessageMentions { .. }
+        | Request::ActivityList { .. }
+        | Request::ActivityRead { .. }
         | Request::MessageLater { .. }
         | Request::ProfileGet
         | Request::ProfileSet { .. }
@@ -112,6 +114,7 @@ fn changes_local_state(request: &Request) -> bool {
             | Request::MessageUnread { .. }
             | Request::MessageSave { .. }
             | Request::MessageMentionRead { .. }
+            | Request::ActivityRead { .. }
             | Request::MessageWatch { .. }
             | Request::ChannelJoin { .. }
             | Request::ChannelDirect { .. }
@@ -264,6 +267,9 @@ impl Shared {
             Request::Status => self.status(),
             Request::Stop => Ok(json!({})),
             Request::Changes { after, wait_ms } => self.wait_changes(after, wait_ms).await,
+            request @ (Request::ActivityList { .. } | Request::ActivityRead { .. }) => {
+                self.handle_activity(request)
+            }
             request @ (Request::PeerAdd { .. }
             | Request::PeerList
             | Request::PeerDiscover { .. }

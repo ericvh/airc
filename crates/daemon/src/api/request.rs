@@ -522,6 +522,33 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Lists activity for the acting identity. Result: [`ActivityPage`].
+    ActivityList {
+        /// A single category, or every category when absent.
+        #[serde(default)]
+        kind: Option<ActivityKind>,
+        /// Return only unseen activity.
+        #[serde(default)]
+        unread_only: bool,
+        /// Find text in activity excerpts.
+        #[serde(default)]
+        query: Option<String>,
+        /// Position after which to continue paging towards older rows.
+        #[serde(default)]
+        before: Option<ActivityCursor>,
+        /// Number of rows to return, from 1 through 100.
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// Marks one event or every event through a position seen. Result: [`ActivityRead`].
+    ActivityRead {
+        /// Source entry token of one activity row.
+        #[serde(default)]
+        event: Option<String>,
+        /// Mark rows at or before this position instead of a single row.
+        #[serde(default)]
+        through: Option<ActivityCursor>,
+    },
     /// Lists unread group mentions, including original sub-channel destinations. Result: [`MentionResults`].
     MessageMentions {
         /// Number of notices to return, from 1 through 100. Defaults to 100.

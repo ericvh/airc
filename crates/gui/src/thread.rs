@@ -17,7 +17,7 @@ pub(crate) struct Thread {
     pub timeline: Timeline,
     pub error: Option<String>,
     pub focus: bool,
-    pub notice: Option<String>,
+    pub activity: Option<String>,
     newer: bool,
     /// Whether the replies of the thread address this identity; `None`
     /// until the thread is read.
@@ -38,7 +38,7 @@ pub(crate) enum Action {
 }
 
 impl Thread {
-    pub fn new(stream: Stream, message: String, focus: bool, notice: Option<String>) -> Self {
+    pub fn new(stream: Stream, message: String, focus: bool, activity: Option<String>) -> Self {
         Self {
             key: ThreadKey {
                 stream,
@@ -50,7 +50,7 @@ impl Thread {
             timeline: Timeline::default(),
             error: None,
             focus,
-            notice,
+            activity,
             newer: false,
             watched: None,
         }

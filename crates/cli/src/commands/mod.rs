@@ -9,6 +9,7 @@ use crate::args::{AgentCommand, Cli, CodexCommand, Command};
 use crate::output::{CommandOutput, Failure, Mode, Output};
 use crate::{profile, quorum, service, skills};
 
+mod activity;
 mod batch;
 mod channels;
 mod daemon;
@@ -72,6 +73,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Mailbox(command) => return mailbox::execute(command, &session, mode),
         Command::Subchannel(command) => subchannels::execute(command, &session),
         Command::Message(command) => return message::execute(command, &session, mode),
+        Command::Activity(command) => activity::execute(command, &session),
         Command::Task(command) => return task::execute(command, &session, mode),
         Command::Contract(command) => leases::contract(command, &session),
         Command::Lease(command) => leases::lease(command, &session),

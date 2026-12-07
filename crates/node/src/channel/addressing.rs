@@ -10,7 +10,7 @@ use super::{Channel, Reader};
 #[derive(Default)]
 pub(super) struct Index {
     through: usize,
-    positions: BTreeSet<usize>,
+    pub(super) positions: BTreeSet<usize>,
     references: BTreeSet<MsgId>,
     pub(super) dirty: bool,
 }

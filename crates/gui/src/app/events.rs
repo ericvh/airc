@@ -16,7 +16,7 @@ const PAGE_REFRESH: Duration = Duration::from_secs(30);
 const WORKSPACE_REFRESH: Duration = Duration::from_secs(15);
 const GROUP_REFRESH: Duration = Duration::from_secs(30);
 const DETAIL_REFRESH: Duration = Duration::from_secs(30);
-const MENTIONS_REFRESH: Duration = Duration::from_secs(30);
+const ACTIVITY_REFRESH: Duration = Duration::from_secs(30);
 
 /// One view the worker keeps fresh. The worker re-reads the watch on its
 /// own and wakes the window only when the answer changes.
@@ -82,17 +82,17 @@ impl Chat {
             Some(Watch::Workspace),
             WORKSPACE_REFRESH,
         );
-        self.mentions_poll.watch(
+        self.activity_poll.watch(
             &worker.lookups,
-            Slot::Mentions,
-            online.then_some(Watch::Mentions),
-            MENTIONS_REFRESH,
+            Slot::Activity,
+            online.then(|| Watch::Activity(self.app.finder.activity_filter())),
+            ACTIVITY_REFRESH,
         );
         self.later_poll.watch(
             &worker.lookups,
             Slot::Later,
             online.then_some(Watch::Later),
-            MENTIONS_REFRESH,
+            ACTIVITY_REFRESH,
         );
         self.page_poll.watch(
             &worker.commands,
@@ -171,7 +171,7 @@ impl Chat {
                             self.page_poll.invalidate();
                             self.group_poll.invalidate();
                             self.detail_poll.invalidate();
-                            self.mentions_poll.invalidate();
+                            self.activity_poll.invalidate();
                         }
                         self.app.online = true;
                         self.app.connection_error = None;
@@ -181,7 +181,7 @@ impl Chat {
                             .as_ref()
                             .is_none_or(|old| old.channels != workspace.channels);
                         if channels_changed {
-                            self.mentions_poll.invalidate();
+                            self.activity_poll.invalidate();
                         }
                         self.app.workspace = Some(workspace);
                         self.refresh_own_face();
@@ -270,12 +270,12 @@ impl Chat {
                             std::iter::once(&page.root).chain(&page.replies),
                         );
                         thread.accept(*page);
-                        let notice = thread.notice.take();
+                        let notice = thread.activity.take();
                         for wanted in wanted {
                             self.lookup(Query::Original(wanted));
                         }
                         if let Some(notice) = notice {
-                            self.lookup(Query::MentionRead(key.stream.channel, notice));
+                            self.lookup(Query::ActivityRead(notice));
                         }
                     }
                     Ok(_) => thread.error = Some("This message belongs to another stream.".into()),
@@ -393,7 +393,7 @@ impl Chat {
                             page.cursor = page.cursor.max(position);
                         }
                         self.workspace_poll.invalidate();
-                        self.mentions_poll.invalidate();
+                        self.activity_poll.invalidate();
                     }
                     Err(error) => {
                         self.app.ack_retry = Some(self.now + WORKSPACE_REFRESH);
@@ -412,9 +412,12 @@ impl Chat {
                     &self.app.dm_labels,
                 );
             }
-            Event::Mentions(result) => {
-                self.mentions_poll.busy = false;
-                self.app.finder.receive_mentions(
+            Event::Activity(filter, result) => {
+                if filter == self.app.finder.activity_filter() {
+                    self.activity_poll.busy = false;
+                }
+                self.app.finder.activity.receive(
+                    filter,
                     result.map_err(|error| error_text(&error)),
                     self.app
                         .workspace
@@ -474,12 +477,12 @@ impl Chat {
                 crate::forward::store(&self.ctx, key, original);
                 self.app.invalidate_timeline_layouts();
             }
-            Event::MentionRead(notice, result) => {
+            Event::ActivityRead(event, result) => {
                 match result {
-                    Ok(()) => self.app.finder.remove_mention(&notice),
+                    Ok(read) => self.app.finder.activity.mark_seen(&event, read.marked),
                     Err(error) => self.app.note = Some((error_text(&error), true)),
                 }
-                self.mentions_poll.invalidate();
+                self.activity_poll.invalidate();
             }
             Event::Jump(serial, target, result) => {
                 if self.app.pending_jump != Some(serial) {
@@ -509,7 +512,7 @@ impl Chat {
                         if let Some(root) = root {
                             self.history(Anchor::Around(root.clone()));
                             self.app.timeline.jump_to(root);
-                            self.open_thread(target.message, false, target.notice);
+                            self.open_thread(target.message, false, target.activity);
                         } else {
                             self.app.thread = None;
                             self.history(if detached {
@@ -522,8 +525,8 @@ impl Chat {
                                 .timeline
                                 .accept_with_activity(context.page, context.activity);
                             self.app.timeline.jump_to(target.message);
-                            if let Some(notice) = target.notice {
-                                self.lookup(Query::MentionRead(target.channel, notice));
+                            if let Some(notice) = target.activity {
+                                self.lookup(Query::ActivityRead(notice));
                             }
                         }
                     }

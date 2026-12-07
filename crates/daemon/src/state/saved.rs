@@ -1,5 +1,6 @@
 //! The daemon's tracked channels, invitations, and per-identity state.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -10,7 +11,7 @@ use zeroize::Zeroizing;
 use super::upgrade::replace_upgraded;
 use super::{Error, Paths, io_at, replace};
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 fn legacy_version() -> u32 {
     1
@@ -31,13 +32,19 @@ pub(crate) struct PreparedSaved {
 
 struct LegacySaved {
     path: PathBuf,
+    version: u32,
     original: Zeroizing<Vec<u8>>,
 }
 
 impl PreparedSaved {
     pub(crate) fn finish(self) -> Result<Saved, Error> {
         if let Some(legacy) = self.legacy {
-            replace_upgraded(&legacy.path, 1, &legacy.original, &self.saved.encode())?;
+            replace_upgraded(
+                &legacy.path,
+                legacy.version,
+                &legacy.original,
+                &self.saved.encode(),
+            )?;
         }
         Ok(self.saved)
     }
@@ -78,6 +85,9 @@ pub struct Saved {
     /// token, and message token.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub later: std::collections::BTreeMap<String, Later>,
+    /// Seen activity source tokens by acting identity token.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub activity_reads: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// The messages one identity saved for later, by channel token and message
@@ -183,7 +193,7 @@ impl Saved {
         let header: SavedFile<serde::de::IgnoredAny> =
             serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.to_owned()))?;
         match header.version {
-            1 | VERSION => {}
+            1 | 2 | VERSION => {}
             found if found > VERSION => {
                 return Err(Error::NewerVersion {
                     path,
@@ -197,8 +207,9 @@ impl Saved {
             serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.to_owned()))?;
         Ok(PreparedSaved {
             saved,
-            legacy: (header.version == 1).then_some(LegacySaved {
+            legacy: (header.version < VERSION).then_some(LegacySaved {
                 path,
+                version: header.version,
                 original: bytes,
             }),
         })
@@ -385,19 +396,34 @@ mod tests {
             assert_eq!(fs::read_to_string(paths.saved()).unwrap(), wrong);
             assert!(!paths.dir.join("state.json.v1").exists());
         }
-        let newer = r#"{"version": 3, "cursors": ["changed representation"]}"#;
+        let newer = r#"{"version": 4, "cursors": ["changed representation"]}"#;
         fs::write(paths.saved(), newer).unwrap();
         for result in [Saved::load(&paths), upgrade(&paths)] {
             assert!(matches!(
                 result,
                 Err(Error::NewerVersion {
                     path,
-                    found: 3,
+                    found: 4,
                     supported: VERSION,
                 }) if path == paths.saved()
             ));
         }
         assert_eq!(fs::read_to_string(paths.saved()).unwrap(), newer);
         assert!(!paths.dir.join("state.json.v1").exists());
+    }
+
+    #[test]
+    fn v2_seen_mentions_survive_the_activity_upgrade() {
+        let (_temp, paths) = scratch("saved-v2-activity");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let original =
+            br#"{"version":2,"mention_reads":{"ch:team":{"msg:old":8}},"cursors":{"ch:team":2}}"#;
+        fs::write(paths.saved(), original).unwrap();
+        let saved = upgrade(&paths).unwrap();
+        assert_eq!(saved.mention_reads["ch:team"]["msg:old"], 8);
+        assert_eq!(saved.cursors["ch:team"], 2);
+        assert!(saved.activity_reads.is_empty());
+        assert_eq!(fs::read(paths.dir.join("state.json.v2")).unwrap(), original);
+        assert_eq!(Saved::load(&paths).unwrap(), saved);
     }
 }

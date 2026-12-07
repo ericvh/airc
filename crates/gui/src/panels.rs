@@ -54,7 +54,7 @@ pub(crate) enum RailAction {
     Scope(Scope),
     Conversation(NavAction),
     Identity,
-    Mentions,
+    Activity,
     Later,
 }
 
@@ -64,7 +64,7 @@ pub(crate) fn rail(
     ui: &mut Ui,
     scope: Option<Scope>,
     unread: usize,
-    mentions: (bool, usize),
+    activity: (bool, usize),
     later: (bool, usize),
     online: bool,
     me: Option<(&str, Option<&str>)>,
@@ -87,17 +87,17 @@ pub(crate) fn rail(
                 action = Some(RailAction::Scope(view));
             }
         }
-        if Icon::Mention
+        if Icon::Unread
             .destination(
                 ui,
-                Id::unique("rail-mentions"),
-                "Mentions",
-                mentions.0,
-                mentions.1,
+                Id::unique("rail-activity"),
+                "Activity",
+                activity.0,
+                activity.1,
             )
             .clicked()
         {
-            action = Some(RailAction::Mentions);
+            action = Some(RailAction::Activity);
         }
         if Icon::Bookmark
             .destination(ui, Id::unique("rail-later"), "Later", later.0, later.1)

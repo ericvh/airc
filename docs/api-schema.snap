@@ -5,6 +5,8 @@ source: crates/cli/tests/cli/output.rs
   "api_version": 1,
   "as": "Optional field of a request line, beside op: the identity token of the daemon's own identity or of a sub-identity it holds, to act as.",
   "operations": {
+    "activity_list": "ActivityPage",
+    "activity_read": "ActivityRead",
     "attachment_get": "AttachmentData",
     "avatar_get": "AvatarData",
     "card_list": "{cards: [Card]}",
@@ -89,6 +91,61 @@ source: crates/cli/tests/cli/output.rs
   },
   "request": {
     "$defs": {
+      "ActivityCursor": {
+        "description": "Position of a row in the activity feed.",
+        "properties": {
+          "event": {
+            "description": "Source entry token, which breaks ties.",
+            "type": "string"
+          },
+          "local": {
+            "description": "Whether `timestamp_ms` is recorded by this replica.",
+            "type": "boolean"
+          },
+          "timestamp_ms": {
+            "description": "Recorded local arrival, or the author's timestamp for earlier entries.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "local",
+          "timestamp_ms",
+          "event"
+        ],
+        "type": "object"
+      },
+      "ActivityKind": {
+        "description": "Category of an activity row.",
+        "oneOf": [
+          {
+            "const": "direct",
+            "description": "An entry in a direct conversation.",
+            "type": "string"
+          },
+          {
+            "const": "mention",
+            "description": "An explicit group mention.",
+            "type": "string"
+          },
+          {
+            "const": "thread",
+            "description": "A reply in a watched thread.",
+            "type": "string"
+          },
+          {
+            "const": "task",
+            "description": "A task, lease, or vote update.",
+            "type": "string"
+          },
+          {
+            "const": "reaction",
+            "description": "Active reactions to this identity's entry.",
+            "type": "string"
+          }
+        ]
+      },
       "History": {
         "description": "What a new member can read of what was written before its grant.",
         "oneOf": [
@@ -1645,6 +1702,99 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Lists activity for the acting identity. Result: [`ActivityPage`].",
+        "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ActivityCursor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Position after which to continue paging towards older rows."
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ActivityKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A single category, or every category when absent."
+          },
+          "limit": {
+            "default": null,
+            "description": "Number of rows to return, from 1 through 100.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "activity_list",
+            "type": "string"
+          },
+          "query": {
+            "default": null,
+            "description": "Find text in activity excerpts.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unread_only": {
+            "default": false,
+            "description": "Return only unseen activity.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Marks one event or every event through a position seen. Result: [`ActivityRead`].",
+        "properties": {
+          "event": {
+            "default": null,
+            "description": "Source entry token of one activity row.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "activity_read",
+            "type": "string"
+          },
+          "through": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ActivityCursor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Mark rows at or before this position instead of a single row."
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Lists unread group mentions, including original sub-channel destinations. Result: [`MentionResults`].",
         "properties": {
           "limit": {
@@ -3037,6 +3187,236 @@ source: crates/cli/tests/cli/output.rs
     "type": "object"
   },
   "results": {
+    "ActivityPage": {
+      "$defs": {
+        "ActivityCursor": {
+          "description": "Position of a row in the activity feed.",
+          "properties": {
+            "event": {
+              "description": "Source entry token, which breaks ties.",
+              "type": "string"
+            },
+            "local": {
+              "description": "Whether `timestamp_ms` is recorded by this replica.",
+              "type": "boolean"
+            },
+            "timestamp_ms": {
+              "description": "Recorded local arrival, or the author's timestamp for earlier entries.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "local",
+            "timestamp_ms",
+            "event"
+          ],
+          "type": "object"
+        },
+        "ActivityItem": {
+          "description": "An activity row and the message or notice it opens.",
+          "properties": {
+            "cursor": {
+              "$ref": "#/$defs/ActivityCursor",
+              "description": "Row identity and position."
+            },
+            "kind": {
+              "$ref": "#/$defs/ActivityKind",
+              "description": "Kind of event."
+            },
+            "owner": {
+              "description": "Identity accountable for the author.",
+              "type": "string"
+            },
+            "participant_kind": {
+              "description": "Kind of participant asserted by the owner.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reaction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ActivityReaction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Reaction group, for this kind of row only."
+            },
+            "target": {
+              "$ref": "#/$defs/SearchHit",
+              "description": "Entry to open, with a readable excerpt and author."
+            },
+            "unread": {
+              "description": "Whether this identity still has the event unread.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "cursor",
+            "kind",
+            "target",
+            "owner",
+            "unread"
+          ],
+          "type": "object"
+        },
+        "ActivityKind": {
+          "description": "Category of an activity row.",
+          "oneOf": [
+            {
+              "const": "direct",
+              "description": "An entry in a direct conversation.",
+              "type": "string"
+            },
+            {
+              "const": "mention",
+              "description": "An explicit group mention.",
+              "type": "string"
+            },
+            {
+              "const": "thread",
+              "description": "A reply in a watched thread.",
+              "type": "string"
+            },
+            {
+              "const": "task",
+              "description": "A task, lease, or vote update.",
+              "type": "string"
+            },
+            {
+              "const": "reaction",
+              "description": "Active reactions to this identity's entry.",
+              "type": "string"
+            }
+          ]
+        },
+        "ActivityReaction": {
+          "description": "Summary of a group of active reactions.",
+          "properties": {
+            "count": {
+              "description": "Number of active reactors.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "emoji": {
+              "description": "Emoji shared by the group.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "emoji",
+            "count"
+          ],
+          "type": "object"
+        },
+        "SearchHit": {
+          "description": "A search match with the fields needed to preview and open it.",
+          "properties": {
+            "author": {
+              "description": "Author identity.",
+              "type": "string"
+            },
+            "channel": {
+              "description": "Channel token.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Matched message token.",
+              "type": "string"
+            },
+            "preview": {
+              "description": "Excerpt of the untrusted message text surrounding the match.",
+              "type": "string"
+            },
+            "sub": {
+              "description": "Sub-channel announcement token, when tagged.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sub_path": {
+              "description": "Dotted sub-channel path, when available.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "timestamp_ms": {
+              "description": "Timestamp stated by the author.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "author",
+            "timestamp_ms",
+            "preview"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One page of activity, newest first.",
+      "properties": {
+        "items": {
+          "description": "Rows of the page.",
+          "items": {
+            "$ref": "#/$defs/ActivityItem"
+          },
+          "type": "array"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActivityCursor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Position for fetching the next page, when more rows match."
+        },
+        "unread": {
+          "description": "Total unread activity, including events outside this page's filter.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "items",
+        "unread"
+      ],
+      "title": "ActivityPage",
+      "type": "object"
+    },
+    "ActivityRead": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Result of marking activity seen.",
+      "properties": {
+        "marked": {
+          "description": "Number of rows newly marked seen.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "marked"
+      ],
+      "title": "ActivityRead",
+      "type": "object"
+    },
     "Addressed": {
       "$defs": {
         "AttachmentRef": {

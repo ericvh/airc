@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{Body, ContractOp, EntryRef, MsgId, Principal, Role};
+use airc_proto::{Body, ContractOp, EndReason, EntryRef, MsgId, Principal, Role};
 
 use super::Channel;
-use crate::contract::{ArbiterLog, Contract, Known, Move, resolve};
+use crate::contract::{ArbiterLog, Contract, Known, Lease, Move, ResolveEvents, resolve};
 
 impl Channel {
     /// The contract entry `id` as `reader` reads it, if it is valid.
@@ -126,6 +126,15 @@ impl Channel {
 
     /// Derived state of every contract `reader` can read, by declaration ID.
     pub fn contracts(&mut self, reader: &PublicKey, registry: &Registry) -> Vec<Contract> {
+        self.resolve_contracts(reader, registry, &mut |_, _, _| {})
+    }
+
+    pub(super) fn resolve_contracts(
+        &mut self,
+        reader: &PublicKey,
+        registry: &Registry,
+        ended: &mut dyn FnMut(&MsgId, &Lease, EndReason),
+    ) -> Vec<Contract> {
         let ids = self
             .views
             .get(reader)
@@ -174,8 +183,11 @@ impl Channel {
                 declaration,
                 &moves,
                 &logs[arbiter],
-                &|entry| self.dependency_known(reader, entry),
-                present,
+                ResolveEvents {
+                    known: &|entry| self.dependency_known(reader, entry),
+                    arbiter_present: present,
+                    ended,
+                },
             ));
         }
         out.sort_unstable_by(|left, right| left.id.cmp(&right.id));

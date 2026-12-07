@@ -4,12 +4,14 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 
+mod activity;
 mod channels;
 mod conversation;
 mod coordination;
 mod identity;
 mod runtime;
 
+pub(crate) use activity::{ActivityArgs, ActivityCommand};
 pub(crate) use channels::{ChannelCommand, SubchannelCommand};
 use channels::{InviteRoleArg, RoleArg};
 pub(crate) use conversation::{
@@ -162,6 +164,8 @@ pub(crate) enum Command {
     /// Send and read messages.
     #[command(subcommand)]
     Message(MessageCommand),
+    /// List and mark activity for the selected identity.
+    Activity(ActivityArgs),
     /// Request work and report on it.
     #[command(subcommand)]
     Task(TaskCommand),

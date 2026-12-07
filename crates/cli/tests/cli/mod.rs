@@ -1,3 +1,4 @@
+mod activity;
 mod attachments;
 mod batch;
 mod channels;

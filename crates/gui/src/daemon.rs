@@ -10,7 +10,7 @@ use airc_daemon::{
 };
 use serde::Deserialize;
 
-use crate::{attachment, people, person, previews};
+use crate::{activity::Filter, attachment, people, person, previews};
 
 pub(crate) const PAGE_SIZE: usize = 80;
 
@@ -47,7 +47,7 @@ pub(crate) struct Target {
     pub channel: String,
     pub message: String,
     pub fetch: bool,
-    pub notice: Option<String>,
+    pub activity: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -105,7 +105,7 @@ pub(crate) enum Watch {
     Page(PageKey),
     Thread(ThreadKey),
     Detail(String, Detail),
-    Mentions,
+    Activity(Filter),
     /// The messages saved for later.
     Later,
     /// The profile of a participant.
@@ -120,7 +120,7 @@ pub(crate) enum Slot {
     Page,
     Thread,
     Detail,
-    Mentions,
+    Activity,
     Later,
     Person,
 }
@@ -143,7 +143,7 @@ pub(crate) enum Query {
     Ack(Stream, u64),
     Search(u64, String),
     Jump(u64, Target),
-    MentionRead(String, String),
+    ActivityRead(String),
     /// Reads the message a forward names from local history.
     Original(crate::forward::Key),
     /// Fetches the avatar with this token from an identity's card.
@@ -175,10 +175,10 @@ pub(crate) enum Event {
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
-    Mentions(Result<api::MentionResults, Error>),
+    Activity(Filter, Result<api::ActivityPage, Error>),
     Later(Result<api::LaterList, Error>),
     Person(String, Result<Box<person::Profile>, Error>),
-    MentionRead(String, Result<(), Error>),
+    ActivityRead(String, Result<api::ActivityRead, Error>),
     Original(crate::forward::Key, Result<api::Message, Error>),
     Preview(
         previews::Key,
@@ -336,7 +336,7 @@ enum Answer {
     Page(Page),
     Thread(Box<api::ThreadPage>),
     Detail(Details),
-    Mentions(api::MentionResults),
+    Activity(api::ActivityPage),
     Later(api::LaterList),
     Person(Box<person::Profile>),
 }
@@ -358,9 +358,7 @@ impl Watch {
                     })?))
                 }
                 Self::Detail(channel, detail) => Answer::Detail(details(client, channel, *detail)?),
-                Self::Mentions => {
-                    Answer::Mentions(client.call_as(&Request::MessageMentions { limit: Some(60) })?)
-                }
+                Self::Activity(filter) => Answer::Activity(client.call_as(&filter.request())?),
                 Self::Later => {
                     Answer::Later(client.call_as(&Request::MessageLater { limit: Some(100) })?)
                 }
@@ -385,7 +383,7 @@ impl Watch {
             Self::Page(key) => Event::Page(key.clone(), take!(Page)),
             Self::Thread(key) => Event::Thread(key.clone(), take!(Thread)),
             Self::Detail(channel, detail) => Event::Detail(channel.clone(), *detail, take!(Detail)),
-            Self::Mentions => Event::Mentions(take!(Mentions)),
+            Self::Activity(filter) => Event::Activity(filter.clone(), take!(Activity)),
             Self::Later => Event::Later(take!(Later)),
             Self::Person(identity) => Event::Person(identity.clone(), take!(Person)),
         }
@@ -519,7 +517,7 @@ fn serve(
                 // A write or a read cursor changes what the watches show.
                 let changes = matches!(
                     query,
-                    Query::Write(_) | Query::Upload(_) | Query::Ack(..) | Query::MentionRead(..)
+                    Query::Write(_) | Query::Upload(_) | Query::Ack(..) | Query::ActivityRead(..)
                 );
                 let event = answer(ctx, &mut connection, query);
                 // A cursor that moved needs no frame of its own: the
@@ -594,15 +592,14 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             });
             Event::Original(key, result)
         }
-        Query::MentionRead(channel, notice) => {
+        Query::ActivityRead(event) => {
             let result = connection.call(|c| {
-                c.call(&Request::MessageMentionRead {
-                    channel,
-                    notice: notice.clone(),
+                c.call_as(&Request::ActivityRead {
+                    event: Some(event.clone()),
+                    through: None,
                 })
-                .map(drop)
             });
-            Event::MentionRead(notice, result)
+            Event::ActivityRead(event, result)
         }
         Query::Avatar {
             channel,

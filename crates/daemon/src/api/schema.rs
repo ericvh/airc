@@ -83,6 +83,8 @@ operation_results! {
     "message_context" => MessageContext,
     "message_wait" => "{items: [Addressed], reminders?: [LaterItem]}" [Addressed, LaterItem],
     "message_mentions" => MentionResults,
+    "activity_list" => ActivityPage,
+    "activity_read" => ActivityRead,
     "message_mention_read" => "{}",
     "message_ack" => "{cursor: integer}",
     "message_unread" => "{cursor: integer, sub?: string}",
