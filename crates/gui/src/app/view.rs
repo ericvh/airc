@@ -496,7 +496,7 @@ impl Chat {
 
         Panel::bottom("compose")
             .show_separator_line(false)
-            .frame(theme::panel(BACKGROUND, 19, 12))
+            .frame(theme::panel(BACKGROUND, composer::PANE_INSET, 12))
             .show(ui, |ui| {
                 let reply_disabled = if !self.app.online {
                     "Connect to the daemon to send messages."
@@ -604,11 +604,13 @@ impl Chat {
             channel: &stream.channel,
         };
         let pane = ui.available_rect_before_wrap();
-        if let Some(action) = self
-            .app
-            .timeline
-            .show(ui, &self.app.names, can, Some(previews))
-        {
+        if let Some(action) = self.app.timeline.show(
+            ui,
+            &self.app.names,
+            can,
+            composer::PANE_INSET,
+            Some(previews),
+        ) {
             actions.push(Action::Message(action));
         }
         // Drawn over the messages: a row of its own would change the height

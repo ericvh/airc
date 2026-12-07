@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use airc_daemon::api::Message;
-use egui::{Galley, Id, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{
+    Galley, Id, Label, Pos2, Rect, ScrollArea, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
+};
 
 use crate::icons::{Control, FormatIcon, Icon};
 use crate::theme::{self, BORDER, MUTED, SURFACE, TEXT, literal};
@@ -18,6 +20,9 @@ pub(super) struct BodyLayout {
     pub(super) width: f32,
     pub(super) height: f32,
     pub(super) syntax: syntax::Plan,
+    gap: f32,
+    fence_width: f32,
+    max_fence_height: f32,
     parts: Vec<Part>,
 }
 
@@ -63,7 +68,15 @@ impl BodyLayout {
                 links: Vec::new(),
                 code: None,
             };
-            return Self::measure(ui, [part], text_width, typography, syntax::Plan::default());
+            return Self::measure(
+                ui,
+                [part],
+                text_width,
+                layout.fence_width,
+                layout.max_fence_height,
+                typography,
+                syntax::Plan::default(),
+            );
         }
         let addressed = message
             .mentions
@@ -83,55 +96,80 @@ impl BodyLayout {
             typography,
             &addressed,
         );
-        Self::measure(ui, content.parts, text_width, typography, content.syntax)
+        Self::measure(
+            ui,
+            content.parts,
+            text_width,
+            layout.fence_width,
+            layout.max_fence_height,
+            typography,
+            content.syntax,
+        )
     }
 
     fn measure(
         ui: &Ui,
         parts: impl IntoIterator<Item = markdown::Part>,
         width: f32,
+        fence_width: f32,
+        max_fence_height: f32,
         typography: &Typography,
         syntax: syntax::Plan,
     ) -> Self {
-        let gap = (typography.leading() * typography.paragraph_gap).max(5.0);
-        let mut height = 0.0;
         let parts = parts
             .into_iter()
-            .enumerate()
             .map(
-                |(
-                    index,
-                    markdown::Part {
-                        mut job,
-                        links,
-                        code,
-                    },
-                )| {
-                    if index != 0 {
-                        height += gap;
-                    }
+                |markdown::Part {
+                     mut job,
+                     links,
+                     code,
+                 }| {
                     if code.is_some() {
-                        job.wrap.max_width = (width - 2.0 * PADDING).max(1.0);
+                        job.wrap.max_width = (fence_width - 2.0 * PADDING).max(1.0);
                     }
                     let galley = ui.painter().layout_job(job);
-                    let links = link_rects(&galley, links);
-                    let part = Part {
-                        top: height,
+                    Part {
+                        top: 0.0,
+                        links: link_rects(&galley, links),
                         galley,
-                        links,
-                        code: code.map(|code| CodePanel::new(ui, code, width, typography)),
-                    };
-                    height += part.height();
-                    part
+                        code: code.map(|code| CodePanel::new(ui, code, fence_width, typography)),
+                    }
                 },
             )
             .collect();
-        Self {
+        let mut body = Self {
             width,
-            height,
+            height: 0.0,
             syntax,
+            gap: (typography.leading() * typography.paragraph_gap).max(5.0),
+            fence_width,
+            max_fence_height,
             parts,
+        };
+        body.position_parts();
+        body
+    }
+
+    fn position_parts(&mut self) {
+        let mut height = 0.0;
+        for (index, part) in self.parts.iter_mut().enumerate() {
+            if index != 0 {
+                height += self.gap;
+            }
+            part.top = height;
+            height += part.height(self.max_fence_height);
         }
+        self.height = height;
+    }
+
+    pub(super) fn fit_fences(&mut self, max_fence_height: f32) -> f32 {
+        if self.max_fence_height == max_fence_height {
+            return 0.0;
+        }
+        let previous = self.height;
+        self.max_fence_height = max_fence_height;
+        self.position_parts();
+        self.height - previous
     }
 
     #[cfg(test)]
@@ -150,25 +188,30 @@ impl BodyLayout {
         for (index, part) in self.parts.iter().enumerate() {
             let id = id.with(index);
             let top = start + vec2(0.0, part.top);
-            let rect = Rect::from_min_size(top, vec2(self.width, part.height()));
-            if !ui.is_rect_visible(rect) {
+            let height = part.height(self.max_fence_height);
+            let width = if part.code.is_some() {
+                self.fence_width
+            } else {
+                self.width
+            };
+            let rect = Rect::from_min_size(top, vec2(width, height));
+            if width <= 0.0 || !ui.is_rect_visible(rect) {
                 continue;
             }
-            let text = if let Some(code) = &part.code {
+            if let Some(code) = &part.code {
                 if let Some(opened) = code.show(ui, id, rect, message) {
                     patch = Some(opened);
                 }
-                top + vec2(PADDING, HEADER)
-            } else {
-                top
-            };
+                part.show_code(ui, id, rect, height);
+                continue;
+            }
             ui.push_id(id, |ui| {
-                let rect = Rect::from_min_size(text, part.galley.size());
-                ui.put(rect, egui::Label::new(part.galley.clone()).selectable(true));
+                let rect = Rect::from_min_size(top, part.galley.size());
+                ui.put(rect, Label::new(part.galley.clone()).selectable(true));
             });
             for (index, (area, link)) in part.links.iter().enumerate() {
                 let response = ui.interact(
-                    area.translate(text.to_vec2()),
+                    area.translate(top.to_vec2()),
                     id.with(("link", index)),
                     egui::Sense::click(),
                 );
@@ -180,13 +223,46 @@ impl BodyLayout {
 }
 
 impl Part {
-    fn height(&self) -> f32 {
-        self.galley.size().y
-            + if self.code.is_some() {
-                HEADER + PADDING
-            } else {
-                0.0
-            }
+    fn height(&self, max_fence_height: f32) -> f32 {
+        let text_height = self.galley.size().y;
+        if self.code.is_none() {
+            return text_height;
+        }
+        // Keep one line usable when the pane is too short to fit the header
+        // and text within one third of its height.
+        let first_line = self
+            .galley
+            .rows
+            .first()
+            .map_or(0.0, |row| row.rect().height());
+        let chrome = HEADER + PADDING;
+        (chrome + text_height).min(max_fence_height.max(chrome + first_line))
+    }
+
+    fn show_code(&self, ui: &mut Ui, id: Id, panel: Rect, height: f32) {
+        let top = panel.min + vec2(PADDING, HEADER);
+        let label = Label::new(self.galley.clone()).selectable(true);
+        let chrome = HEADER + PADDING;
+        if height >= chrome + self.galley.size().y {
+            ui.push_id(id, |ui| {
+                ui.put(Rect::from_min_size(top, self.galley.size()), label);
+            });
+            return;
+        }
+
+        // Leave the right padding available to the floating scrollbar.
+        let text_height = height - chrome;
+        let rect = Rect::from_min_max(top, pos2(panel.right() - 1.0, top.y + text_height));
+        if ui.is_rect_visible(rect) {
+            let mut viewport = ui.new_child(UiBuilder::new().id_salt(id).max_rect(rect));
+            viewport.set_clip_rect(rect.intersect(ui.clip_rect()));
+            viewport.style_mut().spacing.scroll.dormant_handle_opacity = 0.35;
+            ScrollArea::vertical()
+                .max_height(text_height)
+                .min_scrolled_height(0.0)
+                .auto_shrink([false, false])
+                .show(&mut viewport, |ui| ui.add(label));
+        }
     }
 }
 
@@ -358,7 +434,15 @@ mod tests {
                             &typography,
                             &[],
                         );
-                        BodyLayout::measure(ui, content.parts, width, &typography, content.syntax)
+                        BodyLayout::measure(
+                            ui,
+                            content.parts,
+                            width,
+                            width,
+                            200.0,
+                            &typography,
+                            content.syntax,
+                        )
                     });
                     body.show(ui, Id::unique("fence"), origin, "message");
                 },
@@ -381,6 +465,7 @@ mod tests {
             panic!("expected one full-width code panel, got {panels:?}");
         };
         assert!(panel.height() > HEADER + 2.0 * typography.leading());
+        assert!(panel.height() < 200.0);
         let click = pos2(panel.right() - CONTROL * 0.5 - 6.0, panel.top() + 19.0);
         let button = |pressed| Event::PointerButton {
             pos: click,

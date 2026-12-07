@@ -8,6 +8,9 @@ use crate::app::Draft;
 use crate::icons::{Control, FormatIcon, Icon};
 use crate::theme::{BACKGROUND, BORDER, ERROR, MUTED, SURFACE, TEXT, caption, literal};
 
+/// Horizontal margin of the main composer's outer panel.
+pub(crate) const PANE_INSET: i8 = 19;
+
 pub(crate) enum Action {
     PickImage,
     Send,

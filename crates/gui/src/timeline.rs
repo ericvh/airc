@@ -23,6 +23,8 @@ pub(crate) struct Timeline {
     zone: TimeZone,
     offsets: Vec<f32>,
     width: f32,
+    fence_width: f32,
+    max_fence_height: f32,
     scale: f32,
     next_offset: Option<f32>,
     state: Option<egui::scroll_area::State>,
@@ -101,6 +103,8 @@ impl Default for Timeline {
             zone: TimeZone::system(),
             offsets: vec![0.0],
             width: 0.0,
+            fence_width: 0.0,
+            max_fence_height: 0.0,
             scale: 0.0,
             next_offset: None,
             state: None,
@@ -290,6 +294,8 @@ impl Timeline {
         let message = &page.items[index];
         let layout = RowLayout {
             width: self.width,
+            fence_width: self.fence_width,
+            max_fence_height: self.max_fence_height,
             channel: previews.map(|view| view.channel),
             continued: self.chronology[index].continued,
             zone: &self.zone,
@@ -427,16 +433,21 @@ impl Timeline {
         ui: &mut Ui,
         names: &HashMap<String, String>,
         can: Permissions,
+        composer_inset: i8,
         mut previews: Option<previews::View<'_>>,
     ) -> Option<Action> {
-        let width = ui.available_width().floor().max(160.0);
+        let pane_width = ui.available_width();
+        let width = pane_width.floor().max(160.0);
+        let fence_width = Row::fence_width(pane_width, composer_inset);
         let scale = ui.ctx().pixels_per_point();
-        if self.width != width || self.scale != scale {
+        if self.width != width || self.fence_width != fence_width || self.scale != scale {
             self.width = width;
+            self.fence_width = fence_width;
             self.scale = scale;
             self.invalidate_layout();
         }
         let viewport_height = ui.available_height();
+        self.max_fence_height = (viewport_height / 3.0).floor();
         if (self.at_end && self.jump.is_none()) || self.start_at_end {
             self.measure_end(ui, viewport_height, names, previews.as_ref());
         }
@@ -466,35 +477,6 @@ impl Timeline {
             let origin = ui.min_rect().min - vec2(0.0, shift);
             if shift != 0.0 {
                 correction = Some((viewport.top(), viewport.top() + shift));
-            }
-            if let Some(jump) = self.jump.as_ref() {
-                let max = (self.total() - viewport.height()).max(0.0);
-                let target = match jump {
-                    Jump::End => Some(max),
-                    Jump::Message(id) => self.page.as_ref().and_then(|page| {
-                        page.items
-                            .iter()
-                            .position(|item| item.id == *id)
-                            .map(|index| {
-                                ((self.row_top(index) + self.offsets[index + 1]
-                                    - viewport.height())
-                                    * 0.5)
-                                    .clamp(0.0, max)
-                            })
-                    }),
-                };
-                let remaining = target.unwrap_or(viewport.top()) - viewport.top();
-                let wheel = ui.rect_contains_pointer(ui.clip_rect())
-                    && ui.input(|input| {
-                        input.smooth_scroll_delta().y != 0.0 || input.is_scrolling()
-                    });
-                if remaining.abs() < 1.0 || wheel {
-                    if self.page.is_some() {
-                        self.jump = None;
-                    }
-                } else {
-                    ui.scroll_with_delta(vec2(0.0, -remaining));
-                }
             }
             ui.set_min_size(vec2(width, self.total()));
             let mut action = None;
@@ -533,6 +515,37 @@ impl Timeline {
                             .show(ui, rect, item, can, highlighted, previews.as_mut())
                             .or(action);
                     }
+                }
+            }
+            // Set the timeline's scroll delta after the nested fence areas
+            // have finished, so they cannot consume its jump.
+            if let Some(jump) = self.jump.as_ref() {
+                let max = (self.total() - viewport.height()).max(0.0);
+                let target = match jump {
+                    Jump::End => Some(max),
+                    Jump::Message(id) => self.page.as_ref().and_then(|page| {
+                        page.items
+                            .iter()
+                            .position(|item| item.id == *id)
+                            .map(|index| {
+                                ((self.row_top(index) + self.offsets[index + 1]
+                                    - viewport.height())
+                                    * 0.5)
+                                    .clamp(0.0, max)
+                            })
+                    }),
+                };
+                let remaining = target.unwrap_or(viewport.top()) - viewport.top();
+                let wheel = ui.rect_contains_pointer(ui.clip_rect())
+                    && ui.input(|input| {
+                        input.smooth_scroll_delta().y != 0.0 || input.is_scrolling()
+                    });
+                if remaining.abs() < 1.0 || wheel {
+                    if self.page.is_some() {
+                        self.jump = None;
+                    }
+                } else {
+                    ui.scroll_with_delta(vec2(0.0, -remaining));
                 }
             }
             action

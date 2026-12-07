@@ -4,6 +4,7 @@ use airc_daemon::api::Message;
 use egui::{Context, Event, Modifiers, MouseWheelUnit, RawInput, Rect, pos2, vec2};
 
 use super::*;
+use crate::composer;
 use crate::message::Permissions;
 use crate::theme;
 
@@ -84,6 +85,7 @@ fn draw(
                     ui,
                     &HashMap::new(),
                     WRITE,
+                    composer::PANE_INSET,
                     previews.as_deref_mut().map(|cache| previews::View {
                         cache,
                         channel: "test channel",
@@ -150,7 +152,7 @@ fn a_click_on_a_link_opens_its_web_address_and_nothing_else_does() {
             },
             |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    timeline.show(ui, &HashMap::new(), WRITE, None);
+                    timeline.show(ui, &HashMap::new(), WRITE, composer::PANE_INSET, None);
                 });
             },
         );
@@ -249,6 +251,8 @@ fn grouped_row_actions_reveal_for_pointer_and_keyboard_without_reflow() {
                         &HashMap::new(),
                         RowLayout {
                             width: 660.0,
+                            fence_width: 550.0,
+                            max_fence_height: 200.0,
                             continued: true,
                             zone: &TimeZone::UTC,
                             prior_syntax: None,
@@ -390,6 +394,130 @@ fn painted_at(
         .shapes
         .iter()
         .find_map(|clipped| find(&clipped.shape, needle))
+}
+
+#[test]
+fn fence_width_uses_the_messages_pane_and_respects_the_composer_edge() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    let mut page = fixture(1);
+    page.items[0].kind = "chat".into();
+    page.items[0].text = "Prose above the panel\n\n```\ncode line\n```".into();
+    timeline.accept(page);
+
+    for (width, inset) in [
+        (1200.0, composer::PANE_INSET),
+        (480.0, composer::PANE_INSET),
+        (340.0, 9),
+    ] {
+        let mut pane = Rect::NOTHING;
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 500.0))),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    pane = ui.available_rect_before_wrap();
+                    timeline.show(ui, &HashMap::new(), WRITE, inset, None);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        let panel = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == theme::SURFACE => Some(rect.rect),
+                _ => None,
+            })
+            .unwrap();
+        let composer_right = pane.right() - f32::from(inset);
+        let target = (0.9 * pane.width()).min(composer_right - panel.left());
+        assert!(panel.right() <= composer_right);
+        assert!((panel.width() - target).abs() < 1.0);
+        assert!(panel.width() > timeline.rows[&1].wrap_width());
+    }
+}
+
+#[test]
+fn a_long_fence_scrolls_within_one_third_of_the_messages_pane() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    timeline.reset(false);
+    let mut page = fixture(20);
+    let message = &mut page.items[0];
+    message.kind = "chat".into();
+    message.text = format!("```\n{}```", "Scrollable text\n".repeat(100));
+    timeline.accept(page);
+
+    let mut frame = 0;
+    let mut draw = |timeline: &mut Timeline, height, events| {
+        frame += 1;
+        let mut pane_height = 0.0;
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(780.0, height))),
+                time: Some(f64::from(frame) / 60.0),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    pane_height = ui.available_height();
+                    timeline.show(ui, &HashMap::new(), WRITE, composer::PANE_INSET, None);
+                });
+            },
+        );
+        let fence = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text().starts_with("Scrollable text") => {
+                Some((shape.clip_rect, text.pos.y))
+            }
+            _ => None,
+        });
+        output.textures_delta.clear();
+        (pane_height, fence)
+    };
+    let (pane_height, before) = draw(&mut timeline, 540.0, Vec::new());
+    let (clip, y) = before.unwrap();
+    let row_height = timeline.rows[&1].height;
+    assert!(clip.height() < pane_height / 3.0);
+    assert!(row_height < pane_height / 2.0);
+
+    draw(
+        &mut timeline,
+        540.0,
+        vec![
+            Event::PointerMoved(clip.center()),
+            Event::MouseWheel {
+                source: egui::MouseWheelSource::Unknown,
+                unit: MouseWheelUnit::Point,
+                delta: vec2(0.0, -110.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    let (_, after) = draw(&mut timeline, 540.0, Vec::new());
+    let (after_clip, after_y) = after.unwrap();
+    assert_eq!(after_clip, clip);
+    assert!(after_y < y, "the wheel must move the text inside the fence");
+    assert_eq!(timeline.state.unwrap().unclamped_offset().y, 0.0);
+
+    let (shorter_pane, resized) = draw(&mut timeline, 360.0, vec![Event::PointerGone]);
+    let (new_clip, _) = resized.unwrap();
+    assert!(new_clip.height() < shorter_pane / 3.0);
+    let row_shrink = row_height - timeline.rows[&1].height;
+    assert!((row_shrink - (pane_height - shorter_pane) / 3.0).abs() <= 1.0);
+
+    timeline.jump_to("message-12".into());
+    for _ in 0..40 {
+        draw(&mut timeline, 360.0, Vec::new());
+    }
+    assert!(timeline.jump.is_none());
+    assert!(timeline.state.unwrap().unclamped_offset().y > 0.0);
 }
 
 #[test]
@@ -607,7 +735,7 @@ fn a_profile_rename_refreshes_its_header_and_mentions_without_rebuilding_unrelat
 
     let frame = |timeline: &mut Timeline, names: &HashMap<String, String>| {
         let mut output = ctx.run_ui(RawInput::default(), |ui| {
-            timeline.show(ui, names, WRITE, None);
+            timeline.show(ui, names, WRITE, composer::PANE_INSET, None);
         });
         output.textures_delta.clear();
         output.shapes

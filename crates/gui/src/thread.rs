@@ -11,6 +11,8 @@ use crate::icons::Icon;
 use crate::timeline::Timeline;
 use crate::{composer, message, previews, theme};
 
+const COMPOSER_INSET: i8 = 9;
+
 pub(crate) struct Thread {
     pub key: ThreadKey,
     pub root: Option<String>,
@@ -141,7 +143,7 @@ impl Thread {
                 .show_separator_line(false)
                 // With the pane's own margin of 10 by 8, the margins of
                 // the main composer: 19 by 12.
-                .frame(theme::panel(theme::BACKGROUND, 9, 4))
+                .frame(theme::panel(theme::BACKGROUND, COMPOSER_INSET, 4))
                 .show(ui, |ui| {
                     let focus = self.focus && can_write && !pending;
                     if focus {
@@ -206,6 +208,7 @@ impl Thread {
                             .is_some_and(|channel| !channel.is_direct()),
                         unread: true,
                     },
+                    COMPOSER_INSET,
                     Some(previews::View {
                         cache,
                         channel: &self.key.stream.channel,

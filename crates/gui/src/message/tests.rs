@@ -35,6 +35,8 @@ fn a_forward_shows_its_original_once_it_is_read() {
     let names = HashMap::new();
     let options = RowLayout {
         width: 600.0,
+        fence_width: 480.0,
+        max_fence_height: 200.0,
         continued: false,
         zone: &TimeZone::UTC,
         prior_syntax: None,
@@ -147,6 +149,8 @@ fn a_saved_message_says_so_above_its_author() {
                 &HashMap::new(),
                 RowLayout {
                     width: 600.0,
+                    fence_width: 480.0,
+                    max_fence_height: 200.0,
                     continued: false,
                     zone: &TimeZone::UTC,
                     prior_syntax: None,

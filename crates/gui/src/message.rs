@@ -157,6 +157,8 @@ pub(crate) enum LayoutUpdate<'a> {
 pub(crate) struct RowLayout<'a> {
     pub channel: Option<&'a str>,
     pub width: f32,
+    pub fence_width: f32,
+    pub max_fence_height: f32,
     pub continued: bool,
     pub zone: &'a TimeZone,
     pub prior_syntax: Option<&'a crate::syntax::Plan>,
@@ -270,6 +272,15 @@ fn saved_layout(
 }
 
 impl Row {
+    /// Width of a fence starting at the message text and ending at or
+    /// before the composer edge.
+    pub(super) fn fence_width(pane_width: f32, composer_inset: i8) -> f32 {
+        (pane_width * 0.9)
+            .min(pane_width - TEXT_LEFT - f32::from(composer_inset))
+            .floor()
+            .max(0.0)
+    }
+
     fn attachment_width(width: f32, style: RowStyle) -> f32 {
         width
             - TEXT_LEFT
@@ -313,7 +324,7 @@ impl Row {
         let (author, at, header) = header_layout(ui, message, name, &typography, layout);
         let reference = message.refers_to.as_ref().map(|_| kind.reference_label());
         let card = matches!(presentation.style, RowStyle::Card);
-        // Every row wraps at the measure or the width available beside the toolbar.
+        // Prose wraps at the measure or the width available beside the toolbar.
         let text_width = typography.column(
             ui,
             (layout.width
@@ -431,10 +442,13 @@ impl Row {
     ) -> bool {
         let changed = std::mem::take(&mut self.stale);
         let body_changed = changed.body || self.body.syntax.changed();
-        if changed == StaleLayout::default() && !body_changed {
-            return false;
-        }
         let height = self.height;
+        if !body_changed {
+            self.height += self.body.fit_fences(layout.max_fence_height);
+        }
+        if changed == StaleLayout::default() && !body_changed {
+            return height != self.height;
+        }
         let typography = Typography::get(ui.ctx());
         let text_width = self.body.width;
         if body_changed {

@@ -205,7 +205,12 @@ The client checks `gui.yaml` before opening its window.
   the local time zone. Nearby messages open with the read cursor unchanged.
 - Fenced code has a panel in the timeline and thread pane, with a language
   label, wrapped monospaced text, and a **Copy code** button that keeps
-  tabs and line breaks. At startup the background worker loads the bundled
+  tabs and line breaks. The panel uses up to 90% of the messages pane's
+  width and stops at the composer's right edge. Long fenced blocks,
+  including diffs and fences without a language, scroll within a panel
+  capped at one third of the messages pane's height. In very short panes
+  the panel keeps room for its header and one line.
+  At startup the background worker loads the bundled
   grammars while idle and primes matching rules for Rust, Python, JavaScript,
   and JSON. It gives queued messages priority between grammars. The first
   block of each language gets extra time for grammar setup. Completed
