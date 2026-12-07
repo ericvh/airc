@@ -1,4 +1,5 @@
 use crate::common::{Party, items, pair, text};
+use airc_daemon::api::Request;
 use serde_json::{Value, json};
 
 #[test]
@@ -353,6 +354,50 @@ fn sub_identities_act_in_one_channel_and_survive_a_restart() {
     assert!(
         out.starts_with("Created sub-identity") && out.contains("--as"),
         "{out}"
+    );
+    alice.stop();
+    bob.stop();
+}
+
+#[test]
+fn a_helper_expires_on_both_daemons_and_its_message_stays_readable() {
+    let (mut alice, mut bob, channel) = pair(("expiry-a", "expiry-b"));
+    let grant = alice.json(&["sub", "create", &channel, "--ttl", "10"]);
+    let helper = text(&grant, "identity");
+    let body = "sent before expiry";
+    let sent = alice.json(&["--as", &helper, "message", "send", &channel, body]);
+    let id = text(&sent, "id");
+
+    let members = Request::ChannelMembers {
+        channel: channel.clone(),
+    };
+    bob.until_rpc(&members, |result| {
+        result["members"].as_array().unwrap().iter().any(|member| {
+            member["identity"] == helper && member["expires_ms"] == grant["expires_ms"]
+        })
+    });
+
+    bob.sees(&channel, &[body]);
+
+    alice.until_rpc(&Request::SubList, |result| result["subs"] == json!([]));
+    bob.until_rpc(&members, |result| {
+        let current = result["members"].as_array().unwrap();
+        current.len() == 2 && current.iter().all(|member| member["identity"] != helper)
+    });
+    assert_eq!(
+        alice.error(&["--as", &helper, "message", "send", &channel, "too late"]),
+        ("unknown_identity".into(), 1)
+    );
+    let retained = bob.json(&["message", "fetch", &channel, &id]);
+    assert_eq!(retained["author"], helper);
+    assert_eq!(retained["text"], body);
+
+    alice.stop();
+    alice.start();
+    assert_eq!(alice.json(&["sub", "list"])["subs"], json!([]));
+    assert_eq!(
+        alice.error(&["--as", &helper, "daemon", "status"]),
+        ("unknown_identity".into(), 1)
     );
     alice.stop();
     bob.stop();
