@@ -386,6 +386,45 @@ What it needs:
 - **Desktop client.** The menu on the separator, the date picker, and the jump. A date picker is not part of egui; choosing `egui_extras` adds a row to [dependencies.md](dependencies.md).
 - **Open question.** Whether the beginning means the first entry this identity can read or the first entry held: with history from its grant only, a member reads less than the stream holds.
 
+## Operators
+
+State: not started. Design agreed on 2026-12-07.
+
+An operator is a member with a role between writer and admin: `Reader` < `Writer` < `Operator` < `Admin`. It admits and removes ordinary members, as an operator of an IRC channel does, and cannot change who holds elevated roles. A channel can then hand day-to-day admission to several members, or to an agent, without handing over the channel.
+
+| Power | Operator | Stays with the admin |
+|---|---|---|
+| Admission | Grants `Reader` and `Writer` with history from the grant on; issues invitations with that history mode and answers their join requests | Granting `Operator` and `Admin`. Granting full history, at admission or later to a member an operator admitted |
+| Removal | Revokes readers, writers, and their sub-identities; writes the removal of an expired sub-identity of a reader, a writer, or itself | Revoking an operator or an admin, and anything about an admin's sub-identities. Creator and observer seats stay permanent |
+| Role change | Lowers a writer to reader and raises a reader to writer, by revoke and grant | Any change that involves `Operator` or `Admin` |
+| Keys | Writes `Rekey`: the epoch after a removal or a leave, and the answer to a key request | — |
+| Sub-channels | Creates, renames, describes, and archives | — |
+| Leases | Releases a lease another member holds | Arbiter and quorum settings; the electorate |
+| Mailbox | — | Enabling and disabling a mailbox endpoint |
+
+Consequences:
+
+- **Keys follow from the two requested powers.** A grant wraps keys to the subject and a removal needs a new key epoch, so an operator that could not write `Rekey` could do neither. An operator therefore answers key requests too, which adds nodes that can repair a wrap or create a missing epoch while no admin is connected.
+- **Sub-identities.** The rule "at most the issuer's role, and never admin" becomes "never operator or admin".
+- **Concurrent operations.** The existing resolution applies: a removal voids the concurrent grants of the removed author. An operator cannot remove an operator, so two elevated members removing each other remains a case among admins only.
+- **Stated KEM keys.** An operator states the KEM key of each member it admits. The limit "a dishonest admin" in [trust.md](trust.md) then covers operators, and the confirmation rules there apply unchanged.
+- **Format.** `Role` gains a value, which every stateless check of an ACL entry reads. This takes a new protocol version, under which existing channels are refused, and a journal upgrade step. The same version would refuse builds without the KEM confirmation rules and close the limit stated for them in [trust.md](trust.md).
+- **Order of work.** Node, daemon API (`grant --role operator`, `invite` by an operator), command line, MCP, desktop client (role in the member list, the admission and removal controls shown to operators), documents.
+
+Parts of the IRC operator that do not fit:
+
+- **Removing messages.** The log is append-only and has no redaction.
+- **Muting.** A member that may read but not write is a `Reader`; the role change above covers it. There is no separate voice flag.
+- **Bans.** A removal names a key. An owner removed under one key returns under another if it is admitted again; nothing in a channel refuses an owner.
+- **Topic.** A channel has a name fixed in its genesis; sub-channels carry descriptions, which an operator edits.
+
+Decided:
+
+- **Agents may hold the role**, when an admin grants it. An agent that acts on text in the channel could be led to remove members; the role bounds that to readers and writers.
+- **Nothing of an admin's is in an operator's reach.** An operator does not remove, lower, or otherwise restrict an admin, and does not remove or renew an admin's sub-identities. An entry by an operator that names an admin or an admin's sub-identity as its subject is invalid.
+- **History.** An operator grants history from the grant on. A grant by an operator that states full history is invalid, whether it admits the subject or names a current member. An admin grants full history, also to a member that an operator admitted: a later grant already raises history access to the greater of the two modes and wraps the earlier content keys (see [protocol.md](protocol.md#history-access-for-a-new-member)), so this takes no new rule.
+- **No limit on the number of operators.** The genesis carries no such field.
+
 ## Standing decisions
 
 | Decision | Current choice | Revisit |

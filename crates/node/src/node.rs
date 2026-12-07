@@ -62,6 +62,16 @@ pub enum Error {
     /// membership, or the KEM key of a recipient is unknown.
     #[error("no usable key")]
     NoKey,
+    /// A group channel records a KEM key for the identity that is not its
+    /// own. The identity writes nothing there: an entry would confirm the
+    /// key to the other members.
+    #[error("the channel records an encryption key for this identity that is not its own")]
+    WrongKey,
+    /// No group channel held here has an entry by the identity that
+    /// confirms the KEM key recorded for it, or two channels confirm
+    /// different keys.
+    #[error("the member has not confirmed its encryption key in a shared channel")]
+    UnconfirmedKey,
     /// The entry would exceed the channel's hop limit: it answers a chain
     /// of agent-authored entries that is already as long as allowed.
     #[error("hop limit reached")]
@@ -1012,15 +1022,15 @@ impl Node {
     /// Opens the direct channel with `to` and returns it. Writes nothing:
     /// the first entry `me` writes in the channel creates its key.
     ///
-    /// A channel that is not held yet is opened when `to` is a member of a
-    /// group channel held here, which is where its KEM key is read.
+    /// A channel that is not held yet is opened when `to` has confirmed
+    /// its KEM key in a group channel held here: see [`Node::kem_of`].
     pub fn direct(&mut self, me: &PublicKey, to: &PublicKey) -> crate::Result<ChannelId> {
         if !self.locals.contains_key(me) {
             return Err(Error::UnknownIdentity);
         }
         let channel = ChannelId::direct(me, to, &self.registry)?;
         if !self.channels.contains_key(&channel) {
-            self.kem_of(to).ok_or(Error::NoKey)?;
+            self.kem_of(to).ok_or(Error::UnconfirmedKey)?;
             self.channels.insert(
                 channel.clone(),
                 Channel::direct(channel.clone(), me.clone(), to.clone()),
@@ -1034,12 +1044,54 @@ impl Node {
         self.channels.get(channel)?.direct_peer(me).cloned()
     }
 
-    /// KEM key of a current member of a group channel held here.
+    /// The KEM key that `who` has confirmed as a current member of a group
+    /// channel held here.
+    ///
+    /// A member's KEM key is stated by whoever admitted it. It is confirmed
+    /// once the member has written an entry under that admission: an entry
+    /// signs the membership it was written under, and a node writes none
+    /// where the key recorded for its identity is not its own
+    /// ([`Error::WrongKey`]). A creator states its own key. `None` when no
+    /// channel confirms a key, and when two channels confirm different
+    /// ones.
     pub fn kem_of(&mut self, who: &PublicKey) -> Option<KemPublicKey> {
-        self.channels
-            .values_mut()
-            .filter(|channel| !channel.is_direct())
-            .find_map(|channel| channel.members().get(who).map(|m| m.kem_key.clone()))
+        let mut confirmed: Option<KemPublicKey> = None;
+        for channel in self.channels.values_mut() {
+            let Some(key) = channel.confirmed_kem(who) else {
+                continue;
+            };
+            if confirmed.as_ref().is_some_and(|held| *held != key) {
+                return None;
+            }
+            confirmed = Some(key);
+        }
+        confirmed
+    }
+
+    /// Refuses an entry of `me` under a membership that records a KEM key
+    /// for it other than its own.
+    fn own_key(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        auth: &[MsgId],
+    ) -> crate::Result<()> {
+        let own = &self
+            .locals
+            .get(me)
+            .ok_or(Error::UnknownIdentity)?
+            .kem_public;
+        let replica = self
+            .channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?;
+        if replica.is_direct() || auth.is_empty() {
+            return Ok(());
+        }
+        match replica.members_at(auth).get(me) {
+            Some(member) if member.kem_key != *own => Err(Error::WrongKey),
+            _ => Ok(()),
+        }
     }
 
     /// Creates the key of a direct channel unless `me` holds one. Without
@@ -1061,7 +1113,7 @@ impl Node {
         }
         let to_kem = match to_kem {
             Some(key) => key.clone(),
-            None => self.kem_of(to).ok_or(Error::NoKey)?,
+            None => self.kem_of(to).ok_or(Error::UnconfirmedKey)?,
         };
         let draft = self.draft(me, channel, false)?;
         let recipients = vec![
@@ -1111,6 +1163,10 @@ impl Node {
         if let Some(existing) = self.existing(me, channel, idem)? {
             return Ok(existing);
         }
+        // Named before the keys are looked for: a wrong key recorded for
+        // `me` is also why none may open.
+        let heads = self.replica(channel)?.acl_heads();
+        self.own_key(me, channel, &heads)?;
         if !matches!(body, Body::Acl(_))
             && let Some(to) = self.direct_peer(me, channel)
         {
@@ -1166,6 +1222,7 @@ impl Node {
                 });
         let version = body.version();
         let body = self.seal_body(me, channel, draft.seq, body)?;
+        self.own_key(me, channel, &draft.auth)?;
         let first = self.sign_entry(me, channel, draft, (version, body), idem, now_ms)?;
         let second = if let Some((sub, targets, mut draft)) = notice {
             let source = first.0.id.clone();
@@ -1288,6 +1345,7 @@ impl Node {
         idem: Option<IdemKey>,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        self.own_key(me, channel, &draft.auth)?;
         let signed = self.sign_entry(me, channel, draft, (body.version(), body), idem, now_ms)?;
         self.accept_local(channel, signed)
     }

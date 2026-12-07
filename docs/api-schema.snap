@@ -500,7 +500,7 @@ source: crates/cli/tests/cli.rs
         "type": "object"
       },
       {
-        "description": "Opens the direct channel with an identity and tracks it. Writes\nnothing: the first message sent in the channel creates its key. The\nidentity is a member of a group channel this daemon tracks, or the\nother member of a direct channel it tracks; any other is refused\nwith `no_key`. Result: [`Channel`].",
+        "description": "Opens the direct channel with an identity and tracks it. Writes\nnothing: the first message sent in the channel creates its key. The\nidentity is the other member of a direct channel this daemon tracks,\nor a member of a group channel it tracks that has confirmed its KEM\nkey there by writing an entry since its admission; any other is\nrefused with `no_key`. Result: [`Channel`].",
         "properties": {
           "identity": {
             "description": "Identity key of the other member.",
@@ -2983,7 +2983,7 @@ source: crates/cli/tests/cli.rs
         "description": "Why a request failed.",
         "properties": {
           "code": {
-            "description": "Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,\n`unknown_channel`, `ambiguous_channel`, `unknown_identity`, `sub_identity`,\n`sub_limit`, `rejected`, `not_synced`, `no_key`, `not_found`, `internal`.",
+            "description": "Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,\n`unknown_channel`, `ambiguous_channel`, `unknown_identity`, `sub_identity`,\n`sub_limit`, `rejected`, `not_synced`, `no_key`, `wrong_key`, `not_found`, `internal`.",
             "type": "string"
           },
           "message": {

@@ -111,7 +111,11 @@ reads versions other than its own. `daemon.yaml` has no such rule.
 - A click on a member's name, above a message or in the member list, opens
   the direct channel with that member and lists it under **Direct
   messages**. Nothing is sent until a message is written there; the other
-  member sees the channel when the first message arrives. A click on one's
+  member sees the channel when the first message arrives. A member that
+  has written nothing since it was admitted is refused with a notice: its
+  entries are what confirm its encryption key (see
+  [trust.md](trust.md)), and **New direct message** with its contact
+  token reaches it. A click on one's
   own name does nothing.
 - A click on a member's avatar, above a message or in the member list, or
   **Show profile** in the member row's menu, opens the member's profile in
@@ -304,7 +308,9 @@ with it show it. It is read again when the daemon reports a change.
 - **Identity** and **Owner key** copy the full keys. **Message** opens the
   direct channel; it is absent when the participant is a member of no
   shared channel and no direct channel is open, because the daemon opens a
-  direct channel only with a member of a shared group channel.
+  direct channel only with a member of a shared group channel. For a
+  member that has not confirmed its encryption key the click is refused
+  with a notice.
 - Nothing shows whether a participant is connected.
 - What the pane withholds remains readable elsewhere: membership records are
   not encrypted, and the command line and MCP list the members of any
