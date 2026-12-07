@@ -347,6 +347,17 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let incoming = send_mention(&owner_api, "Can you check this build?", Some(sub.clone()));
     reader.click_control(Id::unique("rail-activity"));
     reader.until("Mention in a sub-channel");
+    reader.wait_for("Activity context below the message preview", |reader| {
+        let (_, preview) = reader
+            .labels
+            .iter()
+            .find(|(text, _)| text == "Mention in a sub-channel")?;
+        let (_, context) = reader
+            .labels
+            .iter()
+            .find(|(text, _)| text.starts_with("Mention · #Release workflow"))?;
+        (context.y > preview.y).then_some(())
+    });
     let activity: api::ActivityPage = observer_api
         .call_as(&Request::ActivityList {
             kind: Some(api::ActivityKind::Mention),

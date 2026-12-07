@@ -11,7 +11,6 @@ pub(crate) enum Icon {
     Home,
     Direct,
     Unread,
-    Mention,
     Bookmark,
     Compose,
     Join,
@@ -127,15 +126,6 @@ impl Icon {
                     (16., 14.),
                     (21., 14.),
                 ]);
-            }
-            Self::Mention => {
-                painter.text(
-                    center,
-                    Align2::CENTER_CENTER,
-                    "@",
-                    FontId::proportional(size),
-                    color,
-                );
             }
             Self::Join => {
                 // A doorway with an arrow going in.

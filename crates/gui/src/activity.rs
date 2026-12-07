@@ -6,16 +6,21 @@ use airc_daemon::api::{
     ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Channel, Request,
 };
 use airc_daemon::client::Error;
-use egui::{Align2, FontId, Id, Pos2, Rect, ScrollArea, Sense, TextureHandle, Ui, vec2};
+use egui::{Color32, FontId, Id, Pos2, Rect, ScrollArea, Sense, TextureHandle, Ui, pos2, vec2};
 use jiff::tz::TimeZone;
 
 use crate::{
     daemon::{AvatarRequest, Target},
     discovery::location,
-    icons::Icon,
-    people,
-    theme::{self, ACCENT, ERROR, MUTED, SELECTED, TEXT, caption, literal, short},
+    emoji, people,
+    theme::{self, ACCENT, ERROR, HOVER, MUTED, SELECTED, TEXT, caption, literal, short},
 };
+
+const ROW_HEIGHT: f32 = 58.0;
+const ROW_INSET: f32 = 8.0;
+const AVATAR_SIZE: f32 = 26.0;
+const TEXT_INSET: f32 = ROW_INSET + AVATAR_SIZE + 10.0;
+const REACTION_SIZE: f32 = 13.0;
 
 const TABS: [(Option<ActivityKind>, &str); 6] = [
     (None, "All"),
@@ -84,8 +89,9 @@ pub(crate) struct Feed {
 
 struct Row {
     item: ActivityItem,
-    location: String,
+    context: String,
     preview: String,
+    reaction: Option<String>,
     date: String,
     time: String,
 }
@@ -261,10 +267,17 @@ impl Feed {
             .id_salt(("activity-results", self.pages.last().map(|at| &at.event)))
             .max_height((ui.available_height() - 34.0).max(56.0))
             .auto_shrink([false, false])
-            .show_rows(ui, 62.0, self.entries.len(), |ui, range| {
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 let mut action = None;
-                for index in range {
-                    let row = &self.entries[index];
+                for (index, row) in self.entries.iter().enumerate() {
+                    if index == 0 || self.entries[index - 1].date != row.date {
+                        day_heading(ui, &row.date);
+                    }
+                    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ROW_HEIGHT));
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
                     if let Some(faces) = faces
                         && let Some(avatar) = &row.item.avatar
                         && !faces.contains_key(&avatar.token)
@@ -275,8 +288,7 @@ impl Feed {
                             token: avatar.token.clone(),
                         });
                     }
-                    let starts_day = index == 0 || self.entries[index - 1].date != row.date;
-                    if row.show(ui, names, faces, starts_day, !jumping) {
+                    if row.show(ui, rect, names, faces, !jumping) {
                         action = Some(Target {
                             channel: row.item.target.channel.clone(),
                             message: row.item.target.message.clone(),
@@ -314,26 +326,32 @@ impl Row {
             .sub_path
             .as_deref()
             .or(item.target.sub.as_deref().map(short));
-        let location = match item.kind {
-            ActivityKind::Direct => "Direct".to_owned(),
-            ActivityKind::Thread => {
-                format!(
-                    "{} · thread",
-                    location(channels, dms, &item.target.channel, sub)
-                )
-            }
-            _ => location(channels, dms, &item.target.channel, sub),
+        let kind = match item.kind {
+            ActivityKind::Direct => "Direct message",
+            ActivityKind::Mention => "Mention",
+            ActivityKind::Thread => "Thread reply",
+            ActivityKind::Task => "Task update",
+            ActivityKind::Reaction => "Reaction",
         };
-        let preview = item.reaction.as_ref().map_or_else(
-            || literal(&item.target.preview, false),
-            |group| {
-                format!(
-                    "{} · {}",
-                    literal(&group.emoji, false),
-                    literal(&item.target.preview, false)
-                )
-            },
-        );
+        let event = item
+            .reaction
+            .as_ref()
+            .filter(|group| group.count > 1)
+            .map_or_else(
+                || kind.to_owned(),
+                |group| format!("{} reactions", group.count),
+            );
+        let context = if item.kind == ActivityKind::Direct {
+            event
+        } else {
+            let location = location(channels, dms, &item.target.channel, sub);
+            format!("{event} · {}", literal(&location, false))
+        };
+        let preview = literal(&item.target.preview, false);
+        let reaction = item
+            .reaction
+            .as_ref()
+            .map(|group| literal(&group.emoji, false));
         let (date, time) = theme::timestamp(item.cursor.timestamp_ms)
             .map(|at| at.to_zoned_datetime(zone.clone()))
             .map_or_else(
@@ -347,8 +365,9 @@ impl Row {
             );
         Self {
             item,
-            location,
+            context,
             preview,
+            reaction,
             date,
             time,
         }
@@ -357,24 +376,11 @@ impl Row {
     fn show(
         &self,
         ui: &mut Ui,
+        rect: Rect,
         names: &HashMap<String, String>,
         faces: Option<&HashMap<String, TextureHandle>>,
-        starts_day: bool,
         enabled: bool,
     ) -> bool {
-        let (_, cell) = ui.allocate_space(vec2(ui.available_width(), 62.0));
-        if starts_day {
-            ui.painter().text(
-                cell.left_top() + vec2(7.0, 0.0),
-                Align2::LEFT_TOP,
-                &self.date,
-                FontId::proportional(11.0),
-                MUTED,
-            );
-            ui.painter()
-                .hline(cell.x_range(), cell.top() + 15.0, (1.0, theme::BORDER));
-        }
-        let rect = Rect::from_min_max(cell.min + vec2(0.0, 17.0), cell.max);
         let response = ui.interact(
             rect,
             Id::unique(("activity-results", self.item.cursor.event.as_str())),
@@ -406,22 +412,25 @@ impl Row {
             };
             author_label.push_str(&format!(" · {relation} {}", literal(owner, false)));
         }
-        if let Some(group) = self.item.reaction.as_ref().filter(|group| group.count > 1) {
-            author_label.push_str(&format!(" + {}", group.count - 1));
-        }
         response.widget_info(|| {
+            let unread = if self.item.unread { "Unread · " } else { "" };
+            let reaction = self
+                .reaction
+                .as_ref()
+                .map_or_else(String::new, |emoji| format!("{emoji} "));
             egui::WidgetInfo::labeled(
                 egui::Role::Button,
                 enabled,
-                format!("{author_label} · {} · {}", self.location, self.preview),
+                format!(
+                    "{unread}{author_label} · {reaction}{} · {}",
+                    self.context, self.preview
+                ),
             )
         });
-        if response.hovered() || response.has_focus() {
+        if response.has_focus() {
             ui.painter().rect_filled(rect, 6.0, SELECTED);
-        }
-        if self.item.unread {
-            ui.painter()
-                .circle_filled(rect.left_center() + vec2(5.0, 0.0), 2.4, ACCENT);
+        } else if response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, HOVER);
         }
         let face = self
             .item
@@ -431,56 +440,90 @@ impl Row {
         let safe_name = name.map(|name| literal(name, false));
         people::paint(
             ui,
-            Rect::from_center_size(rect.left_center() + vec2(26.0, 0.0), vec2(26.0, 26.0)),
+            Rect::from_min_size(
+                rect.min + vec2(ROW_INSET, 8.0),
+                vec2(AVATAR_SIZE, AVATAR_SIZE),
+            ),
             face,
             author,
             safe_name.as_deref(),
         );
-        let icon = match self.item.kind {
-            ActivityKind::Direct => Icon::Direct,
-            ActivityKind::Mention => Icon::Mention,
-            ActivityKind::Thread => Icon::Reply,
-            ActivityKind::Task => Icon::Check,
-            ActivityKind::Reaction => Icon::React,
-        };
-        icon.paint(
-            ui.painter(),
-            rect.left_center() + vec2(52.0, 8.0),
-            14.0,
-            MUTED,
-        );
-        let start = rect.min + vec2(64.0, 3.0);
-        let main_width = (rect.width() - 64.0).max(0.0);
-        let tail_width = (main_width * 0.44).min(220.0);
-        let meta = format!("{} · {}", self.location, self.time);
-        paint(
-            ui,
-            start,
-            &author_label,
-            main_width - tail_width - 8.0,
-            TEXT,
-        );
-        let galley = theme::single_line(ui, &meta, FontId::proportional(11.0), MUTED, tail_width);
-        ui.painter().galley(
-            Pos2::new(rect.right() - galley.size().x - 5.0, start.y),
-            galley,
-            MUTED,
-        );
-        paint(
-            ui,
-            start + vec2(0.0, 18.0),
-            &self.preview,
-            main_width - 5.0,
-            TEXT,
-        );
+        self.paint_text(ui, rect, &author_label);
         response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(&self.preview)
             .clicked()
     }
+
+    fn paint_text(&self, ui: &Ui, rect: Rect, author: &str) {
+        let left = rect.left() + TEXT_INSET;
+        let right = rect.right() - ROW_INSET;
+        let width = right - left;
+        let top = rect.top() + 6.0;
+        let small = FontId::proportional(11.0);
+        let time = theme::single_line(ui, &self.time, small.clone(), MUTED, width * 0.5);
+        let time_left = right - time.size().x;
+        ui.painter().galley(pos2(time_left, top + 1.0), time, MUTED);
+        let name_end = if self.item.unread {
+            ui.painter()
+                .circle_filled(pos2(time_left - 7.0, top + 7.0), 2.5, ACCENT);
+            time_left - 15.0
+        } else if self.time.is_empty() {
+            right
+        } else {
+            time_left - 8.0
+        };
+        paint(
+            ui,
+            pos2(left, top),
+            author,
+            FontId::new(13.0, theme::bold_family()),
+            TEXT,
+            name_end - left,
+        );
+        paint(
+            ui,
+            pos2(left, rect.top() + 22.0),
+            &self.preview,
+            FontId::proportional(12.5),
+            TEXT,
+            width,
+        );
+        let mut context = pos2(left, rect.top() + 40.0);
+        if let Some(value) = &self.reaction {
+            let mark = Rect::from_min_size(context, vec2(REACTION_SIZE, REACTION_SIZE));
+            emoji::paint(ui, mark, value, MUTED);
+            context.x += REACTION_SIZE + 5.0;
+        }
+        paint(ui, context, &self.context, small, MUTED, right - context.x);
+    }
 }
 
-fn paint(ui: &Ui, start: Pos2, text: &str, width: f32, color: egui::Color32) {
-    let galley = theme::single_line(ui, text, FontId::proportional(12.0), color, width.max(1.0));
+fn day_heading(ui: &mut Ui, date: &str) {
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 21.0));
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let date = theme::single_line(
+        ui,
+        date,
+        FontId::proportional(11.0),
+        MUTED,
+        rect.width() - 2.0 * ROW_INSET,
+    );
+    let left = rect.left() + ROW_INSET;
+    let line_start = left + date.size().x + 12.0;
+    let line_end = rect.right() - ROW_INSET;
+    let center = rect.center().y;
+    if line_start < line_end {
+        ui.painter()
+            .hline(line_start..=line_end, center, (1.0, theme::BORDER));
+    }
+    ui.painter()
+        .galley(pos2(left, center - date.size().y / 2.0), date, MUTED);
+}
+
+fn paint(ui: &Ui, start: Pos2, text: &str, font: FontId, color: Color32, width: f32) {
+    let galley = theme::single_line(ui, text, font, color, width);
     ui.painter().galley(start, galley, color);
 }

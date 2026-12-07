@@ -232,8 +232,10 @@ The client checks `gui.yaml` before opening its window.
   groups direct messages, mentions, watched replies, task and
   lease updates, votes awaiting your ballot, and reactions. Filter by kind,
   **Unread only**, or search the text, and use **Older** and **Newer** to
-  page through the list. The rail badge includes unread reactions. Open an
-  item to show its message with nearby history and mark that item seen.
+  page through the list. Rows show the event and channel below the
+  preview, with an unread dot beside the time. The rail badge includes
+  unread reactions. Open an item to see its message and nearby history
+  and mark the item seen.
   The pane stays open while you read the message. A watched reply opens
   its thread in that side pane. At the narrowest layouts, Activity uses
   the area beside the rail and selecting a row brings the conversation
