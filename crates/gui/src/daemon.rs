@@ -10,7 +10,7 @@ use airc_daemon::{
 };
 use serde::Deserialize;
 
-use crate::{attachment, people, previews};
+use crate::{attachment, people, person, previews};
 
 pub(crate) const PAGE_SIZE: usize = 80;
 
@@ -106,6 +106,8 @@ pub(crate) enum Watch {
     Thread(ThreadKey),
     Detail(String, Detail),
     Mentions,
+    /// The profile of a participant.
+    Person(String),
 }
 
 /// One watched view: a worker holds at most one watch per slot.
@@ -117,6 +119,7 @@ pub(crate) enum Slot {
     Thread,
     Detail,
     Mentions,
+    Person,
 }
 
 pub(crate) enum Query {
@@ -168,6 +171,7 @@ pub(crate) enum Event {
     Search(u64, Result<api::SearchResults, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
     Mentions(Result<api::MentionResults, Error>),
+    Person(String, Result<Box<person::Profile>, Error>),
     MentionRead(String, Result<(), Error>),
     Preview(
         previews::Key,
@@ -326,6 +330,7 @@ enum Answer {
     Thread(Box<api::ThreadPage>),
     Detail(Details),
     Mentions(api::MentionResults),
+    Person(Box<person::Profile>),
 }
 
 impl Watch {
@@ -348,6 +353,7 @@ impl Watch {
                 Self::Mentions => {
                     Answer::Mentions(client.call_as(&Request::MessageMentions { limit: Some(60) })?)
                 }
+                Self::Person(identity) => Answer::Person(Box::new(person::read(client, identity)?)),
             })
         })
     }
@@ -369,6 +375,7 @@ impl Watch {
             Self::Thread(key) => Event::Thread(key.clone(), take!(Thread)),
             Self::Detail(channel, detail) => Event::Detail(channel.clone(), *detail, take!(Detail)),
             Self::Mentions => Event::Mentions(take!(Mentions)),
+            Self::Person(identity) => Event::Person(identity.clone(), take!(Person)),
         }
     }
 }

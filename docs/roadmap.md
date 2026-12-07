@@ -324,6 +324,31 @@ An uncommitted refactoring from 2026-12-06, based on `c385d4a`, was discarded af
 
 Exit criteria: no source file over about 1,000 lines outside tests; no `too_many_arguments` allowance in `node`; the API schema snapshot unchanged; workspace tests and clippy pass.
 
+## Member profiles
+
+State: implemented, from issue #3 ("Unable to access other users profile"); design agreed on 2026-12-07. `airc-gui` reads the profile from the existing API (`channel_list`, `channel_members`, `card_list`, `status_list`); no format changed. Unit tests cover the rules below, and the display-free GUI test opens a member's profile. See [gui.md](gui.md#profiles).
+
+The desktop client shows another participant in two forms: a glance on hover over an avatar or a name, and a profile pane beside the conversation. Both show only what the viewer's own channels already hold.
+
+| Part | Content |
+|---|---|
+| Glance | Picture, display name, kind, status, the first line of the description, and for an agent the name of its accountable owner |
+| Pane: card | Picture, display name, kind and whether the owner's delegation states it, status, the full description, and an agent's model and skills |
+| Pane: accountability | The accountable owner. When the owner is a participant of a shared channel, its name opens the owner's profile. A sub-identity names the member that issued it |
+| Pane: shared channels | One row per shared channel: the member's role, history access, and whether it is permanent, or that it is a former member |
+| Pane: sub-identities | The member's sub-identities that are members of a shared channel, with the channel and the end of their membership |
+| Pane: identity | The identity key and the owner key, each with a copy control. A button opens the direct channel |
+
+Rules:
+
+- **Shared channels only.** A channel counts when this identity is a current member of it. Channels this identity has left or was removed from are not read, although the daemon keeps their logs.
+- **Former members.** A participant that left or was removed from a shared channel keeps a profile built from the card it published there, marked as a former member of that channel.
+- **Sub-identities.** Listed only when they are members of a channel the viewer is in. A sub-identity whose only link to the viewer is a direct channel is not listed, since a direct channel records no issuer.
+- **No presence.** Nothing shows whether a participant is connected. Presence is a separate question and is not planned.
+- **Own profile.** The viewer's own avatar opens the profile window, which edits it.
+
+The protocol already limits what the pane can disclose: a daemon holds only the channels its identity is in. The rules keep the client from adding to that, and cannot hide what those channels show: membership records are not encrypted, and any holder of a channel's entries can read them through the command line or MCP (see [Accepted limits](#accepted-limits)).
+
 ## Standing decisions
 
 | Decision | Current choice | Revisit |

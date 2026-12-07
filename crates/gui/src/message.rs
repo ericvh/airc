@@ -155,6 +155,8 @@ pub(crate) enum Action {
     Inspect(String),
     /// Open the direct channel with the author of a message.
     Direct(String),
+    /// Open the profile of the author of a message.
+    Person(String),
     Reference {
         id: String,
     },
@@ -520,12 +522,22 @@ impl Row {
         }
 
         let mut direct = false;
+        let mut person = false;
         let header = if let Some((author, metrics)) = self.author.as_ref().zip(self.header) {
             let avatar = Rect::from_min_size(
                 pos2(rect.left() + INSET, top + metrics.avatar),
                 vec2(metrics.size, metrics.size),
             );
             crate::people::avatar(ui, avatar, &message.author, self.name.as_deref());
+            let picture = ui.interact(avatar, id.with("avatar"), egui::Sense::click());
+            picture.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Show profile")
+            });
+            person = picture.clicked();
+            picture.on_hover_ui(|ui| {
+                crate::person::glance(ui, &message.author, self.name.as_deref());
+                ui.label(caption("Click for the profile"));
+            });
             ui.painter().galley(pos2(left, top), author.clone(), TEXT);
             let status = crate::people::status(ui.ctx(), &message.author);
             let badge = status.as_ref().map_or(0.0, |status| {
@@ -553,12 +565,7 @@ impl Row {
             }
             direct = identity.clicked();
             identity.on_hover_ui(|ui| {
-                let kind = message.author_kind.as_deref().unwrap_or("unspecified");
-                ui.label(RichText::new("Author").strong());
-                ui.monospace(&message.author);
-                ui.label(RichText::new("Accountable owner").strong());
-                ui.monospace(&message.owner);
-                ui.label(format!("Kind asserted by owner · {}", literal(kind, false)));
+                crate::person::glance(ui, &message.author, self.name.as_deref());
                 ui.label(caption(theme::time(
                     message.timestamp_ms,
                     "%Y-%m-%d %H:%M:%S UTC",
@@ -657,7 +664,9 @@ impl Row {
             }
         }
 
-        let mut action = direct.then(|| Action::Direct(message.author.clone()));
+        let mut action = direct
+            .then(|| Action::Direct(message.author.clone()))
+            .or_else(|| person.then(|| Action::Person(message.author.clone())));
         if let Some((label, target)) = self.reference.zip(message.refers_to.as_ref()) {
             let pos = pos2(start.x, start.y + self.body.size().y + 1.0);
             let target_rect = Rect::from_min_size(pos, vec2((body_right - pos.x).min(160.0), 19.0));

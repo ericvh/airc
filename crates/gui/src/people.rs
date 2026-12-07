@@ -26,6 +26,8 @@ const MAX_RECEIVED_SIDE: u32 = 1024;
 pub(crate) struct People {
     pub faces: HashMap<String, TextureHandle>,
     pub statuses: HashMap<String, StatusText>,
+    /// What a glance shows of each participant beyond picture and status.
+    pub glances: HashMap<String, crate::person::Glance>,
 }
 
 impl People {

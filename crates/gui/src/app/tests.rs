@@ -677,7 +677,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         .call_as(&Request::ContractDeclare {
             channel: channel.clone(),
             name: "Release gate".to_owned(),
-            arbiter: owner_status.identity,
+            arbiter: owner_status.identity.clone(),
             lease_ms: 120_000,
             slots: 1,
             margin_ms: 0,
@@ -709,6 +709,31 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.click("Members");
     screen.until("Permanent observer");
     let agent = agent_key.to_string();
+    screen.until(short(&agent));
+
+    // The member's menu opens its profile, built from the channels both
+    // are in: the agent's owner is this identity, which is a member here.
+    screen.click_control(Id::unique(("member-options", Some(agent.as_str()))));
+    screen.click("Show profile");
+    screen.until("Channels you share");
+    screen.until("# Release workflow");
+    screen.until("Accountable owner");
+    screen.until("Delegated as agent");
+    let profile = screen.wait_for("the agent's profile", |screen| {
+        screen.chat.app.person.as_ref()?.profile.clone()
+    });
+    assert_eq!(profile.identity, agent);
+    assert_eq!(profile.owner, owner_status.identity);
+    assert!(profile.owner_link.is_some());
+    assert_eq!(profile.channels.len(), 1);
+    assert!(profile.channels[0].member.is_some());
+    // Opening the details again closes the profile.
+    screen.click_control(Id::unique("conversation-details"));
+    assert!(screen.chat.app.person.is_none());
+    if !screen.chat.app.details_open {
+        screen.click_control(Id::unique("conversation-details"));
+    }
+    screen.click("Members");
     screen.until(short(&agent));
 
     // A member's name opens the direct channel with it. The channel is

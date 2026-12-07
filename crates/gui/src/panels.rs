@@ -578,6 +578,8 @@ pub(crate) enum InfoAction {
     Inspect(String, String),
     /// Open the direct channel with an identity, shown under a name.
     Direct(String, String),
+    /// Open the profile of an identity.
+    Person(String),
 }
 
 impl Inspector {
@@ -704,6 +706,21 @@ impl Inspector {
                             if let Some(emoji) = emoji {
                                 crate::people::status_badge(ui, placed.avatar, emoji);
                             }
+                            let picture = ui.interact(
+                                placed.avatar,
+                                ui.scope_id().with("avatar"),
+                                Sense::click(),
+                            );
+                            picture.widget_info(|| {
+                                WidgetInfo::labeled(Role::Button, true, "Show profile")
+                            });
+                            if picture.clicked() {
+                                action = Some(InfoAction::Person(identity.clone()));
+                            }
+                            picture.on_hover_ui(|ui| {
+                                crate::person::glance(ui, identity, name.as_deref());
+                                ui.label(caption("Click for the profile"));
+                            });
                         }
                         let title = ui
                             .interact(placed.title, ui.scope_id().with("title"), Sense::click())
@@ -737,10 +754,10 @@ impl Inspector {
                                 |ui| {
                                     let id = Id::unique(("member-options", row.copy.as_deref()));
                                     Icon::More.menu(ui, id, "Member actions", reveal, |ui| {
-                                        if row.direct.is_some()
-                                            && ui.button("Show details").clicked()
+                                        if let Some((identity, _, _)) = &row.person
+                                            && ui.button("Show profile").clicked()
                                         {
-                                            action = Some(inspect());
+                                            action = Some(InfoAction::Person(identity.clone()));
                                             ui.close();
                                         }
                                         if let Some(key) = &row.copy

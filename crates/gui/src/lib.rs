@@ -13,6 +13,7 @@ mod markdown;
 mod message;
 mod panels;
 mod people;
+mod person;
 pub mod preferences;
 mod previews;
 mod profile;

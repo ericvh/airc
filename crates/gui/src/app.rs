@@ -20,6 +20,7 @@ use crate::identifiers;
 use crate::message;
 use crate::panels::{self, InfoAction, Inspector, NavAction, RailAction, Scope, Sidebar};
 use crate::people::{self, People};
+use crate::person::{self, PaneAction as PersonAction, PersonView};
 use crate::preferences::Preferences;
 use crate::previews;
 use crate::profile::{self, ProfileAction, ProfilePane};
@@ -56,6 +57,7 @@ pub struct Chat {
     lookup_serial: u64,
     mentions_poll: Poll,
     thread_poll: Poll,
+    person_poll: Poll,
 }
 
 #[derive(Default)]
@@ -95,6 +97,8 @@ struct App {
     ack_retry: Option<Instant>,
     note: Option<(String, bool)>,
     profile: Option<ProfilePane>,
+    /// The profile pane of another participant, while it is open.
+    person: Option<PersonView>,
     /// The daemon window, while it is open.
     daemon: Option<DaemonPane>,
     /// Avatar textures by token, and the tokens asked for.
@@ -204,6 +208,7 @@ impl Chat {
             lookup_serial: 0,
             mentions_poll: Poll::default(),
             thread_poll: Poll::default(),
+            person_poll: Poll::default(),
         }
     }
 
@@ -233,14 +238,24 @@ impl Chat {
         let width = ctx.content_rect().width();
         self.left_navigation(ui, width, &mut actions);
         let wide_inspector = width >= 1020.0;
-        if self.app.thread.is_some() && width >= 900.0 {
+        let person = self.app.person.is_some();
+        if person && width >= 900.0 {
+            Panel::right("person")
+                .exact_size(300.0)
+                .resizable(false)
+                .frame(theme::panel(SIDEBAR, 13, 12))
+                .show(ui, |ui| self.person_pane(ui, &mut actions));
+        }
+        // The profile pane takes the place of the thread and the details
+        // while it is open.
+        if !person && self.app.thread.is_some() && width >= 900.0 {
             Panel::right("conversation-thread")
                 .default_size((width * 0.32).clamp(320.0, 410.0))
                 .size_range(300.0..=width * 0.5)
                 .frame(theme::panel(BACKGROUND, 10, 8))
                 .show(ui, |ui| self.thread_panel(ui, &mut actions));
         }
-        if self.app.thread.is_none() && self.app.details_open && wide_inspector {
+        if !person && self.app.thread.is_none() && self.app.details_open && wide_inspector {
             Panel::right("details")
                 .exact_size(275.0)
                 .resizable(false)
@@ -252,7 +267,16 @@ impl Chat {
             .show(ui, |ui| {
                 self.conversation(ui, &mut actions);
             });
-        if self.app.thread.is_some() && width < 900.0 {
+        if person && width < 900.0 {
+            egui::Window::new("Profile")
+                .id(Id::unique("floating-person"))
+                .title_bar(false)
+                .default_width(300.0)
+                .default_height((ctx.content_rect().height() - 96.0).max(360.0))
+                .anchor(egui::Align2::RIGHT_TOP, [-12.0, 50.0])
+                .show(ctx, |ui| self.person_pane(ui, &mut actions));
+        }
+        if !person && self.app.thread.is_some() && width < 900.0 {
             egui::Window::new("Thread")
                 .id(Id::unique("floating-thread"))
                 .title_bar(false)
@@ -261,7 +285,7 @@ impl Chat {
                 .anchor(egui::Align2::RIGHT_TOP, [-12.0, 50.0])
                 .show(ctx, |ui| self.thread_panel(ui, &mut actions));
         }
-        if self.app.thread.is_none() && self.app.details_open && !wide_inspector {
+        if !person && self.app.thread.is_none() && self.app.details_open && !wide_inspector {
             egui::Window::new("Channel details")
                 .id(Id::unique("floating-inspector"))
                 .title_bar(false)
@@ -417,6 +441,16 @@ impl Chat {
             &worker.commands,
             Slot::Group,
             group.clone().map(Watch::Group),
+            GROUP_REFRESH,
+        );
+        self.person_poll.watch(
+            &worker.lookups,
+            Slot::Person,
+            self.app
+                .person
+                .as_ref()
+                .filter(|_| online)
+                .map(|view| Watch::Person(view.identity.clone())),
             GROUP_REFRESH,
         );
         let tab = self.app.inspector.tab;
@@ -618,6 +652,24 @@ impl Chat {
                     }
                 }
             }
+            Event::Person(identity, result) => {
+                self.person_poll.busy = false;
+                if let Some(view) = self
+                    .app
+                    .person
+                    .as_mut()
+                    .filter(|view| view.identity == identity)
+                {
+                    match result {
+                        Ok(profile) => {
+                            view.error = None;
+                            view.profile = Some(*profile);
+                        }
+                        Err(error) => view.error = Some(error_text(&error)),
+                    }
+                    self.request_person_face();
+                }
+            }
             Event::Write(result) => self.finish_write(result),
             Event::Avatar(token, face) => {
                 if let Some(face) = face {
@@ -788,6 +840,68 @@ impl Chat {
         self.app.note = None;
         self.app.page_error = None;
         self.page_poll.invalidate();
+    }
+
+    /// Opens the profile pane of `identity`, or the profile window for this
+    /// identity's own.
+    fn open_person(&mut self, identity: String) {
+        let Some(workspace) = &self.app.workspace else {
+            return;
+        };
+        if workspace.identity.identity == identity {
+            let tab = profile::Tab::Profile;
+            self.app.profile = Some(ProfilePane::new(workspace, tab));
+            return;
+        }
+        if self.app.person.as_ref().map(|view| &view.identity) != Some(&identity) {
+            self.app.person = Some(PersonView::new(identity));
+        }
+        self.person_poll.invalidate();
+    }
+
+    /// Asks for the picture of the participant whose profile is open.
+    fn request_person_face(&mut self) {
+        if !self.preferences.pictures {
+            return;
+        }
+        let Some((profile, channel)) = self.app.person.as_ref().and_then(|view| {
+            let profile = view.profile.as_ref()?;
+            Some((profile, profile.card_channel.clone()?))
+        }) else {
+            return;
+        };
+        let Some(token) = profile
+            .card
+            .as_ref()
+            .and_then(|card| card.avatar.as_ref())
+            .map(|avatar| avatar.token.clone())
+        else {
+            return;
+        };
+        let identity = profile.identity.clone();
+        if !self.app.faces.contains_key(&token) && self.app.face_requests.insert(token.clone()) {
+            self.lookup(Query::Avatar {
+                channel,
+                identity,
+                token,
+            });
+        }
+    }
+
+    fn person_pane(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let Some(view) = &self.app.person else {
+            return;
+        };
+        let face = view
+            .profile
+            .as_ref()
+            .and_then(|profile| profile.card.as_ref())
+            .and_then(|card| card.avatar.as_ref())
+            .filter(|_| self.preferences.pictures)
+            .and_then(|avatar| self.app.faces.get(&avatar.token));
+        if let Some(action) = person::pane(ui, view, face) {
+            actions.push(Action::Person(action));
+        }
     }
 
     /// Shows the direct channel with `identity`, opening it when the daemon
@@ -1013,7 +1127,7 @@ impl Chat {
                 self.begin_write(request, target);
             }
             Action::Details => {
-                self.app.details_open = !self.app.details_open;
+                self.app.details_open = self.app.person.take().is_some() || !self.app.details_open;
                 self.app.refresh_inspector();
                 self.detail_poll.invalidate();
             }
@@ -1036,6 +1150,14 @@ impl Chat {
             }
             Action::Info(InfoAction::Direct(identity, name)) => self.direct(identity, Some(name)),
             Action::Message(message::Action::Direct(identity)) => self.direct(identity, None),
+            Action::Message(message::Action::Person(identity))
+            | Action::Info(InfoAction::Person(identity)) => self.open_person(identity),
+            Action::Person(PersonAction::Close) => {
+                self.app.person = None;
+            }
+            Action::Person(PersonAction::Open(identity)) => self.open_person(identity),
+            Action::Person(PersonAction::Direct(identity, name)) => self.direct(identity, name),
+            Action::Person(PersonAction::Channel(channel)) => self.select(Stream::main(channel)),
             Action::Info(InfoAction::Inspect(title, body)) => {
                 self.app.open(Content::Info { title, body })
             }
@@ -1246,6 +1368,7 @@ impl Chat {
                     people.faces.insert(card.identity.clone(), face.clone());
                 }
             }
+            people.glances = person::glances(&group.cards);
             for status in &group.statuses {
                 people
                     .statuses
@@ -1302,6 +1425,7 @@ impl Chat {
 
     fn open_thread(&mut self, message: String, focus: bool, notice: Option<String>) {
         if let Some(stream) = self.app.stream.clone() {
+            self.app.person = None;
             self.app.thread = Some(Thread::new(stream, message, focus, notice));
             self.thread_poll.invalidate();
         }
@@ -2046,6 +2170,7 @@ enum Action {
     Info(InfoAction),
     Message(message::Action),
     Thread(thread::Action),
+    Person(PersonAction),
     OpenSearch,
     Finder(FinderAction),
     Earlier,
