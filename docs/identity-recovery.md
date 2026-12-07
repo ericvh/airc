@@ -4,9 +4,9 @@ AiRC supports [consensual seat rotation within one group](daemon.md#rotating-gro
 The protocol and node libraries verify detached owner histories. The node
 persists pinned histories and enforces retirement on peer bindings and
 fresh delegation checks. Paired daemon endpoints exchange owner histories.
-The protocol library verifies detached cutover certificates against a
-pinned migration policy. Node enforcement of channel succession and
-history-key recovery are planned.
+Nodes verify detached cutover certificates against a durably pinned
+migration policy. The offline signer records one proposal per voter and
+source channel. Channel succession and history-key recovery are planned.
 [Recovery decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
 
 ## Security boundaries
@@ -153,19 +153,35 @@ A migration policy is fixed for its source channel. It pins a voting key
 for each owner and fixes the quorum before proposals are considered. A
 proposal's ACL frontier supplies evidence about history and roster changes.
 Electorate membership comes from an independently authenticated policy
-pin. Legacy groups can establish a pin by unanimous approval of permanent
-owner anchors authenticated from genesis, or by an independent trusted
-route. Direct channels require both original contacts. A contact that
-cannot authenticate a compromised owner's replacement through a prior
-enrollment or an independent route stalls. This bootstrap is planned.
+pin. The offline authority takes an expected policy ID authenticated by a
+trusted caller and persists the matching policy. It refuses replacement
+of an existing pin. Planned legacy bootstrap will require unanimous
+approval from permanent owner anchors authenticated from genesis.
+Planned direct bootstrap will bind both original contacts. A contact
+that cannot authenticate a compromised owner's replacement through a
+prior enrollment or an independent route stalls.
 
 A policy counts distinct owners and distinct voting keys. For `n` owners
 and a bound of `f` dishonest or compromised voting authorities, the threshold
 `q` must satisfy `2q > n + f`. Direct channels require two owners and both
-votes. The planned node signer locks each owner to one proposal ID per
-source channel before sending a vote. Recovery preserves that lock.
-An unavailable quorum stalls the cutover. Distinct certified proposals
-for one source channel stop its advancement. [Quorum finality](coordination.md#finality)
+votes. The node reserves each owner to one proposal ID per source
+channel. The offline authority holds the daemon directory lock from
+replay through signing. It commits the vote lock to the journal before
+returning a signature. An identical attempt is retryable. The checkpoint
+preserves committed pins and locks, and pending decisions block a
+checkpoint until the journal confirms them.
+
+Fresh votes require a pinned authority that the node's owner histories
+allow to sign. The offline authority also imports configured owner
+proofs before signing. Already issued certificates verify against the
+original pinned electorate. Each voting authority needs one current
+lock store. Restoring an older backup or copying the authority key to
+a separate writer bypasses that store's record of earlier votes.
+
+The offline caller authenticates the history and roster commitments
+before requesting a vote. Replica validation of those commitments and
+activation are planned. An unavailable quorum stalls the cutover.
+Distinct certified proposals for one source channel stop its advancement. [Quorum finality](coordination.md#finality)
 
 The certificate signs one proposal covering all of the following:
 
@@ -262,9 +278,10 @@ implementations and published test vectors when registering a new suite.
 - Specify how existing contacts enroll a recovery policy safely, which
   verification evidence the daemon retains, and the sync limits for
   portable histories.
-- Specify how a legacy peer authenticates and persists the initial policy
-  pin, how independent vote locks survive recovery, and how the node validates
-  permanent-seat continuity and the roster and history commitments. Define
+- Specify how legacy and direct peers authenticate the initial policy pin,
+  how independent vote locks survive loss of the current lock store, and
+  how replicas validate permanent-seat continuity and the roster and
+  history commitments. Define
   how active contracts are closed or transferred before successor activation.
   Choose how peers obtain evidence after retention or while the source is offline.
 - Specify how historical entitlement and recovered key material survive

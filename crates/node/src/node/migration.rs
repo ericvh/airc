@@ -191,7 +191,7 @@ impl Node {
         Ok(self
             .migrations
             .reserve_vote(&slot, &id)?
-            .then(|| Stored::MigrationVoteLock {
+            .then_some(Stored::MigrationVoteLock {
                 source: slot.0,
                 owner: slot.1,
                 proposal: id,

@@ -560,7 +560,10 @@ mod tests {
             )
             .unwrap();
         journal.append(&original.take_stored()).unwrap();
-        journal.checkpoint(&mut original).unwrap();
+        let old_checkpoint = original.checkpoint_version_5().unwrap();
+        journal
+            .write_checkpoint(&mut original, &old_checkpoint)
+            .unwrap();
         original
             .send(
                 &me,
@@ -589,7 +592,10 @@ mod tests {
             restored.restore(record).unwrap();
         }
         restored.restored();
-        assert_eq!(airc_store::inspect(&path).unwrap(), Some(22));
+        assert_eq!(
+            airc_store::inspect(&path).unwrap(),
+            Some(airc_store::VERSION)
+        );
         assert_eq!(
             airc_store::inspect(&paths.dir.join("journal.db.v21")).unwrap(),
             Some(21)
@@ -700,7 +706,7 @@ mod tests {
         let (_, contents) = Journal::open(&paths).unwrap();
         assert_eq!(
             contents.checkpoint.as_ref().unwrap().state.first(),
-            Some(&5)
+            Some(&6)
         );
         let restarted = load(contents);
         assert!(

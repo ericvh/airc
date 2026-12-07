@@ -7,7 +7,7 @@ use airc_daemon::{
     Options,
     api::{Peer, Request, Status},
     client, run,
-    state::{Journal, Keys, Paths},
+    state::{Journal, Keys, MigrationAuthority, Paths},
     text,
 };
 use airc_net::iroh::{Config, Relays, Transport};
@@ -490,4 +490,67 @@ async fn offline_adoption_checks_owner_evidence_in_the_tail_and_checkpoint() {
     let original = std::fs::read(target.journal()).unwrap();
     refused();
     assert_eq!(std::fs::read(target.journal()).unwrap(), original);
+}
+
+#[test]
+fn migration_signing_honors_and_persists_configured_retirement() {
+    use airc_proto::migration::{
+        MigrationOwner, MigrationPolicy, MigrationProposal, MigrationVoter,
+    };
+    use airc_proto::{ChannelId, MsgId};
+
+    let root = directory();
+    let paths = Paths::at(root.path().join("voter"));
+    Keys::create(&paths, None).unwrap();
+    let registry = Registry::default();
+    let keys = Keys::load(&paths, None).unwrap();
+    let (owner, records) = enroll(&paths);
+    let suite = registry.get(keys.identity.suite).unwrap();
+    let source = ChannelId::Group(suite.hash(&[b"voter source"]));
+    let policy = MigrationPolicy::new(
+        source.clone(),
+        1,
+        0,
+        vec![MigrationVoter {
+            owner: MigrationOwner::Enrolled(owner.clone()),
+            authority: suite.sig_public(&keys.identity).unwrap(),
+        }],
+        &registry,
+    )
+    .unwrap();
+    let proposal = MigrationProposal {
+        source,
+        policy: policy.id(&registry).unwrap(),
+        previous: None,
+        acl: vec![MsgId(suite.hash(&[b"latest ACL"]))],
+        history: suite.hash(&[b"history"]),
+        successor: ChannelId::Group(suite.hash(&[b"successor"])),
+        successor_version: airc_proto::PROTOCOL_VERSION,
+        roster: suite.hash(&[b"roster"]),
+    };
+
+    configure(&paths, &owner, &records[..1], &[], &[]);
+    let mut signer = MigrationAuthority::open(&paths, registry.clone()).unwrap();
+    signer.pin_policy(&proposal.policy, &policy).unwrap();
+    signer.endorse(&proposal, &keys.identity).unwrap();
+    drop(signer);
+
+    configure(&paths, &owner, &records, &[], &[]);
+    let mut signer = MigrationAuthority::open(&paths, registry.clone()).unwrap();
+    assert!(matches!(
+        signer.endorse(&proposal, &keys.identity),
+        Err(airc_daemon::Error::Node(
+            airc_node::Error::UnavailableSigner
+        ))
+    ));
+    drop(signer);
+
+    std::fs::remove_file(paths.dir.join("owner-contacts.yaml")).unwrap();
+    let mut signer = MigrationAuthority::open(&paths, registry).unwrap();
+    assert!(matches!(
+        signer.endorse(&proposal, &keys.identity),
+        Err(airc_daemon::Error::Node(
+            airc_node::Error::UnavailableSigner
+        ))
+    ));
 }
