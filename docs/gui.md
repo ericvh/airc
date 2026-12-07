@@ -339,6 +339,8 @@ The client checks `gui.yaml` before opening its window.
   attachment under the channel's retention rules.
 - Message text supports CommonMark with nested lists and emphasis, quotes,
   fenced code, task markers, tables, and the composer's underline syntax.
+  Tables in the timeline and threads honor column alignment, wrap long cells,
+  and scroll horizontally when the columns cannot fit.
   Keys, fingerprints, and hashes use a monospaced font. HTML is
   presented as text, and Markdown image URLs do not load remote images.
 - A link in a message of the timeline or of a thread opens in the system's

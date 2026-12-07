@@ -2,7 +2,7 @@
 //! clicks it, and images are handled only as signed attachments.
 
 use egui::{Color32, FontFamily, FontId, Stroke, TextFormat, text::LayoutJob};
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::typography::Typography;
 use crate::{identifiers, syntax, theme};
@@ -60,10 +60,20 @@ pub(crate) struct MessageLayout {
     pub syntax: syntax::Plan,
 }
 
-pub(crate) struct Part {
+pub(crate) enum Part {
+    Text(Text),
+    Code(LayoutJob, Code),
+    Table(Table),
+}
+
+pub(crate) struct Text {
     pub job: LayoutJob,
     pub links: Vec<Link>,
-    pub code: Option<Code>,
+}
+
+pub(crate) struct Table {
+    pub alignments: Vec<Alignment>,
+    pub rows: Vec<Vec<Text>>,
 }
 
 pub(crate) struct Code {
@@ -72,7 +82,7 @@ pub(crate) struct Code {
     pub diff: Option<std::sync::Arc<crate::patch::Diff>>,
 }
 
-/// Lays out prose and code separately so the message row can frame each block.
+/// Lays out prose, code and tables separately so the message row can frame each block.
 pub(crate) fn layout_message(
     ctx: &egui::Context,
     prior: Option<&syntax::Plan>,
@@ -231,6 +241,7 @@ struct Renderer<'a> {
     block_code: Option<CodeBlock>,
     plan: syntax::Plan,
     parts: Vec<Part>,
+    table: Option<Table>,
     table_header: bool,
     table_cell: usize,
     pending_break: usize,
@@ -290,12 +301,20 @@ impl<'a> Renderer<'a> {
                 self.links.push((dest_url, self.job.text.len()));
             }
             Tag::Image { .. } => self.write("[Image] ", self.style()),
+            Tag::Table(alignments) if self.highlighting.is_some() => {
+                self.finish_text();
+                self.pending_break = 0;
+                self.table = Some(Table {
+                    alignments,
+                    rows: Vec::new(),
+                });
+            }
             Tag::TableHead => {
                 self.table_header = true;
-                self.table_cell = 0;
+                self.start_table_row();
             }
-            Tag::TableRow => self.table_cell = 0,
-            Tag::TableCell => {
+            Tag::TableRow => self.start_table_row(),
+            Tag::TableCell if self.table.is_none() => {
                 if self.table_cell != 0 {
                     self.write("  │  ", self.typography.body(MUTED));
                 }
@@ -359,8 +378,29 @@ impl<'a> Renderer<'a> {
                 self.table_header = false;
                 self.line_break(1);
             }
+            TagEnd::TableCell if self.table.is_some() => {
+                let cell = self.take_text();
+                self.pending_break = 0;
+                if let Some(row) = self.table.as_mut().and_then(|table| table.rows.last_mut()) {
+                    row.push(cell);
+                }
+            }
+            TagEnd::Table if self.table.is_some() => {
+                if let Some(table) = self.table.take() {
+                    self.parts.push(Part::Table(table));
+                }
+                self.line_break(1);
+            }
             TagEnd::Item | TagEnd::TableRow | TagEnd::Table => self.line_break(1),
             _ => {}
+        }
+    }
+
+    fn start_table_row(&mut self) {
+        self.table_cell = 0;
+        if let Some(table) = &mut self.table {
+            self.pending_break = 0;
+            table.rows.push(Vec::new());
         }
     }
 
@@ -389,7 +429,10 @@ impl<'a> Renderer<'a> {
                 self.job.append("\n", 0.0, style);
             }
         }
-        if self.quote != 0 && (self.job.text.is_empty() || self.job.text.ends_with('\n')) {
+        if self.quote != 0
+            && self.table.is_none()
+            && (self.job.text.is_empty() || self.job.text.ends_with('\n'))
+        {
             let marker = "│  ".repeat(self.quote);
             self.job.append(&marker, 0.0, self.typography.body(MUTED));
         }
@@ -454,15 +497,14 @@ impl<'a> Renderer<'a> {
                 job.append(display, 0.0, style);
             }
         }
-        self.parts.push(Part {
+        self.parts.push(Part::Code(
             job,
-            links: Vec::new(),
-            code: Some(Code {
+            Code {
                 language: language_label(&block.language),
                 text,
                 diff: diff.map(std::sync::Arc::new),
-            }),
-        });
+            },
+        ));
     }
 
     fn block_ticket(
@@ -491,16 +533,19 @@ impl<'a> Renderer<'a> {
     }
 
     fn finish_text(&mut self) {
-        if self.job.text.is_empty() {
-            return;
+        if !self.job.text.is_empty() {
+            let text = self.take_text();
+            self.parts.push(Part::Text(text));
         }
+    }
+
+    fn take_text(&mut self) -> Text {
         let job = std::mem::take(&mut self.job);
         self.job.wrap.max_width = job.wrap.max_width;
-        self.parts.push(Part {
+        Text {
             job,
             links: std::mem::take(&mut self.targets),
-            code: None,
-        });
+        }
     }
 
     fn inline(&mut self, mut text: &str, escaped: bool) {
@@ -689,11 +734,15 @@ mod tests {
             > ```rust\n> \tlet café = 3;\n> // \u{202e} https://example.test\n> ```\n\n\
             [After](https://after.test).";
         let layout = layout_message(&ctx, None, None, source, 400.0, &Typography::default(), &[]);
-        let [before, fence, after] = layout.parts.as_slice() else {
+        let [
+            Part::Text(before),
+            Part::Code(fence, code),
+            Part::Text(after),
+        ] = layout.parts.as_slice()
+        else {
             panic!("expected prose, one code panel, and prose");
         };
         for (part, label) in [(before, "Before"), (after, "After")] {
-            assert!(part.code.is_none());
             let link = &part.links[0];
             assert_eq!(&part.job.text[link.label.clone()], label);
         }
@@ -704,17 +753,11 @@ mod tests {
                 .iter()
                 .any(|s| s.format.background == SURFACE)
         );
-        let code = fence.code.as_ref().unwrap();
         assert_eq!(code.language, "Rust");
         assert_eq!(code.text, "\tlet café = 3;\n// � https://example.test\n");
-        assert_eq!(
-            fence.job.text,
-            "    let café = 3;\n// � https://example.test"
-        );
-        assert!(fence.links.is_empty());
+        assert_eq!(fence.text, "    let café = 3;\n// � https://example.test");
         assert!(
             fence
-                .job
                 .sections
                 .iter()
                 .all(|s| s.format.background == Color32::TRANSPARENT)

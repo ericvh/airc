@@ -1,4 +1,6 @@
-//! Layout and interaction for ordered prose and code panels in a message.
+//! Layout and interaction for prose, code panels and tables in a message.
+
+mod table;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,12 +30,22 @@ pub(super) struct BodyLayout {
 
 struct Part {
     top: f32,
+    content: Content,
+}
+
+enum Content {
+    Text(Text),
+    Code(CodePanel),
+    Table(table::Table),
+}
+
+struct Text {
     galley: Arc<Galley>,
     links: Vec<(Rect, markdown::Link)>,
-    code: Option<CodePanel>,
 }
 
 struct CodePanel {
+    galley: Arc<Galley>,
     title: Arc<Galley>,
     text: String,
     diff: Option<Arc<crate::patch::Diff>>,
@@ -63,11 +75,10 @@ impl BodyLayout {
             let mut job = egui::text::LayoutJob::default();
             identifiers::append(&mut job, &body, &format);
             job.wrap.max_width = text_width;
-            let part = markdown::Part {
+            let part = markdown::Part::Text(markdown::Text {
                 job,
                 links: Vec::new(),
-                code: None,
-            };
+            });
             return Self::measure(
                 ui,
                 [part],
@@ -118,24 +129,20 @@ impl BodyLayout {
     ) -> Self {
         let parts = parts
             .into_iter()
-            .map(
-                |markdown::Part {
-                     mut job,
-                     links,
-                     code,
-                 }| {
-                    if code.is_some() {
+            .map(|part| Part {
+                top: 0.0,
+                content: match part {
+                    markdown::Part::Text(text) => Content::Text(Text::new(ui, text)),
+                    markdown::Part::Code(mut job, code) => {
                         job.wrap.max_width = (fence_width - 2.0 * PADDING).max(1.0);
+                        let galley = ui.painter().layout_job(job);
+                        Content::Code(CodePanel::new(ui, galley, code, fence_width, typography))
                     }
-                    let galley = ui.painter().layout_job(job);
-                    Part {
-                        top: 0.0,
-                        links: link_rects(&galley, links),
-                        galley,
-                        code: code.map(|code| CodePanel::new(ui, code, fence_width, typography)),
+                    markdown::Part::Table(table) => {
+                        Content::Table(table::Table::new(ui, table, width, typography.leading()))
                     }
                 },
-            )
+            })
             .collect();
         let mut body = Self {
             width,
@@ -157,7 +164,7 @@ impl BodyLayout {
                 height += self.gap;
             }
             part.top = height;
-            height += part.height(self.max_fence_height);
+            height += part.content.height(self.max_fence_height);
         }
         self.height = height;
     }
@@ -174,7 +181,11 @@ impl BodyLayout {
 
     #[cfg(test)]
     pub(super) fn first_galley(&self) -> &Arc<Galley> {
-        &self.parts[0].galley
+        match &self.parts[0].content {
+            Content::Text(text) => &text.galley,
+            Content::Code(code) => &code.galley,
+            Content::Table(_) => panic!("the first block is a table"),
+        }
     }
 
     pub(super) fn show(
@@ -188,8 +199,8 @@ impl BodyLayout {
         for (index, part) in self.parts.iter().enumerate() {
             let id = id.with(index);
             let top = start + vec2(0.0, part.top);
-            let height = part.height(self.max_fence_height);
-            let width = if part.code.is_some() {
+            let height = part.content.height(self.max_fence_height);
+            let width = if matches!(part.content, Content::Code(_)) {
                 self.fence_width
             } else {
                 self.width
@@ -198,36 +209,67 @@ impl BodyLayout {
             if width <= 0.0 || !ui.is_rect_visible(rect) {
                 continue;
             }
-            if let Some(code) = &part.code {
-                if let Some(opened) = code.show(ui, id, rect, message) {
-                    patch = Some(opened);
+            match &part.content {
+                Content::Text(text) => text.show(ui, id, top),
+                Content::Code(code) => {
+                    if let Some(opened) = code.show(ui, id, rect, message) {
+                        patch = Some(opened);
+                    }
                 }
-                part.show_code(ui, id, rect, height);
-                continue;
-            }
-            ui.push_id(id, |ui| {
-                let rect = Rect::from_min_size(top, part.galley.size());
-                ui.put(rect, Label::new(part.galley.clone()).selectable(true));
-            });
-            for (index, (area, link)) in part.links.iter().enumerate() {
-                let response = ui.interact(
-                    area.translate(top.to_vec2()),
-                    id.with(("link", index)),
-                    egui::Sense::click(),
-                );
-                link_response(ui, response, link);
+                Content::Table(table) => table.show(ui, id, rect),
             }
         }
         patch
     }
 }
 
-impl Part {
+impl Content {
+    fn height(&self, max_fence_height: f32) -> f32 {
+        match self {
+            Self::Text(text) => text.galley.size().y,
+            Self::Code(code) => code.height(max_fence_height),
+            Self::Table(table) => table.height(),
+        }
+    }
+}
+
+impl Text {
+    fn new(ui: &Ui, text: markdown::Text) -> Self {
+        let galley = ui.painter().layout_job(text.job);
+        Self {
+            links: link_rects(&galley, text.links),
+            galley,
+        }
+    }
+
+    fn show(&self, ui: &mut Ui, id: Id, top: Pos2) {
+        let rect = Rect::from_min_size(top, self.galley.size());
+        let response = ui.push_id(id, |ui| {
+            ui.put(rect, Label::new(self.galley.clone()).selectable(true))
+        });
+        let rect = response.inner.rect;
+        let anchor = pos2(
+            self.galley
+                .job
+                .halign
+                .align_size_within_range(0.0, rect.x_range())
+                .min,
+            rect.top(),
+        );
+        for (index, (area, link)) in self.links.iter().enumerate() {
+            let response = ui.interact(
+                area.translate(anchor.to_vec2()),
+                id.with(("link", index)),
+                egui::Sense::click(),
+            );
+            link_response(ui, response, link);
+        }
+    }
+}
+
+impl CodePanel {
     fn height(&self, max_fence_height: f32) -> f32 {
         let text_height = self.galley.size().y;
-        if self.code.is_none() {
-            return text_height;
-        }
         // Keep one line usable when the pane is too short to fit the header
         // and text within one third of its height.
         let first_line = self
@@ -239,11 +281,11 @@ impl Part {
         (chrome + text_height).min(max_fence_height.max(chrome + first_line))
     }
 
-    fn show_code(&self, ui: &mut Ui, id: Id, panel: Rect, height: f32) {
+    fn show_text(&self, ui: &mut Ui, id: Id, panel: Rect) {
         let top = panel.min + vec2(PADDING, HEADER);
         let label = Label::new(self.galley.clone()).selectable(true);
         let chrome = HEADER + PADDING;
-        if height >= chrome + self.galley.size().y {
+        if panel.height() >= chrome + self.galley.size().y {
             ui.push_id(id, |ui| {
                 ui.put(Rect::from_min_size(top, self.galley.size()), label);
             });
@@ -251,7 +293,7 @@ impl Part {
         }
 
         // Leave the right padding available to the floating scrollbar.
-        let text_height = height - chrome;
+        let text_height = panel.height() - chrome;
         let rect = Rect::from_min_max(top, pos2(panel.right() - 1.0, top.y + text_height));
         if ui.is_rect_visible(rect) {
             let mut viewport = ui.new_child(UiBuilder::new().id_salt(id).max_rect(rect));
@@ -264,10 +306,14 @@ impl Part {
                 .show(&mut viewport, |ui| ui.add(label));
         }
     }
-}
 
-impl CodePanel {
-    fn new(ui: &Ui, code: markdown::Code, width: f32, typography: &Typography) -> Self {
+    fn new(
+        ui: &Ui,
+        galley: Arc<Galley>,
+        code: markdown::Code,
+        width: f32,
+        typography: &Typography,
+    ) -> Self {
         let controls = if code.diff.is_some() { 2.0 } else { 1.0 };
         let title = theme::single_line(
             ui,
@@ -277,13 +323,32 @@ impl CodePanel {
             (width - 2.0 * PADDING - controls * CONTROL - 24.0).max(0.0),
         );
         Self {
+            galley,
             title,
             text: code.text,
             diff: code.diff,
         }
     }
 
-    fn show(&self, ui: &Ui, id: Id, rect: Rect, _message: &str) -> Option<Arc<crate::patch::Diff>> {
+    fn show(
+        &self,
+        ui: &mut Ui,
+        id: Id,
+        rect: Rect,
+        message: &str,
+    ) -> Option<Arc<crate::patch::Diff>> {
+        let patch = self.show_frame(ui, id, rect, message);
+        self.show_text(ui, id, rect);
+        patch
+    }
+
+    fn show_frame(
+        &self,
+        ui: &Ui,
+        id: Id,
+        rect: Rect,
+        _message: &str,
+    ) -> Option<Arc<crate::patch::Diff>> {
         ui.painter().rect(
             rect,
             10.0,
@@ -406,6 +471,85 @@ mod tests {
     use egui::{Context, Event, Modifiers, OutputCommand, PointerButton, RawInput, Shape};
 
     use super::*;
+
+    #[test]
+    fn a_table_wraps_cells_aligns_columns_and_opens_links() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let typography = Typography::default();
+        let source = "Before\n\n| Name | Notes | Total |\n| :--- | :---: | ---: |\n\
+            | Alpha | A longer note with enough words to wrap inside the cell | 1234 |\n\
+            | Beta | `ready` | [7](https://example.test) |\n\nAfter";
+        let width = 310.0;
+        let origin = pos2(12.0, 12.0);
+        let mut body = None;
+        let mut draw = |events| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let body = body.get_or_insert_with(|| {
+                        let layout = markdown::layout_message(
+                            &ctx,
+                            None,
+                            None,
+                            source,
+                            width,
+                            &typography,
+                            &[],
+                        );
+                        BodyLayout::measure(
+                            ui,
+                            layout.parts,
+                            width,
+                            width,
+                            200.0,
+                            &typography,
+                            layout.syntax,
+                        )
+                    });
+                    body.show(ui, Id::unique("table"), origin, "message");
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let output = draw(Vec::new());
+        let cell = |text| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Text(cell) if cell.galley.text().starts_with(text) => Some(cell),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("expected rendered text starting with {text}"))
+        };
+        let note = cell("A longer note");
+        assert!(note.galley.rows.len() > 1);
+        assert_eq!(cell("Alpha").pos.x, cell("Beta").pos.x);
+        assert_eq!(cell("Notes").pos.x, note.pos.x);
+        assert_eq!(cell("Total").pos.x, cell("1234").pos.x);
+        assert!(cell("Beta").pos.y >= note.pos.y + note.galley.size().y);
+        assert!(cell("After").pos.y > cell("Beta").pos.y);
+
+        let link = cell("7 (");
+        let label = link.galley.rows[0].row.glyphs[0].logical_rect();
+        let click = link.pos + link.galley.rows[0].pos.to_vec2() + label.center().to_vec2();
+        let button = |pressed| Event::PointerButton {
+            pos: click,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(vec![Event::PointerMoved(click), button(true)]);
+        let output = draw(vec![button(false)]);
+        assert!(output.platform_output.commands.iter().any(|command| {
+            matches!(command, OutputCommand::OpenUrl(url) if url.url == "https://example.test")
+        }));
+    }
 
     #[test]
     fn a_fence_draws_one_panel_and_copies_its_text() {
