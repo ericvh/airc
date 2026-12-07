@@ -105,10 +105,32 @@ impl Shared {
         if self.me == self.main {
             return Ok(&core.identity);
         }
+        Ok(&self.held_sub(core)?.identity)
+    }
+
+    pub(super) fn held_sub<'a>(&self, core: &'a Core) -> Result<&'a Held, api::Error> {
         core.subs
             .get(&self.me)
-            .map(|held| &held.identity)
             .ok_or_else(|| api::Error::new("unknown_identity", "the sub-identity was removed"))
+    }
+
+    /// The admitted group for a helper, or unrestricted access for the daemon's identity.
+    pub(super) fn channel_scope<'a>(
+        &self,
+        core: &'a Core,
+    ) -> Result<Option<&'a ChannelId>, api::Error> {
+        if self.me == self.main {
+            return Ok(None);
+        }
+        Ok(Some(&self.held_sub(core)?.channel))
+    }
+
+    /// Tracked channels visible through the acting identity's local API.
+    pub(super) fn scoped_channels(&self, core: &Core) -> Result<Vec<ChannelId>, api::Error> {
+        Ok(match self.channel_scope(core)? {
+            Some(channel) => vec![channel.clone()],
+            None => core.node.channels().cloned().collect(),
+        })
     }
 
     /// A held sub-identity as the API reports it.

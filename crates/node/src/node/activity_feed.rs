@@ -82,15 +82,33 @@ impl Node {
         me: &PublicKey,
         now_ms: u64,
     ) -> crate::Result<Vec<ActivityEntry>> {
+        self.activity_entries_in(me, None, now_ms)
+    }
+
+    /// Activity for `me` in a given channel, or in every tracked channel when absent.
+    pub fn activity_entries_in(
+        &mut self,
+        me: &PublicKey,
+        channel: Option<&ChannelId>,
+        now_ms: u64,
+    ) -> crate::Result<Vec<ActivityEntry>> {
         let reader = self
             .locals
             .get(me)
             .ok_or(Error::UnknownIdentity)?
             .reader(me);
-        let mut events = Vec::new();
-        for channel in self.channels.values_mut() {
-            events.extend(channel.feed(reader, now_ms, &self.registry));
-        }
+        let mut events = match channel {
+            Some(channel) => self
+                .channels
+                .get_mut(channel)
+                .ok_or(Error::UnknownChannel)?
+                .feed(reader, now_ms, &self.registry),
+            None => self
+                .channels
+                .values_mut()
+                .flat_map(|channel| channel.feed(reader, now_ms, &self.registry))
+                .collect(),
+        };
         events.sort_unstable_by(|a, b| b.order.cmp(&a.order));
         Ok(events)
     }

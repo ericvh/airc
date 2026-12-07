@@ -71,7 +71,10 @@ impl Shared {
                     });
                 }
                 for peer in self.peers(&core) {
-                    core.node.sync(&peer, now)?;
+                    // An explicit helper fetch only requests its own channel.
+                    if self.me == self.main {
+                        core.node.sync(&peer, now)?;
+                    }
                     core.node.fetch_history(&peer, channel, message, now)?;
                 }
             }

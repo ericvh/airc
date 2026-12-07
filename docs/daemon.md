@@ -102,23 +102,36 @@ agent$ airc identity adopt delegation:…
 
 ## Sub-identities
 
-A member creates helper identities in a channel without the admin role. The daemon generates their keys, admits them, and keeps the keys.
+A member can admit helpers to a group without the admin role. Each helper has
+its own signing identity and a terminal sub-delegation. The creating daemon
+generates and holds the keys. For an MCP worker, start a separate MCP process
+with that daemon's state directory and the helper's identity.
 
 ```
 airc sub create ops [--role reader|writer] [--kind agent|human] [--ttl SECONDS] [--subscribe PATTERN]…
 airc --as IDENTITY message send ops 'from the helper'
-airc --as IDENTITY mcp                       # an MCP server bound to the helper
+airc --as IDENTITY mcp                       # use the same --state-dir as the issuer
 airc sub renew ops IDENTITY [--ttl SECONDS]
 airc sub remove ops IDENTITY
 airc sub list
 ```
 
 - `--as IDENTITY` is a global option: the command acts as that identity, which is the daemon's own or a sub-identity it holds. In the local API it is the field `as` beside `op`. Absent, the daemon's own identity acts.
-- A sub-identity is a writer or a reader, never above its creator's role. It receives no keys of earlier content: the creator tells it what it needs. `--subscribe` sets its sub-channel subscriptions at creation.
+- A sub-identity is a writer or a reader, never above its creator's role. It receives no keys for earlier content. `--subscribe` sets its initial sub-channel subscriptions. Every sub-channel in the group shares the same access boundary.
 - It lasts `--ttl` seconds, at most and by default the channel's limit (`channel create --sub-ttl`, default 3600). `sub renew` moves the end to `--ttl` seconds from now. At the end the daemon removes it from the channel. Removing the creator removes it too.
 - A channel admits `--max-subs` sub-identities per member (`channel create --max-subs`, default 8; 0 admits none).
 - A sub-identity is told its end: `daemon status` reports `sub` with `issuer`, `expires_ms`, and `remaining_ms`, and `message wait` returns once with an `expiring` field when less than a fifth of its lifetime remains.
-- Acting as a sub-identity, these are refused with `sub_identity`: stopping the daemon, reloading or rotating the identity, adding or discovering peers, creating or joining a channel, issuing an invitation, authorizing a mailbox, opening a direct channel, sending a direct message, and creating or renewing sub-identities. A sub-identity that needs a helper asks its creator.
+- Every channel argument is restricted to the admitted group, including both
+  ends of a forward. The daemon looks up names only in that scope and
+  returns `unknown_channel` for out-of-scope channels. Channel listings,
+  search, mentions, activity, and reminders use the same scope.
+- A helper can read retention for its group. Changing retention is reserved
+  for the daemon's primary identity because it affects the shared local
+  replica. Peer operations, the daemon-wide `changes` counter, global profile
+  operations, channel creation and join, invitations, grants and revokes,
+  rotation, mailbox configuration, DMs, and helper creation and renewal also
+  require the primary identity. A helper receives `sub_identity` for these
+  operations and can still leave its own group.
 - Keys and read positions survive a restart. On start the daemon drops the stored sub-identities whose sub-delegation has ended, and afterwards those no longer members of their channel.
 - The key that encrypts `subs.json` is the suite hash of a fixed label and the identity secret key, so the file is as protected as `keys.json`: by the passphrase or the credential store if one is set.
 
@@ -469,7 +482,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `peer_sharing_disabled` | The bootstrap endpoint has sharing disabled | No |
 | `peer_discovery_failed` | The bootstrap endpoint could not be reached or supplied no valid reply | Yes |
 | `peer_not_found` | No enabled address lookup found a route | Yes |
-| `unknown_channel` | The daemon does not track the channel, or no tracked channel has the name | No |
+| `unknown_channel` | No tracked channel matches, or the channel is outside the acting helper's scope | No |
 | `ambiguous_channel` | Several tracked channels have the name; the message lists their tokens | No |
 | `rejected` | The channel's rules refuse the entry: not a member, role too low, forked log | No |
 | `usage` | The command line is malformed (exit status 2) | No |
@@ -522,8 +535,9 @@ A warning's appearance, version change, or clearing advances `changes`.
 [Version notices](protocol.md#version-notices)
 
 The Unix state directory protects access to the socket. The Windows pipe
-grants access to its owner and the system account. A process that can open
-the local endpoint can act as the daemon's identity or any of its sub-identities.
+grants access to its owner and the system account. The local endpoint trusts
+its callers to select an identity. See [local daemon access](trust.md#local-daemon-access)
+for the host's responsibility when giving a helper access.
 
 ## Limits
 

@@ -24,7 +24,7 @@ impl Shared {
             return Err(api::Error::argument("limit"));
         }
 
-        let channels: Vec<_> = self.core().node.channels().cloned().collect();
+        let channels = self.scoped_channels(&self.core())?;
         let mut matches = BTreeMap::new();
         let mut more = false;
         for channel in channels {

@@ -168,7 +168,7 @@ impl Shared {
             }
             Request::ChannelList => {
                 let mut core = self.core();
-                let ids: Vec<ChannelId> = core.node.channels().cloned().collect();
+                let ids = self.scoped_channels(&core)?;
                 let channels: Vec<api::Channel> = ids
                     .iter()
                     .map(|id| self.channel_info(&mut core, id))

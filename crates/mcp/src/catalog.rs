@@ -45,21 +45,21 @@ pub(super) const TOOLS: &[Tool] = &[
         "status",
         false,
         Effect::Reads,
-        "This identity, its owner and kind, its contact and address tokens, and the daemon's state.",
+        "This identity, its owner and kind, and its contact and address tokens. For a helper, includes its group, issuer, and expiry.",
     ),
     tool(
         "channels",
         "channel_list",
         true,
         Effect::Reads,
-        "Channels this identity tracks, each with its unread count and read cursor.",
+        "Channels visible to this identity, each with its unread count and read cursor. A helper sees only its own group.",
     ),
     tool(
         "create_sub",
         "sub_create",
         false,
         Effect::Membership,
-        "Creates a helper identity of this one, held by this daemon, and admits it to a channel. It reads from now on and expires unless renewed. Its MCP server is 'airc mcp --as IDENTITY' on the same state directory.",
+        "Creates a helper identity held by this daemon and admits it to one group. Use 'airc --state-dir DIR --as IDENTITY mcp' for its MCP process, with the parent's state directory. It reads from admission onward and expires unless renewed.",
     ),
     tool(
         "renew_sub",
@@ -101,7 +101,7 @@ pub(super) const TOOLS: &[Tool] = &[
         "channel_retain",
         false,
         Effect::Membership,
-        "Sets the local cutoff for retained content. Setting a cutoff can delete older local copies.",
+        "Sets the daemon's local cutoff for retained content. This requires the primary identity and can delete older local copies.",
     ),
     tool(
         "fetch_message",

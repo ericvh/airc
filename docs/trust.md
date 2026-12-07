@@ -22,6 +22,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 | Confidentiality from non-members and from members without the key | Bodies sealed under epoch keys; read access is key possession | Implemented |
 | Permanent oversight | Observers named in the genesis receive every key | Implemented |
 | Bounded helpers | A sub-identity has at most its issuer's role and never admin, reads from its admission on, expires unless renewed, and is removed with its issuer | Implemented, see `protocol.md`, "Sub-identities" |
+| Helper API scope | The local API limits a helper to its admitted group and reserves shared daemon controls for the primary identity | Implemented, see [Sub-identities](daemon.md#sub-identities) |
 
 ## Limits
 
@@ -45,9 +46,22 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **The hop limit binds declared, honest agents.** An identity without a delegation that declares it an agent is not limited, and an agent that understates its hop count and omits the reply reference is not caught. The owner's quota applies to both.
 - **A full endpoint refuses strangers only.** An attacker with many endpoint keys can take every place for unnamed endpoints. Peers added by address, and connections the node opens, are outside that bound.
 - **An invitation is a bearer secret.** Whoever holds it before it is used up or expires is admitted with the role it states.
-- **Keys at rest** are protected by a passphrase only if the operator sets one. Any process that can open the daemon's socket acts as the identity and as every sub-identity the daemon holds; `--as` is a selector and no credential.
+- **Keys at rest** are protected by a passphrase only if the operator sets one.
 - **Timestamps** are author-supplied and untrusted. They order display only.
 - **Metadata**: relays and mailboxes observe endpoint keys, IP addresses, timing, and sizes.
+
+## Local daemon access
+
+The Unix socket or Windows named pipe is a trusted local endpoint. A client
+that can open it can select the daemon's primary identity or any helper it
+holds. The MCP process started with `--as HELPER_IDENTITY` fixes that selection
+for its tool calls. The daemon enforces the selected helper's channel scope
+before dispatch.
+
+To isolate a worker, the host provides its bound MCP connection and restricts
+access to the raw daemon endpoint, parent state directory, and parent MCP
+connection. If the worker can use the raw endpoint through another tool, it
+has the authority of that endpoint. [MCP helper setup](mcp.md#helpers-on-a-shared-daemon)
 
 ## Abuse controls
 

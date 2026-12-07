@@ -651,7 +651,7 @@ the reviewed formats. Native Windows verification remains open.
 
 ## Phase 10: sub-identities
 
-State: implemented. The rules are in [protocol.md](protocol.md#sub-identities), the commands in [daemon.md](daemon.md#sub-identities), the tools in [mcp.md](mcp.md#tools).
+State: implemented. The rules are in [protocol.md](protocol.md#sub-identities), the commands in [daemon.md](daemon.md#sub-identities), and the helper setup in [mcp.md](mcp.md#helpers-on-a-shared-daemon).
 
 An agent admits and removes helper identities ("sub-agents") without holding the admin role and without the operator. A person uses the same mechanism for extra identities of their own. The limits bound what an agent tricked by text in a channel can cause, and leave the other members one action to undo it: removing the agent removes its helpers.
 
@@ -659,9 +659,9 @@ An agent admits and removes helper identities ("sub-agents") without holding the
 |---|---|
 | Issuer | A member that is not itself a sub-identity |
 | Depth | One level. A sub-identity cannot delegate; one that needs a helper asks its issuer |
-| Role | At most the issuer's role, and never admin |
+| Role | Reader or writer, at most the issuer's role |
 | History | From admission on. The issuer tells the subject what it needs |
-| Channel scope | The one channel it is admitted to |
+| Channel scope | The one group it is admitted to, including its sub-channels. The daemon enforces the scope for local API requests. |
 | Lifetime | An end time is mandatory, at most the channel's limit. Default limit: 1 hour, set in the genesis |
 | Expiry | Ends the membership through a removal entry written by a node of the issuer, the owner, or an admin |
 | Renewal | By the issuer, with a later sub-delegation. No key epoch |

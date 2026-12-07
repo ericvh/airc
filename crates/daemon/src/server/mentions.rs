@@ -48,7 +48,7 @@ impl Shared {
             return Err(api::Error::argument("limit"));
         }
         let mut core = self.core();
-        let addressed = self.addressed(&mut core, limit + 1, true);
+        let addressed = self.addressed(&mut core, limit + 1, true)?;
         let more = addressed.len() > limit;
         let mut items: Vec<_> = addressed
             .into_iter()

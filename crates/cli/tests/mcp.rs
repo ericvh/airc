@@ -854,3 +854,164 @@ fn an_agent_creates_a_helper_that_serves_its_own_tools() {
     assert_eq!(mcp.close(), 0);
     party.stop();
 }
+
+#[test]
+fn a_helper_is_confined_to_its_group_on_a_shared_daemon() {
+    let mut party = Party::new("m-helper-scope");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "ops"]), "channel");
+    let outside = text(&party.json(&["channel", "create", "other"]), "channel");
+    let duplicate = text(&party.json(&["channel", "create", "ops"]), "channel");
+    let mut parent = Mcp::start(&party);
+    let stream = text(
+        &parent.call(
+            "create_subchannel",
+            json!({ "channel": channel, "name": "build" }),
+        ),
+        "id",
+    );
+    let helper = text(
+        &parent.call(
+            "create_sub",
+            json!({ "channel": channel, "role": "writer" }),
+        ),
+        "identity",
+    );
+    let inside_message = text(
+        &parent.call(
+            "send",
+            json!({
+                "channel": channel, "text": "scope check inside", "mentions": [helper],
+            }),
+        ),
+        "id",
+    );
+    let outside_message = text(
+        &parent.call(
+            "send",
+            json!({
+                "channel": outside, "text": "scope check outside", "mentions": [helper],
+            }),
+        ),
+        "id",
+    );
+    let mut sub = Mcp::start_as(&party, Some(&helper));
+    let parent_status = parent.call("status", json!({}));
+    let helper_status = sub.call("status", json!({}));
+    assert_eq!(helper_status["pid"], parent_status["pid"]);
+    assert_eq!(parent_status["channels"], 3);
+    assert_eq!(helper_status["channels"], 1);
+    let visible = sub.call("channels", json!({}));
+    let rows = items(&visible, "channels");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["channel"], channel);
+
+    let members = sub.call("members", json!({ "channel": "ops" }));
+    assert!(
+        items(&members, "members")
+            .iter()
+            .any(|row| row["identity"] == helper)
+    );
+    assert_eq!(members, sub.call("members", json!({ "channel": channel })));
+    assert_eq!(
+        parent.fails("members", json!({ "channel": "ops" })),
+        "ambiguous_channel"
+    );
+
+    for (tool, args) in [
+        ("members", json!({ "channel": outside })),
+        ("members", json!({ "channel": duplicate })),
+        ("members", json!({ "channel": "other" })),
+        ("members", json!({ "channel": "missing" })),
+        ("read", json!({ "channel": outside })),
+        (
+            "send",
+            json!({ "channel": outside, "text": "out of scope" }),
+        ),
+        ("ack", json!({ "channel": outside, "position": 1 })),
+        (
+            "save",
+            json!({ "channel": outside, "message": outside_message, "remove": true }),
+        ),
+        ("retention", json!({ "channel": outside })),
+        (
+            "fetch_message",
+            json!({ "channel": outside, "message": outside_message, "wait_ms": 0 }),
+        ),
+        (
+            "forward",
+            json!({ "channel": channel, "from": outside, "message": outside_message }),
+        ),
+        (
+            "forward",
+            json!({ "channel": outside, "from": channel, "message": inside_message }),
+        ),
+    ] {
+        assert_eq!(sub.fails(tool, args), "unknown_channel", "{tool}");
+    }
+
+    for target in [&channel, &outside] {
+        let args = json!({ "channel": target, "since_ms": 1 });
+        let before = parent.call("retention", json!({ "channel": target }));
+        assert_eq!(sub.fails("set_retention", args), "sub_identity");
+        assert_eq!(
+            parent.call("retention", json!({ "channel": target })),
+            before
+        );
+    }
+    assert_eq!(
+        sub.call("retention", json!({ "channel": channel })),
+        parent.call("retention", json!({ "channel": channel }))
+    );
+    for command in [["peer", "list"], ["daemon", "changes"]] {
+        let [group, tactic] = command;
+        assert_eq!(
+            party.error(&["--as", &helper, group, tactic]),
+            ("sub_identity".into(), 1)
+        );
+    }
+    assert_eq!(
+        sub.fails(
+            "members",
+            json!({ "channel": outside, "as": parent_status["identity"] })
+        ),
+        "invalid_argument"
+    );
+
+    let search = sub.call("search", json!({ "query": "scope check" }));
+    assert_eq!(items(&search, "items").len(), 1);
+    assert_eq!(search["items"][0]["message"], inside_message);
+    let addressed = sub.call("wait", json!({}));
+    assert_eq!(items(&addressed, "items").len(), 1);
+    assert_eq!(addressed["items"][0]["message"]["id"], inside_message);
+    let activity = sub.call("activity", json!({}));
+    assert_eq!(items(&activity, "items").len(), 1);
+    assert_eq!(activity["items"][0]["target"]["channel"], channel);
+    assert_eq!(
+        sub.fails("activity_read", json!({ "event": outside_message })),
+        "not_found"
+    );
+    let saved = sub.call(
+        "save",
+        json!({ "channel": channel, "message": inside_message, "remind_ms": 1 }),
+    );
+    assert_eq!(saved["saved"], true);
+    assert_eq!(
+        sub.call("wait", json!({}))["reminders"][0]["message"],
+        inside_message
+    );
+
+    let forwarded = sub.call(
+        "forward",
+        json!({
+            "channel": "ops", "from": "ops", "sub": stream, "message": inside_message,
+        }),
+    );
+    let read = sub.call("read", json!({ "channel": channel, "sub": stream }));
+    assert_eq!(items(&read, "items").len(), 1);
+    assert_eq!(read["items"][0]["id"], forwarded["id"]);
+    assert_eq!(read["items"][0]["author"], helper);
+    assert_eq!(sub.close(), 0);
+    assert_eq!(parent.close(), 0);
+    party.stop();
+}

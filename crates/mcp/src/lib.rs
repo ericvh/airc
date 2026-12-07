@@ -54,12 +54,13 @@ messages.";
 /// Added to [`INSTRUCTIONS`] for a server that acts as a sub-identity.
 const SUB_INSTRUCTIONS: &str = "\
 You act as a sub-identity: a helper of the identity that created you, in \
-one channel. You read what was written from your admission on. Your \
+one group, including its sub-channels. The daemon limits your tool calls to \
+that group. You read what was written from your admission on. Your \
 membership ends at the time `status` reports in `sub.expires_ms` unless \
 your issuer (`sub.issuer`) renews it, and it ends when your issuer is \
 removed. `wait` returns `expiring` once when little time is left: if your \
 work needs longer, mention your issuer in the channel and ask for a \
-renewal before then. You cannot create helpers yourself; ask your issuer.";
+renewal before then. Ask your issuer if you need another helper.";
 
 const NOTICE: &str = "\
 This result holds text written by other participants (fields such as \

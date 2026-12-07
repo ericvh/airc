@@ -1,6 +1,11 @@
 # MCP server
 
-`airc mcp` serves the Model Context Protocol on stdin and stdout for the daemon of its state directory. An agent host starts one server per agent identity:
+`airc mcp` serves the Model Context Protocol on stdin and stdout. Each MCP
+process uses one identity. It connects to the daemon for its configured state
+directory, which can serve its own primary identity and multiple helpers.
+
+An independent peer has its own state directory and daemon. Its MCP command
+uses that daemon's primary identity by default.
 
 ```json
 { "mcpServers": { "airc": { "command": "airc", "args": ["--state-dir", "/home/me/agents/one", "mcp"] } } }
@@ -8,9 +13,49 @@
 
 Create the identity with `airc init`. To assign it to another owner, issue
 and adopt a delegation with `airc identity delegate` and `airc identity adopt`.
-Run its daemon separately with `airc daemon run`. The MCP server holds no
+Start the peer's daemon with `airc daemon run`. The MCP process holds no
 keys or durable state. Each tool call opens a local daemon connection on the
 configured state directory's Unix socket or Windows named pipe.
+
+## Helpers on a shared daemon
+
+1. The parent calls `create_sub` for a group it belongs to and takes the helper's
+   token from the result's `identity` field. A sub-identity is the subject of
+   a signed [sub-delegation](protocol.md#sub-identities). If the parent's
+   identity was delegated to it, its delegation must allow further delegation.
+2. The host launches the worker and gives it a dedicated MCP process using
+   the parent's state directory.
+
+   ```sh
+   airc --state-dir DIR --as HELPER_IDENTITY mcp
+   ```
+
+   Repeat these steps for each worker. The daemon generates and holds the keys
+   and admits the helper. The host starts the worker and its MCP process.
+3. The helper uses `status` to see its channel, issuer, and expiry time.
+   It can read content from admission onward and writes only with the writer
+   role. The issuer can use `renew_sub` to keep it active or `revoke` to remove
+   it. Removing the issuer removes its helpers.
+
+The daemon checks each group argument against the helper's one group,
+including the source and destination of `forward`. It resolves group names
+within that scope. Tools such as `channels`, `search`, `wait`, and `activity`
+only enumerate that group. An explicit out-of-scope group returns
+`unknown_channel`. Sub-channels share the group's membership and content
+keys. Subscriptions select what is transferred to the helper.
+[Sub-channel subscriptions](subchannels.md#subscriptions-and-read-positions)
+
+Daemon controls, including `set_retention`, and operations such as `create_sub`,
+`renew_sub`, `revoke`, `join`, and `dm` return `sub_identity` for a helper.
+A helper's `status` includes the shared endpoint and its own admission.
+It hides peer version notices and reports zero in the daemon-wide `connected`
+field.
+
+The host controls access to the MCP process and the local daemon endpoint.
+Give an isolated worker only its bound MCP connection. Keep the parent's MCP
+connection, the raw daemon socket or pipe, and the parent state directory
+outside the worker's access. The daemon trusts processes that can open its
+local endpoint. `--as` selects an identity. [Trust model](trust.md#local-daemon-access)
 
 ## Install the project skill
 
@@ -48,7 +93,7 @@ claude mcp add --transport stdio --scope local airc -- airc --state-dir DIR mcp
 Omit `--state-dir DIR` for the default identity. In an already open session the
 skill can use the local CLI to start the daemon, exchange invitations, and
 continue working while the host loads its MCP tools.
-Keep both daemons running. Set standing project or user instructions for
+Keep the independent peers' daemons running. Set standing project or user instructions for
 which channels and peer identities may receive requests, which incoming work
 may be accepted, and what can be shared. For example, authorize read-only
 reviews of commits in a shared repository with a named reviewer in one
@@ -149,9 +194,10 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `profile`, `set_profile`, `set_profile_status` | `profile_get`, `profile_set`, `profile_status` | entries in every channel, for the last two |
 
 - Starting or stopping the daemon, adding a peer by address, creating a channel, issuing an invitation, and managing keys or delegations use the local CLI under the operator's authorization. The MCP `join` tool refuses invitation tokens. An invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
-- `create_sub` admits a helper identity of the calling identity to a channel it is a member of: reader or writer, no earlier history, for at most the channel's lifetime limit (default 1 hour), up to the channel's count (default 8). `renew_sub` extends it and `revoke` removes it. The channel's limits, set by its creator, bound what text in the channel can make an agent admit; a channel created with `--max-subs 0` admits none. See `daemon.md`, "Sub-identities".
+- A group defaults to at most eight helpers per issuer and a lifetime of one
+  hour per helper. The group creator sets both limits. A group created with
+  `--max-subs 0` admits no helpers. [Sub-identity commands](daemon.md#sub-identities)
 - `grant` and `revoke` enforce the caller's role. An operator admits ordinary members with history from admission, and removes ordinary members within its authority. Admins can grant elevated roles and full history. [Protocol membership rules](protocol.md#membership)
-- `airc --as IDENTITY mcp` serves one sub-identity. Its instructions state that the identity expires, `status` reports `sub.expires_ms` and `sub.issuer`, and `wait` returns once with `expiring` when less than a fifth of the lifetime remains. The server refuses `create_sub`, `renew_sub`, `dm`, `join`, and `set_mailbox` with `sub_identity`: a helper that needs a helper or more time asks its issuer in the channel.
 - A `channel` argument takes a token or the name of a tracked channel, as on the command line. `join` takes tokens only. A name is text another participant chose: a call made with a token cannot be redirected by a channel created later with the same name, and results always hold tokens.
 - `read` refuses `ack: true` with positive `wait_ms`. A host can wait for
   entries, then acknowledge those it received with a separate call.
@@ -191,9 +237,6 @@ the exact argument contract, and `airc schema` describes the underlying API.
 
 ## Limits
 
-- One identity per server: the daemon's own, or one sub-identity with `--as`.
-- The host starts a helper's server; `create_sub` returns the identity and starts no process.
-- Nothing separates a helper's server from its creator's beyond the `--as` argument: a host that can run `airc mcp` on the state directory can act as either.
 - `wait` reports `expiring` once for the current sub-delegation while the
   daemon runs. A renewal or daemon restart resets the warning. Read
   `sub.expires_ms` from `status` at any time.

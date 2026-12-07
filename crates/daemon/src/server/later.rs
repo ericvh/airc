@@ -73,7 +73,7 @@ impl Shared {
             return Err(api::Error::argument("limit"));
         }
         let mut core = self.core();
-        let mut items = self.later_items(&mut core, now());
+        let mut items = self.later_items(&mut core, now())?;
         let more = items.len() > limit;
         items.truncate(limit);
         result(api::LaterList { items, more })
@@ -81,35 +81,55 @@ impl Shared {
 
     /// The reminders that are due at `now_ms`, in the order of
     /// `message_later`.
-    pub(super) fn due_reminders(&self, core: &mut Core, now_ms: u64) -> Vec<api::LaterItem> {
-        let mut items = self.later_items(core, now_ms);
+    pub(super) fn due_reminders(
+        &self,
+        core: &mut Core,
+        now_ms: u64,
+    ) -> Result<Vec<api::LaterItem>, api::Error> {
+        let mut items = self.later_items(core, now_ms)?;
         items.retain(|item| item.due);
-        items
+        Ok(items)
     }
 
     /// When the next reminder that is not due yet falls due.
-    pub(super) fn next_reminder(&self, core: &Core, now_ms: u64) -> Option<u64> {
-        core.saved
-            .later
-            .get(&text::identity(&self.me))?
-            .values()
-            .flat_map(|messages| messages.values())
-            .filter_map(|entry| entry.remind_ms)
+    pub(super) fn next_reminder(
+        &self,
+        core: &Core,
+        now_ms: u64,
+    ) -> Result<Option<u64>, api::Error> {
+        Ok(self
+            .saved_messages(core)?
+            .filter_map(|(_, _, entry)| entry.remind_ms)
             .filter(|&at| at > now_ms)
-            .min()
+            .min())
     }
 
-    fn later_items(&self, core: &mut Core, now_ms: u64) -> Vec<api::LaterItem> {
-        let Some(later) = core.saved.later.get(&text::identity(&self.me)).cloned() else {
-            return Vec::new();
-        };
-        let mut items: Vec<api::LaterItem> = later
+    fn saved_messages<'a>(
+        &self,
+        core: &'a Core,
+    ) -> Result<impl Iterator<Item = (&'a str, &'a str, SavedMessage)> + use<'a>, api::Error> {
+        let allowed = self.channel_scope(core)?.map(text::channel);
+        Ok(core
+            .saved
+            .later
+            .get(&text::identity(&self.me))
             .into_iter()
+            .flatten()
+            .filter(move |(channel, _)| allowed.as_ref().is_none_or(|id| *channel == id))
             .flat_map(|(channel, messages)| {
                 messages
-                    .into_iter()
-                    .map(move |(message, entry)| (channel.clone(), message, entry))
-            })
+                    .iter()
+                    .map(move |(message, entry)| (channel.as_str(), message.as_str(), *entry))
+            }))
+    }
+
+    fn later_items(&self, core: &mut Core, now_ms: u64) -> Result<Vec<api::LaterItem>, api::Error> {
+        let saved: Vec<_> = self
+            .saved_messages(core)?
+            .map(|(channel, message, entry)| (channel.to_owned(), message.to_owned(), entry))
+            .collect();
+        let mut items: Vec<api::LaterItem> = saved
+            .into_iter()
             .map(|(channel, message, entry)| {
                 let held = super::channel(&channel)
                     .ok()
@@ -143,6 +163,6 @@ impl Shared {
                 item.message.clone(),
             )
         });
-        items
+        Ok(items)
     }
 }

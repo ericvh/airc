@@ -138,10 +138,10 @@ impl Shared {
         };
         waiting::until(changes, || {
             let mut core = self.core();
-            let items = self.addressed(&mut core, limit, false);
+            let items = self.addressed(&mut core, limit, false)?;
             let at = now();
             let instant = Instant::now();
-            let reminders = self.due_reminders(&mut core, at);
+            let reminders = self.due_reminders(&mut core, at)?;
             let after = |due_ms: u64| {
                 let delay = Duration::from_millis(due_ms.saturating_sub(at));
                 instant + delay.min(deadline.saturating_duration_since(instant))
@@ -159,7 +159,7 @@ impl Shared {
                 Ok(None) => deadline,
                 Err(due_ms) => deadline.min(after(due_ms)),
             };
-            if let Some(due_ms) = self.next_reminder(&core, at) {
+            if let Some(due_ms) = self.next_reminder(&core, at)? {
                 wake = wake.min(after(due_ms));
             }
             if !reminders.is_empty() {
@@ -186,9 +186,9 @@ impl Shared {
         core: &mut Core,
         limit: usize,
         mentions_only: bool,
-    ) -> Vec<api::Addressed> {
+    ) -> Result<Vec<api::Addressed>, api::Error> {
         const CHUNK: usize = 256;
-        let channels: Vec<ChannelId> = core.node.channels().cloned().collect();
+        let channels = self.scoped_channels(core)?;
         let mut matches = Vec::new();
         for id in &channels {
             if mentions_only && id.is_direct() {
@@ -236,6 +236,6 @@ impl Shared {
             }
             matches.retain(|found| !found.is_empty());
         }
-        out
+        Ok(out)
     }
 }

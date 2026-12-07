@@ -23,7 +23,7 @@ impl Shared {
                     return Err(api::Error::argument("limit"));
                 }
                 let before = before.map(parse_cursor).transpose()?;
-                let entries = core.node.activity_entries(&self.me, now())?;
+                let entries = self.scoped_activity(&mut core)?;
                 let needle = query.unwrap_or_default().trim().to_lowercase();
                 let mut items = Vec::new();
                 let mut unread = 0;
@@ -60,7 +60,7 @@ impl Shared {
                     (None, Some(through)) => (None, Some(parse_cursor(through)?)),
                     _ => return Err(api::Error::argument("exactly one of event or through")),
                 };
-                let entries = core.node.activity_entries(&self.me, now())?;
+                let entries = self.scoped_activity(&mut core)?;
                 if event.as_ref().is_some_and(|event| {
                     !entries.iter().any(|entry| {
                         entry.order.event == *event
@@ -111,6 +111,13 @@ impl Shared {
             }
             _ => unreachable!("activity request"),
         }
+    }
+
+    fn scoped_activity(&self, core: &mut Core) -> Result<Vec<ActivityEntry>, api::Error> {
+        let channel = self.channel_scope(core)?.cloned();
+        Ok(core
+            .node
+            .activity_entries_in(&self.me, channel.as_ref(), now())?)
     }
 
     fn unread_activity(&self, core: &Core, entry: &ActivityEntry) -> bool {

@@ -7,29 +7,67 @@ use airc_proto::ChannelId;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use super::{Request, Shared, api, identity, kind_out, local, now, result, text};
+use super::{Core, Request, Shared, api, identity, kind_out, local, now, result, text};
 use crate::api::Response;
 
 /// How long to try replying before shutting down for a local stop request.
 const STOP_REPLY_WAIT: Duration = Duration::from_secs(1);
 
-/// The argument of a request that names a channel the daemon tracks. It
-/// holds a channel token or, before [`Shared::resolve_channel`], a channel
-/// name. `channel_join` is absent: its argument can be a channel the daemon
-/// does not track yet.
-fn channel_argument(request: &mut Request) -> Option<&mut String> {
+/// The authority a request needs at the local API boundary. Listing every
+/// operation here requires new requests to choose a scope before dispatch.
+enum RequestScope<'a> {
+    Daemon,
+    DaemonChannel(&'a mut String),
+    Identity,
+    Channel(&'a mut String),
+    Forward {
+        channel: &'a mut String,
+        from: &'a mut String,
+    },
+}
+
+fn request_scope(request: &mut Request) -> RequestScope<'_> {
     match request {
         Request::IdentityRotationProof { channel, .. }
         | Request::ChannelInvite { channel, .. }
-        | Request::ChannelMembers { channel }
         | Request::ChannelGrant { channel, .. }
         | Request::ChannelRotate { channel, .. }
-        | Request::ChannelRequestKeys { channel }
         | Request::ChannelRevoke { channel, .. }
-        | Request::ChannelLeave { channel, .. }
         | Request::MailboxSet { channel, .. }
-        | Request::ChannelRetention { channel }
         | Request::ChannelRetain { channel, .. }
+        | Request::SubCreate { channel, .. }
+        | Request::SubRenew { channel, .. } => RequestScope::DaemonChannel(channel),
+        Request::Changes { .. }
+        | Request::Stop
+        | Request::IdentityReload
+        | Request::PeerAdd { .. }
+        | Request::PeerList
+        | Request::PeerDiscover { .. }
+        | Request::PeerLookup { .. }
+        | Request::ChannelCreate { .. }
+        | Request::ChannelJoin { .. }
+        | Request::ChannelDirect { .. }
+        | Request::MessageDm { .. }
+        | Request::ProfileGet
+        | Request::ProfileSet { .. }
+        | Request::ProfileStatus { .. } => RequestScope::Daemon,
+
+        // These handlers use only the acting identity and its channel view.
+        Request::Status
+        | Request::ChannelList
+        | Request::MessageSearch { .. }
+        | Request::MessageWait { .. }
+        | Request::MessageMentions { .. }
+        | Request::ActivityList { .. }
+        | Request::ActivityRead { .. }
+        | Request::MessageLater { .. }
+        | Request::SubList => RequestScope::Identity,
+
+        Request::MessageForward { channel, from, .. } => RequestScope::Forward { channel, from },
+        Request::ChannelMembers { channel }
+        | Request::ChannelRequestKeys { channel }
+        | Request::ChannelLeave { channel, .. }
+        | Request::ChannelRetention { channel }
         | Request::SubchannelCreate { channel, .. }
         | Request::SubchannelList { channel }
         | Request::SubchannelRename { channel, .. }
@@ -39,7 +77,6 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::SubchannelSubscriptions { channel }
         | Request::MessageSend { channel, .. }
         | Request::MessageAttach { channel, .. }
-        | Request::MessageForward { channel, .. }
         | Request::AttachmentGet { channel, .. }
         | Request::MessageFetch { channel, .. }
         | Request::MessageRead { channel, .. }
@@ -77,32 +114,7 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::QuorumAck { channel, .. }
         | Request::MessageAck { channel, .. }
         | Request::MessageUnread { channel, .. }
-        | Request::MessageSave { channel, .. }
-        | Request::SubCreate { channel, .. }
-        | Request::SubRenew { channel, .. } => Some(channel),
-        Request::Status
-        | Request::Changes { .. }
-        | Request::Stop
-        | Request::IdentityReload
-        | Request::PeerAdd { .. }
-        | Request::PeerList
-        | Request::PeerDiscover { .. }
-        | Request::PeerLookup { .. }
-        | Request::ChannelCreate { .. }
-        | Request::ChannelJoin { .. }
-        | Request::ChannelList
-        | Request::ChannelDirect { .. }
-        | Request::MessageDm { .. }
-        | Request::MessageSearch { .. }
-        | Request::MessageWait { .. }
-        | Request::MessageMentions { .. }
-        | Request::ActivityList { .. }
-        | Request::ActivityRead { .. }
-        | Request::MessageLater { .. }
-        | Request::ProfileGet
-        | Request::ProfileSet { .. }
-        | Request::ProfileStatus { .. }
-        | Request::SubList => None,
+        | Request::MessageSave { channel, .. } => RequestScope::Channel(channel),
     }
 }
 
@@ -128,42 +140,60 @@ fn changes_local_state(request: &Request) -> bool {
     )
 }
 
-/// Whether a sub-identity may make the request. It acts in the channel it
-/// was admitted to: it changes neither the daemon, its peers, and its
-/// keys, nor the set of channels and identities.
-fn open_to_subs(request: &Request) -> bool {
-    !matches!(
-        request,
-        Request::Stop
-            | Request::IdentityReload
-            | Request::IdentityRotationProof { .. }
-            | Request::PeerAdd { .. }
-            | Request::PeerDiscover { .. }
-            | Request::ChannelCreate { .. }
-            | Request::ChannelJoin { .. }
-            | Request::ChannelInvite { .. }
-            | Request::ChannelRotate { .. }
-            | Request::MailboxSet { .. }
-            | Request::ChannelDirect { .. }
-            | Request::MessageDm { .. }
-            | Request::SubCreate { .. }
-            | Request::SubRenew { .. }
-            | Request::ProfileGet
-            | Request::ProfileSet { .. }
-            | Request::ProfileStatus { .. }
-    )
-}
-
 impl Shared {
-    /// Replaces a channel name in the request with the token of the one
-    /// tracked channel that has it. Text that starts with `ch:` is a token
-    /// and is left for the handler to parse. A name is text another
-    /// participant chose: several channels can have it, and then none is
-    /// picked.
-    fn resolve_channel(&self, request: &mut Request) -> Result<(), api::Error> {
-        let Some(given) = channel_argument(request) else {
-            return Ok(());
+    fn authorize_request(&self, request: &mut Request) -> Result<(), api::Error> {
+        let scope = request_scope(request);
+        if self.me == self.main {
+            return match scope {
+                RequestScope::Daemon | RequestScope::Identity => Ok(()),
+                RequestScope::DaemonChannel(channel)
+                | RequestScope::Channel(channel)
+                | RequestScope::Forward { channel, .. } => self.resolve_channel(channel),
+            };
+        }
+
+        let mut core = self.core();
+        let allowed = self.held_sub(&core)?.channel.clone();
+        match scope {
+            RequestScope::Daemon | RequestScope::DaemonChannel(_) => Err(api::Error::new(
+                "sub_identity",
+                "a sub-identity cannot make this request",
+            )),
+            RequestScope::Identity => Ok(()),
+            RequestScope::Channel(channel) => self.require_channel(&mut core, &allowed, channel),
+            RequestScope::Forward { channel, from } => {
+                self.require_channel(&mut core, &allowed, channel)?;
+                self.require_channel(&mut core, &allowed, from)
+            }
+        }
+    }
+
+    /// Resolves a helper's arguments within its own channel. Refusing an
+    /// argument without searching other channels keeps their names private.
+    fn require_channel(
+        &self,
+        core: &mut Core,
+        allowed: &ChannelId,
+        given: &mut String,
+    ) -> Result<(), api::Error> {
+        let matches = if given.starts_with("ch:") {
+            super::channel(given)? == *allowed
+        } else {
+            self.channel_name(core, allowed).as_deref() == Some(given.as_str())
         };
+        if !matches {
+            return Err(api::Error::new(
+                "unknown_channel",
+                "no channel in this identity's scope matches the argument",
+            ));
+        }
+        *given = text::channel(allowed);
+        Ok(())
+    }
+
+    /// Replaces a tracked name with a token. Main-identity callers can
+    /// track several channels with a name another participant chose.
+    fn resolve_channel(&self, given: &mut String) -> Result<(), api::Error> {
         if given.starts_with("ch:") {
             return Ok(());
         }
@@ -200,28 +230,37 @@ impl Shared {
         let mut core = self.core();
         let sub = self.sub_out(&mut core, me);
         let identity = self.acting(&core)?;
-        let version_notices = core
-            .node
-            .version_observations()
-            .map(|(peer, kind, notice)| {
-                let (layer, supported) = match kind {
-                    airc_node::VersionKind::Sync => {
-                        (api::VersionLayer::Sync, airc_proto::WIRE_VERSION)
+        let (connected, channels, version_notices) = if let Some(sub) = &sub {
+            (0, usize::from(sub.member), Vec::new())
+        } else {
+            let notices = core
+                .node
+                .version_observations()
+                .map(|(peer, kind, notice)| {
+                    let (layer, supported) = match kind {
+                        airc_node::VersionKind::Sync => {
+                            (api::VersionLayer::Sync, airc_proto::WIRE_VERSION)
+                        }
+                        airc_node::VersionKind::Envelope => (
+                            api::VersionLayer::Envelope,
+                            airc_proto::MAX_ENVELOPE_VERSION,
+                        ),
+                    };
+                    api::PeerVersion {
+                        peer: text::peer(peer),
+                        layer,
+                        version: notice.version,
+                        supported,
+                        count: notice.count,
                     }
-                    airc_node::VersionKind::Envelope => (
-                        api::VersionLayer::Envelope,
-                        airc_proto::MAX_ENVELOPE_VERSION,
-                    ),
-                };
-                api::PeerVersion {
-                    peer: text::peer(peer),
-                    layer,
-                    version: notice.version,
-                    supported,
-                    count: notice.count,
-                }
-            })
-            .collect();
+                })
+                .collect();
+            (
+                self.transport.connected().len(),
+                core.node.channels().count(),
+                notices,
+            )
+        };
         result(api::Status {
             api_version: api::API_VERSION,
             pid: std::process::id(),
@@ -232,21 +271,15 @@ impl Shared {
             contact: identity.contact(),
             addr: text::peer_addr(&addr),
             relays: addr.relays,
-            connected: self.transport.connected().len(),
-            channels: core.node.channels().count(),
+            connected,
+            channels,
             version_notices,
             sub,
         })
     }
 
     async fn handle(self: &Arc<Self>, mut request: Request) -> Result<Value, api::Error> {
-        if self.me != self.main && !open_to_subs(&request) {
-            return Err(api::Error::new(
-                "sub_identity",
-                "a sub-identity cannot make this request",
-            ));
-        }
-        self.resolve_channel(&mut request)?;
+        self.authorize_request(&mut request)?;
         let me = &self.me;
         match request {
             request @ (Request::SubCreate { .. } | Request::SubRenew { .. } | Request::SubList) => {

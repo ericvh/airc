@@ -42,6 +42,11 @@ pub(super) fn execute(
             } else {
                 status.relays.join(", ")
             };
+            let connected = if status.sub.is_none() {
+                format!("\nConnected: {} peers", status.connected)
+            } else {
+                String::new()
+            };
             let notices: String = status
                 .version_notices
                 .iter()
@@ -62,12 +67,11 @@ pub(super) fn execute(
             Ok(Output {
                 plain: None,
                 text: format!(
-                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}\nConnected: {} peers\nChannels:  {}\nPID:       {}{}{notices}",
+                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}{}{notices}",
                     status.identity,
                     status.contact,
                     status.endpoint,
                     status.addr,
-                    status.connected,
                     status.channels,
                     status.pid,
                     status.sub.as_ref().map_or_else(String::new, |sub| format!(
