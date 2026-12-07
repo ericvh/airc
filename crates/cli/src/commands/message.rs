@@ -279,6 +279,37 @@ pub(super) fn execute(
             let page: api::MessageContext = typed(&value)?;
             Ok(message_page(value, &page.page.items))
         }
+        MessageCommand::At {
+            channel,
+            sub,
+            at_ms,
+        } => {
+            let value = call(Request::MessageAt {
+                channel,
+                sub,
+                at_ms,
+            })?;
+            let result: api::MessageAt = typed(&value)?;
+            let plain = records(result.anchor.iter().map(|anchor| {
+                vec![
+                    anchor.message.clone(),
+                    anchor.position.to_string(),
+                    anchor.timestamp_ms.to_string(),
+                ]
+            }));
+            let text = result.anchor.map_or_else(
+                || "The stream has no readable entries".to_owned(),
+                |anchor| {
+                    format!(
+                        "{}  {}  {}",
+                        anchor.message,
+                        anchor.position,
+                        utc(anchor.timestamp_ms)
+                    )
+                },
+            );
+            Ok(Output { plain, text, value })
+        }
         MessageCommand::Wait { timeout, limit } => {
             let value = call(Request::MessageWait {
                 wait_ms: timeout.saturating_mul(1000),

@@ -270,15 +270,15 @@ Rules:
 
 ## Syntax highlighting in code fences
 
-State: proposed on 2026-12-07. No design agreed.
+State: implemented in timeline and thread rows. Search previews keep their existing one-line layout.
 
-The desktop client renders a fenced code block in the monospaced font, without colour. With this item it colours the block by the language named in the fence's info string (`` ```rust ``), in the timeline, in threads, and in search results.
+The desktop client colours a fenced code block by the language named in the fence's info string (`` ```rust ``).
 
 - **Client only.** Nothing changes in the node, the formats, the daemon API, or the command line.
-- **Library.** Grammars and highlighting come from a maintained crate, added with its row in [dependencies.md](dependencies.md). Candidates: `syntect` with its pure-Rust regex backend, and `tree-sitter-highlight`. The choice weighs binary size, the languages covered, and the cost of each on hostile input.
-- **Untrusted input.** The block and its info string are peer text. Highlighting has a size limit and a time budget per block; a block over either is shown uncoloured. An unknown language or none is shown uncoloured. Highlighting never changes the characters shown, and the escaping of control and direction characters applies first.
+- **Library.** Grammars and highlighting come from a maintained crate, added with its row in [dependencies.md](dependencies.md). Candidates: `syntect` with its pure-Rust regex backend, and `tree-sitter-highlight`. The client uses Syntect bundled grammars and the pure-Rust regex backend.
+- **Untrusted input.** The block and its info string are peer text. A background worker bounds block length, per-line length, queue size, and cache size. It checks a 20 ms budget after each line and falls back to plain code if the budget is exceeded. An unknown language or none is shown uncoloured. Highlighting never changes the characters shown, and the escaping of control and direction characters applies first.
 - **Theme.** Colours come from the client's palette in `theme.rs` and hold their contrast against the code block's background.
-- **Cost.** A highlighted block is cached by message and block, so that scrolling does not highlight it again.
+- **Cost.** Compiled grammars are shared. The worker caches spans by language and displayed text, and only remeasures rows whose syntax is ready.
 
 Open:
 
@@ -287,15 +287,15 @@ Open:
 
 ## Rendering of patches and diffs
 
-State: proposed on 2026-12-07. No design agreed.
+State: implemented for inline fences and verified attachment previews.
 
 A unified diff, as `git diff` and `git format-patch` write it, is shown as a diff: one section per file with its old and new paths, hunks with their line ranges, added and removed lines coloured, and old and new line numbers. It applies to a `` ```diff `` or `` ```patch `` fence and to an attached file of up to 4 MiB that holds a diff.
 
 - **Attachments.** The envelope does not change. The attachment reference holds a digest, a length, and piece IDs (see [protocol.md](protocol.md)), and the client recognizes a diff by its content: a text file whose first lines are `diff --git`, or `---` and `+++` headers followed by an `@@` hunk. Any other file is shown as an attachment. Decided on 2026-12-07.
-- **Display.** A file section collapses; a diff over a line limit shows its first files and a control to show the rest. A binary hunk is named, not shown. The header lines of `git format-patch` (author, date, subject) are shown as what the patch states: they are claims of whoever wrote the file, not of the channel member that sent it.
+- **Display.** A file section collapses; a diff over a line limit shows its first files and a control to show the rest. A binary hunk is named, not shown. The preview labels the author, date, and subject as metadata from the patch.
 - **Untrusted input.** Paths and lines are peer text and are escaped as in the timeline. The client does not apply a patch, open a path, or fetch what it names. `airc message download` saves the file.
-- **Parser.** A maintained crate parses unified diffs if one fits, with its row in [dependencies.md](dependencies.md); otherwise the parser is written here with fuzz targets, since its input comes from peers.
-- **Highlighting.** Line contents use the highlighting of the previous item when the file's extension names a known language.
+- **Parser.** The viewer uses a bounded unified-diff parser with a dedicated fuzz target.
+- **Highlighting.** The viewer colours additions and removals and uses the syntax worker for visible hunk lines in supported file types.
 
 Open:
 
@@ -304,7 +304,7 @@ Open:
 
 ## GitHub and GitLab integration
 
-State: proposed on 2026-12-07. No design agreed.
+State: GitHub and GitLab links and the GitHub event and action bridge are implemented. A GitLab event and action bridge remains open. See [forge.md](forge.md).
 
 Work coordinated in a channel refers to repositories, pull and merge requests, issues, and CI runs. This item connects them. Three parts, which can land separately:
 
@@ -330,11 +330,11 @@ Open:
 
 ## macOS menu bar
 
-State: not started. Proposed on 2026-12-07; the library is decided, the menus below are a proposal.
+State: implemented with a shared workspace command table and a native AppKit adapter. The display-free suite covers command dispatch. Native verification is tracked separately. See [gui.md](gui.md).
 
-The desktop client has the menu winit installs on macOS: one application menu with About, Services, Hide, Hide Others, Show All, and Quit. It has no Edit, View, or Window menu, and none of the client's commands is in the menu bar. With this item the client builds the full menu bar, and every command in it is also reachable as it is today.
+The desktop client installs AiRC, File, Edit, View, Conversation, Window, and Help menus. The native adapter routes their actions through the same workspace operations as the desktop client.
 
-**Library.** `muda` (0.22.2 on 2026-12-07; Apache-2.0 or MIT), as a macOS-only dependency of `airc-gui` without default features, with its row in [dependencies.md](dependencies.md). winit has no API to add menu items: in 0.30.13 its only macOS menu setting is `with_default_menu(bool)`, and its `FEATURES.md` leaves native menus to other crates, also in 0.31. Building the menu with `objc2-app-kit` directly would take `unsafe` code, which this repository forbids; `muda` keeps it inside the dependency.
+**Library.** `muda` (0.22.2; Apache-2.0 or MIT), as a macOS-only dependency of `airc-gui` without default features, with its row in [dependencies.md](dependencies.md). winit has no API to add menu items: in 0.30.13 its only macOS menu setting is `with_default_menu(bool)`, and its `FEATURES.md` leaves native menus to other crates, also in 0.31. Building the menu with `objc2-app-kit` directly would take `unsafe` code, which this repository forbids; `muda` keeps it inside the dependency.
 
 Menus (⌘ Command, ⇧ Shift, ⌥ Option, ⌃ Control):
 
@@ -350,7 +350,7 @@ Menus (⌘ Command, ⇧ Shift, ⌥ Option, ⌃ Control):
 
 Rules:
 
-- **One command table.** Each command has one entry: its identifier, title, shortcut, whether it applies to the current state, and the action. The menu, the buttons, and the shortcuts egui handles all read it, so a shortcut is defined once.
+- **One command table.** Each command has one entry: its identifier, title, shortcut, whether it applies to the current state, and the action. Native items and egui shortcuts use that table and dispatch through existing workspace actions.
 - **Shortcuts go to the menu first.** AppKit gives a key equivalent to the menu before the window, so egui does not see the key of a menu item. A command with a menu item therefore runs from the menu event on macOS, and from egui's key handling on other systems.
 - **Edit commands reach egui.** The standard Cut, Copy, Paste, and Select All actions go to the first responder, which is winit's view, and egui's text fields do not receive them that way. These items are the client's own and put the matching events (`Cut`, `Copy`, `Paste` with the clipboard's text) into egui's input. Undo and Redo go to the focused text field the same way. Whether Emoji & Symbols inserts into the composer through winit's input method support is to be tested.
 - **State.** An item that does not apply is disabled, not hidden: Conversation items with no conversation open, Invite Participants and Leave Channel without the role or in a direct channel, Attach Image when the composer cannot send. Checked items (Show Details, Show Full IDs, Watch Thread, the current list in View) show the state. The client updates items when the state changes, not every frame.
@@ -371,7 +371,7 @@ Open:
 
 ## Jump to a date
 
-State: not started; asked for on 2026-12-07.
+State: implemented in the node, daemon API, CLI, MCP, and desktop.
 
 A click on a date separator in the timeline opens a menu, after the one in Slack:
 
@@ -387,11 +387,11 @@ A click on a date separator in the timeline opens a menu, after the one in Slack
 
 The view opens around that entry, as search results and mentions do, and the read cursor stays where it is. A day with no entry opens at the first entry after it; a day after the last entry opens at the latest.
 
-What it needs:
-
-- **Daemon.** An operation that names the first top-level entry of a stream whose author time is at or after a given time, for the timeline to open around. Positions follow local receipt order and author times are claims, so the two orders can disagree: the operation states which entry it chose, and the rule is written in `daemon.md`. The command line gets it before the desktop client, and MCP after.
-- **Desktop client.** The menu on the separator, the date picker, and the jump. A date picker is not part of egui; choosing `egui_extras` adds a row to [dependencies.md](dependencies.md).
-- **Open question.** Whether the beginning means the first entry this identity can read or the first entry held: with history from its grant only, a member reads less than the stream holds.
+The date picker uses the local time zone and the operation is `message_at`.
+It picks the smallest stated timestamp at or after the requested time. A tie
+uses the first readable local position, and dates beyond the newest timestamp
+use the latest readable local position. The beginning is the first entry the
+acting identity can read. See [daemon.md](daemon.md).
 
 ## Standing decisions
 

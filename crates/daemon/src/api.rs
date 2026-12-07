@@ -35,9 +35,9 @@ pub use coordination::{
 };
 pub use messages::{
     Addressed, AttachmentData, AttachmentRef, EmojiReaction, Forwarded, HistoryPage, LaterItem,
-    LaterList, LaterState, MentionHit, MentionResults, Message, MessageActivity, MessageContext,
-    Messages, SearchHit, SearchResults, Task, TaskState, ThreadPage, ThreadWatch, TimelinePage,
-    Written,
+    LaterList, LaterState, MentionHit, MentionResults, Message, MessageActivity, MessageAnchor,
+    MessageAt, MessageContext, Messages, SearchHit, SearchResults, Task, TaskState, ThreadPage,
+    ThreadWatch, TimelinePage, Written,
 };
 pub use profiles::{
     AvatarData, AvatarFormat, AvatarInfo, Card, Kind, MemberStatus, ProfileCard, ProfileState,

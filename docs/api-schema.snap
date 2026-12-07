@@ -34,6 +34,7 @@ source: crates/cli/tests/cli/output.rs
     "lease_request": "Written",
     "mailbox_set": "Written",
     "message_ack": "{cursor: integer}",
+    "message_at": "MessageAt",
     "message_attach": "Written",
     "message_context": "MessageContext",
     "message_dm": "Written",
@@ -1635,6 +1636,42 @@ source: crates/cli/tests/cli/output.rs
         "required": [
           "op",
           "query"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Finds the top-level entry closest to a requested timeline date.\nResult: [`MessageAt`]. The read cursor stays in place.",
+        "properties": {
+          "at_ms": {
+            "default": null,
+            "description": "Unix milliseconds. Absent selects the first readable position.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_at",
+            "type": "string"
+          },
+          "sub": {
+            "default": null,
+            "description": "Optional sub-channel announcement token.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel"
         ],
         "type": "object"
       },
@@ -5317,6 +5354,54 @@ source: crates/cli/tests/cli/output.rs
         "hops"
       ],
       "title": "Message",
+      "type": "object"
+    },
+    "MessageAt": {
+      "$defs": {
+        "MessageAnchor": {
+          "description": "A timeline entry chosen by date in one stream.",
+          "properties": {
+            "message": {
+              "description": "The selected message token.",
+              "type": "string"
+            },
+            "position": {
+              "description": "Its receipt position in the local reader's stream.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timestamp_ms": {
+              "description": "The author's stated Unix timestamp in milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "message",
+            "position",
+            "timestamp_ms"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The date lookup result. The anchor is absent for an empty readable stream.",
+      "properties": {
+        "anchor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageAnchor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Selected entry, if there is one."
+        }
+      },
+      "title": "MessageAt",
       "type": "object"
     },
     "MessageContext": {

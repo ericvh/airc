@@ -1,0 +1,296 @@
+//! Dispatches menu and keyboard commands through the normal workspace actions.
+
+use airc_daemon::api::Role;
+use egui::Ui;
+
+use crate::{
+    attachment::Destination,
+    commands::{self, Command},
+    composer,
+    dialog::{Content, InviteForm},
+    discovery::FinderAction,
+    message,
+    panels::{NavAction, RailAction, Scope},
+    profile::{ProfilePane, Tab},
+};
+
+use super::{Chat, actions::Action};
+
+impl Chat {
+    /// Whether the command applies to the current workspace.
+    pub fn command_enabled(&self, command: Command) -> bool {
+        let overlay = self.app.modal.is_some()
+            || self.app.profile.is_some()
+            || self.app.daemon.is_some()
+            || self.app.patch.is_some()
+            || self.app.reaction_menu.is_some();
+        match command {
+            Command::Settings | Command::Profile => self.app.workspace.is_some() && !overlay,
+            Command::NewChannel | Command::NewDirect | Command::Join => self.app.online && !overlay,
+            Command::Invite => self.app.online && !overlay && self.invite_role().is_some(),
+            Command::Attach => {
+                !overlay
+                    && self.app.can_write()
+                    && self.app.pending_write.is_none()
+                    && self.composer_destination().is_some_and(|destination| {
+                        self.app
+                            .drafts
+                            .get(&destination)
+                            .is_some_and(|draft| !draft.loading_image)
+                    })
+            }
+            Command::Details => self.app.is_group() && !overlay,
+            Command::Reply | Command::Reaction => {
+                !overlay && self.app.can_write() && self.message_target().is_some()
+            }
+            Command::Watch => self.app.online && !overlay && self.watched().is_some(),
+            Command::PreviousConversation | Command::NextConversation | Command::NextUnread => {
+                !overlay && self.nearby(command).is_some()
+            }
+            Command::Follow | Command::Leave => {
+                self.app.online && !overlay && self.app.is_group() && self.app.group.is_some()
+            }
+            Command::MarkRead => self.app.online && !overlay && self.last_position().is_some(),
+            Command::CopyChannel => self.app.stream.is_some() && !overlay,
+            Command::Search
+            | Command::Filter
+            | Command::Home
+            | Command::Direct
+            | Command::Unread
+            | Command::Activity => !overlay,
+            _ => true,
+        }
+    }
+
+    /// Current checked state of a native menu item.
+    pub fn command_checked(&self, command: Command) -> bool {
+        let browsing = !self.app.finder.showing_activity() && !self.app.later.open;
+        match command {
+            Command::Home => browsing && self.app.scope == Scope::Home,
+            Command::Direct => browsing && self.app.scope == Scope::Direct,
+            Command::Unread => browsing && self.app.scope == Scope::Unread,
+            Command::Activity => self.app.finder.showing_activity(),
+            Command::Details => self.app.details_open,
+            Command::FullIds => commands::full_ids(&self.ctx),
+            Command::Watch => self.watched().unwrap_or(false),
+            _ => false,
+        }
+    }
+
+    /// Runs the desktop command if it applies to the current workspace.
+    pub fn invoke_command(&mut self, command: Command) {
+        if !self.command_enabled(command) {
+            return;
+        }
+        let action = match command {
+            Command::Settings | Command::Profile => {
+                if let Some(workspace) = &self.app.workspace {
+                    let tab = if command == Command::Settings {
+                        Tab::Preferences
+                    } else {
+                        Tab::Profile
+                    };
+                    self.app.profile = Some(ProfilePane::new(workspace, tab));
+                }
+                return;
+            }
+            Command::Daemon => Action::Daemon,
+            Command::NewChannel => Action::Navigation(NavAction::Create),
+            Command::NewDirect => Action::Navigation(NavAction::Direct),
+            Command::Join => Action::Navigation(NavAction::Join),
+            Command::Invite => {
+                let (Some(stream), Some(role)) = (&self.app.stream, self.invite_role()) else {
+                    return;
+                };
+                Action::Dialog(Content::Invite(InviteForm::new(
+                    stream.channel.clone(),
+                    role == Role::Admin,
+                )))
+            }
+            Command::Attach => {
+                let Some(destination) = self.composer_destination() else {
+                    return;
+                };
+                Action::Composer(destination, composer::Action::PickImage)
+            }
+            Command::Search => Action::OpenSearch,
+            Command::Filter => {
+                self.act(Action::Finder(FinderAction::Close));
+                self.app.later.open = false;
+                self.ctx
+                    .data_mut(|data| data.insert_temp(commands::filter_focus(), true));
+                return;
+            }
+            Command::Home | Command::Direct | Command::Unread => {
+                self.act(Action::Finder(FinderAction::Close));
+                let scope = match command {
+                    Command::Direct => Scope::Direct,
+                    Command::Unread => Scope::Unread,
+                    _ => Scope::Home,
+                };
+                Action::Rail(RailAction::Scope(scope))
+            }
+            Command::Activity => Action::Rail(RailAction::Activity),
+            Command::Details => Action::Details,
+            Command::FullIds => {
+                commands::set_full_ids(&self.ctx, !commands::full_ids(&self.ctx));
+                return;
+            }
+            Command::ActualSize | Command::ZoomIn | Command::ZoomOut => {
+                let current = self.ctx.zoom_factor();
+                let zoom = match command {
+                    Command::ZoomIn => current * 1.1,
+                    Command::ZoomOut => current / 1.1,
+                    _ => 1.0,
+                };
+                self.ctx.set_zoom_factor(zoom.clamp(0.66, 2.0));
+                return;
+            }
+            Command::Reply => {
+                if let Some(message) = self.message_target() {
+                    self.open_thread(message, true, None);
+                }
+                return;
+            }
+            Command::Reaction => {
+                self.app.reaction_menu = self.message_target().map(|message| (message, true));
+                return;
+            }
+            Command::Watch => {
+                let (Some(id), Some(watched)) = (self.message_target(), self.watched()) else {
+                    return;
+                };
+                Action::Message(message::Action::Watch {
+                    id,
+                    watch: !watched,
+                })
+            }
+            Command::PreviousConversation | Command::NextConversation | Command::NextUnread => {
+                let Some(stream) = self.nearby(command) else {
+                    return;
+                };
+                self.act(Action::Finder(FinderAction::Close));
+                self.app.later.open = false;
+                Action::Navigation(NavAction::Select(stream))
+            }
+            Command::Follow => {
+                let Some(form) = self.app.subscriptions() else {
+                    return;
+                };
+                Action::Dialog(Content::Subscriptions(form))
+            }
+            Command::Leave => {
+                let Some(stream) = &self.app.stream else {
+                    return;
+                };
+                Action::Dialog(Content::Leave {
+                    channel: stream.channel.clone(),
+                    title: self.app.channel_title(),
+                })
+            }
+            Command::MarkRead => {
+                if let Some(position) = self.last_position() {
+                    self.mark_read(position);
+                }
+                return;
+            }
+            Command::CopyChannel => {
+                if let Some(stream) = &self.app.stream {
+                    self.ctx.copy_text(stream.channel.clone());
+                }
+                return;
+            }
+            Command::Help => {
+                self.ctx.open_url(egui::OpenUrl::new_tab(
+                    "https://github.com/hugoferreira/airc/blob/master/docs/gui.md",
+                ));
+                return;
+            }
+            Command::Undo
+            | Command::Redo
+            | Command::Cut
+            | Command::Copy
+            | Command::Paste
+            | Command::SelectAll => return,
+        };
+        self.act(action);
+    }
+
+    pub(super) fn desktop_shortcut(&mut self, ui: &Ui) {
+        for spec in commands::SPECS {
+            if !spec.command.is_edit()
+                && self.command_enabled(spec.command)
+                && let Some(chord) = spec.shortcut()
+                && ui.input_mut(|input| {
+                    let index = input.events.iter().position(|event| matches!(
+                        event,
+                        egui::Event::Key { pressed: true, modifiers, key, .. }
+                            if (modifiers.matches_exact(chord.modifiers) && *key == chord.logical_key)
+                                || (spec.command == Command::ZoomIn && *key == egui::Key::Plus
+                                    && (modifiers.matches_exact(egui::Modifiers::COMMAND)
+                                        || modifiers.matches_exact(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT)))
+                    ));
+                    if let Some(index) = index {
+                        input.events.remove(index);
+                    }
+                    index.is_some()
+                })
+            {
+                self.invoke_command(spec.command);
+                break;
+            }
+        }
+    }
+
+    fn invite_role(&self) -> Option<Role> {
+        self.app
+            .group
+            .as_ref()?
+            .members
+            .iter()
+            .find(|member| member.me && member.role.manages_channel())
+            .map(|member| member.role)
+    }
+
+    fn message_target(&self) -> Option<String> {
+        self.app
+            .thread
+            .as_ref()
+            .filter(|_| composer::has_thread_focus(&self.ctx))
+            .and_then(|thread| thread.root.clone())
+            .or_else(|| self.app.timeline.menu_target())
+    }
+
+    fn composer_destination(&self) -> Option<Destination> {
+        let stream = self.app.stream.clone()?;
+        let reply_to = self
+            .app
+            .thread
+            .as_ref()
+            .filter(|_| composer::has_thread_focus(&self.ctx))
+            .and_then(|thread| thread.root.clone());
+        Some(Destination { stream, reply_to })
+    }
+
+    fn watched(&self) -> Option<bool> {
+        self.app.timeline.is_watched(&self.message_target()?)
+    }
+
+    fn nearby(&self, command: Command) -> Option<crate::daemon::Stream> {
+        self.app.sidebar.nearby(
+            self.app.stream.as_ref(),
+            command == Command::PreviousConversation,
+            command == Command::NextUnread,
+        )
+    }
+
+    fn last_position(&self) -> Option<u64> {
+        self.app
+            .timeline
+            .page
+            .as_ref()?
+            .items
+            .last()
+            .map(|message| message.position)
+    }
+}

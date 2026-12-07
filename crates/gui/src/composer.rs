@@ -13,6 +13,12 @@ pub(crate) enum Action {
     Send,
 }
 
+pub(crate) fn has_thread_focus(ctx: &egui::Context) -> bool {
+    let key = Id::unique("send-thread-reply").with("input-focus");
+    ctx.data(|data| data.get_temp::<Id>(key))
+        .is_some_and(|id| ctx.memory(|memory| memory.has_focus(id)))
+}
+
 /// The members a message can address: identity and display name.
 pub(crate) type People = [(String, String)];
 
@@ -166,6 +172,8 @@ pub(crate) fn show(
         })
         .show(ui, |ui| {
             let input_id = ui.make_persistent_id(id.with("message-composer"));
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(id.with("input-focus"), input_id));
             let formatting = toolbar(ui, id, enabled);
             if let Some(edit) = formatting {
                 apply(ui, input_id, &mut draft.text, edit);

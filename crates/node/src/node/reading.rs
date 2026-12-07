@@ -76,6 +76,34 @@ impl Node {
         self.read_stream(me, channel, sub, ReadOrder::Before(before), limit)
     }
 
+    /// Finds a readable top-level entry by stated time. The smallest time
+    /// at or after the request wins, with local position breaking ties.
+    /// Beyond the last time, returns the latest readable local position.
+    /// An absent time selects the first readable local position.
+    pub fn anchor_at(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        at_ms: Option<u64>,
+    ) -> crate::Result<Option<Item>> {
+        if let Some(sub) = sub {
+            self.subchannel(me, channel, sub)?;
+        }
+        let reader = self
+            .locals
+            .get(me)
+            .ok_or(Error::UnknownIdentity)?
+            .reader(me);
+        let replica = self
+            .channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?;
+        Ok(replica
+            .anchor_at(reader, sub, at_ms, &self.registry)
+            .map(|entry| Self::read_item(replica, &reader, &self.registry, entry)))
+    }
+
     /// Finds a currently readable message in its original stream.
     pub fn message_position(
         &mut self,

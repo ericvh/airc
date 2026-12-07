@@ -238,11 +238,14 @@ pub(crate) fn filter_field(ui: &mut Ui, filter: &mut String, shortcuts: bool) ->
                         .desired_width((ui.available_width() - remaining).max(20.0))
                         .hint_text("Find a conversation…"),
                 );
-                let focus = egui::KeyboardShortcut::new(
-                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                    egui::Key::K,
-                );
-                if shortcuts && ui.input_mut(|input| input.consume_shortcut(&focus)) {
+                if shortcuts
+                    && ui.ctx().data_mut(|data| {
+                        let id = crate::commands::filter_focus();
+                        let requested = data.get_temp::<bool>(id).unwrap_or_default();
+                        data.remove::<bool>(id);
+                        requested
+                    })
+                {
                     field.request_focus();
                 }
                 let dismissed = clear
@@ -391,6 +394,38 @@ impl Sidebar {
 
     pub fn unread(&self) -> usize {
         self.unread
+    }
+
+    pub(crate) fn nearby(
+        &self,
+        current: Option<&Stream>,
+        earlier: bool,
+        unread: bool,
+    ) -> Option<Stream> {
+        let entries: Vec<_> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                NavRow::Stream { target, unread, .. } => Some((target, *unread)),
+                _ => None,
+            })
+            .collect();
+        if entries.is_empty() {
+            return None;
+        }
+        let current_index = entries
+            .iter()
+            .position(|(target, _)| Some(*target) == current);
+        (0..entries.len()).find_map(|offset| {
+            let index = match (current_index, earlier) {
+                (Some(index), true) => (index + entries.len() - 1 - offset) % entries.len(),
+                (Some(index), false) => (index + 1 + offset) % entries.len(),
+                (None, true) => entries.len() - 1 - offset,
+                (None, false) => offset,
+            };
+            let (target, count) = entries[index];
+            (Some(target) != current && (!unread || count != 0)).then(|| target.clone())
+        })
     }
 
     fn add_children(

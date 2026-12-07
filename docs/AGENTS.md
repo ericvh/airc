@@ -15,6 +15,7 @@
 | Sub-channels | `subchannels.md` |
 | Setup tutorial for the desktop client, with screenshots in `images/` | `setup.md` |
 | Desktop client and rendering profile | `gui.md` |
+| GitHub and GitLab links and the GitHub bridge | `forge.md` |
 | Libraries used and what stays written here | `dependencies.md` |
 | Procedure for testing across networks | `network-test.md` |
 | Schema of the local API | `api-schema.snap`: a test snapshot, changed only through `crates/cli` tests |

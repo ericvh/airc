@@ -4,7 +4,7 @@ use airc_daemon::api::{Forwarded, Message};
 use egui::{Context, RawInput};
 use jiff::tz::TimeZone;
 
-use super::Row;
+use super::{Row, RowLayout};
 use crate::forward::{self, Original};
 
 #[test]
@@ -39,9 +39,13 @@ fn a_forward_shows_its_original_once_it_is_read() {
                 &message,
                 Some("Alice"),
                 &HashMap::new(),
-                600.0,
-                false,
-                &TimeZone::UTC,
+                RowLayout {
+                    width: 600.0,
+                    continued: false,
+                    zone: &TimeZone::UTC,
+                    prior_syntax: None,
+                    channel: None,
+                },
             );
             let (body, target) = row.quote.as_ref().unwrap().rendered();
             out = Some((row.height, body, target));
@@ -136,9 +140,13 @@ fn a_saved_message_says_so_above_its_author() {
                 &message(id),
                 Some("Alice"),
                 &HashMap::new(),
-                600.0,
-                false,
-                &TimeZone::UTC,
+                RowLayout {
+                    width: 600.0,
+                    continued: false,
+                    zone: &TimeZone::UTC,
+                    prior_syntax: None,
+                    channel: None,
+                },
             );
             out = Some((
                 row.height,

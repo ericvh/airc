@@ -518,3 +518,64 @@ fn activity_keeps_only_task_updates_that_affect_a_readable_request() {
     let previews: BTreeSet<_> = feed.iter().map(|entry| entry.preview.as_str()).collect();
     assert_eq!(previews, BTreeSet::from(["valid progress", "valid result"]));
 }
+
+#[test]
+fn date_anchor_uses_author_time_then_position_and_excludes_thread_replies() {
+    let mut world = World::new(727);
+    let (channel, parties) = shared_channel(&mut world, &["reader"]);
+    let (peer, reader) = &parties[0];
+    let node = world.node(peer);
+    let mut sent = Vec::new();
+    for (index, at) in [NOW + 3_000, NOW + 1_000, NOW + 1_000]
+        .into_iter()
+        .enumerate()
+    {
+        sent.push(
+            node.send(
+                reader,
+                &channel,
+                Content::text("top-level"),
+                None,
+                idem(800 + index as u64),
+                at,
+            )
+            .unwrap(),
+        );
+    }
+    node.send(
+        reader,
+        &channel,
+        Content::text("reply"),
+        Some(sent[0].clone()),
+        idem(804),
+        NOW + 2_000,
+    )
+    .unwrap();
+    let first = node
+        .anchor_at(reader, &channel, None, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.position, 1);
+    assert_eq!(
+        node.anchor_at(reader, &channel, None, Some(NOW + 1_000))
+            .unwrap()
+            .unwrap()
+            .id,
+        sent[1]
+    );
+    assert_eq!(
+        node.anchor_at(reader, &channel, None, Some(NOW + 2_000))
+            .unwrap()
+            .unwrap()
+            .id,
+        sent[0]
+    );
+    assert_eq!(
+        node.anchor_at(reader, &channel, None, Some(NOW + 4_000))
+            .unwrap()
+            .unwrap()
+            .id,
+        sent[2]
+    );
+    assert_eq!(node.cursor_in(reader, &channel, None), 0);
+}

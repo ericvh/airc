@@ -119,6 +119,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `react` | `message_react` | set or remove one emoji reaction |
 | `search` | `message_search` | find locally readable message text |
 | `message_context` | `message_context` | open a message with its neighbors |
+| `message_at` | `message_at` | find a timeline entry by date or at the beginning |
 | `ack` | `message_ack` | cursor |
 | `wait` | `message_wait` | addressed entries, due reminders, or a sub-identity expiry warning |
 | `mentions` | `message_mentions` | list unread group mentions and exact destinations |

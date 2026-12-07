@@ -358,6 +358,41 @@ impl Channel {
         }
     }
 
+    pub(crate) fn anchor_at(
+        &mut self,
+        reader: Reader<'_>,
+        sub: Option<&MsgId>,
+        at_ms: Option<u64>,
+        registry: &Registry,
+    ) -> Option<(u64, MsgId, Body, u8)> {
+        let Some(wanted) = at_ms else {
+            return self
+                .read(reader, sub, ReadOrder::TopAfter(0), 1, registry)
+                .pop();
+        };
+        let len = self.views.get(reader.identity)?.stream(sub).len();
+        let mut best = None;
+        let mut best_time = None;
+        for index in 0..len {
+            let id = &self.views[reader.identity].stream(sub)[index];
+            let timestamp = self.entries[id].envelope.timestamp_ms;
+            if timestamp < wanted || best_time.is_some_and(|time| time <= timestamp) {
+                continue;
+            }
+            if let Some(item) = self
+                .read_positions(reader, sub, std::iter::once(index), 1, registry, true)
+                .pop()
+            {
+                best = Some(item);
+                best_time = Some(timestamp);
+            }
+        }
+        best.or_else(|| {
+            self.read(reader, sub, ReadOrder::TopBefore(None), 1, registry)
+                .pop()
+        })
+    }
+
     /// Valid entries at the given zero-based positions in the view of local identity
     /// `reader`, with their positions, readable bodies, and hops. With
     /// `agent`, entries beyond the hop limit are left out.

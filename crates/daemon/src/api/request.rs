@@ -498,6 +498,18 @@ pub enum Request {
         #[serde(default)]
         limit: Option<usize>,
     },
+    /// Finds the top-level entry closest to a requested timeline date.
+    /// Result: [`MessageAt`]. The read cursor stays in place.
+    MessageAt {
+        /// Channel token.
+        channel: String,
+        /// Optional sub-channel announcement token.
+        #[serde(default)]
+        sub: Option<String>,
+        /// Unix milliseconds. Absent selects the first readable position.
+        #[serde(default)]
+        at_ms: Option<u64>,
+    },
     /// Reads an exact entry and its neighbors without moving a cursor. Result: [`MessageContext`].
     MessageContext {
         /// Channel token.

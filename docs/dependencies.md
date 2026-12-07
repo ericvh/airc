@@ -17,6 +17,10 @@ Rule: code that implements a published standard, a platform convention, or a com
 | Rust bindings to Core Foundation, Core Graphics, and Core Text | `airc-gui` on macOS | Rasterize native color emoji for reaction chips and the picker | Monochrome emoji in these controls |
 | `image` 0.25 and `hex` 0.4 | `airc-gui` | Decode bounded, signed image attachments off the UI thread | Nothing; new inline previews |
 | `pulldown-cmark` 0.13 | `airc-gui` | Parse CommonMark and Markdown extensions for the chat UI | Hand-written Markdown parser |
+| `syntect` 5.3 (MIT, bundled grammars and pure-Rust regex) | `airc-gui` | Colour fenced code on a background worker | Monochrome code fences |
+| `url` 2.5 | `airc-gui` | Validate and construct desktop forge links | String-built destinations |
+| `muda` 0.22.2 (Apache-2.0 or MIT, without GTK features) | `airc-gui` on macOS | Build the native menu bar | winit's default application menu |
+| `winit` 0.30 and `arboard` 3.7 | `airc-gui` on macOS | Disable winit's default menu and route native Paste to egui. The direct dependencies share versions with eframe | eframe's transitive access only |
 | Lato 2.015 (font files, OFL 1.1) | `airc-gui` | Proportional text of the desktop client | The system Arial Bold and egui's Ubuntu Light |
 | `rfd` 0.18 | `airc-gui` | Native image file picker | Nothing; new attachment workflow |
 | `getrandom` 0.4 | `airc-gui` | Retry keys for GUI writes | New client |

@@ -5,7 +5,7 @@ use airc_daemon::api::{HistoryPage, Message, MessageActivity};
 use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
 use jiff::{civil::Date, tz::TimeZone};
 
-use crate::message::{Action, Permissions, Row};
+use crate::message::{Action, Permissions, Row, RowLayout};
 use crate::previews;
 use crate::theme::{self, BORDER, MUTED};
 
@@ -197,6 +197,34 @@ impl Timeline {
         self.reindex();
     }
 
+    pub(crate) fn menu_target(&self) -> Option<String> {
+        let page = self.page.as_ref()?;
+        self.highlight
+            .as_ref()
+            .and_then(|id| page.items.iter().find(|item| &item.id == id))
+            .filter(|item| {
+                matches!(
+                    item.kind.as_str(),
+                    "chat" | "forward" | "request" | "progress" | "result"
+                )
+            })
+            .or_else(|| {
+                page.items.iter().rev().find(|item| {
+                    matches!(
+                        item.kind.as_str(),
+                        "chat" | "forward" | "request" | "progress" | "result"
+                    )
+                })
+            })
+            .map(|item| item.id.clone())
+    }
+
+    pub(crate) fn is_watched(&self, target: &str) -> Option<bool> {
+        self.activity
+            .get(target)
+            .and_then(|activity| activity.watched)
+    }
+
     pub fn jump_to(&mut self, id: String) {
         self.highlight = Some(id.clone());
         self.jump = Some(Jump::Message(id));
@@ -244,22 +272,37 @@ impl Timeline {
         };
         let message = &page.items[index];
         let mut measured = false;
-        if let Entry::Vacant(row) = self.rows.entry(message.position) {
+        let entry = self.rows.entry(message.position);
+        let prior = match &entry {
+            Entry::Occupied(row) => Some(&row.get().syntax),
+            Entry::Vacant(_) => None,
+        };
+        if prior.is_none_or(crate::syntax::Plan::changed) {
             let name = names.get(&message.author).map(String::as_str);
             let in_thread = self.thread_root.is_some() && message.refers_to == self.thread_root;
-            row.insert(
-                Row::layout(
-                    ui,
-                    message,
-                    name,
-                    names,
-                    self.width,
-                    self.chronology[index].continued,
-                    &self.zone,
-                )
-                .without_reference(in_thread)
-                .with_activity(self.activity.get(&message.id), names),
-            );
+            let row = Row::layout(
+                ui,
+                message,
+                name,
+                names,
+                RowLayout {
+                    width: self.width,
+                    channel: previews.map(|view| view.channel),
+                    continued: self.chronology[index].continued,
+                    zone: &self.zone,
+                    prior_syntax: prior,
+                },
+            )
+            .without_reference(in_thread)
+            .with_activity(self.activity.get(&message.id), names);
+            match entry {
+                Entry::Vacant(entry) => {
+                    entry.insert(row);
+                }
+                Entry::Occupied(mut entry) => {
+                    entry.insert(row);
+                }
+            }
             measured = true;
             #[cfg(test)]
             {
@@ -461,7 +504,21 @@ impl Timeline {
                             vec2(width, DAY_HEIGHT),
                         );
                         if bounds.intersects(ui.clip_rect()) {
-                            day_divider(ui, bounds, day);
+                            let button = self.thread_root.is_none().then(|| {
+                                let date = theme::timestamp(item.timestamp_ms)
+                                    .map(|at| at.to_zoned_datetime(self.zone.clone()).date());
+                                (ui.scope_id().with(("jump-date", item.id.as_str())), date)
+                            });
+                            if let Some(response) =
+                                day_divider(ui, bounds, day, button.map(|(id, _)| id))
+                                && let Some(choice) = crate::date_jump::show(
+                                    &response,
+                                    &self.zone,
+                                    button.and_then(|(_, date)| date),
+                                )
+                            {
+                                action = Some(Action::JumpDate(choice));
+                            }
                         }
                     }
                     let top_left = origin + vec2(0.0, self.row_top(index));
@@ -491,7 +548,12 @@ impl Timeline {
     }
 }
 
-fn day_divider(ui: &Ui, rect: Rect, label: &str) {
+fn day_divider(
+    ui: &Ui,
+    rect: Rect,
+    label: &str,
+    button: Option<egui::Id>,
+) -> Option<egui::Response> {
     let painter = ui.painter();
     let line = rect.shrink2(vec2(crate::message::INSET, 0.0));
     painter.hline(
@@ -503,14 +565,24 @@ fn day_divider(ui: &Ui, rect: Rect, label: &str) {
     let text_rect = Align2::CENTER_CENTER.anchor_size(rect.center(), text.size());
     // The date sits in a pill on the line.
     let pill = text_rect.expand2(vec2(12.0, 5.0));
+    let response = button.map(|id| {
+        let response = ui.interact(pill, id, egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        response.on_hover_text("Jump to a date")
+    });
     painter.rect(
         pill,
         pill.height() / 2.0,
-        theme::BACKGROUND,
+        if response.as_ref().is_some_and(egui::Response::hovered) {
+            theme::HOVER
+        } else {
+            theme::BACKGROUND
+        },
         Stroke::new(1.0_f32, BORDER),
         egui::StrokeKind::Inside,
     );
     painter.galley(text_rect.min, text, MUTED);
+    response
 }
 
 #[cfg(test)]

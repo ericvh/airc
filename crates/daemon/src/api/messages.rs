@@ -135,6 +135,24 @@ pub struct SearchResults {
     pub more: bool,
 }
 
+/// A timeline entry chosen by date in one stream.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MessageAnchor {
+    /// The selected message token.
+    pub message: String,
+    /// Its receipt position in the local reader's stream.
+    pub position: u64,
+    /// The author's stated Unix timestamp in milliseconds.
+    pub timestamp_ms: u64,
+}
+
+/// The date lookup result. The anchor is absent for an empty readable stream.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MessageAt {
+    /// Selected entry, if there is one.
+    pub anchor: Option<MessageAnchor>,
+}
+
 /// A search match with the fields needed to preview and open it.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SearchHit {

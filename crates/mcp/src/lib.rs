@@ -291,6 +291,13 @@ const TOOLS: &[Tool] = &[
         "Reads a message and its neighbors in its original stream without moving the read cursor.",
     ),
     tool(
+        "message_at",
+        "message_at",
+        true,
+        Effect::Reads,
+        "Finds the readable timeline entry at a date or at the beginning without moving the read cursor.",
+    ),
+    tool(
         "ack",
         "message_ack",
         false,

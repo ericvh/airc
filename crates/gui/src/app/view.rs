@@ -145,6 +145,30 @@ impl Chat {
         {
             actions.push(Action::Finder(action));
         }
+        if let Some(patch) = &mut self.app.patch
+            && patch.show(ctx)
+        {
+            self.app.patch = None;
+        }
+        if let Some((message, opening)) = &mut self.app.reaction_menu {
+            let choice = egui::Modal::new(Id::unique("menu-reaction")).show(ctx, |ui| {
+                crate::emoji::picker::contents(
+                    ui,
+                    Id::unique("menu-emoji"),
+                    std::mem::take(opening),
+                )
+            });
+            if let Some(emoji) = choice.inner {
+                actions.push(Action::Message(message::Action::React {
+                    id: message.clone(),
+                    emoji,
+                    active: true,
+                }));
+                self.app.reaction_menu = None;
+            } else if choice.should_close() {
+                self.app.reaction_menu = None;
+            }
+        }
         for request in self.app.finder.activity.take_faces() {
             self.request_face(request);
         }
@@ -293,11 +317,7 @@ impl Chat {
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::Maximized(!zoomed));
                 }
-                if crate::discovery::search_button(
-                    ui,
-                    rect,
-                    self.app.modal.is_none() && !self.app.finder.open,
-                ) {
+                if crate::discovery::search_button(ui, rect) {
                     actions.push(Action::OpenSearch);
                 }
                 // The status button ends short of the window's edge.
@@ -669,26 +689,9 @@ impl Chat {
                                             }
                                             ui.separator();
                                         }
-                                        if ui.button("Follow sub-channels…").clicked() {
-                                            let form = crate::dialog::SubscriptionForm::new(
-                                                stream.channel.clone(),
-                                                self.app.channel_title(),
-                                                self.app
-                                                    .group
-                                                    .as_ref()
-                                                    .map_or(&Default::default(), |group| {
-                                                        &group.subscriptions.patterns
-                                                    }),
-                                                self.app.group.iter().flat_map(|group| {
-                                                    group.subchannels.iter().map(|sub| {
-                                                        (
-                                                            sub.id.clone(),
-                                                            sub.path.clone(),
-                                                            panels::sub_title(sub),
-                                                        )
-                                                    })
-                                                }),
-                                            );
+                                        if ui.button("Follow sub-channels…").clicked()
+                                            && let Some(form) = self.app.subscriptions()
+                                        {
                                             actions
                                                 .push(Action::Dialog(Content::Subscriptions(form)));
                                             ui.close();

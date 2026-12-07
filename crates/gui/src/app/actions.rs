@@ -219,6 +219,34 @@ impl Chat {
                     self.app.timeline.jump_latest();
                 }
             }
+            Action::Message(message::Action::Patch(diff)) => {
+                self.app.patch = Some(crate::patch::Pane::new(None, Some(Ok(diff))));
+            }
+            Action::Message(message::Action::PatchAttachment {
+                message,
+                attachment,
+            }) => {
+                if let Some(stream) = &self.app.stream {
+                    self.lookup_serial += 1;
+                    let serial = self.lookup_serial;
+                    if self.lookup(Query::Patch(
+                        serial,
+                        stream.channel.clone(),
+                        message,
+                        attachment,
+                    )) {
+                        self.app.patch = Some(crate::patch::Pane::new(Some(serial), None));
+                    }
+                }
+            }
+            Action::Message(message::Action::JumpDate(at_ms)) => {
+                if let Some(stream) = self.app.stream.clone() {
+                    self.lookup_serial += 1;
+                    if self.lookup(Query::JumpDate(self.lookup_serial, stream, at_ms)) {
+                        self.app.pending_jump = Some(self.lookup_serial);
+                    }
+                }
+            }
             Action::Message(message::Action::Inspect(id)) => {
                 let item = self
                     .app
@@ -392,12 +420,8 @@ impl Chat {
             }
             Action::Composer(destination, action) => self.compose(destination, action),
             Action::Ack(position) => {
-                if let Some(stream) = self.app.stream.clone()
-                    && self.app.pending_ack.is_none()
-                    && self.app.ack_retry.is_none_or(|at| at <= self.now)
-                    && self.enqueue(Query::Ack(stream.clone(), position))
-                {
-                    self.app.pending_ack = Some((stream, position));
+                if self.app.pending_jump.is_none() && self.app.anchor == Anchor::Latest {
+                    self.mark_read(position);
                 }
             }
             Action::Reconnect => self.workspace_poll.invalidate(),
@@ -406,6 +430,16 @@ impl Chat {
                 self.workspace_poll.invalidate();
             }
             Action::CloseDaemon => self.app.daemon = None,
+        }
+    }
+
+    pub(super) fn mark_read(&mut self, position: u64) {
+        if let Some(stream) = self.app.stream.clone()
+            && self.app.pending_ack.is_none()
+            && self.app.ack_retry.is_none_or(|at| at <= self.now)
+            && self.enqueue(Query::Ack(stream.clone(), position))
+        {
+            self.app.pending_ack = Some((stream, position));
         }
     }
 

@@ -4,6 +4,9 @@ use airc_daemon::state::Paths;
 use airc_gui::Chat;
 use airc_gui::settings::{Settings, Window};
 
+#[cfg(target_os = "macos")]
+mod native_menu;
+
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     let explicit = match args.next().as_deref().and_then(|arg| arg.to_str()) {
@@ -34,6 +37,11 @@ fn main() -> eframe::Result {
         .with_titlebar_shown(false);
     let options = eframe::NativeOptions {
         viewport,
+        #[cfg(target_os = "macos")]
+        event_loop_builder: Some(Box::new(|builder| {
+            use winit::platform::macos::EventLoopBuilderExtMacOS;
+            builder.with_default_menu(false);
+        })),
         // Metal on macOS; OpenGL, which needs no Vulkan or Direct3D 12,
         // elsewhere.
         #[cfg(target_os = "macos")]
@@ -54,6 +62,8 @@ fn main() -> eframe::Result {
             Ok(Box::new(Native {
                 chat: Chat::connect_with_settings(&cc.egui_ctx, paths.clone(), &settings),
                 paths,
+                #[cfg(target_os = "macos")]
+                menus: native_menu::Menus::install(&cc.egui_ctx)?,
                 window: settings.window,
                 frames: std::env::var_os("AIRC_GUI_FRAMES").map(|_| FrameCount {
                     since: std::time::Instant::now(),
@@ -85,6 +95,8 @@ fn usage<T>() -> T {
 struct Native {
     chat: Chat,
     paths: Paths,
+    #[cfg(target_os = "macos")]
+    menus: native_menu::Menus,
     /// Size of the window when it last was neither maximized nor full
     /// screen.
     window: Window,
@@ -160,6 +172,11 @@ impl eframe::App for Native {
         self.chat.set_visible(visible);
     }
 
+    #[cfg(target_os = "macos")]
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        self.menus.dispatch(&mut self.chat, input);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let size = ui.input(|input| {
             let viewport = input.viewport();
@@ -173,6 +190,8 @@ impl eframe::App for Native {
             self.window = Window::of([size.x, size.y]);
         }
         self.chat.show(ui);
+        #[cfg(target_os = "macos")]
+        self.menus.sync(&self.chat);
         if let Some(frames) = &mut self.frames {
             frames.tick(ui.ctx());
         }

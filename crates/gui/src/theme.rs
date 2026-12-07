@@ -24,6 +24,16 @@ pub(crate) const SELECTED: Color = Color::from_rgb(39, 61, 56);
 pub(crate) const WARNING: Color = Color::from_rgb(240, 192, 134);
 pub(crate) const ERROR: Color = Color::from_rgb(245, 157, 166);
 
+pub(crate) const SYNTAX: &[(&str, Color)] = &[
+    ("comment", MUTED),
+    ("string", ACCENT),
+    ("keyword, storage", Color::from_rgb(215, 182, 245)),
+    ("constant, invalid", WARNING),
+    ("entity.name, support", Color::from_rgb(153, 203, 250)),
+    ("variable.parameter, markup.deleted", ERROR),
+    ("markup.inserted", ACCENT),
+];
+
 pub(crate) use crate::typography::bold_family;
 
 /// Sets the fonts, colors, and spacing of `ctx`, following the typography

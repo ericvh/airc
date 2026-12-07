@@ -222,7 +222,7 @@ impl Screen {
         });
     }
 
-    fn click_widget(&mut self, name: &str, find: impl Fn(&Context) -> Option<Id>) {
+    pub(super) fn click_widget(&mut self, name: &str, find: impl Fn(&Context) -> Option<Id>) {
         // A panel that has just grown can move or cover a control.
         let mut last = None;
         let (id, position) = self.wait_for(name, |screen| {

@@ -1,6 +1,6 @@
 //! Native color glyphs for emoji controls, with a text fallback.
 
-mod picker;
+pub(crate) mod picker;
 
 use egui::{
     Align2, CursorIcon, FontId, Id, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui,

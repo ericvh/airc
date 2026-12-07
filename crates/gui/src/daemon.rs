@@ -150,6 +150,8 @@ pub(crate) enum Query {
     Ack(Stream, u64),
     Search(u64, String),
     Jump(u64, Target),
+    JumpDate(u64, Stream, Option<u64>),
+    Patch(u64, String, String, api::AttachmentRef),
     ActivityRead(String),
     /// Reads the message a forward names from local history.
     Original(crate::forward::Key),
@@ -178,6 +180,8 @@ pub(crate) enum Event {
     Ack(Stream, u64, Result<(), Error>),
     Search(u64, Result<api::SearchResults, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
+    Date(u64, Stream, Result<Option<String>, Error>),
+    Patch(u64, Result<std::sync::Arc<crate::patch::Diff>, String>),
     Activity(Filter, Result<api::ActivityPage, Error>),
     Later(Result<api::LaterList, Error>),
     Person(String, Result<Box<person::Profile>, Error>),
@@ -619,6 +623,37 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             Event::Avatar(request, face)
         }
         Query::PrepareAvatar(path) => Event::AvatarPrepared(people::prepare(&path)),
+        Query::Patch(serial, channel, message, attachment) => {
+            let result = connection.call(|client| {
+                Ok(previews::attachment_bytes(
+                    Ok(client),
+                    &channel,
+                    &message,
+                    &attachment.blob,
+                    attachment.size,
+                ))
+            });
+            let result = match result {
+                Ok(Ok(bytes)) => std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(crate::patch::parse)
+                    .map(std::sync::Arc::new)
+                    .ok_or_else(|| "No unified diff found in this attachment.".to_owned()),
+                _ => Err("The verified attachment could not be read.".to_owned()),
+            };
+            Event::Patch(serial, result)
+        }
+        Query::JumpDate(serial, stream, at_ms) => {
+            let result = connection.call(|client| {
+                let found: api::MessageAt = client.call_as(&Request::MessageAt {
+                    channel: stream.channel.clone(),
+                    sub: stream.sub.clone(),
+                    at_ms,
+                })?;
+                Ok(found.anchor.map(|anchor| anchor.message))
+            });
+            Event::Date(serial, stream, result)
+        }
         Query::Jump(serial, target) => {
             let result = connection.call(|c| jump(c, &target));
             Event::Jump(serial, target, result)

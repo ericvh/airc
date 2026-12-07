@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use airc_daemon::api::{Channel, SearchHit, SearchResults};
 use egui::{
-    Align2, Context, FontId, Id, Key, KeyboardShortcut, Modal, Modifiers, Rect, RichText, Role,
-    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
+    Align2, Context, FontId, Id, Key, Modal, Modifiers, Rect, RichText, Role, ScrollArea, Sense,
+    Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
 };
 
 use crate::daemon::Target;
@@ -324,7 +324,7 @@ pub(crate) fn location(
     title
 }
 
-pub(crate) fn search_button(ui: &mut Ui, bar: Rect, shortcut: bool) -> bool {
+pub(crate) fn search_button(ui: &mut Ui, bar: Rect) -> bool {
     let button = Rect::from_center_size(
         bar.center() - vec2(18.0, 0.0),
         vec2((bar.width() - 330.0).clamp(128.0, 525.0), bar.height()),
@@ -359,8 +359,4 @@ pub(crate) fn search_button(ui: &mut Ui, bar: Rect, shortcut: bool) -> bool {
     response
         .on_hover_text("Search messages · Command/Ctrl+K")
         .clicked()
-        || (shortcut
-            && ui.input_mut(|input| {
-                input.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::K))
-            }))
 }

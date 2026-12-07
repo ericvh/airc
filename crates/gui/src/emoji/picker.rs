@@ -142,7 +142,7 @@ pub(crate) fn show(anchor: &Response) -> Option<String> {
         .and_then(|popup| popup.inner)
 }
 
-fn contents(ui: &mut Ui, id: Id, opening: bool) -> Option<String> {
+pub(crate) fn contents(ui: &mut Ui, id: Id, opening: bool) -> Option<String> {
     let state_id = Id::unique("emoji-picker-state");
     let recent_id = Id::unique("recent-reaction-emoji");
     let (mut state, mut recent) = ui.data_mut(|data| {

@@ -48,6 +48,7 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::MessageThread { channel, .. }
         | Request::MessageWatch { channel, .. }
         | Request::MessageReact { channel, .. }
+        | Request::MessageAt { channel, .. }
         | Request::MessageContext { channel, .. }
         | Request::MessageMentionRead { channel, .. }
         | Request::TaskRequest { channel, .. }
@@ -310,6 +311,7 @@ impl Shared {
             | Request::MessageLater { .. }
             | Request::MessageReact { .. }
             | Request::MessageSearch { .. }
+            | Request::MessageAt { .. }
             | Request::MessageContext { .. }
             | Request::MessageMentions { .. }
             | Request::MessageMentionRead { .. }

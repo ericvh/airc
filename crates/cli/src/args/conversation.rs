@@ -211,6 +211,17 @@ pub(crate) enum MessageCommand {
         #[arg(long, default_value_t = 20)]
         radius: usize,
     },
+    /// Find the timeline entry at a date without moving the read cursor.
+    At {
+        /// Channel token or name.
+        channel: String,
+        /// Optional sub-channel announcement token.
+        #[arg(long)]
+        sub: Option<String>,
+        /// Unix milliseconds. Omit to select the beginning.
+        #[arg(long)]
+        at_ms: Option<u64>,
+    },
     /// Print the unread entries that address you in any channel: mentions
     /// and direct messages. The read cursors do not move.
     Wait {

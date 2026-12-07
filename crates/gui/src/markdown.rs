@@ -2,10 +2,10 @@
 //! clicks it, and images are handled only as signed attachments.
 
 use egui::{Color32, FontFamily, FontId, Stroke, TextFormat, text::LayoutJob};
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::typography::Typography;
-use crate::{identifiers, theme};
+use crate::{identifiers, syntax, theme};
 use theme::{ACCENT, MUTED, SURFACE, TEXT};
 
 /// The label of a link in the text of a laid-out message.
@@ -15,6 +15,7 @@ pub(crate) struct Link {
     pub label: std::ops::Range<usize>,
     /// The destination as the author wrote it.
     pub url: String,
+    pub diff: Option<std::sync::Arc<crate::patch::Diff>>,
 }
 
 impl Link {
@@ -51,7 +52,41 @@ pub(crate) fn layout_addressed(
     typography: &Typography,
     addressed: &[String],
 ) -> (LayoutJob, Vec<Link>) {
+    let (job, links, _) = render(None, None, text, width, typography, addressed);
+    (job, links)
+}
+
+/// The GUI layout and whether a code fence awaits asynchronous highlighting.
+pub(crate) fn layout_message(
+    ctx: &egui::Context,
+    prior: Option<&syntax::Plan>,
+    forge: Option<&crate::forge::Forge>,
+    text: &str,
+    width: f32,
+    typography: &Typography,
+    addressed: &[String],
+) -> (LayoutJob, Vec<Link>, syntax::Plan) {
+    render(
+        Some((ctx, prior)),
+        forge,
+        text,
+        width,
+        typography,
+        addressed,
+    )
+}
+
+fn render(
+    highlighting: Option<(&egui::Context, Option<&syntax::Plan>)>,
+    forge: Option<&crate::forge::Forge>,
+    text: &str,
+    width: f32,
+    typography: &Typography,
+    addressed: &[String],
+) -> (LayoutJob, Vec<Link>, syntax::Plan) {
     let mut view = Renderer {
+        highlighting,
+        forge,
         typography: *typography,
         addressed,
         ..Renderer::default()
@@ -64,15 +99,15 @@ pub(crate) fn layout_addressed(
     // The pieces are joined before they are written.
     let mut run = (String::new(), false);
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
-        if !matches!(event, Event::Text(_)) || view.block_code {
+        if !matches!(event, Event::Text(_)) || view.block_code.is_some() {
             view.inline(&std::mem::take(&mut run.0), std::mem::take(&mut run.1));
         }
         match event {
             Event::Start(tag) => view.start(tag),
             Event::End(tag) => view.end(tag),
             Event::Text(value) => {
-                if view.block_code {
-                    view.write_code(&value);
+                if let Some(block) = &mut view.block_code {
+                    block.text.push_str(&value);
                 } else {
                     run.0.push_str(&value);
                     run.1 |= text.get(range).is_some_and(|source| source.contains("\\+"));
@@ -98,7 +133,7 @@ pub(crate) fn layout_addressed(
         }
     }
     view.inline(&run.0, run.1);
-    (view.job, view.targets)
+    (view.job, view.targets, view.plan)
 }
 
 /// The first web address written bare in `text`: `http://` or `https://`
@@ -170,10 +205,19 @@ struct Renderer<'a> {
     targets: Vec<Link>,
     /// Words drawn as mentions.
     addressed: &'a [String],
-    block_code: bool,
+    highlighting: Option<(&'a egui::Context, Option<&'a syntax::Plan>)>,
+    forge: Option<&'a crate::forge::Forge>,
+    block_code: Option<CodeBlock>,
+    plan: syntax::Plan,
     table_header: bool,
     table_cell: usize,
     pending_break: usize,
+}
+
+#[derive(Default)]
+struct CodeBlock {
+    language: String,
+    text: String,
 }
 
 impl<'a> Renderer<'a> {
@@ -201,9 +245,20 @@ impl<'a> Renderer<'a> {
                 };
                 self.write(&marker, self.style());
             }
-            Tag::CodeBlock(_) => {
+            Tag::CodeBlock(kind) => {
                 self.line_break(1);
-                self.block_code = true;
+                let language = match kind {
+                    CodeBlockKind::Fenced(info) => info
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    CodeBlockKind::Indented => String::new(),
+                };
+                self.block_code = Some(CodeBlock {
+                    language,
+                    text: String::new(),
+                });
             }
             Tag::Emphasis => self.emphasis += 1,
             Tag::Strong => self.strong += 1,
@@ -250,7 +305,9 @@ impl<'a> Renderer<'a> {
                 self.line_break(1);
             }
             TagEnd::CodeBlock => {
-                self.block_code = false;
+                if let Some(block) = self.block_code.take() {
+                    self.write_block(block);
+                }
                 self.line_break(2);
             }
             TagEnd::Emphasis => self.emphasis -= 1,
@@ -264,6 +321,7 @@ impl<'a> Renderer<'a> {
                     self.targets.push(Link {
                         label: offset..self.job.text.len(),
                         url: url.to_string(),
+                        diff: None,
                     });
                 }
                 if self.job.text.get(offset..) != Some(url.as_ref()) {
@@ -330,6 +388,95 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    fn write_block(&mut self, block: CodeBlock) {
+        if matches!(
+            block.language.to_ascii_lowercase().as_str(),
+            "diff" | "patch"
+        ) && let Some(diff) = crate::patch::parse(&block.text)
+        {
+            self.write_diff(diff);
+            return;
+        }
+        const PER_MESSAGE: usize = 6;
+        let Some((ctx, prior)) = self
+            .highlighting
+            .filter(|_| self.plan.tickets.len() < PER_MESSAGE)
+        else {
+            self.write_code(&block.text);
+            return;
+        };
+        let display = theme::literal(&block.text.replace('\t', "    "), true);
+        let index = self.plan.tickets.len();
+        let ticket = prior
+            .and_then(|plan| plan.tickets.get(index))
+            .cloned()
+            .unwrap_or_else(|| syntax::request(ctx, &block.language, &display));
+        self.plan.tickets.push(ticket.clone());
+        let Some(ticket) = ticket else {
+            self.write_code(&display);
+            return;
+        };
+        match ticket.result() {
+            Some(Some(spans)) => self.write_colored(&display, spans),
+            Some(None) => self.write_code(&display),
+            None => {
+                self.plan.pending.push(ticket);
+                self.write_code(&display);
+            }
+        }
+    }
+
+    fn write_diff(&mut self, diff: crate::patch::Diff) {
+        self.flush_break();
+        let style = self.code_style();
+        let file = &diff.files[0];
+        let heading = crate::patch::path(file);
+        self.job.append(&format!("{heading}\n"), 0.0, style.clone());
+        if file.binary {
+            self.job.append("Binary patch\n", 0.0, style.clone());
+        } else {
+            for line in file.lines.iter().take(18) {
+                let text = crate::patch::display(&line.text);
+                let cells = crate::patch::numbers(line);
+                self.job.append(
+                    &format!("{cells}{text}\n"),
+                    0.0,
+                    TextFormat {
+                        color: crate::patch::color(line.kind),
+                        ..style.clone()
+                    },
+                );
+            }
+        }
+        if self.highlighting.is_none() {
+            return;
+        }
+        let offset = self.job.text.len();
+        let mut link = self.typography.body(ACCENT);
+        link.underline = Stroke::new(1.0, ACCENT);
+        self.job.append("Open patch", 0.0, link);
+        self.targets.push(Link {
+            label: offset..self.job.text.len(),
+            url: String::new(),
+            diff: Some(std::sync::Arc::new(diff)),
+        });
+    }
+
+    fn write_colored(&mut self, text: &str, spans: &[syntax::Span]) {
+        self.flush_break();
+        let style = self.code_style();
+        for span in spans {
+            self.job.append(
+                &text[span.bytes.clone()],
+                0.0,
+                TextFormat {
+                    color: span.color,
+                    ..style.clone()
+                },
+            );
+        }
+    }
+
     fn inline(&mut self, mut text: &str, escaped: bool) {
         let style = self.style();
         if !escaped {
@@ -353,31 +500,35 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// Writes text of the message outside code, with each web address in it
-    /// as a link whose label is the address.
+    /// Writes bare web addresses and configured forge references as links.
     fn plain(&mut self, mut text: &str, style: TextFormat) {
-        while self.links.is_empty()
-            && let Some(address) = address(text)
-        {
-            if address.start > 0 {
-                self.words(&text[..address.start], style.clone());
+        while self.links.is_empty() {
+            let web = address(text);
+            let limit = web.as_ref().map_or(text.len(), |range| range.start);
+            let next = self
+                .forge
+                .and_then(|forge| forge.first(&text[..limit]))
+                .or_else(|| web.map(|range| (range.clone(), text[range].to_owned())));
+            let Some((range, url)) = next else { break };
+            if range.start > 0 {
+                self.words(&text[..range.start], style.clone());
             }
-            let url = &text[address.clone()];
             self.flush_break();
             let offset = self.job.text.len();
             self.write(
-                url,
+                &text[range.clone()],
                 TextFormat {
                     color: ACCENT,
-                    underline: Stroke::new(1.0_f32, ACCENT),
+                    underline: Stroke::new(1.0, ACCENT),
                     ..style.clone()
                 },
             );
             self.targets.push(Link {
                 label: offset..self.job.text.len(),
-                url: url.to_owned(),
+                url,
+                diff: None,
             });
-            text = &text[address.end..];
+            text = &text[range.end..];
         }
         if !text.is_empty() {
             self.words(text, style);
@@ -462,6 +613,36 @@ impl<'a> Renderer<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coloring_a_quoted_fence_preserves_its_text_and_link_offsets() {
+        let source = "previous\n";
+        let text = theme::literal("let café = 3;\n// \u{202e} control\n", true);
+        let boundary = text.find('\n').unwrap() + 1;
+        let spans = [
+            syntax::Span {
+                bytes: 0..boundary,
+                color: theme::ACCENT,
+            },
+            syntax::Span {
+                bytes: boundary..text.len(),
+                color: theme::MUTED,
+            },
+        ];
+        let view = || Renderer {
+            quote: 1,
+            pending_break: 1,
+            ..Renderer::default()
+        };
+        let mut plain = view();
+        let mut colored = view();
+        for view in [&mut plain, &mut colored] {
+            view.job.text.push_str(source);
+        }
+        plain.write_code(&text);
+        colored.write_colored(&text, &spans);
+        assert_eq!(plain.job.text, colored.job.text);
+    }
 
     #[test]
     fn links_name_their_labels_and_only_web_addresses_open() {

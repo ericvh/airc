@@ -247,9 +247,13 @@ fn grouped_row_actions_reveal_for_pointer_and_keyboard_without_reflow() {
                         message,
                         Some("Reviewer"),
                         &HashMap::new(),
-                        660.0,
-                        true,
-                        &TimeZone::UTC,
+                        RowLayout {
+                            width: 660.0,
+                            continued: true,
+                            zone: &TimeZone::UTC,
+                            prior_syntax: None,
+                            channel: None,
+                        },
                     );
                     assert_eq!(*height.get_or_insert(row.height), row.height);
                     let (_, rect) = ui.allocate_space(vec2(660.0, row.height));

@@ -490,6 +490,32 @@ impl Chat {
                 }
                 self.activity_poll.invalidate();
             }
+            Event::Patch(serial, result) => {
+                if let Some(pane) = &mut self.app.patch
+                    && pane.serial == Some(serial)
+                {
+                    pane.result = Some(result);
+                }
+            }
+            Event::Date(serial, stream, result) => {
+                if self.app.pending_jump != Some(serial) {
+                    return;
+                }
+                self.app.pending_jump = None;
+                if self.app.stream.as_ref() != Some(&stream) {
+                    return;
+                }
+                match result {
+                    Ok(Some(message)) => {
+                        self.history(Anchor::Around(message.clone()));
+                        self.app.timeline.jump_to(message);
+                    }
+                    Ok(None) => {
+                        self.app.note = Some(("No readable messages in this stream.".into(), false))
+                    }
+                    Err(error) => self.app.note = Some((error_text(&error), true)),
+                }
+            }
             Event::Jump(serial, target, result) => {
                 if self.app.pending_jump != Some(serial) {
                     return;

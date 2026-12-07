@@ -22,6 +22,7 @@ impl Chat {
             return;
         }
         let same_group = self.app.in_channel(&stream.channel);
+        self.app.pending_jump = None;
         self.app.held_unread = None;
         self.app.stream = Some(stream);
         self.app.thread = None;
@@ -51,6 +52,7 @@ impl Chat {
     }
 
     pub(super) fn history(&mut self, anchor: Anchor) {
+        self.app.pending_jump = None;
         self.app
             .timeline
             .reset(matches!(anchor, Anchor::Latest | Anchor::Before(_)));
@@ -333,6 +335,20 @@ impl App {
             .cloned()
             .or_else(|| self.channel().map(panels::title))
             .unwrap_or_else(|| "Conversation".to_owned())
+    }
+
+    pub(super) fn subscriptions(&self) -> Option<crate::dialog::SubscriptionForm> {
+        let stream = self.stream.as_ref()?;
+        let group = self.group.as_ref()?;
+        Some(crate::dialog::SubscriptionForm::new(
+            stream.channel.clone(),
+            self.channel_title(),
+            &group.subscriptions.patterns,
+            group
+                .subchannels
+                .iter()
+                .map(|sub| (sub.id.clone(), sub.path.clone(), panels::sub_title(sub))),
+        ))
     }
 
     pub(super) fn subchannel(&self) -> Option<&api::Subchannel> {

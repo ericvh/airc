@@ -64,6 +64,12 @@ pub(crate) struct Permissions {
 }
 
 pub(crate) enum Action {
+    JumpDate(Option<u64>),
+    Patch(std::sync::Arc<crate::patch::Diff>),
+    PatchAttachment {
+        message: String,
+        attachment: airc_daemon::api::AttachmentRef,
+    },
     Reply(String),
     Inspect(String),
     /// Move the read cursor back to just before a message.
@@ -108,6 +114,7 @@ pub(crate) struct Row {
     author: Option<Arc<Galley>>,
     at: Arc<Galley>,
     body: Arc<Galley>,
+    pub(crate) syntax: crate::syntax::Plan,
     /// Where the labels of the body's links are, relative to the body. A
     /// label that wraps has one rectangle per line.
     links: Vec<(Rect, crate::markdown::Link)>,
@@ -122,6 +129,14 @@ pub(crate) struct Row {
     quote: Option<Quote>,
     /// For a message saved for later, the line above it that says so.
     saved: Option<(Arc<Galley>, Color32)>,
+}
+
+pub(crate) struct RowLayout<'a> {
+    pub channel: Option<&'a str>,
+    pub width: f32,
+    pub continued: bool,
+    pub zone: &'a TimeZone,
+    pub prior_syntax: Option<&'a crate::syntax::Plan>,
 }
 
 /// Height of the line above a saved message.
@@ -240,10 +255,15 @@ impl Row {
         message: &Message,
         name: Option<&str>,
         names: &HashMap<String, String>,
-        width: f32,
-        continued: bool,
-        zone: &TimeZone,
+        layout: RowLayout<'_>,
     ) -> Self {
+        let RowLayout {
+            width,
+            continued,
+            zone,
+            prior_syntax,
+            channel,
+        } = layout;
         let kind = Kind::of(message);
         let (presentation, body) = kind.present(message, names);
         let typography = Typography::get(ui.ctx());
@@ -282,6 +302,7 @@ impl Row {
             (width - TEXT_LEFT - INSET - gutter(width) - if card { 24.0 } else { 0.0 }).max(40.0),
         );
         let mut links = Vec::new();
+        let mut syntax = crate::syntax::Plan::default();
         let body = if kind.uses_markdown() {
             // The names of the identities the entry addresses, as written
             // after `@`.
@@ -291,8 +312,19 @@ impl Row {
                 .filter_map(|identity| names.get(identity))
                 .map(|name| format!("@{name}"))
                 .collect();
-            let (job, targets) =
-                crate::markdown::layout_addressed(&body, text_width, &typography, &addressed);
+            let forge = channel.and_then(|channel| {
+                crate::forge::Links::get(ui.ctx(), channel, message.sub.as_deref())
+            });
+            let (job, targets, plan) = crate::markdown::layout_message(
+                ui.ctx(),
+                prior_syntax,
+                forge.as_deref(),
+                &body,
+                text_width,
+                &typography,
+                &addressed,
+            );
+            syntax = plan;
             let galley = ui.painter().layout_job(job);
             links = link_rects(&galley, targets);
             galley
@@ -368,6 +400,7 @@ impl Row {
             author,
             at,
             body,
+            syntax,
             links,
             name: name.map(str::to_owned),
             header,
@@ -587,12 +620,29 @@ impl Row {
         });
         // A link opens when the reader clicks it, and only a web address
         // does. The destination is shown before the click.
+        let mut patch_action = None;
         for (index, (area, link)) in self.links.iter().enumerate() {
             let response = ui.interact(
                 area.translate(start.to_vec2()),
                 id.with(("link", index)),
                 egui::Sense::click(),
             );
+            if let Some(diff) = &link.diff {
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(egui::Id::unique(("patch-probe", &message.id)), response.id)
+                });
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Link, true, "Open patch")
+                });
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    patch_action = Some(Action::Patch(std::sync::Arc::clone(diff)));
+                }
+                continue;
+            }
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Link, link.opens(), literal(&link.url, false))
             });
@@ -647,8 +697,16 @@ impl Row {
         }
 
         let footer = below_body + quoted + if self.reference.is_some() { 23.0 } else { 5.0 };
-        self.attachments
-            .show(ui, pos2(start.x, footer), message, previews);
+        if let Some(attachment) =
+            self.attachments
+                .show(ui, pos2(start.x, footer), message, previews)
+        {
+            patch_action = Some(Action::PatchAttachment {
+                message: message.id.clone(),
+                attachment,
+            });
+        }
+        action = patch_action.or(action);
         if let Some(activity) = &self.activity {
             action = activity
                 .show(

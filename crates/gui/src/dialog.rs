@@ -38,6 +38,10 @@ pub(crate) enum Content {
         kind: SubEdit,
     },
     Subscriptions(SubscriptionForm),
+    Leave {
+        channel: String,
+        title: String,
+    },
     Revoke {
         channel: String,
         identity: String,
@@ -119,6 +123,7 @@ impl Content {
                 SubEdit::Archive(false) => "Reopen sub-channel",
             },
             Self::Subscriptions(_) => "Follow sub-channels",
+            Self::Leave { .. } => "Leave channel",
             Self::Revoke { .. } => "Remove a member",
             Self::Info { title, .. } => title,
             Self::Message(_) => "Message details",
@@ -599,6 +604,16 @@ impl Dialog {
                     self.error = None;
                 }
                 ("Save", Some(form.request()))
+            }
+            Content::Leave { channel, title } => {
+                ui.label(format!("Leave {title}?"));
+                (
+                    "Leave channel",
+                    Some(Request::ChannelLeave {
+                        channel: channel.clone(),
+                        idem: None,
+                    }),
+                )
             }
             Content::Revoke {
                 channel,

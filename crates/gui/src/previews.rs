@@ -355,32 +355,42 @@ fn placeholder(ui: &Ui, frame: Rect, label: &str) {
     );
 }
 
-pub(crate) fn load(
-    ctx: &Context,
+pub(crate) fn attachment_bytes(
     client: Result<&mut Client, Error>,
-    key: &Key,
-) -> Result<Preview, ErrorKind> {
+    channel: &str,
+    message: &str,
+    blob: &str,
+    size: u64,
+) -> Result<Vec<u8>, ErrorKind> {
     let client = client.map_err(|_| ErrorKind::Temporary)?;
     let attachment: AttachmentData = client
         .call_as(&Request::AttachmentGet {
-            channel: key.channel.clone(),
-            message: key.message.clone(),
-            blob: key.blob.clone(),
+            channel: channel.to_owned(),
+            message: message.to_owned(),
+            blob: blob.to_owned(),
             wait_ms: Some(1500),
         })
         .map_err(|error| match error {
             Error::Api(error) if !error.retryable => ErrorKind::Unsupported,
             _ => ErrorKind::Temporary,
         })?;
-    let expected = usize::try_from(key.size).map_err(|_| ErrorKind::Unsupported)?;
-    if attachment.attachment.blob != key.blob
-        || attachment.attachment.size != key.size
+    let expected = usize::try_from(size).map_err(|_| ErrorKind::Unsupported)?;
+    if attachment.attachment.blob != blob
+        || attachment.attachment.size != size
         || expected > airc_proto::limits::MAX_BLOB_BYTES
         || attachment.data.len() != expected * 2
     {
         return Err(ErrorKind::Unsupported);
     }
-    let bytes = hex::decode(&attachment.data).map_err(|_| ErrorKind::Unsupported)?;
+    hex::decode(&attachment.data).map_err(|_| ErrorKind::Unsupported)
+}
+
+pub(crate) fn load(
+    ctx: &Context,
+    client: Result<&mut Client, Error>,
+    key: &Key,
+) -> Result<Preview, ErrorKind> {
+    let bytes = attachment_bytes(client, &key.channel, &key.message, &key.blob, key.size)?;
     let side = u32::try_from(ctx.input(|input| input.max_texture_side))
         .unwrap_or(VIEWER)
         .clamp(1, VIEWER);
@@ -577,7 +587,12 @@ impl Layout {
                     .unwrap_or_else(|| theme::short(&attachment.blob));
                 let mut label =
                     identifiers::label(&theme::literal(name, false), 12.5, theme::MUTED);
-                label.wrap.max_width = width - 14.0;
+                let action_width = if attachment.size <= crate::patch::MAX_BYTES as u64 {
+                    62.0
+                } else {
+                    0.0
+                };
+                label.wrap.max_width = (width - 14.0 - action_width).max(18.0);
                 label.wrap.max_rows = 1;
                 label.wrap.break_anywhere = true;
                 let image_height = placeholder_height(attachment, width);
@@ -630,12 +645,47 @@ impl Layout {
         mut origin: Pos2,
         message: &airc_daemon::api::Message,
         mut view: Option<&mut View<'_>>,
-    ) {
+    ) -> Option<AttachmentRef> {
+        let mut selected = None;
         for (slot, attachment) in self.entries.iter().zip(&message.attachments) {
             let header = Rect::from_min_size(origin, vec2(self.width, HEADER));
             if header.intersects(ui.clip_rect()) {
                 ui.painter()
                     .galley(origin + vec2(2.0, 4.0), slot.title.clone(), theme::MUTED);
+                if attachment.size <= crate::patch::MAX_BYTES as u64 {
+                    let button = Rect::from_min_size(
+                        header.right_top() - vec2(62.0, 0.0),
+                        vec2(62.0, HEADER),
+                    );
+                    let response = ui.interact(
+                        button,
+                        ui.make_persistent_id((&message.id, &attachment.blob, "patch")),
+                        egui::Sense::click(),
+                    );
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(
+                            egui::Id::unique(("patch-attachment-probe", &message.id)),
+                            response.id,
+                        )
+                    });
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, "Preview patch")
+                    });
+                    ui.painter().text(
+                        button.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Patch…",
+                        egui::FontId::proportional(12.0),
+                        theme::ACCENT,
+                    );
+                    if response
+                        .on_hover_text("Preview as a unified diff")
+                        .clicked()
+                    {
+                        selected = Some(attachment.clone());
+                    }
+                }
                 ui.interact(
                     header,
                     ui.make_persistent_id((&message.id, &attachment.blob, "attachment")),
@@ -665,6 +715,7 @@ impl Layout {
             }
             origin.y += HEADER + slot.image_height + GAP;
         }
+        selected
     }
 }
 

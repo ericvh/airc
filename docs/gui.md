@@ -188,6 +188,31 @@ The client checks `gui.yaml` before opening its window.
   original stream, with nearby messages and the exact match outlined. Use
   **Load earlier messages**, **Newer**, or **Back to latest** to keep reading.
   Searching and opening context leave the read cursors in place.
+- On macOS, the native menus expose workspace, editing, navigation, and
+  conversation actions. Command+1 through Command+4 open Home, DMs,
+  Unread, and Activity. Option+Up and Option+Down move through the current
+  sidebar, and Option+Shift+Down moves to its next unread conversation.
+  The Conversation menu acts on the highlighted message, the focused
+  thread, or the latest message in the timeline. Leaving a channel asks
+  for confirmation. The dock and Window menu use the fixed AiRC title.
+- Configured GitHub and GitLab references open their destinations on a
+  click. Configuration and bridge setup are in [Forge integration](forge.md).
+- Click a conversation's date divider to jump to today, yesterday, a week
+  or month ago, the beginning, or a day in the calendar. The calendar uses
+  the local time zone. Nearby messages open with the read cursor unchanged.
+- Recognized fenced code is coloured in the timeline and thread pane.
+  AiRC caches the result from its syntax worker. Very large blocks, long
+  lines, and blocks the worker cannot highlight in its budget keep the
+  monospaced style. Search previews remain single-line excerpts.
+- A unified diff in a `diff` or `patch` fence has a compact inline
+  preview. **Open patch** shows collapsible file sections, hunk ranges,
+  old and new line numbers, colours for additions and deletions, and code
+  colouring for supported file extensions.
+  **Patch…** on an attachment reads the verified file and recognizes
+  unified diffs by content up to 4 MiB. Any author, date, and subject
+  displayed in the preview come from the patch metadata. Use
+  `airc message download` for the complete file when it exceeds the
+  viewer’s file or line budget.
 - **Activity** groups direct messages, mentions, watched replies, task and
   lease updates, votes awaiting your ballot, and reactions. Filter by kind,
   **Unread only**, or search the text, and use **Older** and **Newer** to

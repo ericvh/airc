@@ -22,6 +22,7 @@ use crate::timeline::Timeline;
 
 mod actions;
 mod events;
+mod menu;
 mod view;
 mod workspace;
 
@@ -81,6 +82,8 @@ struct App {
     modal: Option<Dialog>,
     pending_write: Option<PendingWrite>,
     finder: Finder,
+    patch: Option<crate::patch::Pane>,
+    reaction_menu: Option<(String, bool)>,
     later: crate::later::Later,
     pending_jump: Option<u64>,
     pending_ack: Option<(Stream, u64)>,
@@ -125,8 +128,12 @@ impl Chat {
         settings: &crate::settings::Settings,
     ) -> Self {
         settings.typography.store(ctx);
+        ctx.options_mut(|options| options.zoom_with_keyboard = false);
         theme::install(ctx);
         let mut app = App::default();
+        if let Err(error) = crate::forge::Links::install(ctx, &paths.dir) {
+            app.note = Some((literal(&error, false), true));
+        }
         let preferences = settings.preferences.clone();
         preferences.clone().store(ctx);
         // A state directory without an identity is set up first.
@@ -177,6 +184,7 @@ impl Chat {
         while let Some(event) = self.worker.as_ref().and_then(|w| w.events.try_recv().ok()) {
             self.handle(event);
         }
+        self.desktop_shortcut(ui);
         let actions = self.paint_workspace(ui, ctx);
         for action in actions {
             self.act(action);

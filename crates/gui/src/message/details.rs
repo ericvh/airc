@@ -13,6 +13,7 @@ pub(crate) struct Details {
 
 impl Details {
     pub(crate) fn show(&mut self, ui: &mut Ui, message: &Message) {
+        self.full_ids = crate::commands::full_ids(ui.ctx());
         let kind = Kind::of(message);
         let presentation = kind.presentation();
         let category = if presentation.label.is_empty() {
@@ -85,6 +86,7 @@ impl Details {
                     .clicked()
                 {
                     self.full_ids = !self.full_ids;
+                    crate::commands::set_full_ids(ui.ctx(), self.full_ids);
                 }
             });
         });

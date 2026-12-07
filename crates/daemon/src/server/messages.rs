@@ -170,6 +170,24 @@ impl Shared {
                 Self::written(&written, &id)
             }
             Request::MessageSearch { query, limit } => self.search_messages(&query, limit).await,
+            Request::MessageAt {
+                channel: token,
+                sub,
+                at_ms,
+            } => {
+                let id = channel(&token)?;
+                let sub = sub.as_deref().map(message).transpose()?;
+                let anchor = self
+                    .core()
+                    .node
+                    .anchor_at(me, &id, sub.as_ref(), at_ms)?
+                    .map(|item| api::MessageAnchor {
+                        message: crate::text::message(&item.id),
+                        position: item.position,
+                        timestamp_ms: item.envelope.timestamp_ms,
+                    });
+                result(api::MessageAt { anchor })
+            }
             Request::MessageContext {
                 channel: token,
                 message: target,

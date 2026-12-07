@@ -181,6 +181,7 @@ fn the_server_follows_the_protocol() {
             "react",
             "search",
             "message_context",
+            "message_at",
             "ack",
             "wait",
             "mentions",
