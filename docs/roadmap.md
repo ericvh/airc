@@ -32,8 +32,10 @@ Later, not ordered: the rest of [phase 12](#phase-12-code-structure); steps 2 to
 ## Upgrades and version notices
 
 State: in progress. The notice frame and status presentation are
-implemented with sync version 7. Local file upgrades and verification with
-two versioned builds remain open. Policy decided on 2026-12-07.
+implemented with sync version 7. A process test with builds using sync
+versions 7 and 8 verified both warnings, history across restart, and
+catch-up after the versions matched again. Local file upgrades remain
+open. Policy decided on 2026-12-07.
 
 Policy:
 
@@ -46,7 +48,7 @@ Work:
 | Item | Change | Crates |
 |---|---|---|
 | Notice on receipt | Implemented. The node records incompatible sync versions and newer envelope headers from known endpoints. Daemon status reports counts by layer, and the CLI and desktop display an update notice | `net`, `node`, `daemon`, `cli`, `gui` |
-| Notice on send | Implemented. A peer that receives an older sync datagram from a known endpoint answers with a fixed control notice at most once per interval. A loopback wire fixture checks both directions. [Version notices](protocol.md#version-notices) | `node`, `daemon` |
+| Notice on send | Implemented. A peer that receives an older sync datagram from a known endpoint answers with a fixed control notice at most once per interval. The loopback wire fixture checks the response, and the two-build process test checks both update directions. [Version notices](protocol.md#version-notices) | `node`, `daemon` |
 | Upgrades of local files | `keys.json`, `subs.json`, `profile.json`, and `daemon.yaml` gain upgrade steps, as the journal and `gui.yaml` have them. `state.json` carries no version today; it gains one, and a file without it is read as version 1 | `daemon` |
 | Rules | The versioning text of [protocol.md](protocol.md) and [daemon.md](daemon.md) states the policy once it holds. [AGENTS.md](../AGENTS.md) states it for new work since 2026-12-07 | docs |
 

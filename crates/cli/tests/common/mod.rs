@@ -83,7 +83,11 @@ impl Party {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
+        self.command_using(&assert_cmd::cargo::cargo_bin("airc"), args)
+    }
+
+    fn command_using(&self, executable: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new(executable);
         command
             .env_remove("AIRC_PASSPHRASE_FILE")
             .arg("--state-dir")
@@ -141,11 +145,16 @@ impl Party {
 
     /// Starts the real executable with exactly the given daemon options.
     pub fn start_daemon(&mut self, options: &[&str]) {
+        self.start_daemon_using(&assert_cmd::cargo::cargo_bin("airc"), options);
+    }
+
+    /// Starts a supplied daemon build while retaining this party's state directory.
+    pub fn start_daemon_using(&mut self, executable: &Path, options: &[&str]) {
         assert!(self.daemon.is_none(), "fixture daemon already started");
         let mut args = vec!["daemon", "run"];
         args.extend_from_slice(options);
         let log = File::create(self.daemon_log_path()).unwrap();
-        let mut command = self.command(&args);
+        let mut command = self.command_using(executable, &args);
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())

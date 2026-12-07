@@ -354,6 +354,21 @@ tracks up to 256 endpoints at once. Once full, new warnings and their
 replies wait for an existing entry to expire.
 [Daemon status](daemon.md#local-api)
 
+The two-build process test starts current daemons, upgrades one, and checks
+the two update warnings and existing history. It writes an entry during
+the mismatch, upgrades the other daemon, and checks catch-up and live
+delivery. Build an alternate `airc` executable
+from a temporary copy of the source with `WIRE_VERSION` incremented by one,
+then run the test against the ordinary checkout:
+
+```sh
+AIRC_TEST_NEXT_WIRE=/path/to/alternate/airc \
+  cargo test -p airc-cli --test cli two_daemon_builds_warn_and_keep_channels_across_restart -- --ignored
+```
+
+This exercises the mismatch and restart behavior with two actual builds
+using the same payload codec.
+
 ### Invitations
 
 An invitation is a secret an admin's node issues for one channel, with a role (reader or writer), a history mode, an expiry, and a number of uses. It is handed over together with the channel ID and the issuer's endpoint address.
