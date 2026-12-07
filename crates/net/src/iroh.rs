@@ -31,6 +31,7 @@ use tokio::sync::mpsc;
 use crate::{Datagram, PeerId};
 
 mod discovery;
+mod tls;
 
 /// Protocol identifier of the QUIC connections.
 pub const ALPN: &[u8] = b"airc/1";
@@ -101,6 +102,9 @@ pub enum Error {
     /// The peer could not be reached.
     #[error("connect: {0}")]
     Connect(String),
+    /// The peer QUIC handshake did not establish the required hybrid group.
+    #[error("peer QUIC requires X25519MLKEM768")]
+    HybridRequired,
     /// The connection failed while sending.
     #[error("send: {0}")]
     Send(String),
@@ -137,6 +141,8 @@ pub struct Config {
     pub relays: Relays,
     /// Whether to use IP paths. When false, all traffic goes through relays.
     pub direct: bool,
+    /// Accept peer QUIC only when it negotiated X25519MLKEM768.
+    pub require_hybrid: bool,
     /// Whether to share explicitly added direct peer addresses on request.
     pub share_known_peers: bool,
     /// Advertise and look up direct endpoints on the local network.
@@ -161,6 +167,7 @@ impl Default for Config {
             secret: None,
             relays: Relays::default(),
             direct: true,
+            require_hybrid: false,
             share_known_peers: false,
             discover_lan: false,
             dns_discovery: None,
@@ -254,6 +261,7 @@ impl AddressBook {
 
 struct Shared {
     endpoint: Endpoint,
+    require_hybrid: bool,
     /// One connection per peer, used for sending. Datagrams are received on
     /// every connection, including ones not listed here.
     connections: Mutex<HashMap<EndpointId, Connection>>,
@@ -312,13 +320,15 @@ impl Shared {
     }
 
     /// Makes `connection` the one used for sending unless one exists, and
-    /// reads datagrams from it until it closes. A connection beyond the
-    /// limits is closed. Returns whether it was kept.
-    fn adopt(self: &Arc<Self>, connection: Connection, outbound: bool) -> bool {
+    /// reads datagrams from it until it closes.
+    fn adopt(self: &Arc<Self>, connection: Connection, outbound: bool) -> Result<(), Error> {
+        if self.require_hybrid {
+            tls::require_hybrid(&connection)?;
+        }
         let remote = connection.remote_id();
         let Some(unnamed) = self.admit(remote, outbound) else {
             connection.close(1u32.into(), b"too many connections");
-            return false;
+            return Err(Error::Connect("too many connections".to_owned()));
         };
         connection.set_max_concurrent_uni_streams(MAX_STREAMS.into());
         self.serve_discovery(connection.clone());
@@ -368,7 +378,7 @@ impl Shared {
             }
             shared.release(remote, &connection, unnamed);
         });
-        true
+        Ok(())
     }
 
     async fn connection(self: &Arc<Self>, remote: EndpointId) -> Result<Connection, Error> {
@@ -391,9 +401,7 @@ impl Shared {
             .connect(addr, ALPN)
             .await
             .map_err(|e| Error::Connect(e.to_string()))?;
-        if !self.adopt(connection.clone(), true) {
-            return Err(Error::Connect("too many connections".to_owned()));
-        }
+        self.adopt(connection.clone(), true)?;
         Ok(connection)
     }
 
@@ -403,6 +411,13 @@ impl Shared {
         stream.write_all(bytes).await.map_err(|e| failed(&e))?;
         stream.finish().map_err(|e| failed(&e))
     }
+}
+
+/// Information from a completed peer QUIC handshake.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PeerConnection {
+    /// TLS group actually negotiated, if the TLS session reports it.
+    pub key_exchange: Option<String>,
 }
 
 /// An iroh endpoint that sends and receives [`Datagram`]s.
@@ -426,7 +441,8 @@ impl Transport {
                     .collect::<Result<Vec<_>, _>>()?,
             ),
         };
-        let mut builder = Endpoint::builder(presets::Minimal)
+        let mut builder = Endpoint::builder(presets::Empty)
+            .crypto_provider(tls::provider())
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(relay_mode);
         if config.direct && config.discover_lan {
@@ -463,6 +479,7 @@ impl Transport {
         let (sender, receiver) = mpsc::channel(INBOX);
         let shared = Arc::new(Shared {
             endpoint: endpoint.clone(),
+            require_hybrid: config.require_hybrid,
             connections: Mutex::default(),
             addresses: Mutex::default(),
             inbox: sender,
@@ -477,7 +494,7 @@ impl Transport {
                     let shared = Arc::clone(&shared);
                     tokio::spawn(async move {
                         if let Ok(connection) = incoming.await {
-                            shared.adopt(connection, false);
+                            let _ = shared.adopt(connection, false);
                         }
                     });
                 }
@@ -562,6 +579,24 @@ impl Transport {
     pub fn connected(&self) -> Vec<PeerId> {
         let connections = self.shared.connections.lock().expect("lock");
         connections.keys().map(peer_id).collect()
+    }
+
+    /// The live connection used for sending to this peer.
+    pub fn peer_connection(&self, peer: &PeerId) -> Option<PeerConnection> {
+        let remote = endpoint_id(peer).ok()?;
+        let connection = self
+            .shared
+            .connections
+            .lock()
+            .expect("lock")
+            .get(&remote)?
+            .clone();
+        if connection.close_reason().is_some() {
+            return None;
+        }
+        Some(PeerConnection {
+            key_exchange: tls::group(&connection).map(|group| format!("{group:?}")),
+        })
     }
 
     /// Sends `bytes` to `to`, connecting first if needed. One further

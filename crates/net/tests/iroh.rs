@@ -9,9 +9,14 @@ use airc_net::iroh::{Config, Error, Limits, MAX_DATAGRAM_BYTES, PeerAddr, Relays
 const WAIT: Duration = Duration::from_secs(30);
 
 async fn endpoint(relays: Relays, direct: bool) -> Transport {
+    endpoint_with_policy(relays, direct, false).await
+}
+
+async fn endpoint_with_policy(relays: Relays, direct: bool, require_hybrid: bool) -> Transport {
     let transport = Transport::bind(Config {
         relays,
         direct,
+        require_hybrid,
         insecure_relay_certificates: true,
         loopback: true,
         ..Config::default()
@@ -54,8 +59,8 @@ async fn next(transport: &Transport) -> (PeerId, Vec<u8>) {
 async fn datagrams_travel_through_a_relay_when_no_direct_path_exists() {
     let relay = Relay::spawn().await;
     let relays = Relays::Custom(vec![relay.url.clone()]);
-    let a = endpoint(relays.clone(), false).await;
-    let b = endpoint(relays, false).await;
+    let a = endpoint_with_policy(relays.clone(), false, true).await;
+    let b = endpoint_with_policy(relays, false, true).await;
     assert!(a.addr().direct.is_empty());
     assert_eq!(a.addr().relays.len(), 1);
 
@@ -66,6 +71,7 @@ async fn datagrams_travel_through_a_relay_when_no_direct_path_exists() {
     b.send(&a.peer_id(), b"pong").await.unwrap();
     assert_eq!(next(&a).await, (b.peer_id(), b"pong".to_vec()));
     assert_eq!(a.connected(), [b.peer_id()]);
+    assert_hybrid(&a, &b);
 
     let large = vec![7u8; MAX_DATAGRAM_BYTES];
     a.send(&b.peer_id(), &large).await.unwrap();
@@ -94,6 +100,7 @@ async fn datagrams_travel_directly_without_a_relay() {
     }
     got.sort_unstable();
     assert_eq!(got, (0..20).collect::<Vec<_>>());
+    assert_hybrid(&a, &b);
     a.close().await;
     b.close().await;
 }
@@ -115,6 +122,7 @@ async fn an_endpoint_keeps_its_id_with_its_key_and_reconnects_after_a_restart() 
     a.add_peer(&local(&b)).unwrap();
     a.send(&id, b"one").await.unwrap();
     assert_eq!(next(&b).await.1, b"one");
+    assert_hybrid(&a, &b);
     b.close().await;
     drop(b);
 
@@ -134,6 +142,7 @@ async fn an_endpoint_keeps_its_id_with_its_key_and_reconnects_after_a_restart() 
         assert!(tokio::time::Instant::now() < deadline, "no reconnection");
     }
 
+    assert_hybrid(&a, &b);
     assert!(matches!(
         a.send(&PeerId(vec![1, 2, 3]), b"x").await,
         Err(Error::PeerId)
@@ -238,4 +247,130 @@ async fn a_connection_is_read_at_the_configured_rate() {
     );
     a.close().await;
     b.close().await;
+}
+
+fn assert_hybrid(a: &Transport, b: &Transport) {
+    for (local, remote) in [(a, b), (b, a)] {
+        let connection = local
+            .peer_connection(&remote.peer_id())
+            .expect("open peer QUIC");
+        assert_eq!(connection.key_exchange.as_deref(), Some("X25519MLKEM768"));
+    }
+}
+
+async fn legacy_endpoint() -> ::iroh::Endpoint {
+    ::iroh::Endpoint::builder(::iroh::endpoint::presets::Minimal)
+        .relay_mode(::iroh::RelayMode::Disabled)
+        .alpns(vec![airc_net::iroh::ALPN.to_vec()])
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .bind()
+        .await
+        .unwrap()
+}
+
+fn legacy_address(peer: &::iroh::Endpoint) -> PeerAddr {
+    PeerAddr {
+        peer: PeerId(peer.id().as_bytes().to_vec()),
+        relays: Vec::new(),
+        direct: peer.addr().ip_addrs().copied().collect(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compatibility_mode_uses_and_reports_a_classical_group_for_a_legacy_peer() {
+    let peer = legacy_endpoint().await;
+    let upgraded = endpoint(Relays::Disabled, true).await;
+    let addr = legacy_address(&peer);
+    upgraded.add_peer(&addr).unwrap();
+
+    let receive = async {
+        let connection = peer.accept().await.unwrap().await.unwrap();
+        let handshake = connection
+            .handshake_data()
+            .unwrap()
+            .downcast::<noq::crypto::rustls::HandshakeData>()
+            .unwrap();
+        let group = handshake.negotiated_key_exchange_group.unwrap();
+        assert!(matches!(
+            group,
+            noq::rustls::NamedGroup::X25519
+                | noq::rustls::NamedGroup::secp256r1
+                | noq::rustls::NamedGroup::secp384r1
+        ));
+        let bytes = connection
+            .accept_uni()
+            .await
+            .unwrap()
+            .read_to_end(32)
+            .await
+            .unwrap();
+        assert_eq!(bytes, b"still compatible");
+        (group, connection)
+    };
+    let (sent, (legacy_group, _connection)) = tokio::time::timeout(WAIT, async {
+        tokio::join!(upgraded.send(&addr.peer, b"still compatible"), receive)
+    })
+    .await
+    .unwrap();
+    sent.unwrap();
+    assert_eq!(
+        upgraded.peer_connection(&addr.peer).unwrap().key_exchange,
+        Some(format!("{legacy_group:?}")),
+    );
+    upgraded.close().await;
+    peer.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn required_hybrid_refuses_classical_dials_and_accepts_before_delivery() {
+    let legacy = legacy_endpoint().await;
+    let strict = endpoint_with_policy(Relays::Disabled, true, true).await;
+    let addr = legacy_address(&legacy);
+    strict.add_peer(&addr).unwrap();
+
+    let reveal_outbound = async {
+        if let Ok(connection) = legacy.accept().await.unwrap().await {
+            assert!(connection.accept_uni().await.is_err());
+        }
+    };
+    let (sent, ()) = tokio::time::timeout(WAIT, async {
+        tokio::join!(strict.send(&addr.peer, b"never sent"), reveal_outbound)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(sent, Err(Error::HybridRequired)));
+
+    let mut strict_addr = ::iroh::EndpointAddr::new(
+        ::iroh::EndpointId::from_bytes(strict.peer_id().0.as_slice().try_into().unwrap()).unwrap(),
+    );
+    for socket in local(&strict).direct {
+        strict_addr = strict_addr.with_ip_addr(socket);
+    }
+    let established = tokio::time::timeout(WAIT, legacy.connect(strict_addr, airc_net::iroh::ALPN))
+        .await
+        .unwrap();
+    if let Ok(connection) = established {
+        if let Ok(mut stream) = connection.open_uni().await {
+            let _ = stream.write_all(b"never delivered").await;
+            let _ = stream.finish();
+        }
+        let reason = tokio::time::timeout(WAIT, connection.closed())
+            .await
+            .unwrap();
+        assert!(
+            reason.to_string().contains("requires X25519MLKEM768"),
+            "{reason}"
+        );
+    }
+    assert!(strict.peer_connection(&addr.peer).is_none());
+    assert!(strict.connected().is_empty());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), strict.recv())
+            .await
+            .is_err()
+    );
+    strict.close().await;
+    legacy.close().await;
 }

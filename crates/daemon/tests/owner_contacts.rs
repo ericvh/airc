@@ -79,6 +79,7 @@ fn options(paths: &Paths) -> Options {
         paths: paths.clone(),
         relays: Relays::Disabled,
         direct: true,
+        require_hybrid: false,
         share_known_peers: false,
         discover_lan: false,
         dns_discovery: None,
@@ -254,19 +255,16 @@ async fn configured_contacts_exchange_and_keep_verified_history_after_restart() 
     );
     time::timeout(DEADLINE, async {
         loop {
-            if watcher_daemon
-                .peers()
-                .await
-                .iter()
-                .any(|peer| peer.connected)
-            {
+            if watcher_daemon.peers().await.iter().any(|peer| {
+                peer.connected && peer.key_exchange.as_deref() == Some("X25519MLKEM768")
+            }) {
                 break;
             }
             time::sleep(Duration::from_millis(50)).await;
         }
     })
     .await
-    .expect("configured watcher did not reconnect");
+    .expect("configured watcher did not reconnect with hybrid key exchange");
     watcher_daemon.stop().await;
     provider_daemon.stop().await;
     let imported = history_records(&watcher, &owner);

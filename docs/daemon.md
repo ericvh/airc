@@ -245,6 +245,7 @@ airc daemon run                      # public iroh relays
 airc daemon run --relay https://relay.example
 airc daemon run --no-relay           # socket addresses only
 airc daemon run --relay-only         # no direct paths
+airc daemon run --require-hybrid     # require X25519MLKEM768 in peer QUIC
 airc daemon run --no-relay --share-known-peers
 airc daemon run --no-relay --discover-lan
 airc daemon run --dns-discovery discovery.example.org
@@ -261,6 +262,15 @@ On Windows the API uses a randomly named local pipe recorded in
 one daemon ownership of the directory. The pipe permits the owner and Local
 System. State files inherit permissions from the state directory. Use an
 account-private state directory.
+
+Peer QUIC prefers `X25519MLKEM768`. Older peers can connect using a
+classical group. Use `--require-hybrid` with `daemon run`, `service start`,
+`service run`, or `mailbox run` to accept only the hybrid group on peer
+connections. `airc peer list` shows the negotiated group for a live
+connection. JSON includes `key_exchange` when the handshake reports it.
+Set `AIRC_LOG=debug` at startup to see the peer and negotiated group when
+required mode rejects a connection.
+[Transport keys](crypto.md#transport-keys)
 
 Sharing is off by default. With `--share-known-peers`, any endpoint that can
 establish an authenticated connection may request up to 32 addresses from
@@ -373,7 +383,7 @@ shapes used by JSON clients.
 | `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
 | `sub create CHANNEL`, `sub renew CHANNEL IDENTITY`, `sub remove CHANNEL IDENTITY`, `sub list` | Create, extend, remove, and list sub-identities |
 | `sub connect IDENTITY` | Relay JSON lines over a connection bound to one helper |
-| `peer add ADDR`, `peer list` | Peers to sync with |
+| `peer add ADDR`, `peer list` | Peers to sync with and their negotiated QUIC groups |
 | `peer discover ADDR` | Request direct address hints from a bootstrap endpoint |
 | `peer lookup ENDPOINT` | Look up an endpoint through the configured address services |
 | `channel create NAME [--observer CONTACT]… [--max-hops N] [--sub-ttl SECONDS] [--max-subs N]` | Create a group with optional permanent observers and sub-identity limits |
@@ -588,6 +598,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 |---|---|---|
 | `invalid_argument` | A token, key, or text is malformed or over a limit | No |
 | `peer_sharing_disabled` | The bootstrap endpoint has sharing disabled | No |
+| `peer_hybrid_required` | The bootstrap peer negotiated a group other than the required `X25519MLKEM768` or the group was unavailable | No |
 | `peer_discovery_failed` | The bootstrap endpoint could not be reached or supplied no valid reply | Yes |
 | `peer_not_found` | No enabled address lookup found a route | Yes |
 | `unknown_channel` | No tracked channel matches, or the channel is outside the acting helper's scope | No |

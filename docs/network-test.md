@@ -34,11 +34,17 @@ position on each response and waits for the exact chat message.
    stays online briefly after the connection closes so a reconnect can
    deliver the confirmation. The two results together verify the exchange.
    Each peer report
-   prints a list of tuples with an abbreviated endpoint ID and its
-   current connection flag, for example `[('abcd1234', True)]`.
+   prints each abbreviated endpoint ID, its connection flag, and the
+   negotiated TLS group when available, for example
+   `[('abcd1234', True, 'X25519MLKEM768')]`.
 5. Repeat with `--relay-only` on both sides to force the relay path, and with `--relay URL` to use a relay of your own.
 
 A direct path and a relayed path are not told apart in the output; `--relay-only` is how the relayed path is tested in isolation.
+
+To verify hybrid-only operation, add `--require-hybrid` on both ends.
+Check that the reported peer group is `X25519MLKEM768`. Run with direct
+paths disabled to check end-to-end peer QUIC over a relay.
+[Transport keys](crypto.md#transport-keys)
 
 ## Running a relay
 
@@ -63,4 +69,5 @@ The automated test `crates/node/tests/iroh.rs` runs two nodes through an in-proc
 | 2026-12-07 | Two Debian peers on VPN-routed subnets with `--no-relay` and `--relay-only` | Both receipt-chain tests passed at `8bb381c`. The relay-only run used `euc1-1.relay.n0.iroh.link` |
 | 2026-12-07 | Two Debian peers with `--loopback` on both ends and default relays | Both ends passed through the public relay while the direct listeners were confined to their own hosts |
 | 2026-12-07 | macOS and remote Debian across the VPN with default daemon settings | Both peers passed the signed receipt-chain test |
+| 2026-12-07 | One macOS host, public relay only, `--require-hybrid` on both daemons | The signed receipt chain passed via `euc1-1.relay.n0.iroh.link`. Both daemons reported `X25519MLKEM768` |
 | | Two networks without a direct route between peers | Pending rehearsal without inter-site routing |

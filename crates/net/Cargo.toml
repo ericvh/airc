@@ -9,7 +9,7 @@ publish.workspace = true
 
 [features]
 # The transport for real networks.
-iroh = ["dep:iroh", "dep:iroh-mdns-address-lookup", "dep:n0-future", "dep:postcard", "dep:tokio", "dep:thiserror"]
+iroh = ["dep:iroh", "dep:iroh-mdns-address-lookup", "dep:n0-future", "dep:noq", "dep:postcard", "dep:tokio", "dep:thiserror", "dep:tracing"]
 # A relay on the loopback interface and acceptance of its self-signed
 # certificate. For tests only.
 test-utils = ["iroh", "iroh/test-utils"]
@@ -22,8 +22,10 @@ required-features = ["test-utils"]
 iroh = { version = "1.6", optional = true }
 iroh-mdns-address-lookup = { version = "0.6.1", optional = true }
 n0-future = { version = "0.3", optional = true }
+noq = { version = "1.6", default-features = false, features = ["rustls-aws-lc-rs"], optional = true }
 postcard = { version = "1", default-features = false, features = ["alloc"], optional = true }
 thiserror = { workspace = true, optional = true }
+tracing = { version = "0.1", optional = true }
 tokio = { workspace = true, optional = true, features = ["sync", "rt", "macros", "time"] }
 
 [dev-dependencies]
