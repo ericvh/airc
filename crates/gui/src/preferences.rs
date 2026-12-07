@@ -29,8 +29,74 @@ pub enum SendKey {
     CommandEnter,
 }
 
+/// The emoji the toolbar of a message adds as a reaction in one click, in
+/// the order shown: at most [`QuickReactions::MAX`], each one emoji that a
+/// reaction takes, none twice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct QuickReactions(Vec<String>);
+
+impl QuickReactions {
+    /// Most emoji the toolbar offers.
+    pub const MAX: usize = 3;
+
+    /// The emoji, if they are at most [`QuickReactions::MAX`], each a
+    /// reaction emoji, and distinct.
+    pub fn new(emoji: Vec<String>) -> Result<Self, String> {
+        if emoji.len() > Self::MAX {
+            return Err(format!("at most {} quick reactions", Self::MAX));
+        }
+        for (index, value) in emoji.iter().enumerate() {
+            if !airc_proto::is_reaction_emoji(value) {
+                return Err(format!("{value:?} is not one emoji"));
+            }
+            if emoji[..index].contains(value) {
+                return Err(format!("{value} is listed twice"));
+            }
+        }
+        Ok(Self(emoji))
+    }
+
+    /// The emoji in the order shown.
+    pub fn emoji(&self) -> &[String] {
+        &self.0
+    }
+
+    /// These with `emoji` added at the end, if there is room and it is not
+    /// listed yet.
+    pub(crate) fn with(&self, emoji: String) -> Self {
+        let mut next = self.0.clone();
+        if next.len() < Self::MAX && !next.contains(&emoji) {
+            next.push(emoji);
+        }
+        Self(next)
+    }
+
+    /// These without the emoji at `index`.
+    pub(crate) fn without(&self, index: usize) -> Self {
+        let mut next = self.0.clone();
+        if index < next.len() {
+            next.remove(index);
+        }
+        Self(next)
+    }
+}
+
+impl Default for QuickReactions {
+    /// 👀 says that the reader is taking a look, 👍 that it agrees.
+    fn default() -> Self {
+        Self(vec!["👀".to_owned(), "👍".to_owned()])
+    }
+}
+
+impl<'de> Deserialize<'de> for QuickReactions {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::new(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
 /// What the desktop client shows and how it takes input.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Preferences {
     /// How times of day are shown.
@@ -40,6 +106,8 @@ pub struct Preferences {
     /// Whether pictures that other participants publish are fetched and
     /// shown. Without them, initials are shown.
     pub pictures: bool,
+    /// The reactions the toolbar of a message offers in one click.
+    pub quick_reactions: QuickReactions,
 }
 
 impl Default for Preferences {
@@ -48,6 +116,7 @@ impl Default for Preferences {
             clock: Clock::default(),
             send: SendKey::default(),
             pictures: true,
+            quick_reactions: QuickReactions::default(),
         }
     }
 }
@@ -63,9 +132,9 @@ impl Preferences {
     }
 
     /// The preferences frames follow.
-    pub(crate) fn get(ctx: &Context) -> Self {
+    pub(crate) fn get(ctx: &Context) -> Arc<Self> {
         ctx.data(|data| data.get_temp::<Arc<Self>>(Self::id()))
-            .map_or_else(Self::default, |preferences| *preferences)
+            .unwrap_or_default()
     }
 
     /// The strftime format of a time of day.
@@ -74,5 +143,29 @@ impl Preferences {
             Clock::TwentyFour => "%H:%M",
             Clock::Twelve => "%-I:%M %p",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::QuickReactions;
+
+    #[test]
+    fn quick_reactions_are_few_distinct_emoji() {
+        let list = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect();
+        assert!(QuickReactions::new(list(&[])).is_ok());
+        assert!(QuickReactions::new(list(&["👀", "👍", "✅"])).is_ok());
+        assert!(QuickReactions::new(list(&["👀", "👍", "✅", "🎉"])).is_err());
+        assert!(QuickReactions::new(list(&["👀", "👀"])).is_err());
+        assert!(QuickReactions::new(list(&["ok"])).is_err());
+
+        let two = QuickReactions::default();
+        let three = two.with("✅".to_owned());
+        assert_eq!(three.emoji(), ["👀", "👍", "✅"]);
+        // Full, or already listed: unchanged.
+        assert_eq!(three.with("🎉".to_owned()), three);
+        assert_eq!(two.with("👀".to_owned()), two);
+        assert_eq!(three.without(0).emoji(), ["👍", "✅"]);
+        assert_eq!(three.without(7), three);
     }
 }

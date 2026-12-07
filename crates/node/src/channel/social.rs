@@ -222,8 +222,11 @@ impl Channel {
                 item.mine |= author == *reader.identity;
             }
         }
+        let watched = (self.direct.is_none() && reacts_to_content)
+            .then(|| self.watching(reader, sub, &root, None, registry));
         Activity {
             message: message.clone(),
+            watched,
             root: (root != *message).then_some(root),
             replies: positions.len(),
             participants,

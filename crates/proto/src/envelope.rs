@@ -7,8 +7,13 @@ use crate::{
     limits,
 };
 
-/// Wire version of [`Envelope`].
+/// Wire version of [`Envelope`], for every body but [`Body::Forward`].
 pub const PROTOCOL_VERSION: u8 = 15;
+
+/// Wire version of an [`Envelope`] that carries a [`Body::Forward`]. A
+/// build that reads only [`PROTOCOL_VERSION`] refuses such an entry and
+/// misses that forward alone, as a gap in the author's content.
+pub const FORWARD_VERSION: u8 = 16;
 
 /// One entry in an author's log of one channel.
 ///
@@ -17,7 +22,8 @@ pub const PROTOCOL_VERSION: u8 = 15;
 /// logs of different authors into a causal graph.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Envelope {
-    /// Must equal [`PROTOCOL_VERSION`].
+    /// [`FORWARD_VERSION`] for a forward, else [`PROTOCOL_VERSION`]: the
+    /// version of the body, which [`Body::version`] tells.
     pub version: u8,
     /// Channel the entry belongs to.
     pub channel: ChannelId,
@@ -81,7 +87,7 @@ impl Signable for Envelope {
     }
 
     fn validate(&self, registry: &Registry) -> Result<()> {
-        if self.version != PROTOCOL_VERSION {
+        if !matches!(self.version, PROTOCOL_VERSION | FORWARD_VERSION) {
             return Err(Error::Invalid("unsupported envelope version"));
         }
         let suite = self.channel.suite();
@@ -104,6 +110,11 @@ impl Signable for Envelope {
         check_max("auth", limits::MAX_AUTH, self.auth.len())?;
         if !self.auth.is_sorted_by(|a, b| a < b) {
             return Err(Error::Invalid("auth is not strictly ascending"));
+        }
+        // An unsealed body is checked here; a sealed one by `opened` once
+        // it is decrypted.
+        if !matches!(self.body, Body::Sealed(_)) {
+            self.opened(&self.body)?;
         }
         match &self.body {
             Body::Acl(_) => {}
@@ -167,7 +178,7 @@ impl Envelope {
         body: Body,
     ) -> Self {
         Self {
-            version: PROTOCOL_VERSION,
+            version: body.version(),
             channel,
             author,
             seq,
@@ -180,6 +191,17 @@ impl Envelope {
             hops: 0,
             idem: None,
             body,
+        }
+    }
+
+    /// Checks that `body`, the envelope's body or its decryption, is of the
+    /// envelope's version: a forward of [`FORWARD_VERSION`], every other
+    /// body of [`PROTOCOL_VERSION`].
+    pub fn opened(&self, body: &Body) -> Result<()> {
+        if body.version() == self.version {
+            Ok(())
+        } else {
+            Err(Error::Invalid("body is not of the envelope version"))
         }
     }
 

@@ -10,10 +10,10 @@ use airc_crypto::{
 };
 use airc_proto::{
     AclOp, AuthorLog, AvatarFormat, Body, Chain, ChannelId, ChannelScope, Content, Delegation,
-    Envelope, EpochKeys, Error, Genesis, Grant, HistoryAccess, IdemKey, KeyBundle, KeyUpdate,
-    Mention, MentionTarget, MsgId, Observer, ParticipantKind, Role, Sealed, Signable, Signed, Slot,
-    Span, Summary, TransportBinding, TransportKind, WIRE_VERSION, Wire, Wrap, decode_strict,
-    encode, signing_input, verify_chain,
+    Envelope, EpochKeys, Error, FORWARD_VERSION, Genesis, Grant, HistoryAccess, IdemKey, KeyBundle,
+    KeyUpdate, Mention, MentionTarget, MsgId, Observer, PROTOCOL_VERSION, ParticipantKind, Role,
+    Sealed, Signable, Signed, Slot, Span, Summary, TransportBinding, TransportKind, WIRE_VERSION,
+    Wire, Wrap, decode_strict, encode, signing_input, verify_chain,
 };
 
 fn registry() -> Registry {
@@ -1325,5 +1325,81 @@ fn card_avatars_and_statuses_are_bounded_and_typed() {
             &registry
         )
         .is_err()
+    );
+}
+
+#[test]
+fn a_forward_travels_in_an_envelope_of_its_own_version() {
+    let registry = registry();
+    let (secret, alice) = key(Classic::ID, "alice");
+    let channel = group(&alice);
+    let source = group(&key(Classic::ID, "bob").1);
+    let forward = Body::Forward {
+        channel: source.clone(),
+        message: MsgId(source.digest().clone()),
+        content: Content::text("look at this"),
+    };
+    let chat = Body::Chat {
+        content: Content::text("plain"),
+        reply_to: None,
+    };
+    assert_eq!(
+        (forward.version(), chat.version()),
+        (FORWARD_VERSION, PROTOCOL_VERSION)
+    );
+    assert!(!forward.is_control());
+    assert_eq!(forward.content(), Some(&Content::text("look at this")));
+
+    // Sealed as content, in an envelope of the forward version.
+    let (epoch, keys) = epoch(&channel);
+    let slot = slot(&channel, &alice);
+    let sealed = Sealed::seal(slot, Chain::Content, &epoch, &keys, &forward, &registry).unwrap();
+    let mut envelope = entry(&channel, &alice, Body::Sealed(sealed.clone()));
+    envelope.version = FORWARD_VERSION;
+    let opened = Envelope::open(&envelope.seal(&secret, &registry).unwrap(), &registry).unwrap();
+    let body = sealed.open(slot, &keys, &registry).unwrap();
+    assert_eq!(body, forward);
+    opened.envelope.opened(&body).unwrap();
+    assert_eq!(
+        invalid(opened.envelope.opened(&chat)),
+        "body is not of the envelope version"
+    );
+    // In an envelope of the ordinary version, a forward is refused.
+    envelope.version = PROTOCOL_VERSION;
+    assert_eq!(
+        invalid(envelope.opened(&forward)),
+        "body is not of the envelope version"
+    );
+
+    // No other version is read, and an unsealed body is of the ordinary one.
+    envelope.version = FORWARD_VERSION + 1;
+    assert_eq!(
+        invalid(envelope.seal(&secret, &registry)),
+        "unsupported envelope version"
+    );
+    let mut genesis = entry(&channel, &alice, create(&alice, 0));
+    genesis.version = FORWARD_VERSION;
+    assert_eq!(
+        invalid(genesis.seal(&secret, &registry)),
+        "body is not of the envelope version"
+    );
+
+    // The forwarded message is of its channel's suite.
+    let (_, insecure) = key(Insecure::ID, "carol");
+    let mismatched = Body::Forward {
+        channel: group(&insecure),
+        message: MsgId(source.digest().clone()),
+        content: Content::text(""),
+    };
+    assert_eq!(
+        invalid(Sealed::seal(
+            slot,
+            Chain::Content,
+            &epoch,
+            &keys,
+            &mismatched,
+            &registry
+        )),
+        "forwarded message is not of its channel's suite"
     );
 }

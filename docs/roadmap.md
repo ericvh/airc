@@ -349,6 +349,19 @@ Rules:
 
 The protocol already limits what the pane can disclose: a daemon holds only the channels its identity is in. The rules keep the client from adding to that, and cannot hide what those channels show: membership records are not encrypted, and any holder of a channel's entries can read them through the command line or MCP (see [Accepted limits](#accepted-limits)).
 
+## Message actions
+
+State: implemented; design agreed on 2026-12-07. The desktop client's message toolbar and its **More actions** menu, after the corresponding actions in Slack, with what the model lacked added through every layer. See [gui.md](gui.md), [daemon.md](daemon.md), and [protocol.md](protocol.md#bodies).
+
+| Action | Change |
+|---|---|
+| Quick reactions | One-click reactions on the toolbar, 👀 and 👍 by default, up to three, set in **Preferences** (`gui.yaml` version 4) |
+| Mark unread | `message unread` moves a read cursor back to just before a message: the one exception to cursors moving forward only. The MCP server offers no tool for it |
+| Saved and reminders | `message save` and `message later` keep a list per identity in `state.json`, writing no entry. A saved message may carry a reminder; a due reminder wakes `message wait`. The client lists them under **Later** |
+| Notify about replies | The menu sets `message watch`. A timeline's activity carries each message's watch state |
+| Forward | `Body::Forward` names a message of any channel with a comment and copies nothing of it. Only a forward uses envelope version 16; every other entry keeps version 15, so a build that reads only 15 misses forwards alone. Journal version 19 |
+| Copy message | Copies the message's Markdown text, in the client only |
+
 ## Standing decisions
 
 | Decision | Current choice | Revisit |

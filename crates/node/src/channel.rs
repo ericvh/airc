@@ -984,6 +984,9 @@ impl Channel {
     }
 
     fn valid_decrypted(&self, envelope: &Envelope, body: &Body, registry: &Registry) -> bool {
+        if envelope.opened(body).is_err() {
+            return false;
+        }
         match body {
             Body::Card(card) => verify_chain(
                 &card.chain,

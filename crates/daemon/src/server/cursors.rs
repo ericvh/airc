@@ -1,0 +1,68 @@
+//! Read cursors: moving them forward, back, and saving them.
+
+use airc_proto::{ChannelId, MsgId};
+use serde_json::{Value, json};
+
+use super::{Core, Shared, api, text};
+
+impl Shared {
+    pub(super) fn ack(
+        &self,
+        core: &mut Core,
+        id: &ChannelId,
+        sub: Option<&MsgId>,
+        position: u64,
+    ) -> Result<u64, api::Error> {
+        core.node.ack_in(&self.me, id, sub, position);
+        let cursor = core.node.cursor_in(&self.me, id, sub);
+        self.save_cursor(core, id, sub, cursor)?;
+        Ok(cursor)
+    }
+
+    /// Saves the read cursor of one stream. A main stream's cursor also
+    /// forgets the mentions it has passed, which it now covers.
+    fn save_cursor(
+        &self,
+        core: &mut Core,
+        id: &ChannelId,
+        sub: Option<&MsgId>,
+        cursor: u64,
+    ) -> Result<(), api::Error> {
+        let channel = text::channel(id);
+        let acting = self.sub_token();
+        let (cursors, sub_cursors, mention_reads) = core.saved.reads_mut(acting.as_deref());
+        if let Some(sub) = sub {
+            sub_cursors
+                .entry(channel)
+                .or_default()
+                .insert(text::message(sub), cursor);
+        } else {
+            if let Some(seen) = mention_reads.get_mut(&channel) {
+                seen.retain(|_, position| *position > cursor);
+                if seen.is_empty() {
+                    mention_reads.remove(&channel);
+                }
+            }
+            cursors.insert(channel, cursor);
+        }
+        core.saved.store(&self.paths)?;
+        Ok(())
+    }
+
+    /// Moves the read cursor back to just before `target`, in the stream
+    /// that holds it, and saves it.
+    pub(super) fn unread(&self, id: &ChannelId, target: &MsgId) -> Result<Value, api::Error> {
+        let mut core = self.core();
+        let Some((sub, cursor)) = core.node.mark_unread(&self.me, id, target)? else {
+            return Err(api::Error::new(
+                "not_found",
+                "message is unavailable in local history",
+            ));
+        };
+        self.save_cursor(&mut core, id, sub.as_ref(), cursor)?;
+        Ok(match sub {
+            Some(sub) => json!({ "cursor": cursor, "sub": text::message(&sub) }),
+            None => json!({ "cursor": cursor }),
+        })
+    }
+}

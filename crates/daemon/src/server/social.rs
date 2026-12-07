@@ -19,23 +19,26 @@ impl Shared {
             .activity(&self.me, channel, sub, &ids)?
             .into_iter()
             .filter_map(|item| {
-                (item.replies != 0 || item.root.is_some() || !item.reactions.is_empty()).then(
-                    || api::MessageActivity {
-                        message: text::message(&item.message),
-                        root: item.root.as_ref().map(text::message),
-                        replies: item.replies,
-                        participants: item.participants.iter().map(text::identity).collect(),
-                        reactions: item
-                            .reactions
-                            .into_iter()
-                            .map(|reaction| api::EmojiReaction {
-                                emoji: reaction.emoji,
-                                count: reaction.count,
-                                mine: reaction.mine,
-                            })
-                            .collect(),
-                    },
-                )
+                (item.replies != 0
+                    || item.root.is_some()
+                    || !item.reactions.is_empty()
+                    || item.watched == Some(true))
+                .then(|| api::MessageActivity {
+                    message: text::message(&item.message),
+                    root: item.root.as_ref().map(text::message),
+                    replies: item.replies,
+                    participants: item.participants.iter().map(text::identity).collect(),
+                    reactions: item
+                        .reactions
+                        .into_iter()
+                        .map(|reaction| api::EmojiReaction {
+                            emoji: reaction.emoji,
+                            count: reaction.count,
+                            mine: reaction.mine,
+                        })
+                        .collect(),
+                    watched: item.watched,
+                })
             })
             .collect())
     }

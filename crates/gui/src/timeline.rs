@@ -4,7 +4,7 @@ use airc_daemon::api::{HistoryPage, Message, MessageActivity};
 use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
 use jiff::{civil::Date, tz::TimeZone};
 
-use crate::message::{Action, Row};
+use crate::message::{Action, Permissions, Row};
 use crate::previews;
 use crate::theme::{self, BORDER, MUTED};
 
@@ -319,7 +319,7 @@ impl Timeline {
         &mut self,
         ui: &mut Ui,
         names: &HashMap<String, String>,
-        can_reply: bool,
+        can: Permissions,
         mut previews: Option<previews::View<'_>>,
     ) -> Option<Action> {
         let width = ui.available_width().floor().max(160.0);
@@ -429,7 +429,7 @@ impl Timeline {
                     if rect.intersects(ui.clip_rect()) {
                         let highlighted = self.highlight.as_ref() == Some(&item.id);
                         action = row
-                            .show(ui, rect, item, can_reply, highlighted, previews.as_mut())
+                            .show(ui, rect, item, can, highlighted, previews.as_mut())
                             .or(action);
                     }
                 }

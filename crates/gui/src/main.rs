@@ -61,8 +61,8 @@ fn main() -> eframe::Result {
             Ok(Box::new(Native {
                 chat: Chat::connect(&cc.egui_ctx, paths.clone()),
                 paths,
-                saved: settings,
                 window: settings.window,
+                saved: settings,
                 frames: std::env::var_os("AIRC_GUI_FRAMES").map(|_| FrameCount {
                     since: std::time::Instant::now(),
                     frames: 0,
@@ -170,10 +170,10 @@ impl Native {
             return;
         }
         // The profile window may have changed the preferences since start.
-        let current = Settings::load(&self.paths).unwrap_or(self.saved);
+        let current = Settings::load(&self.paths).unwrap_or_else(|_| self.saved.clone());
         let settings = Settings {
             window: self.window,
-            ..current
+            ..current.clone()
         };
         if settings != current
             && let Err(error) = settings.save(&self.paths)

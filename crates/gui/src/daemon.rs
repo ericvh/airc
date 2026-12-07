@@ -106,6 +106,8 @@ pub(crate) enum Watch {
     Thread(ThreadKey),
     Detail(String, Detail),
     Mentions,
+    /// The messages saved for later.
+    Later,
     /// The profile of a participant.
     Person(String),
 }
@@ -119,6 +121,7 @@ pub(crate) enum Slot {
     Thread,
     Detail,
     Mentions,
+    Later,
     Person,
 }
 
@@ -141,6 +144,8 @@ pub(crate) enum Query {
     Search(u64, String),
     Jump(u64, Target),
     MentionRead(String, String),
+    /// Reads the message a forward names from local history.
+    Original(crate::forward::Key),
     /// Fetches the avatar with this token from an identity's card.
     Avatar {
         channel: String,
@@ -171,8 +176,10 @@ pub(crate) enum Event {
     Search(u64, Result<api::SearchResults, Error>),
     Jump(u64, Target, Result<api::MessageContext, Error>),
     Mentions(Result<api::MentionResults, Error>),
+    Later(Result<api::LaterList, Error>),
     Person(String, Result<Box<person::Profile>, Error>),
     MentionRead(String, Result<(), Error>),
+    Original(crate::forward::Key, Result<api::Message, Error>),
     Preview(
         previews::Key,
         Result<egui::TextureHandle, previews::ErrorKind>,
@@ -330,6 +337,7 @@ enum Answer {
     Thread(Box<api::ThreadPage>),
     Detail(Details),
     Mentions(api::MentionResults),
+    Later(api::LaterList),
     Person(Box<person::Profile>),
 }
 
@@ -353,6 +361,9 @@ impl Watch {
                 Self::Mentions => {
                     Answer::Mentions(client.call_as(&Request::MessageMentions { limit: Some(60) })?)
                 }
+                Self::Later => {
+                    Answer::Later(client.call_as(&Request::MessageLater { limit: Some(100) })?)
+                }
                 Self::Person(identity) => Answer::Person(Box::new(person::read(client, identity)?)),
             })
         })
@@ -375,6 +386,7 @@ impl Watch {
             Self::Thread(key) => Event::Thread(key.clone(), take!(Thread)),
             Self::Detail(channel, detail) => Event::Detail(channel.clone(), *detail, take!(Detail)),
             Self::Mentions => Event::Mentions(take!(Mentions)),
+            Self::Later => Event::Later(take!(Later)),
             Self::Person(identity) => Event::Person(identity.clone(), take!(Person)),
         }
     }
@@ -572,6 +584,16 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
                 })
             }),
         ),
+        Query::Original(key) => {
+            let result = connection.call(|c| {
+                c.call_as(&Request::MessageFetch {
+                    channel: key.0.clone(),
+                    message: key.1.clone(),
+                    wait_ms: Some(0),
+                })
+            });
+            Event::Original(key, result)
+        }
         Query::MentionRead(channel, notice) => {
             let result = connection.call(|c| {
                 c.call(&Request::MessageMentionRead {

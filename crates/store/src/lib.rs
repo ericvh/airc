@@ -15,7 +15,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 18;
+pub const VERSION: u32 = 19;
 
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
@@ -264,6 +264,9 @@ fn step(
             }
             Ok(())
         }
+        // 19: records and rows may hold envelopes of the forward version.
+        // The layout is that of 18 and what 18 stored reads as it is.
+        18 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }
@@ -622,6 +625,79 @@ mod tests {
         assert_eq!(
             contents.checkpoint.as_deref(),
             Some(b"entries and state".as_slice())
+        );
+    }
+
+    /// A database as version 18 wrote it.
+    fn version_18(path: &Path, checkpoint: &[u8], rows: &[(&[u8], &[u8])], records: &[&[u8]]) {
+        let connection = Connection::open(path).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA auto_vacuum = INCREMENTAL;
+                 PRAGMA journal_mode = WAL;
+                 CREATE TABLE checkpoint (
+                     id INTEGER PRIMARY KEY CHECK (id = 1),
+                     contents BLOB NOT NULL
+                 ) STRICT;
+                 CREATE TABLE rows (
+                     key BLOB PRIMARY KEY,
+                     value BLOB NOT NULL
+                 ) STRICT;
+                 CREATE TABLE records (
+                     position INTEGER PRIMARY KEY AUTOINCREMENT,
+                     record BLOB NOT NULL
+                 ) STRICT;
+                 PRAGMA user_version = 18;",
+            )
+            .unwrap();
+        let compressed = zstd::bulk::compress(checkpoint, LEVEL).unwrap();
+        connection
+            .execute(
+                "INSERT INTO checkpoint (id, contents) VALUES (1, ?1)",
+                [compressed],
+            )
+            .unwrap();
+        for (key, value) in rows {
+            connection
+                .execute(
+                    "INSERT INTO rows (key, value) VALUES (?1, ?2)",
+                    [key, value],
+                )
+                .unwrap();
+        }
+        for record in records {
+            connection
+                .execute("INSERT INTO records (record) VALUES (?1)", [record])
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_version_18_database_is_read_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.db");
+        version_18(&path, b"state", &[(b"a", b"entry")], &[b"one", b"two"]);
+        let mut steps = Vec::new();
+        let (_, contents) = Log::open_upgrading(&path, &mut |from, held| {
+            steps.push(from);
+            Ok(held)
+        })
+        .unwrap();
+        // The step changes no layout and leaves what was stored to be read
+        // as it is: the caller is not asked to rewrite it.
+        assert!(steps.is_empty());
+        assert_eq!(
+            contents,
+            Contents {
+                checkpoint: Some(b"state".to_vec()),
+                rows: vec![(b"a".to_vec(), b"entry".to_vec())],
+                records: vec![b"one".to_vec(), b"two".to_vec()],
+            }
+        );
+        assert_eq!(inspect(&path).unwrap(), Some(VERSION));
+        assert_eq!(
+            inspect(&dir.path().join("journal.db.v18")).unwrap(),
+            Some(18)
         );
     }
 

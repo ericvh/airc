@@ -49,16 +49,39 @@ pub(crate) fn button(
     .inner
 }
 
-pub(crate) fn add(ui: &mut Ui, id: Id) -> Response {
+pub(crate) fn add(ui: &mut Ui, id: Id, label: &str) -> Response {
     let (_, rect) = ui.allocate_space(vec2(31.0, PILL_HEIGHT));
     let response = ui.interact(rect, id, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), "Add reaction"));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
     let selected = egui::Popup::is_id_open(ui.ctx(), id.with("popup"));
     let color = paint_pill(ui, &response, selected);
     Icon::React.paint(ui.painter(), rect.center(), ICON_SIZE, color);
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Add reaction")
+        .on_hover_text(label)
+}
+
+/// A pill showing one emoji and a cross. A click asks to remove the emoji.
+pub(crate) fn removable(ui: &mut Ui, id: Id, emoji: &str) -> Response {
+    let (_, rect) = ui.allocate_space(vec2(ICON_SIZE + 33.0, PILL_HEIGHT));
+    let response = ui.interact(rect, id, Sense::click());
+    let label = format!("Remove {emoji}");
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &label));
+    let color = paint_pill(ui, &response, false);
+    let icon = Rect::from_center_size(
+        Pos2::new(rect.left() + 8.0 + ICON_SIZE * 0.5, rect.center().y),
+        vec2(ICON_SIZE, ICON_SIZE),
+    );
+    paint(ui, icon, emoji, TEXT);
+    Icon::Close.paint(
+        ui.painter(),
+        Pos2::new(icon.right() + 10.0, rect.center().y),
+        11.0,
+        color,
+    );
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(label)
 }
 
 pub(crate) fn overflow(ui: &mut Ui, hidden: usize) -> Response {

@@ -55,6 +55,7 @@ pub(crate) enum RailAction {
     Conversation(NavAction),
     Identity,
     Mentions,
+    Later,
 }
 
 pub(crate) fn rail(
@@ -62,6 +63,7 @@ pub(crate) fn rail(
     scope: Scope,
     unread: usize,
     mentions: (bool, usize),
+    later: (bool, usize),
     online: bool,
     me: Option<(&str, Option<&str>)>,
 ) -> Option<RailAction> {
@@ -94,6 +96,13 @@ pub(crate) fn rail(
             .clicked()
         {
             action = Some(RailAction::Mentions);
+        }
+        if Icon::Bookmark
+            .destination(ui, Id::unique("rail-later"), "Later", later.0, later.1)
+            .on_hover_text("Saved messages and reminders")
+            .clicked()
+        {
+            action = Some(RailAction::Later);
         }
     });
     ui.with_layout(Layout::bottom_up(Align::Center), |ui| {

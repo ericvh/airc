@@ -1164,8 +1164,9 @@ impl Node {
                     };
                     (sub, targets, next)
                 });
+        let version = body.version();
         let body = self.seal_body(me, channel, draft.seq, body)?;
-        let first = self.sign_entry(me, channel, draft, body, idem, now_ms)?;
+        let first = self.sign_entry(me, channel, draft, (version, body), idem, now_ms)?;
         let second = if let Some((sub, targets, mut draft)) = notice {
             let source = first.0.id.clone();
             draft.prev = Some(source.clone());
@@ -1174,8 +1175,9 @@ impl Node {
                 source,
                 targets,
             };
+            let version = body.version();
             let body = self.seal_body(me, channel, draft.seq, body)?;
-            Some(self.sign_entry(me, channel, draft, body, None, now_ms)?)
+            Some(self.sign_entry(me, channel, draft, (version, body), None, now_ms)?)
         } else {
             None
         };
@@ -1286,16 +1288,18 @@ impl Node {
         idem: Option<IdemKey>,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
-        let signed = self.sign_entry(me, channel, draft, body, idem, now_ms)?;
+        let signed = self.sign_entry(me, channel, draft, (body.version(), body), idem, now_ms)?;
         self.accept_local(channel, signed)
     }
 
+    /// Signs the entry of `me` that `draft` describes. `body` is the
+    /// version of the plaintext body and the body as sent, sealed or not.
     fn sign_entry(
         &self,
         me: &PublicKey,
         channel: &ChannelId,
         draft: Draft,
-        body: Body,
+        (version, body): (u8, Body),
         idem: Option<IdemKey>,
         now_ms: u64,
     ) -> crate::Result<(airc_proto::Verified, Signed<Envelope>)> {
@@ -1310,6 +1314,7 @@ impl Node {
             auth: draft.auth,
             timestamp_ms: now_ms,
             idem,
+            version,
             ..Envelope::new(channel.clone(), me.clone(), 0, None, body)
         };
         let signed = envelope.seal(&local.secret, &self.registry)?;
@@ -1698,6 +1703,30 @@ impl Node {
             .entry((me.clone(), channel.clone(), sub.cloned()))
             .or_insert(0);
         *cursor = (*cursor).max(position);
+    }
+
+    /// Moves the read cursor of `me` back to just before a readable
+    /// message, in the stream that holds it, so that the message and the
+    /// entries after it are unread. A cursor already before the message is
+    /// left in place. Returns the stream and the cursor after the move, or
+    /// `None` for a message `me` cannot read. This is the only call that
+    /// moves a cursor back.
+    pub fn mark_unread(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        message: &MsgId,
+    ) -> crate::Result<Option<(Option<MsgId>, u64)>> {
+        let Some((sub, position)) = self.message_position(me, channel, message)? else {
+            return Ok(None);
+        };
+        let cursor = self
+            .cursors
+            .entry((me.clone(), channel.clone(), sub.clone()))
+            .or_insert(0);
+        *cursor = (*cursor).min(position - 1);
+        let cursor = *cursor;
+        Ok(Some((sub, cursor)))
     }
 
     /// Read cursor of `me` in `channel`.

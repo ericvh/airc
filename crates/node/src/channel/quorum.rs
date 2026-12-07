@@ -86,8 +86,9 @@ impl Channel {
                     author: &envelope.author,
                     seq: envelope.seq,
                 };
-                let Ok(Body::Quorum(op @ QuorumOp::Declare { .. })) =
-                    sealed.open(slot, keys, registry)
+                let Ok(Body::Quorum(op @ QuorumOp::Declare { .. })) = sealed
+                    .open(slot, keys, registry)
+                    .and_then(|body| envelope.opened(&body).map(|()| body))
                 else {
                     continue;
                 };

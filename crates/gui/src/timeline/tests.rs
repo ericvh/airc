@@ -4,7 +4,14 @@ use airc_daemon::api::Message;
 use egui::{Context, Event, Modifiers, MouseWheelUnit, RawInput, Rect, pos2, vec2};
 
 use super::*;
+use crate::message::Permissions;
 use crate::theme;
+
+const WRITE: Permissions = Permissions {
+    write: true,
+    watch: true,
+    unread: true,
+};
 
 const KINDS: &[&str] = &[
     "chat",
@@ -37,7 +44,7 @@ fn fixture(count: u64) -> HistoryPage {
                 text: if position % 5 == 0 { format!("{para}\n{}", para.repeat(6)) } else { para.to_owned() },
                 refers_to: (position > 1 && !matches!(kind, "membership" | "card" | "sealed")).then(|| format!("message-{}", position - 1)),
                 mentions: Vec::new(),
-                attachments: Vec::new(), addressed: position % 7 == 0, hops: 0,
+                attachments: Vec::new(), forwarded: None, addressed: position % 7 == 0, hops: 0,
             }
         }).collect(),
     }
@@ -67,7 +74,7 @@ fn frame(ctx: &Context, timeline: &mut Timeline, index: usize, wheel: f32) {
         },
         |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                timeline.show(ui, &HashMap::new(), true, None);
+                timeline.show(ui, &HashMap::new(), WRITE, None);
             });
         },
     );
@@ -124,7 +131,7 @@ fn a_click_on_a_link_opens_its_web_address_and_nothing_else_does() {
             },
             |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    timeline.show(ui, &HashMap::new(), true, None);
+                    timeline.show(ui, &HashMap::new(), WRITE, None);
                 });
             },
         );
@@ -227,8 +234,8 @@ fn grouped_row_actions_reveal_for_pointer_and_keyboard_without_reflow() {
                     );
                     assert_eq!(*height.get_or_insert(row.height), row.height);
                     let (_, rect) = ui.allocate_space(vec2(660.0, row.height));
-                    last_id = ui.make_persistent_id(&message.id).with("info");
-                    row.show(ui, rect, message, true, false, None);
+                    last_id = ui.make_persistent_id(&message.id).with("more");
+                    row.show(ui, rect, message, WRITE, false, None);
                     actions_revealed = ctx.read_response(last_id).unwrap().sense.senses_click();
                 });
             },
@@ -350,7 +357,7 @@ fn painted_at(ctx: &Context, timeline: &mut Timeline, index: usize, needle: &str
         },
         |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                timeline.show(ui, &HashMap::new(), true, None);
+                timeline.show(ui, &HashMap::new(), WRITE, None);
             });
         },
     );

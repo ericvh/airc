@@ -8,7 +8,7 @@ use crate::preferences::Preferences;
 use crate::typography::Typography;
 
 /// Settings of the desktop client.
-#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
     /// [`Settings::VERSION`].
@@ -85,12 +85,12 @@ impl Window {
 
 impl Settings {
     /// Version of `gui.yaml`.
-    pub const VERSION: u32 = 3;
+    pub const VERSION: u32 = 4;
 
-    /// One step per earlier version, from 1 on. Versions 2 and 3 each
-    /// added a key that has a default (`preferences`, `typography`), so
-    /// neither step changes a key.
-    const UPGRADES: &[Upgrade] = &[|_| {}, |_| {}];
+    /// One step per earlier version, from 1 on. Versions 2, 3, and 4 each
+    /// added a key that has a default (`preferences`, `typography`,
+    /// `preferences.quick_reactions`), so no step changes a key.
+    const UPGRADES: &[Upgrade] = &[|_| {}, |_| {}, |_| {}];
 
     /// Reads `gui.yaml`: the defaults when there is none, and an older
     /// version as this build reads it. A file of a newer version gives the
@@ -135,6 +135,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::preferences::QuickReactions;
 
     #[test]
     fn a_saved_window_size_reads_back() {
@@ -148,7 +149,7 @@ mod tests {
         settings.save(&paths).unwrap();
         assert_eq!(
             std::fs::read_to_string(paths.gui_settings()).unwrap(),
-            "version: 3\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n"
+            "version: 4\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n"
         );
         assert_eq!(Settings::load(&paths).unwrap(), settings);
     }
@@ -173,19 +174,24 @@ mod tests {
         let paths = Paths::at(dir.path());
         let first = "version: 1\nwindow:\n  width: 900\n  height: 700\n";
         let second = "version: 2\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n";
-        for (text, pictures) in [(first, true), (second, false)] {
+        let third = "version: 3\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\ntypography:\n  size: 15.0\n";
+        for (text, pictures) in [(first, true), (second, false), (third, false)] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             let settings = Settings::load(&paths).unwrap();
             assert_eq!(settings.version, Version(Settings::VERSION));
             assert_eq!(settings.window, Window::of([900.0, 700.0]));
             assert_eq!(settings.preferences.pictures, pictures);
             assert_eq!(settings.typography, Typography::default());
+            assert_eq!(
+                settings.preferences.quick_reactions,
+                QuickReactions::default()
+            );
             assert_eq!(Settings::newer(&paths), None);
             // Reading changes nothing on disk.
             assert_eq!(std::fs::read_to_string(paths.gui_settings()).unwrap(), text);
             settings.save(&paths).unwrap();
             let saved = std::fs::read_to_string(paths.gui_settings()).unwrap();
-            assert!(saved.starts_with("version: 3\n"), "{saved}");
+            assert!(saved.starts_with("version: 4\n"), "{saved}");
             assert_eq!(Settings::load(&paths).unwrap(), settings);
         }
         // A key the older version did not have is still refused.
@@ -200,10 +206,10 @@ mod tests {
     fn a_newer_version_gives_the_defaults_and_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
-        let text = "version: 4\nwindow:\n  width: 900\nlayout: wide\n";
+        let text = "version: 5\nwindow:\n  width: 900\nlayout: wide\n";
         std::fs::write(paths.gui_settings(), text).unwrap();
         assert_eq!(Settings::load(&paths).unwrap(), Settings::default());
-        assert_eq!(Settings::newer(&paths), Some(4));
+        assert_eq!(Settings::newer(&paths), Some(5));
         assert!(matches!(
             Settings::default().save(&paths),
             Err(Error::Settings { .. })
@@ -223,6 +229,9 @@ mod tests {
             "version: 3\npreferences:\n  clock: 13-hour\n",
             "version: 3\ntypography:\n  font: comic\n",
             "version: 3\ntypography:\n  leading: 2\n",
+            "version: 4\npreferences:\n  quick_reactions: [ok]\n",
+            "version: 4\npreferences:\n  quick_reactions: [👀, 👀]\n",
+            "version: 4\npreferences:\n  quick_reactions: [👀, 👍, 🎉, 🚀]\n",
         ] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             assert!(
@@ -230,6 +239,15 @@ mod tests {
                 "{text}"
             );
         }
+        std::fs::write(
+            paths.gui_settings(),
+            "version: 4\npreferences:\n  quick_reactions: [✅]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            Settings::load(&paths).unwrap().preferences.quick_reactions,
+            QuickReactions::new(vec!["✅".to_owned()]).unwrap()
+        );
         std::fs::write(paths.gui_settings(), "version: 3\nwindow:\n  width: 900\n").unwrap();
         assert_eq!(
             Settings::load(&paths).unwrap().window,

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use airc_crypto::PublicKey;
-use airc_proto::{Body, ChannelId, IdemKey, MsgId};
+use airc_proto::{Body, ChannelId, Content, IdemKey, MsgId};
 
 use super::{Error, Item, Node, ReadOrder, Reader};
 
@@ -20,6 +20,11 @@ pub struct Activity {
     pub participants: Vec<PublicKey>,
     /// Emoji with at least one active reaction.
     pub reactions: Vec<Reaction>,
+    /// Whether the replies of the message's thread address the reader, as
+    /// [`Node::thread_watch`] tells. `None` in a direct channel, which has
+    /// no thread watching, and for an entry other than a message, such as
+    /// a membership change.
+    pub watched: Option<bool>,
 }
 
 /// Reaction count for one emoji.
@@ -304,6 +309,50 @@ impl Node {
                 target,
                 emoji,
                 active,
+            },
+            Some(idem),
+            now_ms,
+        )
+    }
+
+    /// Forwards `message`, a message with content that `me` can read in
+    /// `source`, to `channel` or its sub-channel `sub`, with `content` as
+    /// the comment. The forward carries the reference only: a reader that
+    /// cannot read `source` learns that a message was forwarded, and not
+    /// what it says.
+    #[allow(clippy::too_many_arguments)]
+    pub fn forward(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        source: &ChannelId,
+        message: MsgId,
+        content: Content,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
+        let Some((stream, position)) = self.message_position(me, source, &message)? else {
+            return Err(Error::UnknownMessage);
+        };
+        if !self
+            .read_in(me, source, stream.as_ref(), position - 1, 1)?
+            .first()
+            .is_some_and(|item| item.id == message && item.body.content().is_some())
+        {
+            return Err(Error::UnknownMessage);
+        }
+        self.author_in(
+            me,
+            channel,
+            sub,
+            Body::Forward {
+                channel: source.clone(),
+                message,
+                content,
             },
             Some(idem),
             now_ms,

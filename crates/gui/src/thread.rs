@@ -200,7 +200,12 @@ impl Thread {
                 .show(
                     ui,
                     names,
-                    can_write && !pending,
+                    message::Permissions {
+                        write: can_write && !pending,
+                        watch: airc_daemon::text::parse_channel(&self.key.stream.channel)
+                            .is_some_and(|channel| !channel.is_direct()),
+                        unread: true,
+                    },
                     Some(previews::View {
                         cache,
                         channel: &self.key.stream.channel,

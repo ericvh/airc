@@ -95,6 +95,7 @@ reads versions other than its own. `daemon.yaml` has no such rule.
 | A newer version | Starts on the defaults, says so on stderr, and never writes the file. A change in **Preferences** lasts for the session and reports that it was not saved. |
 | No version, or one that is no number | Stops with a message on stderr. |
 
+- Version 4 added `preferences.quick_reactions`.
 - A build made before this rule (version 2 or earlier) stops on a file of
   version 3. Run it with its own `--state-dir`, or delete `gui.yaml`.
 - A version that renames or removes a key adds a step to
@@ -141,8 +142,9 @@ reads versions other than its own. `daemon.yaml` has no such rule.
     this week, by the local clock). A status does not indicate whether anyone
     is connected.
   - **Preferences** chooses a 24- or 12-hour clock, whether Enter or
-    Command/Ctrl+Enter sends, and whether pictures other members publish are
-    downloaded. They are kept in `gui.yaml` and are not published.
+    Command/Ctrl+Enter sends, whether pictures other members publish are
+    downloaded, and up to three quick reactions (👀 and 👍 by default).
+    They are kept in `gui.yaml` and are not published.
   - **Identity** copies the contact token another participant needs to
     designate an observer or open a direct message, and the identity and
     owner keys.
@@ -186,6 +188,40 @@ reads versions other than its own. `daemon.yaml` has no such rule.
   mention seen without moving either stream's read cursor. If the original
   sub-channel message has not synced, the desktop requests it from a peer.
   The surrounding timeline fills in when that stream becomes available.
+- Hovering over a message, or focusing one of its actions, shows its
+  toolbar: the quick reactions, **Add emoji reaction**, **Reply in thread**,
+  **Forward message**, and **More actions**. A quick reaction adds that emoji, or removes it when
+  it is already this identity's reaction; it is highlighted then. Where the
+  identity cannot write, the toolbar holds **More actions** only.
+- **More actions** lists, for a message:
+  - **Mark unread** moves the read cursor back to just before the message
+    (`message unread`) and leaves it there until another conversation is
+    opened.
+  - **Add to saved** or **Remove from saved** puts the message on the
+    **Later** list or takes it off (`message save`).
+  - **Add a reminder** or **Change reminder** saves it with a reminder: in
+    20 minutes, 1 hour, or 3 hours, tomorrow at 9:00, or next Monday at
+    9:00, by the local clock. **Remove reminder** keeps it saved without
+    one.
+  - **Get notified about new replies** or **Turn off notifications for
+    replies** sets the choice of `message watch` for the message's thread,
+    in group channels.
+  - **Copy message** copies the message's Markdown text.
+  - **Message details**.
+
+  Cards and events offer **Message details** only.
+- **Forward message** asks for a conversation this identity is a member of
+  and an optional comment, and sends `message forward`. A forward shows its
+  comment and, beneath it, the original: author, conversation, and the first
+  lines of its text, read from local history. A click on it opens the
+  original in its conversation. An original whose conversation this identity
+  does not hold or cannot read is shown as such. What is known of an
+  original is kept for the session.
+- **Later** in the rail lists the saved messages: due reminders first, then
+  reminders to come, then the rest. Its badge counts the due reminders. A
+  row opens the message in its conversation. The list is read every 30
+  seconds and on every change, so a reminder can show as due up to 30
+  seconds late.
 - Use **Reply in thread** or the reply count beneath a message to open the side
   panel. Participant icons show up to four recent reply authors. Search and
   mentions open the thread directly when the matching message is a reply.

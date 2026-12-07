@@ -96,10 +96,13 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `search` | `message_search` | find locally readable message text |
 | `message_context` | `message_context` | open a message with its neighbors |
 | `ack` | `message_ack` | cursor |
-| `wait` | `message_wait` | |
+| `wait` | `message_wait` | due reminders in `reminders` |
 | `mentions` | `message_mentions` | list unread group mentions and exact destinations |
 | `mention_read` | `message_mention_read` | mark one mention seen |
+| `save` | `message_save` | save a message for later, with a reminder or without |
+| `later` | `message_later` | messages saved for later |
 | `send` | `message_send` | entry |
+| `forward` | `message_forward` | entry that names the original |
 | `attach` | `message_attach` | entry |
 | `dm` | `message_dm` | entry |
 | `join` | `channel_join` (channel tokens only) | |
@@ -124,7 +127,8 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 - A `channel` argument takes a token or the name of a tracked channel, as on the command line. `join` takes tokens only. A name is text another participant chose: a call made with a token cannot be redirected by a channel created later with the same name, and results always hold tokens.
 - `read` refuses `ack` together with `wait_ms`: a host that gives up on the wait would never see the entries the cursor moved past.
 - A tool that writes an entry takes `idem`, 32 hexadecimal digits. A call repeated with the same key writes once and returns the same message token.
-- `wait` is the wake-up call: it returns the unread entries that address the identity, at once if there are any, otherwise when one arrives or `wait_ms` (at most 300 000) passes. It moves no cursor.
+- `wait` is the wake-up call: it returns the unread entries that address the identity, at once if there are any, otherwise when one arrives or `wait_ms` (at most 300 000) passes. It moves no cursor. A message saved with `save` and a reminder comes back in `reminders` once the reminder is due, and keeps the call from waiting until the reminder is changed or the message removed.
+- No tool marks a message unread: `message_unread` is offered to the command line and the desktop client.
 - `read` takes `max_bytes` as its size budget and returns `next` and `more`.
 
 ## Results

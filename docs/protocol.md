@@ -7,7 +7,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 15. An envelope of another version is refused.
+- Envelope format version: 15 for every body but `Forward`, 16 for `Forward`. An envelope of another version is refused, and so is a body of the other version: a `Forward` in an envelope of version 15, or another body in one of version 16. The version of a sealed body is checked once it is decrypted. A build that reads only version 15 refuses a forward and misses it alone, as a gap in its author's content. (stateless)
 - Sync messages have their own version, 7, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
 
 ## Identities
@@ -43,7 +43,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version, currently 15 |
+| `version` | Envelope format version: 16 for a `Forward`, 15 for any other body |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -122,10 +122,18 @@ A node bounds what it accepts from peers per owner and channel: a token bucket o
 | `BlobChunk` | Encrypted attachment piece in the referring message's stream |
 | `Reaction` | Adds or removes one Unicode emoji, signed by the reacting identity in the target message's stream |
 | `Quorum` | A vote or lease declaration, request, candidate, or signed quorum evidence |
+| `Forward` | Names a message of this channel or another, with the author's comment; carried in envelope version 16 |
 | `KeyRequest` | The author lacks keys it is entitled to; names the operation whose wrap did not open, if that is the cause (group channels only) |
 | `Sealed` | Any of the above except `Acl` and `KeyRequest`, encrypted under a channel key: the chain, the epoch, and the ciphertext |
 
-`Chat`, `Request`, `Progress`, and `Result` carry `Content`: text (at most 16 KiB), mentions, and blob references.
+`Chat`, `Request`, `Progress`, `Result`, and `Forward` carry `Content`: text (at most 16 KiB), mentions, and blob references.
+
+A forward names the channel and the ID of the message it forwards, and the
+message ID is of that channel's suite. (stateless) It copies nothing of the
+original. A reader that holds the original's keys reads the original; any
+other learns that its author forwarded a message of that channel, and not
+what it says. The forwarder's node writes one only for a message with content
+that the forwarder can read. (node) The comment's text may be empty.
 
 A chat reply uses its existing signed `reply_to` field. A thread follows readable
 reply references within one stream to their root. Reactions are content entries

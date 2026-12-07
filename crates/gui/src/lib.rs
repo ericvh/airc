@@ -7,6 +7,7 @@ mod daemon;
 mod dialog;
 mod discovery;
 mod emoji;
+mod forward;
 mod icons;
 mod identifiers;
 mod markdown;

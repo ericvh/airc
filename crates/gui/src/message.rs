@@ -44,6 +44,7 @@ const CAP_HEIGHT: f32 = 0.72;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Chat,
+    Forward,
     Request,
     Progress,
     Result,
@@ -62,6 +63,7 @@ impl Kind {
     fn of(message: &Message) -> Self {
         match message.kind.as_str() {
             "chat" => Self::Chat,
+            "forward" => Self::Forward,
             "request" => Self::Request,
             "progress" => Self::Progress,
             "result" => Self::Result,
@@ -80,6 +82,10 @@ impl Kind {
     fn presentation(self) -> Presentation {
         match self {
             Self::Chat => Presentation::chat(),
+            Self::Forward => Presentation {
+                fallback: "Forwarded a message",
+                ..Presentation::chat()
+            },
             Self::Request => Presentation::card("Task request", ACCENT, "New task request"),
             Self::Progress => Presentation::card("Task progress", MUTED, "Progress reported"),
             Self::Result => Presentation::card("Task result", TEXT, "Result reported"),
@@ -150,9 +156,43 @@ impl Presentation {
     }
 }
 
+/// What the reader can do with the messages of a stream.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Permissions {
+    /// Whether the reader can write in it: reply and react.
+    pub write: bool,
+    /// Whether its threads can be watched: a group channel has thread
+    /// watching, a direct channel has none.
+    pub watch: bool,
+    /// Whether a message can be marked unread: the client is connected.
+    pub unread: bool,
+}
+
 pub(crate) enum Action {
     Reply(String),
     Inspect(String),
+    /// Move the read cursor back to just before a message.
+    Unread(String),
+    /// Forward a message to another conversation.
+    Forward(String),
+    /// Open the message a forward names, in its conversation.
+    Original {
+        channel: String,
+        message: String,
+    },
+    /// Save a message for later with a reminder or without, or take it
+    /// off the list.
+    Save {
+        id: String,
+        remind_ms: Option<u64>,
+        remove: bool,
+    },
+    /// Choose whether the replies of the thread of a message address the
+    /// reader.
+    Watch {
+        id: String,
+        watch: bool,
+    },
     /// Open the direct channel with the author of a message.
     Direct(String),
     /// Open the profile of the author of a message.
@@ -182,6 +222,125 @@ pub(crate) struct Row {
     pub height: f32,
     activity: Option<RowActivity>,
     attachments: previews::Layout,
+    /// For a forward, the original it names.
+    quote: Option<Quote>,
+}
+
+/// The original a forward names, set in a box under the comment.
+struct Quote {
+    galley: Arc<Galley>,
+    /// The original, when it can be opened.
+    target: Option<crate::forward::Key>,
+}
+
+impl Quote {
+    /// Space between the comment and the box, and inside the box.
+    const GAP: f32 = 6.0;
+    const PAD: f32 = 8.0;
+
+    fn layout(
+        ui: &Ui,
+        original: &airc_daemon::api::Forwarded,
+        width: f32,
+        typography: &Typography,
+    ) -> Self {
+        use crate::forward::Original;
+        let key = (original.channel.clone(), original.message.clone());
+        let known = crate::forward::get(ui.ctx(), &key).unwrap_or(Original::Loading);
+        let mut job = egui::text::LayoutJob::default();
+        let heading = egui::TextFormat {
+            font_id: FontId::new(typography.label_size(), theme::bold_family()),
+            color: TEXT,
+            ..Default::default()
+        };
+        let note = typography.event(MUTED);
+        let target = match &known {
+            Original::Held {
+                author,
+                location,
+                text,
+            } => {
+                job.append(&literal(author, false), 0.0, heading);
+                job.append(&format!(" in {}\n", literal(location, false)), 0.0, note);
+                // The original's text, cut to a few lines.
+                let lines: Vec<&str> = text.lines().take(4).collect();
+                let mut shown = lines.join("\n");
+                if shown.chars().count() > 600 {
+                    shown = shown.chars().take(600).collect::<String>() + "…";
+                } else if text.lines().count() > lines.len() {
+                    shown.push('…');
+                }
+                identifiers::append(&mut job, &literal(&shown, true), &typography.body(TEXT));
+                Some(key)
+            }
+            Original::Loading => {
+                job.append("Loading the forwarded message…", 0.0, note);
+                None
+            }
+            Original::Unreadable => {
+                job.append("Forwarded from a conversation you cannot read", 0.0, note);
+                None
+            }
+        };
+        job.wrap.max_width = (width - 2.0 * Self::PAD - 3.0).max(40.0);
+        Self {
+            galley: ui.painter().layout_job(job),
+            target,
+        }
+    }
+
+    fn height(&self) -> f32 {
+        Self::GAP + self.galley.size().y + 2.0 * Self::PAD
+    }
+
+    /// Paints the box with its top-left at `at`, `width` wide. True when
+    /// the reader opens the original.
+    fn show(&self, ui: &mut Ui, id: egui::Id, at: egui::Pos2, width: f32) -> bool {
+        let frame = Rect::from_min_size(
+            pos2(at.x, at.y + Self::GAP),
+            vec2(
+                width.min(self.galley.size().x + 2.0 * Self::PAD + 3.0),
+                self.galley.size().y + 2.0 * Self::PAD,
+            ),
+        );
+        let response = ui.interact(frame, id, egui::Sense::click());
+        let fill = if self.target.is_some() && response.hovered() {
+            theme::HOVER
+        } else {
+            SURFACE
+        };
+        ui.painter().rect(
+            frame,
+            6.0,
+            fill,
+            Stroke::new(1.0_f32, BORDER),
+            StrokeKind::Inside,
+        );
+        ui.painter().rect_filled(
+            Rect::from_min_size(frame.min, vec2(3.0, frame.height())),
+            egui::CornerRadius {
+                nw: 6,
+                sw: 6,
+                ..Default::default()
+            },
+            ACCENT,
+        );
+        ui.painter().galley(
+            frame.min + vec2(Self::PAD + 3.0, Self::PAD),
+            self.galley.clone(),
+            TEXT,
+        );
+        if self.target.is_none() {
+            return false;
+        }
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Link, true, "Open the forwarded message")
+        });
+        response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Open the forwarded message")
+            .clicked()
+    }
 }
 
 /// Vertical offsets of the author line, relative to the top of the row's
@@ -271,6 +430,8 @@ struct RowActivity {
     participants: Vec<(String, String)>,
     replies: usize,
     reactions: Vec<EmojiReaction>,
+    /// Whether the replies of the message's thread address the reader.
+    watched: bool,
 }
 
 impl Row {
@@ -320,7 +481,7 @@ impl Row {
             .map(|author| Header::measure(ui, author, &at, &typography));
         let markdown = matches!(
             kind,
-            Kind::Chat | Kind::Request | Kind::Progress | Kind::Result
+            Kind::Chat | Kind::Forward | Kind::Request | Kind::Progress | Kind::Result
         );
         let body = match kind {
             Kind::Mention => presentation.fallback.to_owned(),
@@ -382,7 +543,12 @@ impl Row {
             &message.attachments,
             width - TEXT_LEFT - INSET - if card { 24.0 } else { 0.0 },
         );
+        let quote = message
+            .forwarded
+            .as_ref()
+            .map(|original| Quote::layout(ui, original, text_width, &typography));
         let height = body.size().y
+            + quote.as_ref().map_or(0.0, Quote::height)
             + attachments.height
             + typography.below()
             + if continued {
@@ -414,6 +580,7 @@ impl Row {
             height,
             activity: None,
             attachments,
+            quote,
         }
     }
 
@@ -436,6 +603,7 @@ impl Row {
                     .collect(),
                 replies: activity.replies,
                 reactions: activity.reactions.clone(),
+                watched: activity.watched == Some(true),
             });
         }
         self
@@ -460,17 +628,36 @@ impl Row {
         ui: &mut Ui,
         rect: Rect,
         message: &Message,
-        can_reply: bool,
+        can: Permissions,
         highlighted: bool,
         previews: Option<&mut previews::View<'_>>,
     ) -> Option<Action> {
         let id = ui.make_persistent_id(&message.id);
         let continued = self.author.is_none();
+        let content = matches!(
+            message.kind.as_str(),
+            "chat" | "request" | "progress" | "result"
+        );
+        let can_show_reply = can.write && content;
+        let preferences = crate::preferences::Preferences::get(ui.ctx());
+        let quick = if can_show_reply {
+            preferences.quick_reactions.emoji()
+        } else {
+            &[]
+        };
+        let can_forward = content && can.unread;
+        // Quick reactions, then reaction and reply, forward, then the menu.
+        let columns =
+            quick.len() + if can_show_reply { 2 } else { 0 } + usize::from(can_forward) + 1;
+        let keys: Vec<egui::Id> = (0..quick.len())
+            .map(|index| id.with(("quick", index)))
+            .chain(["react", "reply", "forward", "more"].map(|key| id.with(key)))
+            .collect();
         // The toolbar of a row sits on the row's top edge, half over the
         // row above. That half belongs to this row: the row above gives up
         // the same place at its own bottom edge.
-        let toolbar = |edge: f32, columns: f32| {
-            let size = vec2(columns * ACTION_WIDTH + 6.0, ACTION_HEIGHT + 8.0);
+        let toolbar = |edge: f32, columns: usize| {
+            let size = vec2(columns as f32 * ACTION_WIDTH + 6.0, ACTION_HEIGHT + 8.0);
             Rect::from_min_size(
                 pos2(rect.right() - 22.0 - size.x, (edge - size.y / 2.0).round()),
                 size,
@@ -478,20 +665,12 @@ impl Row {
         };
         let clip = ui.clip_rect();
         let hover = (ui.rect_contains_pointer(rect.intersect(clip))
-            && !ui.rect_contains_pointer(toolbar(rect.bottom(), 3.0)))
-            || ui.rect_contains_pointer(toolbar(rect.top(), 3.0).intersect(clip));
-        let keyboard = ui.memory(|memory| {
-            memory.has_focus(id.with("info"))
-                || memory.has_focus(id.with("reply"))
-                || memory.has_focus(id.with("react"))
-        });
+            && !ui.rect_contains_pointer(toolbar(rect.bottom(), columns)))
+            || ui.rect_contains_pointer(toolbar(rect.top(), columns).intersect(clip));
+        let keyboard = ui.memory(|memory| keys.iter().any(|key| memory.has_focus(*key)));
         let reaction_open = egui::Popup::is_id_open(ui.ctx(), id.with("react").with("popup"));
-        let reveal = hover || keyboard || reaction_open;
-        let can_show_reply = can_reply
-            && matches!(
-                message.kind.as_str(),
-                "chat" | "request" | "progress" | "result"
-            );
+        let menu_open = egui::Popup::is_id_open(ui.ctx(), id.with("more").with("popup"));
+        let reveal = hover || keyboard || reaction_open || menu_open;
         let typography = Typography::get(ui.ctx());
         let top = rect.top()
             + if continued {
@@ -667,8 +846,25 @@ impl Row {
         let mut action = direct
             .then(|| Action::Direct(message.author.clone()))
             .or_else(|| person.then(|| Action::Person(message.author.clone())));
+        // The original a forward names, under its comment.
+        let below_body = start.y + self.body.size().y;
+        let quoted = self.quote.as_ref().map_or(0.0, Quote::height);
+        if let Some(quote) = &self.quote
+            && quote.show(
+                ui,
+                id.with("forwarded"),
+                pos2(start.x, below_body),
+                body_right - start.x,
+            )
+            && let Some((channel, message)) = &quote.target
+        {
+            action = Some(Action::Original {
+                channel: channel.clone(),
+                message: message.clone(),
+            });
+        }
         if let Some((label, target)) = self.reference.zip(message.refers_to.as_ref()) {
-            let pos = pos2(start.x, start.y + self.body.size().y + 1.0);
+            let pos = pos2(start.x, below_body + quoted + 1.0);
             let target_rect = Rect::from_min_size(pos, vec2((body_right - pos.x).min(160.0), 19.0));
             if ui
                 .scope_builder(
@@ -685,8 +881,7 @@ impl Row {
             }
         }
 
-        let footer =
-            start.y + self.body.size().y + if self.reference.is_some() { 23.0 } else { 5.0 };
+        let footer = below_body + quoted + if self.reference.is_some() { 23.0 } else { 5.0 };
         self.attachments
             .show(ui, pos2(start.x, footer), message, previews);
         if let Some(activity) = &self.activity {
@@ -701,7 +896,6 @@ impl Row {
                 .or(action);
         }
 
-        let columns = if can_show_reply { 3.0 } else { 1.0 };
         let strip = toolbar(rect.top(), columns);
         if reveal {
             ui.painter().rect(
@@ -712,34 +906,116 @@ impl Row {
                 StrokeKind::Inside,
             );
         }
-        let show_action = |icon: Icon, column: f32, key, label| {
-            let bounds = Rect::from_min_size(
-                strip.min + vec2(3.0 + column * ACTION_WIDTH, 4.0),
+        let bounds = |column: usize| {
+            Rect::from_min_size(
+                strip.min + vec2(3.0 + column as f32 * ACTION_WIDTH, 4.0),
                 vec2(ACTION_WIDTH, ACTION_HEIGHT),
-            );
+            )
+        };
+        let show_action = |icon: Icon, column: usize, key, label, selected| {
             icon.control(
                 ui,
-                bounds,
+                bounds(column),
                 Control {
                     id: id.with(key),
                     label,
                     visible: reveal,
-                    selected: key == "react" && reaction_open,
+                    selected,
                 },
             )
         };
+        for (column, emoji) in quick.iter().enumerate() {
+            let mine = self.reacted(emoji);
+            let label = if mine {
+                format!("Remove your {emoji} reaction")
+            } else {
+                format!("React with {emoji}")
+            };
+            let style = Control {
+                id: keys[column],
+                label: &label,
+                visible: reveal,
+                selected: mine,
+            };
+            let response = crate::icons::control(ui, bounds(column), style, |ui, rect, _| {
+                emoji::paint(
+                    ui,
+                    Rect::from_center_size(rect.center(), vec2(18.0, 18.0)),
+                    emoji,
+                    TEXT,
+                );
+            });
+            if response.clicked() {
+                action = Some(Action::React {
+                    id: message.id.clone(),
+                    emoji: emoji.clone(),
+                    active: !mine,
+                });
+            }
+        }
         if can_show_reply {
-            let response = show_action(Icon::React, 0.0, "react", "Add emoji reaction");
+            let column = quick.len();
+            let response = show_action(
+                Icon::React,
+                column,
+                "react",
+                "Add emoji reaction",
+                reaction_open,
+            );
             action = pick_reaction(&response, message).or(action);
-            if show_action(Icon::Reply, 1.0, "reply", "Reply in thread").clicked() {
+            if show_action(Icon::Reply, column + 1, "reply", "Reply in thread", false).clicked() {
                 action = Some(Action::Reply(message.id.clone()));
             }
         }
-        if show_action(Icon::Info, columns - 1.0, "info", "Message details").clicked() {
-            action = Some(Action::Inspect(message.id.clone()));
+        if can_forward
+            && show_action(
+                Icon::Forward,
+                columns - 2,
+                "forward",
+                "Forward message",
+                false,
+            )
+            .clicked()
+        {
+            action = Some(Action::Forward(message.id.clone()));
+        }
+        let more = show_action(Icon::More, columns - 1, "more", "More actions", menu_open);
+        let watched = self
+            .activity
+            .as_ref()
+            .is_some_and(|activity| activity.watched);
+        if let Some(chosen) = egui::Popup::menu(&more)
+            .show(|ui| {
+                menu(
+                    ui,
+                    message,
+                    &Menu {
+                        unread: can.unread,
+                        save: content && can.unread,
+                        watch: content && can.watch,
+                        copy: content,
+                        watched,
+                        saved: crate::discovery::Saved::of(ui.ctx(), &message.id),
+                    },
+                )
+            })
+            .and_then(|popup| popup.inner)
+        {
+            action = Some(chosen);
         }
 
         action
+    }
+
+    /// Whether the reader has an active reaction with `emoji`.
+    fn reacted(&self, emoji: &str) -> bool {
+        let emoji = emoji.replace('\u{fe0f}', "");
+        self.activity.as_ref().is_some_and(|activity| {
+            activity
+                .reactions
+                .iter()
+                .any(|reaction| reaction.mine && reaction.emoji == emoji)
+        })
     }
 }
 
@@ -797,7 +1073,8 @@ impl RowActivity {
                         }
                     }
                     if can_react {
-                        let add = emoji::add(ui, ui.make_persistent_id("add-reaction"));
+                        let add =
+                            emoji::add(ui, ui.make_persistent_id("add-reaction"), "Add reaction");
                         if let Some(reaction) = pick_reaction(&add, message) {
                             result = Some(reaction);
                         }
@@ -889,6 +1166,138 @@ impl RowActivity {
     }
 }
 
+/// The items of a message's menu of actions, and the one chosen.
+/// What the menu of a message offers.
+struct Menu {
+    /// Mark unread: the client is connected.
+    unread: bool,
+    /// Save for later and remind: a message with content.
+    save: bool,
+    /// Watch its thread: a message with content in a group channel.
+    watch: bool,
+    /// Copy its text: a message with content.
+    copy: bool,
+    /// Whether its thread is watched.
+    watched: bool,
+    /// Whether it is saved for later, and its reminder.
+    saved: Option<crate::discovery::Saved>,
+}
+
+/// The items of a message's menu of actions, and the one chosen.
+fn menu(ui: &mut Ui, message: &Message, offer: &Menu) -> Option<Action> {
+    let mut chosen = None;
+    let mut choose = |ui: &mut Ui, action: Action| {
+        chosen = Some(action);
+        ui.close();
+    };
+    let save = |remind_ms, remove| Action::Save {
+        id: message.id.clone(),
+        remind_ms,
+        remove,
+    };
+    if offer.unread && ui.button("Mark unread").clicked() {
+        choose(ui, Action::Unread(message.id.clone()));
+    }
+    if offer.save {
+        if offer.saved.is_some() {
+            if ui.button("Remove from saved").clicked() {
+                choose(ui, save(None, true));
+            }
+        } else if ui.button("Add to saved").clicked() {
+            choose(ui, save(None, false));
+        }
+        let reminder = offer.saved.and_then(|saved| saved.remind_ms);
+        let label = if reminder.is_some() {
+            "Change reminder"
+        } else {
+            "Add a reminder"
+        };
+        ui.menu_button(label, |ui| {
+            for (label, at) in reminder_choices() {
+                if ui.button(label).clicked() {
+                    choose(ui, save(Some(at), false));
+                }
+            }
+            if reminder.is_some() {
+                ui.separator();
+                if ui.button("Remove reminder").clicked() {
+                    choose(ui, save(None, false));
+                }
+            }
+        });
+    }
+    if offer.watch {
+        let label = if offer.watched {
+            "Turn off notifications for replies"
+        } else {
+            "Get notified about new replies"
+        };
+        if ui.button(label).clicked() {
+            choose(
+                ui,
+                Action::Watch {
+                    id: message.id.clone(),
+                    watch: !offer.watched,
+                },
+            );
+        }
+    }
+    if offer.unread || offer.save || offer.watch {
+        ui.separator();
+    }
+    if offer.copy {
+        if ui.button("Copy message").clicked() {
+            ui.ctx().copy_text(message.text.clone());
+            ui.close();
+        }
+        ui.separator();
+    }
+    if ui.button("Message details").clicked() {
+        choose(ui, Action::Inspect(message.id.clone()));
+    }
+    chosen
+}
+
+/// The reminder times the menu offers, by the local clock: soon, later
+/// today, tomorrow morning, and next Monday morning.
+fn reminder_choices() -> Vec<(&'static str, u64)> {
+    let now = jiff::Timestamp::now();
+    let zone = TimeZone::system();
+    let today = now.to_zoned_datetime(zone.clone()).date();
+    let morning = |date: jiff::civil::Date| {
+        date.at(9, 0, 0, 0)
+            .to_zoned_datetime(zone.clone())
+            .ok()
+            .map(|at| at.timestamp())
+    };
+    let soon = [
+        ("In 20 minutes", 20),
+        ("In 1 hour", 60),
+        ("In 3 hours", 180),
+    ]
+    .map(|(label, minutes)| {
+        (
+            label,
+            now.checked_add(jiff::SignedDuration::from_mins(minutes))
+                .ok(),
+        )
+    });
+    let mornings = [
+        ("Tomorrow morning", today.tomorrow().ok().and_then(morning)),
+        (
+            "Next Monday morning",
+            today
+                .nth_weekday(1, jiff::civil::Weekday::Monday)
+                .ok()
+                .and_then(morning),
+        ),
+    ];
+    soon.into_iter()
+        .chain(mornings)
+        .filter_map(|(label, at)| Some((label, u64::try_from(at?.as_millisecond()).ok()?)))
+        .collect()
+}
+
 fn pick_reaction(response: &egui::Response, message: &Message) -> Option<Action> {
     emoji::picker(response).map(|emoji| Action::React {
         id: message.id.clone(),
@@ -922,5 +1331,112 @@ fn reaction_action(message: &Message, reaction: &EmojiReaction) -> Action {
         id: message.id.clone(),
         emoji: reaction.emoji.clone(),
         active: !reaction.mine,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use airc_daemon::api::{Forwarded, Message};
+    use egui::{Context, RawInput};
+    use jiff::tz::TimeZone;
+
+    use super::{Row, reminder_choices};
+    use crate::forward::{self, Original};
+
+    #[test]
+    fn a_forward_shows_its_original_once_it_is_read() {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let message = Message {
+            position: 1,
+            id: "msg:forward".into(),
+            sub: None,
+            author: "0001:aa".into(),
+            owner: "0001:aa".into(),
+            author_kind: None,
+            timestamp_ms: 1_785_000_000_000,
+            kind: "forward".into(),
+            text: "for review".into(),
+            refers_to: None,
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+            forwarded: Some(Forwarded {
+                channel: "ch:source".into(),
+                message: "msg:original".into(),
+            }),
+            addressed: false,
+            hops: 0,
+        };
+        let layout = |ctx: &Context| {
+            let mut out = None;
+            let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                let row = Row::layout(
+                    ui,
+                    &message,
+                    Some("Alice"),
+                    &HashMap::new(),
+                    600.0,
+                    false,
+                    &TimeZone::UTC,
+                );
+                let quote = row.quote.as_ref().unwrap();
+                out = Some((
+                    row.height,
+                    quote.galley.text().to_owned(),
+                    quote.target.clone(),
+                ));
+            });
+            output.textures_delta.clear();
+            out.unwrap()
+        };
+        let (loading_height, text, target) = layout(&ctx);
+        assert_eq!(
+            (text.as_str(), target),
+            ("Loading the forwarded message…", None)
+        );
+
+        let key = ("ch:source".to_owned(), "msg:original".to_owned());
+        forward::store(
+            &ctx,
+            key.clone(),
+            Original::Held {
+                author: "Bob".into(),
+                location: "secret".into(),
+                text: "the plan\nin three lines\nof text".into(),
+            },
+        );
+        let (held_height, text, target) = layout(&ctx);
+        assert_eq!(text, "Bob in secret\nthe plan\nin three lines\nof text");
+        assert_eq!(target, Some(key.clone()));
+        assert!(held_height > loading_height);
+
+        forward::store(&ctx, key, Original::Unreadable);
+        let (_, text, target) = layout(&ctx);
+        assert_eq!(
+            (text.as_str(), target),
+            ("Forwarded from a conversation you cannot read", None)
+        );
+    }
+
+    #[test]
+    fn reminder_choices_are_in_the_future_and_in_order() {
+        let now = u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap();
+        let choices = reminder_choices();
+        assert_eq!(
+            choices.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
+            [
+                "In 20 minutes",
+                "In 1 hour",
+                "In 3 hours",
+                "Tomorrow morning",
+                "Next Monday morning"
+            ]
+        );
+        assert_eq!(choices[0].1.abs_diff(now + 20 * 60_000) / 1000, 0);
+        assert!(choices.iter().all(|(_, at)| *at > now));
+        // Tomorrow morning is never after next Monday morning.
+        assert!(choices[3].1 <= choices[4].1);
     }
 }

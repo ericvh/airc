@@ -12,6 +12,7 @@ pub(crate) enum Icon {
     Direct,
     Unread,
     Mention,
+    Bookmark,
     Compose,
     Join,
     Person,
@@ -23,8 +24,8 @@ pub(crate) enum Icon {
     More,
     Close,
     Reply,
+    Forward,
     React,
-    Info,
     Copy,
     Check,
     Send,
@@ -216,10 +217,19 @@ impl Icon {
                 line(p(16., 5.), p(22., 5.));
                 line(p(19., 2.), p(19., 8.));
             }
-            Self::Info => {
-                circle(12., 12., 8.5);
-                dot(12., 8., 1.2);
-                line(p(12., 11.), p(12., 16.));
+            Self::Bookmark => {
+                path(&[
+                    (6.5, 3.5),
+                    (17.5, 3.5),
+                    (17.5, 20.5),
+                    (12., 16.),
+                    (6.5, 20.5),
+                    (6.5, 3.5),
+                ]);
+            }
+            Self::Forward => {
+                path(&[(4., 19.), (4., 15.), (8., 11.), (19.5, 11.)]);
+                path(&[(15., 6.5), (19.5, 11.), (15., 15.5)]);
             }
             Self::Copy => {
                 path(&[(6., 16.), (3.5, 16.), (3.5, 3.5), (16., 3.5), (16., 6.)]);
@@ -396,44 +406,9 @@ impl Icon {
     }
 
     pub fn control(self, ui: &Ui, rect: Rect, style: Control<'_>) -> Response {
-        let focused = ui.memory(|mem| mem.has_focus(style.id));
-        let exposed = style.visible || focused;
-        // Focusable hidden targets stay in the tab order without taking a click
-        // intended for underlying text. Pointer-driven areas reveal them first.
-        let sense = if exposed {
-            Sense::click()
-        } else {
-            Sense::focusable_noninteractive()
-        };
-        let response = ui.interact(rect, style.id, sense);
-        response.widget_info(|| {
-            WidgetInfo::selected(Role::Button, ui.is_enabled(), style.selected, style.label)
-        });
-        if exposed {
-            if style.selected || response.hovered() || focused {
-                let fill = if style.selected { SELECTED } else { HOVER };
-                ui.painter().rect_filled(rect, 6.0, fill);
-            }
-            if focused {
-                ui.painter().rect_stroke(
-                    rect,
-                    6.0,
-                    Stroke::new(1.0_f32, ACCENT),
-                    StrokeKind::Inside,
-                );
-            }
-            let color = if style.selected {
-                ACCENT
-            } else if ui.is_enabled() {
-                TEXT
-            } else {
-                MUTED.gamma_multiply(0.45)
-            };
+        control(ui, rect, style, |ui, rect, color| {
             self.paint(ui.painter(), rect.center(), 17.0, color);
-        }
-        response
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(style.label)
+        })
     }
 
     pub fn menu<R>(
@@ -514,4 +489,49 @@ pub(crate) struct Control<'a> {
     pub label: &'a str,
     pub visible: bool,
     pub selected: bool,
+}
+
+/// A square control of a toolbar: hidden until `style.visible` or focused,
+/// filled when hovered, focused, or selected. `glyph` paints its symbol in
+/// the given color.
+pub(crate) fn control(
+    ui: &Ui,
+    rect: Rect,
+    style: Control<'_>,
+    glyph: impl FnOnce(&Ui, Rect, Color32),
+) -> Response {
+    let focused = ui.memory(|mem| mem.has_focus(style.id));
+    let exposed = style.visible || focused;
+    // Focusable hidden targets stay in the tab order without taking a click
+    // intended for underlying text. Pointer-driven areas reveal them first.
+    let sense = if exposed {
+        Sense::click()
+    } else {
+        Sense::focusable_noninteractive()
+    };
+    let response = ui.interact(rect, style.id, sense);
+    response.widget_info(|| {
+        WidgetInfo::selected(Role::Button, ui.is_enabled(), style.selected, style.label)
+    });
+    if exposed {
+        if style.selected || response.hovered() || focused {
+            let fill = if style.selected { SELECTED } else { HOVER };
+            ui.painter().rect_filled(rect, 6.0, fill);
+        }
+        if focused {
+            ui.painter()
+                .rect_stroke(rect, 6.0, Stroke::new(1.0_f32, ACCENT), StrokeKind::Inside);
+        }
+        let color = if style.selected {
+            ACCENT
+        } else if ui.is_enabled() {
+            TEXT
+        } else {
+            MUTED.gamma_multiply(0.45)
+        };
+        glyph(ui, rect, color);
+    }
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(style.label)
 }

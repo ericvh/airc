@@ -3,7 +3,9 @@
 //! An entry is written to the store once, and again only when retention
 //! prunes its content or a pruned entry is fetched again.
 
-use airc_proto::{Envelope, MsgId, PROTOCOL_VERSION, Signed, decode_strict, encode};
+use airc_proto::{
+    Envelope, FORWARD_VERSION, MsgId, PROTOCOL_VERSION, Signed, decode_strict, encode,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{Channel, Entry};
@@ -37,7 +39,7 @@ pub(crate) fn decode_row(key: &[u8], value: &[u8]) -> airc_proto::Result<(MsgId,
         }
         EntryState::Pruned(envelope) => (None, envelope),
     };
-    if envelope.version != PROTOCOL_VERSION {
+    if !matches!(envelope.version, PROTOCOL_VERSION | FORWARD_VERSION) {
         return Err(airc_proto::Error::Invalid(
             "unsupported checkpoint envelope version",
         ));
@@ -74,7 +76,7 @@ pub(crate) fn version_3<T>(encoding: impl FnOnce() -> T) -> T {
 pub(super) mod entries {
     use std::collections::BTreeMap;
 
-    use airc_proto::{Envelope, MsgId, PROTOCOL_VERSION, Signed, decode_strict};
+    use airc_proto::{Envelope, FORWARD_VERSION, MsgId, PROTOCOL_VERSION, Signed, decode_strict};
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
     use super::{EntryState, VERSION_3};
@@ -119,7 +121,7 @@ pub(super) mod entries {
                     }
                     EntryState::Pruned(envelope) => (None, envelope),
                 };
-                if envelope.version != PROTOCOL_VERSION {
+                if !matches!(envelope.version, PROTOCOL_VERSION | FORWARD_VERSION) {
                     return Err(de::Error::custom("unsupported checkpoint envelope version"));
                 }
                 Ok((id, Entry { signed, envelope }))

@@ -1,0 +1,148 @@
+//! Messages saved for later, and their reminders. The list is local state
+//! of each identity: it writes no entry.
+
+use std::cmp::Reverse;
+
+use airc_proto::{ChannelId, MsgId};
+use serde_json::Value;
+
+use super::{Core, DEFAULT_LIMIT, Shared, api, message_out, now, result, text};
+use crate::state::SavedMessage;
+
+impl Shared {
+    /// Saves `target` for later with the reminder `remind_ms`, or takes it
+    /// off the list, and stores the list.
+    pub(super) fn save_for_later(
+        &self,
+        channel: &ChannelId,
+        target: &MsgId,
+        remind_ms: Option<u64>,
+        remove: bool,
+    ) -> Result<Value, api::Error> {
+        let mut core = self.core();
+        let identity = text::identity(&self.me);
+        let (channel_token, message_token) = (text::channel(channel), text::message(target));
+        let mut saved = core.saved.clone();
+        let later = saved.later.entry(identity.clone()).or_default();
+        let entry = if remove {
+            if let Some(messages) = later.get_mut(&channel_token) {
+                messages.remove(&message_token);
+                if messages.is_empty() {
+                    later.remove(&channel_token);
+                }
+            }
+            None
+        } else {
+            if core
+                .node
+                .message_position(&self.me, channel, target)?
+                .is_none()
+            {
+                return Err(api::Error::new(
+                    "not_found",
+                    "message is unavailable in local history",
+                ));
+            }
+            let messages = later.entry(channel_token).or_default();
+            let entry = messages
+                .entry(message_token.clone())
+                .or_insert(SavedMessage {
+                    saved_ms: now(),
+                    remind_ms: None,
+                });
+            entry.remind_ms = remind_ms;
+            Some(*entry)
+        };
+        if later.is_empty() {
+            saved.later.remove(&identity);
+        }
+        saved.store(&self.paths)?;
+        core.saved = saved;
+        result(api::LaterState {
+            message: message_token,
+            saved: entry.is_some(),
+            saved_ms: entry.map(|entry| entry.saved_ms),
+            remind_ms: entry.and_then(|entry| entry.remind_ms),
+        })
+    }
+
+    /// The messages saved for later, in the order of `message_later`.
+    pub(super) fn later(&self, limit: Option<usize>) -> Result<Value, api::Error> {
+        let limit = limit.unwrap_or(DEFAULT_LIMIT);
+        if !(1..=DEFAULT_LIMIT).contains(&limit) {
+            return Err(api::Error::argument("limit"));
+        }
+        let mut core = self.core();
+        let mut items = self.later_items(&mut core, now());
+        let more = items.len() > limit;
+        items.truncate(limit);
+        result(api::LaterList { items, more })
+    }
+
+    /// The reminders that are due at `now_ms`, in the order of
+    /// `message_later`.
+    pub(super) fn due_reminders(&self, core: &mut Core, now_ms: u64) -> Vec<api::LaterItem> {
+        let mut items = self.later_items(core, now_ms);
+        items.retain(|item| item.due);
+        items
+    }
+
+    /// When the next reminder that is not due yet falls due.
+    pub(super) fn next_reminder(&self, core: &Core, now_ms: u64) -> Option<u64> {
+        core.saved
+            .later
+            .get(&text::identity(&self.me))?
+            .values()
+            .flat_map(|messages| messages.values())
+            .filter_map(|entry| entry.remind_ms)
+            .filter(|&at| at > now_ms)
+            .min()
+    }
+
+    fn later_items(&self, core: &mut Core, now_ms: u64) -> Vec<api::LaterItem> {
+        let Some(later) = core.saved.later.get(&text::identity(&self.me)).cloned() else {
+            return Vec::new();
+        };
+        let mut items: Vec<api::LaterItem> = later
+            .into_iter()
+            .flat_map(|(channel, messages)| {
+                messages
+                    .into_iter()
+                    .map(move |(message, entry)| (channel.clone(), message, entry))
+            })
+            .map(|(channel, message, entry)| {
+                let held = super::channel(&channel)
+                    .ok()
+                    .zip(super::message(&message).ok())
+                    .and_then(|(id, target)| {
+                        core.node
+                            .history_entry(&self.me, &id, &target, now_ms)
+                            .ok()
+                            .flatten()
+                    });
+                api::LaterItem {
+                    due: entry.remind_ms.is_some_and(|at| at <= now_ms),
+                    entry: held.as_ref().map(message_out),
+                    channel,
+                    message,
+                    saved_ms: entry.saved_ms,
+                    remind_ms: entry.remind_ms,
+                }
+            })
+            .collect();
+        // Due reminders, then reminders to come, by time; then the rest,
+        // the most recently saved first.
+        items.sort_by_key(|item| {
+            (
+                match item.remind_ms {
+                    Some(at) if item.due => (0, at),
+                    Some(at) => (1, at),
+                    None => (2, 0),
+                },
+                Reverse(item.saved_ms),
+                item.message.clone(),
+            )
+        });
+        items
+    }
+}

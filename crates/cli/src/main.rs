@@ -1160,6 +1160,26 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     idem: idem.idem,
                 })?,
             ),
+            MessageCommand::Forward {
+                channel,
+                from,
+                message,
+                text,
+                sub,
+                mention,
+                idem,
+            } => written(
+                "Forwarded",
+                call(Request::MessageForward {
+                    channel,
+                    sub,
+                    from,
+                    message,
+                    text: text_argument(text)?,
+                    mentions: mention,
+                    idem: idem.idem,
+                })?,
+            ),
             MessageCommand::Dm {
                 contact,
                 text,
@@ -1366,9 +1386,15 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                     limit: Some(limit),
                 })?;
                 let items: Vec<api::Addressed> = list(&value, "items")?;
+                let reminders: Vec<api::LaterItem> = if value.get("reminders").is_some() {
+                    list(&value, "reminders")?
+                } else {
+                    Vec::new()
+                };
                 let lines: Vec<String> = items
                     .iter()
                     .map(|item| format!("{}  {}", item.channel, message_line(&item.message)))
+                    .chain(reminders.iter().map(later_line))
                     .collect();
                 Ok(Output {
                     plain: records(items.iter().map(|item| {
@@ -1431,6 +1457,79 @@ fn execute(cli: Cli) -> Result<Output, Failure> {
                 Ok(Output {
                     plain: Some(value["cursor"].to_string()),
                     text: format!("Read cursor at {}", value["cursor"]),
+                    value,
+                })
+            }
+            MessageCommand::Save {
+                channel,
+                message,
+                remind_in,
+                remove,
+            } => {
+                let remind_ms = remind_in.map(|seconds| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |now| now.as_millis() as u64)
+                        .saturating_add(seconds.saturating_mul(1000))
+                });
+                let value = call(Request::MessageSave {
+                    channel,
+                    message,
+                    remind_ms,
+                    remove,
+                })?;
+                let state: api::LaterState = typed(&value)?;
+                let text = match (state.saved, state.remind_ms) {
+                    (false, _) => format!("Removed {} from later", state.message),
+                    (true, None) => format!("Saved {} for later", state.message),
+                    (true, Some(at)) => {
+                        format!("Saved {} for later, reminder at {}", state.message, utc(at))
+                    }
+                };
+                Ok(Output {
+                    plain: records([vec![
+                        state.message.clone(),
+                        yes(state.saved).to_owned(),
+                        optional(state.remind_ms.map(|at| at.to_string()).as_deref()),
+                    ]]),
+                    text,
+                    value,
+                })
+            }
+            MessageCommand::Later { limit } => {
+                let value = call(Request::MessageLater { limit: Some(limit) })?;
+                let later: api::LaterList = typed(&value)?;
+                Ok(Output {
+                    plain: records(later.items.iter().map(|item| {
+                        vec![
+                            item.channel.clone(),
+                            item.message.clone(),
+                            item.saved_ms.to_string(),
+                            optional(item.remind_ms.map(|at| at.to_string()).as_deref()),
+                            yes(item.due).to_owned(),
+                            item.entry
+                                .as_ref()
+                                .map_or_else(|| "-".to_owned(), |entry| field(&entry.text)),
+                        ]
+                    })),
+                    text: later
+                        .items
+                        .iter()
+                        .map(later_line)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    value,
+                })
+            }
+            MessageCommand::Unread { channel, message } => {
+                let value = call(Request::MessageUnread { channel, message })?;
+                let sub = value["sub"].as_str();
+                Ok(Output {
+                    plain: Some(format!("{}\t{}", value["cursor"], sub.unwrap_or("-"))),
+                    text: match sub {
+                        Some(sub) => format!("Read cursor of {sub} at {}", value["cursor"]),
+                        None => format!("Read cursor at {}", value["cursor"]),
+                    },
                     value,
                 })
             }
@@ -1994,4 +2093,19 @@ fn main() -> ExitCode {
             ExitCode::from(failure.exit)
         }
     }
+}
+
+/// One message saved for later, as text: a due reminder is marked
+/// `reminder`, one to come shows its time.
+fn later_line(item: &api::LaterItem) -> String {
+    let when = match item.remind_ms {
+        Some(_) if item.due => "reminder".to_owned(),
+        Some(at) => format!("remind {}", utc(at)),
+        None => "saved".to_owned(),
+    };
+    let entry = item
+        .entry
+        .as_ref()
+        .map_or_else(|| format!("{}  (not held)", item.message), message_line);
+    format!("{}  {when}  {entry}", item.channel)
 }

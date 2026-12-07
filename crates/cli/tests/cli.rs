@@ -1215,11 +1215,40 @@ fn tasks_are_requested_reported_and_listed() {
     assert_eq!(message["author_kind"], Value::Null);
     // Waiting moves no cursor: the entry is still unread.
     assert_eq!(items(&bob.json(&["message", "wait"]), "items").len(), 1);
-    bob.json(&["message", "ack", &channel, &message["position"].to_string()]);
+    let position = message["position"].as_u64().unwrap();
+    bob.json(&["message", "ack", &channel, &position.to_string()]);
     assert_eq!(
         bob.json(&["message", "wait"])["items"],
         Value::Array(vec![])
     );
+    // Marking it unread moves the cursor back to just before it, in every
+    // output form, and the entry addresses bob again.
+    let before = (position - 1).to_string();
+    assert_eq!(
+        bob.json(&["message", "unread", &channel, &task]),
+        serde_json::json!({ "cursor": position - 1 })
+    );
+    assert_eq!(
+        bob.plain(&["--plain", "message", "unread", &channel, &task], None),
+        (format!("{before}\t-\n"), String::new(), 0)
+    );
+    assert_eq!(
+        bob.plain(&["message", "unread", &channel, &task], None),
+        (format!("Read cursor at {before}\n"), String::new(), 0)
+    );
+    assert_eq!(items(&bob.json(&["message", "wait"]), "items").len(), 1);
+    assert_eq!(
+        bob.error(&["message", "unread", &channel, &alice_id]),
+        ("invalid_argument".into(), 1)
+    );
+    // A well-formed token of no held message.
+    let last = if task.ends_with('0') { '1' } else { '0' };
+    let unknown = format!("{}{last}", &task[..task.len() - 1]);
+    assert_eq!(
+        bob.error(&["message", "unread", &channel, &unknown]),
+        ("not_found".into(), 1)
+    );
+    bob.json(&["message", "ack", &channel, &position.to_string()]);
 
     // Progress, then a result that ends the task.
     bob.json(&["task", "progress", &channel, &task, "halfway"]);
@@ -2208,7 +2237,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // Before a first start there is no journal.
     assert_eq!(
         party.json(&["daemon", "check"]),
-        json!({"journal_version": null, "reads_version": 18, "upgrade": false, "backup": null})
+        json!({"journal_version": null, "reads_version": 19, "upgrade": false, "backup": null})
     );
     assert_eq!(
         party.plain(&["daemon", "check"], None),
@@ -2222,7 +2251,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     // While a daemon serves the directory, and after it stopped.
     party.start();
     let current = json!({
-        "journal_version": 18, "reads_version": 18, "upgrade": false, "backup": null
+        "journal_version": 19, "reads_version": 19, "upgrade": false, "backup": null
     });
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
@@ -2233,7 +2262,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
         party.plain(&["daemon", "check"], None).0,
-        "This build can start the daemon\nJournal: format version 18\n"
+        "This build can start the daemon\nJournal: format version 19\n"
     );
     let files = |party: &Party| {
         let mut names: Vec<_> = std::fs::read_dir(&party.dir)

@@ -761,6 +761,25 @@ pub struct Saved {
     /// identity token, channel token, and token of the first message.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub thread_watches: std::collections::BTreeMap<String, ThreadWatches>,
+    /// Messages an identity saved for later, by identity token, channel
+    /// token, and message token.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub later: std::collections::BTreeMap<String, Later>,
+}
+
+/// The messages one identity saved for later, by channel token and message
+/// token.
+pub type Later =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, SavedMessage>>;
+
+/// A message saved for later.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SavedMessage {
+    /// When it was saved, Unix milliseconds by the local clock.
+    pub saved_ms: u64,
+    /// When it reminds the identity, Unix milliseconds by the local clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remind_ms: Option<u64>,
 }
 
 /// Choices of one identity, by channel token and token of the thread's

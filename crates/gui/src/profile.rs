@@ -10,7 +10,7 @@ use egui::{
 use crate::daemon::Workspace;
 use crate::icons::Icon;
 use crate::people;
-use crate::preferences::{Clock, Preferences, SendKey};
+use crate::preferences::{Clock, Preferences, QuickReactions, SendKey};
 use crate::theme::{
     self, ACCENT, BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, caption, literal, primary, short,
 };
@@ -190,7 +190,7 @@ impl ProfilePane {
         ctx: &Context,
         workspace: &Workspace,
         face: Option<&TextureHandle>,
-        preferences: Preferences,
+        preferences: &Preferences,
         pending: bool,
     ) -> Option<ProfileAction> {
         let mut action = None;
@@ -617,8 +617,8 @@ pub(crate) fn label(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).strong());
 }
 
-fn preferences_section(ui: &mut Ui, current: Preferences) -> Option<ProfileAction> {
-    let mut next = current;
+fn preferences_section(ui: &mut Ui, current: &Preferences) -> Option<ProfileAction> {
+    let mut next = current.clone();
     // Titled rows on the window's own background, like the other tabs.
     label(ui, "Display");
     ui.scope(|ui| {
@@ -656,12 +656,37 @@ fn preferences_section(ui: &mut Ui, current: Preferences) -> Option<ProfileActio
             (SendKey::CommandEnter, &enter, ""),
         ],
     );
+    ui.add_space(10.0);
+    label(ui, "Quick reactions");
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for (index, emoji) in current.quick_reactions.emoji().iter().enumerate() {
+            let id = ui.make_persistent_id(("quick-reaction", index));
+            if crate::emoji::removable(ui, id, emoji).clicked() {
+                next.quick_reactions = next.quick_reactions.without(index);
+            }
+        }
+        if current.quick_reactions.emoji().len() < QuickReactions::MAX {
+            let add = crate::emoji::add(
+                ui,
+                ui.make_persistent_id("add-quick-reaction"),
+                "Add a quick reaction",
+            );
+            if let Some(emoji) = crate::emoji::picker(&add) {
+                next.quick_reactions = next.quick_reactions.with(emoji);
+            }
+        }
+    });
+    ui.label(caption(format!(
+        "Up to {} emoji that the toolbar of a message adds in one click.",
+        QuickReactions::MAX
+    )));
     ui.add_space(6.0);
     ui.label(caption(
         "Preferences apply to this device only. With pictures off, initials are shown and \
          no pictures are downloaded.",
     ));
-    (next != current).then_some(ProfileAction::Preferences(next))
+    (next != *current).then_some(ProfileAction::Preferences(next))
 }
 
 fn identity_section(ui: &mut Ui, status: &api::Status) {

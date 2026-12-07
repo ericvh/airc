@@ -13,7 +13,7 @@ use crate::daemon::{
     Anchor, Detail, Details, Event, Group, PageKey, Query, Slot, Stream, Target, Watch, Worker,
     Workspace, WriteResult,
 };
-use crate::dialog::{Content, Dialog, DialogAction, InviteForm, Retry, SubEdit};
+use crate::dialog::{Content, Dialog, DialogAction, ForwardForm, InviteForm, Retry, SubEdit};
 use crate::discovery::{Finder, FinderAction};
 use crate::icons::Icon;
 use crate::identifiers;
@@ -56,6 +56,7 @@ pub struct Chat {
     detail_poll: Poll,
     lookup_serial: u64,
     mentions_poll: Poll,
+    later_poll: Poll,
     thread_poll: Poll,
     person_poll: Poll,
 }
@@ -95,6 +96,9 @@ struct App {
     pending_jump: Option<u64>,
     pending_ack: Option<(Stream, u64)>,
     ack_retry: Option<Instant>,
+    /// The stream in which a message was marked unread. Its read cursor
+    /// stays where that put it until another stream is opened.
+    held_unread: Option<Stream>,
     note: Option<(String, bool)>,
     profile: Option<ProfilePane>,
     /// The profile pane of another participant, while it is open.
@@ -171,6 +175,10 @@ enum PendingWrite {
     Reaction,
     /// A choice to watch a thread or to stop.
     Watch,
+    /// A message marked unread.
+    Unread,
+    /// A message saved for later, or taken off the list.
+    Later,
     Dialog,
     Subchannel(String),
     Direct(String),
@@ -185,7 +193,7 @@ impl Chat {
         theme::install(ctx);
         let mut app = App::default();
         let preferences = settings.preferences;
-        preferences.store(ctx);
+        preferences.clone().store(ctx);
         // A state directory without an identity is set up first.
         if !cfg!(test) && !paths.keys().is_file() {
             app.daemon = Some(DaemonPane::new(ctx, &paths));
@@ -207,6 +215,7 @@ impl Chat {
             detail_poll: Poll::default(),
             lookup_serial: 0,
             mentions_poll: Poll::default(),
+            later_poll: Poll::default(),
             thread_poll: Poll::default(),
             person_poll: Poll::default(),
         }
@@ -301,7 +310,7 @@ impl Chat {
                 ctx,
                 workspace,
                 self.app.own_face.as_ref().map(|(_, face)| face),
-                self.preferences,
+                &self.preferences,
                 pending,
             )
         {
@@ -355,6 +364,10 @@ impl Chat {
                     (
                         self.app.finder.showing_mentions(),
                         self.app.finder.unread_mentions(),
+                    ),
+                    (
+                        self.app.finder.showing_later(),
+                        self.app.finder.due_reminders(),
                     ),
                     self.app.online,
                     self.app.workspace.as_ref().map(|workspace| {
@@ -414,6 +427,12 @@ impl Chat {
             &worker.lookups,
             Slot::Mentions,
             online.then_some(Watch::Mentions),
+            MENTIONS_REFRESH,
+        );
+        self.later_poll.watch(
+            &worker.lookups,
+            Slot::Later,
+            online.then_some(Watch::Later),
             MENTIONS_REFRESH,
         );
         self.page_poll.watch(
@@ -559,6 +578,7 @@ impl Chat {
                                 self.app.rebuild_sidebar();
                             }
                         }
+                        self.request_originals(&page.items);
                         self.app.timeline.accept_with_activity(page, activity);
                     }
                     Err(airc_daemon::client::Error::Api(error))
@@ -580,8 +600,16 @@ impl Chat {
                 };
                 match result {
                     Ok(page) if page.sub == key.stream.sub => {
+                        let wanted = crate::forward::unknown(
+                            &self.ctx,
+                            std::iter::once(&page.root).chain(&page.replies),
+                        );
                         thread.accept(*page);
-                        if let Some(notice) = thread.notice.take() {
+                        let notice = thread.notice.take();
+                        for wanted in wanted {
+                            self.lookup(Query::Original(wanted));
+                        }
+                        if let Some(notice) = notice {
                             self.lookup(Query::MentionRead(key.stream.channel, notice));
                         }
                     }
@@ -733,6 +761,55 @@ impl Chat {
                     &self.app.dm_labels,
                 );
             }
+            Event::Later(result) => {
+                self.later_poll.busy = false;
+                self.app.finder.receive_later(
+                    &self.ctx,
+                    result.map_err(|error| error_text(&error)),
+                    self.app
+                        .workspace
+                        .as_ref()
+                        .map_or(&[][..], |workspace| workspace.channels.as_slice()),
+                    &self.app.dm_labels,
+                );
+            }
+            Event::Original(key, result) => {
+                let original = match result {
+                    Ok(message) if !message.text.is_empty() || message.forwarded.is_some() => {
+                        let location = self
+                            .app
+                            .dm_labels
+                            .get(&key.0)
+                            .cloned()
+                            .or_else(|| {
+                                self.app.workspace.as_ref().and_then(|workspace| {
+                                    workspace
+                                        .channels
+                                        .iter()
+                                        .find(|channel| channel.channel == key.0)
+                                        .map(panels::title)
+                                })
+                            })
+                            .unwrap_or_else(|| short(&key.0).to_owned());
+                        crate::forward::Original::Held {
+                            author: self
+                                .app
+                                .names
+                                .get(&message.author)
+                                .cloned()
+                                .unwrap_or_else(|| short(&message.author).to_owned()),
+                            location,
+                            text: message.text,
+                        }
+                    }
+                    _ => crate::forward::Original::Unreadable,
+                };
+                crate::forward::store(&self.ctx, key, original);
+                self.app.timeline.names_changed();
+                if let Some(thread) = &mut self.app.thread {
+                    thread.timeline.names_changed();
+                }
+            }
             Event::MentionRead(notice, result) => {
                 match result {
                     Ok(()) => self.app.finder.remove_mention(&notice),
@@ -804,6 +881,7 @@ impl Chat {
             return;
         }
         let same_group = self.app.in_channel(&stream.channel);
+        self.app.held_unread = None;
         self.app.stream = Some(stream);
         self.app.thread = None;
         self.app.anchor = Anchor::Latest;
@@ -981,11 +1059,23 @@ impl Chat {
             }
             return;
         }
-        if matches!(target, PendingWrite::Reaction | PendingWrite::Watch) {
+        if matches!(
+            target,
+            PendingWrite::Reaction
+                | PendingWrite::Watch
+                | PendingWrite::Unread
+                | PendingWrite::Later
+        ) {
             match result {
                 Ok(_) => {
                     self.page_poll.invalidate();
                     self.thread_poll.invalidate();
+                    if matches!(target, PendingWrite::Unread) {
+                        self.workspace_poll.invalidate();
+                    }
+                    if matches!(target, PendingWrite::Later) {
+                        self.later_poll.invalidate();
+                    }
                 }
                 Err(error) => self.app.note = Some((error_text(&error), true)),
             }
@@ -1059,6 +1149,10 @@ impl Chat {
             Action::Rail(RailAction::Mentions) => {
                 self.app.finder.open_mentions();
                 self.mentions_poll.invalidate();
+            }
+            Action::Rail(RailAction::Later) => {
+                self.app.finder.open_later();
+                self.later_poll.invalidate();
             }
             Action::Rail(RailAction::Identity) => {
                 if let Some(workspace) = &self.app.workspace {
@@ -1204,6 +1298,81 @@ impl Chat {
                 }
             }
             Action::Message(message::Action::Reply(id)) => self.open_thread(id, true, None),
+            Action::Message(message::Action::Watch { id, watch }) => {
+                if let Some(stream) = &self.app.stream {
+                    self.begin_write(
+                        Request::MessageWatch {
+                            channel: stream.channel.clone(),
+                            message: id,
+                            watch: Some(watch),
+                        },
+                        PendingWrite::Watch,
+                    );
+                }
+            }
+            Action::Message(message::Action::Save {
+                id,
+                remind_ms,
+                remove,
+            }) => {
+                if let Some(stream) = &self.app.stream {
+                    self.begin_write(
+                        Request::MessageSave {
+                            channel: stream.channel.clone(),
+                            message: id,
+                            remind_ms,
+                            remove,
+                        },
+                        PendingWrite::Later,
+                    );
+                }
+            }
+            Action::Message(message::Action::Original { channel, message }) => {
+                self.jump(Target {
+                    channel,
+                    message,
+                    fetch: false,
+                    notice: None,
+                });
+            }
+            Action::Message(message::Action::Forward(id)) => {
+                if let Some(stream) = &self.app.stream {
+                    let choices = self
+                        .app
+                        .workspace
+                        .as_ref()
+                        .map_or(&[][..], |workspace| workspace.channels.as_slice())
+                        .iter()
+                        .filter(|channel| channel.member)
+                        .map(|channel| {
+                            let title = self
+                                .app
+                                .dm_labels
+                                .get(&channel.channel)
+                                .cloned()
+                                .unwrap_or_else(|| panels::title(channel));
+                            (channel.channel.clone(), title)
+                        })
+                        .collect();
+                    self.app.open(Content::Forward(ForwardForm::new(
+                        stream.channel.clone(),
+                        id,
+                        choices,
+                    )));
+                }
+            }
+            Action::Message(message::Action::Unread(id)) => {
+                if let Some(stream) = &self.app.stream {
+                    self.app.held_unread = Some(stream.clone());
+                    self.begin_write(
+                        Request::MessageUnread {
+                            channel: stream.channel.clone(),
+                            message: id,
+                        },
+                        PendingWrite::Unread,
+                    );
+                }
+            }
             Action::Message(message::Action::React { id, emoji, active }) => {
                 if let Some(stream) = &self.app.stream {
                     self.begin_write(
@@ -1396,12 +1565,11 @@ impl Chat {
     }
 
     fn set_preferences(&mut self, preferences: Preferences) {
-        let before = self.preferences;
-        self.preferences = preferences;
-        preferences.store(&self.ctx);
+        let before = std::mem::replace(&mut self.preferences, preferences.clone());
+        preferences.clone().store(&self.ctx);
         let saved = crate::settings::Settings::load(&self.paths).and_then(|settings| {
             crate::settings::Settings {
-                preferences,
+                preferences: preferences.clone(),
                 ..settings
             }
             .save(&self.paths)
@@ -1545,6 +1713,14 @@ impl Chat {
             ) {
                 actions.push(Action::Thread(action));
             }
+        }
+    }
+
+    /// Asks for the originals that forwards among `messages` name, once
+    /// each.
+    fn request_originals(&self, messages: &[airc_daemon::api::Message]) {
+        for key in crate::forward::unknown(&self.ctx, messages) {
+            self.lookup(Query::Original(key));
         }
     }
 
@@ -1789,6 +1965,11 @@ impl Chat {
             panels::empty(ui, title, description);
             return;
         }
+        let can = message::Permissions {
+            write: can_write,
+            watch: self.app.online && self.app.is_group(),
+            unread: self.app.online,
+        };
         let previews = previews::View {
             cache: &mut self.app.previews,
             channel: &stream.channel,
@@ -1797,7 +1978,7 @@ impl Chat {
         if let Some(action) = self
             .app
             .timeline
-            .show(ui, &self.app.names, can_write, Some(previews))
+            .show(ui, &self.app.names, can, Some(previews))
         {
             actions.push(Action::Message(action));
         }
@@ -1819,6 +2000,7 @@ impl Chat {
         }
         if self.app.online
             && self.app.anchor == Anchor::Latest
+            && self.app.held_unread.is_none()
             && self.app.pending_jump.is_none()
             && self.app.timeline.at_end
             && self.app.modal.is_none()

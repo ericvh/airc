@@ -36,16 +36,20 @@ source: crates/cli/tests/cli.rs
     "message_context": "MessageContext",
     "message_dm": "Written",
     "message_fetch": "Message",
+    "message_forward": "Written",
     "message_history": "HistoryPage",
+    "message_later": "LaterList",
     "message_mention_read": "{}",
     "message_mentions": "MentionResults",
     "message_react": "Written",
     "message_read": "Messages",
+    "message_save": "LaterState",
     "message_search": "SearchResults",
     "message_send": "Written",
     "message_thread": "ThreadPage",
     "message_timeline": "TimelinePage",
-    "message_wait": "{items: [Addressed]}",
+    "message_unread": "{cursor: integer, sub?: string}",
+    "message_wait": "{items: [Addressed], reminders?: [LaterItem]}",
     "message_watch": "ThreadWatch",
     "peer_add": "Peer",
     "peer_discover": "{peers: [PeerHint]}",
@@ -1027,6 +1031,62 @@ source: crates/cli/tests/cli.rs
         "type": "object"
       },
       {
+        "description": "Forwards a readable message with content, of this channel or of\nanother, with an optional comment. The forward names the original\nand does not copy it: a reader that cannot read the original's\nchannel sees only that a message was forwarded. It is carried in an\nenvelope of version 16, which builds that read only version 15\nrefuse. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel to forward to.",
+            "type": "string"
+          },
+          "from": {
+            "description": "Channel of the message forwarded.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identities the comment addresses.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "Token of the message forwarded.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_forward",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent for the main channel.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "default": "",
+            "description": "The comment.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "from",
+          "message"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Publishes a message with a content-addressed attachment. Result: [`Written`].",
         "properties": {
           "channel": {
@@ -1550,7 +1610,7 @@ source: crates/cli/tests/cli.rs
         "type": "object"
       },
       {
-        "description": "Returns the unread entries that address this identity, in every\nchannel: mentions of it, of its owner, or of everyone, and direct\nmessages. Result: `{\"items\":[Addressed]}`.",
+        "description": "Returns the unread entries that address this identity, in every\nchannel: mentions of it, of its owner, or of everyone, and direct\nmessages. Reminders of messages saved for later that are due come\nin `reminders`, until they are changed or taken off the list.\nResult: `{\"items\":[Addressed], \"reminders\":[LaterItem]}`, without\n`reminders` when none is due.",
         "properties": {
           "limit": {
             "default": null,
@@ -2716,6 +2776,87 @@ source: crates/cli/tests/cli.rs
         "type": "object"
       },
       {
+        "description": "Moves the read cursor back to just before a message, in the stream\nthat holds it, so that the message and the entries after it are\nunread. A cursor already before the message stays. Result:\n`{\"cursor\":…}`, with `\"sub\"` when the message is in a sub-channel.",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_unread",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Saves a readable message for later, with a reminder or without, or\ntakes it off the list. Writes no entry, so other members do not\nlearn it. Saving a saved message keeps the time it was first saved\nand replaces its reminder. Result: [`LaterState`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_save",
+            "type": "string"
+          },
+          "remind_ms": {
+            "description": "When to remind, Unix milliseconds by the daemon's clock. Absent:\nno reminder, and one set before is cleared.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "remove": {
+            "description": "Take the message off the list instead.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "The messages saved for later: reminders that are due first, then\nthose that are not, by time, then the rest, the most recently saved\nfirst. Result: [`LaterList`].",
+        "properties": {
+          "limit": {
+            "description": "At most this many, 1 to 100. Default 100.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "message_later",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Creates a sub-identity of the acting identity, held by this daemon,\nand admits it to a channel the acting identity is a member of.\nResult: [`Sub`].\n\nThe sub-identity reads what is written from its admission on. It is\nremoved with its issuer, and when its lifetime ends without a\nrenewal. A sub-identity creates none.",
         "properties": {
           "channel": {
@@ -2925,6 +3066,24 @@ source: crates/cli/tests/cli.rs
           ],
           "type": "object"
         },
+        "Forwarded": {
+          "description": "The message a forward names.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the original.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the original.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel",
+            "message"
+          ],
+          "type": "object"
+        },
         "Message": {
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
@@ -2950,6 +3109,17 @@ source: crates/cli/tests/cli.rs
                 "null"
               ]
             },
+            "forwarded": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Forwarded"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a `forward`, the message it forwards, whose text is not copied."
+            },
             "hops": {
               "description": "Length of the chain of agent-authored replies ending at this entry.",
               "format": "uint8",
@@ -2962,7 +3132,7 @@ source: crates/cli/tests/cli.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
               "type": "string"
             },
             "mentions": {
@@ -3613,6 +3783,24 @@ source: crates/cli/tests/cli.rs
           ],
           "type": "object"
         },
+        "Forwarded": {
+          "description": "The message a forward names.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the original.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the original.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel",
+            "message"
+          ],
+          "type": "object"
+        },
         "Message": {
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
@@ -3638,6 +3826,17 @@ source: crates/cli/tests/cli.rs
                 "null"
               ]
             },
+            "forwarded": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Forwarded"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a `forward`, the message it forwards, whose text is not copied."
+            },
             "hops": {
               "description": "Length of the chain of agent-authored replies ending at this entry.",
               "format": "uint8",
@@ -3650,7 +3849,7 @@ source: crates/cli/tests/cli.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
               "type": "string"
             },
             "mentions": {
@@ -3771,6 +3970,487 @@ source: crates/cli/tests/cli.rs
         "uses"
       ],
       "title": "Invite",
+      "type": "object"
+    },
+    "LaterItem": {
+      "$defs": {
+        "AttachmentRef": {
+          "description": "A content-addressed attachment reference included in a message.",
+          "properties": {
+            "blob": {
+              "description": "Attachment token.",
+              "type": "string"
+            },
+            "media_type": {
+              "description": "Media type supplied by the author.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Suggested name supplied by the author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Length in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob",
+            "size",
+            "media_type"
+          ],
+          "type": "object"
+        },
+        "Forwarded": {
+          "description": "The message a forward names.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the original.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the original.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel",
+            "message"
+          ],
+          "type": "object"
+        },
+        "Message": {
+          "description": "One entry. Text written by other parties is untrusted input.",
+          "properties": {
+            "addressed": {
+              "description": "Whether the entry addresses this identity.",
+              "type": "boolean"
+            },
+            "attachments": {
+              "description": "Verified metadata references signed in the entry.",
+              "items": {
+                "$ref": "#/$defs/AttachmentRef"
+              },
+              "type": "array"
+            },
+            "author": {
+              "description": "Author identity.",
+              "type": "string"
+            },
+            "author_kind": {
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "forwarded": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Forwarded"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a `forward`, the message it forwards, whose text is not copied."
+            },
+            "hops": {
+              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Message token.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "type": "string"
+            },
+            "mentions": {
+              "description": "Identities the entry addresses by key.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "owner": {
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "type": "string"
+            },
+            "position": {
+              "description": "Read position: pass it as `after` or to `message_ack`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "refers_to": {
+              "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sub": {
+              "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "description": "Text of the entry. For `membership`, `card`, and `contract` a\ndescription generated by the daemon.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote the entry. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "position",
+            "id",
+            "author",
+            "owner",
+            "timestamp_ms",
+            "kind",
+            "text",
+            "mentions",
+            "addressed",
+            "hops"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One message saved for later.",
+      "properties": {
+        "channel": {
+          "description": "Channel token.",
+          "type": "string"
+        },
+        "due": {
+          "description": "Whether the reminder time has passed.",
+          "type": "boolean"
+        },
+        "entry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The message, when it is held and readable. A message whose channel\nwas left, or whose content retention removed, is absent."
+        },
+        "message": {
+          "description": "Message token.",
+          "type": "string"
+        },
+        "remind_ms": {
+          "description": "When it reminds this identity, Unix milliseconds by the daemon's\nclock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "saved_ms": {
+          "description": "When it was saved, Unix milliseconds by the daemon's clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "message",
+        "saved_ms",
+        "due"
+      ],
+      "title": "LaterItem",
+      "type": "object"
+    },
+    "LaterList": {
+      "$defs": {
+        "AttachmentRef": {
+          "description": "A content-addressed attachment reference included in a message.",
+          "properties": {
+            "blob": {
+              "description": "Attachment token.",
+              "type": "string"
+            },
+            "media_type": {
+              "description": "Media type supplied by the author.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Suggested name supplied by the author.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "description": "Length in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "blob",
+            "size",
+            "media_type"
+          ],
+          "type": "object"
+        },
+        "Forwarded": {
+          "description": "The message a forward names.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the original.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the original.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel",
+            "message"
+          ],
+          "type": "object"
+        },
+        "LaterItem": {
+          "description": "One message saved for later.",
+          "properties": {
+            "channel": {
+              "description": "Channel token.",
+              "type": "string"
+            },
+            "due": {
+              "description": "Whether the reminder time has passed.",
+              "type": "boolean"
+            },
+            "entry": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Message"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The message, when it is held and readable. A message whose channel\nwas left, or whose content retention removed, is absent."
+            },
+            "message": {
+              "description": "Message token.",
+              "type": "string"
+            },
+            "remind_ms": {
+              "description": "When it reminds this identity, Unix milliseconds by the daemon's\nclock.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "saved_ms": {
+              "description": "When it was saved, Unix milliseconds by the daemon's clock.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "saved_ms",
+            "due"
+          ],
+          "type": "object"
+        },
+        "Message": {
+          "description": "One entry. Text written by other parties is untrusted input.",
+          "properties": {
+            "addressed": {
+              "description": "Whether the entry addresses this identity.",
+              "type": "boolean"
+            },
+            "attachments": {
+              "description": "Verified metadata references signed in the entry.",
+              "items": {
+                "$ref": "#/$defs/AttachmentRef"
+              },
+              "type": "array"
+            },
+            "author": {
+              "description": "Author identity.",
+              "type": "string"
+            },
+            "author_kind": {
+              "description": "`human` or `agent` as the owner asserts; absent where no delegation\nis recorded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "forwarded": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Forwarded"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a `forward`, the message it forwards, whose text is not copied."
+            },
+            "hops": {
+              "description": "Length of the chain of agent-authored replies ending at this entry.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "Message token.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "type": "string"
+            },
+            "mentions": {
+              "description": "Identities the entry addresses by key.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "owner": {
+              "description": "Key accountable for the author: the root of the delegation recorded\nwhen the author was admitted, else the author itself.",
+              "type": "string"
+            },
+            "position": {
+              "description": "Read position: pass it as `after` or to `message_ack`.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "refers_to": {
+              "description": "Message a `chat` replies to, the task of a task entry, or the\ncontract, request, or grant a contract entry concerns.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sub": {
+              "description": "Sub-channel of this entry, or the sub-channel cited by a mention notice.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "description": "Text of the entry. For `membership`, `card`, and `contract` a\ndescription generated by the daemon.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote the entry. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "position",
+            "id",
+            "author",
+            "owner",
+            "timestamp_ms",
+            "kind",
+            "text",
+            "mentions",
+            "addressed",
+            "hops"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The messages saved for later.",
+      "properties": {
+        "items": {
+          "description": "The messages, in the order of `message_later`.",
+          "items": {
+            "$ref": "#/$defs/LaterItem"
+          },
+          "type": "array"
+        },
+        "more": {
+          "description": "Whether more are saved than were returned.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
+        "more"
+      ],
+      "title": "LaterList",
+      "type": "object"
+    },
+    "LaterState": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Whether a message is saved for later.",
+      "properties": {
+        "message": {
+          "description": "Message token.",
+          "type": "string"
+        },
+        "remind_ms": {
+          "description": "When it reminds this identity, Unix milliseconds by the daemon's\nclock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "saved": {
+          "description": "Whether the message is on the list.",
+          "type": "boolean"
+        },
+        "saved_ms": {
+          "description": "When it was saved, Unix milliseconds by the daemon's clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "message",
+        "saved"
+      ],
+      "title": "LaterState",
       "type": "object"
     },
     "Member": {
@@ -4051,6 +4731,24 @@ source: crates/cli/tests/cli.rs
             "media_type"
           ],
           "type": "object"
+        },
+        "Forwarded": {
+          "description": "The message a forward names.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the original.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the original.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel",
+            "message"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4078,6 +4776,17 @@ source: crates/cli/tests/cli.rs
             "null"
           ]
         },
+        "forwarded": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Forwarded"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a `forward`, the message it forwards, whose text is not copied."
+        },
         "hops": {
           "description": "Length of the chain of agent-authored replies ending at this entry.",
           "format": "uint8",
@@ -4090,7 +4799,7 @@ source: crates/cli/tests/cli.rs
           "type": "string"
         },
         "kind": {
-          "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+          "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
           "type": "string"
         },
         "mentions": {
@@ -4209,6 +4918,24 @@ source: crates/cli/tests/cli.rs
           ],
           "type": "object"
         },
+        "Forwarded": {
+          "description": "The message a forward names.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the original.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the original.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel",
+            "message"
+          ],
+          "type": "object"
+        },
         "HistoryPage": {
           "description": "A page of recent entries in a single stream.",
           "properties": {
@@ -4262,6 +4989,17 @@ source: crates/cli/tests/cli.rs
                 "null"
               ]
             },
+            "forwarded": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Forwarded"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a `forward`, the message it forwards, whose text is not copied."
+            },
             "hops": {
               "description": "Length of the chain of agent-authored replies ending at this entry.",
               "format": "uint8",
@@ -4274,7 +5012,7 @@ source: crates/cli/tests/cli.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
               "type": "string"
             },
             "mentions": {
@@ -4366,6 +5104,13 @@ source: crates/cli/tests/cli.rs
                 "string",
                 "null"
               ]
+            },
+            "watched": {
+              "description": "Whether the replies of the message's thread address this identity.\nAbsent in a direct channel, which has no thread watching, and for an\nentry other than a message, such as a membership change. A list of\nactivity leaves out a message without replies, thread, or reactions\nthat is not watched.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
@@ -4444,6 +5189,24 @@ source: crates/cli/tests/cli.rs
           ],
           "type": "object"
         },
+        "Forwarded": {
+          "description": "The message a forward names.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the original.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the original.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel",
+            "message"
+          ],
+          "type": "object"
+        },
         "Message": {
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
@@ -4469,6 +5232,17 @@ source: crates/cli/tests/cli.rs
                 "null"
               ]
             },
+            "forwarded": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Forwarded"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a `forward`, the message it forwards, whose text is not copied."
+            },
             "hops": {
               "description": "Length of the chain of agent-authored replies ending at this entry.",
               "format": "uint8",
@@ -4481,7 +5255,7 @@ source: crates/cli/tests/cli.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
               "type": "string"
             },
             "mentions": {
@@ -5450,6 +6224,24 @@ source: crates/cli/tests/cli.rs
           ],
           "type": "object"
         },
+        "Forwarded": {
+          "description": "The message a forward names.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the original.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the original.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel",
+            "message"
+          ],
+          "type": "object"
+        },
         "Message": {
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
@@ -5475,6 +6267,17 @@ source: crates/cli/tests/cli.rs
                 "null"
               ]
             },
+            "forwarded": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Forwarded"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a `forward`, the message it forwards, whose text is not copied."
+            },
             "hops": {
               "description": "Length of the chain of agent-authored replies ending at this entry.",
               "format": "uint8",
@@ -5487,7 +6290,7 @@ source: crates/cli/tests/cli.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
               "type": "string"
             },
             "mentions": {
@@ -5698,6 +6501,24 @@ source: crates/cli/tests/cli.rs
           ],
           "type": "object"
         },
+        "Forwarded": {
+          "description": "The message a forward names.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the original.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the original.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel",
+            "message"
+          ],
+          "type": "object"
+        },
         "Message": {
           "description": "One entry. Text written by other parties is untrusted input.",
           "properties": {
@@ -5723,6 +6544,17 @@ source: crates/cli/tests/cli.rs
                 "null"
               ]
             },
+            "forwarded": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Forwarded"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a `forward`, the message it forwards, whose text is not copied."
+            },
             "hops": {
               "description": "Length of the chain of agent-authored replies ending at this entry.",
               "format": "uint8",
@@ -5735,7 +6567,7 @@ source: crates/cli/tests/cli.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
               "type": "string"
             },
             "mentions": {
@@ -5825,6 +6657,13 @@ source: crates/cli/tests/cli.rs
               "description": "Thread root token if this is a reply.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "watched": {
+              "description": "Whether the replies of the message's thread address this identity.\nAbsent in a direct channel, which has no thread watching, and for an\nentry other than a message, such as a membership change. A list of\nactivity leaves out a message without replies, thread, or reactions\nthat is not watched.",
+              "type": [
+                "boolean",
                 "null"
               ]
             }
@@ -5976,6 +6815,24 @@ source: crates/cli/tests/cli.rs
           ],
           "type": "object"
         },
+        "Forwarded": {
+          "description": "The message a forward names.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the original.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the original.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "channel",
+            "message"
+          ],
+          "type": "object"
+        },
         "HistoryPage": {
           "description": "A page of recent entries in a single stream.",
           "properties": {
@@ -6029,6 +6886,17 @@ source: crates/cli/tests/cli.rs
                 "null"
               ]
             },
+            "forwarded": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Forwarded"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a `forward`, the message it forwards, whose text is not copied."
+            },
             "hops": {
               "description": "Length of the chain of agent-authored replies ending at this entry.",
               "format": "uint8",
@@ -6041,7 +6909,7 @@ source: crates/cli/tests/cli.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
+              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
               "type": "string"
             },
             "mentions": {
@@ -6131,6 +6999,13 @@ source: crates/cli/tests/cli.rs
               "description": "Thread root token if this is a reply.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "watched": {
+              "description": "Whether the replies of the message's thread address this identity.\nAbsent in a direct channel, which has no thread watching, and for an\nentry other than a message, such as a membership change. A list of\nactivity leaves out a message without replies, thread, or reactions\nthat is not watched.",
+              "type": [
+                "boolean",
                 "null"
               ]
             }

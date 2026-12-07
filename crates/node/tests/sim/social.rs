@@ -201,3 +201,154 @@ fn an_identity_s_own_entries_are_never_unread_to_it() {
     // The reviewer counts the author's message and not its own.
     assert!(world.node(b).unread(reviewer, &channel) >= 1);
 }
+
+#[test]
+fn marking_a_message_unread_moves_the_cursor_back_to_just_before_it() {
+    let mut world = World::new(723);
+    let (channel, parties) = shared_channel(&mut world, &["author", "reader"]);
+    let [(a, author), (b, reader)] = parties.as_slice() else {
+        unreachable!();
+    };
+    let sent: Vec<MsgId> = ["one", "two", "three"]
+        .iter()
+        .map(|text| world.say(a, author, &channel, text))
+        .collect();
+    world.settle();
+    // The messages by read position, which is the order of receipt.
+    let held = |world: &mut World, after: u64| -> Vec<(u64, MsgId)> {
+        world
+            .node(b)
+            .read(reader, &channel, after, usize::MAX)
+            .unwrap()
+            .into_iter()
+            .filter(|item| sent.contains(&item.id))
+            .map(|item| (item.position, item.id))
+            .collect()
+    };
+    let messages = held(&mut world, 0);
+    assert_eq!(messages.len(), 3);
+    let last = messages[2].0;
+    world.node(b).ack(reader, &channel, last);
+    assert_eq!(world.node(b).unread(reader, &channel), 0);
+
+    let (second, target) = messages[1].clone();
+    assert_eq!(
+        world
+            .node(b)
+            .mark_unread(reader, &channel, &target)
+            .unwrap(),
+        Some((None, second - 1))
+    );
+    assert_eq!(world.node(b).cursor(reader, &channel), second - 1);
+    assert_eq!(held(&mut world, second - 1), messages[1..]);
+
+    // A message after the cursor leaves it in place.
+    assert_eq!(
+        world
+            .node(b)
+            .mark_unread(reader, &channel, &messages[2].1)
+            .unwrap(),
+        Some((None, second - 1))
+    );
+    // A message of another channel changes nothing.
+    let other = world
+        .node(b)
+        .create_channel(reader, "other", &[], idem(760), NOW)
+        .unwrap();
+    let elsewhere = world.say(b, reader, &other, "elsewhere");
+    assert_eq!(
+        world
+            .node(b)
+            .mark_unread(reader, &channel, &elsewhere)
+            .unwrap(),
+        None
+    );
+    assert_eq!(world.node(b).cursor(reader, &channel), second - 1);
+
+    // Acknowledging moves it forward again.
+    world.node(b).ack(reader, &channel, last);
+    assert_eq!(world.node(b).unread(reader, &channel), 0);
+}
+
+#[test]
+fn a_forward_names_its_original_and_reveals_it_only_to_readers_of_its_channel() {
+    let mut world = World::new(724);
+    let (room, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let [(a, alice), (b, bob)] = parties.as_slice() else {
+        unreachable!();
+    };
+    let secret = world
+        .node(a)
+        .create_channel(alice, "secret", &[], idem(770), NOW)
+        .unwrap();
+    let plan = world.say(a, alice, &secret, "the plan");
+    let forward = |world: &mut World, message: &MsgId| {
+        world.node(a).forward(
+            alice,
+            &room,
+            None,
+            &secret,
+            message.clone(),
+            Content::text("fyi"),
+            idem(771),
+            NOW,
+        )
+    };
+    let sent = forward(&mut world, &plan).unwrap();
+    // A retry with the same key writes once.
+    assert_eq!(forward(&mut world, &plan).unwrap(), sent);
+    world.settle();
+
+    let received = world
+        .node(b)
+        .read(bob, &room, 0, usize::MAX)
+        .unwrap()
+        .into_iter()
+        .find(|item| item.id == sent)
+        .unwrap();
+    assert_eq!(received.envelope.version, airc_proto::FORWARD_VERSION);
+    assert_eq!(
+        received.body,
+        Body::Forward {
+            channel: secret.clone(),
+            message: plan.clone(),
+            content: Content::text("fyi"),
+        }
+    );
+    // Bob holds the reference and nothing of the original.
+    assert!(world.node(b).message_position(bob, &secret, &plan).is_err());
+    assert!(
+        world
+            .node(a)
+            .message_position(alice, &secret, &plan)
+            .unwrap()
+            .is_some()
+    );
+
+    // Only a message the forwarder can read is forwarded.
+    let unknown = world.node(b).forward(
+        bob,
+        &room,
+        None,
+        &secret,
+        plan.clone(),
+        Content::text(""),
+        idem(772),
+        NOW,
+    );
+    assert!(unknown.is_err());
+    let membership = world.node(a).read(alice, &room, 0, 1).unwrap().remove(0).id;
+    assert!(matches!(
+        world.node(a).forward(
+            alice,
+            &secret,
+            None,
+            &room,
+            membership,
+            Content::text(""),
+            idem(773),
+            NOW,
+        ),
+        Err(airc_node::Error::UnknownMessage)
+    ));
+}

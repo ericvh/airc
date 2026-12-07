@@ -131,9 +131,15 @@ pub(crate) fn utc(ms: u64) -> String {
 pub(crate) fn message_line(message: &api::Message) -> String {
     use std::fmt::Write as _;
     let marker = if message.addressed { " @you" } else { "" };
-    let text = match message.kind.as_str() {
-        "chat" => printable(&message.text),
-        kind => format!("[{kind}] {}", printable(&message.text)),
+    let text = match (message.kind.as_str(), &message.forwarded) {
+        ("chat", _) => printable(&message.text),
+        (_, Some(original)) => format!(
+            "[forward of {} in {}] {}",
+            original.message,
+            original.channel,
+            printable(&message.text)
+        ),
+        (kind, None) => format!("[{kind}] {}", printable(&message.text)),
     };
     let mut line = format!(
         "{:>5}  {}  {}{marker}  {text}",

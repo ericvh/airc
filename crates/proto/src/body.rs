@@ -632,6 +632,18 @@ pub enum Body {
     },
     /// Sets or clears the author's status in this channel.
     Status(Status),
+    /// Shares a message of this or another channel here, with a comment.
+    /// The forward carries the reference only: a reader that can read the
+    /// original shows it, any other sees that it cannot. Carried in an
+    /// envelope of [`crate::FORWARD_VERSION`].
+    Forward {
+        /// Channel of the forwarded message.
+        channel: ChannelId,
+        /// The forwarded message.
+        message: MsgId,
+        /// The author's comment. Its text may be empty.
+        content: Content,
+    },
 }
 
 impl Body {
@@ -646,6 +658,7 @@ impl Body {
             Body::SubMention { source, .. } => Some(source),
             Body::Reaction { target, .. } => Some(target),
             Body::Request { .. }
+            | Body::Forward { .. }
             | Body::BlobChunk(_)
             | Body::Quorum(_)
             | Body::Subchannel(_)
@@ -681,8 +694,17 @@ impl Body {
             Self::Chat { content, .. }
             | Self::Request { content, .. }
             | Self::Progress { content, .. }
-            | Self::Result { content, .. } => Some(content),
+            | Self::Result { content, .. }
+            | Self::Forward { content, .. } => Some(content),
             _ => None,
+        }
+    }
+
+    /// The envelope version that carries this body, sealed or not.
+    pub fn version(&self) -> u8 {
+        match self {
+            Self::Forward { .. } => crate::FORWARD_VERSION,
+            _ => crate::PROTOCOL_VERSION,
         }
     }
 
@@ -749,6 +771,17 @@ impl Body {
             Self::Chat {
                 reply_to: Some(id), ..
             } => check_ref(id, suite)?,
+            Self::Forward {
+                channel: source,
+                message,
+                ..
+            } => {
+                if message.0.suite != source.suite() {
+                    return Err(Error::Invalid(
+                        "forwarded message is not of its channel's suite",
+                    ));
+                }
+            }
             Self::Reaction { target, emoji, .. } => {
                 check_ref(target, suite)?;
                 if !crate::is_reaction_emoji(emoji) {

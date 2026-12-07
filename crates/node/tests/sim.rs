@@ -386,6 +386,19 @@ fn replies_address_the_identities_that_watch_their_thread() {
         world.node(&b).thread_choices(&bob, &channel),
         [(root.clone(), false)].into_iter().collect()
     );
+    // The activity of every message of the thread carries the state of
+    // the reader's watch.
+    let watched = |world: &mut World, peer: &PeerId, me: &PublicKey| -> Vec<Option<bool>> {
+        world
+            .node(peer)
+            .activity(me, &channel, None, &[root.clone(), third.clone()])
+            .unwrap()
+            .into_iter()
+            .map(|activity| activity.watched)
+            .collect()
+    };
+    assert_eq!(watched(&mut world, &b, &bob), [Some(false), Some(false)]);
+    assert_eq!(watched(&mut world, &d, &dave), [Some(true), Some(true)]);
 
     // Clearing the choice restores the default.
     let watch = world
@@ -472,8 +485,14 @@ fn direct_messages_reach_only_the_two_members() {
     assert!(matches!(received[0].body, Body::Acl(AclOp::Rekey(_))) && !received[0].addressed);
     assert_eq!(
         (received[1].id.clone(), received[1].addressed),
-        (first, true)
+        (first.clone(), true)
     );
+    // A direct channel has no thread watching.
+    let activity = world
+        .node(&b)
+        .activity(&bob, &channel, None, std::slice::from_ref(&first))
+        .unwrap();
+    assert_eq!(activity[0].watched, None);
     assert_eq!(world.node(&c).channels().count(), 0);
 }
 

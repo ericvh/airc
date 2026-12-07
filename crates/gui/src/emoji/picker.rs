@@ -444,7 +444,7 @@ mod tests {
                 },
                 |ui| {
                     CentralPanel::default().show(ui, |ui| {
-                        picked = show(&super::super::add(ui, id));
+                        picked = show(&super::super::add(ui, id, "Add reaction"));
                     });
                 },
             );

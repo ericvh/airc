@@ -303,8 +303,10 @@ const TOOLS: &[Tool] = &[
         true,
         Effect::Reads,
         "Unread entries that address this identity in any channel: mentions and direct \
-         messages. Returns at once when there are some, otherwise when one arrives or \
-         `wait_ms` (at most 300000) passes. Moves no cursor: `ack` the entries handled.",
+         messages, and in `reminders` the messages saved for later whose reminder is due. \
+         Returns at once when there are some, otherwise when one arrives, a reminder falls \
+         due, or `wait_ms` (at most 300000) passes. Moves no cursor: `ack` the entries \
+         handled, and change or remove a reminder with `save`.",
     ),
     tool(
         "mentions",
@@ -321,12 +323,37 @@ const TOOLS: &[Tool] = &[
         "Marks an individual mention seen without advancing a read cursor.",
     ),
     tool(
+        "save",
+        "message_save",
+        false,
+        Effect::Cursor,
+        "Saves a readable message for later, with a reminder at `remind_ms` (Unix milliseconds) \
+         or without, or takes it off the list with `remove`. Saving again replaces the reminder. \
+         A due reminder is returned by `wait` until it is changed or removed. Writes no entry.",
+    ),
+    tool(
+        "later",
+        "message_later",
+        true,
+        Effect::Reads,
+        "Lists the messages saved for later, due reminders first, with each message when it is held.",
+    ),
+    tool(
         "send",
         "message_send",
         false,
         Effect::Writes,
         "Posts a chat entry to a channel or its `sub` stream. `mentions` address identities; `reply_to` names the \
          entry answered.",
+    ),
+    tool(
+        "forward",
+        "message_forward",
+        false,
+        Effect::Writes,
+        "Forwards a readable message of `from` to a channel or its `sub` stream, with `text` as an \
+         optional comment. The forward names the original and does not copy it: members who \
+         cannot read `from` see only that a message was forwarded.",
     ),
     tool(
         "attach",

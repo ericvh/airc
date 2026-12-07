@@ -1137,6 +1137,28 @@ pub(crate) enum MessageCommand {
         #[command(flatten)]
         idem: Idem,
     },
+    /// Forward a message of this channel or another, with an optional
+    /// comment. Readers who cannot read the original's channel see only
+    /// that a message was forwarded.
+    Forward {
+        /// Channel token or name to forward to.
+        channel: String,
+        /// Channel token or name of the message forwarded.
+        from: String,
+        /// Token of the message forwarded.
+        message: String,
+        /// Comment. '-' reads it from stdin.
+        #[arg(default_value = "")]
+        text: String,
+        /// Sub-channel announcement token to forward to.
+        #[arg(long, value_name = "SUBCHANNEL")]
+        sub: Option<String>,
+        /// Identity key the comment addresses. Repeatable.
+        #[arg(long, value_name = "IDENTITY")]
+        mention: Vec<String>,
+        #[command(flatten)]
+        idem: Idem,
+    },
     /// Send a direct message.
     Dm {
         /// Contact token of the recipient.
@@ -1315,6 +1337,34 @@ pub(crate) enum MessageCommand {
         sub: Option<String>,
         /// Position to move to.
         position: u64,
+    },
+    /// Move the read cursor back to just before a message, so that it and
+    /// the entries after it are unread.
+    Unread {
+        /// Channel token or name.
+        channel: String,
+        /// Message token.
+        message: String,
+    },
+    /// Save a message for later, with a reminder or without, or take it off
+    /// the list. Saving again replaces the reminder.
+    Save {
+        /// Channel token or name.
+        channel: String,
+        /// Message token.
+        message: String,
+        /// Seconds from now when the reminder is due.
+        #[arg(long, value_name = "SECONDS", conflicts_with = "remove")]
+        remind_in: Option<u64>,
+        /// Take the message off the list.
+        #[arg(long)]
+        remove: bool,
+    },
+    /// List the messages saved for later: due reminders first.
+    Later {
+        /// Largest number to list, 1 to 100.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
     },
 }
 

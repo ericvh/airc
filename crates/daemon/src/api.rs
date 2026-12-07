@@ -383,6 +383,32 @@ pub enum Request {
         #[serde(default)]
         idem: Option<String>,
     },
+    /// Forwards a readable message with content, of this channel or of
+    /// another, with an optional comment. The forward names the original
+    /// and does not copy it: a reader that cannot read the original's
+    /// channel sees only that a message was forwarded. It is carried in an
+    /// envelope of version 16, which builds that read only version 15
+    /// refuse. Result: [`Written`].
+    MessageForward {
+        /// The channel to forward to.
+        channel: String,
+        /// Sub-channel announcement token. Absent for the main channel.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub: Option<String>,
+        /// Channel of the message forwarded.
+        from: String,
+        /// Token of the message forwarded.
+        message: String,
+        /// The comment.
+        #[serde(default)]
+        text: String,
+        /// Identities the comment addresses.
+        #[serde(default)]
+        mentions: Vec<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
     /// Publishes a message with a content-addressed attachment. Result: [`Written`].
     MessageAttach {
         /// Channel token.
@@ -562,7 +588,10 @@ pub enum Request {
     },
     /// Returns the unread entries that address this identity, in every
     /// channel: mentions of it, of its owner, or of everyone, and direct
-    /// messages. Result: `{"items":[Addressed]}`.
+    /// messages. Reminders of messages saved for later that are due come
+    /// in `reminders`, until they are changed or taken off the list.
+    /// Result: `{"items":[Addressed], "reminders":[LaterItem]}`, without
+    /// `reminders` when none is due.
     MessageWait {
         /// When there is none, wait up to this long for one.
         #[serde(default)]
@@ -916,6 +945,41 @@ pub enum Request {
         /// Position to move to. A position behind the cursor is ignored.
         position: u64,
     },
+    /// Moves the read cursor back to just before a message, in the stream
+    /// that holds it, so that the message and the entries after it are
+    /// unread. A cursor already before the message stays. Result:
+    /// `{"cursor":…}`, with `"sub"` when the message is in a sub-channel.
+    MessageUnread {
+        /// The channel.
+        channel: String,
+        /// Message token.
+        message: String,
+    },
+    /// Saves a readable message for later, with a reminder or without, or
+    /// takes it off the list. Writes no entry, so other members do not
+    /// learn it. Saving a saved message keeps the time it was first saved
+    /// and replaces its reminder. Result: [`LaterState`].
+    MessageSave {
+        /// The channel.
+        channel: String,
+        /// Message token.
+        message: String,
+        /// When to remind, Unix milliseconds by the daemon's clock. Absent:
+        /// no reminder, and one set before is cleared.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remind_ms: Option<u64>,
+        /// Take the message off the list instead.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
+    },
+    /// The messages saved for later: reminders that are due first, then
+    /// those that are not, by time, then the rest, the most recently saved
+    /// first. Result: [`LaterList`].
+    MessageLater {
+        /// At most this many, 1 to 100. Default 100.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
     /// Creates a sub-identity of the acting identity, held by this daemon,
     /// and admits it to a channel the acting identity is a member of.
     /// Result: [`Sub`].
@@ -1184,6 +1248,13 @@ pub struct MessageActivity {
     pub participants: Vec<String>,
     /// Present emoji reactions.
     pub reactions: Vec<EmojiReaction>,
+    /// Whether the replies of the message's thread address this identity.
+    /// Absent in a direct channel, which has no thread watching, and for an
+    /// entry other than a message, such as a membership change. A list of
+    /// activity leaves out a message without replies, thread, or reactions
+    /// that is not watched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watched: Option<bool>,
 }
 
 /// One emoji's current reaction count.
@@ -1280,6 +1351,48 @@ pub struct SearchHit {
     pub timestamp_ms: u64,
     /// Excerpt of the untrusted message text surrounding the match.
     pub preview: String,
+}
+
+/// Whether a message is saved for later.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LaterState {
+    /// Message token.
+    pub message: String,
+    /// Whether the message is on the list.
+    pub saved: bool,
+    /// When it was saved, Unix milliseconds by the daemon's clock.
+    pub saved_ms: Option<u64>,
+    /// When it reminds this identity, Unix milliseconds by the daemon's
+    /// clock.
+    pub remind_ms: Option<u64>,
+}
+
+/// One message saved for later.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LaterItem {
+    /// Channel token.
+    pub channel: String,
+    /// Message token.
+    pub message: String,
+    /// When it was saved, Unix milliseconds by the daemon's clock.
+    pub saved_ms: u64,
+    /// When it reminds this identity, Unix milliseconds by the daemon's
+    /// clock.
+    pub remind_ms: Option<u64>,
+    /// Whether the reminder time has passed.
+    pub due: bool,
+    /// The message, when it is held and readable. A message whose channel
+    /// was left, or whose content retention removed, is absent.
+    pub entry: Option<Message>,
+}
+
+/// The messages saved for later.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LaterList {
+    /// The messages, in the order of `message_later`.
+    pub items: Vec<LaterItem>,
+    /// Whether more are saved than were returned.
+    pub more: bool,
 }
 
 /// Unread group mentions. A sub-channel mention is represented once, by its notice.
@@ -1528,7 +1641,7 @@ pub struct Message {
     pub author_kind: Option<String>,
     /// The author's clock when it wrote the entry. Not trusted.
     pub timestamp_ms: u64,
-    /// `chat`, `request`, `progress`, `result`, `cancel`, `card`,
+    /// `chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,
     /// `membership`, `contract`, `subchannel`, or `sub_mention`.
     pub kind: String,
     /// Text of the entry. For `membership`, `card`, and `contract` a
@@ -1542,10 +1655,22 @@ pub struct Message {
     /// Verified metadata references signed in the entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentRef>,
+    /// For a `forward`, the message it forwards, whose text is not copied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwarded: Option<Forwarded>,
     /// Whether the entry addresses this identity.
     pub addressed: bool,
     /// Length of the chain of agent-authored replies ending at this entry.
     pub hops: u8,
+}
+
+/// The message a forward names.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Forwarded {
+    /// Channel token of the original.
+    pub channel: String,
+    /// Message token of the original.
+    pub message: String,
 }
 
 /// A content-addressed attachment reference included in a message.
@@ -1814,6 +1939,7 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("subchannel_subscriptions", "Subscriptions"),
     ("message_send", "Written"),
     ("message_attach", "Written"),
+    ("message_forward", "Written"),
     ("attachment_get", "AttachmentData"),
     ("message_dm", "Written"),
     ("message_fetch", "Message"),
@@ -1825,10 +1951,16 @@ pub const RESULTS: &[(&str, &str)] = &[
     ("message_react", "Written"),
     ("message_search", "SearchResults"),
     ("message_context", "MessageContext"),
-    ("message_wait", "{items: [Addressed]}"),
+    (
+        "message_wait",
+        "{items: [Addressed], reminders?: [LaterItem]}",
+    ),
     ("message_mentions", "MentionResults"),
     ("message_mention_read", "{}"),
     ("message_ack", "{cursor: integer}"),
+    ("message_unread", "{cursor: integer, sub?: string}"),
+    ("message_save", "LaterState"),
+    ("message_later", "LaterList"),
     ("task_request", "Written"),
     ("task_progress", "Written"),
     ("task_result", "Written"),
@@ -1893,6 +2025,9 @@ pub fn schema() -> serde_json::Value {
             "TimelinePage": schema_for!(TimelinePage),
             "ThreadPage": schema_for!(ThreadPage),
             "ThreadWatch": schema_for!(ThreadWatch),
+            "LaterState": schema_for!(LaterState),
+            "LaterList": schema_for!(LaterList),
+            "LaterItem": schema_for!(LaterItem),
             "SearchResults": schema_for!(SearchResults),
             "MessageContext": schema_for!(MessageContext),
             "MentionResults": schema_for!(MentionResults),

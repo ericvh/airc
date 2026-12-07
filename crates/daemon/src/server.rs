@@ -24,7 +24,9 @@ use crate::state::{self, IssuedInvite, Journal, Keys, Paths, Profile, Saved, Sub
 use crate::text;
 
 mod attachments;
+mod cursors;
 mod history;
+mod later;
 mod mentions;
 mod peers;
 mod profile;
@@ -239,6 +241,7 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::SubchannelSubscriptions { channel }
         | Request::MessageSend { channel, .. }
         | Request::MessageAttach { channel, .. }
+        | Request::MessageForward { channel, .. }
         | Request::AttachmentGet { channel, .. }
         | Request::MessageFetch { channel, .. }
         | Request::MessageRead { channel, .. }
@@ -274,6 +277,8 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::QuorumPropose { channel, .. }
         | Request::QuorumAck { channel, .. }
         | Request::MessageAck { channel, .. }
+        | Request::MessageUnread { channel, .. }
+        | Request::MessageSave { channel, .. }
         | Request::SubCreate { channel, .. }
         | Request::SubRenew { channel, .. } => Some(channel),
         Request::Status
@@ -292,6 +297,7 @@ fn channel_argument(request: &mut Request) -> Option<&mut String> {
         | Request::MessageSearch { .. }
         | Request::MessageWait { .. }
         | Request::MessageMentions { .. }
+        | Request::MessageLater { .. }
         | Request::ProfileGet
         | Request::ProfileSet { .. }
         | Request::ProfileStatus { .. }
@@ -305,6 +311,8 @@ fn changes_local_state(request: &Request) -> bool {
     matches!(
         request,
         Request::MessageAck { .. }
+            | Request::MessageUnread { .. }
+            | Request::MessageSave { .. }
             | Request::MessageMentionRead { .. }
             | Request::MessageWatch { .. }
             | Request::ChannelJoin { .. }
@@ -504,6 +512,15 @@ fn message_out(item: &Item) -> api::Message {
                 .map(attachments::reference_out)
                 .collect()
         }),
+        forwarded: match &item.body {
+            Body::Forward {
+                channel, message, ..
+            } => Some(api::Forwarded {
+                channel: text::channel(channel),
+                message: text::message(message),
+            }),
+            _ => None,
+        },
         addressed: item.addressed,
         hops: item.hops,
     }
@@ -525,6 +542,7 @@ fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) 
             reply_to,
         } => content("chat", c, reply_to.as_ref()),
         Body::Request { content: c, .. } => content("request", c, None),
+        Body::Forward { content: c, .. } => content("forward", c, None),
         Body::Progress { task, content: c } => content("progress", c, Some(task)),
         Body::Result {
             task, content: c, ..
@@ -1155,36 +1173,6 @@ impl Shared {
         Self::written(&written, id)
     }
 
-    fn ack(
-        &self,
-        core: &mut Core,
-        id: &ChannelId,
-        sub: Option<&MsgId>,
-        position: u64,
-    ) -> Result<u64, api::Error> {
-        core.node.ack_in(&self.me, id, sub, position);
-        let cursor = core.node.cursor_in(&self.me, id, sub);
-        let channel = text::channel(id);
-        let acting = self.sub_token();
-        let (cursors, sub_cursors, mention_reads) = core.saved.reads_mut(acting.as_deref());
-        if let Some(sub) = sub {
-            sub_cursors
-                .entry(channel)
-                .or_default()
-                .insert(text::message(sub), cursor);
-        } else {
-            if let Some(seen) = mention_reads.get_mut(&channel) {
-                seen.retain(|_, position| *position > cursor);
-                if seen.is_empty() {
-                    mention_reads.remove(&channel);
-                }
-            }
-            cursors.insert(channel, cursor);
-        }
-        core.saved.store(&self.paths)?;
-        Ok(cursor)
-    }
-
     fn edit_subchannel(
         &self,
         channel_token: &str,
@@ -1698,6 +1686,33 @@ impl Shared {
                 )?;
                 Self::written(&written, &id)
             }
+            Request::MessageForward {
+                channel: token,
+                sub,
+                from,
+                message: original,
+                text: body,
+                mentions,
+                idem: key,
+            } => {
+                let id = channel(&token)?;
+                let sub = sub.as_deref().map(message).transpose()?;
+                let source = channel(&from)?;
+                let original = message(&original)?;
+                let content = content(body, &mentions)?;
+                let key = idem(key.as_deref())?;
+                let written = self.core().node.forward(
+                    me,
+                    &id,
+                    sub.as_ref(),
+                    &source,
+                    original,
+                    content,
+                    key,
+                    now(),
+                )?;
+                Self::written(&written, &id)
+            }
             Request::MessageDm {
                 contact: to,
                 text: body,
@@ -1841,6 +1856,13 @@ impl Shared {
                 message: target,
                 watch,
             } => self.watch(&channel(&token)?, &message(&target)?, watch),
+            Request::MessageSave {
+                channel: token,
+                message: target,
+                remind_ms,
+                remove,
+            } => self.save_for_later(&channel(&token)?, &message(&target)?, remind_ms, remove),
+            Request::MessageLater { limit } => self.later(limit),
             Request::MessageReact {
                 channel: token,
                 message: target,
@@ -1893,18 +1915,30 @@ impl Shared {
                     let wake = {
                         let mut core = self.core();
                         let items = self.addressed(&mut core, limit, &mut scan, false);
+                        let at = now();
+                        let reminders = self.due_reminders(&mut core, at);
+                        let after = |due_ms: u64| {
+                            Instant::now() + Duration::from_millis(due_ms.saturating_sub(at))
+                        };
                         // A sub-identity is told once, when it asks, that
                         // little of its lifetime is left.
-                        let wake = match self.expiring(&mut core) {
+                        let mut wake = match self.expiring(&mut core) {
                             Ok(Some(sub)) => {
-                                return Ok(json!({ "items": items, "expiring": sub }));
+                                let mut out = json!({ "items": items, "expiring": sub });
+                                if !reminders.is_empty() {
+                                    out["reminders"] = json!(reminders);
+                                }
+                                return Ok(out);
                             }
                             Ok(None) => deadline,
-                            Err(due_ms) => deadline.min(
-                                Instant::now()
-                                    + Duration::from_millis(due_ms.saturating_sub(now())),
-                            ),
+                            Err(due_ms) => deadline.min(after(due_ms)),
                         };
+                        if let Some(due_ms) = self.next_reminder(&core, at) {
+                            wake = wake.min(after(due_ms));
+                        }
+                        if !reminders.is_empty() {
+                            return Ok(json!({ "items": items, "reminders": reminders }));
+                        }
                         if !items.is_empty() || Instant::now() >= deadline {
                             return Ok(json!({ "items": items }));
                         }
@@ -2161,6 +2195,10 @@ impl Shared {
                 let cursor = self.ack(&mut core, &id, sub.as_ref(), position)?;
                 Ok(json!({ "cursor": cursor }))
             }
+            Request::MessageUnread {
+                channel: token,
+                message: target,
+            } => self.unread(&channel(&token)?, &message(&target)?),
         }
     }
 

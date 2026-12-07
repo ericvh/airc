@@ -48,6 +48,45 @@ pub(crate) enum Content {
         body: String,
     },
     Message(Message),
+    Forward(ForwardForm),
+}
+
+/// Where to forward a message, and the comment that goes with it.
+pub(crate) struct ForwardForm {
+    /// Channel of the message forwarded.
+    from: String,
+    /// The message forwarded.
+    message: String,
+    /// The conversations it can go to: channel token and title.
+    choices: Vec<(String, String)>,
+    /// The index of the chosen conversation in `choices`.
+    to: Option<usize>,
+    text: String,
+}
+
+impl ForwardForm {
+    pub fn new(from: String, message: String, choices: Vec<(String, String)>) -> Self {
+        Self {
+            from,
+            message,
+            choices,
+            to: None,
+            text: String::new(),
+        }
+    }
+
+    fn request(&self) -> Option<Request> {
+        let (channel, _) = self.choices.get(self.to?)?;
+        Some(Request::MessageForward {
+            channel: channel.clone(),
+            sub: None,
+            from: self.from.clone(),
+            message: self.message.clone(),
+            text: self.text.trim().to_owned(),
+            mentions: Vec::new(),
+            idem: None,
+        })
+    }
 }
 
 pub(crate) enum SubEdit {
@@ -83,6 +122,7 @@ impl Content {
             Self::Revoke { .. } => "Remove a member",
             Self::Info { title, .. } => title,
             Self::Message(_) => "Message details",
+            Self::Forward(_) => "Forward message",
         }
     }
 }
@@ -583,6 +623,28 @@ impl Dialog {
                 self.details.show(ui, message);
                 return None;
             }
+            Content::Forward(form) => {
+                ui.label("To");
+                let chosen = form
+                    .to
+                    .and_then(|index| form.choices.get(index))
+                    .map_or("Choose a conversation", |(_, title)| title.as_str());
+                egui::ComboBox::from_id_salt("forward-to")
+                    .width(ui.available_width())
+                    .selected_text(chosen)
+                    .show_ui(ui, |ui| {
+                        for (index, (_, title)) in form.choices.iter().enumerate() {
+                            ui.selectable_value(&mut form.to, Some(index), title);
+                        }
+                    });
+                ui.label("Comment (optional)");
+                multiline(ui, &mut form.text, "Add a message");
+                ui.label(caption(
+                    "The forward names the original and does not copy it. Members who cannot \
+                     read its conversation see only that a message was forwarded.",
+                ));
+                ("Forward", form.request())
+            }
         };
         Some(result)
     }
@@ -662,6 +724,7 @@ impl Retry {
             | Request::SubchannelArchive { idem, .. }
             | Request::SubchannelSubscribe { idem, .. }
             | Request::MessageSend { idem, .. }
+            | Request::MessageForward { idem, .. }
             | Request::MessageDm { idem, .. } => idem,
             _ => return Ok(sent),
         };
