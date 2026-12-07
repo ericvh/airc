@@ -20,7 +20,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 22;
+pub const VERSION: u32 = 23;
 
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
@@ -242,6 +242,9 @@ fn step(
         20 => Ok(()),
         // 22 admits demotion envelopes and the appended checkpoint ACL operation.
         21 => Ok(()),
+        // 23 adds durable migration policies and vote locks. The replica
+        // reader still supports v5 checkpoints and writes v6 at its next checkpoint.
+        22 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }
@@ -254,8 +257,9 @@ pub struct StateAndTail {
     pub records: Vec<Vec<u8>>,
 }
 
-/// Reads current-format checkpoint state and tail in one read-only
-/// transaction. The per-entry checkpoint rows are not loaded.
+/// Reads checkpoint state and tail in one read-only transaction. Journals
+/// that store owner histories (21 and later) share this table layout.
+/// The per-entry checkpoint rows are not loaded.
 pub fn read_state_and_tail(path: &Path) -> Result<StateAndTail, Error> {
     let sqlite = |source| Error::Sqlite {
         path: path.to_owned(),
@@ -270,7 +274,7 @@ pub fn read_state_and_tail(path: &Path) -> Result<StateAndTail, Error> {
     let found = format_version(&transaction)
         .map_err(sqlite)?
         .unwrap_or_default();
-    if found != VERSION {
+    if !(21..=VERSION).contains(&found) {
         return Err(Error::Version {
             path: path.to_owned(),
             found,

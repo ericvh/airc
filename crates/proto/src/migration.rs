@@ -69,6 +69,18 @@ impl MigrationPolicy {
         Ok(policy)
     }
 
+    /// Source channel whose electorate is fixed by this policy.
+    pub fn source(&self) -> &ChannelId {
+        &self.source
+    }
+
+    /// Whether the policy includes the given stable owner.
+    pub fn has_owner(&self, owner: &MigrationOwner) -> bool {
+        self.voters
+            .binary_search_by(|voter| voter.owner.cmp(owner))
+            .is_ok()
+    }
+
     /// Returns the ID to authenticate independently of the proposed cutover.
     pub fn id(&self, registry: &Registry) -> Result<MigrationPolicyId> {
         self.validate(registry)?;
@@ -121,6 +133,16 @@ impl MigrationPolicy {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct MigrationId(pub Digest);
 
+impl MigrationId {
+    /// Checks that the identifier has the source channel's digest suite and size.
+    pub fn validate_source(&self, source: &ChannelId, registry: &Registry) -> Result<()> {
+        if self.0.suite != source.suite() {
+            return Err(Error::Invalid("migration ID uses the wrong suite"));
+        }
+        validate_digest(&self.0, registry)
+    }
+}
+
 /// The signed description of one channel cutover.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct MigrationProposal {
@@ -151,6 +173,20 @@ impl MigrationProposal {
         ))
     }
 
+    /// Resolves the stable owner and statement ID for a local vote. Callers
+    /// can use them to record a durable lock before producing the signature.
+    pub fn validate_voter<'a>(
+        &self,
+        pin: &MigrationPolicyId,
+        policy: &'a MigrationPolicy,
+        authority: &PublicKey,
+        registry: &Registry,
+    ) -> Result<(&'a MigrationOwner, MigrationId)> {
+        let (position, input) = self.vote_input(pin, policy, authority, registry)?;
+        let id = MigrationId(registry.get(self.source.suite())?.hash(&[&input]));
+        Ok((&policy.voters[position].owner, id))
+    }
+
     /// Signs using a pinned voting key. Callers must durably lock the source
     /// and owner to this proposal's ID before releasing a vote.
     pub fn endorse(
@@ -160,23 +196,33 @@ impl MigrationProposal {
         secret: &SecretKey,
         registry: &Registry,
     ) -> Result<MigrationVote> {
+        let suite = registry.get(secret.suite)?;
+        let signer = suite.sig_public(secret)?;
+        let (position, input) = self.vote_input(pin, policy, &signer, registry)?;
+        Ok(MigrationVote {
+            position: u16::try_from(position).expect("bounded voter count"),
+            signature: suite.sign(secret, &input)?,
+        })
+    }
+
+    fn vote_input(
+        &self,
+        pin: &MigrationPolicyId,
+        policy: &MigrationPolicy,
+        authority: &PublicKey,
+        registry: &Registry,
+    ) -> Result<(usize, Vec<u8>)> {
         self.check_policy(pin, policy, registry)?;
         if !Envelope::supports_version(self.successor_version) {
             return Err(Error::Invalid("unsupported successor envelope version"));
         }
         registry.get(self.successor.suite())?;
-        let input = self.signing_input(registry)?;
-        let suite = registry.get(secret.suite)?;
-        let signer = suite.sig_public(secret)?;
         let position = policy
             .voters
             .iter()
-            .position(|voter| voter.authority == signer)
+            .position(|voter| &voter.authority == authority)
             .ok_or(Error::SignerMismatch)?;
-        Ok(MigrationVote {
-            position: u16::try_from(position).expect("bounded voter count"),
-            signature: suite.sign(secret, &input)?,
-        })
+        Ok((position, self.signing_input(registry)?))
     }
 
     fn check_policy(

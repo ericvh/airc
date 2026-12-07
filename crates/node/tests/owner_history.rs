@@ -1214,3 +1214,67 @@ fn retirement_checks_cover_intermediate_keys_and_fresh_helper_authority() {
         held
     );
 }
+
+#[test]
+fn a_retired_voter_cannot_sign_again_but_its_certificate_remains_verifiable() {
+    use airc_proto::migration::{
+        MigrationCertificate, MigrationOwner, MigrationPolicy, MigrationProposal, MigrationVoter,
+    };
+    use airc_proto::{ChannelId, MsgId};
+
+    let f = Enrollment::new();
+    let suite = f.registry.get(suites::Classic::ID).unwrap();
+    let source = ChannelId::Group(suite.hash(&[b"source group"]));
+    let policy = MigrationPolicy::new(
+        source.clone(),
+        1,
+        0,
+        vec![MigrationVoter {
+            owner: MigrationOwner::Enrolled(f.pin.clone()),
+            authority: f.owner.keys.signing.clone(),
+        }],
+        &f.registry,
+    )
+    .unwrap();
+    let proposal = MigrationProposal {
+        source,
+        policy: policy.id(&f.registry).unwrap(),
+        previous: None,
+        acl: vec![MsgId(suite.hash(&[b"source ACL"]))],
+        history: suite.hash(&[b"history"]),
+        successor: ChannelId::Group(suite.hash(&[b"successor"])),
+        successor_version: airc_proto::PROTOCOL_VERSION,
+        roster: suite.hash(&[b"roster"]),
+    };
+    let mut node = contact_replica();
+    node.pin_owner(f.pin.clone(), std::slice::from_ref(&f.root))
+        .unwrap();
+    let pin = node
+        .prepare_migration_policy(&proposal.policy, &policy)
+        .unwrap()
+        .unwrap();
+    node.restore(pin).unwrap();
+    let lock = node
+        .prepare_migration_vote(&proposal, &f.owner.secret)
+        .unwrap()
+        .unwrap();
+    node.restore(lock).unwrap();
+    let vote = node.endorse_migration(&proposal, &f.owner.secret).unwrap();
+    let certificate = MigrationCertificate::new(proposal.clone(), vec![vote]).unwrap();
+
+    let successor = f.classic(4);
+    node.pin_owner(f.pin.clone(), &f.recovered(&successor))
+        .unwrap();
+    assert_eq!(
+        node.endorse_migration(&proposal, &f.owner.secret),
+        Err(airc_node::Error::UnavailableSigner)
+    );
+    assert!(
+        node.prepare_migration_vote(&proposal, &successor.secret)
+            .is_err()
+    );
+    assert_eq!(
+        node.verify_migration_certificate(&certificate).unwrap(),
+        proposal.id(&f.registry).unwrap(),
+    );
+}

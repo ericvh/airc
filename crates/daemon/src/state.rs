@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 mod journal;
 mod keys;
+mod migration;
 mod paths;
 mod profile;
 mod saved;
@@ -24,6 +25,7 @@ pub mod upgrade;
 
 pub use journal::{Journal, JournalContents, Rehearsal};
 pub use keys::{Keys, PublicKeys};
+pub use migration::MigrationAuthority;
 pub use paths::Paths;
 pub use profile::{Profile, Published};
 pub use saved::{IssuedInvite, Later, Reads, Saved, SavedMessage, ThreadWatches};

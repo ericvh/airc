@@ -126,11 +126,7 @@ pub fn delegate(
 pub fn adopt(paths: &Paths, chain: &[Signed<Delegation>], now_ms: u64) -> Result<Identity, Error> {
     let public = Keys::public(paths)?.identity;
     let lock = paths.dir.join("daemon.lock");
-    let _lock = crate::local::claim_daemon(paths).map_err(io_at(&lock))?;
-    // A daemon from before directory locking can still own its listener.
-    if crate::local::connect_blocking(paths).is_ok() {
-        return Err(io_at(&lock)(io::ErrorKind::AddrInUse.into()));
-    }
+    let _lock = crate::local::claim_stopped_daemon(paths).map_err(io_at(&lock))?;
     verify_current(&owner_authority(paths)?, chain, &public, now_ms)?;
     crate::state::replace(&paths.delegation(), text::delegation(chain).as_bytes())?;
     load(paths, now_ms)

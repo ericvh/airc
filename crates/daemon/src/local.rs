@@ -14,6 +14,15 @@ pub(crate) fn claim_daemon(paths: &Paths) -> io::Result<File> {
     Ok(lock)
 }
 
+/// Holds the daemon lock and checks for a listener from before locking.
+pub(crate) fn claim_stopped_daemon(paths: &Paths) -> io::Result<File> {
+    let lock = claim_daemon(paths)?;
+    if platform::connect_blocking(paths).is_ok() {
+        return Err(io::ErrorKind::AddrInUse.into());
+    }
+    Ok(lock)
+}
+
 #[cfg(unix)]
 mod platform {
     use std::fs;

@@ -13,12 +13,14 @@ use serde::{Deserialize, Serialize};
 use super::{
     Node,
     contacts::{Contacts, SavedContacts},
+    migration::{Migrations, SavedMigrations},
     subchannels::ChannelSubscriptions,
 };
 use crate::channel::{Channel, Retention, decode_row, row_key, version_3};
 
 const VERSION_WITH_ROWS: u8 = 4;
-const VERSION: u8 = 5;
+const VERSION_WITH_OWNERS: u8 = 5;
+const VERSION: u8 = 6;
 
 /// Saved replica state of a node, from [`Node::checkpoint`] or
 /// [`Node::checkpoint_changes`].
@@ -71,9 +73,19 @@ type Snapshot = State<
     BTreeMap<(ChannelId, IdemKey), Retention>,
 >;
 
-fn decode_checkpoint_state(state: &[u8]) -> crate::Result<(Snapshot, SavedContacts)> {
+fn decode_checkpoint_state(
+    state: &[u8],
+) -> crate::Result<(Snapshot, SavedContacts, SavedMigrations)> {
     match state.first().copied() {
-        Some(VERSION_WITH_ROWS) => Ok((decode_strict(state)?, SavedContacts::new())),
+        Some(VERSION_WITH_ROWS) => Ok((
+            decode_strict(state)?,
+            SavedContacts::new(),
+            SavedMigrations::default(),
+        )),
+        Some(VERSION_WITH_OWNERS) => {
+            let (snapshot, owners) = decode_strict(state)?;
+            Ok((snapshot, owners, SavedMigrations::default()))
+        }
         Some(VERSION) => Ok(decode_strict(state)?),
         _ => Err(airc_proto::Error::Invalid("incompatible replica checkpoint").into()),
     }
@@ -83,7 +95,7 @@ impl Node {
     /// Encodes replica indexes and every held signed envelope, excluding
     /// local secret keys, decrypted bodies, and transient network state.
     pub fn checkpoint(&self) -> crate::Result<Checkpoint> {
-        self.encode_checkpoint(true)
+        self.encode_checkpoint(true, VERSION)
     }
 
     /// As [`Node::checkpoint`], with only the rows that changed since
@@ -91,7 +103,7 @@ impl Node {
     /// removed since then. Applied to the store that holds the earlier
     /// checkpoint, it gives the same result as [`Node::checkpoint`].
     pub fn checkpoint_changes(&self) -> crate::Result<Checkpoint> {
-        self.encode_checkpoint(false)
+        self.encode_checkpoint(false, VERSION)
     }
 
     /// Records that the last [`Node::checkpoint_changes`] is stored.
@@ -119,9 +131,22 @@ impl Node {
         })?)
     }
 
-    fn encode_checkpoint(&self, all: bool) -> crate::Result<Checkpoint> {
+    /// Encodes the previous checkpoint format for upgrade fixtures.
+    #[doc(hidden)]
+    pub fn checkpoint_version_5(&self) -> crate::Result<Checkpoint> {
+        self.ensure_migration_restore_at_startup()?;
+        self.encode_checkpoint(true, VERSION_WITH_OWNERS)
+    }
+
+    fn encode_checkpoint(&self, all: bool, version: u8) -> crate::Result<Checkpoint> {
+        if self.migrations.has_pending() {
+            return Err(airc_proto::Error::Invalid(
+                "confirm pending migration writes before checkpointing",
+            )
+            .into());
+        }
         let snapshot = State {
-            version: VERSION,
+            version,
             mailbox: self.mailbox,
             channels: &self.channels,
             cursors: &self.cursors,
@@ -129,7 +154,12 @@ impl Node {
             subscriptions: &self.subscriptions,
             retention_retries: &self.retention_retries,
         };
-        let state = encode(&(snapshot, self.contacts.snapshot()))?;
+        let owners = self.contacts.snapshot();
+        let state = if version == VERSION_WITH_OWNERS {
+            encode(&(snapshot, owners))?
+        } else {
+            encode(&(snapshot, owners, self.migrations.snapshot()))?
+        };
         let mut rows = BTreeMap::new();
         for replica in self.channels.values() {
             rows.extend(replica.rows(all)?);
@@ -154,24 +184,59 @@ impl Node {
     /// decryption keys. Subsequent owner history records can be replayed
     /// through `restore`.
     pub fn restore_owner_checkpoint(&mut self, state: &[u8]) -> crate::Result<()> {
-        let (_, owners) = decode_checkpoint_state(state)?;
+        self.ensure_migration_restore_at_startup()?;
+        let (_, owners, _) = decode_checkpoint_state(state)?;
         self.contacts = Contacts::restore(owners, &self.registry)?;
         self.refresh_contact_bindings();
+        Ok(())
+    }
+
+    /// Restores the pinned owner histories and migration locks into an
+    /// offline signing node at startup. Entry rows and channel keys are
+    /// unneeded because the caller authenticates the cutover evidence.
+    pub fn restore_migration_checkpoint(&mut self, state: &[u8]) -> crate::Result<()> {
+        self.ensure_migration_restore_at_startup()?;
+        let (snapshot, owners, migrations) = decode_checkpoint_state(state)?;
+        if self.mailbox || snapshot.mailbox {
+            return Err(
+                airc_proto::Error::Invalid("mailbox cannot act as a migration signer").into(),
+            );
+        }
+        let contacts = Contacts::restore(owners, &self.registry)?;
+        let migrations = Migrations::from_saved(migrations, &self.registry)?;
+        self.contacts = contacts;
+        self.migrations = migrations;
+        self.refresh_contact_bindings();
+        Ok(())
+    }
+
+    fn ensure_migration_restore_at_startup(&self) -> crate::Result<()> {
+        if !self.migrations.is_empty() {
+            return Err(airc_proto::Error::Invalid(
+                "cannot replace current migration authority state",
+            )
+            .into());
+        }
         Ok(())
     }
 
     /// Loads this node's trusted local checkpoint after adding its identities
     /// and before restoring records appended since the checkpoint.
     pub fn restore_checkpoint(&mut self, checkpoint: &Checkpoint) -> crate::Result<()> {
+        self.ensure_migration_restore_at_startup()?;
         let incompatible = || airc_proto::Error::Invalid("incompatible replica checkpoint");
         if !checkpoint.removed.is_empty() {
             return Err(incompatible().into());
         }
-        let (mut snapshot, owners) = decode_checkpoint_state(&checkpoint.state)?;
+        let (mut snapshot, owners, migrations) = decode_checkpoint_state(&checkpoint.state)?;
         if snapshot.mailbox != self.mailbox {
             return Err(incompatible().into());
         }
         let contacts = Contacts::restore(owners, &self.registry)?;
+        let migrations = Migrations::from_saved(migrations, &self.registry)?;
+        if self.mailbox && !migrations.is_empty() {
+            return Err(incompatible().into());
+        }
         for (key, value) in &checkpoint.rows {
             let (id, entry) = decode_row(key, value)?;
             let replica = snapshot
@@ -186,6 +251,7 @@ impl Node {
         self.subscriptions = snapshot.subscriptions;
         self.retention_retries = snapshot.retention_retries;
         self.contacts = contacts;
+        self.migrations = migrations;
         self.owner_exchanges = super::owner_exchange::Exchanges::default();
         self.refresh_contact_bindings();
         for replica in self.channels.values_mut() {

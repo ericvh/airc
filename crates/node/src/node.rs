@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{Entropy, KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey};
 use airc_net::{Datagram, PeerId};
+use airc_proto::migration::{MigrationId, MigrationOwner, MigrationPolicy};
 use airc_proto::owner::OwnerId;
 use airc_proto::{
     AclOp, Body, ChannelId, Content, Delegation, Envelope, Genesis, IdemKey, JoinRequest, MsgId,
@@ -32,6 +33,7 @@ mod history;
 mod ingest;
 mod leases;
 mod membership;
+mod migration;
 mod owner_exchange;
 mod quorum;
 mod quota;
@@ -248,6 +250,20 @@ pub enum Stored {
         /// Ordered, canonical owner records comprising one verified path.
         records: Vec<Vec<u8>>,
     },
+    /// Electorate whose policy ID was independently authenticated.
+    MigrationPolicy {
+        /// Full policy pinned to its source channel.
+        policy: MigrationPolicy,
+    },
+    /// Durable decision to sign one statement for one source and owner.
+    MigrationVoteLock {
+        /// Channel whose succession is being decided.
+        source: ChannelId,
+        /// Stable owner recorded in the pinned policy.
+        owner: MigrationOwner,
+        /// The only cutover statement this owner may sign for this source.
+        proposal: MigrationId,
+    },
 }
 
 impl Stored {
@@ -284,6 +300,7 @@ pub struct Node {
     key_recovery: KeyRecovery,
     channels: BTreeMap<ChannelId, Channel>,
     contacts: contacts::Contacts,
+    migrations: migration::Migrations,
     owner_exchanges: owner_exchange::Exchanges,
     /// Identities each endpoint has proven it speaks for, with the latest
     /// expiration time of each signed binding.
@@ -336,6 +353,7 @@ impl Node {
             key_recovery: KeyRecovery::default(),
             channels: BTreeMap::new(),
             contacts: contacts::Contacts::default(),
+            migrations: migration::Migrations::default(),
             owner_exchanges: owner_exchange::Exchanges::default(),
             peers: BTreeMap::new(),
             cursors: BTreeMap::new(),
@@ -733,6 +751,23 @@ impl Node {
             }
             Stored::OwnerHistory { owner, records } => {
                 self.restore_owner_history(&owner, records)?
+            }
+            Stored::MigrationPolicy { policy } => {
+                if self.mailbox {
+                    return Err(airc_proto::Error::Invalid(
+                        "mailbox cannot pin a migration policy",
+                    )
+                    .into());
+                }
+                self.migrations.restore_policy(policy, &self.registry)?;
+            }
+            Stored::MigrationVoteLock {
+                source,
+                owner,
+                proposal,
+            } => {
+                self.migrations
+                    .restore_vote(source, owner, proposal, &self.registry)?;
             }
         }
         self.outbox.truncate(outbox);

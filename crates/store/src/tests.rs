@@ -143,7 +143,7 @@ fn version_with_rows(
 #[test]
 fn databases_with_rows_are_read_as_they_were() {
     let dir = tempfile::tempdir().unwrap();
-    for version in [18, 20, 21] {
+    for version in [18, 20, 21, 22] {
         let path = dir.path().join(format!("from-{version}.db"));
         version_with_rows(
             &path,
@@ -152,6 +152,12 @@ fn databases_with_rows_are_read_as_they_were() {
             &[(b"a", b"entry")],
             &[b"one", b"two"],
         );
+        if version >= 21 {
+            let read_only = read_state_and_tail(&path).unwrap();
+            assert_eq!(read_only.checkpoint, Some(b"state".to_vec()));
+            assert_eq!(read_only.records, [b"one".to_vec(), b"two".to_vec()]);
+            assert_eq!(inspect(&path).unwrap(), Some(version));
+        }
         let (_, contents) =
             Log::open_upgrading(&path, &mut |_, _| panic!("layout already matches")).unwrap();
         assert_eq!(
