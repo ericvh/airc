@@ -46,6 +46,8 @@ enum View {
 pub(crate) struct Saved {
     /// When it reminds this identity, Unix milliseconds.
     pub remind_ms: Option<u64>,
+    /// Whether the reminder time has passed.
+    pub due: bool,
 }
 
 impl Saved {
@@ -71,6 +73,7 @@ impl Saved {
                     item.message.clone(),
                     Self {
                         remind_ms: item.remind_ms,
+                        due: item.due,
                     },
                 )
             })
@@ -132,13 +135,15 @@ impl Finder {
         })
     }
 
+    /// Takes the list of saved messages. True when it changed, and with it
+    /// what the timeline marks.
     pub fn receive_later(
         &mut self,
         ctx: &Context,
         result: Result<LaterList, String>,
         channels: &[Channel],
         dms: &HashMap<String, String>,
-    ) {
+    ) -> bool {
         match result {
             Ok(later) => {
                 self.later_error = None;
@@ -150,9 +155,14 @@ impl Finder {
                         .map(|item| ResultRow::from_later(item, channels, dms))
                         .collect();
                     self.later = Some(later);
+                    return true;
                 }
+                false
             }
-            Err(error) => self.later_error = Some(error),
+            Err(error) => {
+                self.later_error = Some(error);
+                false
+            }
         }
     }
 

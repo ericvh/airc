@@ -763,7 +763,7 @@ impl Chat {
             }
             Event::Later(result) => {
                 self.later_poll.busy = false;
-                self.app.finder.receive_later(
+                let changed = self.app.finder.receive_later(
                     &self.ctx,
                     result.map_err(|error| error_text(&error)),
                     self.app
@@ -772,6 +772,12 @@ impl Chat {
                         .map_or(&[][..], |workspace| workspace.channels.as_slice()),
                     &self.app.dm_labels,
                 );
+                if changed {
+                    self.app.timeline.names_changed();
+                    if let Some(thread) = &mut self.app.thread {
+                        thread.timeline.names_changed();
+                    }
+                }
             }
             Event::Original(key, result) => {
                 let original = match result {

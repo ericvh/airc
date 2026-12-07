@@ -217,6 +217,8 @@ reads versions other than its own. `daemon.yaml` has no such rule.
   original in its conversation. An original whose conversation this identity
   does not hold or cannot read is shown as such. What is known of an
   original is kept for the session.
+- A saved message is tinted and says so on a line above it: **Saved for
+  later**, **Reminder** with its time, or **Reminder due**.
 - **Later** in the rail lists the saved messages: due reminders first, then
   reminders to come, then the rest. Its badge counts the due reminders. A
   row opens the message in its conversation. The list is read every 30

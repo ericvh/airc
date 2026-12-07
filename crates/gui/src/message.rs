@@ -224,7 +224,12 @@ pub(crate) struct Row {
     attachments: previews::Layout,
     /// For a forward, the original it names.
     quote: Option<Quote>,
+    /// For a message saved for later, the line above it that says so.
+    saved: Option<(Arc<Galley>, Color32)>,
 }
+
+/// Height of the line above a saved message.
+const SAVED_HEIGHT: f32 = 22.0;
 
 /// The original a forward names, set in a box under the comment: a line
 /// that says whose it is and where it was written, then its text.
@@ -586,7 +591,31 @@ impl Row {
             .forwarded
             .as_ref()
             .map(|original| Quote::layout(ui, original, text_width, &typography));
+        let saved = crate::discovery::Saved::of(ui.ctx(), &message.id).map(|saved| {
+            let (text, color) = match saved.remind_ms {
+                Some(_) if saved.due => ("Reminder due".to_owned(), WARNING),
+                Some(at) => (
+                    format!(
+                        "Reminder {}",
+                        theme::timestamp(at).map_or_else(String::new, |at| {
+                            at.to_zoned_datetime(zone.clone())
+                                .strftime("%b %d, %H:%M")
+                                .to_string()
+                        })
+                    ),
+                    ACCENT,
+                ),
+                None => ("Saved for later".to_owned(), ACCENT),
+            };
+            let galley = ui.painter().layout_no_wrap(
+                text,
+                FontId::proportional(typography.label_size()),
+                color,
+            );
+            (galley, color)
+        });
         let height = body.size().y
+            + if saved.is_some() { SAVED_HEIGHT } else { 0.0 }
             + quote.as_ref().map_or(0.0, Quote::height)
             + attachments.height
             + typography.below()
@@ -620,6 +649,7 @@ impl Row {
             activity: None,
             attachments,
             quote,
+            saved,
         }
     }
 
@@ -711,22 +741,34 @@ impl Row {
         let menu_open = egui::Popup::is_id_open(ui.ctx(), id.with("more").with("popup"));
         let reveal = hover || keyboard || reaction_open || menu_open;
         let typography = Typography::get(ui.ctx());
-        let top = rect.top()
+        let mut top = rect.top()
             + if continued {
                 typography.above()
             } else {
                 typography.above_group()
             };
         let left = rect.left() + TEXT_LEFT;
+        // A saved message says so on a line of its own, above its author.
+        if let Some((label, color)) = &self.saved {
+            let middle = top + label.size().y / 2.0;
+            Icon::Bookmark.paint(ui.painter(), pos2(left - 14.0, middle), 13.0, *color);
+            ui.painter().galley(pos2(left, top), label.clone(), *color);
+            top += SAVED_HEIGHT;
+        }
         let card = matches!(self.presentation.style, RowStyle::Card);
         let event = matches!(self.presentation.style, RowStyle::Event);
 
-        if highlighted || message.addressed || reveal {
+        if highlighted || message.addressed || reveal || self.saved.is_some() {
             let targeted = highlighted || message.addressed;
             let background = if targeted {
                 MESSAGE_TARGET
-            } else {
+            } else if reveal {
                 MESSAGE_HOVER
+            } else {
+                // Saved for later: a tint of the mark's colour.
+                self.saved
+                    .as_ref()
+                    .map_or(MESSAGE_HOVER, |(_, color)| color.gamma_multiply(0.07))
             };
             let track = rect.shrink2(vec2(8.0, 1.0));
             ui.painter().rect_filled(track, 6.0, background);
@@ -1470,6 +1512,80 @@ mod tests {
             (text.as_str(), target),
             ("Forwarded from a conversation you cannot read", None)
         );
+    }
+
+    #[test]
+    fn a_saved_message_says_so_above_its_author() {
+        use airc_daemon::api::{LaterItem, LaterList};
+
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        let message = |id: &str| Message {
+            position: 1,
+            id: id.into(),
+            sub: None,
+            author: "0001:aa".into(),
+            owner: "0001:aa".into(),
+            author_kind: None,
+            timestamp_ms: 1_785_000_000_000,
+            kind: "chat".into(),
+            text: "hello".into(),
+            refers_to: None,
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+            forwarded: None,
+            addressed: false,
+            hops: 0,
+        };
+        let item = |id: &str, remind_ms: Option<u64>, due: bool| LaterItem {
+            channel: "ch:a".into(),
+            message: id.into(),
+            saved_ms: 1,
+            remind_ms,
+            due,
+            entry: None,
+        };
+        let mut finder = crate::discovery::Finder::default();
+        assert!(finder.receive_later(
+            &ctx,
+            Ok(LaterList {
+                items: vec![
+                    item("msg:due", Some(5), true),
+                    item("msg:kept", None, false)
+                ],
+                more: false,
+            }),
+            &[],
+            &HashMap::new(),
+        ));
+        let layout = |id: &str| {
+            let mut out = None;
+            let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                let row = Row::layout(
+                    ui,
+                    &message(id),
+                    Some("Alice"),
+                    &HashMap::new(),
+                    600.0,
+                    false,
+                    &TimeZone::UTC,
+                );
+                out = Some((
+                    row.height,
+                    row.saved.map(|(galley, _)| galley.text().to_owned()),
+                ));
+            });
+            output.textures_delta.clear();
+            out.unwrap()
+        };
+        let (plain, none) = layout("msg:other");
+        let (due_height, due) = layout("msg:due");
+        let (_, kept) = layout("msg:kept");
+        assert_eq!(
+            (none, due.as_deref(), kept.as_deref()),
+            (None, Some("Reminder due"), Some("Saved for later"))
+        );
+        assert_eq!(due_height, plain + super::SAVED_HEIGHT);
     }
 
     #[test]
