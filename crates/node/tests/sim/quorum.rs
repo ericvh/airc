@@ -5,6 +5,15 @@ use airc_proto::{
     QuorumRequest, QuorumStatement, Threshold,
 };
 
+fn drive_quorum(world: &mut World, peers: &[(PeerId, PublicKey)], time: u64) {
+    for _ in 0..5 {
+        for (peer, _) in peers {
+            world.node(peer).tick(time);
+            world.settle();
+        }
+    }
+}
+
 #[test]
 fn one_equivocating_owner_cannot_certify_conflicting_quorum_grants() {
     let mut world = World::new(775);
@@ -40,7 +49,7 @@ fn one_equivocating_owner_cannot_certify_conflicting_quorum_grants() {
         .request_quorum_lease(
             bob,
             &channel,
-            airc_node::QuorumLeaseRequest {
+            QuorumLeaseRequest {
                 contract: &contract,
                 request: QuorumRequest::Acquire("slot".into()),
                 auto_renew: false,
@@ -54,7 +63,7 @@ fn one_equivocating_owner_cannot_certify_conflicting_quorum_grants() {
         .request_quorum_lease(
             carol,
             &channel,
-            airc_node::QuorumLeaseRequest {
+            QuorumLeaseRequest {
                 contract: &contract,
                 request: QuorumRequest::Acquire("slot".into()),
                 auto_renew: false,
@@ -269,6 +278,122 @@ fn an_owner_counted_vote_finishes_without_more_input_after_the_deadline() {
 }
 
 #[test]
+fn quorum_leases_renew_at_half_life_only_when_requested() {
+    const LEASE_MS: u64 = 5_000;
+    for auto_renew in [false, true] {
+        let mut world = World::new(779);
+        let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+        let [(a, alice), (b, bob)] = parties.as_slice() else {
+            unreachable!()
+        };
+        let contract = world
+            .node(a)
+            .declare_quorum(
+                alice,
+                &channel,
+                QuorumDeclaration {
+                    name: "build".into(),
+                    electorate: Electorate::Role(Role::Writer),
+                    threshold: Threshold::TwoThirds,
+                    consistency: Consistency::Strict,
+                    kind: QuorumKind::Leases {
+                        slots: 1,
+                        lease_ms: LEASE_MS,
+                        margin_ms: 50,
+                    },
+                },
+                idem(2),
+                NOW,
+            )
+            .unwrap();
+        world.settle();
+        let request = world
+            .node(b)
+            .request_quorum_lease(
+                bob,
+                &channel,
+                QuorumLeaseRequest {
+                    contract: &contract,
+                    request: QuorumRequest::Acquire("token".into()),
+                    auto_renew,
+                },
+                idem(3),
+                NOW,
+            )
+            .unwrap();
+        world.settle();
+        drive_quorum(&mut world, &parties, NOW);
+
+        let state = world.node(a).quorums(alice, &channel).unwrap().remove(0);
+        let original = state.leases.into_values().next().unwrap();
+        assert_eq!(original.request, request);
+        assert_eq!(original.token, "token");
+        assert_eq!(&original.holder, bob);
+        assert_eq!(original.deadline_ms, NOW + LEASE_MS);
+
+        let renewals = |world: &mut World, peer, reader| {
+            world
+                .node(peer)
+                .read(reader, &channel, 0, usize::MAX)
+                .unwrap()
+                .into_iter()
+                .filter(|item| {
+                    matches!(
+                        item.body,
+                        Body::Quorum(QuorumOp::Request {
+                            request: QuorumRequest::Renew(_),
+                            ..
+                        })
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let halfway = original.deadline_ms - LEASE_MS / 2;
+        drive_quorum(&mut world, &parties, halfway - 1);
+        for (peer, reader) in &parties {
+            let state = &world.node(peer).quorums(reader, &channel).unwrap()[0];
+            assert_eq!(state.leases[&original.grant], original);
+            assert_eq!(state.final_decisions.len(), 1);
+            assert!(renewals(&mut world, peer, reader).is_empty());
+        }
+
+        drive_quorum(&mut world, &parties, halfway);
+        for (peer, reader) in &parties {
+            let state = &world.node(peer).quorums(reader, &channel).unwrap()[0];
+            let lease = &state.leases[&original.grant];
+            let requests = renewals(&mut world, peer, reader);
+            assert_eq!(lease.fence, original.fence);
+            if auto_renew {
+                let [renewal] = requests.as_slice() else {
+                    panic!("expected one renewal request, got {}", requests.len());
+                };
+                assert_eq!(&renewal.envelope.author, bob);
+                assert_eq!(renewal.envelope.timestamp_ms, halfway);
+                assert_eq!(
+                    renewal.body,
+                    Body::Quorum(QuorumOp::Request {
+                        contract: contract.clone(),
+                        request: QuorumRequest::Renew(original.grant.clone()),
+                        auto_renew: false,
+                    })
+                );
+                // The quorum's latest clock samples are from the preceding tick.
+                assert_eq!(lease.deadline_ms, halfway - 1 + LEASE_MS);
+                assert_eq!(state.final_decisions.len(), 2);
+                assert!(matches!(
+                    &state.final_decisions[1].proposal.decision,
+                    Decision::Extend { grant, request } if grant == &original.grant && request == &renewal.id
+                ));
+            } else {
+                assert!(requests.is_empty());
+                assert_eq!(lease, &original);
+                assert_eq!(state.final_decisions.len(), 1);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_quorum_reconfigures_after_old_epoch_leases_expire() {
     let mut world = World::new(777);
     let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol", "dax"]);
@@ -301,7 +426,7 @@ fn a_quorum_reconfigures_after_old_epoch_leases_expire() {
         .request_quorum_lease(
             bob,
             &channel,
-            airc_node::QuorumLeaseRequest {
+            QuorumLeaseRequest {
                 contract: &contract,
                 request: QuorumRequest::Acquire("token".into()),
                 auto_renew: false,
@@ -311,15 +436,7 @@ fn a_quorum_reconfigures_after_old_epoch_leases_expire() {
         )
         .unwrap();
     world.settle();
-    let drive = |world: &mut World, peers: &[(PeerId, PublicKey)], time| {
-        for _ in 0..5 {
-            for (peer, _) in peers {
-                world.node(peer).tick(time);
-                world.settle();
-            }
-        }
-    };
-    drive(&mut world, &parties, NOW);
+    drive_quorum(&mut world, &parties, NOW);
     let state = world.node(a).quorums(alice, &channel).unwrap().remove(0);
     let grant = state.leases.values().next().unwrap().grant.clone();
     let (e, erin) = world.add("erin");
@@ -338,7 +455,7 @@ fn a_quorum_reconfigures_after_old_epoch_leases_expire() {
         world.node(b).request_quorum_lease(
             bob,
             &channel,
-            airc_node::QuorumLeaseRequest {
+            QuorumLeaseRequest {
                 contract: &contract,
                 request: QuorumRequest::Renew(grant),
                 auto_renew: false
@@ -348,14 +465,14 @@ fn a_quorum_reconfigures_after_old_epoch_leases_expire() {
         ),
         Err(Error::NoLease)
     );
-    drive(&mut world, &parties, NOW + 999);
+    drive_quorum(&mut world, &parties, NOW + 999);
     assert_eq!(
         world.node(a).quorums(alice, &channel).unwrap()[0]
             .position
             .epoch,
         contract
     );
-    drive(&mut world, &parties, NOW + 2_000);
+    drive_quorum(&mut world, &parties, NOW + 2_000);
     let state = world.node(&e).quorums(&erin, &channel).unwrap().remove(0);
     assert!(!state.reconfiguring);
     assert!(state.leases.is_empty());

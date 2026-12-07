@@ -69,7 +69,7 @@ fn same(a: &Path, b: &Path) -> bool {
 /// Copies `from` to `to` unless `to` already holds the same bytes. The copy
 /// replaces `to` in one rename and carries no extended attribute, so that a
 /// download's quarantine does not follow it.
-pub(super) fn install(from: &Path, to: &Path) -> std::io::Result<()> {
+fn install(from: &Path, to: &Path) -> std::io::Result<()> {
     if same(from, to) {
         return Ok(());
     }
@@ -227,11 +227,63 @@ pub(super) fn invoke(
 }
 
 /// The result or the error message of the command's JSON answer.
-pub(super) fn answer(stdout: &[u8]) -> Option<Result<serde_json::Value, String>> {
+fn answer(stdout: &[u8]) -> Option<Result<serde_json::Value, String>> {
     let mut answer: serde_json::Value = serde_json::from_slice(stdout).ok()?;
     Some(if answer["ok"] == true {
         Ok(answer["result"].take())
     } else {
         Err(answer["error"]["message"].as_str()?.to_owned())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{answer, install};
+    use crate::service::Service;
+
+    #[test]
+    fn answers_give_the_result_or_the_message() {
+        let ok = br#"{"ok":true,"result":{"registered":true,"running":false,"loaded":true,"pid":null,"last_exit":78,"plist":"/a b/x.plist","log":"/l","label":"airc.daemon.0"}}"#;
+        let service: Service = serde_json::from_value(answer(ok).unwrap().unwrap()).unwrap();
+        assert_eq!(
+            service,
+            Service {
+                registered: true,
+                running: false,
+                last_exit: Some(78),
+                plist: Some("/a b/x.plist".into()),
+                log: Some("/l".into()),
+            }
+        );
+        let failed = br#"{"error":{"code":"keys_locked","message":"the keys are protected","retryable":false},"ok":false}"#;
+        assert_eq!(
+            answer(failed).unwrap().unwrap_err(),
+            "the keys are protected"
+        );
+        assert!(answer(b"panicked").is_none());
+    }
+
+    #[test]
+    fn installing_copies_the_command_and_leaves_an_equal_one_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("bundle-airc");
+        let to = dir.path().join("home/.local/bin/airc");
+        std::fs::write(&from, b"first").unwrap();
+        install(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"first");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(to.metadata().unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        let before = to.metadata().unwrap().modified().unwrap();
+        install(&from, &to).unwrap();
+        assert_eq!(to.metadata().unwrap().modified().unwrap(), before);
+        std::fs::write(&from, b"second").unwrap();
+        install(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"second");
+        // Nothing but the command is left in its directory.
+        assert_eq!(std::fs::read_dir(to.parent().unwrap()).unwrap().count(), 1);
+        assert!(install(&dir.path().join("absent"), &to).is_err());
+    }
 }

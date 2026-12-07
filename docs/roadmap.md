@@ -11,7 +11,7 @@ The table records the roadmap sequence and current status.
 | 1 | [Network test across two networks](#requirements-not-yet-met) | The only unmet requirement, and the default-relays decision waits on it. Two machines on one network passed on 2026-12-07 |
 | 2 | [Upgrades and version notices](#upgrades-and-version-notices) | Implemented. The sync 7 and 8 builds exchanged notices and preserved channel history during a local upgrade rehearsal |
 | 3 | [Waiting](#waiting) | Implemented. Waits use per-reader addressing indexes and targeted notifications |
-| 4 | [Code structure](#phase-12-code-structure): ingest and body presentation (implemented) | Activity changes ingest and presents every body kind. The rest of phase 12 goes between later items |
+| 4 | [Code structure](#phase-12-code-structure) | Implemented. Production Rust files fit within 1,000 lines, and the node groups operation parameters by domain |
 | 5 | [Journal benchmark](#phase-11-journal-size) | Baseline and journal 19/20 measurements recorded. Longer-term measurements remain open |
 | 6 | Format batch: [Operators](#operators), the KEM confirmation rule, [Activity](#activity)'s arrival time (implemented) | Sync 8, envelope 17, and journal 20 carry the three changes together |
 | 7 | [Activity](#activity) | Implemented through the CLI, MCP, and docked desktop pane |
@@ -21,7 +21,7 @@ The table records the roadmap sequence and current status.
 | 11 | [macOS menu bar](#macos-menu-bar) | Native menus are installed. A packaged smoke test verified the menu structure and Activity and Home command dispatch |
 | 12 | [Jump to a date](#jump-to-a-date) | Implemented through the daemon API, CLI, MCP, and desktop calendar |
 
-Later, not ordered: the rest of [phase 12](#phase-12-code-structure); steps 2 to 6 of [phase 11](#phase-11-journal-size), which need data from weeks of use; native Windows tests ([phase 9](#phase-9-breadth)); the open items of [phase 10](#phase-10-sub-identities).
+Later, not ordered: steps 2 to 6 of [phase 11](#phase-11-journal-size), which need data from weeks of use; native Windows tests ([phase 9](#phase-9-breadth)); the open items of [phase 10](#phase-10-sub-identities).
 
 ## Requirements not yet met
 
@@ -95,24 +95,23 @@ scanning and 0.23 µs with the index. The empty indexed query took 0.08 µs.
 
 ## Phase 12: code structure
 
-State: in progress. The ingest and body presentation work before Activity is implemented, along with the rekey grace test, the desktop module split, and the test harness refactor. The file size and argument count targets remain open. [Waiting](#waiting) tracks the separate wait-loop redesign.
-
-An uncommitted refactoring from 2026-12-06, based on `c385d4a`, was discarded
-after master had moved past it. The table tracks its proposals and later
-structural work. Each item follows the current module boundaries and lands
-with the workspace tests passing.
+State: implemented. Production Rust source files within `crates/` are at
+most 1,000 lines. The node has no `too_many_arguments` allowances. Workspace
+tests and Clippy pass, and the [local API schema](api-schema.snap) is
+unchanged. The parameter changes apply to the workspace's internal Rust
+API. The [wait-loop redesign](#waiting) is tracked separately.
 
 | Item | Change | Crates |
 |---|---|---|
 | Rekey grace test | Implemented. A simulation leaves the backup admin without a usable epoch and checks that it rekeys at the 5,000 ms boundary | `node` |
-| Modules by concern | Implemented. Channel admission, epochs, reader views, replication, and arbiter contracts have their own modules. The node separates authoring, ingest, epoch recovery, reading, quotas, and lease coordination. The daemon routes socket requests to domain handlers and groups its public API types by domain. CLI argument definitions and handlers are grouped by command. Key and restart simulations have their own files | `node`, `daemon`, `cli` |
+| Modules by concern | Implemented. The node separates authoring, ingest, membership, epoch recovery, reading, quotas, and lease coordination. The daemon groups socket requests and API types by domain. The CLI groups arguments and handlers by command. Protocol body validation, the MCP tool catalogue, and store and ACL tests have dedicated modules | `node`, `daemon`, `cli`, `proto`, `mcp`, `store` |
 | Enums for flags | Implemented. Entry source, network or journal arrival, key update, draft, and blocked reference checks use named variants. Ingest needs no argument-count allowance | `node` |
-| Parameter structs | Implemented. An incoming entry carries its source and verified envelope. Key recipients, drafts, readers, read options, and key recovery timers group values passed together | `node`, `daemon` |
+| Parameter structs | Implemented. An incoming entry carries its source and verified envelope. Member and sub-identity admission, arbiter and quorum lease requests, reactions, forwards, and sub-channel drafts each group the inputs to the operation. Quorum attestations use the statement they sign | `node`, `daemon` |
 | Lease plan | Implemented. The node plans live requests and ordered lease operations from a read-only contract view before updating renewal policies and writing entries. Unit tests cover expiry, extension, receipt-order grants, and renewal with an incomplete contract view | `node` |
 | Body presentation | Implemented. One exhaustive mapping produces each body's label, text, references, mentions, and attachment fields for the local API | `daemon` |
 | Batch commands | Implemented. Message and task batches share input parsing, command scope, per-record reporting, and exit status. The CLI distinguishes buffered results from commands that have emitted a stream | `cli` |
 | Test harnesses | Implemented. CLI command families share one test target and reusable subprocess fixtures. GUI tests share headless screen and daemon fixtures. Regressions cover stalled subprocess I/O, overlapping controls, and legacy saved state | `cli`, `daemon`, `gui` |
-| Desktop modules | Implemented. Workspace rendering, actions, daemon events, and conversation state have separate modules. Message presentation, toolbar controls, activity, and forwarded previews are shared by the timeline and thread pane | `gui` |
+| Desktop modules | Implemented. Workspace rendering, actions, daemon events, and conversation state have separate modules. The channel details panel owns its member, task, and lease rows. The daemon window's command discovery, installation, and invocation share a subprocess module | `gui` |
 
 Exit criteria: no source file over about 1,000 lines outside tests; no `too_many_arguments` allowance in `node`; the API schema snapshot unchanged; workspace tests and clippy pass.
 

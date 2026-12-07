@@ -855,7 +855,6 @@ fn path(ui: &mut Ui, name: &str, value: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::command::{answer, install};
     use super::*;
 
     #[test]
@@ -908,28 +907,6 @@ mod tests {
     }
 
     #[test]
-    fn answers_give_the_result_or_the_message() {
-        let ok = br#"{"ok":true,"result":{"registered":true,"running":false,"loaded":true,"pid":null,"last_exit":78,"plist":"/a b/x.plist","log":"/l","label":"airc.daemon.0"}}"#;
-        let service: Service = serde_json::from_value(answer(ok).unwrap().unwrap()).unwrap();
-        assert_eq!(
-            service,
-            Service {
-                registered: true,
-                running: false,
-                last_exit: Some(78),
-                plist: Some("/a b/x.plist".into()),
-                log: Some("/l".into()),
-            }
-        );
-        let failed = br#"{"error":{"code":"keys_locked","message":"the keys are protected","retryable":false},"ok":false}"#;
-        assert_eq!(
-            answer(failed).unwrap().unwrap_err(),
-            "the keys are protected"
-        );
-        assert!(answer(b"panicked").is_none());
-    }
-
-    #[test]
     fn a_definition_names_its_program_and_a_moved_one_is_stale() {
         let plist = "<dict><key>Label</key><string>airc.daemon.0</string>\
             <key>ProgramArguments</key><array><string>/Apps/a &amp; b/airc</string>\
@@ -945,29 +922,5 @@ mod tests {
         };
         assert!(service.stale());
         assert!(!Service::default().stale());
-    }
-
-    #[test]
-    fn installing_copies_the_command_and_leaves_an_equal_one_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let from = dir.path().join("bundle-airc");
-        let to = dir.path().join("home/.local/bin/airc");
-        std::fs::write(&from, b"first").unwrap();
-        install(&from, &to).unwrap();
-        assert_eq!(std::fs::read(&to).unwrap(), b"first");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(to.metadata().unwrap().permissions().mode() & 0o777, 0o755);
-        }
-        let before = to.metadata().unwrap().modified().unwrap();
-        install(&from, &to).unwrap();
-        assert_eq!(to.metadata().unwrap().modified().unwrap(), before);
-        std::fs::write(&from, b"second").unwrap();
-        install(&from, &to).unwrap();
-        assert_eq!(std::fs::read(&to).unwrap(), b"second");
-        // Nothing but the command is left in its directory.
-        assert_eq!(std::fs::read_dir(to.parent().unwrap()).unwrap().count(), 1);
-        assert!(install(&dir.path().join("absent"), &to).is_err());
     }
 }

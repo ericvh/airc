@@ -101,7 +101,7 @@ fn vote_and_quorum_lease_commands_show_certified_state() {
             &channel,
             "worker",
             "--lease-ms",
-            "15000",
+            "8000",
         ]),
         "id",
     );
@@ -124,7 +124,7 @@ fn vote_and_quorum_lease_commands_show_certified_state() {
             .iter()
             .any(|c| c["leases"][0]["request"] == request)
     });
-    let mut contract_state = state["quorums"]
+    let contract_state = state["quorums"]
         .as_array()
         .unwrap()
         .iter()
@@ -132,6 +132,16 @@ fn vote_and_quorum_lease_commands_show_certified_state() {
         .unwrap();
     let grant = text(&contract_state["leases"][0], "grant");
     assert_eq!(contract_state["leases"][0]["fence"], 1);
+    let first_deadline = contract_state["leases"][0]["deadline_ms"].as_u64().unwrap();
+    party.until(&list, |v| {
+        v["quorums"].as_array().unwrap().iter().any(|c| {
+            c["id"] == contract
+                && c["leases"][0]["grant"] == grant
+                && c["leases"][0]["deadline_ms"]
+                    .as_u64()
+                    .is_some_and(|deadline| deadline > first_deadline)
+        })
+    });
     let release = [
         "quorum",
         "release",
@@ -149,13 +159,15 @@ fn vote_and_quorum_lease_commands_show_certified_state() {
             .iter()
             .any(|c| c["id"] == contract && c["leases"] == json!([]))
     });
-    contract_state = done["quorums"]
+    let contract_state = done["quorums"]
         .as_array()
         .unwrap()
         .iter()
         .find(|c| c["id"] == contract)
         .unwrap();
-    assert_eq!(contract_state["decisions"][1]["action"], "end");
+    let decisions = items(contract_state, "decisions");
+    assert_eq!(decisions[1]["action"], "extend");
+    assert_eq!(decisions.last().unwrap()["action"], "end");
     assert_eq!(text(&party.json(&release), "id"), released);
     party.stop();
 }

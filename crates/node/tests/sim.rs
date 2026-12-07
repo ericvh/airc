@@ -6,7 +6,10 @@ use airc_crypto::suites::Classic;
 use airc_crypto::{KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy};
 use airc_net::sim::SimNet;
 use airc_net::{Datagram, PeerId};
-use airc_node::{Error, Node, Quota, Reject, Stored};
+use airc_node::{
+    Error, ForwardMessage, LeaseRequest, MemberAdmission, Node, QuorumLeaseRequest, Quota,
+    ReactionUpdate, Reject, Stored, SubIdentityAdmission, SubchannelDraft,
+};
 use airc_proto::{
     AclOp, Body, Chain, ChannelId, ChannelScope, Content, ContractOp, Declaration, Delegation,
     Envelope, EpochKeys, Grant, HistoryAccess, IdemKey, KeyBundle, KeyUpdate, Mention,
@@ -178,7 +181,7 @@ impl World {
             .grant(
                 me,
                 channel,
-                airc_node::MemberAdmission {
+                MemberAdmission {
                     subject,
                     kem_key: &kem,
                     chain: &[],
@@ -531,7 +534,7 @@ fn an_identity_writes_nothing_where_the_key_recorded_for_it_is_not_its_own() {
         .grant(
             &alice,
             &group,
-            airc_node::MemberAdmission {
+            MemberAdmission {
                 subject: &bob,
                 kem_key: &kem("carol").1,
                 chain: &[],
@@ -724,7 +727,7 @@ fn history_is_filtered_per_identity_on_a_shared_node() {
         .grant(
             &alice,
             &channel,
-            airc_node::MemberAdmission {
+            MemberAdmission {
                 subject: &agent,
                 kem_key: &kem("agent").1,
                 chain: &chain,
@@ -757,7 +760,7 @@ fn history_is_filtered_per_identity_on_a_shared_node() {
     let refused = world.node(&a).grant(
         &alice,
         &channel,
-        airc_node::MemberAdmission {
+        MemberAdmission {
             subject: &late,
             kem_key: &kem("late").1,
             chain: &expired,
@@ -794,7 +797,7 @@ fn repeated_operations_take_effect_once() {
             .grant(
                 &alice,
                 &channel,
-                airc_node::MemberAdmission {
+                MemberAdmission {
                     subject: &bob,
                     kem_key: &kem("bob").1,
                     chain: &[],
@@ -1319,7 +1322,7 @@ fn agents_stop_replying_to_each_other_at_the_hop_limit() {
             .grant(
                 &alice,
                 &channel,
-                airc_node::MemberAdmission {
+                MemberAdmission {
                     subject: agent,
                     kem_key: &kem,
                     chain,

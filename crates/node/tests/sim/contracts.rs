@@ -53,7 +53,7 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
         world.node(&d).lease_request(
             &observer,
             &channel,
-            airc_node::LeaseRequest {
+            LeaseRequest {
                 contract: &contract,
                 token: "worker",
                 renew: false
@@ -82,7 +82,7 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
         .lease_request(
             &holder,
             &channel,
-            airc_node::LeaseRequest {
+            LeaseRequest {
                 contract: &contract,
                 token: "worker",
                 renew: false,
@@ -151,7 +151,7 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
         .lease_request(
             &next,
             &channel,
-            airc_node::LeaseRequest {
+            LeaseRequest {
                 contract: &contract,
                 token: "worker",
                 renew: false,
@@ -231,7 +231,7 @@ fn a_late_reader_reconciles_a_grant_after_getting_its_requesters_fork_proof() {
         .lease_request(
             holder,
             &channel,
-            airc_node::LeaseRequest {
+            LeaseRequest {
                 contract: &contract,
                 token: "worker",
                 renew: false,
@@ -247,7 +247,7 @@ fn a_late_reader_reconciles_a_grant_after_getting_its_requesters_fork_proof() {
         .lease_request(
             next,
             &channel,
-            airc_node::LeaseRequest {
+            LeaseRequest {
                 contract: &contract,
                 token: "worker",
                 renew: false,
@@ -321,7 +321,7 @@ fn a_restored_holder_renews_and_a_retried_release_does_not_reopen_the_request() 
         .lease_request(
             holder,
             &channel,
-            airc_node::LeaseRequest {
+            LeaseRequest {
                 contract: &contract,
                 token: "worker",
                 renew: true,
@@ -375,7 +375,7 @@ fn a_restored_holder_renews_and_a_retried_release_does_not_reopen_the_request() 
             .lease_request(
                 holder,
                 &channel,
-                airc_node::LeaseRequest {
+                LeaseRequest {
                     contract: &contract,
                     token: "worker",
                     renew: true

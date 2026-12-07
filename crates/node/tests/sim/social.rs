@@ -43,7 +43,7 @@ fn activity_groups_other_reactors_and_keeps_mentions_and_watched_replies() {
             .react(
                 reader,
                 &channel,
-                airc_node::ReactionUpdate {
+                ReactionUpdate {
                     target: root.clone(),
                     emoji: "👀".into(),
                     active: true,
@@ -74,7 +74,7 @@ fn activity_groups_other_reactors_and_keeps_mentions_and_watched_replies() {
         .react(
             second,
             &channel,
-            airc_node::ReactionUpdate {
+            ReactionUpdate {
                 target: root.clone(),
                 emoji: "👀".into(),
                 active: false,
@@ -144,7 +144,7 @@ fn reactions_and_reply_counts_agree_after_replaying_entries_in_reverse() {
             .react(
                 author,
                 &channel,
-                airc_node::ReactionUpdate {
+                ReactionUpdate {
                     target: root.clone(),
                     emoji: "👍".into(),
                     active,
@@ -159,7 +159,7 @@ fn reactions_and_reply_counts_agree_after_replaying_entries_in_reverse() {
         .react(
             reviewer,
             &channel,
-            airc_node::ReactionUpdate {
+            ReactionUpdate {
                 target: root.clone(),
                 emoji: "👍".into(),
                 active: true,
@@ -386,7 +386,7 @@ fn a_forward_names_its_original_and_reveals_it_only_to_readers_of_its_channel() 
             alice,
             &room,
             None,
-            airc_node::ForwardMessage {
+            ForwardMessage {
                 source: &secret,
                 message: message.clone(),
                 comment: Content::text("fyi"),
@@ -431,7 +431,7 @@ fn a_forward_names_its_original_and_reveals_it_only_to_readers_of_its_channel() 
         bob,
         &room,
         None,
-        airc_node::ForwardMessage {
+        ForwardMessage {
             source: &secret,
             message: plan.clone(),
             comment: Content::text(""),
@@ -446,7 +446,7 @@ fn a_forward_names_its_original_and_reveals_it_only_to_readers_of_its_channel() 
             alice,
             &secret,
             None,
-            airc_node::ForwardMessage {
+            ForwardMessage {
                 source: &room,
                 message: membership,
                 comment: Content::text("")

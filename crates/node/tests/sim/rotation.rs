@@ -35,7 +35,7 @@ fn a_delegated_member_can_rotate_only_to_a_key_authorized_by_its_owner() {
         .grant(
             &owner,
             &channel,
-            airc_node::MemberAdmission {
+            MemberAdmission {
                 subject: &former,
                 kem_key: &former_kem,
                 chain: &chain,

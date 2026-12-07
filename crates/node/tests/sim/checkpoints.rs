@@ -199,7 +199,7 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
         .grant(
             &alice,
             &channel,
-            airc_node::MemberAdmission {
+            MemberAdmission {
                 subject: &bob,
                 kem_key: &kem("bob").1,
                 chain: &[],

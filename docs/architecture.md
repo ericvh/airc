@@ -65,6 +65,8 @@ The daemon's [API module](../crates/daemon/src/api.rs) re-exports its request an
 
 The CLI groups command grammar under [args](../crates/cli/src/args.rs) and routes commands through [commands](../crates/cli/src/commands/mod.rs). A shared session applies the selected daemon and acting identity. Batch commands use the same reader and reporting code, while buffered commands send one result through the shared output formatter.
 
+The [MCP tool catalogue](../crates/mcp/src/catalog.rs) maps tool names to daemon operations and declares their descriptions, effects, and peer-text flags. The MCP server derives argument fields from the daemon's request schema and checks them before dispatch.
+
 The daemon's [state module](../crates/daemon/src/state.rs) owns file paths and atomic replacement. Separate modules own the encoding and lifecycle of the key file, journal, saved state, and profile.
 
 ## Node and replica
@@ -72,7 +74,9 @@ The daemon's [state module](../crates/daemon/src/state.rs) owns file paths and a
 | Responsibility | Source |
 |---|---|
 | Inbound envelope validation, admission, and deferred entries | [node/ingest.rs](../crates/node/src/node/ingest.rs) and [channel/admission.rs](../crates/node/src/channel/admission.rs) |
+| Stateless checks on clear protocol bodies | [body/validate.rs](../crates/proto/src/body/validate.rs) |
 | Local entry submission and retry keys | [node/authoring.rs](../crates/node/src/node/authoring.rs) |
+| Member admission, revocation, and leaving a channel | [node/membership.rs](../crates/node/src/node/membership.rs) |
 | ACL resolution and content or control key epochs | [acl.rs](../crates/node/src/acl.rs) and [channel/epochs.rs](../crates/node/src/channel/epochs.rs) |
 | Sync, history requests, and replication by author log | [node/sync.rs](../crates/node/src/node/sync.rs), [node/history.rs](../crates/node/src/node/history.rs), and [channel/replication.rs](../crates/node/src/channel/replication.rs) |
 | Per-identity read positions and social views | [channel/views.rs](../crates/node/src/channel/views.rs) and [channel/social.rs](../crates/node/src/channel/social.rs) |

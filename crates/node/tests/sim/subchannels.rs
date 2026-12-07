@@ -22,7 +22,7 @@ fn subchannel_patterns_notify_unsubscribed_readers_and_allow_late_catch_up() {
         .create_subchannel(
             alice,
             &channel,
-            airc_node::SubchannelDraft {
+            SubchannelDraft {
                 parent: None,
                 name: "project".into(),
                 description: String::new(),
@@ -45,7 +45,7 @@ fn subchannel_patterns_notify_unsubscribed_readers_and_allow_late_catch_up() {
         .create_subchannel(
             alice,
             &channel,
-            airc_node::SubchannelDraft {
+            SubchannelDraft {
                 parent: Some(parent.clone()),
                 name: "build".into(),
                 description: "Build logs".into(),
@@ -208,7 +208,7 @@ fn exact_subscriptions_fetch_a_pathless_subchannel_and_its_child() {
             .create_subchannel(
                 alice,
                 &channel,
-                airc_node::SubchannelDraft {
+                SubchannelDraft {
                     parent: None,
                     name: "ops".into(),
                     description: String::new(),
@@ -227,7 +227,7 @@ fn exact_subscriptions_fetch_a_pathless_subchannel_and_its_child() {
         .create_subchannel(
             alice,
             &channel,
-            airc_node::SubchannelDraft {
+            SubchannelDraft {
                 parent: Some(loser.clone()),
                 name: "ci".into(),
                 description: String::new(),
@@ -317,7 +317,7 @@ fn pending_key_deliveries_preserve_tagged_positions_on_replay() {
         .create_subchannel(
             &alice,
             &channel,
-            airc_node::SubchannelDraft {
+            SubchannelDraft {
                 parent: None,
                 name: "ops".into(),
                 description: String::new(),
