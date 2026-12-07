@@ -31,27 +31,21 @@ impl Shared {
                 core.saved.peers.push(addr.clone());
                 core.saved.store(&self.paths)?;
                 core.node.sync(&parsed.peer, now())?;
-                result(api::Peer {
-                    peer: text::peer(&parsed.peer),
-                    addr: Some(addr),
-                    connected: self.transport.connected().contains(&parsed.peer),
-                })
+                result(self.peer(&parsed.peer, Some(addr)))
             }
             Request::PeerList => {
                 let core = self.core();
-                let connected = self.transport.connected();
                 let peers: Vec<api::Peer> = self
                     .peers(&core)
                     .into_iter()
-                    .map(|peer| api::Peer {
-                        addr: core
+                    .map(|peer| {
+                        let addr = core
                             .saved
                             .peers
                             .iter()
                             .find(|t| text::parse_peer_addr(t).is_some_and(|a| a.peer == peer))
-                            .cloned(),
-                        connected: connected.contains(&peer),
-                        peer: text::peer(&peer),
+                            .cloned();
+                        self.peer(&peer, addr)
                     })
                     .collect();
                 Ok(json!({ "peers": peers }))
@@ -59,6 +53,16 @@ impl Shared {
             Request::PeerDiscover { addr } => self.discover_peers(&addr).await,
             Request::PeerLookup { peer } => self.lookup_peer(&peer).await,
             _ => unreachable!("request belongs to the peer dispatcher"),
+        }
+    }
+
+    fn peer(&self, peer: &PeerId, addr: Option<String>) -> api::Peer {
+        let connection = self.transport.peer_connection(peer);
+        api::Peer {
+            peer: text::peer(peer),
+            addr,
+            connected: connection.is_some(),
+            key_exchange: connection.and_then(|connection| connection.key_exchange),
         }
     }
 
@@ -100,6 +104,10 @@ impl Shared {
             .await
             .map_err(|error| match error {
                 Error::Address(_) | Error::PeerId => api::Error::argument("address"),
+                Error::HybridRequired => api::Error::new(
+                    "peer_hybrid_required",
+                    "the bootstrap connection did not negotiate X25519MLKEM768",
+                ),
                 Error::SharingDisabled => api::Error::new(
                     "peer_sharing_disabled",
                     "the bootstrap peer has sharing disabled",

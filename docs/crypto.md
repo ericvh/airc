@@ -11,7 +11,10 @@ A suite is one fixed combination of signature scheme, KEM, AEAD, hash, and KDF, 
 
 ## No negotiation
 
-A channel pins its suite at creation: the suite tag of the channel ID. Every author key, message reference, and mention target in the channel must carry that suite. Peers never negotiate algorithms, so there is no downgrade path. Changing suite means creating a new channel.
+A channel pins its application suite in the channel ID at creation. Every
+author key, message reference, and mention target in the channel must carry
+that suite. Changing suite requires a new channel. The peer transport
+negotiates its key exchange independently.
 
 A delegation chain uses one suite throughout. An owner that participates under two suites holds one root key per suite.
 
@@ -23,6 +26,7 @@ links a successor channel and preserves old ciphertext when the suite changes.
 | ID | Signature | KEM | AEAD | Hash and KDF |
 |---|---|---|---|---|
 | `0x0001` | Ed25519 (strict verification) | X25519, ephemeral-static | ChaCha20-Poly1305 | BLAKE3 |
+| `0x0002` | ML-DSA-65 | ML-KEM-768 | ChaCha20-Poly1305 | BLAKE3 |
 | `0xFFFF` | Test only, forgeable | Test only | ChaCha20-Poly1305 | BLAKE3 XOF, 48 bytes |
 
 Suite `0x0001` KEM: the shared secret is the BLAKE3 key derivation of the DH output, the ephemeral public key, and the recipient public key. Non-contributory DH outputs are rejected.
@@ -48,7 +52,20 @@ Key generation and encapsulation take an `Entropy` argument. `OsEntropy` is the 
 
 ## Transport keys
 
-Transport endpoint keys are fixed by the transport and are not pluggable: iroh endpoints are Ed25519 keys, and its QUIC handshake uses TLS 1.3 with the transport's own algorithms. They authenticate connections only. Authorship, membership, and confidentiality depend on suite keys.
+Iroh uses Ed25519 endpoint IDs and TLS 1.3 for peer QUIC. Its AWS-LC
+provider prefers `X25519MLKEM768` and can negotiate a classical group with
+older peers. `--require-hybrid` permits AiRC traffic only on connections
+that negotiated `X25519MLKEM768`, including peer connections carried by a
+relay. `airc peer list --json` reports the selected group as `key_exchange`
+when it is available. The application suite governs message authorship,
+membership, and channel encryption. [Transport setup](../crates/net/src/iroh/tls.rs) · [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
+
+## Planned hybrid channel suite
+
+The proposed new channel suite pairs X-Wing recipient encapsulation with
+composite ML-DSA-65 and ECDSA P-384 signatures. Existing channels adopt a
+new suite through a certified successor and retain their original suite
+for historical entries. [Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md) · [Certified cutover](identity-recovery.md#certified-channel-cutover)
 
 ## Read access
 

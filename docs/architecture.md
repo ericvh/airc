@@ -104,7 +104,7 @@ The daemon's [state module](../crates/daemon/src/state.rs) owns file paths and a
 `airc_net::iroh::Transport` moves the node's datagrams between endpoints.
 
 - **Endpoint**: an Ed25519 key, generated or supplied. Its public key is the `PeerId`. Keeping the key keeps the ID across restarts.
-- **Connections**: QUIC with ALPN `airc/1`, one per pair of endpoints in normal operation. The sender of a received datagram is the endpoint key the connection authenticated.
+- **Connections**: QUIC with ALPN `airc/1`, one per pair of endpoints in normal operation. The sender of a received datagram is the endpoint key the connection authenticated. TLS prefers `X25519MLKEM768`, and required mode checks the negotiated group before opening or reading application streams. [Transport keys](crypto.md#transport-keys)
 - **Datagrams**: one unidirectional stream each, at most 2 MiB. Delivery is at most once and unordered. A datagram in transit when a connection fails is lost, and the sync exchange repairs it. Sending retries once on a new connection.
 - **Relays** (`Relays`): the iroh project's public relays, a custom list of URLs, or none. With `direct` off, all traffic goes through relays.
 - **Addresses**: a `PeerAddr` holds an endpoint's ID, relay URLs, and socket addresses. A peer is reachable by an address given to `add_peer`, or by answering on a connection it opened. A daemon that opts into peer sharing serves direct addresses of explicitly added peers through a versioned QUIC request. The caller chooses which suggested addresses to add.

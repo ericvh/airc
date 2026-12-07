@@ -4,7 +4,7 @@ use airc_daemon::api::{self, Request};
 
 use super::Session;
 use crate::args::PeerCommand;
-use crate::output::{Failure, Output, list, optional, records, typed, yes};
+use crate::output::{Failure, Output, list, optional, printable, records, typed, yes};
 
 pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output, Failure> {
     match command {
@@ -28,7 +28,11 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                     } else {
                         "not connected"
                     };
-                    format!("{}  {state}", p.peer)
+                    let key_exchange = p
+                        .key_exchange
+                        .as_deref()
+                        .map_or_else(String::new, |group| format!(" ({})", printable(group)));
+                    format!("{}  {state}{key_exchange}", p.peer)
                 })
                 .collect();
             Ok(Output {

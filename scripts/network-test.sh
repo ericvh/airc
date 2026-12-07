@@ -105,7 +105,7 @@ report() (
     connections=$(run "$1" --json peer list)
     relays=$(printf '%s\n' "$status" | field relays)
     peers=$(printf '%s\n' "$connections" | python3 -c 'import json, sys
-print([(p["peer"][:8], p["connected"]) for p in json.load(sys.stdin)["result"]["peers"]])')
+print([(p["peer"][:8], p["connected"], p.get("key_exchange")) for p in json.load(sys.stdin)["result"]["peers"]])')
     printf '%s: relays %s\n%s: peers  %s\n' "$1" "$relays" "$1" "$peers"
 )
 

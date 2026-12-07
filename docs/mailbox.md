@@ -21,6 +21,10 @@ members and observers. A mailbox has no application identity or KEM key.
    removal wins over an authorization that did not acknowledge it. A returning
    mailbox can receive ACL updates that it missed while offline.
 
+Mailbox peer connections prefer hybrid key exchange. Add
+`--require-hybrid` to require `X25519MLKEM768` before exchanging entries.
+[Peer transport](crypto.md#transport-keys)
+
 Mailbox endpoints may receive all stored sub-channel content. When a mailbox
 answers a member, the usual subscription and history transfer filters apply.
 Mobility, IP, timing, membership, and message sizes are visible to the

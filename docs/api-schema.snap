@@ -5930,6 +5930,13 @@ source: crates/cli/tests/cli/output.rs
           "description": "Whether a connection is open.",
           "type": "boolean"
         },
+        "key_exchange": {
+          "description": "TLS group negotiated on peer QUIC, when connected and reported.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "peer": {
           "description": "Endpoint ID.",
           "type": "string"

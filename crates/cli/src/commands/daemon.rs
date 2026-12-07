@@ -134,6 +134,7 @@ fn run_daemon(
 ) -> Result<Output, Failure> {
     super::init_service_diagnostics();
     let loopback = args.loopback;
+    let require_hybrid = args.transport.require_hybrid;
     let settings::Daemon {
         version: _,
         relays,
@@ -146,6 +147,7 @@ fn run_daemon(
         paths: paths.clone(),
         relays,
         direct,
+        require_hybrid,
         share_known_peers,
         discover_lan,
         dns_discovery,
@@ -189,6 +191,7 @@ fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemo
                 relay,
                 no_relay,
                 relay_only,
+                require_hybrid: _,
             },
         share_known_peers,
         discover_lan,

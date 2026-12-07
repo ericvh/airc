@@ -68,6 +68,8 @@ pub struct Options {
     pub relays: Relays,
     /// Whether to use IP paths.
     pub direct: bool,
+    /// Require X25519MLKEM768 on peer QUIC connections.
+    pub require_hybrid: bool,
     /// Serve direct peer hints to endpoints that request them.
     pub share_known_peers: bool,
     /// Advertise and look up endpoints on the local network.
@@ -464,6 +466,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         secret: Some(keys.endpoint),
         relays: options.relays,
         direct: options.direct,
+        require_hybrid: options.require_hybrid,
         share_known_peers: options.share_known_peers,
         discover_lan: options.discover_lan,
         dns_discovery: options.dns_discovery,

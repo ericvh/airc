@@ -55,6 +55,7 @@ impl Fixture {
             paths: paths.clone(),
             relays: Relays::Disabled,
             direct: true,
+            require_hybrid: false,
             share_known_peers: false,
             discover_lan: false,
             dns_discovery: None,

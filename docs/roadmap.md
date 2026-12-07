@@ -16,8 +16,22 @@ relay. Use the results to revisit the default relay policy.
 
 ## Later work
 
-The sections below have no order relative to each other. Steps within
-identity recovery and journal growth are ordered.
+The sections below record their own sequencing and dependencies.
+
+### Hybrid post-quantum cryptography
+
+The opt-in `0x0002` suite already uses ML-DSA-65 and ML-KEM-768. The
+[hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md)
+tracks the hybrid peer transport and a proposed pinned application suite.
+The transport uses hybrid-first QUIC. Independent-network and
+constrained-path checks remain open.
+
+| Work | Exit criteria |
+|---|---|
+| Upgrade peer connections first to TLS 1.3 `X25519MLKEM768` | Loopback verifies the group on both ends of direct and relay-only sessions and after reconnection. Compatibility mode reports the classical group with a ring peer. Required mode rejects it in both directions. Both endpoints reported hybrid exchange through a public relay. Independent-network and constrained-path checks remain open. |
+| Validate X-Wing for channel epoch-key wraps | The reviewed `MLKEM768-X25519` revision passes vectors and independent interoperability. Group and direct epochs retain recipient binding and fit the protocol limits. |
+| Validate composite ML-DSA-65 and ECDSA P-384 for message and membership signatures | RFC 10073 vectors and interoperability pass. Each component is required on message envelopes and proofs that authorize membership. |
+| Release the new suite and migrate existing channels through certified succession | New channels can select the suite. Group and direct cutovers pass the identity recovery exit criteria, including original history, fresh epochs, and upgrade notices for older peers. |
 
 ### Identity key rotation and recovery
 
@@ -36,7 +50,7 @@ recover an owner, certify a cutover, and deliver history keys.
 | 4 | Link group and direct predecessors and successors. Apply a certified cutoff and fresh epochs | Peers converge after restart and delayed delivery. Accepted late history stays readable. Upgraded peers refuse new writes to the predecessor. Retired keys cannot open the first successor epoch |
 | 5 | Restore entitled history keys from a trusted archive or an authorized peer | Report missing epochs. A new successor member gains no predecessor access. Envelopes and attachment ciphertext, IDs, and signatures stay byte-for-byte intact |
 | 6 | Expose enrollment, retirement, recovery, and migration through the daemon and CLI, then MCP and desktop | Clients show one conversation with a verified boundary and send only to the verified successor. Missing history, conflicts, and pending messages are visible |
-| 7 | Validate suite migration and upgrades | Multiple peers migrate between supported suites and read retained history under the original suite. A peer left behind receives an upgrade notice. A new composite target requires vetted signature and KEM implementations and test vectors |
+| 7 | Validate suite migration and upgrades | Multiple peers migrate between supported suites and read retained history under the original suite. A peer left behind receives an upgrade notice. The proposed hybrid suite follows [ADR 0031](adr/0031-hybrid-post-quantum-cryptography.md) |
 
 Store and wire changes follow the [upgrade policy](adr/0017-versioned-upgrades.md).
 

@@ -75,6 +75,7 @@ fn run_mailbox(
                 .ok_or_else(|| failure("invalid_argument", "invalid peer address"))
         })
         .collect::<Result<_, _>>()?;
+    let require_hybrid = args.require_hybrid;
     let (relays, direct) = transport_options(args);
     let options = airc_mailbox::Options {
         paths,
@@ -82,6 +83,7 @@ fn run_mailbox(
         peers,
         relays,
         direct,
+        require_hybrid,
     };
     super::init_service_diagnostics();
     let runtime = tokio::runtime::Builder::new_multi_thread()
