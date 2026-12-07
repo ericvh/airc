@@ -126,7 +126,10 @@ airc sub list
   authorized daemon writes a signed removal. Removing the creator removes
   the helper too.
 - A channel admits `--max-subs` sub-identities per member (`channel create --max-subs`, default 8; 0 admits none).
-- A sub-identity is told its end: `daemon status` reports `sub` with `issuer`, `expires_ms`, and `remaining_ms`, and `message wait` returns once with an `expiring` field when less than a fifth of its lifetime remains.
+- For a sub-identity, `daemon status` reports `sub` with `issuer`,
+  `expires_ms`, and `remaining_ms`. `message wait` can report `expiring`
+  from the start of the final fifth of the current lifetime. The daemon
+  reports it once per lifetime window while running.
 - Every channel argument is restricted to the admitted group, including both
   ends of a forward. The daemon looks up names only in that scope and
   returns `unknown_channel` for out-of-scope channels. Channel listings,
