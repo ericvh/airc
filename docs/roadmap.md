@@ -82,7 +82,7 @@ Windows. [Local API decision](adr/0003-cli-first-daemon-contract.md) · [Daemon 
 | Area | Remaining check |
 |---|---|
 | macOS menus | Complete the remaining packaged `AiRC.app` menu checks, including Emoji & Symbols insertion. A packaged run verified clipboard operations in the composer, search, and filter, plus workspace and conversation commands. [Native menu verification](adr/0024-native-macos-commands.md#verification) |
-| Forge bridge | Local and stubbed tests cover the bridge. Live GitHub and GitLab verification remains unrecorded. [Bridge verification](adr/0023-forge-bridge.md#verification) |
+| Forge bridge | Verify authenticated polling and configured actions on both providers. Anonymous live polling and local publication passed for GitHub and GitLab. [Bridge verification](adr/0023-forge-bridge.md#verification) |
 
 ### Open design questions
 

@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted. Implemented for GitHub and GitLab with local and stubbed verification.
+Accepted. Implemented for GitHub and GitLab. Live read-only polling and
+local publication have been verified for both providers.
 
 ## Context
 
@@ -35,4 +36,8 @@ not repeat it. A retry needs a new task.
 
 The tests use local state and stubbed CLI and forge responses. Desktop
 tests cover configured origins, repository paths, and commit references.
+The live read-only check exercised both providers' event and CI feeds and
+sent one CI summary per provider through the local `airc` CLI into isolated
+channels. Authenticated polling and configured actions on the live providers
+remain open.
 [Bridge policy and test command](../forge.md#tests) · [Authorized tasks](../forge.md#authorized-tasks)

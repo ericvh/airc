@@ -135,3 +135,23 @@ python3 -B -m unittest discover -s scripts/examples -p test_forge_bridge.py
 The tests use local state and stubbed CLI and forge boundaries. Desktop tests
 cover configured origins, repository paths, commit references, and short
 numeric identifiers.
+
+### Live read-only check
+
+On 2026-12-07 a test harness exercised the bridge's polling functions with
+anonymous HTTPS GET requests against two public projects. The bridge's
+command-line entry point requires a forge credential.
+
+| Project | Baseline stored |
+|---|---|
+| [GitHub CLI](https://github.com/cli/cli) | 100 repository events and 50 completed workflow runs |
+| [GitLab CLI](https://gitlab.com/gitlab-org/cli) | 89 project events and 50 completed pipelines |
+
+The initial poll established its baseline without publishing. A second poll
+loaded the saved baseline with one CI sample removed to exercise publication.
+The test verified the resulting summary and its author through the local AiRC
+API for each provider. The same GitLab pipeline query returned HTTP 500 from
+`gitlab-org/gitlab` on the first probe and succeeded for `gitlab-org/cli`.
+
+Authenticated polling and live comment, label, rerun, and merge actions
+remain to be verified in disposable projects.
