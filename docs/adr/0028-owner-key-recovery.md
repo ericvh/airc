@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed. Implementation is planned.
+The detached owner record format, verification, and path resolution are
+implemented. Contact integration, channel succession, and history recovery
+are planned.
 
 ## Context
 
@@ -13,7 +15,7 @@ membership, and access to previously encrypted history.
 
 ## Decision
 
-The proposed design gives an enrolled owner a stable ID backed by a
+The design gives an enrolled owner a stable ID backed by a
 versioned signed key history. An independent, previously enrolled recovery
 authority can retire the compromised key and authorize a replacement.
 Contacts verify that history even without a shared channel.
@@ -36,8 +38,10 @@ be recovered or revoked by the transition.
 
 ## Verification
 
-The rollout tracks replay and rollback, competing successors, offline
-contacts, partitioned certification, retained history, and a multi-peer
-suite migration. Electorate policy, recovery ordering, and key-delivery
+Detached history tests cover replay, conflicting ordinary and independent
+successors, threshold changes, and recovery into a different operational
+suite. Offline contacts, partitioned certification, retained history, and
+multi-peer suite migration remain open. Electorate policy and key-delivery
 persistence remain open in the design.
+[Detached history tests](../../crates/node/tests/owner_history.rs)
 [Implementation steps and exit criteria](../roadmap.md#identity-key-rotation-and-recovery) · [Detailed proposal](../identity-recovery.md)

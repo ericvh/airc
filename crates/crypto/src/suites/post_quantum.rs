@@ -30,6 +30,19 @@ impl PostQuantum {
         let seed = Zeroizing::new(fixed::<64>("KEM seed", secret.expose())?);
         Ok(DecapsulationKey::from_seed((*seed).into()))
     }
+
+    fn verifying_key_bytes(public: &PublicKey) -> Result<EncodedVerifyingKey<MlDsa65>> {
+        check_suite(Self::ID, public.suite)?;
+        EncodedVerifyingKey::<MlDsa65>::try_from(public.bytes.as_slice())
+            .map_err(|_| Error::InvalidKey)
+    }
+
+    fn encapsulation_key(public: &KemPublicKey) -> Result<EncapsulationKey> {
+        check_suite(Self::ID, public.suite)?;
+        let encoded = Key::<EncapsulationKey>::try_from(public.bytes.as_slice())
+            .map_err(|_| Error::InvalidKey)?;
+        EncapsulationKey::new(&encoded).map_err(|_| Error::InvalidKey)
+    }
 }
 
 impl Suite for PostQuantum {
@@ -54,6 +67,10 @@ impl Suite for PostQuantum {
         Ok(PublicKey::new(Self::ID, key.to_vec()))
     }
 
+    fn validate_signing_key(&self, public: &PublicKey) -> Result<()> {
+        Self::verifying_key_bytes(public).map(drop)
+    }
+
     fn sign(&self, secret: &SecretKey, message: &[u8]) -> Result<Signature> {
         let signature = Self::signing_key(secret)?
             .try_sign(message)
@@ -64,8 +81,7 @@ impl Suite for PostQuantum {
     fn verify(&self, public: &PublicKey, message: &[u8], signature: &Signature) -> Result<()> {
         check_suite(Self::ID, public.suite)?;
         check_suite(Self::ID, signature.suite)?;
-        let encoded = EncodedVerifyingKey::<MlDsa65>::try_from(public.bytes.as_slice())
-            .map_err(|_| Error::InvalidKey)?;
+        let encoded = Self::verifying_key_bytes(public)?;
         let signature = EncodedSignature::<MlDsa65>::try_from(signature.bytes.as_slice())
             .ok()
             .and_then(|encoded| ml_dsa::Signature::<MlDsa65>::decode(&encoded))
@@ -97,15 +113,16 @@ impl Suite for PostQuantum {
         ))
     }
 
+    fn validate_kem_key(&self, public: &KemPublicKey) -> Result<()> {
+        Self::encapsulation_key(public).map(drop)
+    }
+
     fn encapsulate(
         &self,
         recipient: &KemPublicKey,
         entropy: &mut dyn Entropy,
     ) -> Result<(KemCiphertext, SymmetricKey)> {
-        check_suite(Self::ID, recipient.suite)?;
-        let encoded = Key::<EncapsulationKey>::try_from(recipient.bytes.as_slice())
-            .map_err(|_| Error::InvalidKey)?;
-        let key = EncapsulationKey::new(&encoded).map_err(|_| Error::InvalidKey)?;
+        let key = Self::encapsulation_key(recipient)?;
         // ML-KEM encapsulation consumes one fresh, uniformly random 32-byte
         // string. The caller supplies OS entropy outside simulations.
         let mut randomness = Zeroizing::new(ml_kem::B32::default());

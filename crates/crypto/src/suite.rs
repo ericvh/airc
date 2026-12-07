@@ -19,6 +19,9 @@ pub trait Suite: Send + Sync {
     /// Derives the verification key of `secret`.
     fn sig_public(&self, secret: &SecretKey) -> Result<PublicKey>;
 
+    /// Applies the suite's verification-key structure and encoding checks.
+    fn validate_signing_key(&self, public: &PublicKey) -> Result<()>;
+
     /// Signs `message`.
     fn sign(&self, secret: &SecretKey, message: &[u8]) -> Result<Signature>;
 
@@ -33,6 +36,9 @@ pub trait Suite: Send + Sync {
 
     /// Derives the encapsulation key of `secret`.
     fn kem_public(&self, secret: &KemSecretKey) -> Result<KemPublicKey>;
+
+    /// Applies the suite's encapsulation-key structure and encoding checks.
+    fn validate_kem_key(&self, public: &KemPublicKey) -> Result<()>;
 
     /// Produces a shared secret and its encapsulation for `recipient`.
     fn encapsulate(

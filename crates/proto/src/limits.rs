@@ -36,6 +36,10 @@ pub const MAX_OBSERVERS: usize = 8;
 pub const MAX_CHAIN_LINKS: usize = 3;
 /// Maximum channels listed in one delegation scope.
 pub const MAX_SCOPE_CHANNELS: usize = 64;
+/// Maximum number of independent signers in an owner recovery policy.
+pub const MAX_RECOVERY_SIGNERS: usize = 8;
+/// Maximum size of a detached owner record, including its proofs.
+pub const MAX_OWNER_RECORD_BYTES: usize = 128 * 1024;
 /// Longest life of a sub-delegation in a channel whose creator sets none,
 /// in milliseconds.
 pub const DEFAULT_SUB_LIFETIME_MS: u64 = 60 * 60 * 1000;

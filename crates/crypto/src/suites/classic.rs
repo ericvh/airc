@@ -35,6 +35,16 @@ fn kem_secret(
     SymmetricKey::new(Classic::ID, hasher.finalize().as_bytes().to_vec())
 }
 
+fn canonical_field_encoding(bytes: &[u8; 32]) -> bool {
+    const MODULUS: [u8; 32] = {
+        let mut modulus = [0xff; 32];
+        modulus[0] = 0xed;
+        modulus[31] = 0x7f;
+        modulus
+    };
+    bytes.iter().rev().lt(MODULUS.iter().rev())
+}
+
 impl Suite for Classic {
     fn id(&self) -> SuiteId {
         Self::ID
@@ -60,6 +70,19 @@ impl Suite for Classic {
             Self::ID,
             key.verifying_key().to_bytes().to_vec(),
         ))
+    }
+
+    fn validate_signing_key(&self, public: &PublicKey) -> Result<()> {
+        check_suite(Self::ID, public.suite)?;
+        let encoded = fixed("public key", &public.bytes)?;
+        let key =
+            ed25519_dalek::VerifyingKey::from_bytes(&encoded).map_err(|_| Error::InvalidKey)?;
+        let mut coordinate = encoded;
+        coordinate[31] &= 0x7f;
+        if key.is_weak() || !canonical_field_encoding(&coordinate) {
+            return Err(Error::InvalidKey);
+        }
+        Ok(())
     }
 
     fn sign(&self, secret: &SecretKey, message: &[u8]) -> Result<Signature> {
@@ -101,6 +124,18 @@ impl Suite for Classic {
             x25519_dalek::StaticSecret::from(fixed::<32>("KEM secret key", secret.expose())?);
         let public = x25519_dalek::PublicKey::from(&secret);
         Ok(KemPublicKey::new(Self::ID, public.as_bytes().to_vec()))
+    }
+
+    fn validate_kem_key(&self, public: &KemPublicKey) -> Result<()> {
+        check_suite(Self::ID, public.suite)?;
+        let encoded = fixed("KEM public key", &public.bytes)?;
+        // The X25519 primitive accepts aliases. Key histories compare canonical
+        // encodings and require a point that contributes to the shared secret.
+        if !canonical_field_encoding(&encoded) || x25519_dalek::x25519([0; 32], encoded) == [0; 32]
+        {
+            return Err(Error::InvalidKey);
+        }
+        Ok(())
     }
 
     fn encapsulate(

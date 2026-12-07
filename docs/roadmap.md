@@ -21,14 +21,15 @@ identity recovery and journal growth are ordered.
 
 ### Identity key rotation and recovery
 
-State is planned. Consensual group seat rotation is already available.
-The [detailed proposal](identity-recovery.md) specifies which authority can
+Detached owner history verification is implemented. Contact integration is
+next. Consensual group seat rotation is already available.
+The [recovery design](identity-recovery.md) specifies which authority can
 recover an owner, certify a cutover, and deliver history keys.
 [Recovery decision](adr/0028-owner-key-recovery.md)
 
 | Step | Work | Exit criteria |
 |---|---|---|
-| 1 | Specify stable owner IDs, signed key history, and recovery enrollment | Records bind the predecessor, replacement keys, and suite. Enrolled recovery retires a compromised key without its signature. Test replay, rollback, competing successors, and recovery policy changes |
+| 1 | Verify a detached stable owner ID, signed key history, and recovery enrollment | Implemented and tested. Records bind the predecessor, replacement keys, and suite. Enrolled recovery retires a compromised key without its signature. Tests cover replay, rollback, competing successors, and recovery policy changes |
 | 2 | Persist verified key history and notify contacts without a shared channel | An offline contact verifies the replacement on reconnect. Old-key updates cannot override recovery. A verified retirement ends old-key authorization for contact updates, delegations, and peer authentication |
 | 3 | Specify and implement channel migration policy and certificates for legacy groups, permanent seats, and recovered owners | An authenticated electorate certifies one successor and one history boundary. Test competing proposals, a compromised signer, a partition, and a missing quorum |
 | 4 | Link group and direct predecessors and successors. Apply a certified cutoff and fresh epochs | Peers converge after restart and delayed delivery. Accepted late history stays readable. Upgraded peers refuse new writes to the predecessor. Retired keys cannot open the first successor epoch |

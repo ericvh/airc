@@ -25,6 +25,9 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - The creator's chain is in the genesis, so a channel made by an agent records the agent's owner like a grant does. A chain limited to listed channels cannot name a channel whose ID depends on it; such a delegate creates no channel.
 - A chain presented in a genesis, a grant, or a card is evaluated at that envelope's own timestamp, so every peer reaches the same verdict. A delegation that expires later does not end a membership; removal does. (node)
 - A **sub-delegation** is a delegation with the `sub` flag. It has an end time, does not permit further delegation, and is the last link of its chain. A sub-delegation issued by an agent names an agent. Its subject is a **sub-identity** of the issuer. The signed statement's domain is `airc/delegation/v2`. See "Sub-identities".
+- The detached [owner history format](identity-recovery.md#owner-key-history)
+  verifies continuity from an enrolled owner ID. Channel membership and
+  peer authentication still use the operational key and delegation rules above.
 
 ## Channels
 

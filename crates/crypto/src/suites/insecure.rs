@@ -60,6 +60,11 @@ impl Suite for Insecure {
         Ok(PublicKey::new(Self::ID, key.to_vec()))
     }
 
+    fn validate_signing_key(&self, public: &PublicKey) -> Result<()> {
+        check_suite(Self::ID, public.suite)?;
+        fixed::<16>("public key", &public.bytes).map(drop)
+    }
+
     fn sign(&self, secret: &SecretKey, message: &[u8]) -> Result<Signature> {
         check_suite(Self::ID, secret.suite)?;
         let key: [u8; 16] = fixed("signing key", secret.expose())?;
@@ -93,6 +98,11 @@ impl Suite for Insecure {
     fn kem_public(&self, secret: &KemSecretKey) -> Result<KemPublicKey> {
         check_suite(Self::ID, secret.suite)?;
         Ok(KemPublicKey::new(Self::ID, secret.expose().to_vec()))
+    }
+
+    fn validate_kem_key(&self, public: &KemPublicKey) -> Result<()> {
+        check_suite(Self::ID, public.suite)?;
+        fixed::<16>("KEM public key", &public.bytes).map(drop)
     }
 
     fn encapsulate(

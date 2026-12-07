@@ -12,6 +12,7 @@ mod acl;
 mod channel;
 mod contract;
 mod node;
+mod owner;
 mod quorum;
 mod subchannel;
 
@@ -25,6 +26,7 @@ pub use node::{
     ReadableStream, Stored, SubGrant, SubIdentityAdmission, SubchannelDraft, Thread, ThreadWatch,
     VersionKind, VersionObservation,
 };
+pub use owner::{OwnerConflict, OwnerResolution, resolve_owner};
 pub use quorum::{CertifiedDecision, Equivocation, QuorumLease, QuorumState};
 pub use subchannel::{Subchannel, Subscription};
 

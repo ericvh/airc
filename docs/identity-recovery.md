@@ -1,9 +1,10 @@
 # Identity key rotation and channel recovery
 
-State: proposed. AiRC currently supports [consensual seat rotation within
-one group](daemon.md#rotating-group-identities). Owner-wide key retirement,
-independent recovery, and certified channel succession are planned.
-[Proposed decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
+AiRC supports [consensual seat rotation within one group](daemon.md#rotating-group-identities).
+Detached owner histories can be verified and reconciled in the protocol and
+node libraries. Contact enrollment, durable retirement, and certified
+channel succession are planned.
+[Recovery decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
 
 ## Security boundaries
 
@@ -20,35 +21,53 @@ predecessor's history by itself. [Trust model](trust.md) · [Read access](crypto
 
 ## Owner key history
 
-An enrolled owner has a stable identifier anchored in an initial record that
-contacts can pin. An update is a canonical, versioned, domain-separated signed
-record. It binds the owner ID, the previous record, the next sequence number,
-the keys being retired, and the replacement signing and encapsulation keys and
-their suite. Both the current and replacement signing keys authorize a planned
-rotation. The replacement also demonstrates possession of its decapsulation
-key before it receives channel keys.
+Contacts pin an enrollment ID over a trusted route. The enrollment binds
+the initial signing and encapsulation keys and an independent recovery
+policy. The ID is the hash of the framed opening statement. The same hash
+suite identifies later records even when their operational key suite changes.
+A break of that hash requires a newly trusted anchor.
 
-Set the recovery policy before compromise. It can designate an offline key
-or a threshold of independently held keys. Changing an enrolled recovery
-policy requires authorization under that policy. An emergency record cites
-the trusted recovery policy, retires the compromised keys, and binds the
-replacement, which signs its acceptance. The old signing key has no vote in
-that operation. A valid recovery record supersedes conflicting transitions
-and their descendants when their authority traces only to the compromised
-signing key. Recovery policy changes and recovery records need an independently
-verifiable order so an attacker cannot manufacture a later policy with the
-stolen key.
+Version 1 statements are canonical postcard values under the signing domain
+`airc/owner-history/v1`. Each transition binds the owner ID, predecessor ID,
+next sequence number, former key pair, and replacement key pair. Detached
+records carry the original statement and ordered endorsements. A record may
+occupy up to 128 KiB. A recovery policy contains up to eight distinct signers
+with a threshold of at least one. Every key is validated under its specified
+suite. Future channel key deliveries still require the replacement to prove
+possession of the decapsulation key. [Record codec and verifier](../crates/proto/src/owner.rs)
 
-Peers store verified records and the accepted state durably. They can relay
-the records over peer sync or verify a portable notice received separately.
-Contact updates do not require a common group or disclosure of its roster.
-Repeated records have no effect and peers reject rollback. Conflicting
-updates with the same authority remain disputed until independent recovery
-resolves them. An offline peer learns of a retirement when it receives the
-evidence. A peer that has verified the retirement stops using the old keys
-for new authentication, contact updates, delegations, or encryption.
-Previously valid signatures can still be checked under the rules and keys
-that applied at the relevant history boundary.
+| Record | Required signing authority |
+|---|---|
+| Enrollment | Initial operational signer and enrolled recovery threshold |
+| Planned rotation | Former and replacement operational signers |
+| Recovery | Current recovery threshold and replacement operational signer |
+| Recovery policy update | Former and replacement operational signers, and both policy thresholds |
+
+Recovery records and policy updates also cite the last independently signed
+record and increment an independent sequence. Both retire the selected
+predecessor's key pair and establish fresh keys. The verifier forbids reuse
+of an operational signing or encapsulation key on the selected path and
+separates operational signing keys from recovery keys. Recovery signers
+verify the intended predecessor and approve one successor per independent
+position. A policy change and an emergency recovery can each select a
+predecessor before a conflicting ordinary rotation.
+
+The resolver considers all supplied paths from a pinned enrollment. It
+prefers a strictly advancing independent history over ordinary rotations on
+an older independent position. Conflicting ordinary paths in the active
+position are disputed. Conflicting independent paths remain disputed even if
+one extends further. Replay of a prefix leaves a later verified head in
+effect. Independent checkpoints remain in the selected path, so a later
+transition cannot reuse keys retired in their history. A superseded ordinary
+branch alone does not establish permanent retirement across paths.
+[Owner resolver](../crates/node/src/owner.rs)
+
+The next step stores verified records and accepted evidence durably and
+relays contact updates without a shared group. An offline peer will learn of
+retirement when it receives the evidence. Authentication, contact updates,
+delegations, and encryption will consult the accepted owner keys once wired
+into the daemon. Historical signatures remain verifiable under the keys and
+rules at their relevant boundary.
 
 Without an enrolled independent recovery authority, a notice signed by the
 compromised key cannot establish continuity. Contacts verify the new key
@@ -162,8 +181,9 @@ implementations and published test vectors when registering a new suite.
 
 ## Open protocol decisions
 
-- Choose the owner record encoding, recovery ordering and limits, and how
-  existing contacts enroll a recovery policy safely.
+- Specify how existing contacts enroll a recovery policy safely, which
+  verification evidence the daemon retains, and the sync limits for
+  portable histories.
 - Specify the channel electorate, threshold and locking rules, including
   legacy channels and permanent seats. Define how active coordination contracts
   are closed or transferred before successor activation. Choose how peers obtain
