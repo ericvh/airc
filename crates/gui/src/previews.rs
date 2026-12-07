@@ -8,16 +8,16 @@ use std::{
 };
 
 use airc_daemon::{
-    api::{AttachmentData, AttachmentRef, Request},
+    api::{AttachmentData, AttachmentRef, Message, Request},
     client::{Client, Error},
 };
 use egui::{
-    Align2, Color32, ColorImage, Context, FontId, Galley, Pos2, Rect, Stroke, StrokeKind,
-    TextureHandle, TextureOptions, Ui, vec2,
+    Align2, Color32, ColorImage, Context, CursorIcon, FontId, Galley, Id, Pos2, Rect, Role, Sense,
+    Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, WidgetInfo, pos2, vec2,
 };
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
-use crate::{identifiers, theme};
+use crate::{icons::Icon, identifiers, theme};
 
 /// Share of the message pane's width an image preview may take.
 const IMAGE_SHARE: f32 = 0.6;
@@ -32,6 +32,9 @@ const VIEWER: u32 = 4096;
 const VIEWER_MARGIN: f32 = 40.0;
 const HEADER: f32 = 25.0;
 const GAP: f32 = 7.0;
+const DISCLOSURE_WIDTH: f32 = 16.0;
+const PATCH_BUTTON_WIDTH: f32 = 62.0;
+const COMPACT_PATCH_BUTTON_WIDTH: f32 = 25.0;
 const CACHE_ENTRIES: usize = 48;
 const CACHE_BYTES: usize = 96 * 1024 * 1024;
 const MEASURED_ENTRIES: usize = 2048;
@@ -94,6 +97,8 @@ pub(crate) struct Cache {
     outstanding: HashSet<Key>,
     queued: Vec<Key>,
     revision: u64,
+    /// Inline visibility belongs to the attachment and survives layout and texture eviction.
+    collapsed: HashSet<Id>,
     /// The preview whose image the viewer shows.
     viewed: Option<Key>,
 }
@@ -104,6 +109,13 @@ pub(crate) struct View<'a> {
 }
 
 impl Cache {
+    fn toggle(&mut self, id: Id) {
+        if !self.collapsed.remove(&id) {
+            self.collapsed.insert(id);
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     pub(crate) fn dispatch(&mut self, sender: &Sender<Key>) {
         for key in self.queued.drain(..) {
             if let Err(std::sync::mpsc::SendError(key)) = sender.send(key) {
@@ -294,7 +306,7 @@ impl Cache {
         self.remove(&key(view, message, &message.attachments[0]));
     }
 
-    fn image(&mut self, ui: &Ui, frame: Rect, key: Key) {
+    fn image(&mut self, ui: &Ui, frame: Rect, key: Key, widget: Id) {
         let label = match self.items.get(&key) {
             Some(Cached::Ready(preview)) => {
                 let texture = &preview.texture;
@@ -310,15 +322,9 @@ impl Cache {
                     StrokeKind::Inside,
                 );
                 let response = ui
-                    .interact(
-                        image,
-                        ui.make_persistent_id((&key.message, &key.blob, "view")),
-                        egui::Sense::click(),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, "View the image")
-                });
+                    .interact(image, widget, Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "View the image"));
                 if response.clicked() {
                     self.viewed = Some(key.clone());
                 }
@@ -549,9 +555,24 @@ pub(crate) struct Layout {
 
 struct Item {
     title: std::sync::Arc<Galley>,
-    image_height: f32,
-    max_image_height: f32,
+    image: Option<ImageLayout>,
     patch_width: f32,
+}
+
+struct ImageLayout {
+    max_height: f32,
+    expanded_height: f32,
+    collapsed: bool,
+}
+
+impl ImageLayout {
+    fn height(&self) -> f32 {
+        if self.collapsed {
+            0.0
+        } else {
+            self.expanded_height
+        }
+    }
 }
 
 fn preview_width(width: f32) -> f32 {
@@ -590,19 +611,29 @@ impl Layout {
                     identifiers::label(&theme::literal(name, false), 12.5, theme::MUTED);
                 let image_height = placeholder_height(attachment, width);
                 let patch_width =
-                    if image_height == 0.0 && attachment.size <= crate::patch::MAX_BYTES as u64 {
-                        62.0
-                    } else {
+                    if image_height > 0.0 || attachment.size > crate::patch::MAX_BYTES as u64 {
                         0.0
+                    } else if width < 112.0 {
+                        COMPACT_PATCH_BUTTON_WIDTH
+                    } else {
+                        PATCH_BUTTON_WIDTH
                     };
-                label.wrap.max_width = (width - 14.0 - patch_width).max(18.0);
+                let disclosure = if image_height > 0.0 {
+                    DISCLOSURE_WIDTH
+                } else {
+                    0.0
+                };
+                label.wrap.max_width = (width - 14.0 - patch_width - disclosure).max(1.0);
                 label.wrap.max_rows = 1;
                 label.wrap.break_anywhere = true;
                 height += HEADER + image_height + GAP;
                 Item {
                     title: ui.painter().layout_job(label),
-                    image_height,
-                    max_image_height: image_height,
+                    image: (image_height > 0.0).then_some(ImageLayout {
+                        max_height: image_height,
+                        expanded_height: image_height,
+                        collapsed: false,
+                    }),
                     patch_width,
                 }
             })
@@ -615,28 +646,39 @@ impl Layout {
         }
     }
 
-    pub(crate) fn fit(&mut self, message: &airc_daemon::api::Message, view: &View<'_>) -> f32 {
+    pub(crate) fn fit(&mut self, message: &Message, view: &View<'_>) -> f32 {
         if self.entries.is_empty() || self.revision == Some(view.cache.revision) {
             return 0.0;
         }
         self.revision = Some(view.cache.revision);
         let mut change = 0.0;
-        for (slot, attachment) in self.entries.iter_mut().zip(&message.attachments) {
-            if slot.max_image_height == 0.0 {
+        for (index, (slot, attachment)) in self
+            .entries
+            .iter_mut()
+            .zip(&message.attachments)
+            .enumerate()
+        {
+            let Some(image) = &mut slot.image else {
                 continue;
-            }
-            let key = key(view.channel, message, attachment);
-            let height = match view.cache.measured.get(&key) {
-                Some(Extent::Image(pixels)) => {
-                    fit_image(*pixels, vec2(self.width, slot.max_image_height))
-                        .y
-                        .max(14.0)
-                }
-                Some(Extent::Unsupported) => 32.0,
-                None => slot.image_height,
             };
-            change += height - slot.image_height;
-            slot.image_height = height;
+            let before = image.height();
+            image.collapsed =
+                view.cache
+                    .collapsed
+                    .contains(&disclosure_id(view.channel, message, index));
+            if !image.collapsed {
+                let key = key(view.channel, message, attachment);
+                image.expanded_height = match view.cache.measured.get(&key) {
+                    Some(Extent::Image(pixels)) => {
+                        fit_image(*pixels, vec2(self.width, image.max_height))
+                            .y
+                            .max(14.0)
+                    }
+                    Some(Extent::Unsupported) => 32.0,
+                    None => image.expanded_height,
+                };
+            }
+            change += image.height() - before;
         }
         self.height += change;
         change
@@ -646,25 +688,33 @@ impl Layout {
         &self,
         ui: &Ui,
         mut origin: Pos2,
-        message: &airc_daemon::api::Message,
+        message: &Message,
         mut view: Option<&mut View<'_>>,
     ) -> Option<AttachmentRef> {
         let mut selected = None;
-        for (slot, attachment) in self.entries.iter().zip(&message.attachments) {
+        for (index, (slot, attachment)) in self.entries.iter().zip(&message.attachments).enumerate()
+        {
+            let widget = ui.make_persistent_id((&message.id, index, "attachment"));
             let header = Rect::from_min_size(origin, vec2(self.width, HEADER));
             if header.intersects(ui.clip_rect()) {
-                ui.painter()
-                    .galley(origin + vec2(2.0, 4.0), slot.title.clone(), theme::MUTED);
+                let split = header.right() - slot.patch_width;
+                let title = Rect::from_min_max(header.min, pos2(split, header.bottom()));
+                if slot.show_title(ui, title, attachment, widget, view.is_some())
+                    && let Some(view) = view.as_deref_mut()
+                {
+                    view.cache
+                        .toggle(disclosure_id(view.channel, message, index));
+                    ui.request_repaint();
+                }
+                #[cfg(test)]
+                if slot.image.is_some() && view.is_some() {
+                    ui.ctx().data_mut(|data| {
+                        data.insert_temp(disclosure_probe(&message.id, index), widget);
+                    });
+                }
                 if slot.patch_width > 0.0 {
-                    let button = Rect::from_min_size(
-                        header.right_top() - vec2(slot.patch_width, 0.0),
-                        vec2(slot.patch_width, HEADER),
-                    );
-                    let response = ui.interact(
-                        button,
-                        ui.make_persistent_id((&message.id, &attachment.blob, "patch")),
-                        egui::Sense::click(),
-                    );
+                    let button = Rect::from_min_max(pos2(split, header.top()), header.max);
+                    let response = ui.interact(button, widget.with("patch"), Sense::click());
                     #[cfg(test)]
                     ui.ctx().data_mut(|data| {
                         data.insert_temp(
@@ -672,16 +722,19 @@ impl Layout {
                             response.id,
                         )
                     });
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, true, "Preview patch")
-                    });
-                    ui.painter().text(
-                        button.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "Patch…",
-                        egui::FontId::proportional(12.0),
-                        theme::ACCENT,
-                    );
+                    response
+                        .widget_info(|| WidgetInfo::labeled(Role::Button, true, "Preview patch"));
+                    if slot.patch_width == COMPACT_PATCH_BUTTON_WIDTH {
+                        Icon::Expand.paint(ui.painter(), button.center(), 15.0, theme::ACCENT);
+                    } else {
+                        ui.painter().text(
+                            button.center(),
+                            Align2::CENTER_CENTER,
+                            "Patch…",
+                            FontId::proportional(12.0),
+                            theme::ACCENT,
+                        );
+                    }
                     if response
                         .on_hover_text("Preview as a unified diff")
                         .clicked()
@@ -689,40 +742,106 @@ impl Layout {
                         selected = Some(attachment.clone());
                     }
                 }
-                ui.interact(
-                    header,
-                    ui.make_persistent_id((&message.id, &attachment.blob, "attachment")),
-                    egui::Sense::hover(),
-                )
-                .on_hover_ui(|ui| {
-                    if let Some(name) = &attachment.name {
-                        ui.label(theme::literal(name, false));
-                    }
-                    ui.monospace(&attachment.blob);
-                    ui.label(theme::caption(format!("{} bytes", attachment.size)));
-                });
             }
-            if slot.image_height > 0.0 {
-                let frame = Rect::from_min_size(
-                    origin + vec2(0.0, HEADER),
-                    vec2(self.width, slot.image_height),
-                );
+            let image_height = slot.image.as_ref().map_or(0.0, ImageLayout::height);
+            if image_height > 0.0 {
+                let frame =
+                    Rect::from_min_size(origin + vec2(0.0, HEADER), vec2(self.width, image_height));
                 if frame.intersects(ui.clip_rect()) {
                     if let Some(view) = view.as_deref_mut() {
-                        view.cache
-                            .image(ui, frame, key(view.channel, message, attachment));
+                        view.cache.image(
+                            ui,
+                            frame,
+                            key(view.channel, message, attachment),
+                            widget.with("view"),
+                        );
                     } else {
                         placeholder(ui, frame, "Image attachment");
                     }
                 }
             }
-            origin.y += HEADER + slot.image_height + GAP;
+            origin.y += HEADER + image_height + GAP;
         }
         selected
     }
 }
 
-fn key(channel: &str, message: &airc_daemon::api::Message, attachment: &AttachmentRef) -> Key {
+impl Item {
+    fn show_title(
+        &self,
+        ui: &Ui,
+        rect: Rect,
+        attachment: &AttachmentRef,
+        id: Id,
+        interactive: bool,
+    ) -> bool {
+        let image = self.image.as_ref().filter(|_| interactive);
+        let title = pos2(
+            rect.left() + 2.0,
+            rect.center().y - self.title.size().y * 0.5,
+        );
+        let text_right = title.x + self.title.size().x;
+        let mut color = theme::MUTED;
+        let response = if let Some(image) = image {
+            let right = (text_right + DISCLOSURE_WIDTH + 2.0).min(rect.right());
+            let target = Rect::from_min_max(rect.min, pos2(right, rect.bottom()));
+            let response = ui
+                .interact(target, id, Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let action = if image.collapsed { "Show" } else { "Hide" };
+            response.widget_info(|| {
+                WidgetInfo::labeled(
+                    Role::Button,
+                    true,
+                    format!("{action} image preview for {}", self.title.text()),
+                )
+            });
+            if response.hovered() || response.has_focus() {
+                color = theme::TEXT;
+                ui.painter().rect_filled(target, 5.0, theme::HOVER);
+            }
+            if response.has_focus() {
+                ui.painter().rect_stroke(
+                    target,
+                    5.0,
+                    Stroke::new(1.0, theme::ACCENT),
+                    StrokeKind::Inside,
+                );
+            }
+            Icon::Disclosure(!image.collapsed).paint(
+                ui.painter(),
+                pos2(right - 9.0, rect.center().y),
+                13.0,
+                color,
+            );
+            response
+        } else {
+            ui.interact(rect, id, Sense::hover())
+        };
+        ui.painter()
+            .galley_with_override_text_color(title, self.title.clone(), color);
+        response
+            .on_hover_ui(|ui| {
+                if let Some(name) = &attachment.name {
+                    ui.label(theme::literal(name, false));
+                }
+                ui.monospace(&attachment.blob);
+                ui.label(theme::caption(format!("{} bytes", attachment.size)));
+            })
+            .clicked()
+    }
+}
+
+fn disclosure_id(channel: &str, message: &Message, index: usize) -> Id {
+    Id::unique(("collapsed-image", channel, &message.id, index))
+}
+
+#[cfg(test)]
+pub(crate) fn disclosure_probe(message: &str, index: usize) -> Id {
+    Id::unique(("image-disclosure-probe", message, index))
+}
+
+fn key(channel: &str, message: &Message, attachment: &AttachmentRef) -> Key {
     Key {
         channel: channel.to_owned(),
         message: message.id.clone(),

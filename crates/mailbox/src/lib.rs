@@ -142,6 +142,7 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
 
     let dial: BTreeSet<_> = options.peers.into_iter().map(|addr| addr.peer).collect();
     let mut ticks = tokio::time::interval(Duration::from_secs(2));
+    let mut releases = tokio::time::interval(Duration::from_secs(6));
     let shutdown = airc_daemon::shutdown_signal()?;
     tokio::pin!(shutdown);
     let mut sends = JoinSet::new();
@@ -154,6 +155,11 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
                 peers.extend(transport.connected());
                 for peer in peers {
                     node.sync(&peer, now)?;
+                }
+            }
+            _ = releases.tick() => {
+                for peer in transport.connected() {
+                    node.announce_release(&peer);
                 }
             }
             datagram = transport.recv() => {

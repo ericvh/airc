@@ -77,11 +77,22 @@ fn catalog_emoji() -> impl Iterator<Item = Emoji<'static>> {
     CATALOG.iter().flatten().copied()
 }
 
+pub(super) fn name(value: &str) -> Option<&'static str> {
+    let normalized = || value.chars().filter(|&ch| ch != '\u{fe0f}');
+    catalog_emoji()
+        .find(|emoji| {
+            emoji
+                .value
+                .chars()
+                .filter(|&ch| ch != '\u{fe0f}')
+                .eq(normalized())
+        })
+        .map(|emoji| emoji.name)
+}
+
 fn search(query: &str) -> Vec<Emoji<'_>> {
     if airc_proto::is_reaction_emoji(query) {
-        let name = catalog_emoji()
-            .find(|emoji| emoji.value == query)
-            .map_or("Pasted emoji", |emoji| emoji.name);
+        let name = name(query).unwrap_or("Pasted emoji");
         return vec![Emoji { value: query, name }];
     }
 

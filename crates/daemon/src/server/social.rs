@@ -27,6 +27,7 @@ impl Shared {
                     message: text::message(&item.message),
                     root: item.root.as_ref().map(text::message),
                     replies: item.replies,
+                    last_reply_ms: item.last_reply_ms,
                     participants: item.participants.iter().map(text::identity).collect(),
                     reactions: item
                         .reactions
@@ -34,6 +35,7 @@ impl Shared {
                         .map(|reaction| api::EmojiReaction {
                             emoji: reaction.emoji,
                             count: reaction.count,
+                            reactors: reaction.reactors.iter().map(text::identity).collect(),
                             mine: reaction.mine,
                         })
                         .collect(),

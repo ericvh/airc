@@ -46,3 +46,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0028](0028-owner-key-recovery.md) | Recover owners independently and certify successor channels | Proposed |
 | [0029](0029-helper-process-isolation.md) | Bind a shell-enabled helper to a scoped daemon connection | Proposed |
 | [0030](0030-in-place-role-demotion.md) | Demote channel members in place and preserve helper admissions | Accepted |
+| [0031](0031-hybrid-post-quantum-cryptography.md) | Adopt hybrid post-quantum cryptography | Proposed |

@@ -1,10 +1,12 @@
 //! Peer discovery and connection commands.
 
+use std::fmt::Write as _;
+
 use airc_daemon::api::{self, Request};
 
 use super::Session;
 use crate::args::PeerCommand;
-use crate::output::{Failure, Output, list, optional, records, typed, yes};
+use crate::output::{Failure, Output, label, list, optional, records, typed, yes};
 
 pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output, Failure> {
     match command {
@@ -28,7 +30,28 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                     } else {
                         "not connected"
                     };
-                    format!("{}  {state}", p.peer)
+                    let mut line = format!("{}  {state}", p.peer);
+                    if let Some(release) = &p.release {
+                        let _ = write!(
+                            line,
+                            "  AiRC {}  sync {}  max envelope {}",
+                            label(&release.version),
+                            release.sync,
+                            release.envelope,
+                        );
+                    } else if let Some(sync) = p.observed_sync {
+                        let _ = write!(line, "  sync {sync} observed  release unreported");
+                    }
+                    for notice in &p.version_notices {
+                        let _ = write!(
+                            line,
+                            "\n  {} (peer {}, local {})",
+                            notice.update_message(),
+                            notice.version,
+                            notice.supported
+                        );
+                    }
+                    line
                 })
                 .collect();
             Ok(Output {

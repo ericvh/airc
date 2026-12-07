@@ -16,11 +16,14 @@ pub(crate) enum Icon {
     Join,
     Person,
     Search,
+    FindInList,
+    Plus,
     Channel,
     Branch,
     Lock,
     Details,
     More,
+    MoreVertical,
     Close,
     Reply,
     Forward,
@@ -28,6 +31,8 @@ pub(crate) enum Icon {
     Copy,
     Expand,
     Check,
+    ChevronRight,
+    Disclosure(bool),
     Send,
     Attach,
     Formatting(FormatIcon),
@@ -159,6 +164,17 @@ impl Icon {
                 circle(10., 10., 5.5);
                 line(p(14., 14.), p(20., 20.));
             }
+            Self::FindInList => {
+                line(p(3., 5.), p(17., 5.));
+                line(p(3., 10.), p(8., 10.));
+                line(p(3., 15.), p(7., 15.));
+                circle(14., 13.5, 4.5);
+                line(p(17.5, 17.), p(21., 20.5));
+            }
+            Self::Plus => {
+                line(p(12., 4.), p(12., 20.));
+                line(p(4., 12.), p(20., 12.));
+            }
             Self::Channel => {
                 line(p(10., 4.), p(7., 20.));
                 line(p(17., 4.), p(14., 20.));
@@ -190,6 +206,11 @@ impl Icon {
             Self::More => {
                 for x in [5., 12., 19.] {
                     dot(x, 12., 1.65);
+                }
+            }
+            Self::MoreVertical => {
+                for y in [5., 12., 19.] {
+                    dot(12., y, 1.65);
                 }
             }
             Self::Close => {
@@ -233,6 +254,19 @@ impl Icon {
                 line(p(4., 20.), p(11., 13.));
             }
             Self::Check => path(&[(5., 12.), (10., 17.), (19., 7.)]),
+            Self::ChevronRight => path(&[(9., 5.), (15., 12.), (9., 19.)]),
+            Self::Disclosure(expanded) => {
+                let points = if expanded {
+                    [p(5., 8.), p(19., 8.), p(12., 17.)]
+                } else {
+                    [p(8., 5.), p(17., 12.), p(8., 19.)]
+                };
+                painter.add(egui::Shape::convex_polygon(
+                    points.to_vec(),
+                    color,
+                    Stroke::NONE,
+                ));
+            }
             Self::Attach => {
                 let diagonal = std::f32::consts::FRAC_1_SQRT_2;
                 let point = |across: f32, down: f32| {

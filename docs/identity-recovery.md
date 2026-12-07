@@ -212,14 +212,15 @@ break cannot by itself establish the authenticity of unverified old history.
 
 ## Suite selection and compatibility
 
-AiRC currently ships Ed25519/X25519 and ML-DSA-65/ML-KEM-768 production
-suites. RSA and composite signatures are examples for a future migration.
-ML-DSA-87 + ECDSA P-384 has a standardized composite construction. A suite
-using it must require both component signatures to verify under the composite
-algorithm and specify a separate KEM such as ML-KEM. The cutover certificate
-pins the chosen suite and peers refuse a weaker substitute. Use maintained
-implementations and published test vectors when registering a new suite.
-[AiRC suites](crypto.md#suites) · [Composite ML-DSA](https://www.rfc-editor.org/rfc/rfc10073.html) · [ML-KEM](https://csrc.nist.gov/pubs/fips/203/final)
+AiRC currently ships Ed25519/X25519 and ML-DSA-65/ML-KEM-768 channel
+suites. The proposed successor suite combines X-Wing recipient
+encapsulation with the RFC 10073 ML-DSA-65 and ECDSA P-384 composite
+signature. The transport upgrade can ship independently. [AiRC suites](crypto.md#suites) · [Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md)
+
+The cutover certificate pins the exact successor suite. Each predecessor
+entry keeps its original suite for verification and decryption. A peer
+that can authenticate the cutover but lacks the successor suite needs an
+upgrade notice before it can use the successor.
 
 ## Open protocol decisions
 

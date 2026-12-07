@@ -168,16 +168,19 @@ impl Channel {
         } else {
             Vec::new()
         };
+        let mut last_reply_ms = None;
         let mut seen = BTreeSet::new();
-        let participants = positions
-            .iter()
-            .rev()
-            .filter_map(|(_, id)| {
-                let author = &self.entry(id)?.envelope.author;
-                seen.insert(author.clone()).then(|| author.clone())
-            })
-            .take(4)
-            .collect();
+        let mut participants = Vec::new();
+        for (_, id) in positions.iter().rev() {
+            let Some(entry) = self.entry(id) else {
+                continue;
+            };
+            last_reply_ms = last_reply_ms.max(Some(entry.envelope.timestamp_ms));
+            let author = &entry.envelope.author;
+            if participants.len() < 4 && seen.insert(author.clone()) {
+                participants.push(author.clone());
+            }
+        }
 
         let reacts_to_content = self
             .body_for(reader.identity, message, registry)
@@ -212,10 +215,14 @@ impl Channel {
                 let item = reactions.entry(emoji.clone()).or_insert(Reaction {
                     emoji,
                     count: 0,
+                    reactors: Vec::new(),
                     mine: false,
                 });
                 item.count += 1;
                 item.mine |= author == *reader.identity;
+                if item.reactors.len() < 4 {
+                    item.reactors.push(author);
+                }
             }
         }
         let watched = (self.direct.is_none() && reacts_to_content)
@@ -225,6 +232,7 @@ impl Channel {
             watched,
             root: (root != *message).then_some(root),
             replies: positions.len(),
+            last_reply_ms,
             participants,
             reactions: reactions.into_values().collect(),
         }

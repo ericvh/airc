@@ -41,6 +41,7 @@ pub(super) enum Action {
     Ack(u64),
     Reconnect,
     Daemon,
+    PeerVersions,
     SwitchDaemon(std::path::PathBuf),
     ConnectSsh(crate::SshProfile),
     AddDirectPeer(String),
@@ -154,6 +155,9 @@ impl Chat {
                 contact: String::new(),
                 text: String::new(),
             }),
+            Action::Navigation(NavAction::Filter) => {
+                self.invoke_command(crate::commands::Command::Filter)
+            }
             Action::Dialog(content) => self.app.open(content),
             Action::DialogAction(DialogAction::Close) => {
                 self.app.modal = None;
@@ -475,12 +479,16 @@ impl Chat {
                 }
             }
             Action::Reconnect => self.workspace_poll.invalidate(),
-            Action::Daemon => {
+            action @ (Action::Daemon | Action::PeerVersions) => {
                 let remote = self
                     .remote
                     .as_ref()
                     .map(|tunnel| tunnel.profile.name.as_str());
-                self.app.daemon = Some(DaemonPane::new(&self.ctx, &self.paths, remote));
+                let mut pane = DaemonPane::new(&self.ctx, &self.paths, remote);
+                if matches!(action, Action::PeerVersions) {
+                    pane.show_peers();
+                }
+                self.app.daemon = Some(pane);
                 self.workspace_poll.invalidate();
             }
             Action::SwitchDaemon(directory) => {

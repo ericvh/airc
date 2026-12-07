@@ -28,7 +28,8 @@ pub(crate) use connections::Choices;
 
 use command::{explicit, invoke, perform, prepare, tool};
 
-const WIDTH: f32 = 648.0;
+const WIDTH: f32 = 700.0;
+const HEIGHT: f32 = 560.0;
 const WINDOW_MARGIN: f32 = 18.0;
 const TABS: f32 = 30.0;
 /// Width of the names in the list of facts.
@@ -53,8 +54,10 @@ pub(crate) enum PaneAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Tab {
     Status,
+    Peers,
     Network,
-    Connections,
+    LocalDaemons,
+    Ssh,
 }
 
 /// The service of a state directory as `airc service info` reports it.
@@ -253,9 +256,10 @@ pub(crate) struct DaemonPane {
     /// The `airc` command, when one was found.
     tool: Option<PathBuf>,
     tab: Tab,
-    connection_tab: connections::ConnectionTab,
     directory: String,
     peer_address: String,
+    pairing_peer: bool,
+    peers: peers::Inventory,
     remote: Option<String>,
     ssh_form: Option<crate::SshProfile>,
     discovery: connections::Discovery,
@@ -294,9 +298,10 @@ impl DaemonPane {
             paths: paths.clone(),
             tool: remote.is_none().then(tool).flatten(),
             tab: Tab::Status,
-            connection_tab: connections::ConnectionTab::Local,
             directory: String::new(),
             peer_address: String::new(),
+            pairing_peer: false,
+            peers: peers::Inventory::default(),
             remote: remote.map(str::to_owned),
             ssh_form: None,
             discovery: connections::Discovery::new(ctx),
@@ -378,6 +383,12 @@ impl DaemonPane {
         self.error = Some(Failure::new("Could not switch daemons", reason));
     }
 
+    /// Opens directly to the peer inventory for a compatibility notice.
+    pub fn show_peers(&mut self) {
+        self.tab = Tab::Peers;
+        self.pairing_peer = false;
+    }
+
     pub fn show(
         &mut self,
         ctx: &Context,
@@ -388,27 +399,30 @@ impl DaemonPane {
         let mut action = self.collect().then_some(PaneAction::Reconnect);
         let status = status.filter(|_| online);
         let busy = self.busy.is_some();
-        let modal = Modal::new(Id::unique("daemon-window")).frame(
-            Frame::popup(&ctx.global_style())
-                .inner_margin(Margin::same(0))
-                .corner_radius(14),
-        );
+        let size = (ctx.content_rect().size() - egui::Vec2::splat(2.0 * WINDOW_MARGIN))
+            .min(egui::vec2(WIDTH, HEIGHT))
+            .max(egui::Vec2::splat(1.0));
+        let id = Id::unique("daemon-window");
+        let modal = Modal::new(id)
+            .area(Modal::default_area(id).default_size(size))
+            .frame(
+                Frame::popup(&ctx.global_style())
+                    .inner_margin(Margin::same(0))
+                    .corner_radius(14),
+            );
         let result = modal.show(ctx, |ui| {
-            let bounds = ctx.content_rect();
-            ui.set_width(WIDTH.min(bounds.width() - 2.0 * WINDOW_MARGIN));
+            // Size the content before allocating any scroll area. The previous tab's
+            // measured height may still be in the Area state during a tab switch.
+            ui.set_min_size(size);
+            ui.set_max_size(size);
             ui.spacing_mut().item_spacing.y = 0.0;
-            let top = ui.cursor().top();
             let close = self.header(ui, status);
             self.tabs(ui);
-            if self.tab == Tab::Connections {
-                self.connection_header(ui, status);
-            }
-            let bottom = top + bounds.height() - 2.0 * WINDOW_MARGIN - 14.0;
             Frame::new()
                 .inner_margin(Margin::symmetric(20, 14))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
-                    let section = self.body(ui, status, &choices, bottom);
+                    let section = self.body(ui, status, &choices);
                     action = section.or(action.take());
                 });
             if close {
@@ -430,32 +444,29 @@ impl DaemonPane {
         ui: &mut Ui,
         status: Option<&api::Status>,
         choices: &Choices<'_>,
-        bottom: f32,
     ) -> Option<PaneAction> {
+        if matches!(self.tab, Tab::Peers | Tab::LocalDaemons | Tab::Ssh) {
+            self.current_daemon(ui, status);
+        }
         if let Some(error) = &self.error {
             failure(ui, error);
         } else if let Some(notice) = self.busy.or(self.notice.as_deref()) {
             ui.label(RichText::new(notice).color(ACCENT));
         }
         match self.tab {
-            Tab::Status => {
-                if let Some(remote) = &self.remote {
-                    fact(ui, "SSH connection", &literal(remote, false));
-                    if let Some(status) = status {
-                        fact(ui, "Identity", theme::short(&status.identity));
-                        fact(ui, "Process", &status.pid.to_string());
-                        fact(ui, "Peers connected", &status.connected.to_string());
-                        fact(ui, "Channels", &status.channels.to_string());
-                    } else {
-                        ui.label(caption("Open Connections to reconnect over SSH."));
-                    }
-                    None
-                } else {
-                    self.status(ui, status)
-                }
+            Tab::Status | Tab::Network => {
+                ScrollArea::vertical()
+                    .id_salt(("daemon-settings", self.tab))
+                    .max_height(ui.available_height())
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| match self.tab {
+                        Tab::Network => self.network(ui, status.is_some()),
+                        _ => self.status(ui, status),
+                    })
+                    .inner
             }
-            Tab::Network => self.network(ui, status.is_some()),
-            Tab::Connections => self.connections(ui, status, choices, bottom),
+            Tab::Peers => self.peer_connections(ui, status, choices),
+            Tab::LocalDaemons | Tab::Ssh => self.daemon_targets(ui, choices),
         }
     }
 
@@ -524,15 +535,21 @@ impl DaemonPane {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let before = self.tab;
-                let mut tabs = vec![(Tab::Status, "Status", "")];
+                let mut tabs = vec![(Tab::Status, "Status", ""), (Tab::Peers, "Peers", "")];
                 if self.remote.is_none() {
                     tabs.push((Tab::Network, "Network", ""));
                 }
-                tabs.push((Tab::Connections, "Connections", ""));
+                tabs.push((Tab::LocalDaemons, "Local daemons", ""));
+                if cfg!(unix) {
+                    tabs.push((Tab::Ssh, "SSH", ""));
+                }
                 logicraft_ui::segments_sized(ui, TABS, &mut self.tab, &tabs);
-                if self.tab != before && self.busy.is_none() {
-                    self.notice = None;
-                    self.error = None;
+                if self.tab != before {
+                    self.pairing_peer = false;
+                    if self.busy.is_none() {
+                        self.notice = None;
+                        self.error = None;
+                    }
                 }
             });
         let rect = ui.min_rect();
@@ -544,6 +561,25 @@ impl DaemonPane {
     }
 
     fn status(&mut self, ui: &mut Ui, status: Option<&api::Status>) -> Option<PaneAction> {
+        if let Some(status) = status {
+            let build = status.release.as_ref().map_or_else(
+                || "Unreported".into(),
+                |release| literal(&release.version, false),
+            );
+            fact(ui, "Daemon build", &build);
+        }
+        if let Some(remote) = &self.remote {
+            fact(ui, "SSH connection", &literal(remote, false));
+            if let Some(status) = status {
+                fact(ui, "Identity", theme::short(&status.identity));
+                fact(ui, "Process", &status.pid.to_string());
+                fact(ui, "Peers connected", &status.connected.to_string());
+                fact(ui, "Channels", &status.channels.to_string());
+            } else {
+                ui.label(caption("Open SSH to reconnect to this daemon."));
+            }
+            return None;
+        }
         if status.is_none() && !self.paths.keys().is_file() {
             return self.setup(ui);
         }
@@ -558,21 +594,8 @@ impl DaemonPane {
             };
             fact(ui, "Relays", &relays);
             fact(ui, "API version", &status.api_version.to_string());
-            for notice in &status.version_notices {
-                let layer = match notice.layer {
-                    api::VersionLayer::Sync => "Sync",
-                    api::VersionLayer::Envelope => "Envelope",
-                };
-                fact(
-                    ui,
-                    layer,
-                    &format!(
-                        "Version {} from {}. Seen {} times.",
-                        notice.version,
-                        theme::short(&notice.peer),
-                        notice.count
-                    ),
-                );
+            if !status.version_notices.is_empty() && ui.link("View peer updates").clicked() {
+                self.show_peers();
             }
         } else {
             ui.label(caption(
@@ -742,6 +765,8 @@ impl DaemonPane {
     }
 
     fn network(&mut self, ui: &mut Ui, online: bool) -> Option<PaneAction> {
+        self.relay_policy(ui);
+        ui.separator();
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = 22.0;
             ui.columns(2, |columns| {

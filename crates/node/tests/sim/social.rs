@@ -93,6 +93,11 @@ fn activity_groups_other_reactors_and_keeps_mentions_and_watched_replies() {
         ),
         (first, 1)
     );
+    let summary = world
+        .node(a)
+        .activity(author, &channel, None, &[root])
+        .unwrap();
+    assert_eq!(summary[0].reactions[0].reactors, vec![first.clone()]);
 }
 
 #[test]
@@ -135,7 +140,7 @@ fn reactions_and_reply_counts_agree_after_replaying_entries_in_reverse() {
             Content::text("Second reply"),
             Some(first),
             idem(752),
-            NOW,
+            NOW + 1,
         )
         .unwrap();
     for (number, active) in [(753, true), (754, false), (755, true)] {
@@ -178,15 +183,24 @@ fn reactions_and_reply_counts_agree_after_replaying_entries_in_reverse() {
         let emoji = &root.reactions[0];
         (
             root.replies,
+            root.last_reply_ms,
             root.participants.iter().cloned().collect::<BTreeSet<_>>(),
             emoji.count,
             emoji.mine,
+            emoji.reactors.iter().cloned().collect::<BTreeSet<_>>(),
         )
     };
     let original = summarize(world.node(a));
     assert_eq!(
         original,
-        (2, [author.clone(), reviewer.clone()].into(), 2, true)
+        (
+            2,
+            Some(NOW + 1),
+            [author.clone(), reviewer.clone()].into(),
+            2,
+            true,
+            [author.clone(), reviewer.clone()].into(),
+        )
     );
 
     let (copy, _) = world.add_device("restored-author", "author");

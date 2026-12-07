@@ -1,6 +1,6 @@
 //! Local access to transport peer discovery.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_net::PeerId;
 use airc_net::iroh::{Error, PeerAddr};
@@ -35,23 +35,35 @@ impl Shared {
                     peer: text::peer(&parsed.peer),
                     addr: Some(addr),
                     connected: self.transport.connected().contains(&parsed.peer),
+                    release: core.node.peer_release(&parsed.peer).map(Into::into),
+                    observed_sync: core.node.peer_sync_version(&parsed.peer),
+                    version_notices: Vec::new(),
                 })
             }
             Request::PeerList => {
                 let core = self.core();
-                let connected = self.transport.connected();
-                let peers: Vec<api::Peer> = self
-                    .peers(&core)
+                let connected: BTreeSet<_> = self.transport.connected().into_iter().collect();
+                let mut peers: BTreeMap<_, _> =
+                    connected.iter().cloned().map(|id| (id, None)).collect();
+                for token in &core.saved.peers {
+                    if let Some(addr) = text::parse_peer_addr(token) {
+                        peers.insert(addr.peer, Some(token.clone()));
+                    }
+                }
+                let mut notices: BTreeMap<_, Vec<_>> = BTreeMap::new();
+                for (peer, notice) in version_notices(&core) {
+                    peers.entry(peer.clone()).or_default();
+                    notices.entry(peer).or_default().push(notice);
+                }
+                let peers: Vec<_> = peers
                     .into_iter()
-                    .map(|peer| api::Peer {
-                        addr: core
-                            .saved
-                            .peers
-                            .iter()
-                            .find(|t| text::parse_peer_addr(t).is_some_and(|a| a.peer == peer))
-                            .cloned(),
+                    .map(|(peer, addr)| api::Peer {
+                        addr,
                         connected: connected.contains(&peer),
                         peer: text::peer(&peer),
+                        release: core.node.peer_release(&peer).map(Into::into),
+                        observed_sync: core.node.peer_sync_version(&peer),
+                        version_notices: notices.remove(&peer).unwrap_or_default(),
                     })
                     .collect();
                 Ok(json!({ "peers": peers }))
@@ -113,4 +125,28 @@ impl Shared {
         let peers: Vec<_> = found.into_iter().map(hint).collect();
         Ok(json!({ "peers": peers }))
     }
+}
+
+pub(super) fn version_notices(core: &Core) -> impl Iterator<Item = (PeerId, api::PeerVersion)> {
+    core.node
+        .version_observations()
+        .map(|(peer, kind, notice)| {
+            let (layer, supported) = match kind {
+                airc_node::VersionKind::Sync => (api::VersionLayer::Sync, airc_proto::WIRE_VERSION),
+                airc_node::VersionKind::Envelope => (
+                    api::VersionLayer::Envelope,
+                    airc_proto::MAX_ENVELOPE_VERSION,
+                ),
+            };
+            (
+                peer.clone(),
+                api::PeerVersion {
+                    peer: text::peer(peer),
+                    layer,
+                    version: notice.version,
+                    supported,
+                    count: notice.count,
+                },
+            )
+        })
 }

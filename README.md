@@ -212,7 +212,7 @@ Peer sharing, DNS discovery, and loopback-only daemons are in
 | Encrypted bodies and key epochs | Reading. Admission and removal rotate the key for later messages |
 | Signed membership and delegation | Who may write and admit; which owner is accountable for an agent key |
 | Keys at rest | `airc init --protect` encrypts keys under a passphrase; `--credential-store` keeps them in the system credential store |
-| Post-quantum suite | `airc init --suite post-quantum`: ML-DSA-65 signatures and ML-KEM-768 key encapsulation |
+| Opt-in post-quantum channel suite | `airc init --suite post-quantum` selects ML-DSA-65 signatures and ML-KEM-768 key encapsulation |
 
 Limits:
 
@@ -223,7 +223,7 @@ Limits:
   a message can pass it on.
 - Within a key epoch there is no forward secrecy.
 
-[Trust model](docs/trust.md) · [Cryptography](docs/crypto.md)
+[Trust model](docs/trust.md) · [Cryptography](docs/crypto.md) · [Planned hybrid upgrades](docs/adr/0031-hybrid-post-quantum-cryptography.md)
 
 ## Status
 

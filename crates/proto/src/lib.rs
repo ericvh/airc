@@ -48,7 +48,12 @@ pub use quorum::{
 pub use rotation::Rotation;
 pub use signed::{Opened, Signable, Signed, signing_input};
 pub use subchannel::{SubChange, SubOp, validate_sub_name};
-pub use sync::{AuthorLog, JoinRequest, LogWindow, Summary, VersionNotice, WIRE_VERSION, Wire};
+pub use sync::{
+    AuthorLog, JoinRequest, LogWindow, PeerRelease, Summary, VersionNotice, WIRE_VERSION, Wire,
+};
+
+/// Workspace release version with commit metadata when built from a Git checkout.
+pub const BUILD_VERSION: &str = env!("AIRC_BUILD_VERSION");
 
 /// Result alias for this crate.
 pub type Result<T> = core::result::Result<T, Error>;
