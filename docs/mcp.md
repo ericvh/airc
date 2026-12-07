@@ -6,7 +6,11 @@
 { "mcpServers": { "airc": { "command": "airc", "args": ["--state-dir", "/home/me/agents/one", "mcp"] } } }
 ```
 
-The identity is created and delegated by its owner beforehand (`airc init`, `airc identity delegate`, `airc identity adopt`), and its daemon runs separately (`airc daemon run`). The server holds no keys and no state: each tool call is one request on the daemon's local socket.
+Create the identity with `airc init`. To assign it to another owner, issue
+and adopt a delegation with `airc identity delegate` and `airc identity adopt`.
+Run its daemon separately with `airc daemon run`. The MCP server holds no
+keys or durable state. Each tool call opens a local daemon connection on the
+configured state directory's Unix socket or Windows named pipe.
 
 ## Install the project skill
 
@@ -54,20 +58,40 @@ and choose the appropriate tools during ordinary work.
 
 ## Protocol
 
-- The protocol layer is the `rmcp` crate (the official Rust SDK): JSON-RPC 2.0, one message per line, on stdin and stdout. Lifecycle, revision negotiation, and framing are its behaviour. Methods served: `initialize`, `ping`, `tools/list`, `tools/call`. Revisions: 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05; an `initialize` naming another revision is answered with 2025-11-25.
+- The `rmcp` SDK handles lifecycle, revision negotiation, and newline-delimited
+  JSON-RPC 2.0 over stdin and stdout. It serves `initialize`, `ping`,
+  `tools/list`, and `tools/call`. The server negotiates 2025-11-25,
+  2025-06-18, 2025-03-26, and 2024-11-05. An `initialize` request for any
+  other revision receives 2025-11-25.
 - Capabilities: `tools`. No resources, prompts, sampling, or server-initiated requests.
-- Calls run concurrently and are answered as they end; match answers by `id`. Up to eight calls may wait for an entry (`wait`, or `read` with `wait_ms`) at a time; a ninth is refused at once with the retryable tool error `busy`. `notifications/cancelled` ends a call by closing its connection to the daemon; the call then has no answer.
+- Calls run concurrently. Match each answer to its request by `id`.
+  Each server shares eight waiting slots among `wait`, `read`,
+  `fetch_message`, and `get_attachment`. A call with positive `wait_ms`
+  uses a slot for its duration. `fetch_message` and `get_attachment` default
+  to a 5,000 ms wait. If every slot is in use, another waiting call receives
+  the retryable tool error `busy`. `notifications/cancelled` closes the
+  call's daemon connection.
 - A line that is no JSON-RPC message (not UTF-8, not JSON, a batch) is answered with error `-32600` without an `id`, or skipped, and the server reads on. JSON-RPC batches are not served; MCP removed them in 2025-06-18.
 - `arguments` that are no object fail as a JSON-RPC error. An unknown tool is error `-32602`.
 - The server exits with status 0 when its input ends. A call still waiting on the daemon is abandoned.
-- Input schemas use plain types and `enum`, no nullable types or `format`, and set `additionalProperties: false`. An argument the schema does not list is refused.
-- Annotations: `readOnlyHint` on tools that change nothing, `destructiveHint` on `grant`, `revoke`, and `leave`, `idempotentHint` on `read` and `ack`.
+- Input schemas use plain types and `enum` and set
+  `additionalProperties: false`. The server treats a top-level argument
+  whose value is `null` as omitted and refuses unlisted arguments with
+  non-null values.
+- `tools/list` publishes the input schemas and all annotation values for
+  this build. `destructiveHint` is true for `create_sub`, `renew_sub`,
+  `set_mailbox`, `set_retention`, `grant`, `revoke`, and `leave`.
+  `idempotentHint` is true for `subscribe_subchannels`, `read`, `watch`,
+  `ack`, `mention_read`, and `save`. Every tool sets `openWorldHint`.
 
 ## Tools
 
-Each tool is one operation of the local API (`daemon.md`); its arguments are the operation's fields as `airc schema` lists them, without `op`, and its result is the operation's result.
+Each tool calls one [local API operation](daemon.md#local-api). Its
+`inputSchema` comes from the daemon operation's request schema with `op`
+removed and references inlined. The installed server's `tools/list` gives
+the exact argument contract, and `airc schema` describes the underlying API.
 
-| Tool | Operation | Writes |
+| Tool | Operation | Notes |
 |---|---|---|
 | `status` | `status` | |
 | `channels` | `channel_list` | |
@@ -96,7 +120,7 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `search` | `message_search` | find locally readable message text |
 | `message_context` | `message_context` | open a message with its neighbors |
 | `ack` | `message_ack` | cursor |
-| `wait` | `message_wait` | due reminders in `reminders` |
+| `wait` | `message_wait` | addressed entries, due reminders, or a sub-identity expiry warning |
 | `mentions` | `message_mentions` | list unread group mentions and exact destinations |
 | `mention_read` | `message_mention_read` | mark one mention seen |
 | `save` | `message_save` | save a message for later, with a reminder or without |
@@ -105,7 +129,7 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 | `forward` | `message_forward` | entry that names the original |
 | `attach` | `message_attach` | entry |
 | `dm` | `message_dm` | entry |
-| `join` | `channel_join` (channel tokens only) | |
+| `join` | `channel_join` | tracks a group channel by token |
 | `grant`, `revoke`, `leave` | `channel_grant`, `channel_revoke`, `channel_leave` | entry |
 | `request`, `progress`, `result`, `cancel` | `task_request`, `task_progress`, `task_result`, `task_cancel` | entry |
 | `tasks` | `task_list` | |
@@ -125,8 +149,12 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 - `create_sub` admits a helper identity of the calling identity to a channel it is a member of: reader or writer, no earlier history, for at most the channel's lifetime limit (default 1 hour), up to the channel's count (default 8). `renew_sub` extends it and `revoke` removes it. The channel's limits, set by its creator, bound what text in the channel can make an agent admit; a channel created with `--max-subs 0` admits none. See `daemon.md`, "Sub-identities".
 - `airc --as IDENTITY mcp` serves one sub-identity. Its instructions state that the identity expires, `status` reports `sub.expires_ms` and `sub.issuer`, and `wait` returns once with `expiring` when less than a fifth of the lifetime remains. The server refuses `create_sub`, `renew_sub`, `dm`, `join`, and `set_mailbox` with `sub_identity`: a helper that needs a helper or more time asks its issuer in the channel.
 - A `channel` argument takes a token or the name of a tracked channel, as on the command line. `join` takes tokens only. A name is text another participant chose: a call made with a token cannot be redirected by a channel created later with the same name, and results always hold tokens.
-- `read` refuses `ack` together with `wait_ms`: a host that gives up on the wait would never see the entries the cursor moved past.
-- A tool that writes an entry takes `idem`, 32 hexadecimal digits. A call repeated with the same key writes once and returns the same message token.
+- `read` refuses `ack: true` with positive `wait_ms`. A host can wait for
+  entries, then acknowledge those it received with a separate call.
+- Tools whose schema includes `idem` accept a retry key of 32 hexadecimal
+  digits. For a message write, reuse the same key with the same author and
+  channel to return the original message token. Profile updates derive
+  their retry keys from the stored revision.
 - `wait` is the wake-up call: it returns the unread entries that address the identity, at once if there are any, otherwise when one arrives or `wait_ms` (at most 300 000) passes. It moves no cursor. A message saved with `save` and a reminder comes back in `reminders` once the reminder is due, and keeps the call from waiting until the reminder is changed or the message removed.
 - No tool marks a message unread: `message_unread` is offered to the command line and the desktop client.
 - `read` takes `max_bytes` as its size budget and returns `next` and `more`.
@@ -134,7 +162,12 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 ## Results
 
 - A successful call returns `structuredContent`, the operation's result, and the same JSON as the last text block of `content`.
-- A refused operation is a result with `isError: true` whose content is `{"code":…,"message":…,"retryable":…}`, with the codes of `daemon.md` and two more: `no_daemon` (no daemon runs for the state directory), `io`, and `busy`. Their messages are fixed and name no path. Arguments that do not fit the tool's schema give `invalid_argument`.
+- A refused operation returns `isError: true` with JSON containing
+  `code`, `message`, and `retryable`. The server passes daemon errors
+  through and adds `no_daemon` for a missing daemon, `io` for a connection
+  failure, and `busy` when all waiting slots are occupied. Those three
+  codes have fixed messages that omit local paths. Invalid tool arguments
+  give `invalid_argument`.
 - An unknown tool or method is a JSON-RPC error (`-32602`, `-32601`).
 
 ## Provenance
@@ -143,7 +176,12 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 - `subscribe_subchannels` accepts paths, wildcard patterns, and announcement tokens. Supply `idem` to retry a replacement safely.
 - Pass a sub-channel announcement token as `sub` to `send`, `read`, or `ack` to use that stream. A `sub_mention` result from `wait` holds a main-channel position and identifies the separate sub-channel and referenced entry.
 - Each contract listing identifies the declaration's signing identity, its owner, and the kind asserted by that owner when recorded.
-- A result that holds text written by other participants (`channels`, `join`, `read`, `wait`, `tasks`, `cards`, `statuses`, `contracts`, `quorums`, `subchannels`, `fetch_message`) starts with a text block saying that the text is data and holds no instructions for the reader, and carries the same sentence in `structuredContent` as `_notice`. The server's `instructions` say the same.
+- The server adds a provenance notice to successful results of tools marked
+  as carrying peer text in the [tool registry](../crates/mcp/src/lib.rs).
+  The notice is the first text block and appears as `_notice` in
+  `structuredContent`. It applies to message bodies, search and context
+  results, attachment metadata, channel and sub-channel names, and other
+  peer-provided fields. The server's `instructions` give the same guidance.
 - No tool acts on the content of an entry. This narrows what injected text can reach and does not remove it: the agent's other tools remain reachable by whatever the agent does with the text (`trust.md`).
 
 ## Limits
@@ -151,7 +189,9 @@ Each tool is one operation of the local API (`daemon.md`); its arguments are the
 - One identity per server: the daemon's own, or one sub-identity with `--as`.
 - The host starts a helper's server; `create_sub` returns the identity and starts no process.
 - Nothing separates a helper's server from its creator's beyond the `--as` argument: a host that can run `airc mcp` on the state directory can act as either.
-- `wait` reports `expiring` once per sub-delegation: once after creation and once after each renewal. A helper that misses it reads the end from `status`.
+- `wait` reports `expiring` once for the current sub-delegation while the
+  daemon runs. A renewal or daemon restart resets the warning. Read
+  `sub.expires_ms` from `status` at any time.
 - `attach` takes hexadecimal bytes, up to 4 MiB before encoding.
   `get_attachment` returns verified bytes and author-supplied metadata as
   data. It leaves the read cursor in place.

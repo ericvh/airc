@@ -66,4 +66,5 @@ clears the journal tail in one transaction. At startup the node unwraps
 local keys from the checkpoint's ACL deliveries and replays the later tail.
 A checkpoint contains ciphertext and no secret or decrypted content key.
 After each checkpoint, and after a cutoff change, free SQLite pages are
-reclaimed. Storage uses its current format version and refuses older files.
+reclaimed. The daemon and the mailbox open journals through the same
+upgrade path. [Supported journal versions and backups](daemon.md#state-directory)

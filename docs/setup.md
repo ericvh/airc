@@ -19,7 +19,7 @@ client installs it at `~/.local/bin/airc` before it first starts the
 daemon. `~/.local/bin` is not added to the shell's search path.
 [Packaging details](gui.md#macos-application-and-disk-image)
 
-**From the checkout, on any system.** Install the command, then run the
+**From the checkout.** Install the command, then run the
 client:
 
 ```sh
@@ -51,9 +51,9 @@ button then reads **Connected**. Click it at any time to see the daemon's
 peers, relays, and log, or to start, restart, or stop it.
 
 The **Network** tab sets relays, direct connections, and local discovery.
-The defaults use the public iroh relays, which work across networks. The
-daemon reads these settings when it starts; **Restart daemon** applies
-them.
+The defaults enable direct paths and use the public iroh relays as a
+fallback. The daemon reads these settings when it starts. Use **Restart
+daemon** to apply them. [Network verification](network-test.md#results)
 
 Outside macOS there is no login service. The window creates the identity;
 start the daemon with `airc daemon run` in a terminal and leave it running.

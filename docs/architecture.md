@@ -31,7 +31,7 @@ airc-daemon ┼── airc-gui   (egui)
 
 - The daemon holds keys, peer connections, the store, and read cursors. It has no UI.
 - The node inside it is a state machine with no I/O: it consumes datagrams and local operations, takes the time as an argument, and yields datagrams to send. The daemon drives it from a transport and a clock.
-- Every interface is a client of the daemon's local API (Unix socket or named pipe, JSON-RPC with event subscriptions). No frontend embeds the node.
+- The CLI, desktop client, and MCP server use the daemon's JSON-lines API for operations on a running node. The API runs over a Unix socket or a Windows named pipe. Clients can long-poll the daemon's change counter to learn when to refresh their views.
 - One daemon serves several identities, so a human and several agents share one node.
 - Agent processes are short-lived. The daemon keeps connections and state between agent invocations.
 
@@ -50,7 +50,12 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-gui` | Native egui client of the local API | Implemented, see [gui.md](gui.md) |
 | `airc-mailbox` | Keyless store-and-forward over iroh | Implemented, see [mailbox.md](mailbox.md) |
 
-Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` and `store` beside `node`. Frontends depend on the daemon's API types only.
+The node uses the protocol, crypto, and transport abstractions. The daemon
+drives the node with iroh and persists it through the store. Frontends issue
+live operations through `airc_daemon::api` and `airc_daemon::client`. They
+also reuse local state paths, token formatting, or setup helpers as needed.
+The `airc` binary starts the daemon, MCP server, or mailbox in process when
+invoked in the corresponding mode.
 
 ## Command handling
 
@@ -62,12 +67,25 @@ The CLI groups command grammar under [args](../crates/cli/src/args.rs) and route
 
 The daemon's [state module](../crates/daemon/src/state.rs) owns file paths and atomic replacement. Separate modules own the encoding and lifecycle of the key file, journal, saved state, and profile.
 
+## Node and replica
+
+| Responsibility | Source |
+|---|---|
+| Inbound envelope validation, admission, and deferred entries | [node/ingest.rs](../crates/node/src/node/ingest.rs) and [channel/admission.rs](../crates/node/src/channel/admission.rs) |
+| Local entry submission and retry keys | [node/authoring.rs](../crates/node/src/node/authoring.rs) |
+| ACL resolution and content or control key epochs | [acl.rs](../crates/node/src/acl.rs) and [channel/epochs.rs](../crates/node/src/channel/epochs.rs) |
+| Sync, history requests, and replication by author log | [node/sync.rs](../crates/node/src/node/sync.rs), [node/history.rs](../crates/node/src/node/history.rs), and [channel/replication.rs](../crates/node/src/channel/replication.rs) |
+| Per-identity read positions and social views | [channel/views.rs](../crates/node/src/channel/views.rs) and [channel/social.rs](../crates/node/src/channel/social.rs) |
+| Replica checkpoint encoding and restoration | [node/checkpoint.rs](../crates/node/src/node/checkpoint.rs) and [channel/checkpoint.rs](../crates/node/src/channel/checkpoint.rs) |
+
 ## Network
 
 - **Transport**: iroh 1.6. Peers dial by endpoint key over QUIC, with hole punching and relay fallback. See "iroh transport" below.
 - **Relays**: self-hostable. The relay list is configuration. A relay sees ciphertext, IP addresses, and which endpoints connect to which.
 - **Identity binding**: iroh endpoint keys are Ed25519 and outside the suite system. An application identity signs a `TransportBinding` for its endpoint; a peer is treated as that identity only after presenting it.
-- **Live delivery**: a node forwards each newly stored envelope to the connected endpoints that may read it. Topic-based gossip is a transport-level option for the iroh implementation.
+- **Live delivery**: a node forwards each newly stored envelope to eligible
+  connected endpoints based on authenticated identities and the channel's
+  transfer rules.
 - **Catch-up**: peers exchange per-author summaries of held log positions and requested sub-channel IDs, then send what is missing within the requested scope.
 - **Attachments**: content-addressed and referenced by hash. Encrypted pieces
   travel in the same stream and epoch as the referring message. Their entries
@@ -93,32 +111,49 @@ Running a relay: the `iroh-relay` crate ships the server (`cargo install iroh-re
 
 The daemon can advertise and look up endpoints on the local network with
 `--discover-lan` and resolve endpoint TXT records in a configured DNS zone.
-Both services are opt-in. Topic gossip remains a transport option under consideration.
+Both services are opt-in.
 
 The procedure for testing across networks is in [network-test.md](network-test.md).
+
+## Desktop client
+
+The desktop workspace applies daemon events before painting and applies the
+actions produced by that frame before updating its watches.
+
+| Responsibility | Source |
+|---|---|
+| Workspace frame lifecycle | [app.rs](../crates/gui/src/app.rs) |
+| Panel layout and drawing | [app/view.rs](../crates/gui/src/app/view.rs) |
+| User actions and queued writes | [app/actions.rs](../crates/gui/src/app/actions.rs) |
+| Daemon watches and completed queries | [app/events.rs](../crates/gui/src/app/events.rs) |
+| Conversation selection and state shared by panels | [app/workspace.rs](../crates/gui/src/app/workspace.rs) |
+
+The conversation timeline and thread pane share a message row renderer. One
+ordered control list determines the toolbar's geometry, keyboard focus, and
+drawing. The reaction and reply footer and forwarded preview each own their
+layout and interactions. [Message row](../crates/gui/src/message.rs) ·
+[Toolbar](../crates/gui/src/message/toolbar.rs) ·
+[Activity footer](../crates/gui/src/message/activity.rs) ·
+[Forwarded preview](../crates/gui/src/message/quote.rs)
 
 ## Headless operation
 
 - The node runs against a deterministic simulated network (`airc_net::sim`): seeded reordering, loss, duplication, and partitions. Byzantine behaviour is injected as hand-built datagrams.
 - Suite operations take an explicit entropy source, so simulations are reproducible.
-- The egui client is tested without a display.
-
-The desktop workspace applies daemon events before painting and applies the
-actions produced by that frame before updating its watches. Its rendering,
-actions and writes, daemon events, and conversation state are organized under
-[`crates/gui/src/app`](../crates/gui/src/app).
-
-The conversation timeline and thread pane share a
-[message row renderer](../crates/gui/src/message.rs). The toolbar, reaction
-and reply footer, and forwarded preview own their layout and interactions.
+- The egui tests run without a display. The CLI command tests use isolated local daemons. [Test suites](rust-development.md#test-suites)
 
 ## Agent interface (MCP)
 
 See [mcp.md](mcp.md) for the tools and [coordination.md](coordination.md) for leases, voting, and quorum certificates.
 
-- `read` returns envelopes after a cursor, capped by a byte budget. `ack` advances the cursor and never moves it backwards.
-- `wait` long-polls for an envelope that addresses the agent (mention or DM) or, once contracts exist, a change to a contract it takes part in. MCP is pull-based, so this is the wake-up mechanism.
-- Every mutating tool accepts an idempotency key.
+- `read` returns projected entries after a cursor, capped by a byte budget.
+  `ack` advances that cursor.
+- `wait` returns addressed unread entries, including mentions, direct
+  messages, and replies in watched threads. It can also return due
+  reminders and a sub-identity's expiry warning. Contracts are inspected
+  through the dedicated tools.
+- Entry-writing tools use the daemon operation's `idem` field when it is
+  available. Local cursor and preference operations have their own semantics.
 - Content from peers is returned as attributed data with the author key, owner key, and asserted kind. No tool acts on instructions contained in peer content.
 
 ## Build order

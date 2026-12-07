@@ -83,9 +83,12 @@ Exit criteria: a benchmark, kept as an ignored test, with 1, 8, and 64 waiters a
 
 ## Phase 12: code structure
 
-State: in progress. This phase preserves behaviour. The ingest and body presentation work before Activity is implemented, along with the rekey grace test. The rest of the phase goes between later roadmap items. The item "One wait loop" became [Waiting](#waiting), which changes behaviour.
+State: in progress. The ingest and body presentation work before Activity is implemented, along with the rekey grace test, the desktop module split, and the test harness refactor. The file size and argument count targets remain open. [Waiting](#waiting) tracks the separate wait-loop redesign.
 
-An uncommitted refactoring from 2026-12-06, based on `c385d4a`, was discarded after master had moved past it. The items below record its ideas. They are to be applied in spirit and adapted to the current code base: names, module boundaries, and signatures follow the code as it stands when each item is done, not the discarded patch. Each item lands as its own commits, with the workspace tests passing after each.
+An uncommitted refactoring from 2026-12-06, based on `c385d4a`, was discarded
+after master had moved past it. The table tracks its proposals and later
+structural work. Each item follows the current module boundaries and lands
+with the workspace tests passing.
 
 | Item | Change | Crates |
 |---|---|---|
@@ -96,6 +99,8 @@ An uncommitted refactoring from 2026-12-06, based on `c385d4a`, was discarded af
 | Lease plan | Implemented. The node plans live requests and ordered lease operations from a read-only contract view before updating renewal policies and writing entries. Unit tests cover expiry, extension, receipt-order grants, and renewal with an incomplete contract view | `node` |
 | Body presentation | Implemented. One exhaustive mapping produces each body's label, text, references, mentions, and attachment fields for the local API | `daemon` |
 | Batch commands | Implemented. Message and task batches share input parsing, command scope, per-record reporting, and exit status. The CLI distinguishes buffered results from commands that have emitted a stream | `cli` |
+| Test harnesses | Implemented. CLI command families share one test target and reusable subprocess fixtures. GUI tests share headless screen and daemon fixtures. Regressions cover stalled subprocess I/O, overlapping controls, and legacy saved state | `cli`, `daemon`, `gui` |
+| Desktop modules | Implemented. Workspace rendering, actions, daemon events, and conversation state have separate modules. Message presentation, toolbar controls, activity, and forwarded previews are shared by the timeline and thread pane | `gui` |
 
 Exit criteria: no source file over about 1,000 lines outside tests; no `too_many_arguments` allowance in `node`; the API schema snapshot unchanged; workspace tests and clippy pass.
 

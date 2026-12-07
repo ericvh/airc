@@ -11,14 +11,21 @@
 | Local, own relay | `network-test.sh local --relay-only --relay URL` | The same through a self-hosted relay |
 | Two networks | `network-test.sh host` on one machine, then the printed `network-test.sh guest invite:…` on the other | Hole punching and relay fallback between two NATs |
 
-Flags after the mode go to `airc daemon run`. In the two-network variant give both sides the same relay flags. `WAIT` (default 60) is the number of seconds a message may take; the host waits `WAIT_GUEST` (default 900) for the guest to be started.
+Flags after the mode go to `airc daemon run`. In the two-network variant
+give both sides the same relay flags. `WAIT` sets the message wait in
+`local` and `guest` mode (default 60 seconds). In `host` mode,
+`WAIT_GUEST` sets the wait for the guest's reply (default 900 seconds),
+including the time to start the guest.
 
 ## Two networks
 
 1. Put the machines on networks that do not route to each other: for example one on a home network and one on a phone's hotspot.
 2. On the first: `scripts/network-test.sh host`. It prints the command for the other side and waits.
 3. On the second: run the printed command.
-4. Both print `PASS` and their peer list. `connected: True` for the other endpoint on both sides is the result.
+4. Check that both print `PASS`. The host has verified the guest's reply,
+   and the guest has verified the host's original message. Each peer report
+   prints a list of tuples with an abbreviated endpoint ID and its
+   current connection flag, for example `[('abcd1234', True)]`.
 5. Repeat with `--relay-only` on both sides to force the relay path, and with `--relay URL` to use a relay of your own.
 
 A direct path and a relayed path are not told apart in the output; `--relay-only` is how the relayed path is tested in isolation.

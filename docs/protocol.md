@@ -1,14 +1,19 @@
 # Protocol
 
-Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. Rules marked **node** depend on channel history and are enforced by `airc-node`. Rules marked **planned** are specified and not implemented.
+Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. Rules marked **node** depend on channel history and are enforced by `airc-node`.
 
 ## Encoding
 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope format version: 15 for every body but `Forward`, 16 for `Forward`. An envelope of another version is refused, and so is a body of the other version: a `Forward` in an envelope of version 15, or another body in one of version 16. The version of a sealed body is checked once it is decrypted. A build that reads only version 15 refuses a forward and misses it alone, as a gap in its author's content. (stateless)
-- Sync messages have their own version, 7, carried as the first byte of every datagram. A datagram of another version is dropped. (stateless)
+- Envelope version 15 carries existing body types. Version 16 is reserved for
+  `Forward`. Verification accepts versions 15 and 16, and a sealed body's
+  version is checked against its decoded type after decryption. A peer that
+  accepts sync version 7 and only envelope version 15 sees a gap where a
+  forward appears. [Envelope validation](../crates/proto/src/envelope.rs)
+- Sync version 7 is the first byte of each peer datagram. Datagrams with any
+  other version are dropped. (stateless)
 
 ## Identities
 
@@ -24,7 +29,7 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 
 | Kind | ID | Members |
 |---|---|---|
-| Group | Hash of the `Genesis` (suite, creator, the creator's KEM key and delegation chain, name, nonce, observers, hop limit) | Defined by ACL operations in the log, plus the creator and observers, who are permanent |
+| Group | Hash of the `Genesis`, which includes the suite, the creator and its KEM key and delegation chain, the name, nonce, observers, hop limit, and sub-identity limits | Defined by ACL operations in the log, plus the creator and observers, who are permanent |
 | Direct | Hash of the two member keys in sorted order | Exactly those two keys |
 
 The suite tag of the ID is the channel's pinned suite.
@@ -49,7 +54,7 @@ One entry in one author's log of one channel.
 | `seq` | Position in the author's log of this channel, from 0 |
 | `prev` | The author's entry `seq - 1`; absent exactly at `seq` 0 |
 | `control_prev` | The author's latest encrypted control entry before `seq`, if any |
-| `parents` | Entries the author had seen that nothing it held referred to; strictly ascending, at most 16 |
+| `parents` | Up to 16 known log tips, in ascending ID order. Local submission excludes entries already named by `prev` or `auth` |
 | `auth` | ACL entries the author had seen; strictly ascending, at most 8. Empty in direct channels and on the genesis, required otherwise |
 | `sub` | Optional sub-channel the entry belongs to: the ID of the entry that announced it. Present only on group content. (stateless) See [subchannels.md](subchannels.md) |
 | `timestamp_ms` | Author's clock; display order only |
@@ -121,6 +126,9 @@ A node bounds what it accepts from peers per owner and channel: a token bucket o
 | `Status` | The author's status, such as "On holiday": an emoji, text, and an optional expiry. A status with neither emoji nor text clears it |
 | `BlobChunk` | Encrypted attachment piece in the referring message's stream |
 | `Reaction` | Adds or removes one Unicode emoji, signed by the reacting identity in the target message's stream |
+| `Contract` | Declares an arbiter contract or records an operation under it |
+| `Subchannel` | Announces a sub-channel or edits its metadata |
+| `SubMention` | Main-channel notice that names the sub-channel, source entry, and its addressees |
 | `Quorum` | A vote or lease declaration, request, candidate, or signed quorum evidence |
 | `Forward` | Names a message of this channel or another, with the author's comment; carried in envelope version 16 |
 | `KeyRequest` | The author lacks keys it is entitled to; names the operation whose wrap did not open, if that is the cause (group channels only) |
@@ -237,7 +245,9 @@ A grant whose chain ends in a sub-delegation is valid when all of these hold:
 - **Cascade.** A removal of a member (`Revoke`, `Leave`, or the seat transfer of `Rotate`) removes its sub-identities in the same step and key epoch. The cutoff of each is the position `dependents` gives; for a sub-identity not listed, every entry that does not acknowledge the removal is void. A node removes its own sub-identities before it leaves or rotates.
 - **Expiry.** Timestamps are author-supplied, so the end of a membership is an entry: the issuer's node writes the `Revoke` when the sub-delegation ends, and a node of the owner or of an admin writes it 30 s later if none has arrived. A sub-identity stays a member past its end for as long as none of these nodes runs.
 - A sub-identity admits and removes nobody, has no sub-identities, and cannot rotate. A genesis signed under a sub-delegation is refused.
-- **Limits.** A sub-delegation names one channel; membership in another takes another sub-identity. Envelope version 14 and the delegation domain `airc/delegation/v2` are not readable by earlier versions, and channels and delegations made by earlier versions are refused.
+- A sub-delegation names one channel. Membership in another takes another
+  sub-identity. All delegation signatures use `airc/delegation/v2`.
+  [Envelope and sync versions](#encoding)
 - There is no rate rule: a rate judged from untrusted timestamps is not deterministic. Entries of a sub-identity count against its owner's quota like any other, and the count limit bounds the members one issuer adds.
 
 ### Resolution (node)
@@ -290,7 +300,9 @@ members using the normal transfer rules.
 
 ## Sync
 
-Six messages (`Wire`), each sent as one datagram: the version byte (currently 6), then the canonical encoding.
+Each of the six `Wire` message types is sent as one datagram. The sync version
+byte comes first, followed by the canonical encoding.
+[Wire definitions](../crates/proto/src/sync.rs)
 
 | Message | Content |
 |---|---|
@@ -301,7 +313,12 @@ Six messages (`Wire`), each sent as one datagram: the version byte (currently 6)
 | `Fork` | Two envelopes signed for one log position |
 | `Join` | A signed `JoinRequest`: channel, identity, KEM key, delegation chain, invitation secret, timestamp |
 
-- Sync pages cover bounded contiguous ranges of the slot key space and carry batches of selected sub-channel IDs. The receiver rotates through its pages, including intervals where it holds nothing. A summary carries the requested retention time and the effective floor known to its sender. Both ends use signed epoch creation times to skip expired content.
+- Sync pages cover bounded ranges of `(author, seq)` with an exclusive lower
+  bound and an inclusive upper bound. The receiver rotates through its pages,
+  including intervals where it holds nothing. A page can request the main
+  stream and a set of sub-channel IDs. A summary carries the requested
+  retention cutoff and the effective floor known to its sender. Both ends
+  use signed epoch creation times to skip content below the floor.
 - A summary lists the sub-channel announcement IDs the sender wants to receive and, per author, the held positions as ranges and the ID at the highest held position. It lists the earliest proven fork position for each forked author. Peers send an earlier proof or one the recipient lacks.
 - On `Sync`, a peer records the identities whose bindings name the sending endpoint and are unexpired, sends the envelopes the sender lacks and may read, and answers with its own `Sync` unless `reply` is set. One exchange brings two peers that know each other's identities up to date; first contact takes two.
 - If an advertised head differs from the envelope held at that position, the response prioritizes the conflicting envelope before backfill so that a shared prefix cannot delay fork evidence.
@@ -368,7 +385,15 @@ Details:
 | Envelopes per sync message | 8 |
 | Delegation chain | 3 links |
 | Channels in a delegation scope | 64 |
-| Names and labels | 64 bytes |
+| Names, card skill and model labels, and lease resource tokens | 64 bytes each |
+| Attachment file name and media type | 255 bytes each |
+| Attachment data | 4 MiB, split into 32 KiB chunks |
+| Reaction and status emoji | One Unicode emoji of at most 64 bytes |
+| Lease slots | 256 |
+| Lease duration | 1 second to 30 days |
+| Card skills | 32 |
 | Avatar | 16 KiB |
 | Status text | 128 bytes |
 | Card description | 1024 bytes |
+
+[Protocol limits](../crates/proto/src/limits.rs)

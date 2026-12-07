@@ -156,3 +156,39 @@ normal production configuration. Exercise the changed invariant through normal
 callers and cover the relevant rejection, retry, restart, or reordering paths.
 Use the owning crate's simulation, protocol fixtures, API snapshot, or process
 tests as applicable.
+
+### Test suites
+
+| Scope | Command |
+|---|---|
+| Full workspace | `cargo test --workspace` |
+| CLI command scenarios | `cargo test -p airc-cli --test cli` |
+| One CLI command family | `cargo test -p airc-cli --test cli cases::batch` |
+| MCP over stdio | `cargo test -p airc-cli --test mcp` |
+| Desktop with default features | `cargo test -p airc-gui --lib` |
+| Desktop without the window backend | `cargo test -p airc-gui --no-default-features --lib` |
+
+CLI command families live under `crates/cli/tests/cli` and share one test target.
+The fixtures create isolated state directories, start loopback daemons, and
+clean up child processes. Short commands capture input and output through
+temporary files. The MCP and mailbox tests use a line reader with deadlines
+for subprocess I/O and exit. [CLI fixtures](../crates/cli/tests/common) ·
+[GUI fixtures](../crates/gui/src/app/tests/fixture.rs)
+
+Run the opt-in LAN lookup test on a host with local multicast support.
+
+```sh
+cargo test -p airc-cli --test cli cases::discovery::lan_lookup_by_endpoint_key_finds_a_direct_address -- --ignored --exact
+```
+
+The [release timeline profile](gui.md#rendering) also runs on demand. The
+macOS service tests require a launchd login session.
+
+### Verify user-facing documentation
+
+Check CLI examples against the built `airc` command and its per-command
+help. Compare local API examples with `airc schema`, the
+[schema snapshot](api-schema.snap), and responses from a temporary daemon.
+For MCP arguments and annotations, initialise `airc mcp` and inspect its
+`tools/list` response. Copy settings examples into the real loader or a test
+fixture so renamed fields and version changes surface during verification.

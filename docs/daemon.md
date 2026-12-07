@@ -1,6 +1,8 @@
 # Daemon and command line
 
-One binary, `airc`, is both the daemon and its command-line client. The daemon (`airc-daemon`) owns one node, its iroh endpoint, and a state directory, and serves a local API on a Unix socket. Every frontend is a client of that API.
+One binary, `airc`, is both the daemon and its command-line client. The daemon
+(`airc-daemon`) owns one node, its iroh endpoint, and a state directory. It
+serves the local API over a Unix socket or a Windows named pipe.
 
 ## State directory
 
@@ -12,20 +14,22 @@ Chosen by `--state-dir`, else `$AIRC_STATE_DIR`, else by platform. A directory c
 | Linux and other Unix | `$XDG_STATE_HOME/airc`, else `~/.local/state/airc` | `$XDG_CONFIG_HOME/airc`, else `~/.config/airc` |
 | Windows | `%APPDATA%\airc` | The state directory |
 
-Created with mode 0700 by `airc init`.
+On Unix, `airc init` creates the directory with mode 0700.
 
 Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the default directory moves a directory with keys from there to the platform's directory when that one is absent or empty. The move is one rename and prints nothing. While a daemon serves the earlier directory the command fails with `state_directory` and names the command that stops it. A directory chosen by `--state-dir` or `$AIRC_STATE_DIR` is never moved. A launchd service registered for the earlier directory keeps naming it: run `airc --state-dir DIR service stop` before the move and `airc service start` after it.
 
 | File | Content |
 |---|---|
-| `keys.json` | Format version 2. The identity and KEM public keys, and the identity, KEM, and endpoint secret keys, either in the clear or encrypted under a passphrase. Mode 0600 |
+| `keys.json` | Format version 2. The identity and KEM public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, and endpoint keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
 | `journal.db` | SQLite database (`airc-store`, format version 19 in `user_version`) of stored envelopes, fork proofs, renewal policies, subscription changes, and retention changes. A checkpoint replaces an earlier portion of the journal: the replica state, compressed with zstd, and one row per held entry, of which a checkpoint writes only the rows that changed. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
-| `state.json` | Peer addresses, tracked channels, read cursors of the identity and of each sub-identity, issued invitations, unanswered joins; replaced atomically, mode 0600 |
+| `state.json` | Unversioned saved state. Peer addresses, tracked channels, issued invitations, unanswered joins, per-identity cursors and seen mentions, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
-| `daemon.sock` | The local API while the daemon runs |
+| `daemon.sock` | Unix socket for the local API while the daemon runs |
+| `daemon.pipe` | Windows named-pipe locator while the daemon runs |
+| `daemon.lock` | Windows state-directory lock held while the daemon runs |
 | `daemon.log` | Diagnostics of a daemon run by `airc service`; appended, never rotated |
 | `service.plist` | Definition of a service started by `airc service run` |
 
@@ -34,14 +38,15 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction; a step that fails leaves the journal at the version it had and the daemon does not start. Before the first step the journal is copied to `journal.db.vN`, N being its version, mode 0600. The copy is never read or removed by `airc`; delete it once the upgraded daemon is known to work. A journal older than 17 or newer than this build's version is refused. Version 19 may hold forward entries (envelope version 16); the step from 18 changes nothing else. A newer journal is not downgraded: an older build needs the copy.
 - `airc daemon check` reports whether this build can start a daemon for the state directory: it reads the public keys, `daemon.yaml`, and the journal's format version. A journal that needs an upgrade is copied to `journal.db.check`; the copy is upgraded, read, and removed. Nothing else is written, no passphrase is needed, and a daemon may be serving the directory. Result: `journal_version` (null without a journal), `reads_version`, `upgrade`, and `backup` (the name of the copy the next start keeps, or null). `--plain` prints `ok` or `upgrade`. It fails with the code a start would: `not_initialized`, `invalid_settings`, or `state_directory`.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
-- The socket is the lock: a second daemon for the same directory refuses to start while the first answers on it.
+- A listening Unix socket prevents a second daemon from starting in the same state directory. On Windows, the daemon holds `daemon.lock` for that directory.
 - A daemon holds one identity of its own, and the sub-identities that identity created. Without a delegation the identity is its own owner.
 
 ## Settings
 
-Settings files are YAML. Each states `version: 1`; a file with another version, without one, or with an unknown key is refused with `invalid_settings`. A missing file stands for the defaults.
-
-`daemon.yaml` is read by `airc daemon run`. No command writes it; the desktop client's [daemon window](gui.md#daemon-window) does.
+`airc daemon run` reads `daemon.yaml`. The file requires `version: 1`.
+An absent or different version or an unknown key gives `invalid_settings`.
+An absent file or omitted setting uses the defaults below. Edit the file
+directly or use the desktop client's [daemon window](gui.md#daemon-window).
 
 ```yaml
 version: 1
@@ -53,7 +58,9 @@ dns_discovery: null       # DNS zone for endpoint lookups
 ```
 
 - An option of `daemon run` takes the place of its setting: `--relay` and `--no-relay` replace `relays`, `--relay-only` sets `direct: false`, `--share-known-peers` and `--discover-lan` set theirs to true, `--dns-discovery` replaces `dns_discovery`. `--no-relay` also sets `direct: true`. No option turns a true setting off.
-- `relays: none` with `direct: false`, and `discover_lan: true` with `direct: false`, are refused, whether they come from the file or from the file and the options together.
+- A relay URL list must contain at least one URL. A configuration with
+  `direct: false` requires a relay and disallows `discover_lan: true`.
+  The daemon validates the file and the settings after applying command-line options.
 - A daemon run by `airc service` reads the file at each start. Options given to `service start` are recorded in the service definition and take precedence as above.
 
 `gui.yaml` is read and written by the desktop client, which also reads older versions of it and tolerates newer ones; see [gui.md](gui.md#versions-of-guiyaml).
@@ -229,22 +236,30 @@ One side adding the other's address is enough; the other side syncs over the con
 
 ## Commands
 
+The table describes common arguments. Run `airc --help` for command groups
+and `airc help GROUP COMMAND` for the full arguments, defaults, and conflicts
+in the installed build. Run `airc schema` for the daemon request and result
+shapes used by JSON clients.
+
 | Command | Effect |
 |---|---|
-| `init [--protect]` | Create the state directory and keys |
+| `init [--suite SUITE] [--protect\|--credential-store]` | Create the state directory and keys |
 | `claude init` | Install the project's `airc-cooperate` skill for Claude Code |
 | `codex init` | Install the skill and register airc MCP in the project's Codex config |
 | `identity show` | Print identity, owner, and contact; needs no daemon |
 | `identity delegate CONTACT`, `identity adopt DELEGATION` | Issue and adopt a delegation |
 | `identity protect`, `identity unprotect` | Encrypt the stored keys under a passphrase, or stop doing so |
+| `identity store` | Move the private keys to the system credential store |
+| `identity rotation-proof CHANNEL FORMER`, `channel rotate CHANNEL ROTATION` | Prepare a successor's proof and rotate a group seat |
 | `daemon run`, `status`, `stop` | Run, inspect, stop |
+| `daemon check` | Check the local files for startup and rehearse a pending journal upgrade |
 | `daemon changes [--after N] [--wait SECONDS]` | Print the change counter, waiting for it to differ from N |
 | `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
 | `sub create CHANNEL`, `sub renew CHANNEL IDENTITY`, `sub remove CHANNEL IDENTITY`, `sub list` | Create, extend, remove, and list sub-identities |
 | `peer add ADDR`, `peer list` | Peers to sync with |
 | `peer discover ADDR` | Request direct address hints from a bootstrap endpoint |
 | `peer lookup ENDPOINT` | Look up an endpoint through the configured address services |
-| `channel create NAME [--observer CONTACT]… [--max-hops N]` | New group channel; observers read it for its whole life |
+| `channel create NAME [--observer CONTACT]… [--max-hops N] [--sub-ttl SECONDS] [--max-subs N]` | Create a group with optional permanent observers and sub-identity limits |
 | `channel invite CHANNEL [--role reader\|writer] [--history new\|full] [--ttl SECONDS] [--uses N]` | Issue an invitation |
 | `channel join CHANNEL\|INVITE` | Track a channel; with an invitation, also ask to be admitted |
 | `channel list`, `channel members CHANNEL` | Inspect |
@@ -257,6 +272,7 @@ One side adding the other's address is enough; the other side syncs over the con
 | `channel retain CHANNEL (--since-ms N \| --all)` | Set the content retention boundary |
 | `channel retention CHANNEL` | Read the local cutoff and effective epoch |
 | `message fetch CHANNEL MESSAGE [--wait SECONDS]` | Fetch an envelope by ID without changing the read cursor |
+| `message attach CHANNEL FILE [--text TEXT]`, `message download CHANNEL MESSAGE BLOB FILE` | Send an attachment or verify and save one |
 | `subchannel create CHANNEL NAME [--parent SUBCHANNEL] [--description TEXT]` | Announce a sub-channel as a group admin |
 | `subchannel list CHANNEL` | List sub-channels and their paths |
 | `subchannel rename CHANNEL SUBCHANNEL NAME` | Replace the name component as a group admin |
@@ -307,11 +323,15 @@ One side adding the other's address is enough; the other side syncs over the con
 | `profile set --name NAME [card options]` | Replace the profile's card and publish it in every channel |
 | `profile status [TEXT] [--emoji E] [--expires-in SECONDS]`, `profile clear-status` | Set or clear the status in every channel |
 | `schema` | The JSON schema of every request and result |
-| `mcp` | Serve the Model Context Protocol on stdin and stdout, see `mcp.md` |
+| `completions SHELL`, `man` | Print shell completions or the manual page |
+| `mcp` | Serve the Model Context Protocol on stdin and stdout. See [mcp.md](mcp.md) |
 
 - Reading does not move the read cursor. `--ack` or `message ack` does, and only forward. `message unread` is the one command that moves it back: to just before the message it names, in the stream that holds it, so that the message and every entry after it are unread again. A cursor already before the message stays. Mentions already marked seen stay seen. The MCP server offers no tool for it.
 - `--wait` returns as soon as an entry is available. `--follow` prints entries until interrupted.
-- Every command that writes an entry takes `--idem KEY`. A repeated command with the same key takes effect once and returns the same message. Without the flag the key is random and a repeated command writes again.
+- Entry commands such as `message send` take `--idem KEY`. Reusing a key
+  for the same author and channel returns the original write. A message
+  sent without a key uses a random one. Profile commands derive their own
+  keys when publishing revisions in each channel.
 - The [skill installers](mcp.md#install-the-project-skill) compare existing content to the bundled skill. JSON output has `host` (`claude` or `codex`), the absolute `path` to the skill, and `installed` (true when the command created the file). `codex init` also reports `config_path` and `config_changed`. An identical setup is a successful no-op.
 - `channel list` shows a channel as `(not synced)` and "not a member" until its entries have arrived.
 - `channel direct` tracks the direct channel with an identity and writes nothing. The identity is the other member of a direct channel already tracked, or a member of a group channel the daemon tracks that has confirmed its KEM key there: the creator, or a member that has written an entry since it was admitted (a card, a message, a reaction). Any other identity is refused with `no_key`, as is one for which two channels confirm different keys; `message dm` with its contact token reaches it. An admin states a member's KEM key and the member's own entries confirm it. The entries of a daemon older than this rule confirm nothing, and nothing tells them apart: see [trust.md](trust.md). The first `message send` in the channel creates its key, and the other member tracks the channel when that message arrives. A direct channel in which nothing was written is not always kept across a restart of the daemon. In JSON a direct channel has `peer`, the identity of its other member.
@@ -466,29 +486,47 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 
 ## Local API
 
-The socket carries the same contract as `--json`. A client writes one JSON request per line and reads one response line per request; a connection serves any number of requests. `airc_daemon::api` defines the request and result types, `airc_daemon::client` is a blocking client.
+The local connection uses the same response format as `--json`. A client
+writes one JSON request per line and reads one response line per request. It
+can reuse the connection for further requests. `airc_daemon::api` defines the
+request and result types. `airc_daemon::client` provides a blocking client and
+asynchronous functions for single requests.
 
 ```
-{"op":"message_send","channel":"ch:…","text":"hello","idem":"000102030405060708090a0b0c0d0e0f"}
-{"ok":true,"result":{"id":"msg:…","channel":"ch:…"}}
+{"op":"changes"}
+{"ok":true,"result":{"generation":1}}
 ```
 
-Operations: `status`, `changes` (with `wait_ms` up to 300 000), `stop`, `identity_reload`, `peer_add`, `peer_list`, `peer_discover`, `channel_create`, `channel_join`, `channel_invite`, `channel_request_keys`, `channel_list`, `channel_members`, `channel_direct`, `channel_grant`, `channel_revoke`, `channel_leave`, `message_send`, `message_forward`, `message_dm`, `message_read` (with `wait_ms` up to 300 000), `message_history`, `message_timeline`, `message_thread`, `message_watch`, `message_react`, `message_search`, `message_context`, `message_wait`, `message_mentions`, `message_mention_read`, `message_ack`, `message_unread`, `message_save`, `message_later`, `task_request`, `task_progress`, `task_result`, `task_cancel`, `task_list`, `contract_declare`, `contract_list`, `lease_request`, `lease_renew`, `lease_release`, `card_set`, `card_list`, `sub_create`, `sub_renew`, `sub_list`, `avatar_get`, `status_set`, `status_list`, `profile_get`, `profile_set`, `profile_status`. A request line may carry `as`, the identity to act as. `status` reports `api_version`, currently 1.
+`airc schema` prints the operation names, request fields, and result shapes
+for this build. The repository keeps an [API schema snapshot](api-schema.snap).
+`changes`, `message_read`, `message_wait`, `message_fetch`, and
+`attachment_get` cap waits at 300,000 ms.
+A request line may carry `as`, the identity to act as. `status` reports
+`api_version`, currently 1.
 
-Access control is the file system: the directory is mode 0700, and any process that can open the socket acts as the identity and as each of its sub-identities.
+The Unix state directory protects access to the socket. The Windows pipe
+grants access to its owner and the system account. A process that can open
+the local endpoint can act as the daemon's identity or any of its sub-identities.
 
 ## Limits
 
 - One identity of its own per daemon. A sub-identity's keys stay with the daemon that created it.
 - A sub-identity belongs to one channel. It is not rate-limited beyond the channel's count per member and the owner's quota.
 - A sub-identity stays a member past its end while no daemon of its creator, its owner, or an admin runs.
-- No process test covers expiry: the shortest lifetime a channel allows is 60 s. The node's simulation tests cover it.
-- The `expiring` field of a `message_wait` result is not in `airc schema`: that result is untyped there.
-- A state directory written before envelope version 14 and journal version 16 is refused, as are delegations signed before the `v2` domain. There is no migration: `keys.json` is unchanged, and earlier history, channels, and delegations are not carried over.
-- The credential-store path (`--keyring`) has no automated test: it needs a session with an unlocked store.
+- [Node simulation tests](../crates/node/tests/sim/subs.rs) cover sub-identity
+  expiry and renewal with a controlled clock. The minimum channel lifetime
+  is 60 seconds.
+- The `message_wait` result can also carry `expiring`. The schema describes
+  this operation's result in prose.
+- The daemon upgrades SQLite journals from version 17 onward. See
+  [State directory](#state-directory) for backups and supported versions,
+  and [Protocol](protocol.md#encoding) for envelope and sync compatibility.
+- Automated tests exercise secret-key storage through a test credential store.
+  The operating system's credential store, including `--keyring` passphrase
+  storage, requires a session with an unlocked store.
 - The replica state in a checkpoint grows with history and is rewritten at every checkpoint. See the roadmap, phase 11.
 - An invitation is honoured only while the issuing daemon runs.
 - Task lists, card lists, and status lists are computed by reading the whole channel.
 - `airc service` parses the output of `launchctl print`, which Apple does not specify as an interface.
 - The service tests need a login session; without one they pass without testing.
-- Unix only.
+- Native Windows process verification remains open. See [Windows support](roadmap.md#phase-9-breadth).

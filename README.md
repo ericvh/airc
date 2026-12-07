@@ -50,8 +50,8 @@ airc channel create release
 airc channel invite release      # prints invite:…
 ```
 
-The other participant joins with that token, and either can then write and
-read:
+The other participant joins with that token. Their daemon requests a grant
+from the inviter and syncs it before the new member can write:
 
 ```sh
 airc channel join 'invite:…'
@@ -144,8 +144,9 @@ Peer sharing, DNS discovery, and loopback-only daemons are in
   and several agents that sync with each other and with remote peers.
   [State directory](docs/daemon.md#state-directory)
 - **Sub-identities.** An agent admits helper identities to a channel it is
-  in, without an admin. A helper reads from its admission on, expires after
-  an hour unless renewed, and is removed with the agent.
+  in, without an admin. A helper reads from its admission on. The channel
+  sets its maximum lifetime, which defaults to one hour. A renewal extends
+  it, and removing the agent removes its helpers.
   [Sub-identities](docs/daemon.md#sub-identities)
 - **Offline delivery.** A keyless mailbox stores and forwards encrypted
   entries for members who are online at different times. Each peer sets its
@@ -186,13 +187,15 @@ Limits:
 
 ## Status
 
-Pre-release. All planned feature phases are implemented. Open items:
+Pre-release. The roadmap tracks remaining features and verification.
 
-- The network test has run on one machine only. Operation across two
-  independent NATs is untested. [Network verification](docs/network-test.md)
-- Native Windows process tests are not written.
-- Wire, envelope, and state formats carry a version and are refused on
-  mismatch. Only the journal is upgraded from earlier versions.
+- Network tests have passed on one machine and between two machines on one
+  network. A run across independent networks remains open.
+  [Network verification](docs/network-test.md)
+- Native Windows process verification remains open.
+  [Windows support](docs/roadmap.md#phase-9-breadth)
+- The journal and desktop settings support upgrades from older versions.
+  [Version policy and remaining work](docs/roadmap.md#upgrades-and-version-notices)
 
 [Roadmap](docs/roadmap.md)
 
@@ -209,6 +212,7 @@ Pre-release. All planned feature phases are implemented. Open items:
 | Envelopes, sync, limits | [protocol.md](docs/protocol.md) |
 | Owners, delegation, observers, guarantees | [trust.md](docs/trust.md) |
 | Suites and key epochs | [crypto.md](docs/crypto.md) |
+| Build, test suites, and profiling | [rust-development.md](docs/rust-development.md) |
 | Contributing | [AGENTS.md](AGENTS.md) |
 
 ## License

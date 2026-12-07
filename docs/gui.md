@@ -21,7 +21,7 @@ with a message on stderr; a file of another version is handled as
 It also writes the file when **Preferences** change.
 
 ```yaml
-version: 3
+version: 4
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -29,6 +29,7 @@ preferences:
   clock: 24-hour  # or 12-hour
   send: enter     # or command-enter: Command/Ctrl+Enter sends
   pictures: true  # false shows initials and downloads no pictures
+  quick_reactions: ["👀", "👍"]  # up to three distinct emoji, in toolbar order
 typography:
   font: lato          # or ubuntu, egui's own face
   size: 15.0          # message text in points, 10 to 28
@@ -96,8 +97,8 @@ reads versions other than its own. `daemon.yaml` has no such rule.
 | No version, or one that is no number | Stops with a message on stderr. |
 
 - Version 4 added `preferences.quick_reactions`.
-- A build made before this rule (version 2 or earlier) stops on a file of
-  version 3. Run it with its own `--state-dir`, or delete `gui.yaml`.
+- Builds that predate this rule require their own file version. Give one a
+  separate `--state-dir` to keep its settings independent.
 - A version that renames or removes a key adds a step to
   `Settings::UPGRADES` in `crates/gui/src/settings.rs`; a version that only
   adds a key with a default adds an empty step.
@@ -192,12 +193,15 @@ reads versions other than its own. `daemon.yaml` has no such rule.
   mention seen without moving either stream's read cursor. If the original
   sub-channel message has not synced, the desktop requests it from a peer.
   The surrounding timeline fills in when that stream becomes available.
-- Hovering over a message, or focusing one of its actions, shows its
-  toolbar: the quick reactions, **Add emoji reaction**, **Reply in thread**,
-  **Forward message**, and **More actions**. A quick reaction adds that emoji, or removes it when
-  it is already this identity's reaction; it is highlighted then. Where the
-  identity cannot write, the toolbar holds **More actions** only.
-- **More actions** lists, for a message:
+- Hover over a row or focus one of its actions to reveal the toolbar. Chat,
+  task requests, progress, and results offer **Forward message** in the
+  connected timeline, including in read-only streams. In a writable stream
+  they also offer quick reactions, **Add emoji reaction**, and **Reply in
+  thread**. A quick reaction toggles this identity's reaction and stays
+  highlighted while it is set.
+- **More actions** always includes **Message details**. The connected
+  timeline also offers **Mark unread** on every row. On chat, requests,
+  progress, and results the menu offers these actions:
   - **Mark unread** moves the read cursor back to just before the message
     (`message unread`) and leaves it there until another conversation is
     opened.
@@ -211,9 +215,9 @@ reads versions other than its own. `daemon.yaml` has no such rule.
     replies** sets the choice of `message watch` for the message's thread,
     in group channels.
   - **Copy message** copies the message's Markdown text.
-  - **Message details**.
-
-  Cards and events offer **Message details** only.
+- Forwarded copies, cards, and other events use **More actions** for the
+  row's details and, when connected, **Mark unread**. Select the original
+  in a forward to use that message's actions.
 - **Forward message** asks for a conversation this identity is a member of
   and an optional comment, and sends `message forward`. A forward shows its
   comment and, beneath it, the original: author, conversation, and the first
@@ -371,10 +375,9 @@ holds no `keys.json`.
 
 ## Rendering
 
-The GUI sends blocking socket requests on a worker thread. The timeline
-requests at most 80 recent entries at a time and fetches older pages on demand.
-Only the selected stream and the open details view are refreshed. The
-workspace list is refreshed separately.
+Worker threads send local API requests. The workspace applies completed
+requests before painting each frame. The timeline requests pages of up to
+80 entries and fetches older pages on demand. [Desktop architecture](architecture.md#desktop-client)
 
 The timeline derives grouping when a page arrives, then indexes row heights
 and measures the visible rows plus a small overscan. It caches text layout for the current page, width, and pixel scale.
@@ -382,29 +385,30 @@ A refreshed page drops layouts for entries that changed or disappeared.
 Egui's eased scroll animation drives jumps and its smoothed scroll input
 drives wheel scrolling.
 
-The GUI tests run without a display.
+The desktop tests run without a display. The headless build uses the same
+egui fonts and exercises panels and message controls against local daemons.
 
 ```sh
-cargo test -p airc-gui --no-default-features
+cargo test -p airc-gui --no-default-features --lib
 ```
 
 With `AIRC_GUI_FRAMES` set in its environment, the client prints to stderr,
 every ten seconds, the number of frames it drew and the source locations
 that asked for them most. With `AIRC_GUI_FRAMES=verbose` it also prints each
-frame with its causes. An idle window draws no frames; a window hidden behind
-others draws none.
+frame with its causes. The client repaints on demand.
 
 On macOS the client draws through Metal (wgpu) with a frame latency of one;
-elsewhere through OpenGL. A frame begins at most 1/120 s after the one before, so
-the client draws at most 120 frames a second on any display.
+elsewhere through OpenGL. Frame starts are spaced by at least 1/120 s,
+regardless of the display refresh rate.
 
 The client does not poll from its frames. One thread waits on the daemon's
 change counter (`changes`); when it moves, worker threads re-read the views
 the window shows, each over one kept connection, and wake the window only
 when an answer differs from the one before. Without a change they re-read
 the workspace every 15 s and the other views every 30 s, for what changes
-with time alone. While the window is minimised or covered, its views are
-not read at all; they are read once when it shows again.
+with time alone. The client suspends view watches when the windowing system
+reports the window as minimised or occluded. It refreshes the views when
+the window becomes visible again.
 
 A view at the end of a stream stays at the end when entries arrive. Before it
 draws a new page, the client measures the rows the end shows and places the
@@ -427,6 +431,10 @@ base `ecb8aee` with the grouped-timeline changes), the following ranges were mea
 |---|---:|---:|---:|
 | Eager | 19,200 | 0.086–0.089 ms | 0.094–0.257 ms |
 | Viewport cache | 60 | 0.038 ms | 0.098–0.100 ms |
+
+At `b2de462` on arm64 macOS 27.2.1 with rustc 1.100.1, the viewport cache
+laid out 58 rows per run. The cached p50 was 0.042 ms in each of three runs,
+and p95 ranged from 0.191 to 0.206 ms.
 
 In the original eager workload, macOS `sample` showed the UTF-8 escape pass,
 text layout hashing, and tessellation among the active stacks. A printable
