@@ -1,5 +1,7 @@
 //! Portable owner enrollment and resolution across independently verified paths.
 
+use std::collections::BTreeSet;
+
 use airc_crypto::{Digest, KemSecretKey, Registry, SecretKey, SeededEntropy, SuiteId, suites};
 use airc_net::{Datagram, PeerId};
 use airc_node::{Node, OwnerConflict, OwnerResolution, Stored, resolve_owner};
@@ -143,9 +145,10 @@ fn replica_at(endpoint: &[u8]) -> Node {
 fn exchange_owner_round(
     contact: &mut Node,
     provider: &mut Node,
+    now_ms: u64,
     interrupted_offset: Option<u32>,
 ) -> Vec<u32> {
-    contact.sync(provider.peer_id(), 2).unwrap();
+    contact.sync(provider.peer_id(), now_ms).unwrap();
     let mut pages = Vec::new();
     for _ in 0..20 {
         let requests = contact.take_outbox();
@@ -153,7 +156,7 @@ fn exchange_owner_round(
             return pages;
         }
         for datagram in requests {
-            provider.handle(&datagram, 2);
+            provider.handle(&datagram, now_ms);
         }
         for mut datagram in provider.take_outbox() {
             if let Ok(OwnerExchange::Page { offset, .. }) =
@@ -166,14 +169,14 @@ fn exchange_owner_round(
                     datagram.from = PeerId(b"other endpoint".to_vec());
                 }
             }
-            contact.handle(&datagram, 2);
+            contact.handle(&datagram, now_ms);
         }
     }
     panic!("bounded owner exchange did not settle");
 }
 
 #[test]
-fn a_reconnecting_contact_learns_paged_recovery_without_a_shared_channel() {
+fn a_reconnecting_contact_resumes_a_recovery_path_while_the_provider_advances() {
     let fixture = Enrollment::new();
     let mut contact = contact_replica();
     let mut provider = replica_at(b"owner endpoint");
@@ -187,19 +190,23 @@ fn a_reconnecting_contact_learns_paged_recovery_without_a_shared_channel() {
     contact
         .pin_owner(fixture.pin.clone(), std::slice::from_ref(&fixture.root))
         .unwrap();
-    let initial = contact.checkpoint().unwrap();
-    // The contact is offline while the owner's history grows and recovers.
-    drop(contact);
-
     let mut path = vec![fixture.root.clone()];
     let mut former = &fixture.owner;
-    let intermediate = [4, 5, 6, 7].map(|seed| fixture.classic(seed));
+    let intermediate = [4, 5, 6, 7, 8, 9].map(|seed| fixture.classic(seed));
     for next in &intermediate {
         let history = fixture.verify(&path[1..]).unwrap();
         path.push(fixture.rotation(&history, former, next));
         former = next;
     }
-    let next = fixture.classic(8);
+    let mut prior = path[..3].to_vec();
+    let prefix = fixture.verify(&prior[1..]).unwrap();
+    prior.push(fixture.rotation(&prefix, &intermediate[1], &fixture.classic(10)));
+    contact.learn_owner_history(&fixture.pin, &prior).unwrap();
+    let old_contact = fixture.verify(&prior[1..]).unwrap();
+    let initial = contact.checkpoint().unwrap();
+    drop(contact);
+
+    let next = fixture.classic(11);
     let history = fixture.verify(&path[1..]).unwrap();
     path.push(sign(
         &fixture.recovery(&history, &next),
@@ -217,41 +224,137 @@ fn a_reconnecting_contact_learns_paged_recovery_without_a_shared_channel() {
         .watch_owner_at(provider_endpoint.clone(), fixture.pin.clone())
         .unwrap();
     assert!(
-        exchange_owner_round(&mut restarted, &mut provider, None).is_empty(),
+        exchange_owner_round(&mut restarted, &mut provider, 1_000, None).is_empty(),
         "provider has not enabled sharing"
     );
     assert_eq!(
         restarted.owner_contact(&fixture.pin),
-        OwnerResolution::Active(&fixture.verify(&[]).unwrap())
+        OwnerResolution::Active(&old_contact)
     );
     provider
         .share_owner_with(contact_endpoint, fixture.pin.clone())
         .unwrap();
 
     assert_eq!(
-        exchange_owner_round(&mut restarted, &mut provider, Some(5)),
-        [1, 5]
+        exchange_owner_round(&mut restarted, &mut provider, 2_000, Some(7)),
+        [3, 7]
     );
     assert_eq!(
         restarted.owner_contact(&fixture.pin),
-        OwnerResolution::Active(&fixture.verify(&[]).unwrap())
+        OwnerResolution::Active(&old_contact)
     );
     assert!(restarted.take_stored().is_empty());
-    assert_eq!(
-        exchange_owner_round(&mut restarted, &mut provider, None),
-        [5]
-    );
+    let later = fixture.classic(12);
+    let recovered = fixture.verify(&path[1..]).unwrap();
+    path.push(fixture.rotation(&recovered, &next, &later));
+    provider.learn_owner_history(&fixture.pin, &path).unwrap();
+    let mut resumed = exchange_owner_round(&mut restarted, &mut provider, 3_000, None);
+    resumed.extend(exchange_owner_round(
+        &mut restarted,
+        &mut provider,
+        4_000,
+        None,
+    ));
+    assert_eq!(resumed, [7, 8]);
     assert!(
-        matches!(restarted.owner_contact(&fixture.pin), OwnerResolution::Active(history) if history.keys() == &next.keys)
+        matches!(restarted.owner_contact(&fixture.pin), OwnerResolution::Active(history) if history.keys() == &later.keys)
     );
-    assert_eq!(restarted.take_stored().len(), 1);
+    assert_eq!(restarted.take_stored().len(), 2);
     assert!(provider.checkpoint().unwrap().rows.is_empty());
     assert!(restarted.checkpoint().unwrap().rows.is_empty());
 
-    assert!(exchange_owner_round(&mut restarted, &mut provider, None).is_empty());
+    assert!(exchange_owner_round(&mut restarted, &mut provider, 5_000, None).is_empty());
     assert!(
         restarted.take_stored().is_empty(),
         "known tip is not downloaded again"
+    );
+}
+
+#[test]
+fn owner_watches_rotate_across_the_endpoint_response_budget() {
+    let fixture = Enrollment::new();
+    let policy = fixture.verify(&[]).unwrap().recovery().clone();
+    let endpoint = PeerId(b"shared contact endpoint".to_vec());
+    let mut node = contact_replica();
+    let mut expected = BTreeSet::new();
+    for seed in 20..30 {
+        let owner = fixture.classic(seed);
+        let change = OwnerChange::Enroll {
+            keys: owner.keys.clone(),
+            recovery: policy.clone(),
+        };
+        let pin = change.enrollment_id(&fixture.registry).unwrap();
+        let record = sign(
+            &change,
+            [&owner, &fixture.offline[0], &fixture.offline[1]],
+            &fixture.registry,
+        );
+        node.pin_owner(pin.clone(), &[record]).unwrap();
+        node.watch_owner_at(endpoint.clone(), pin.clone()).unwrap();
+        expected.insert(pin);
+    }
+    let mut requested = BTreeSet::new();
+    for now_ms in [1_000, 2_000] {
+        node.sync(&endpoint, now_ms).unwrap();
+        let listed: Vec<_> = node
+            .take_outbox()
+            .into_iter()
+            .filter_map(|frame| {
+                let Ok(OwnerExchange::List { owner, .. }) = OwnerExchange::from_bytes(&frame.bytes)
+                else {
+                    return None;
+                };
+                Some(owner)
+            })
+            .collect();
+        assert_eq!(listed.len(), 8);
+        requested.extend(listed);
+    }
+    assert_eq!(requested, expected);
+}
+
+#[test]
+fn exchange_keeps_bounded_late_fork_evidence_after_recovery() {
+    let fixture = Enrollment::new();
+    let root = fixture.verify(&[]).unwrap();
+    let next = fixture.classic(4);
+    let recovery = sign(
+        &fixture.recovery(&root, &next),
+        [&fixture.offline[0], &fixture.offline[1], &next],
+        &fixture.registry,
+    );
+    let recovered = [fixture.root.clone(), recovery];
+    let mut provider = replica_at(b"owner endpoint");
+    provider
+        .add_identity(next.secret.clone(), next.kem.clone(), &[], 1)
+        .unwrap();
+    provider.pin_owner(fixture.pin.clone(), &recovered).unwrap();
+    for seed in [5, 6, 7] {
+        let late = fixture.rotation(&root, &fixture.owner, &fixture.classic(seed));
+        provider
+            .learn_owner_history(&fixture.pin, &[fixture.root.clone(), late])
+            .unwrap();
+    }
+
+    let mut contact = contact_replica();
+    contact.pin_owner(fixture.pin.clone(), &recovered).unwrap();
+    contact.take_stored();
+    contact
+        .watch_owner_at(provider.peer_id().clone(), fixture.pin.clone())
+        .unwrap();
+    provider
+        .share_owner_with(contact.peer_id().clone(), fixture.pin.clone())
+        .unwrap();
+    for now_ms in [1_000, 2_000, 3_000] {
+        exchange_owner_round(&mut contact, &mut provider, now_ms, None);
+        assert!(
+            matches!(contact.owner_contact(&fixture.pin), OwnerResolution::Active(history) if history.keys() == &next.keys)
+        );
+    }
+    assert_eq!(
+        contact.take_stored().len(),
+        2,
+        "keep two ordinary fork witnesses after recovery"
     );
 }
 

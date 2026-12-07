@@ -345,21 +345,23 @@ impl Node {
                     }
                 }
                 watch.remaining -= 1;
-                let next = (watch.remaining > 0)
-                    .then(|| watch.request(&owner, self.contacts.preferred_prefixes(&owner)));
                 if let Some((prefix, mut records)) = complete {
                     if let Some(prefix) = prefix {
                         let Some(known) = self.contacts.known_prefix(&owner, &prefix.id) else {
                             return;
                         };
-                        let mut combined = known.to_vec();
+                        let mut combined = Vec::with_capacity(known.len() + records.len());
+                        combined.extend_from_slice(known);
                         combined.append(&mut records);
                         records = combined;
                     }
                     let _ = self.learn_owner_path(&owner, &tip, records);
                 }
-                let Some(next) = next else { return };
-                next
+                // A finished proof may be the best prefix for the next tip.
+                let Some(watch) = self.owner_exchanges.follow_response(peer, &owner) else {
+                    return;
+                };
+                watch.request(&owner, self.contacts.preferred_prefixes(&owner))
             }
         };
         self.send_owner_frame(peer, response);

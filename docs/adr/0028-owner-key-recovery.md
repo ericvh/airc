@@ -42,7 +42,8 @@ be recovered or revoked by the transition.
 Detached history tests cover replay, conflicting ordinary and independent
 successors, threshold changes, and recovery into a different operational
 suite. Tests cover a reconnecting node completing an interrupted transfer
-and delivery through an iroh relay with no shared channel. Daemon contact
+while the provider advances, fair scheduling across watches, and delivery
+through an iroh relay with no shared channel. Daemon contact
 configuration, partitioned certification, retained history, and multi-peer
 suite migration remain open. Electorate policy and key-delivery
 persistence remain open in the design.
