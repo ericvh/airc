@@ -229,13 +229,13 @@ impl Party {
             .unwrap_or_else(|_| panic!("timed out waiting for local request {request:?}"))
     }
 
-    fn call<T: DeserializeOwned>(&self, request: &Request) -> T {
+    pub fn call<T: DeserializeOwned>(&self, request: &Request) -> T {
         let value = self.call_before(request, Instant::now() + WAIT).unwrap();
         serde_json::from_value(value).unwrap()
     }
 
     /// Waits on the local API during setup, without spawning a CLI process for each probe.
-    fn until_rpc(&self, request: &Request, ready: impl Fn(&Value) -> bool) {
+    pub fn until_rpc(&self, request: &Request, ready: impl Fn(&Value) -> bool) {
         let deadline = Instant::now() + WAIT;
         loop {
             let value = self.call_before(request, deadline);
@@ -356,18 +356,26 @@ pub fn pair(names: (&str, &str)) -> (Party, Party, String) {
         idem: None,
     });
     let channel = channel.channel;
-    let invite: api::Invite = alice.call(&Request::ChannelInvite {
-        channel: channel.clone(),
+    invite_writer(&alice, &bob, &channel);
+    (alice, bob, channel)
+}
+
+pub fn invite_writer(owner: &Party, guest: &Party, channel: &str) {
+    let invite: api::Invite = owner.call(&Request::ChannelInvite {
+        channel: channel.to_owned(),
         role: api::Role::Writer,
         history: api::History::Full,
         ttl_ms: 86_400_000,
         uses: 1,
     });
-    let _: Value = bob.call(&Request::ChannelJoin {
+    let _: Value = guest.call(&Request::ChannelJoin {
         channel: invite.invite,
     });
-    bob.until_rpc(&Request::ChannelList, |r| {
-        r["channels"][0]["member"] == true
+    guest.until_rpc(&Request::ChannelList, |r| {
+        r["channels"].as_array().is_some_and(|channels| {
+            channels
+                .iter()
+                .any(|row| row["channel"] == channel && row["member"] == true)
+        })
     });
-    (alice, bob, channel)
 }

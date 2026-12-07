@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{Body, MentionTarget, MsgId};
+use airc_proto::{Body, Card, MentionTarget, MsgId};
 
 use super::{Channel, Reader};
 use crate::{Activity, Reaction};
@@ -349,6 +349,44 @@ impl Channel {
     /// Every choice the identity made, by the thread's first message.
     pub(crate) fn watches(&self, identity: &PublicKey) -> BTreeMap<MsgId, bool> {
         self.watches.get(identity).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn latest_card(
+        &mut self,
+        reader: Reader<'_>,
+        author: &PublicKey,
+        registry: &Registry,
+    ) -> Option<Card> {
+        let view = self.views.get(reader.identity)?;
+        let entries: Vec<_> = self
+            .slots
+            .range((author.clone(), 0)..=(author.clone(), u64::MAX))
+            .rev()
+            .map(|(_, id)| id)
+            .filter(|id| {
+                let entry = &self.entries[id];
+                (entry.envelope.is_sealed_control() || matches!(entry.envelope.body, Body::Card(_)))
+                    && entry.envelope.sub.is_none()
+                    && view.seen.contains(id)
+            })
+            .cloned()
+            .collect();
+        entries.into_iter().find_map(|id| {
+            if !self.is_valid(&id) {
+                return None;
+            }
+            let body = self.body_for(reader.identity, &id, registry)?;
+            let Body::Card(_) = body else {
+                return None;
+            };
+            let envelope = self.entries[&id].envelope.clone();
+            let (_, kind) = self.principal_for(envelope.clone(), &id);
+            self.visible_hops(&reader, &envelope, &body, kind, registry)?;
+            match body {
+                Body::Card(card) => Some(card),
+                _ => unreachable!("filtered to a card"),
+            }
+        })
     }
 
     /// The latest status entry of each author, by the author's log, with

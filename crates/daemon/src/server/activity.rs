@@ -10,7 +10,6 @@ use super::{
 impl Shared {
     pub(super) fn handle_activity(&self, request: Request) -> Result<Value, api::Error> {
         let mut core = self.core();
-        let entries = core.node.activity_entries(&self.me, now())?;
         match request {
             Request::ActivityList {
                 kind,
@@ -24,6 +23,7 @@ impl Shared {
                     return Err(api::Error::argument("limit"));
                 }
                 let before = before.map(parse_cursor).transpose()?;
+                let entries = core.node.activity_entries(&self.me, now())?;
                 let needle = query.unwrap_or_default().trim().to_lowercase();
                 let mut items = Vec::new();
                 let mut unread = 0;
@@ -60,10 +60,15 @@ impl Shared {
                     (None, Some(through)) => (None, Some(parse_cursor(through)?)),
                     _ => return Err(api::Error::argument("exactly one of event or through")),
                 };
-                if event
-                    .as_ref()
-                    .is_some_and(|event| !entries.iter().any(|entry| entry.order.event == *event))
-                {
+                let entries = core.node.activity_entries(&self.me, now())?;
+                if event.as_ref().is_some_and(|event| {
+                    !entries.iter().any(|entry| {
+                        entry.order.event == *event
+                            || entry.reaction.as_ref().is_some_and(|group| {
+                                group.events.iter().any(|source| source.event == *event)
+                            })
+                    })
+                }) {
                     return Err(api::Error::new(
                         "not_found",
                         "no visible activity with that token",
@@ -74,15 +79,29 @@ impl Shared {
                 let seen = saved.activity_reads.entry(identity).or_default();
                 let mut marked = 0;
                 for entry in entries {
-                    if (event.as_ref() == Some(&entry.order.event)
-                        || through
-                            .as_ref()
-                            .is_some_and(|position| entry.order <= *position))
-                        && (event.is_some() || self.unread_activity(&core, &entry))
-                        && seen.insert(text::message(&entry.order.event))
-                    {
-                        marked += 1;
-                    }
+                    let wrote =
+                        if let Some(reaction) = &entry.reaction {
+                            let boundary = through.as_ref().or_else(|| {
+                                event.as_ref().and_then(|event| {
+                                    reaction.events.iter().find(|source| source.event == *event)
+                                })
+                            });
+                            let mut wrote = false;
+                            for source in reaction.events.iter().filter(|source| {
+                                boundary.is_some_and(|boundary| *source <= boundary)
+                            }) {
+                                wrote |= seen.insert(text::message(&source.event));
+                            }
+                            wrote
+                        } else {
+                            let selected = event.as_ref() == Some(&entry.order.event)
+                                || through
+                                    .as_ref()
+                                    .is_some_and(|position| entry.order <= *position)
+                                    && self.unread_activity(&core, &entry);
+                            selected && seen.insert(text::message(&entry.order.event))
+                        };
+                    marked += usize::from(wrote);
                 }
                 if marked > 0 {
                     saved.store(&self.paths)?;
@@ -99,7 +118,7 @@ impl Shared {
         if self.activity_seen(core, &source) {
             return false;
         }
-        if entry.individually_unread || entry.kind == airc_node::ActivityKind::Reaction {
+        if entry.individually_unread || entry.reaction.is_some() {
             return true;
         }
         if entry.author == self.me {
@@ -165,11 +184,24 @@ impl Shared {
                 preview: search::excerpt(&entry.preview, 0),
             },
             owner: text::identity(&entry.owner),
+            author_name: entry
+                .author_card
+                .as_ref()
+                .map(|card| card.display_name.clone()),
+            owner_name: entry
+                .owner_card
+                .as_ref()
+                .map(|card| card.display_name.clone()),
+            avatar: entry
+                .author_card
+                .as_ref()
+                .and_then(|card| card.avatar.as_ref())
+                .map(super::profile::avatar_info),
             participant_kind: kind_out(entry.participant_kind),
             unread,
             reaction: entry.reaction.map(|reaction| api::ActivityReaction {
                 emoji: reaction.emoji,
-                count: reaction.count,
+                count: reaction.events.len(),
             }),
         }
     }

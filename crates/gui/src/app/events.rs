@@ -361,10 +361,15 @@ impl Chat {
                 }
             }
             Event::Write(result) => self.finish_write(result),
-            Event::Avatar(token, face) => {
+            Event::Avatar(request, face) => {
                 if let Some(face) = face {
-                    self.app.faces.insert(token, face);
+                    self.app.face_requests.remove(&request);
+                    self.app.faces.insert(request.token, face);
                     self.refresh_people();
+                } else {
+                    self.app
+                        .face_requests
+                        .insert(request, Some(self.now + Duration::from_secs(30)));
                 }
             }
             Event::AvatarPrepared(result) => {
@@ -413,9 +418,10 @@ impl Chat {
                 );
             }
             Event::Activity(filter, result) => {
-                if filter == self.app.finder.activity_filter() {
-                    self.activity_poll.busy = false;
+                if filter != self.app.finder.activity_filter() {
+                    return;
                 }
+                self.activity_poll.busy = false;
                 self.app.finder.activity.receive(
                     filter,
                     result.map_err(|error| error_text(&error)),

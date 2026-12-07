@@ -1,7 +1,9 @@
 //! Activity rows assembled from this identity's readable channel indexes.
 
+use std::sync::Arc;
+
 use airc_crypto::PublicKey;
-use airc_proto::{ChannelId, MsgId, ParticipantKind};
+use airc_proto::{Card, ChannelId, MsgId, ParticipantKind};
 
 use super::{Error, Node};
 
@@ -36,8 +38,8 @@ pub struct ActivityOrder {
 pub struct ActivityReaction {
     /// Emoji shared by the group.
     pub emoji: String,
-    /// Number of other identities with an active reaction.
-    pub count: usize,
+    /// Latest active reaction entry for each reacting identity.
+    pub events: Vec<ActivityOrder>,
 }
 
 /// Activity visible to one local identity.
@@ -57,6 +59,10 @@ pub struct ActivityEntry {
     pub author: PublicKey,
     /// Owner accountable for the author.
     pub owner: PublicKey,
+    /// Most recent readable card of the author in this channel.
+    pub author_card: Option<Arc<Card>>,
+    /// Most recent readable card of the owner in this channel.
+    pub owner_card: Option<Arc<Card>>,
     /// Kind asserted by the author's owner.
     pub participant_kind: Option<ParticipantKind>,
     /// Target position where available, for checking the read cursor.

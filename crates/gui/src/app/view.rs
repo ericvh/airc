@@ -136,12 +136,17 @@ impl Chat {
         if self.app.modal.is_none()
             && self.app.profile.is_none()
             && self.app.daemon.is_none()
-            && let Some(action) =
-                self.app
-                    .finder
-                    .show(ctx, self.app.pending_jump.is_some(), &self.app.known)
+            && let Some(action) = self.app.finder.show(
+                ctx,
+                self.app.pending_jump.is_some(),
+                &self.app.known,
+                self.preferences.pictures.then_some(&self.app.faces),
+            )
         {
             actions.push(Action::Finder(action));
+        }
+        for request in self.app.finder.activity.take_faces() {
+            self.request_face(request);
         }
         actions
     }

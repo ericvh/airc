@@ -125,6 +125,13 @@ pub(crate) enum Slot {
     Person,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct AvatarRequest {
+    pub channel: String,
+    pub identity: String,
+    pub token: String,
+}
+
 pub(crate) enum Query {
     /// Starts, replaces, or (with `None`) ends the watch in a slot. A new
     /// watch is read at once and its first answer always delivered.
@@ -147,11 +154,7 @@ pub(crate) enum Query {
     /// Reads the message a forward names from local history.
     Original(crate::forward::Key),
     /// Fetches the avatar with this token from an identity's card.
-    Avatar {
-        channel: String,
-        identity: String,
-        token: String,
-    },
+    Avatar(AvatarRequest),
     /// Reads and shrinks a picture chosen for the profile.
     PrepareAvatar(PathBuf),
 }
@@ -185,7 +188,7 @@ pub(crate) enum Event {
         Result<previews::Preview, previews::ErrorKind>,
     ),
     /// An avatar's texture, or `None` when it cannot be shown.
-    Avatar(String, Option<egui::TextureHandle>),
+    Avatar(AvatarRequest, Option<egui::TextureHandle>),
     AvatarPrepared(Result<Vec<u8>, String>),
 }
 
@@ -601,18 +604,19 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             });
             Event::ActivityRead(event, result)
         }
-        Query::Avatar {
-            channel,
-            identity,
-            token,
-        } => {
+        Query::Avatar(request) => {
             let face = connection
-                .call(|c| c.call_as::<api::AvatarData>(&Request::AvatarGet { channel, identity }))
+                .call(|client| {
+                    client.call_as::<api::AvatarData>(&Request::AvatarGet {
+                        channel: request.channel.clone(),
+                        identity: request.identity.clone(),
+                    })
+                })
                 .ok()
-                .filter(|avatar| avatar.info.token == token)
+                .filter(|avatar| avatar.info.token == request.token)
                 .and_then(|avatar| hex::decode(avatar.data).ok())
                 .and_then(|bytes| people::texture(ctx, &bytes));
-            Event::Avatar(token, face)
+            Event::Avatar(request, face)
         }
         Query::PrepareAvatar(path) => Event::AvatarPrepared(people::prepare(&path)),
         Query::Jump(serial, target) => {

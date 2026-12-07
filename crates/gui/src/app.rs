@@ -1,6 +1,6 @@
 //! Desktop workspace state and frame lifecycle.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Instant;
 
 use airc_daemon::state::Paths;
@@ -96,7 +96,7 @@ struct App {
     daemon: Option<DaemonPane>,
     /// Avatar textures by token, and the tokens asked for.
     faces: HashMap<String, egui::TextureHandle>,
-    face_requests: HashSet<String>,
+    face_requests: HashMap<crate::daemon::AvatarRequest, Option<Instant>>,
     /// The profile's own avatar, by its hexadecimal bytes.
     own_face: Option<(String, egui::TextureHandle)>,
 }

@@ -1,9 +1,12 @@
 //! Selects activity events and folds reaction toggles in one channel.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{Body, ContractOp, Decision, EndReason, MsgId, QuorumClaim, QuorumKind, QuorumOp};
+use airc_proto::{
+    Body, Card, ContractOp, Decision, EndReason, MsgId, QuorumClaim, QuorumKind, QuorumOp,
+};
 
 use super::{Channel, Reader};
 use crate::{ActivityEntry, ActivityKind, ActivityOrder, ActivityReaction};
@@ -30,7 +33,8 @@ pub(super) fn feed_candidate(body: &Body, tagged: bool) -> bool {
         Body::Chat { content, .. } | Body::Forward { content, .. } => {
             tagged && !content.mentions.is_empty()
         }
-        Body::Request { .. }
+        Body::Card(_)
+        | Body::Request { .. }
         | Body::Progress { .. }
         | Body::Result { .. }
         | Body::Cancel { .. }
@@ -91,6 +95,7 @@ impl Channel {
         let votes_and_leases = self.feed_quorum(reader, now_ms, registry);
         let lease_events = self.feed_arbiter(reader, now_ms, registry);
         let mut events = Vec::new();
+        let mut cards = BTreeMap::<PublicKey, (u64, Arc<Card>)>::new();
         let mut decided = BTreeMap::<MsgId, ActivityEntry>::new();
         let mut reactions = BTreeMap::<ReactionKey, (u64, bool, ActivityEntry)>::new();
         let mut task_updates = BTreeMap::<MsgId, Vec<TaskUpdate>>::new();
@@ -105,6 +110,15 @@ impl Channel {
             let mut preview = body
                 .content()
                 .map_or_else(String::new, |content| content.text.clone());
+            if let Body::Card(card) = body {
+                if cards
+                    .get(&envelope.author)
+                    .is_none_or(|(seq, _)| *seq < envelope.seq)
+                {
+                    cards.insert(envelope.author, (envelope.seq, Arc::new(card)));
+                }
+                continue;
+            }
             let category = match &body {
                 Body::Reaction {
                     target,
@@ -136,7 +150,10 @@ impl Channel {
                             ActivityKind::Reaction,
                             content.text.clone(),
                         );
-                        row.reaction = Some(ActivityReaction { emoji, count: 1 });
+                        row.reaction = Some(ActivityReaction {
+                            emoji,
+                            events: Vec::new(),
+                        });
                         reactions.insert(key, (envelope.seq, *active, row));
                     }
                     continue;
@@ -254,19 +271,21 @@ impl Channel {
             row.individually_unread = votes_and_leases.ballots.contains(&id);
             events.push(row);
         }
-        let mut grouped = BTreeMap::new();
+        let mut grouped = BTreeMap::<_, (Vec<ActivityOrder>, ActivityEntry)>::new();
         for ((target, emoji, _), (_, active, row)) in reactions {
-            if active {
-                let group: &mut (usize, ActivityEntry) =
-                    grouped.entry((target, emoji)).or_insert((0, row.clone()));
-                group.0 += 1;
-                if group.1.order < row.order {
-                    group.1 = row;
-                }
+            if !active {
+                continue;
+            }
+            let group = grouped
+                .entry((target, emoji))
+                .or_insert_with(|| (Vec::new(), row.clone()));
+            group.0.push(row.order.clone());
+            if group.1.order < row.order {
+                group.1 = row;
             }
         }
-        events.extend(grouped.into_values().map(|(count, mut row)| {
-            row.reaction.as_mut().expect("reaction row").count = count;
+        events.extend(grouped.into_values().map(|(sources, mut row)| {
+            row.reaction.as_mut().expect("reaction row").events = sources;
             row
         }));
         events.extend(decided.into_values());
@@ -281,6 +300,10 @@ impl Channel {
                     break;
                 }
             }
+        }
+        for row in &mut events {
+            row.author_card = cards.get(&row.author).map(|(_, card)| Arc::clone(card));
+            row.owner_card = cards.get(&row.owner).map(|(_, card)| Arc::clone(card));
         }
         events
     }
@@ -331,6 +354,8 @@ impl Channel {
             sub,
             author: envelope.author,
             owner,
+            author_card: None,
+            owner_card: None,
             participant_kind,
             read_position: None,
             preview,

@@ -111,6 +111,7 @@ impl Finder {
         ctx: &Context,
         jumping: bool,
         names: &HashMap<String, String>,
+        faces: Option<&HashMap<String, egui::TextureHandle>>,
     ) -> Option<FinderAction> {
         if !self.open {
             return None;
@@ -139,7 +140,7 @@ impl Finder {
                 View::Search => self.search_content(ui, ctx, jumping),
                 View::Activity => {
                     self.jump_status(ui, jumping);
-                    self.activity.show(ui, ctx, names)
+                    self.activity.show(ui, ctx, names, faces)
                 }
             })
         });

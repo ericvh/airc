@@ -145,13 +145,11 @@ impl Chat {
             return;
         };
         let identity = profile.identity.clone();
-        if !self.app.faces.contains_key(&token) && self.app.face_requests.insert(token.clone()) {
-            self.lookup(Query::Avatar {
-                channel,
-                identity,
-                token,
-            });
-        }
+        self.request_face(crate::daemon::AvatarRequest {
+            channel,
+            identity,
+            token,
+        });
     }
 
     /// Decodes the profile's own avatar when it changes.
@@ -189,14 +187,26 @@ impl Chat {
             .filter_map(|card| Some((card.identity.clone(), card.avatar.as_ref()?.token.clone())))
             .filter(|(_, token)| !self.app.faces.contains_key(token))
             .collect();
+        let channel = stream.channel.clone();
         for (identity, token) in wanted {
-            if self.app.face_requests.insert(token.clone()) {
-                self.lookup(Query::Avatar {
-                    channel: stream.channel.clone(),
-                    identity,
-                    token,
-                });
-            }
+            self.request_face(crate::daemon::AvatarRequest {
+                channel: channel.clone(),
+                identity,
+                token,
+            });
+        }
+    }
+
+    pub(super) fn request_face(&mut self, request: crate::daemon::AvatarRequest) {
+        let now = self.now;
+        self.app
+            .face_requests
+            .retain(|_, retry| retry.is_none_or(|retry| now < retry));
+        if !self.app.faces.contains_key(&request.token)
+            && !self.app.face_requests.contains_key(&request)
+            && self.lookup(Query::Avatar(request.clone()))
+        {
+            self.app.face_requests.insert(request, None);
         }
     }
 

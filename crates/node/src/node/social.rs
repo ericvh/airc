@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use airc_crypto::PublicKey;
-use airc_proto::{Body, ChannelId, Content, IdemKey, MsgId};
+use airc_proto::{Body, Card, ChannelId, Content, IdemKey, MsgId};
 
 use super::{Error, Item, Node};
 use crate::channel::ReadOrder;
@@ -104,6 +104,25 @@ impl Node {
             }
         }
         Ok(out)
+    }
+
+    /// The latest readable main-stream card of an author, by their log.
+    pub fn latest_card(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        author: &PublicKey,
+    ) -> crate::Result<Option<Card>> {
+        let reader = self
+            .locals
+            .get(me)
+            .ok_or(Error::UnknownIdentity)?
+            .reader(me);
+        let replica = self
+            .channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?;
+        Ok(replica.latest_card(reader, author, &self.registry))
     }
 
     /// The latest status entry of each author in a channel, by the author's

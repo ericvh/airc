@@ -34,7 +34,7 @@ pub(super) fn format_out(format: AvatarFormat) -> api::AvatarFormat {
     }
 }
 
-fn avatar_info(avatar: &Avatar) -> api::AvatarInfo {
+pub(super) fn avatar_info(avatar: &Avatar) -> api::AvatarInfo {
     let mut hasher = DefaultHasher::new();
     hasher.write(&avatar.bytes);
     api::AvatarInfo {
@@ -241,33 +241,14 @@ impl Shared {
         Ok(cards.into_values().map(|(_, card)| card).collect())
     }
 
-    /// The latest card of `identity` in a channel, by its log.
-    fn latest_card(
-        &self,
-        core: &mut Core,
-        id: &ChannelId,
-        identity: &PublicKey,
-    ) -> Result<Option<airc_proto::Card>, api::Error> {
-        Ok(core
-            .node
-            .read(&self.me, id, 0, usize::MAX)?
-            .into_iter()
-            .filter(|item| item.envelope.author == *identity)
-            .filter_map(|item| match item.body {
-                Body::Card(card) => Some((item.envelope.seq, card)),
-                _ => None,
-            })
-            .max_by_key(|(seq, _)| *seq)
-            .map(|(_, card)| card))
-    }
-
     pub(super) fn avatar_get(&self, token: &str, identity: &str) -> Result<Value, api::Error> {
         let id = super::channel(token)?;
         let identity =
             text::parse_identity(identity).ok_or_else(|| api::Error::argument("identity"))?;
         let mut core = self.core();
-        let avatar = self
-            .latest_card(&mut core, &id, &identity)?
+        let avatar = core
+            .node
+            .latest_card(&self.me, &id, &identity)?
             .and_then(|card| card.avatar)
             .ok_or_else(|| api::Error::new("not_found", "that identity's card has no avatar"))?;
         result(api::AvatarData {

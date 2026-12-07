@@ -3217,6 +3217,24 @@ source: crates/cli/tests/cli/output.rs
         "ActivityItem": {
           "description": "An activity row and the message or notice it opens.",
           "properties": {
+            "author_name": {
+              "description": "Display name from a readable card in this channel.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "avatar": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AvatarInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Avatar from the author's card, if present."
+            },
             "cursor": {
               "$ref": "#/$defs/ActivityCursor",
               "description": "Row identity and position."
@@ -3228,6 +3246,13 @@ source: crates/cli/tests/cli/output.rs
             "owner": {
               "description": "Identity accountable for the author.",
               "type": "string"
+            },
+            "owner_name": {
+              "description": "Display name of the author’s accountable owner, when available.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "participant_kind": {
               "description": "Kind of participant asserted by the owner.",
@@ -3312,6 +3337,51 @@ source: crates/cli/tests/cli/output.rs
           "required": [
             "emoji",
             "count"
+          ],
+          "type": "object"
+        },
+        "AvatarFormat": {
+          "description": "Encoding of an avatar.",
+          "oneOf": [
+            {
+              "const": "png",
+              "description": "PNG.",
+              "type": "string"
+            },
+            {
+              "const": "jpeg",
+              "description": "JPEG.",
+              "type": "string"
+            },
+            {
+              "const": "webp",
+              "description": "WebP.",
+              "type": "string"
+            }
+          ]
+        },
+        "AvatarInfo": {
+          "description": "An avatar named in a card.",
+          "properties": {
+            "bytes": {
+              "description": "Size in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "format": {
+              "$ref": "#/$defs/AvatarFormat",
+              "description": "Encoding."
+            },
+            "token": {
+              "description": "16 hexadecimal digits that change when the image changes. A cache\nkey, not a cryptographic digest.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "format",
+            "bytes",
+            "token"
           ],
           "type": "object"
         },

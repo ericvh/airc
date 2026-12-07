@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use airc_daemon::api::{
     ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Channel, Request,
 };
-use egui::{Align2, Context, FontId, Id, Pos2, Rect, ScrollArea, Sense, Ui, vec2};
+use egui::{Align2, Context, FontId, Id, Pos2, Rect, ScrollArea, Sense, TextureHandle, Ui, vec2};
 use jiff::tz::TimeZone;
 
 use crate::{
-    daemon::Target,
+    daemon::{AvatarRequest, Target},
     discovery::{FinderAction, location},
     icons::Icon,
     people,
@@ -75,6 +75,7 @@ pub(crate) struct Feed {
     next: Option<ActivityCursor>,
     error: Option<String>,
     entries: Vec<Row>,
+    visible_faces: Vec<AvatarRequest>,
 }
 
 struct Row {
@@ -132,6 +133,10 @@ impl Feed {
         }
     }
 
+    pub fn take_faces(&mut self) -> Vec<AvatarRequest> {
+        std::mem::take(&mut self.visible_faces)
+    }
+
     pub fn mark_seen(&mut self, event: &str, marked: usize) {
         let was_unread = self
             .entries
@@ -156,6 +161,7 @@ impl Feed {
         ui: &mut Ui,
         ctx: &Context,
         names: &HashMap<String, String>,
+        faces: Option<&HashMap<String, TextureHandle>>,
     ) -> Option<FinderAction> {
         let previous = self.filter();
         ui.horizontal_wrapped(|ui| {
@@ -207,8 +213,18 @@ impl Feed {
                 let mut action = None;
                 for index in range {
                     let row = &self.entries[index];
+                    if let Some(faces) = faces
+                        && let Some(avatar) = &row.item.avatar
+                        && !faces.contains_key(&avatar.token)
+                    {
+                        self.visible_faces.push(AvatarRequest {
+                            channel: row.item.target.channel.clone(),
+                            identity: row.item.target.author.clone(),
+                            token: avatar.token.clone(),
+                        });
+                    }
                     let starts_day = index == 0 || self.entries[index - 1].date != row.date;
-                    if row.show(ui, names, starts_day) {
+                    if row.show(ui, names, faces, starts_day) {
                         action = Some(FinderAction::Open(Target {
                             channel: row.item.target.channel.clone(),
                             message: row.item.target.message.clone(),
@@ -286,7 +302,13 @@ impl Row {
         }
     }
 
-    fn show(&self, ui: &mut Ui, names: &HashMap<String, String>, starts_day: bool) -> bool {
+    fn show(
+        &self,
+        ui: &mut Ui,
+        names: &HashMap<String, String>,
+        faces: Option<&HashMap<String, TextureHandle>>,
+        starts_day: bool,
+    ) -> bool {
         let (_, cell) = ui.allocate_space(vec2(ui.available_width(), 62.0));
         if starts_day {
             ui.painter().text(
@@ -306,13 +328,20 @@ impl Row {
             Sense::click(),
         );
         let author = &self.item.target.author;
-        let name = names.get(author).map(String::as_str);
+        let name = self
+            .item
+            .author_name
+            .as_deref()
+            .or_else(|| names.get(author).map(String::as_str));
         let mut author_label =
             name.map_or_else(|| short(author).to_owned(), |name| literal(name, false));
         if self.item.owner != *author {
-            let owner = names
-                .get(&self.item.owner)
-                .map_or(short(&self.item.owner), String::as_str);
+            let owner = self
+                .item
+                .owner_name
+                .as_deref()
+                .or_else(|| names.get(&self.item.owner).map(String::as_str))
+                .unwrap_or_else(|| short(&self.item.owner));
             let relation = if self.item.participant_kind.as_deref() == Some("agent") {
                 "agent of"
             } else {
@@ -337,11 +366,18 @@ impl Row {
             ui.painter()
                 .circle_filled(rect.left_center() + vec2(5.0, 0.0), 2.4, ACCENT);
         }
-        people::avatar(
+        let face = self
+            .item
+            .avatar
+            .as_ref()
+            .and_then(|avatar| faces?.get(&avatar.token));
+        let safe_name = name.map(|name| literal(name, false));
+        people::paint(
             ui,
             Rect::from_center_size(rect.left_center() + vec2(26.0, 0.0), vec2(26.0, 26.0)),
+            face,
             author,
-            name,
+            safe_name.as_deref(),
         );
         let icon = match self.item.kind {
             ActivityKind::Direct => Icon::Direct,

@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::SearchHit;
+use super::{AvatarInfo, SearchHit};
 
 /// Category of an activity row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -52,6 +52,15 @@ pub struct ActivityItem {
     pub target: SearchHit,
     /// Identity accountable for the author.
     pub owner: String,
+    /// Display name from a readable card in this channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_name: Option<String>,
+    /// Display name of the author’s accountable owner, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    /// Avatar from the author's card, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<AvatarInfo>,
     /// Kind of participant asserted by the owner.
     pub participant_kind: Option<String>,
     /// Whether this identity still has the event unread.

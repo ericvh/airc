@@ -65,7 +65,7 @@ fn activity_groups_other_reactors_and_keeps_mentions_and_watched_replies() {
     let reactions: Vec<_> = feed.iter().filter(|row| row.reaction.is_some()).collect();
     assert_eq!(reactions.len(), 1);
     assert_eq!(reactions[0].target, root);
-    assert_eq!(reactions[0].reaction.as_ref().unwrap().count, 2);
+    assert_eq!(reactions[0].reaction.as_ref().unwrap().events.len(), 2);
 
     world
         .node(c)
@@ -83,7 +83,10 @@ fn activity_groups_other_reactors_and_keeps_mentions_and_watched_replies() {
     let feed = world.node(a).activity_entries(author, NOW).unwrap();
     let grouped = feed.iter().find(|row| row.reaction.is_some()).unwrap();
     assert_eq!(
-        (&grouped.author, grouped.reaction.as_ref().unwrap().count),
+        (
+            &grouped.author,
+            grouped.reaction.as_ref().unwrap().events.len()
+        ),
         (first, 1)
     );
 }

@@ -42,3 +42,78 @@ fn activity_pages_and_marks_entries_seen_across_restart() {
             .is_empty()
     );
 }
+
+#[test]
+fn reaction_group_marks_survive_newer_reactions_and_removals() {
+    use crate::common::{Party, invite_writer};
+    use airc_daemon::api::{self, Request};
+
+    let (mut author, first, channel) = pair(("reaction-author", "reaction-first"));
+    let mut second = Party::new("reaction-second");
+    second.start();
+    invite_writer(&author, &second, &channel);
+    let written: api::Written = author.call(&Request::MessageSend {
+        channel: channel.clone(),
+        sub: None,
+        text: "Group these reactions".into(),
+        mentions: Vec::new(),
+        reply_to: None,
+        idem: None,
+    });
+    let query = Request::ActivityList {
+        kind: Some(api::ActivityKind::Reaction),
+        unread_only: false,
+        query: Some("Group these reactions".into()),
+        before: None,
+        limit: None,
+    };
+    for peer in [&first, &second] {
+        peer.until_rpc(
+            &Request::MessageHistory {
+                channel: channel.clone(),
+                sub: None,
+                before: None,
+                limit: Some(10),
+            },
+            |value| {
+                value["items"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|row| row["id"] == written.id))
+            },
+        );
+    }
+    let react = |peer: &Party, active| {
+        peer.call::<api::Written>(&Request::MessageReact {
+            channel: channel.clone(),
+            message: written.id.clone(),
+            emoji: "👀".to_owned(),
+            active,
+            idem: None,
+        })
+    };
+    let read = |author: &Party, event: String| {
+        author.call::<api::ActivityRead>(&Request::ActivityRead {
+            event: Some(event),
+            through: None,
+        })
+    };
+    let first_reaction = react(&first, true);
+    author.until_rpc(&query, |value| {
+        value["items"][0]["cursor"]["event"] == first_reaction.id
+    });
+    let second_reaction = react(&second, true);
+    author.until_rpc(&query, |value| {
+        value["items"][0]["cursor"]["event"] == second_reaction.id
+    });
+    assert_eq!(read(&author, first_reaction.id).marked, 1);
+    let current: api::ActivityPage = author.call(&query);
+    assert!(current.items[0].unread);
+    assert_eq!(current.items[0].reaction.as_ref().unwrap().count, 2);
+    assert_eq!(read(&author, second_reaction.id).marked, 1);
+    react(&second, false);
+    author.until_rpc(&query, |value| value["items"][0]["reaction"]["count"] == 1);
+    author.stop();
+    author.start();
+    let current: api::ActivityPage = author.call(&query);
+    assert!(!current.items[0].unread);
+}

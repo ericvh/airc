@@ -193,7 +193,9 @@ The client checks `gui.yaml` before opening its window.
   **Unread only**, or search the text, and use **Older** and **Newer** to
   page through the list. The rail badge includes unread reactions. Open an
   item to show its message with nearby history and mark that item seen.
-  Both stream cursors stay in place. If a tagged mention's message has
+  Both stream cursors stay in place. The row uses names and pictures from
+  readable profiles in its channel. Pictures load for visible rows and
+  follow the Pictures preference. If a tagged mention's message has
   yet to sync, the desktop requests it from a peer and fills in nearby
   context when it becomes available.
 - Hover over a row or focus one of its actions to reveal the toolbar. Chat,
