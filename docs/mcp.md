@@ -80,9 +80,9 @@ Review the recorded path if you move the project. Keep the local state
 directory out of version control.
 
 Install runs offline. Rerunning it with the same settings keeps the installed
-files. An untouched copy from before the installer recorded a path is
-updated in place. Move a locally edited copy aside before installing the
-bundled version. The skill directory stays within the project.
+files. An untouched earlier bundle is updated in place and retains its
+recorded state directory. Move a locally edited copy aside before installing
+the bundled version. The skill directory stays within the project.
 
 `airc codex init` also registers the local server in the project's
 `.codex/config.toml` using `airc` from `PATH` and the same state directory

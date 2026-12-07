@@ -4,12 +4,19 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use airc_crypto::{Suite, suites::Classic};
 use serde_json::json;
 
 use crate::files::write_new;
 use crate::output::{Failure, Output, failure, field, label};
 
 const SKILL: &str = include_str!("../skills/airc-cooperate/SKILL.md");
+// Record the Classic suite digest of each outgoing template so an untouched
+// install can be upgraded without accepting a locally edited skill.
+const PREVIOUS_SKILL_DIGESTS: &[&str] = &[
+    "0001:d362687ff448060fb7ce914e76d724b016755487442918e26c7d302fe33bce1b",
+    "0001:88705fd9ea32a3346725562fd6b4ece3418d98bc908562b58e225a3890b8c53c",
+];
 const STATE_BINDING: &str = concat!(
     "\n## State directory selected by the installer\n\n",
     "Use the path below for this project's AiRC identity. Pass it as one ",
@@ -232,14 +239,20 @@ fn installed_state(original: Option<&str>, destination: &Path) -> Result<Option<
     let Some(original) = original else {
         return Ok(None);
     };
-    // An untouched installation from before the path was recorded can be upgraded.
-    if original == SKILL {
-        return Ok(None);
+    let (skill, binding) = original
+        .rsplit_once(STATE_BINDING)
+        .map_or((original, None), |(skill, binding)| (skill, Some(binding)));
+    if skill != SKILL {
+        let digest = Classic.hash(&[skill.as_bytes()]).to_string();
+        if !PREVIOUS_SKILL_DIGESTS.contains(&digest.as_str()) {
+            return Err(skill_conflict(destination));
+        }
     }
-    original
-        .strip_prefix(SKILL)
-        .and_then(|binding| binding.strip_prefix(STATE_BINDING))
-        .and_then(|binding| binding.strip_suffix('\n'))
+    let Some(binding) = binding else {
+        return Ok(None);
+    };
+    binding
+        .strip_suffix('\n')
         .and_then(|binding| serde_json::from_str::<String>(binding).ok())
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())

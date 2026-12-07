@@ -13,6 +13,7 @@ mod common;
 use common::command_output;
 
 const SKILL: &str = include_str!("../skills/airc-cooperate/SKILL.md");
+const PREVIOUS_SKILL: &str = include_str!("fixtures/airc-cooperate-before-invite.md");
 
 fn init(project: &Path, host: &str, args: &[&str]) -> Output {
     let mut command = init_command(project, host);
@@ -146,13 +147,48 @@ fn installs_in_the_current_directory_outside_git_and_preserves_local_edits() {
 }
 
 #[test]
+fn upgrades_previous_bundles_and_preserves_the_recorded_state() {
+    for (host, target) in [("claude", ".claude"), ("codex", ".agents")] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        let path = root.join(target).join("skills/airc-cooperate/SKILL.md");
+        let state = root.join("agent data");
+        init(&root, host, &["--state-dir", state.to_str().unwrap()])
+            .assert()
+            .success();
+        let current = fs::read_to_string(&path).unwrap();
+        let binding = current.strip_prefix(SKILL).unwrap();
+        let previous = format!("{PREVIOUS_SKILL}{binding}");
+        let edited = format!("{PREVIOUS_SKILL}\nA local workflow.\n{binding}");
+        fs::write(&path, &edited).unwrap();
+        init(&root, host, &["--json"])
+            .assert()
+            .failure()
+            .stdout(contains("\"code\":\"skill_conflict\""));
+        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+
+        fs::write(&path, previous).unwrap();
+        init(&root, host, &[])
+            .assert()
+            .success()
+            .stdout(contains("Updated airc-cooperate"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), current);
+        assert_eq!(skill_state(&path), state.to_str().unwrap());
+        init(&root, host, &[])
+            .assert()
+            .success()
+            .stdout(contains("Already installed airc-cooperate"));
+    }
+}
+
+#[test]
 fn adds_only_the_request_preapproval_to_an_existing_codex_config() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path().canonicalize().unwrap();
     fs::create_dir(root.join(".codex")).unwrap();
     let skill = root.join(".agents/skills/airc-cooperate/SKILL.md");
     fs::create_dir_all(skill.parent().unwrap()).unwrap();
-    fs::write(&skill, SKILL).unwrap();
+    fs::write(&skill, PREVIOUS_SKILL).unwrap();
     let config = root.join(".codex/config.toml");
     fs::write(
         &config,
