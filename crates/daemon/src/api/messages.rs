@@ -45,6 +45,9 @@ pub struct MessageActivity {
     pub root: Option<String>,
     /// Number of readable replies to the root.
     pub replies: usize,
+    /// Latest timestamp among readable replies, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply_ms: Option<u64>,
     /// Up to four recent reply authors.
     pub participants: Vec<String>,
     /// Present emoji reactions.
@@ -65,6 +68,9 @@ pub struct EmojiReaction {
     pub emoji: String,
     /// Number of reacting identities.
     pub count: usize,
+    /// Up to four identities with an active reaction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactors: Vec<String>,
     /// Whether the current user has reacted with it.
     pub mine: bool,
 }

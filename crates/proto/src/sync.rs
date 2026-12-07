@@ -40,6 +40,50 @@ impl VersionNotice {
     }
 }
 
+/// Release and protocol versions reported by a peer's authenticated endpoint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerRelease {
+    /// The AiRC daemon's package version.
+    pub version: String,
+    /// The sync version the daemon sends.
+    pub sync: u8,
+    /// The highest envelope version the daemon reads.
+    pub envelope: u8,
+}
+
+impl PeerRelease {
+    const PREFIX: &[u8] = b"\0AIRC\x03\x01";
+
+    /// Advertises the versions of this build in a separate control frame.
+    pub fn current_frame() -> Vec<u8> {
+        let mut bytes = Self::PREFIX.to_vec();
+        bytes.extend([WIRE_VERSION, crate::MAX_ENVELOPE_VERSION]);
+        bytes.extend_from_slice(crate::BUILD_VERSION.as_bytes());
+        bytes
+    }
+
+    /// Reads a complete advertisement with a bounded, printable version string.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let [sync, envelope, version @ ..] = bytes.strip_prefix(Self::PREFIX)? else {
+            return None;
+        };
+        if *sync == 0
+            || *envelope == 0
+            || !(1..=64).contains(&version.len())
+            || !version
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || b".+-".contains(byte))
+        {
+            return None;
+        }
+        Some(Self {
+            version: std::str::from_utf8(version).ok()?.to_owned(),
+            sync: *sync,
+            envelope: *envelope,
+        })
+    }
+}
+
 /// What a peer holds of one author's log in one channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct AuthorLog {
@@ -200,6 +244,30 @@ impl Wire {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_release_is_bounded_and_outside_the_sync_codec() {
+        let bytes = PeerRelease::current_frame();
+        let release = PeerRelease::from_bytes(&bytes).unwrap();
+        assert_eq!(release.version, crate::BUILD_VERSION);
+        assert_eq!(release.sync, WIRE_VERSION);
+        assert_eq!(release.envelope, crate::MAX_ENVELOPE_VERSION);
+        assert!(Wire::from_bytes(&bytes).is_err());
+        assert!(VersionNotice::from_bytes(&bytes).is_none());
+
+        for bytes in [
+            &b"\0AIRC\x03\x02\x08\x11a"[..],
+            b"\0AIRC\x03\x01\x00\x11a",
+            b"\0AIRC\x03\x01\x08\x00a",
+            b"\0AIRC\x03\x01\x08\x11",
+            b"\0AIRC\x03\x01\x08\x11a\n",
+        ] {
+            assert!(PeerRelease::from_bytes(bytes).is_none());
+        }
+        let mut long = PeerRelease::current_frame();
+        long.extend([b'a'; 64]);
+        assert!(PeerRelease::from_bytes(&long).is_none());
+    }
 
     #[test]
     fn version_notice_keeps_a_fixed_frame_outside_the_wire_codec() {

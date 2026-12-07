@@ -1,6 +1,6 @@
 //! Local access to transport peer discovery.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_net::PeerId;
 use airc_net::iroh::{Error, PeerAddr};
@@ -31,27 +31,38 @@ impl Shared {
                 core.saved.peers.push(addr.clone());
                 core.saved.store(&self.paths)?;
                 core.node.sync(&parsed.peer, now())?;
-                result(self.peer(&parsed.peer, Some(addr)))
+                result(self.peer(&core, &parsed.peer, Some(addr), Vec::new()))
             }
             Request::PeerList => {
                 let core = self.core();
-                let peers: Vec<api::Peer> = self
-                    .peers(&core)
-                    .union(&core.owner_routes)
+                let mut peers = self.peers(&core);
+                peers.extend(core.owner_routes.iter().cloned());
+                let mut notices: BTreeMap<_, Vec<_>> = BTreeMap::new();
+                for (peer, notice) in version_notices(&core) {
+                    peers.insert(peer.clone());
+                    notices.entry(peer).or_default().push(notice);
+                }
+                let peers: Vec<_> = peers
+                    .into_iter()
                     .map(|peer| {
-                        let addr = if core.owner_routes.contains(peer) {
+                        let addr = if core.owner_routes.contains(&peer) {
                             self.transport
-                                .configured_address(peer)
+                                .configured_address(&peer)
                                 .as_ref()
                                 .map(text::peer_addr)
                         } else {
                             core.saved
                                 .peers
                                 .iter()
-                                .find(|t| text::parse_peer_addr(t).is_some_and(|a| &a.peer == peer))
+                                .find(|t| text::parse_peer_addr(t).is_some_and(|a| a.peer == peer))
                                 .cloned()
                         };
-                        self.peer(peer, addr)
+                        self.peer(
+                            &core,
+                            &peer,
+                            addr,
+                            notices.remove(&peer).unwrap_or_default(),
+                        )
                     })
                     .collect();
                 Ok(json!({ "peers": peers }))
@@ -62,13 +73,22 @@ impl Shared {
         }
     }
 
-    fn peer(&self, peer: &PeerId, addr: Option<String>) -> api::Peer {
+    fn peer(
+        &self,
+        core: &Core,
+        peer: &PeerId,
+        addr: Option<String>,
+        version_notices: Vec<api::PeerVersion>,
+    ) -> api::Peer {
         let connection = self.transport.peer_connection(peer);
         api::Peer {
             peer: text::peer(peer),
             addr,
             connected: connection.is_some(),
             key_exchange: connection.and_then(|connection| connection.key_exchange),
+            release: core.node.peer_release(peer).map(Into::into),
+            observed_sync: core.node.peer_sync_version(peer),
+            version_notices,
         }
     }
 
@@ -138,4 +158,28 @@ impl Shared {
         let peers: Vec<_> = found.into_iter().map(hint).collect();
         Ok(json!({ "peers": peers }))
     }
+}
+
+pub(super) fn version_notices(core: &Core) -> impl Iterator<Item = (PeerId, api::PeerVersion)> {
+    core.node
+        .version_observations()
+        .map(|(peer, kind, notice)| {
+            let (layer, supported) = match kind {
+                airc_node::VersionKind::Sync => (api::VersionLayer::Sync, airc_proto::WIRE_VERSION),
+                airc_node::VersionKind::Envelope => (
+                    api::VersionLayer::Envelope,
+                    airc_proto::MAX_ENVELOPE_VERSION,
+                ),
+            };
+            (
+                peer.clone(),
+                api::PeerVersion {
+                    peer: text::peer(peer),
+                    layer,
+                    version: notice.version,
+                    supported,
+                    count: notice.count,
+                },
+            )
+        })
 }

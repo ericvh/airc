@@ -7,12 +7,18 @@ use airc_gui::settings::{Settings, Window};
 #[cfg(target_os = "macos")]
 mod native_menu;
 
+const USAGE: &str = "Usage: airc-gui [--state-dir DIR | --version]";
+
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     let explicit = match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("--state-dir") => args.next().map(std::path::PathBuf::from).or_else(usage),
         Some("-h" | "--help") => {
-            println!("Usage: airc-gui [--state-dir DIR]");
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Some("-V" | "--version") => {
+            println!("AiRC {}", airc_proto::BUILD_VERSION);
             return Ok(());
         }
         None if std::env::args_os().count() == 1 => None,
@@ -88,7 +94,7 @@ fn fail<T>(error: &dyn std::fmt::Display) -> T {
 }
 
 fn usage<T>() -> T {
-    eprintln!("Usage: airc-gui [--state-dir DIR]");
+    eprintln!("{USAGE}");
     std::process::exit(2)
 }
 

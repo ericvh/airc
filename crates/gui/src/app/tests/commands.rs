@@ -10,12 +10,82 @@ use egui::{Event, Id, Key, Modifiers};
 use crate::{
     commands::Command,
     daemon::{Anchor, Stream},
+    panels,
 };
 
 use super::{
     fixture::{Fixture, FixtureApi, Screen},
     loopback_ticket,
 };
+
+#[test]
+fn channel_header_reveals_actions_and_collapses_the_group_list() {
+    let fixture = Fixture::new(1);
+    let owner = fixture.state("channel-header");
+    let api = fixture.start(&owner);
+    let mut screen = Screen::new(&owner);
+    screen.until("Connected");
+    screen.until("No conversations yet");
+    let header = Id::unique(panels::CHANNEL_SECTION);
+    let add = header.with("create");
+    screen.paint(vec![Event::PointerGone]);
+    let idle_add = screen.ctx.read_response(add).unwrap();
+    assert!(idle_add.enabled());
+    assert!(!idle_add.sense.senses_click());
+    screen.ctx.memory_mut(|memory| memory.request_focus(header));
+    screen.paint(Vec::new());
+    assert!(screen.ctx.memory(|memory| memory.has_focus(header)));
+    screen.key(Key::Tab, Modifiers::NONE);
+    screen.paint(Vec::new());
+    assert!(screen.ctx.memory(|memory| memory.has_focus(add)));
+    assert!(screen.ctx.read_response(add).unwrap().sense.senses_click());
+    screen.ctx.memory_mut(|memory| memory.surrender_focus(add));
+    screen.click_control(add);
+    screen.until("Create a channel");
+    screen.input("Sidebar engineering");
+    screen.click("Create channel");
+    screen.until("Message #Sidebar engineering");
+    api.call(&Request::ChannelCreate {
+        name: "Sidebar design".into(),
+        observers: Vec::new(),
+        max_hops: None,
+        sub_ttl_ms: None,
+        max_subs: None,
+        idem: None,
+    })
+    .unwrap();
+
+    let is_design_row =
+        |label: &str, at: egui::Pos2| label == "Sidebar design" && (65.0..300.0).contains(&at.x);
+    screen.wait_for_label("second group row", is_design_row);
+    assert!(screen.chat.command_enabled(Command::NextConversation));
+    screen.click_control(header);
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, at)| is_design_row(label, *at))
+    );
+    assert!(!screen.chat.command_enabled(Command::NextConversation));
+
+    screen.click_control(header.with("filter"));
+    let filter = Id::unique(panels::FILTER_ID);
+    assert!(screen.ctx.memory(|memory| memory.has_focus(filter)));
+    screen.input("design");
+    screen.wait_for_label("matching group from a collapsed section", is_design_row);
+    screen.click_control(Id::unique("clear-filter"));
+    assert!(screen.chat.app.filter.is_empty());
+    assert!(
+        !screen
+            .labels
+            .iter()
+            .any(|(label, at)| is_design_row(label, *at))
+    );
+
+    screen.click_control(header.with("more"));
+    screen.click("Join a channel");
+    screen.until("Invitation or channel token");
+}
 
 #[test]
 fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {

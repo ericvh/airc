@@ -24,6 +24,24 @@ cargo test --profile debugging -p airc-node -- --nocapture
 - Cargo never deletes artifacts of earlier dependency versions, toolchains,
   and feature sets. Run `cargo clean` when `target` has grown.
 
+## Build and release versions
+
+`[workspace.package].version` in `Cargo.toml` is the release version. Choose its
+increment for the release's compatibility changes and refresh `Cargo.lock` when
+preparing a release.
+
+Cargo stamps builds from a Git checkout with the commit, such as
+`0.1.0+g0123456789ab`. Modified or untracked files in `crates`, `Cargo.toml`, or
+`Cargo.lock` add `.dirty`. A source archive uses the manifest version. The
+stamp is automatic and read-only. SemVer precedence uses the release version
+and any prerelease suffix. [Semantic Versioning](https://semver.org/)
+
+`airc --version` and `airc-gui --version` identify the executables.
+`airc daemon status` reports the running daemon, which may have been started
+from an earlier build. Peers advertise their running build and protocol
+versions. The macOS package uses the manifest release version for its bundle
+version and disk image name.
+
 ## Responsibilities, dependencies, and control flow
 
 - Give each invariant and state transition one owner. Trace the normal entry

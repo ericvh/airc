@@ -1,6 +1,7 @@
 //! Native color glyphs for emoji controls, with a text fallback.
 
 pub(crate) mod picker;
+pub(super) mod reaction_hover;
 
 use egui::{
     Align2, CursorIcon, FontId, Id, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui,
@@ -132,7 +133,7 @@ fn paint_pill(ui: &Ui, response: &Response, selected: bool) -> egui::Color32 {
 
 pub(crate) fn paint(ui: &Ui, rect: Rect, emoji: &str, text_color: egui::Color32) {
     #[cfg(target_os = "macos")]
-    if let Some(texture) = macos::texture(ui.ctx(), emoji) {
+    if let Some(texture) = macos::texture(ui.ctx(), emoji, rect.height() >= 48.0) {
         ui.painter().image(
             texture.id(),
             rect,
@@ -167,17 +168,14 @@ mod macos {
     use core_text::{font, line::CTLine};
     use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions};
 
-    const RASTER_SIZE: usize = 48;
-    const CACHE_LIMIT: usize = 128;
-
     #[derive(Clone, Default)]
     struct EmojiCache {
         entries: HashMap<String, Option<TextureHandle>>,
         order: VecDeque<String>,
     }
 
-    pub(super) fn texture(ctx: &Context, value: &str) -> Option<TextureHandle> {
-        let id = Id::unique("color-emoji-cache");
+    pub(super) fn texture(ctx: &Context, value: &str, large: bool) -> Option<TextureHandle> {
+        let id = Id::unique(("color-emoji-cache", large));
         if let Some(cached) = ctx.data_mut(|data| {
             data.get_temp_mut_or_default::<EmojiCache>(id)
                 .entries
@@ -186,11 +184,12 @@ mod macos {
         }) {
             return cached;
         }
-        let texture = rasterize(value)
+        let (resolution, cache_limit) = if large { (128, 32) } else { (48, 128) };
+        let texture = rasterize(value, resolution)
             .map(|image| ctx.load_texture("color emoji", image, TextureOptions::LINEAR));
         ctx.data_mut(|data| {
             let cache = data.get_temp_mut_or_default::<EmojiCache>(id);
-            if cache.entries.len() == CACHE_LIMIT
+            if cache.entries.len() == cache_limit
                 && let Some(evict) = cache.order.pop_front()
             {
                 cache.entries.remove(&evict);
@@ -201,8 +200,9 @@ mod macos {
         texture
     }
 
-    fn rasterize(value: &str) -> Option<ColorImage> {
-        let font = font::new_from_name("AppleColorEmoji", 38.0).ok()?;
+    fn rasterize(value: &str, resolution: usize) -> Option<ColorImage> {
+        let side = resolution as f64;
+        let font = font::new_from_name("AppleColorEmoji", side * (38.0 / 48.0)).ok()?;
         let mut text = CFMutableAttributedString::new();
         text.replace_str(&CFString::new(value), CFRange::init(0, 0));
         // NSFont is the value of Core Text's font attribute key on macOS.
@@ -215,15 +215,14 @@ mod macos {
         let line = CTLine::new_with_attributed_string(text.as_concrete_TypeRef().cast());
         let mut pixels = CGContext::create_bitmap_context(
             None,
-            RASTER_SIZE,
-            RASTER_SIZE,
+            resolution,
+            resolution,
             8,
-            RASTER_SIZE * 4,
+            resolution * 4,
             &CGColorSpace::create_device_rgb(),
             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
         );
         let bounds = line.get_image_bounds(&pixels);
-        let side = RASTER_SIZE as f64;
         let longest = bounds.size.width.max(bounds.size.height);
         if !longest.is_finite() || longest <= 0.0 {
             return None;
@@ -242,7 +241,7 @@ mod macos {
             .0
             .iter()
             .any(|pixel| pixel[3] > 0)
-            .then(|| ColorImage::from_rgba_premultiplied([RASTER_SIZE, RASTER_SIZE], rgba))
+            .then(|| ColorImage::from_rgba_premultiplied([resolution, resolution], rgba))
     }
 
     #[cfg(test)]
@@ -251,8 +250,11 @@ mod macos {
 
         #[test]
         fn native_emoji_raster_retains_color_and_alpha() {
-            for emoji in ["🎉", "👍", "❤", "👩‍💻"] {
-                let image = rasterize(emoji).unwrap_or_else(|| panic!("missing glyph for {emoji}"));
+            for (emoji, resolution) in [("🎉", 48), ("👍", 48), ("❤", 48), ("👩‍💻", 48), ("🎉", 128)]
+            {
+                let image = rasterize(emoji, resolution)
+                    .unwrap_or_else(|| panic!("missing glyph for {emoji}"));
+                assert_eq!(image.resolution(), [resolution, resolution]);
                 assert!(image.pixels().iter().any(|pixel| pixel.a() == 0), "{emoji}");
                 assert!(
                     image.pixels().iter().any(|pixel| {

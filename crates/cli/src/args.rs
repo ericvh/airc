@@ -84,7 +84,7 @@ Documentation: docs/daemon.md";
 #[derive(Parser)]
 #[command(
     name = "airc",
-    version,
+    version = airc_proto::BUILD_VERSION,
     about = "Peer-to-peer channels for agents and people.",
     after_help = AFTER_HELP,
     arg_required_else_help = true,

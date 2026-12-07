@@ -56,7 +56,7 @@ fn draw(
     timeline: &mut Timeline,
     index: usize,
     wheel: f32,
-    mut previews: Option<&mut previews::Cache>,
+    previews: Option<&mut previews::Cache>,
 ) -> egui::FullOutput {
     let events = if wheel == 0.0 {
         Vec::new()
@@ -72,6 +72,16 @@ fn draw(
             },
         ]
     };
+    draw_input(ctx, timeline, index, events, previews)
+}
+
+fn draw_input(
+    ctx: &Context,
+    timeline: &mut Timeline,
+    index: usize,
+    events: Vec<Event>,
+    mut previews: Option<&mut previews::Cache>,
+) -> egui::FullOutput {
     let mut output = ctx.run_ui(
         RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(780.0, 525.0))),
@@ -575,6 +585,63 @@ fn image_page(image_index: usize) -> (HistoryPage, Message) {
 }
 
 #[test]
+fn image_disclosure_changes_row_height_per_attachment_and_survives_relayout() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    timeline.reset(false);
+    let (mut page, image) = image_page(1);
+    page.items[1].attachments.push(image.attachments[0].clone());
+    timeline.accept(page);
+    let mut cache = previews::Cache::default();
+    cache.seed(&ctx, "test channel", &image);
+    draw(&ctx, &mut timeline, 0, 0.0, Some(&mut cache));
+    let expanded_height = timeline.rows[&image.position].height;
+    let probe = previews::disclosure_probe(&image.id, 0);
+    let id = ctx.data(|data| data.get_temp::<egui::Id>(probe)).unwrap();
+    let click = |timeline: &mut Timeline, cache: &mut previews::Cache, frame: usize| {
+        let button = ctx.read_response(id).unwrap();
+        let position = pos2(button.rect.right() - 9.0, button.rect.center().y);
+        for (delta, pressed) in [(0, true), (1, false)] {
+            draw_input(
+                &ctx,
+                timeline,
+                frame + delta,
+                vec![
+                    Event::PointerMoved(position),
+                    Event::PointerButton {
+                        pos: position,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                Some(cache),
+            );
+        }
+        draw(&ctx, timeline, frame + 2, 0.0, Some(cache));
+        draw(&ctx, timeline, frame + 3, 0.0, Some(cache));
+    };
+    click(&mut timeline, &mut cache, 1);
+    let collapsed_height = timeline.rows[&image.position].height;
+    assert_eq!(expanded_height - collapsed_height, 60.0);
+    assert!(ctx.read_response(id.with("view")).is_none());
+    let other_probe = previews::disclosure_probe(&image.id, 1);
+    let other = ctx
+        .data(|data| data.get_temp::<egui::Id>(other_probe))
+        .unwrap();
+    assert!(ctx.read_response(other.with("view")).is_some());
+
+    timeline.invalidate_layout();
+    draw(&ctx, &mut timeline, 5, 0.0, Some(&mut cache));
+    assert_eq!(timeline.rows[&image.position].height, collapsed_height);
+    click(&mut timeline, &mut cache, 6);
+    assert_eq!(timeline.rows[&image.position].height, expanded_height);
+    assert!(ctx.read_response(id.with("view")).is_some());
+    assert!(cache.ready_for_message(&image.id));
+}
+
+#[test]
 fn a_preview_above_the_viewport_keeps_the_scroll_anchor_in_place() {
     let ctx = Context::default();
     theme::install(&ctx);
@@ -699,6 +766,7 @@ fn saved_and_activity_changes_keep_the_body_and_scroll_anchor() {
             message: "message-2".into(),
             root: None,
             replies: 1,
+            last_reply_ms: None,
             participants: Vec::new(),
             reactions: Vec::new(),
             watched: None,

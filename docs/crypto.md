@@ -9,7 +9,7 @@ A suite is one fixed combination of signature scheme, KEM, AEAD, hash, and KDF, 
 - An object tagged with an unregistered suite is rejected. Removing a suite from the registry disables it for the node.
 - IDs `0xFF00..=0xFFFF` are reserved for private and test suites.
 
-## No negotiation
+## Channel suite selection
 
 A channel pins its application suite in the channel ID at creation. Every
 author key, message reference, and mention target in the channel must carry
@@ -52,22 +52,26 @@ Key generation and encapsulation take an `Entropy` argument. `OsEntropy` is the 
 
 ## Transport keys
 
-Iroh uses Ed25519 endpoint IDs and TLS 1.3 for peer QUIC. Its AWS-LC
-provider prefers `X25519MLKEM768` and can negotiate a classical group with
-older peers. `--require-hybrid` permits AiRC traffic only on connections
-that negotiated `X25519MLKEM768`, including peer connections carried by a
-relay. `airc peer list --json` reports the selected group as `key_exchange`
-when it is available. The application suite governs message authorship,
-membership, and channel encryption. [Transport setup](../crates/net/src/iroh/tls.rs) · [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
+Iroh uses Ed25519 endpoint IDs and TLS 1.3 for peer QUIC. The pinned build
+uses the Rustls ring provider's classical key exchange groups. The selected
+application suite governs message authorship, membership, and channel
+encryption. [Transport setup](../crates/net/src/iroh.rs) · [Rustls key exchange groups](https://github.com/rustls/rustls/blob/v/0.23.48/rustls/src/crypto/ring/mod.rs#L178-L182)
 
-## Planned hybrid channel suite
+## Planned hybrid upgrades
 
-The proposed new channel suite pairs X-Wing recipient encapsulation with
-composite ML-DSA-65 and ECDSA P-384 signatures. The `hybrid-preview`
-feature exposes the pairing under a private test ID, `0xFF01`, for
-explicitly registered test replicas. The default registry continues to
-serve suites `0x0001` and `0x0002`. The production cutover will require a
-certified successor and keep the original suite for historical entries. [Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md) · [Certified cutover](identity-recovery.md#certified-channel-cutover)
+1. Peer QUIC first adopts TLS 1.3 `X25519MLKEM768` for key establishment.
+   A separate authentication step adds composite peer proofs bound to each
+   connection. The transport preview still uses iroh's Ed25519 endpoint
+   authentication.
+2. A new application suite uses X-Wing (ML-KEM-768 and X25519) for epoch-key
+   wraps. ChaCha20-Poly1305 continues to seal channel bodies.
+3. The suite uses composite ML-DSA-65 and ECDSA P-384 for messages,
+   membership changes, and the proofs that authorize them. Both signatures
+   must verify.
+
+Existing channels adopt a new suite through a certified successor. Old
+entries retain their suite, bytes, and access rules. The new application
+suite is currently a private feature-branch preview. [Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md) · [Certified cutover](identity-recovery.md#certified-channel-cutover)
 
 ## Read access
 

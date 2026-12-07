@@ -18,7 +18,11 @@ pub(crate) const DAEMON_STATUS: &str = "daemon-status";
 pub(crate) const IDENTITY_BUTTON: &str = "rail-identity";
 pub(crate) const RAIL_WIDTH: f32 = 65.0;
 const RAIL_AVATAR_SIZE: f32 = 36.0;
+const SIDEBAR_ROW_HEIGHT: f32 = 27.0;
+mod channel_header;
 mod inspector;
+#[cfg(test)]
+pub(crate) use channel_header::CHANNEL_SECTION;
 pub(crate) use inspector::{InfoAction, Inspector};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -317,12 +321,15 @@ pub(crate) fn sidebar_title(ui: &mut Ui, scope: Scope) {
 #[derive(Default)]
 pub(crate) struct Sidebar {
     rows: Vec<NavRow>,
-    scope: Scope,
+    channels_end: usize,
+    channels_collapsed: bool,
+    filtering: bool,
     unread: usize,
 }
 
 enum NavRow {
-    Heading(&'static str),
+    Channels,
+    Label(&'static str),
     Stream {
         target: Stream,
         title: String,
@@ -337,6 +344,7 @@ pub(crate) enum NavAction {
     Create,
     Join,
     Direct,
+    Filter,
     Select(Stream),
 }
 
@@ -369,9 +377,9 @@ impl Sidebar {
         scope: Scope,
     ) {
         self.rows.clear();
-        self.scope = scope;
         self.unread = channels.iter().filter(|channel| channel.unread > 0).count();
         let query = filter.trim().to_lowercase();
+        self.filtering = !query.is_empty();
         let mut channels: Vec<_> = channels
             .iter()
             .map(|channel| {
@@ -383,9 +391,12 @@ impl Sidebar {
             })
             .collect();
         channels.sort_unstable_by(|(a, at), (b, bt)| at.cmp(bt).then(a.channel.cmp(&b.channel)));
-        for (direct, heading) in [(false, "CHANNELS"), (true, "DIRECT MESSAGES")] {
+        for (direct, heading) in [
+            (false, NavRow::Channels),
+            (true, NavRow::Label("DIRECT MESSAGES")),
+        ] {
             let start = self.rows.len();
-            self.rows.push(NavRow::Heading(heading));
+            self.rows.push(heading);
             for (channel, name) in &channels {
                 if !scope.includes(channel) {
                     continue;
@@ -421,14 +432,37 @@ impl Sidebar {
                 }
                 self.add_children(&channel.channel, &children, None, 1, &query);
             }
-            if self.rows.len() == start + 1 {
+            if self.rows.len() == start + 1 && (direct || scope != Scope::Home) {
                 self.rows.pop();
             }
+            if !direct {
+                self.channels_end = self.rows.len();
+            }
+        }
+        if matches!(self.rows.as_slice(), [] | [NavRow::Channels]) {
+            let hint = if self.filtering {
+                "No matching conversations"
+            } else {
+                match scope {
+                    Scope::Home => "No conversations yet",
+                    Scope::Direct => "No direct messages yet",
+                    Scope::Unread => "You're all caught up",
+                }
+            };
+            self.rows.push(NavRow::Label(hint));
         }
     }
 
     pub fn unread(&self) -> usize {
         self.unread
+    }
+
+    fn hidden_channels(&self) -> usize {
+        if self.channels_collapsed && !self.filtering {
+            self.channels_end.saturating_sub(1)
+        } else {
+            0
+        }
     }
 
     pub(crate) fn nearby(
@@ -437,9 +471,11 @@ impl Sidebar {
         earlier: bool,
         unread: bool,
     ) -> Option<Stream> {
+        let hidden = self.hidden_channels();
         let entries: Vec<_> = self
             .rows
             .iter()
+            .skip(hidden + usize::from(hidden != 0))
             .filter_map(|row| match row {
                 NavRow::Stream { target, unread, .. } => Some((target, *unread)),
                 _ => None,
@@ -497,34 +533,43 @@ impl Sidebar {
     }
 
     pub fn show(
-        &self,
+        &mut self,
         ui: &mut Ui,
         selected: Option<&Stream>,
-        filtering: bool,
+        online: bool,
     ) -> Option<NavAction> {
         let mut action = None;
         if self.rows.is_empty() {
-            let hint = if filtering {
-                "No matching conversations"
-            } else {
-                match self.scope {
-                    Scope::Home => "No conversations yet",
-                    Scope::Direct => "No direct messages yet",
-                    Scope::Unread => "You're all caught up",
-                }
-            };
-            ui.label(caption(hint));
+            ui.label(caption("No conversations yet"));
         }
+        let hidden = self.hidden_channels();
+        let visible_count = self.rows.len() - hidden;
         ui.spacing_mut().item_spacing.y = 3.0;
         ScrollArea::vertical()
             .id_salt("navigation")
             .auto_shrink([false, false])
-            .show_rows(ui, 27.0, self.rows.len(), |ui, range| {
+            .show_rows(ui, SIDEBAR_ROW_HEIGHT, visible_count, |ui, range| {
                 for index in range {
+                    let index = if index == 0 { 0 } else { index + hidden };
                     match &self.rows[index] {
-                        NavRow::Heading(title) => {
+                        NavRow::Channels => {
+                            match channel_header::show(
+                                ui,
+                                self.channels_collapsed,
+                                self.filtering,
+                                online,
+                            ) {
+                                Some(channel_header::Action::Toggle) => {
+                                    self.channels_collapsed = !self.channels_collapsed;
+                                    ui.ctx().request_repaint();
+                                }
+                                Some(channel_header::Action::Navigate(next)) => action = Some(next),
+                                None => {}
+                            }
+                        }
+                        NavRow::Label(title) => {
                             ui.allocate_ui_with_layout(
-                                vec2(ui.available_width(), 27.0),
+                                vec2(ui.available_width(), SIDEBAR_ROW_HEIGHT),
                                 Layout::left_to_right(Align::Center),
                                 |ui| {
                                     ui.add_space(9.0);
@@ -543,7 +588,8 @@ impl Sidebar {
                             let active = selected == Some(target);
                             let count = *unread;
                             let unread = count > 0;
-                            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 27.0));
+                            let (_, rect) =
+                                ui.allocate_space(vec2(ui.available_width(), SIDEBAR_ROW_HEIGHT));
                             let id = ui.make_persistent_id(("conversation", target));
                             let response = ui.interact(rect, id, Sense::click());
                             response.widget_info(|| {
