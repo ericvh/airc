@@ -16,6 +16,8 @@ give both sides the same relay flags. `WAIT` sets the message wait in
 `local` and `guest` mode (default 60 seconds). In `host` mode,
 `WAIT_GUEST` sets the wait for the guest's reply (default 900 seconds),
 including the time to start the guest.
+Both settings take positive whole seconds. The script advances its read
+position on each response and waits for the exact chat message.
 
 ## Two networks
 
