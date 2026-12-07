@@ -162,6 +162,7 @@ pub(crate) fn role(role: airc_daemon::api::Role) -> &'static str {
     use airc_daemon::api::Role;
     match role {
         Role::Admin => "Admin",
+        Role::Operator => "Operator",
         Role::Writer => "Writer",
         Role::Reader => "Reader",
     }

@@ -608,10 +608,13 @@ impl Chat {
                                     // an accessibility client.
                                     true,
                                     |ui| {
-                                        if role == Some(Role::Admin) {
+                                        if role.is_some_and(Role::manages_channel) {
                                             if ui.button("Invite participants…").clicked() {
                                                 actions.push(Action::Dialog(Content::Invite(
-                                                    InviteForm::new(stream.channel.clone()),
+                                                    InviteForm::new(
+                                                        stream.channel.clone(),
+                                                        role == Some(Role::Admin),
+                                                    ),
                                                 )));
                                                 ui.close();
                                             }

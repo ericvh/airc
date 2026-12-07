@@ -109,11 +109,9 @@ impl Node {
         (position, id, body, hops): (u64, MsgId, Body, u8),
     ) -> Item {
         let watched = replica.thread_addresses(reader, &id, &body, registry);
-        let envelope = replica
-            .entry(&id)
-            .expect("read returns held entries")
-            .envelope
-            .clone();
+        let entry = replica.entry(&id).expect("read returns held entries");
+        let envelope = entry.envelope.clone();
+        let arrived_ms = entry.arrived_ms;
         let (author_owner, kind) = replica.principal(&id).expect("read returns held entries");
         Item {
             position,
@@ -123,6 +121,7 @@ impl Node {
             hops,
             id,
             envelope,
+            arrived_ms,
             body,
         }
     }

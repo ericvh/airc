@@ -9,20 +9,20 @@ use crate::channel::{Channel, EntrySource, Incoming};
 
 pub(super) enum Arrival<'a> {
     Network { from: &'a PeerId, now_ms: u64 },
-    Journal,
+    Journal(Option<u64>),
 }
 
 impl Node {
     pub(super) fn on_envelope(&mut self, signed: Signed<Envelope>, arrival: Arrival<'_>) {
         let (source, network) = match arrival {
-            Arrival::Network { from, now_ms } => (EntrySource::Peer, Some((from, now_ms))),
-            Arrival::Journal => (EntrySource::Journal, None),
+            Arrival::Network { from, now_ms } => (EntrySource::Peer(now_ms), Some((from, now_ms))),
+            Arrival::Journal(arrived_ms) => (EntrySource::Journal(arrived_ms), None),
         };
         let Ok(incoming) = Incoming::open(signed, source, &self.registry) else {
             return;
         };
         let verified = incoming.verified();
-        if source == EntrySource::Journal {
+        if matches!(source, EntrySource::Journal(_)) {
             self.prepare_replay(&verified.envelope);
         }
         let channel = verified.envelope.channel.clone();

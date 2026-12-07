@@ -197,16 +197,18 @@ pub(crate) struct InviteForm {
     pub channel: String,
     role: Role,
     history: History,
+    full_history_allowed: bool,
     minutes: u64,
     uses: u32,
 }
 
 impl InviteForm {
-    pub fn new(channel: String) -> Self {
+    pub fn new(channel: String, full_history_allowed: bool) -> Self {
         Self {
             channel,
             role: Role::Writer,
             history: History::New,
+            full_history_allowed,
             // The default of `airc channel invite`.
             minutes: 1440,
             uses: 1,
@@ -366,20 +368,22 @@ impl Dialog {
                     ],
                 );
                 ui.add_space(8.0);
-                ui.label(RichText::new("History access").strong())
-                    .on_hover_text(
-                        "How far back they read. \u{201c}From admission\u{201d} \
-                         starts when each joins; \u{201c}Full history\u{201d} includes \
-                         everything written before.",
+                if form.full_history_allowed {
+                    ui.label(RichText::new("History access").strong())
+                        .on_hover_text(
+                            "How far back they read. \u{201c}From admission\u{201d} \
+                             starts when each joins; \u{201c}Full history\u{201d} includes \
+                             everything written before.",
+                        );
+                    logicraft_ui::segments(
+                        ui,
+                        &mut form.history,
+                        &[
+                            (History::New, "From admission", ""),
+                            (History::Full, "Full history", ""),
+                        ],
                     );
-                logicraft_ui::segments(
-                    ui,
-                    &mut form.history,
-                    &[
-                        (History::New, "From admission", ""),
-                        (History::Full, "Full history", ""),
-                    ],
-                );
+                }
                 ui.label(caption(match form.history {
                     History::New => "Reads what is written after joining.",
                     _ => "Also reads everything written before joining.",

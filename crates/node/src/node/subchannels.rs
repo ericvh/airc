@@ -55,12 +55,12 @@ impl Node {
             .ok_or(Error::UnknownSubchannel)
     }
 
-    fn sub_admin(&mut self, me: &PublicKey, channel: &ChannelId) -> crate::Result<()> {
+    fn manages_subchannels(&mut self, me: &PublicKey, channel: &ChannelId) -> crate::Result<()> {
         if self
             .replica(channel)?
             .members()
             .get(me)
-            .is_some_and(|m| m.role == Role::Admin)
+            .is_some_and(|m| m.role >= Role::Operator)
         {
             Ok(())
         } else {
@@ -68,7 +68,7 @@ impl Node {
         }
     }
 
-    /// Announces a sub-channel. Only a group channel administrator may write it.
+    /// Announces a sub-channel as a group operator or admin.
     #[allow(clippy::too_many_arguments)]
     pub fn create_subchannel(
         &mut self,
@@ -83,7 +83,7 @@ impl Node {
         if let Some(existing) = self.existing(me, channel, Some(idem))? {
             return Ok(existing);
         }
-        self.sub_admin(me, channel)?;
+        self.manages_subchannels(me, channel)?;
         if let Some(parent) = &parent {
             let parent = self.subchannel(me, channel, parent)?;
             if parent.archived {
@@ -114,7 +114,7 @@ impl Node {
         if let Some(existing) = self.existing(me, channel, Some(idem))? {
             return Ok(existing);
         }
-        self.sub_admin(me, channel)?;
+        self.manages_subchannels(me, channel)?;
         let state = self.subchannel(me, channel, sub)?;
         let body = Body::Subchannel(SubOp::Edit {
             sub: sub.clone(),

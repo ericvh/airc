@@ -133,6 +133,11 @@ source: crates/cli/tests/cli/output.rs
             "type": "string"
           },
           {
+            "const": "operator",
+            "description": "May administer ordinary members, their keys, and sub-channels.",
+            "type": "string"
+          },
+          {
             "const": "admin",
             "description": "May also grant and revoke.",
             "type": "string"
@@ -4481,6 +4486,11 @@ source: crates/cli/tests/cli/output.rs
             {
               "const": "writer",
               "description": "May read and post.",
+              "type": "string"
+            },
+            {
+              "const": "operator",
+              "description": "May administer ordinary members, their keys, and sub-channels.",
               "type": "string"
             },
             {

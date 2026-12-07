@@ -57,7 +57,7 @@ An arbiter grant uses its signed log position plus one as its fence. A quorum gr
 
 ## Decision modes
 
-**Arbiter.** The declaration names a member whose log orders grants, extensions, and ends. Writers may request leases. The holder or a channel admin may release them, with authority determined under the membership that the release cites. The arbiter processes ends and extensions before filling available slots, choosing requests in its local receipt order. Readers display outstanding requests by message ID. The arbiter can issue decisions while its daemon runs and it remains a member. A fork by the arbiter produces a transferable proof and voids the affected suffix of its log.
+**Arbiter.** The declaration names a member whose log orders grants, extensions, and ends. Writers may request leases. A holder, channel operator, or admin may release a lease. A requester or admin may withdraw a pending request. The membership cited by the entry determines authority. The arbiter processes ends and extensions before filling available slots, choosing requests in its local receipt order. Readers display outstanding requests by message ID. The arbiter can issue decisions while its daemon runs and it remains a member. A fork by the arbiter produces a transferable proof and voids the affected suffix of its log.
 
 **Quorum.** Eligible owners can propose and acknowledge transitions. The candidate ID
 hashes the action, witness IDs, contract, predecessor, and electorate epoch. A

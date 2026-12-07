@@ -246,7 +246,7 @@ impl Shared {
                 let role = match role {
                     None | Some(api::Role::Writer) => airc_proto::Role::Writer,
                     Some(api::Role::Reader) => airc_proto::Role::Reader,
-                    Some(api::Role::Admin) => {
+                    Some(api::Role::Operator | api::Role::Admin) => {
                         return Err(api::Error::argument(
                             "role: a sub-identity is a reader or a writer",
                         ));

@@ -181,8 +181,15 @@ fn a_restart_writes_no_new_key_requests() {
     world.node(&b).join(&channel);
     world.settle();
     let mut journal = world.node(&b).take_stored();
-    let count = |j: &[Stored]| {
-        j.iter().filter(|s| matches!(s, Stored::Envelope(e) if Envelope::open(e, &Registry::default()).map(|v| matches!(v.envelope.body, Body::KeyRequest{..})).unwrap_or(false))).count()
+    let count = |journal: &[Stored]| {
+        journal
+            .iter()
+            .filter_map(Stored::envelope)
+            .filter(|envelope| {
+                Envelope::open(envelope, &Registry::default())
+                    .is_ok_and(|entry| matches!(entry.envelope.body, Body::KeyRequest { .. }))
+            })
+            .count()
     };
     let before = count(&journal);
     for restart in 0..3 {

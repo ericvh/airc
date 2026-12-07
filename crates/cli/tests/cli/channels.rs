@@ -1,6 +1,75 @@
-use crate::common::{Party, WAIT, text};
+use crate::common::{Party, WAIT, pair, text};
 use serde_json::Value;
 use std::time::{Duration, Instant};
+
+#[test]
+fn an_operator_invites_and_revokes_ordinary_members() {
+    let (alice, operator, channel) = pair(("operator-admin", "operator-member"));
+    let mut guest = Party::new("operator-guest");
+    guest.start();
+    let own = alice.json(&["daemon", "status"]);
+    let actor = operator.json(&["daemon", "status"]);
+    let newcomer = guest.json(&["daemon", "status"]);
+    alice.json(&[
+        "channel",
+        "grant",
+        &channel,
+        &text(&actor, "contact"),
+        "--role",
+        "operator",
+    ]);
+    operator.until(&["channel", "members", &channel], |value| {
+        value["members"].as_array().is_some_and(|members| {
+            members
+                .iter()
+                .any(|member| member["me"] == true && member["role"] == "operator")
+        })
+    });
+
+    assert_eq!(
+        operator
+            .error(&["channel", "invite", &channel, "--history", "full"])
+            .0,
+        "rejected"
+    );
+    assert_eq!(
+        operator
+            .error(&[
+                "channel",
+                "grant",
+                &channel,
+                &text(&newcomer, "contact"),
+                "--role",
+                "operator"
+            ])
+            .0,
+        "rejected"
+    );
+    assert_eq!(
+        operator
+            .error(&["channel", "revoke", &channel, &text(&own, "identity")])
+            .0,
+        "rejected"
+    );
+    operator.json(&["subchannel", "create", &channel, "from-operator"]);
+    let invite = text(&operator.json(&["channel", "invite", &channel]), "invite");
+    guest.json(&["channel", "join", &invite]);
+    guest.until(&["channel", "members", &channel], |value| {
+        value["members"].as_array().is_some_and(|members| {
+            members
+                .iter()
+                .any(|member| member["me"] == true && member["role"] == "writer")
+        })
+    });
+    operator.json(&["channel", "revoke", &channel, &text(&newcomer, "identity")]);
+    alice.until(&["channel", "members", &channel], |value| {
+        value["members"].as_array().is_some_and(|members| {
+            members
+                .iter()
+                .all(|member| member["identity"] != newcomer["identity"])
+        })
+    });
+}
 
 #[test]
 fn two_daemons_share_a_channel_and_a_direct_message() {

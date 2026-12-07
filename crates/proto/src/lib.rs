@@ -32,7 +32,10 @@ pub use delegation::{
 };
 pub use emoji::is_reaction_emoji;
 pub use encoding::{decode_strict, encode};
-pub use envelope::{Envelope, FORWARD_VERSION, MAX_ENVELOPE_VERSION, PROTOCOL_VERSION, Verified};
+pub use envelope::{
+    Envelope, FORWARD_VERSION, KEM_CONFIRMATION_VERSION, LEGACY_ENVELOPE_VERSION,
+    MAX_ENVELOPE_VERSION, OPERATOR_ENVELOPE_VERSION, PROTOCOL_VERSION, Verified,
+};
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
 pub use keys::{Chain, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};

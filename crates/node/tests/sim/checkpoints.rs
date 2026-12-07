@@ -52,27 +52,30 @@ fn save_and_restart(
         saved.checkpoint() == full,
         "the store differs from a full checkpoint"
     );
-    // The one value of checkpoint version 3 upgrades to the same checkpoint.
+    // Version 3 keeps the same state and entries but has no arrival times.
     let earlier = world.node(peer).checkpoint_version_3().unwrap();
-    assert!(
-        Checkpoint::upgrade(&earlier).unwrap() == full,
-        "an upgraded version 3 checkpoint differs from a full checkpoint"
-    );
+    let upgraded = Checkpoint::upgrade(&earlier).unwrap();
+    assert_eq!(upgraded.state, full.state);
+    assert!(upgraded.rows.keys().eq(full.rows.keys()));
     assert!(Checkpoint::upgrade(&full.state).is_err());
 
-    let mut restarted = Node::new(
-        Registry::default(),
-        peer.clone(),
-        TransportKind::InMemory,
-        Box::new(SeededEntropy::new(
-            format!("restart {}", saved.rows.len()).as_bytes(),
-        )),
-    );
-    restarted
-        .add_identity(key(name).0, kem(name).0, &[], NOW)
-        .unwrap();
-    restarted.restore_checkpoint(&saved.checkpoint()).unwrap();
-    restarted.restored();
+    let restart = |checkpoint| {
+        let mut node = Node::new(
+            Registry::default(),
+            peer.clone(),
+            TransportKind::InMemory,
+            Box::new(SeededEntropy::new(
+                format!("restart {}", saved.rows.len()).as_bytes(),
+            )),
+        );
+        node.add_identity(key(name).0, kem(name).0, &[], NOW)
+            .unwrap();
+        node.restore_checkpoint(checkpoint).unwrap();
+        node.restored();
+        node
+    };
+    let mut legacy = restart(&upgraded);
+    let mut restarted = restart(&saved.checkpoint());
     assert!(
         restarted.checkpoint().unwrap() == full,
         "the restarted node encodes another checkpoint"
@@ -82,7 +85,7 @@ fn save_and_restart(
         "restored entries count as saved"
     );
     for channel in channels {
-        let before = world.node(peer).read(&me, channel, 0, usize::MAX).unwrap();
+        let mut before = world.node(peer).read(&me, channel, 0, usize::MAX).unwrap();
         let after = restarted.read(&me, channel, 0, usize::MAX).unwrap();
         assert_eq!(
             format!("{after:?}"),
@@ -94,6 +97,10 @@ fn save_and_restart(
             world.node(peer).cursor(&me, channel)
         );
         assert_eq!(restarted.held(channel), world.node(peer).held(channel));
+        for item in &mut before {
+            item.arrived_ms = None;
+        }
+        assert_eq!(legacy.read(&me, channel, 0, usize::MAX).unwrap(), before);
     }
     world.nodes.insert(peer.clone(), restarted);
     put

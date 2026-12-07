@@ -18,7 +18,7 @@ pub(crate) struct Move {
     pub auth: Vec<MsgId>,
     pub valid: bool,
     pub writer: bool,
-    pub admin: bool,
+    pub may_release: bool,
     pub op: QuorumOp,
 }
 
@@ -451,7 +451,7 @@ where
                     proposal.witnesses.is_empty()
                         && (!live
                             || self.request(release).is_some_and(|(item, req)| {
-                                (item.author == lease.holder || item.admin)
+                                (item.author == lease.holder || item.may_release)
                                     && *req == QuorumRequest::Release(grant.clone())
                             }))
                 } else {

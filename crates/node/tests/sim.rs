@@ -20,6 +20,8 @@ mod attachments;
 mod checkpoints;
 #[path = "sim/contracts.rs"]
 mod contracts;
+#[path = "sim/format.rs"]
+mod format;
 #[path = "sim/keys.rs"]
 mod keys;
 #[path = "sim/mailbox.rs"]
@@ -432,6 +434,36 @@ fn a_direct_channel_opens_for_a_member_of_a_shared_channel_and_is_keyed_by_the_f
         world.node(&a).direct(&alice, &bob),
         Err(airc_node::Error::UnconfirmedKey)
     ));
+    let admitted = world
+        .node(&b)
+        .read(&bob, &group, 0, usize::MAX)
+        .unwrap()
+        .into_iter()
+        .find(|entry| matches!(&entry.body, Body::Acl(AclOp::Grant(grant)) if grant.subject == bob))
+        .unwrap()
+        .id;
+    let mut legacy = Envelope::new(
+        group.clone(),
+        bob.clone(),
+        0,
+        None,
+        Body::KeyRequest { delivery: None },
+    );
+    legacy.version = airc_proto::LEGACY_ENVELOPE_VERSION;
+    legacy.timestamp_ms = NOW;
+    legacy.auth.push(admitted);
+    let registry = Registry::default();
+    let signed = legacy.seal(&key("bob").0, &registry).unwrap();
+    let id = Envelope::open(&signed, &registry).unwrap().id;
+    let wire = Wire::Envelopes(vec![signed]);
+    world.inject(&b, &a, &wire);
+    world.inject(&a, &b, &wire);
+    assert!(world.node(&a).export(&group, &id).is_some());
+    assert_eq!(
+        world.node(&a).direct(&alice, &bob),
+        Err(Error::UnconfirmedKey)
+    );
+
     world.say(&b, &bob, &group, "here");
     world.settle();
     let channel = world.node(&a).direct(&alice, &bob).unwrap();
@@ -1431,11 +1463,9 @@ fn replaying_an_entry_that_is_held_back_uses_no_quota() {
     let _ = world.node(&a).take_outbox();
     let stored = world.node(&a).take_stored();
     let envs: Vec<Signed<Envelope>> = stored
-        .into_iter()
-        .filter_map(|s| match s {
-            Stored::Envelope(e) => Some(e),
-            _ => None,
-        })
+        .iter()
+        .filter_map(Stored::envelope)
+        .cloned()
         .collect();
     let (revoke, chat) = (envs[0].clone(), envs.last().unwrap().clone());
     let x = PeerId(b"x".to_vec());

@@ -13,7 +13,7 @@ Reordered on 2026-12-07. Items 1 to 7 are in order. Items 8, 11, and 12 have no 
 | 3 | [Waiting](#waiting) | `message_wait` scans unread history on every change in the daemon. Activity reads the index this item adds |
 | 4 | [Code structure](#phase-12-code-structure): ingest and body presentation (implemented) | Activity changes ingest and presents every body kind. The rest of phase 12 goes between later items |
 | 5 | [Journal benchmark](#phase-11-journal-size) (step 1, baseline recorded) | Activity stores an arrival time with every entry; the benchmark measures the journal before and after |
-| 6 | Format batch: [Operators](#operators), the KEM confirmation rule, [Activity](#activity)'s arrival time | One protocol version and one journal version for the three, so that peers update once |
+| 6 | Format batch: [Operators](#operators), the KEM confirmation rule, [Activity](#activity)'s arrival time (implemented) | Sync 8, envelope 17, and journal 20 carry the three changes together |
 | 7 | [Activity](#activity) | Builds on items 3, 4, and 6 |
 | 8 | [Syntax highlighting](#syntax-highlighting-in-code-fences) | Client only; no format or API change |
 | 9 | [Patches and diffs](#rendering-of-patches-and-diffs) | Uses the highlighting of item 8 |
@@ -31,12 +31,12 @@ Later, not ordered: the rest of [phase 12](#phase-12-code-structure); steps 2 to
 
 ## Upgrades and version notices
 
-State: in progress. The notice frame and status presentation are
-implemented with sync version 7. A process test with builds using sync
-versions 7 and 8 verified both warnings, history across restart, and
-catch-up after the versions matched again. Startup upgrades older key,
-saved state, and desktop settings files. The previous-format startup
-checks are in progress. Policy decided on 2026-12-07.
+State: implemented. The notice frame first shipped with sync version 7.
+A process test using the version 7 and 8 executables verified both
+warnings, journal 19 checkpoints and tails after restart, and catch-up
+after both peers upgraded. Older keys, saved state, and desktop settings
+have in-place migration tests. `subs.json`, `profile.json`, and `daemon.yaml`
+still use their initial format. Policy decided on 2026-12-07.
 
 Policy:
 
@@ -50,14 +50,14 @@ Work:
 |---|---|---|
 | Notice on receipt | Implemented. The node records incompatible sync versions and newer envelope headers from known endpoints. Daemon status reports counts by layer, and the CLI and desktop display an update notice | `net`, `node`, `daemon`, `cli`, `gui` |
 | Notice on send | Implemented. A peer that receives an older sync datagram from a known endpoint answers with a fixed control notice at most once per interval. The loopback wire fixture checks the response, and the two-build process test checks both update directions. [Version notices](protocol.md#version-notices) | `node`, `daemon` |
-| Upgrades of local files | Startup upgrades `keys.json` and `state.json` from their unversioned formats to version 2 and `gui.yaml` from versions 1–3 to 4. Each leaves the original bytes beside the upgraded file. The journal upgrades versions 17–18. `subs.json`, `profile.json`, and `daemon.yaml` are still at their first versions. A daemon restart test checks preserved keys, endpoint, channel history, and read cursor | `daemon`, `cli`, `gui` |
+| Upgrades of local files | Startup upgrades `keys.json` and `state.json` from their unversioned formats to version 2 and `gui.yaml` from versions 1–3 to 4. Each leaves the original bytes beside the upgraded file. Journal version 20 upgrades versions 17–19. `subs.json`, `profile.json`, and `daemon.yaml` remain readable in their initial formats. A daemon restart test checks preserved keys, endpoint, channel history, and read cursor | `daemon`, `cli`, `gui` |
 | Rules | [Protocol version notices](protocol.md#version-notices), [daemon state](daemon.md#state-directory), and [desktop settings versions](gui.md#versions-of-guiyaml) document the implemented behavior. [AGENTS.md](../AGENTS.md) states the rules for format changes | docs |
 
-Exit criteria: a build with a newer sync version and one without it show each other's notice in a process test; every local file of the previous release opens after upgrade in a test.
+Verification covers warnings and channel history with two real builds, old keys and saved state across process restarts, old desktop preference files, and refusal of newer versioned local files.
 
 The notice reaches only builds that contain this item. A build from before it drops a newer datagram without a notice; the first protocol version after this item reaches them through the release channel only.
 
-Envelope version 16, which carries forwards only ([Message actions](#message-actions)), landed before this item. A build that reads only version 15 drops a forward without a notice and keeps every other entry; channels continue. The notice covers version 16 once this item lands.
+Envelope version 16 reserved a format for forwards before this item. The current build reads that format and version 15 history, and writes version 17 for all new entries.
 
 ## Waiting
 
@@ -150,6 +150,15 @@ reading and decoding the stored journal, before restoring the node.
 | 5,000 | 3.94 MB | 1.37 MB | 7.09 MB | 15.27 MB | 58 ms | 6.4 ms |
 | 20,000 | 16.94 MB | 0.33 MB | 24.88 MB | 213.52 MB | 1,018 ms | 23.7 ms |
 
+At 20,000 messages, three alternating release runs per version gave these
+timing medians on the same machine. Journal 20 added 43,394 bytes of
+checkpoint input across 78 checkpoints.
+
+| Journal | Final database | Peak database + WAL | Checkpoint time | Open time |
+|---:|---:|---:|---:|---:|
+| 19 | 16.94 MB | 24.884 MB | 997 ms | 23.5 ms |
+| 20 | 16.91 MB | 24.888 MB | 997 ms | 24.0 ms |
+
 Information kept: `crates/node/tests/sim/checkpoints.rs` writes changes after each step of a run with group and direct messages, cursors, retention pruning, and fetching pruned content again. After each step, the store equals a full checkpoint, and a node restarted from it encodes the same checkpoint and reads the same history. The daemon test `journal_checkpoints_restore_the_node_that_wrote_them` does the same through SQLite with a replayed tail. Both tests fail when the node does not record a pruned or refetched entry as changed.
 
 Format: journal version 18, node checkpoint version 4.
@@ -172,7 +181,7 @@ Next, in order:
 
 ## Operators
 
-State: not started. Design agreed on 2026-12-07.
+State: implemented in sync 8, envelope 17, and journal 20. A CLI process test covers operator invitations, sub-channel creation, ordinary revocation, and refused elevated grants and revocations. Design agreed on 2026-12-07.
 
 An operator is a member with a role between writer and admin: `Reader` < `Writer` < `Operator` < `Admin`. It admits and removes ordinary members, as an operator of an IRC channel does, and cannot change who holds elevated roles. A channel can then hand day-to-day admission to several members, or to an agent, without handing over the channel.
 
@@ -183,16 +192,16 @@ An operator is a member with a role between writer and admin: `Reader` < `Writer
 | Role change | Lowers a writer to reader and raises a reader to writer, by revoke and grant | Any change that involves `Operator` or `Admin` |
 | Keys | Writes `Rekey`: the epoch after a removal or a leave, and the answer to a key request | — |
 | Sub-channels | Creates, renames, describes, and archives | — |
-| Leases | Releases a lease another member holds | Arbiter and quorum settings; the electorate |
+| Leases | Releases a lease another member holds | Withdrawal of another member's pending arbiter request |
 | Mailbox | — | Enabling and disabling a mailbox endpoint |
 
 Consequences:
 
 - **Keys follow from the two requested powers.** A grant wraps keys to the subject and a removal needs a new key epoch, so an operator that could not write `Rekey` could do neither. An operator therefore answers key requests too, which adds nodes that can repair a wrap or create a missing epoch while no admin is connected.
 - **Sub-identities.** The rule "at most the issuer's role, and never admin" becomes "never operator or admin".
-- **Concurrent operations.** The existing resolution applies: a removal voids the concurrent grants of the removed author. An operator cannot remove an operator, so two elevated members removing each other remains a case among admins only.
+- **Concurrent operations.** A removal voids concurrent grants by the removed author. The target's role is checked at the cited membership and again in resolution. A removal can take effect before a concurrent promotion. Two elevated members removing each other remains a case among admins only.
 - **Stated KEM keys.** An operator states the KEM key of each member it admits. The limit "a dishonest admin" in [trust.md](trust.md) then covers operators, and the confirmation rules there apply unchanged.
-- **Format.** `Role` gains a value, which every stateless check of an ACL entry reads. This takes a new protocol version and a journal upgrade step. The change is not breaking: earlier entries hold no operator and stay valid, so existing channels continue (see [Upgrades and version notices](#upgrades-and-version-notices)). Builds of the earlier version cannot read the new entries and are told to update. The same version refuses builds without the KEM confirmation rules and closes the limit stated for them in [trust.md](trust.md). Activity's arrival time lands in the same journal version.
+- **Format.** Envelope 17 adds `Operator` while keeping previous role values and envelopes readable. Sync 8 warns incompatible peers. Journal 20 preserves history and records Activity's arrival time. The [KEM confirmation rule](trust.md) uses the signed envelope version when a key was asserted by another member.
 - **Order of work.** Node, daemon API (`grant --role operator`, `invite` by an operator), command line, MCP, desktop client (role in the member list, the admission and removal controls shown to operators), documents.
 
 Parts of the IRC operator that do not fit:
@@ -211,7 +220,7 @@ Decided:
 
 ## Activity
 
-State: not started. Design agreed on 2026-12-07.
+State: the journal records local arrival time from format version 20. The activity index, API, and desktop view remain open. Design agreed on 2026-12-07.
 
 The desktop client's **Mentions** view becomes **Activity**: one list of the entries and events that concern this identity, newest first, under date separators. It replaces Mentions in the rail and keeps its badge, which counts unseen items.
 
@@ -244,7 +253,7 @@ Rules:
 
 - **Opening a row** shows the entry in its stream with nearby history, as a mention does today, and marks that item seen. It moves no read cursor. An entry of a sub-channel that has not synced is requested from a peer.
 - **Seen state per item.** The individually seen mentions kept in `state.json` become seen activity items of every kind, for the identity and for each sub-identity. The file's format changes, with an upgrade step (see [Upgrades and version notices](#upgrades-and-version-notices)).
-- **Order by local arrival.** The sender's timestamp is a claim: a peer with its clock ahead would keep its rows at the top. `message_mentions` sorts by that timestamp today. Items are ordered by the time this daemon stored them, and the time column shows that time. The node keeps a position per stream and no arrival time across streams, so the node records one at ingest and the journal stores it: a new journal version, with an upgrade step. Entries stored before the upgrade have no arrival time; they sort before every later entry, by sender timestamp among themselves.
+- **Order by local arrival.** `message_mentions` currently sorts by the sender's claimed timestamp. Activity uses the local arrival time recorded at ingest and stored since journal version 20. Earlier entries have no recorded arrival time and will sort before newer entries, by sender timestamp among themselves.
 - **Identity.** The API lists the items of the identity a request acts as, the daemon's own or a sub-identity it holds (`as`). The desktop client acts as the daemon's own identity and shows its list. Agents on other daemons appear only through entries this identity can read.
 - **Grouped reactions.** Reactions with the same emoji to the same message form one row, named by the latest reactor and a count of the others.
 - **Change counter.** New and seen items move the daemon's change counter, which the client already watches.

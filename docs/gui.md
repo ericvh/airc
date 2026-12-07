@@ -103,6 +103,9 @@ The client checks `gui.yaml` before opening its window.
 
 - The navigation rail switches the conversation list between **Home**, **DMs**,
   and **Unread**. Switching lists keeps the open conversation in view.
+- Group operators can invite an ordinary member from admission and manage
+  sub-channels from the channel menu. The member list labels the operator
+  role and exposes removal for members within the operator's authority.
 - The rail’s **New** button opens **New channel** and **New direct message**;
   **Join**, above it, takes an invitation. Contacts entered as permanent observers can read the
   channel’s entire history.

@@ -13,9 +13,18 @@ const MAX_PENDING: usize = 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntrySource {
-    Local,
-    Peer,
-    Journal,
+    Local(u64),
+    Peer(u64),
+    Journal(Option<u64>),
+}
+
+impl EntrySource {
+    fn arrived_ms(self) -> Option<u64> {
+        match self {
+            Self::Local(now_ms) | Self::Peer(now_ms) => Some(now_ms),
+            Self::Journal(arrived_ms) => arrived_ms,
+        }
+    }
 }
 
 /// A signed envelope and the verified data opened from the same bytes.
@@ -87,7 +96,8 @@ impl Channel {
     /// identity can read.
     pub fn ingest(&mut self, incoming: Incoming, registry: &Registry, locals: &Locals) -> Ingested {
         let mut forked = Vec::new();
-        let outcome = self.offer(&incoming, registry, locals, &mut forked);
+        let arrived_ms = incoming.source.arrived_ms();
+        let outcome = self.offer(&incoming, arrived_ms, registry, locals, &mut forked);
         let mut accepted = Vec::new();
         match outcome {
             Outcome::Accepted => {
@@ -107,7 +117,11 @@ impl Channel {
         while progress && !self.pending.is_empty() {
             progress = false;
             for incoming in std::mem::take(&mut self.pending) {
-                match self.offer(&incoming, registry, locals, &mut forked) {
+                let accepted_ms = match incoming.source {
+                    EntrySource::Journal(stored_ms) => stored_ms,
+                    _ => arrived_ms,
+                };
+                match self.offer(&incoming, accepted_ms, registry, locals, &mut forked) {
                     Outcome::Accepted => {
                         progress = true;
                         self.refresh(locals, &incoming.verified.id, registry);
@@ -128,13 +142,14 @@ impl Channel {
     fn offer(
         &mut self,
         incoming: &Incoming,
+        arrived_ms: Option<u64>,
         registry: &Registry,
         locals: &Locals,
         forked: &mut Vec<PublicKey>,
     ) -> Outcome {
         let (id, envelope) = (&incoming.verified.id, &incoming.verified.envelope);
         let signed = &incoming.signed;
-        if incoming.source == EntrySource::Peer
+        if matches!(incoming.source, EntrySource::Peer(_))
             && !self.retains_at(envelope, self.retention.epoch_ms)
         {
             return Outcome::Rejected(Reject::OutsideRetention);
@@ -370,6 +385,7 @@ impl Channel {
             Entry {
                 signed: Some(signed.clone()),
                 envelope: envelope.clone(),
+                arrived_ms,
             },
         );
         self.unsaved.insert(id.clone());
@@ -467,11 +483,48 @@ impl Channel {
             };
         }
         let state = self.acl.state_at(&envelope.auth);
+        let role = state
+            .members
+            .get(&envelope.author)
+            .map(|member| member.role);
         let needed = match &envelope.body {
             Body::Acl(AclOp::Create(..)) => return Ok(()),
-            // Any member admits and removes its own sub-identities. The
-            // remaining conditions are judged by membership resolution.
+            Body::Acl(AclOp::Grant(grant))
+                if let Some(issuer) = sub_issuer
+                    && (envelope.version >= airc_proto::OPERATOR_ENVELOPE_VERSION
+                        || role == Some(Role::Operator)) =>
+            {
+                if !state.may_grant_sub(
+                    &envelope.author,
+                    issuer,
+                    &grant.subject,
+                    grant.role,
+                    grant.history,
+                ) {
+                    return Err(Reject::Role);
+                }
+                Role::Reader
+            }
+            // Earlier versions retained a grant even when the resolver
+            // declined to apply it.
             Body::Acl(AclOp::Grant(_)) if sub_issuer == Some(&envelope.author) => Role::Reader,
+            Body::Acl(AclOp::Grant(grant)) if role == Some(Role::Operator) => {
+                if !state.may_grant_member(
+                    Role::Operator,
+                    &grant.subject,
+                    grant.role,
+                    grant.history,
+                ) {
+                    return Err(Reject::Role);
+                }
+                Role::Operator
+            }
+            Body::Acl(AclOp::Revoke { subject, .. }) if role == Some(Role::Operator) => {
+                if !state.may_revoke(&envelope.author, Role::Operator, subject) {
+                    return Err(Reject::Role);
+                }
+                Role::Operator
+            }
             Body::Acl(AclOp::Revoke { subject, .. })
                 if state.members.get(subject).is_some_and(|m| {
                     m.issuer.is_some()
@@ -481,15 +534,16 @@ impl Channel {
             {
                 Role::Reader
             }
-            Body::Acl(
-                AclOp::Grant(_) | AclOp::Revoke { .. } | AclOp::Rekey(_) | AclOp::Mailbox { .. },
-            ) => Role::Admin,
+            Body::Acl(AclOp::Grant(_) | AclOp::Revoke { .. } | AclOp::Mailbox { .. }) => {
+                Role::Admin
+            }
+            Body::Acl(AclOp::Rekey(_)) => Role::Operator,
             body if body.is_control() => Role::Reader,
             _ => Role::Writer,
         };
-        match state.members.get(&envelope.author) {
+        match role {
             None => Err(Reject::NotMember),
-            Some(member) if member.role < needed => Err(Reject::Role),
+            Some(role) if role < needed => Err(Reject::Role),
             Some(_) => Ok(()),
         }
     }

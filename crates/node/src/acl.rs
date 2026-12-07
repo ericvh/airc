@@ -134,6 +134,81 @@ impl Resolution {
         self.rotated_owners.get(key).unwrap_or(key)
     }
 
+    pub(crate) fn may_grant_member(
+        &self,
+        actor: Role,
+        subject: &PublicKey,
+        granted: Role,
+        history: HistoryAccess,
+    ) -> bool {
+        let held = self.members.get(subject);
+        match actor {
+            Role::Admin => held.is_none_or(|who| who.issuer.is_none()),
+            Role::Operator => {
+                granted <= Role::Writer
+                    && history == HistoryAccess::FromGrant
+                    && held.is_none_or(|who| {
+                        !who.permanent && who.issuer.is_none() && who.role <= Role::Writer
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn may_revoke(&self, author: &PublicKey, role: Role, subject: &PublicKey) -> bool {
+        let held = self.members.get(subject);
+        if held.is_some_and(|who| who.permanent) {
+            return false;
+        }
+        match role {
+            Role::Admin => true,
+            Role::Operator => held.is_some_and(|who| {
+                who.role <= Role::Writer
+                    && who.issuer.as_ref().is_none_or(|issuer| {
+                        issuer == author
+                            || self
+                                .members
+                                .get(issuer)
+                                .is_some_and(|member| member.role <= Role::Writer)
+                    })
+            }),
+            _ => held.is_some_and(|who| {
+                who.issuer
+                    .as_ref()
+                    .is_some_and(|issuer| issuer == author || who.owner == *author)
+            }),
+        }
+    }
+
+    pub(crate) fn may_grant_sub(
+        &self,
+        author: &PublicKey,
+        issuer: &PublicKey,
+        subject: &PublicKey,
+        granted: Role,
+        history: HistoryAccess,
+    ) -> bool {
+        let Some(member) = self.members.get(author) else {
+            return false;
+        };
+        if issuer != author
+            || member.issuer.is_some()
+            || granted > member.role.min(Role::Writer)
+            || history != HistoryAccess::FromGrant
+        {
+            return false;
+        }
+        if let Some(held) = self.members.get(subject) {
+            return held.issuer.as_ref() == Some(author);
+        }
+        let live = self
+            .members
+            .values()
+            .filter(|member| member.issuer.as_ref() == Some(author))
+            .count();
+        live < usize::from(self.max_subs)
+    }
+
     pub(crate) fn can_rotate_to(
         &self,
         former: &PublicKey,
@@ -418,14 +493,13 @@ impl AclGraph {
                         kem_key,
                         sub,
                     } => {
-                        let held = state.members.get(subject);
                         match sub {
                             None => {
                                 // The membership of a sub-identity changes
                                 // through its issuer alone.
-                                if role != Some(Role::Admin)
-                                    || held.is_some_and(|m| m.issuer.is_some())
-                                {
+                                if !role.is_some_and(|role| {
+                                    state.may_grant_member(role, subject, *granted, *history)
+                                }) {
                                     continue;
                                 }
                             }
@@ -434,24 +508,13 @@ impl AclGraph {
                                 // below the admin role and within its own,
                                 // without earlier history, and while it is a
                                 // member that is not itself a sub-identity.
-                                let Some(author) = state.members.get(&entry.author) else {
-                                    continue;
-                                };
-                                if *issuer != entry.author
-                                    || author.issuer.is_some()
-                                    || *granted > author.role.min(Role::Writer)
-                                    || *history != HistoryAccess::FromGrant
-                                    || held
-                                        .is_some_and(|m| m.issuer.as_ref() != Some(&entry.author))
-                                {
-                                    continue;
-                                }
-                                let live = state
-                                    .members
-                                    .values()
-                                    .filter(|m| m.issuer.as_ref() == Some(&entry.author))
-                                    .count();
-                                if held.is_none() && live >= usize::from(state.max_subs) {
+                                if !state.may_grant_sub(
+                                    &entry.author,
+                                    issuer,
+                                    subject,
+                                    *granted,
+                                    *history,
+                                ) {
                                     continue;
                                 }
                             }
@@ -501,15 +564,7 @@ impl AclGraph {
                     Op::Revoke {
                         subject, through, ..
                     } => {
-                        // An admin removes anyone. A member removes a
-                        // sub-identity it issued or owns.
-                        let own = state.members.get(subject).is_some_and(|m| {
-                            m.issuer.is_some()
-                                && (m.issuer.as_ref() == Some(&entry.author)
-                                    || m.owner == entry.author)
-                        });
-                        if permanent(&state, subject)
-                            || !(role == Some(Role::Admin) || role.is_some() && own)
+                        if !role.is_some_and(|role| state.may_revoke(&entry.author, role, subject))
                         {
                             continue;
                         }
@@ -542,7 +597,7 @@ impl AclGraph {
                         None
                     }
                     Op::Rekey => {
-                        if role != Some(Role::Admin) {
+                        if role.is_none_or(|role| role < Role::Operator) {
                             continue;
                         }
                         None
@@ -720,6 +775,33 @@ mod tests {
     const A: u8 = 1;
     const B: u8 = 2;
     const C: u8 = 3;
+
+    #[test]
+    fn an_operator_cannot_remove_a_member_after_their_promotion() {
+        let revoke = || Op::Revoke {
+            subject: key(C),
+            through: None,
+            dependents: Vec::new(),
+        };
+        let base = [
+            (10, A, 0, &[][..], create()),
+            (11, A, 1, &[10], grant(B, Role::Operator)),
+            (12, A, 2, &[11], grant(C, Role::Writer)),
+            (13, A, 3, &[12], grant(C, Role::Admin)),
+        ];
+        let mut acknowledged = base.to_vec();
+        acknowledged.push((14, B, 0, &[13], revoke()));
+        let mut resolved = graph(&acknowledged);
+        assert_eq!(resolved.current().members[&key(C)].role, Role::Admin);
+        assert!(!resolved.current().valid.contains(&id(14)));
+
+        let mut concurrent = base.to_vec();
+        concurrent.push((14, B, 0, &[12], revoke()));
+        let mut resolved = graph(&concurrent);
+        assert!(!resolved.current().members.contains_key(&key(C)));
+        assert!(resolved.current().valid.contains(&id(14)));
+        assert!(!resolved.current().valid.contains(&id(13)));
+    }
 
     #[test]
     fn revoke_beats_a_concurrent_grant_by_the_revoked_admin() {

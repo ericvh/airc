@@ -124,6 +124,8 @@ pub struct Item {
     /// The envelope as signed. Its body is sealed unless it is an ACL
     /// operation.
     pub envelope: Envelope,
+    /// When this replica stored the entry, if recorded, in Unix milliseconds.
+    pub arrived_ms: Option<u64>,
     /// The body, decrypted. Content from other owners is untrusted input.
     pub body: Body,
     /// Key accountable for the author, under the membership the entry
@@ -218,6 +220,23 @@ pub enum Stored {
         /// Original outcome before any further epochs arrived.
         policy: Retention,
     },
+    /// An accepted envelope with its local admission time.
+    TimedEnvelope {
+        /// The signed entry.
+        signed: Signed<Envelope>,
+        /// The receiving replica's clock when it stored the entry.
+        arrived_ms: u64,
+    },
+}
+
+impl Stored {
+    /// The signed entry in an envelope record, including the legacy format.
+    pub fn envelope(&self) -> Option<&Signed<Envelope>> {
+        match self {
+            Self::Envelope(signed) | Self::TimedEnvelope { signed, .. } => Some(signed),
+            _ => None,
+        }
+    }
 }
 
 /// A protocol participant holding one or more identities.
@@ -555,7 +574,10 @@ impl Node {
         let (outbox, kept) = (self.outbox.len(), self.stored.len());
         let peer = self.peer.clone();
         match stored {
-            Stored::Envelope(signed) => self.on_envelope(signed, Arrival::Journal),
+            Stored::Envelope(signed) => self.on_envelope(signed, Arrival::Journal(None)),
+            Stored::TimedEnvelope { signed, arrived_ms } => {
+                self.on_envelope(signed, Arrival::Journal(Some(arrived_ms)));
+            }
             Stored::Fork(first, second) => self.on_fork(&peer, first, second),
             Stored::Renewal {
                 identity,
@@ -629,6 +651,9 @@ impl Node {
         }
         let draft = self.draft(me, channel, DraftKind::Next)?;
         let members = self.replica(channel)?.members_at(&draft.auth);
+        let may_deliver = members
+            .get(me)
+            .is_some_and(|member| member.role >= Role::Operator);
         let held = self.replica(channel)?.held_keys(me);
         let mut earlier = match history {
             HistoryAccess::Full => held,
@@ -678,7 +703,16 @@ impl Node {
         };
         let body = Body::Acl(AclOp::Grant(grant));
         let id = self.commit(me, channel, draft, body, Some(idem), now_ms)?;
-        self.deliver(me, channel, subject, &wrapped_to, later, now_ms)?;
+        // The grant is already committed. A member admitting its helper may
+        // lack authority to send the remaining keys in a separate Rekey.
+        let needs_delivery = !later.is_empty()
+            && (!may_deliver
+                || self
+                    .deliver(me, channel, subject, &wrapped_to, later, now_ms)
+                    .is_err());
+        if needs_delivery && self.locals.contains_key(subject) {
+            let _ = self.request_keys(subject, channel, None, now_ms);
+        }
         Ok(id)
     }
 
@@ -723,7 +757,7 @@ impl Node {
         self.commit(me, channel, draft, Body::Acl(op), Some(idem), now_ms)
     }
 
-    /// Leaves a group channel. An admin's node creates the next key epoch.
+    /// Leaves a group channel. An operator or admin creates the next key epoch.
     pub fn leave(
         &mut self,
         me: &PublicKey,

@@ -24,8 +24,22 @@ pub enum Role {
     Reader,
     /// May read and post.
     Writer,
+    /// May administer ordinary members, their keys, and sub-channels.
+    Operator,
     /// May also grant and revoke.
     Admin,
+}
+
+impl Role {
+    /// Whether this role can invite participants and manage sub-channels.
+    pub fn manages_channel(self) -> bool {
+        matches!(self, Self::Operator | Self::Admin)
+    }
+
+    /// Whether this role is held by an ordinary member.
+    pub fn is_ordinary(self) -> bool {
+        matches!(self, Self::Reader | Self::Writer)
+    }
 }
 
 /// What a new member can read of what was written before its grant.

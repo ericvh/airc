@@ -113,6 +113,114 @@ fn a_writer_admits_a_sub_identity_that_reads_from_its_admission_on() {
 }
 
 #[test]
+fn an_operator_cannot_grant_its_helper_full_history_or_an_elevated_role() {
+    let mut world = World::new(1009);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let [(a, alice), (b, bob)] = parties.as_slice() else {
+        unreachable!();
+    };
+    world.grant(a, alice, &channel, bob, Role::Operator, HistoryAccess::Full);
+    world.say(a, alice, &channel, "existing history");
+    world.settle();
+    let helper = admit(&mut world, b, bob, &channel, "helper", NOW);
+    let chain = sub_chain("bob", &helper, &channel, HOUR);
+    let helper_kem = world.kems[&helper].clone();
+    world.node(b).take_stored();
+
+    for (role, history) in [
+        (Role::Operator, HistoryAccess::FromGrant),
+        (Role::Writer, HistoryAccess::Full),
+    ] {
+        let retry = world.fresh();
+        assert_eq!(
+            world.node(b).grant(
+                bob,
+                &channel,
+                &helper,
+                &helper_kem,
+                &chain,
+                role,
+                history,
+                retry,
+                NOW
+            ),
+            Err(Error::Rejected(Reject::Role))
+        );
+        assert!(world.node(b).take_stored().is_empty());
+    }
+    assert!(world.chats(b, &helper, &channel).is_empty());
+}
+
+#[test]
+fn a_writer_keeps_its_helper_when_control_keys_need_another_delivery() {
+    let mut world = World::new(1010);
+    let (a, alice) = world.add("alice");
+    let (_, bob) = world.add("bob");
+    world
+        .node(&a)
+        .add_identity(key("bob").0, kem("bob").0, &[], NOW)
+        .unwrap();
+    let channel = world
+        .node(&a)
+        .create_channel(&alice, "many epochs", &[], idem(1), NOW)
+        .unwrap();
+    world.grant(
+        &a,
+        &alice,
+        &channel,
+        &bob,
+        Role::Writer,
+        HistoryAccess::Full,
+    );
+
+    let registry = Registry::default();
+    let mut entropy = SeededEntropy::new(b"helper after many epochs");
+    let mut recipients = [(&alice, kem("alice").1), (&bob, kem("bob").1)];
+    recipients.sort_by_key(|(identity, _)| *identity);
+    // The grant format sends 128 earlier epoch keys in its first bundle.
+    for seq in 2..132 {
+        let slot = Slot {
+            channel: &channel,
+            author: &alice,
+            seq,
+        };
+        let bundle = KeyBundle {
+            fresh: Some(EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap()),
+            earlier: Vec::new(),
+        };
+        let wraps = recipients
+            .iter()
+            .map(|(identity, kem)| {
+                Wrap::seal(slot, identity, kem, &bundle, &registry, &mut entropy).unwrap()
+            })
+            .collect();
+        let key = world.fresh();
+        world
+            .node(&a)
+            .author(
+                &alice,
+                &channel,
+                Body::Acl(AclOp::Rekey(KeyUpdate { fresh: true, wraps })),
+                Some(key),
+                NOW,
+            )
+            .unwrap();
+    }
+    world.node(&a).take_stored();
+    let helper = admit(&mut world, &a, &bob, &channel, "helper", NOW);
+    let updates = world.node(&a).take_stored();
+    assert!(updates.iter().filter_map(Stored::envelope).any(|signed| {
+        let entry = Envelope::open(signed, &registry).unwrap().envelope;
+        entry.author == helper && matches!(entry.body, Body::KeyRequest { .. })
+    }));
+    world.say(&a, &helper, &channel, "admitted and able to write");
+    assert_eq!(
+        world.chats(&a, &helper, &channel),
+        ["admitted and able to write"]
+    );
+}
+
+#[test]
 fn admissions_beyond_the_limits_are_refused_by_every_peer() {
     let mut world = World::new(1002);
     let (a, alice) = world.add("alice");
@@ -194,25 +302,26 @@ fn admissions_beyond_the_limits_are_refused_by_every_peer() {
         Err(Error::Rejected(Reject::Chain))
     );
 
-    // Grants written past the node's checks are held and do not count:
-    // over the count, with earlier history, and by a key that is not the
-    // issuer.
+    // The generic grant path applies the same bounds before admitting the entry.
     let chain = sub_chain("bob", &second, &channel, HOUR);
     for (peer, me, history) in [
         (&b, &bob, HistoryAccess::FromGrant),
         (&b, &bob, HistoryAccess::Full),
     ] {
         let key = world.fresh();
-        let _ = world.node(peer).grant(
-            me,
-            &channel,
-            &second,
-            &second_kem,
-            &chain,
-            Role::Reader,
-            history,
-            key,
-            NOW,
+        assert_eq!(
+            world.node(peer).grant(
+                me,
+                &channel,
+                &second,
+                &second_kem,
+                &chain,
+                Role::Reader,
+                history,
+                key,
+                NOW
+            ),
+            Err(Error::Rejected(Reject::Role))
         );
     }
     // An admin does not admit another member's sub-identity.

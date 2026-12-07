@@ -183,7 +183,7 @@ impl Channel {
                     .state_at(&envelope.auth)
                     .members
                     .get(&envelope.author)
-                    .is_none_or(|member| member.role != Role::Admin)
+                    .is_none_or(|member| member.role < Role::Operator)
                 {
                     return None;
                 }
@@ -269,6 +269,7 @@ impl Channel {
         let hops = self.visible_hops(&reader, &envelope, &body, kind, registry)?;
         Some(crate::Item {
             position: 0,
+            arrived_ms: self.entries.get(&id).and_then(|entry| entry.arrived_ms),
             id,
             addressed: envelope.addresses(&body, reader.identity, reader.owner),
             envelope,

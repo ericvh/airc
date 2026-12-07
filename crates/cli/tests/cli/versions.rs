@@ -8,6 +8,7 @@ use airc_daemon::text::{parse_peer_addr, peer_addr};
 use airc_net::iroh::{Config, Relays, Transport};
 use airc_proto::{VersionNotice, WIRE_VERSION};
 use predicates::prelude::PredicateBooleanExt;
+use serde_json::json;
 
 use crate::common::{Party, text};
 
@@ -102,14 +103,16 @@ fn known_loopback_peer_can_exchange_version_notices() {
 }
 
 #[test]
-#[ignore = "requires AIRC_TEST_NEXT_WIRE pointing at a daemon with the next sync version"]
+#[ignore = "requires AIRC_TEST_PREVIOUS_WIRE pointing at a daemon with the previous sync version"]
 fn two_daemon_builds_warn_and_keep_channels_across_restart() {
-    let next =
-        PathBuf::from(std::env::var_os("AIRC_TEST_NEXT_WIRE").expect("supply the next-wire build"));
+    let previous_build = PathBuf::from(
+        std::env::var_os("AIRC_TEST_PREVIOUS_WIRE").expect("supply the previous-wire build"),
+    );
+    let options = ["--no-relay", "--loopback"];
     let mut alice = Party::new("version-alice");
     let mut bob = Party::new("version-bob");
-    alice.start();
-    bob.start();
+    alice.start_daemon_using(&previous_build, &options);
+    bob.start_daemon_using(&previous_build, &options);
 
     let initial_alice = alice.json(&["daemon", "status"]);
     let initial_bob = bob.json(&["daemon", "status"]);
@@ -123,26 +126,47 @@ fn two_daemon_builds_warn_and_keep_channels_across_restart() {
     bob.json(&["channel", "join", &invite]);
     bob.sees(&channel, &["before upgrade"]);
     bob.json(&["message", "send", &channel, "received before upgrade"]);
-    let previous = ["before upgrade", "received before upgrade"];
-    alice.sees(&channel, &previous);
+    alice.sees(&channel, &["before upgrade", "received before upgrade"]);
+
+    // Cross the checkpoint interval and leave a tail on both old daemons.
+    let backed = (0..260)
+        .map(|i| format!("checkpoint message {i}"))
+        .collect::<Vec<_>>();
+    let input = backed
+        .iter()
+        .map(|text| json!({"text": text}).to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (stdout, stderr, exit) = alice.plain(
+        &["--json", "message", "send", &channel, "--batch"],
+        Some(&input),
+    );
+    assert_eq!(
+        (exit, stderr.as_str(), stdout.lines().count()),
+        (0, "", backed.len())
+    );
+    let mut before_upgrade = vec!["before upgrade", "received before upgrade"];
+    before_upgrade.extend(backed.iter().map(String::as_str));
+    bob.sees(&channel, &before_upgrade);
 
     bob.stop();
-    bob.start_daemon_using(&next, &["--no-relay", "--loopback"]);
+    bob.start();
     let upgraded_bob = bob.json(&["daemon", "status"]);
+    assert!(bob.dir.join("journal.db.v19").is_file());
     assert_eq!(upgraded_bob["identity"], initial_bob["identity"]);
     assert_eq!(upgraded_bob["endpoint"], initial_bob["endpoint"]);
     for (party, peer, supported, version) in [
         (
             &alice,
             &upgraded_bob["endpoint"],
+            WIRE_VERSION - 1,
             WIRE_VERSION,
-            WIRE_VERSION + 1,
         ),
         (
             &bob,
             &initial_alice["endpoint"],
-            WIRE_VERSION + 1,
             WIRE_VERSION,
+            WIRE_VERSION - 1,
         ),
     ] {
         party.until(&["daemon", "status"], |status| {
@@ -156,36 +180,24 @@ fn two_daemon_builds_warn_and_keep_channels_across_restart() {
             })
         });
     }
-    assert_eq!(alice.chats(&channel), previous);
-    assert_eq!(bob.chats(&channel), previous);
+    assert_eq!(alice.chats(&channel), before_upgrade);
+    assert_eq!(bob.chats(&channel), before_upgrade);
     alice.json(&["message", "send", &channel, "written during version split"]);
-    assert_eq!(bob.chats(&channel), previous);
+    assert_eq!(bob.chats(&channel), before_upgrade);
 
     alice.stop();
-    alice.start_daemon_using(&next, &["--no-relay", "--loopback"]);
+    alice.start();
+    assert!(alice.dir.join("journal.db.v19").is_file());
     alice.json(&[
         "peer",
         "add",
         &text(&bob.json(&["daemon", "status"]), "addr"),
     ]);
-    bob.sees(
-        &channel,
-        &[
-            "before upgrade",
-            "received before upgrade",
-            "written during version split",
-        ],
-    );
+    before_upgrade.push("written during version split");
+    bob.sees(&channel, &before_upgrade);
     alice.json(&["message", "send", &channel, "after both upgrades"]);
-    bob.sees(
-        &channel,
-        &[
-            "before upgrade",
-            "received before upgrade",
-            "written during version split",
-            "after both upgrades",
-        ],
-    );
+    before_upgrade.push("after both upgrades");
+    bob.sees(&channel, &before_upgrade);
     bob.until(&["daemon", "status"], |status| {
         status.get("version_notices").is_none()
     });

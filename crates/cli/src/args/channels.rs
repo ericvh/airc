@@ -9,6 +9,7 @@ use super::Idem;
 pub(crate) enum RoleArg {
     Reader,
     Writer,
+    Operator,
     Admin,
 }
 
@@ -137,7 +138,7 @@ pub(crate) enum ChannelCommand {
         #[command(flatten)]
         idem: Idem,
     },
-    /// Ask the channel's admins to deliver the channel keys again. For a
+    /// Ask the channel's operators or admins to deliver the channel keys again. For a
     /// member that cannot read what it should be able to.
     RequestKeys {
         /// Channel token or name.
@@ -224,6 +225,7 @@ impl From<RoleArg> for api::Role {
         match role {
             RoleArg::Reader => Self::Reader,
             RoleArg::Writer => Self::Writer,
+            RoleArg::Operator => Self::Operator,
             RoleArg::Admin => Self::Admin,
         }
     }

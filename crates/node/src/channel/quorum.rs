@@ -133,7 +133,7 @@ impl Channel {
                     valid,
                     op,
                     writer: role.is_some_and(|role| role >= Role::Writer),
-                    admin: role == Some(Role::Admin),
+                    may_release: role.is_some_and(|role| role >= Role::Operator),
                 },
             );
         }
@@ -220,7 +220,7 @@ impl Channel {
             valid,
             op,
             writer: true,
-            admin: role == Role::Admin,
+            may_release: role >= Role::Operator,
         })
     }
 

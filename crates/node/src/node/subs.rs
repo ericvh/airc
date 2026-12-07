@@ -9,7 +9,7 @@ use airc_proto::{
 
 use super::{Error, Node};
 
-/// How long after the end of a sub-delegation the owner and the admins wait
+/// How long after the end of a sub-delegation other authorized members wait
 /// for the issuer to write the removal before one of them does.
 const SUB_REMOVAL_GRACE_MS: u64 = 30_000;
 
@@ -104,7 +104,7 @@ impl Node {
     /// and writes the grant with a new key epoch.
     ///
     /// The sub-identity reads content from this epoch on. `role` is at most
-    /// the role of `me` and never admin. `lifetime_ms` is at most the
+    /// the role of `me` and at most writer. `lifetime_ms` is at most the
     /// channel's limit. An agent's sub-identity is an agent whatever `kind`
     /// says. A retry with the same key returns the first grant, whose
     /// subject is then another identity than these keys.
@@ -134,7 +134,9 @@ impl Node {
             return Err(Error::SubLimit("a sub-identity admits no sub-identity"));
         }
         if role > issuer.role.min(Role::Writer) {
-            return Err(Error::SubLimit("role exceeds the issuer's or is admin"));
+            return Err(Error::SubLimit(
+                "a helper must be a reader or writer within its issuer's role",
+            ));
         }
         if members.contains_key(&subject) || self.locals.contains_key(&subject) {
             return Err(Error::SubLimit("the identity is in use"));
@@ -285,7 +287,7 @@ impl Node {
     }
 
     /// Writes the removal of every sub-identity whose sub-delegation has
-    /// ended. The issuer acts at the end time. The owner and the admins act
+    /// ended. The issuer acts at the end time. Other authorized members act
     /// [`SUB_REMOVAL_GRACE_MS`] later, so that an absent issuer does not
     /// keep a sub-identity in the channel.
     pub(super) fn expire_subs(&mut self, now_ms: u64) {
@@ -303,10 +305,18 @@ impl Node {
                     continue;
                 }
                 let late = end.saturating_add(SUB_REMOVAL_GRACE_MS) <= now_ms;
+                let ordinary_issuer = members
+                    .get(issuer)
+                    .is_some_and(|member| member.role <= Role::Writer);
                 let remover = locals.iter().find(|local| {
                     members.get(*local).is_some_and(|me| {
                         *local == issuer
-                            || late && (**local == member.owner || me.role == Role::Admin)
+                            || late
+                                && match me.role {
+                                    Role::Admin => true,
+                                    Role::Operator => ordinary_issuer,
+                                    _ => **local == member.owner,
+                                }
                     })
                 });
                 let Some(remover) = remover else {

@@ -606,10 +606,7 @@ impl Inspector {
                     self.rows.clear();
                     return;
                 };
-                let admin = group
-                    .members
-                    .iter()
-                    .any(|m| m.me && m.role == api::Role::Admin);
+                let actor = group.members.iter().find(|member| member.me);
                 let statuses: HashMap<_, _> = group
                     .statuses
                     .iter()
@@ -619,7 +616,12 @@ impl Inspector {
                     .members
                     .iter()
                     .map(|m| {
-                        member_row(m, names, admin, statuses.get(m.identity.as_str()).copied())
+                        member_row(
+                            m,
+                            names,
+                            actor.is_some_and(|actor| may_remove_member(actor, m, &group.members)),
+                            statuses.get(m.identity.as_str()).copied(),
+                        )
                     })
                     .collect();
                 rows.sort_unstable_by(|a, b| a.title.cmp(&b.title).then(a.full.cmp(&b.full)));
@@ -810,10 +812,26 @@ fn name<'a>(names: &'a HashMap<String, String>, key: &'a str) -> &'a str {
     names.get(key).map_or_else(|| short(key), String::as_str)
 }
 
+fn may_remove_member(actor: &Member, member: &Member, members: &[Member]) -> bool {
+    match actor.role {
+        api::Role::Admin => true,
+        api::Role::Operator => {
+            member.role.is_ordinary()
+                && member.issuer.as_ref().is_none_or(|issuer| {
+                    issuer == &actor.identity
+                        || members
+                            .iter()
+                            .any(|held| held.identity == *issuer && held.role.is_ordinary())
+                })
+        }
+        _ => false,
+    }
+}
+
 fn member_row(
     member: &Member,
     names: &HashMap<String, String>,
-    admin: bool,
+    may_remove: bool,
     status: Option<&api::StatusText>,
 ) -> InfoRow {
     let title = name(names, &member.identity);
@@ -848,7 +866,7 @@ fn member_row(
                 "From admission"
             }
         ),
-        remove: (admin && !member.me && !member.permanent).then(|| member.identity.clone()),
+        remove: (may_remove && !member.me && !member.permanent).then(|| member.identity.clone()),
         copy: Some(member.identity.clone()),
         person: Some((
             member.identity.clone(),

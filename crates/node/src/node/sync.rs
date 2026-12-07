@@ -269,8 +269,13 @@ impl Node {
         self.stored.extend(
             ids.iter()
                 .filter_map(|id| replica.entry(id))
-                .filter_map(|e| e.signed.clone())
-                .map(Stored::Envelope),
+                .filter_map(|entry| {
+                    let signed = entry.signed.clone()?;
+                    Some(match entry.arrived_ms {
+                        Some(arrived_ms) => Stored::TimedEnvelope { signed, arrived_ms },
+                        None => Stored::Envelope(signed),
+                    })
+                }),
         );
         if self.mailbox && !replica.allows_mailbox(self.transport, &self.peer.0) {
             return;

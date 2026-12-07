@@ -12,7 +12,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
-use airc_proto::{ContractOp, Declaration, EndReason, EntryRef, MsgId, ParticipantKind, Principal};
+use airc_proto::{
+    ContractOp, Declaration, EndReason, EntryRef, MsgId, ParticipantKind, Principal, Role,
+};
 
 /// A valid contract entry as a reader holds it.
 #[derive(Clone, Debug)]
@@ -21,7 +23,7 @@ pub(crate) struct Move {
     pub author: PublicKey,
     pub seq: u64,
     pub timestamp_ms: u64,
-    pub admin: bool,
+    pub role: Role,
     pub op: ContractOp,
 }
 
@@ -232,7 +234,7 @@ pub(crate) fn resolve(
             lease.released = releases.get(&lease.request).and_then(|entries| {
                 if entries.iter().any(|entry| entry.author == lease.holder) {
                     Some(EndReason::Released)
-                } else if entries.iter().any(|entry| entry.admin) {
+                } else if entries.iter().any(|entry| entry.role >= Role::Operator) {
                     Some(EndReason::Forced)
                 } else {
                     None
@@ -244,7 +246,7 @@ pub(crate) fn resolve(
         let withdrawn = releases.get(request).is_some_and(|entries| {
             entries
                 .iter()
-                .any(|entry| entry.author == asked.author || entry.admin)
+                .any(|entry| entry.author == asked.author || entry.role == Role::Admin)
         });
         if granted.contains(request) || withdrawn {
             continue;
@@ -294,7 +296,11 @@ mod tests {
             author: key(author),
             seq: u64::from(n),
             timestamp_ms: at,
-            admin: author == 9,
+            role: if author == 9 {
+                Role::Admin
+            } else {
+                Role::Writer
+            },
             op,
         }
     }

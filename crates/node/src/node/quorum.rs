@@ -154,7 +154,7 @@ impl Node {
                             .replica(channel)?
                             .members()
                             .get(me)
-                            .is_some_and(|member| member.role == Role::Admin))
+                            .is_some_and(|member| member.role >= Role::Operator))
                 {
                     return Err(Reject::Role.into());
                 }

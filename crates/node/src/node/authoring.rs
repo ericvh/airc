@@ -278,7 +278,11 @@ impl Node {
             ..Envelope::new(channel.clone(), me.clone(), 0, None, body)
         };
         let signed = envelope.seal(&local.secret, &self.registry)?;
-        Ok(Incoming::open(signed, EntrySource::Local, &self.registry)?)
+        Ok(Incoming::open(
+            signed,
+            EntrySource::Local(now_ms),
+            &self.registry,
+        )?)
     }
 
     fn accept_local(&mut self, channel: &ChannelId, incoming: Incoming) -> crate::Result<MsgId> {

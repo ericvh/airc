@@ -32,7 +32,7 @@ impl Channel {
             author: envelope.author.clone(),
             seq: envelope.seq,
             timestamp_ms: envelope.timestamp_ms,
-            admin: role == Role::Admin,
+            role,
             op,
         })
     }

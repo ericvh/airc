@@ -242,6 +242,7 @@ fn role_in(role: api::Role) -> airc_proto::Role {
     match role {
         api::Role::Reader => airc_proto::Role::Reader,
         api::Role::Writer => airc_proto::Role::Writer,
+        api::Role::Operator => airc_proto::Role::Operator,
         api::Role::Admin => airc_proto::Role::Admin,
     }
 }
@@ -250,6 +251,7 @@ fn role_out(role: airc_proto::Role) -> api::Role {
     match role {
         airc_proto::Role::Reader => api::Role::Reader,
         airc_proto::Role::Writer => api::Role::Writer,
+        airc_proto::Role::Operator => api::Role::Operator,
         airc_proto::Role::Admin => api::Role::Admin,
     }
 }

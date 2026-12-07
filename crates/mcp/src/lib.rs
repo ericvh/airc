@@ -194,28 +194,28 @@ const TOOLS: &[Tool] = &[
         "subchannel_create",
         false,
         Effect::Writes,
-        "Announces a sub-channel for a group. Requires the admin role.",
+        "Announces a sub-channel for a group. Requires the operator or admin role.",
     ),
     tool(
         "rename_subchannel",
         "subchannel_rename",
         false,
         Effect::Writes,
-        "Changes one component of a sub-channel path. Requires the admin role.",
+        "Changes one component of a sub-channel path. Requires the operator or admin role.",
     ),
     tool(
         "describe_subchannel",
         "subchannel_describe",
         false,
         Effect::Writes,
-        "Changes the description of a sub-channel. Requires the admin role.",
+        "Changes the description of a sub-channel. Requires the operator or admin role.",
     ),
     tool(
         "archive_subchannel",
         "subchannel_archive",
         false,
         Effect::Writes,
-        "Archives or reopens a sub-channel. Requires the admin role.",
+        "Archives or reopens a sub-channel. Requires the operator or admin role.",
     ),
     tool(
         "subscribe_subchannels",
@@ -382,15 +382,17 @@ const TOOLS: &[Tool] = &[
         "channel_grant",
         false,
         Effect::Membership,
-        "Admits an identity to a channel, or raises its role or history access. Needs the \
-         admin role. Cannot be undone for what the identity has read.",
+        "Admits an identity to a channel or raises its role. Operators can grant reader or writer \
+         access from admission. Admins can grant elevated roles and full history.",
     ),
     tool(
         "revoke",
         "channel_revoke",
         false,
         Effect::Membership,
-        "Removes an identity from a channel. Needs the admin role.",
+        "Removes an identity from a channel. Operators can remove ordinary members and their \
+         own helpers. Only admins can remove another elevated member or their helpers. \
+         Permanent seats cannot be removed.",
     ),
     tool(
         "leave",

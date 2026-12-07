@@ -341,10 +341,9 @@ fn backup_admin_rekeys_at_the_end_of_the_grace_period() {
     let left = world.node(c).leave(carol, &channel, key, NOW).unwrap();
     let leave = world.node(c).export(&channel, &left).unwrap();
     world.inject(c, backup_peer, &Wire::Envelopes(vec![leave.clone()]));
-    assert_eq!(
-        world.node(backup_peer).take_stored(),
-        [Stored::Envelope(leave)]
-    );
+    let stored = world.node(backup_peer).take_stored();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].envelope(), Some(&leave));
 
     let key = world.fresh();
     let node = world.node(backup_peer);
@@ -365,9 +364,16 @@ fn backup_admin_rekeys_at_the_end_of_the_grace_period() {
 
     node.tick(deadline);
     let stored = node.take_stored();
-    let [Stored::Envelope(rekey)] = &stored[..] else {
+    let [
+        Stored::TimedEnvelope {
+            signed: rekey,
+            arrived_ms,
+        },
+    ] = &stored[..]
+    else {
         panic!("expected one rekey, got {stored:?}");
     };
+    assert_eq!(*arrived_ms, deadline);
     let rekey = Envelope::open(rekey, &Registry::default())
         .unwrap()
         .envelope;

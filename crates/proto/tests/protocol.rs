@@ -1329,7 +1329,20 @@ fn card_avatars_and_statuses_are_bounded_and_typed() {
 }
 
 #[test]
-fn a_forward_travels_in_an_envelope_of_its_own_version() {
+fn the_operator_role_keeps_earlier_permission_bytes_and_has_its_own_rank() {
+    assert_eq!(encode(&Role::Reader).unwrap(), [0]);
+    assert_eq!(encode(&Role::Writer).unwrap(), [1]);
+    assert_eq!(encode(&Role::Admin).unwrap(), [2]);
+    assert_eq!(encode(&Role::Operator).unwrap(), [3]);
+    assert!(
+        Role::Reader < Role::Writer
+            && Role::Writer < Role::Operator
+            && Role::Operator < Role::Admin
+    );
+}
+
+#[test]
+fn legacy_forwards_and_chat_keep_their_versions() {
     let registry = registry();
     let (secret, alice) = key(Classic::ID, "alice");
     let channel = group(&alice);
@@ -1343,10 +1356,8 @@ fn a_forward_travels_in_an_envelope_of_its_own_version() {
         content: Content::text("plain"),
         reply_to: None,
     };
-    assert_eq!(
-        (forward.version(), chat.version()),
-        (FORWARD_VERSION, PROTOCOL_VERSION)
-    );
+    assert_eq!(forward.version(), PROTOCOL_VERSION);
+    assert_eq!(chat.version(), PROTOCOL_VERSION);
     assert!(!forward.is_control());
     assert_eq!(forward.content(), Some(&Content::text("look at this")));
 
@@ -1365,14 +1376,18 @@ fn a_forward_travels_in_an_envelope_of_its_own_version() {
         "body is not of the envelope version"
     );
     // In an envelope of the ordinary version, a forward is refused.
-    envelope.version = PROTOCOL_VERSION;
+    envelope.version = airc_proto::LEGACY_ENVELOPE_VERSION;
     assert_eq!(
         invalid(envelope.opened(&forward)),
         "body is not of the envelope version"
     );
 
-    // No other version is read, and an unsealed body is of the ordinary one.
-    envelope.version = FORWARD_VERSION + 1;
+    envelope.opened(&chat).unwrap();
+    envelope.version = PROTOCOL_VERSION;
+    envelope.opened(&forward).unwrap();
+
+    // Future versions are refused before interpreting their payload.
+    envelope.version = PROTOCOL_VERSION + 1;
     assert_eq!(
         invalid(envelope.seal(&secret, &registry)),
         "unsupported envelope version"

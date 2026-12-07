@@ -308,9 +308,10 @@ impl App {
                 (stream.sub.is_none() || sub.is_some_and(|sub| !sub.archived))
                     && (!self.is_group()
                         || self.group.as_ref().is_some_and(|group| {
-                            group.members.iter().any(|member| {
-                                member.me && matches!(member.role, Role::Writer | Role::Admin)
-                            })
+                            group
+                                .members
+                                .iter()
+                                .any(|member| member.me && member.role != Role::Reader)
                         }))
             })
     }

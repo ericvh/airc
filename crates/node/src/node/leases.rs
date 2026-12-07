@@ -121,8 +121,8 @@ impl Node {
         self.author(me, channel, body, Some(idem), now_ms)
     }
 
-    /// Withdraws `request`, or gives up the lease granted for it. An admin
-    /// may release another member's.
+    /// Withdraws `request` or releases its lease. An operator can release
+    /// another member's lease. An admin can also withdraw their request.
     pub fn lease_release(
         &mut self,
         me: &PublicKey,
@@ -136,21 +136,21 @@ impl Node {
             return Ok(existing);
         }
         let state = self.contract(me, channel, contract)?;
-        let requester = state
+        let (requester, required_role) = state
             .tokens
             .values()
             .find_map(|token| {
                 token
                     .leases
                     .iter()
-                    .map(|lease| (&lease.request, &lease.holder))
+                    .map(|lease| (&lease.request, &lease.holder, Role::Operator))
                     .chain(
                         token
                             .waiting
                             .iter()
-                            .map(|entry| (&entry.request, &entry.identity)),
+                            .map(|entry| (&entry.request, &entry.identity, Role::Admin)),
                     )
-                    .find_map(|(id, who)| (id == request).then_some(who))
+                    .find_map(|(id, who, role)| (id == request).then_some((who, role)))
             })
             .ok_or(Error::NoLease)?;
         if requester != me
@@ -158,7 +158,7 @@ impl Node {
                 .replica(channel)?
                 .members()
                 .get(me)
-                .is_some_and(|m| m.role == Role::Admin)
+                .is_some_and(|m| m.role >= required_role)
         {
             return Err(Reject::Role.into());
         }

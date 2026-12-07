@@ -130,7 +130,7 @@ impl Node {
         Ok(())
     }
 
-    /// Asks the admins of `channel` to deliver again the keys local
+    /// Asks the operators and admins of `channel` to deliver again the keys local
     /// identity `me` is entitled to. `delivery` names the operation whose
     /// wrap did not open, if that is the cause. Sent automatically when a
     /// wrap for a local identity does not open.
@@ -213,15 +213,15 @@ impl Node {
                 continue;
             }
             let members = replica.members();
-            let mut admins = members
+            let mut responders = members
                 .iter()
-                .filter(|(_, m)| m.role == Role::Admin)
+                .filter(|(_, m)| m.role >= Role::Operator)
                 .map(|(identity, _)| identity);
-            let first = admins.next().cloned();
+            let first = responders.next().cloned();
             let Some(me) = first
                 .iter()
-                .chain(admins)
-                .find(|admin| self.locals.contains_key(*admin))
+                .chain(responders)
+                .find(|responder| self.locals.contains_key(*responder))
                 .cloned()
             else {
                 continue;
@@ -273,7 +273,7 @@ impl Node {
     /// Delivers to each member with an open key request the keys it is
     /// entitled to.
     ///
-    /// The first admin by key order answers at once, any other admin once
+    /// The first operator or admin by key order answers at once, any other once
     /// the request has been open for [`REKEY_DELAY_MS`]. One member is
     /// answered at most once per [`KEY_REQUEST_INTERVAL_MS`]; requests in
     /// between are dropped.
@@ -287,15 +287,15 @@ impl Node {
             return;
         }
         let members = replica.members();
-        let mut admins = members
+        let mut responders = members
             .iter()
-            .filter(|(_, m)| m.role == Role::Admin)
+            .filter(|(_, m)| m.role >= Role::Operator)
             .map(|(identity, _)| identity);
-        let first = admins.next().cloned();
+        let first = responders.next().cloned();
         let Some(me) = first
             .iter()
-            .chain(admins)
-            .find(|admin| self.locals.contains_key(*admin))
+            .chain(responders)
+            .find(|responder| self.locals.contains_key(*responder))
             .cloned()
         else {
             return;
@@ -327,7 +327,7 @@ impl Node {
             let kem_key = member.kem_key.clone();
             let replica = self.channels.get_mut(channel).expect("listed");
             let keys = replica.entitled(&me, &requester);
-            // A failure leaves the request to the other admins.
+            // A failure leaves the request to other responders.
             let _ = self.deliver(&me, channel, &requester, &kem_key, keys, now_ms);
         }
     }

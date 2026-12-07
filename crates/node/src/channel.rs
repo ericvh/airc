@@ -70,6 +70,7 @@ pub enum Reject {
 pub(crate) struct Entry {
     pub signed: Option<Signed<Envelope>>,
     pub envelope: Envelope,
+    pub arrived_ms: Option<u64>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -341,7 +342,7 @@ impl Channel {
 
     /// The KEM key recorded for a current member of this group channel,
     /// if the member has confirmed it: it wrote the entry that admitted it,
-    /// as a creator does, or a valid entry under that admission.
+    /// as a creator does, or a valid version 17 or later entry under that admission.
     pub fn confirmed_kem(&mut self, who: &PublicKey) -> Option<airc_crypto::KemPublicKey> {
         if self.direct.is_some() {
             return None;
@@ -361,6 +362,9 @@ impl Channel {
             .slots
             .range((who.clone(), 0)..=(who.clone(), u64::MAX))
             .rev()
+            .filter(|&(_, id)| {
+                self.entries[id].envelope.version >= airc_proto::KEM_CONFIRMATION_VERSION
+            })
             .map(|(_, id)| id.clone())
             .collect();
         for id in own {
@@ -426,7 +430,7 @@ impl Channel {
         let ops: Vec<(MsgId, SubOp)> = ids
             .into_iter()
             .filter_map(|id| {
-                if !self.is_valid(&id) || self.author_role(&id)? != Role::Admin {
+                if !self.is_valid(&id) || self.author_role(&id)? < Role::Operator {
                     return None;
                 }
                 match self.body_for(reader, &id, registry)? {

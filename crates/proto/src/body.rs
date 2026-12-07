@@ -163,8 +163,8 @@ pub enum Outcome {
     Failure,
 }
 
-/// Permission level in a group channel. Later variants include earlier ones.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+/// Permission level in a group channel, ordered Reader, Writer, Operator, Admin.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Role {
     /// May read.
     Reader,
@@ -172,6 +172,31 @@ pub enum Role {
     Writer,
     /// May also grant and revoke.
     Admin,
+    /// May administer ordinary members and their channel keys.
+    Operator,
+}
+
+impl Role {
+    const fn rank(self) -> u8 {
+        match self {
+            Self::Reader => 0,
+            Self::Writer => 1,
+            Self::Operator => 2,
+            Self::Admin => 3,
+        }
+    }
+}
+
+impl Ord for Role {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.rank().cmp(&other.rank())
+    }
+}
+
+impl PartialOrd for Role {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// How much existing history a newly granted member may read.
@@ -634,8 +659,7 @@ pub enum Body {
     Status(Status),
     /// Shares a message of this or another channel here, with a comment.
     /// The forward carries the reference only: a reader that can read the
-    /// original shows it, any other sees that it cannot. Carried in an
-    /// envelope of [`crate::FORWARD_VERSION`].
+    /// original shows it, any other sees that it cannot.
     Forward {
         /// Channel of the forwarded message.
         channel: ChannelId,
@@ -700,12 +724,9 @@ impl Body {
         }
     }
 
-    /// The envelope version that carries this body, sealed or not.
+    /// The version used when writing an envelope for this body.
     pub fn version(&self) -> u8 {
-        match self {
-            Self::Forward { .. } => crate::FORWARD_VERSION,
-            _ => crate::PROTOCOL_VERSION,
-        }
+        crate::PROTOCOL_VERSION
     }
 
     /// Whether the body is a control entry.

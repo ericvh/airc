@@ -3,9 +3,7 @@
 //! An entry is written to the store once, and again only when retention
 //! prunes its content or a pruned entry is fetched again.
 
-use airc_proto::{
-    Envelope, FORWARD_VERSION, MsgId, PROTOCOL_VERSION, Signed, decode_strict, encode,
-};
+use airc_proto::{Envelope, MsgId, Signed, decode_strict, encode};
 use serde::{Deserialize, Serialize};
 
 use super::{Channel, Entry};
@@ -14,6 +12,35 @@ use super::{Channel, Entry};
 enum EntryState<Held, Pruned> {
     Held(Held),
     Pruned(Pruned),
+    TimedHeld(Held, u64),
+    TimedPruned(Pruned, u64),
+}
+
+impl EntryState<Signed<Envelope>, Envelope> {
+    fn into_entry(self) -> airc_proto::Result<Entry> {
+        let (signed, envelope, arrived_ms) = match self {
+            Self::Held(signed) => {
+                let envelope = decode_strict(signed.payload())?;
+                (Some(signed), envelope, None)
+            }
+            Self::Pruned(envelope) => (None, envelope, None),
+            Self::TimedHeld(signed, arrived_ms) => {
+                let envelope = decode_strict(signed.payload())?;
+                (Some(signed), envelope, Some(arrived_ms))
+            }
+            Self::TimedPruned(envelope, arrived_ms) => (None, envelope, Some(arrived_ms)),
+        };
+        if !Envelope::supports_version(envelope.version) {
+            return Err(airc_proto::Error::Invalid(
+                "unsupported checkpoint envelope version",
+            ));
+        }
+        Ok(Entry {
+            signed,
+            envelope,
+            arrived_ms,
+        })
+    }
 }
 
 /// Key of the row of entry `id`.
@@ -22,29 +49,20 @@ pub(crate) fn row_key(id: &MsgId) -> airc_proto::Result<Vec<u8>> {
 }
 
 fn row_value(entry: &Entry) -> airc_proto::Result<Vec<u8>> {
-    match &entry.signed {
-        Some(signed) => encode(&EntryState::<_, &Envelope>::Held(signed)),
-        None => encode(&EntryState::<&Signed<Envelope>, _>::Pruned(&entry.envelope)),
-    }
+    let state = match (&entry.signed, entry.arrived_ms) {
+        (Some(signed), None) => EntryState::Held(signed),
+        (None, None) => EntryState::Pruned(&entry.envelope),
+        (Some(signed), Some(arrived_ms)) => EntryState::TimedHeld(signed, arrived_ms),
+        (None, Some(arrived_ms)) => EntryState::TimedPruned(&entry.envelope, arrived_ms),
+    };
+    encode(&state)
 }
 
 /// Decodes a row into the entry's ID and the entry.
 pub(crate) fn decode_row(key: &[u8], value: &[u8]) -> airc_proto::Result<(MsgId, Entry)> {
     let id: MsgId = decode_strict(key)?;
     let state: EntryState<Signed<Envelope>, Envelope> = decode_strict(value)?;
-    let (signed, envelope) = match state {
-        EntryState::Held(signed) => {
-            let envelope = decode_strict(signed.payload())?;
-            (Some(signed), envelope)
-        }
-        EntryState::Pruned(envelope) => (None, envelope),
-    };
-    if !matches!(envelope.version, PROTOCOL_VERSION | FORWARD_VERSION) {
-        return Err(airc_proto::Error::Invalid(
-            "unsupported checkpoint envelope version",
-        ));
-    }
-    Ok((id, Entry { signed, envelope }))
+    Ok((id, state.into_entry()?))
 }
 
 thread_local! {
@@ -76,7 +94,7 @@ pub(crate) fn version_3<T>(encoding: impl FnOnce() -> T) -> T {
 pub(super) mod entries {
     use std::collections::BTreeMap;
 
-    use airc_proto::{Envelope, FORWARD_VERSION, MsgId, PROTOCOL_VERSION, Signed, decode_strict};
+    use airc_proto::{Envelope, MsgId, Signed};
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
     use super::{EntryState, VERSION_3};
@@ -113,18 +131,10 @@ pub(super) mod entries {
         HeldEntries::deserialize(deserializer)?
             .into_iter()
             .map(|(id, state)| {
-                let (signed, envelope) = match state {
-                    EntryState::Held(signed) => {
-                        let envelope =
-                            decode_strict(signed.payload()).map_err(de::Error::custom)?;
-                        (Some(signed), envelope)
-                    }
-                    EntryState::Pruned(envelope) => (None, envelope),
-                };
-                if !matches!(envelope.version, PROTOCOL_VERSION | FORWARD_VERSION) {
-                    return Err(de::Error::custom("unsupported checkpoint envelope version"));
-                }
-                Ok((id, Entry { signed, envelope }))
+                state
+                    .into_entry()
+                    .map(|entry| (id, entry))
+                    .map_err(de::Error::custom)
             })
             .collect()
     }

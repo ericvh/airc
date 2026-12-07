@@ -7,12 +7,12 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Envelope version 15 carries existing body types. Version 16 is reserved for
-  `Forward`. Verification accepts versions 15 and 16, and a sealed body's
-  version is checked against its decoded type after decryption. A peer that
-  accepts sync version 7 and only envelope version 15 sees a gap where a
-  forward appears. [Envelope validation](../crates/proto/src/envelope.rs)
-- Sync version 7 is the first byte of each sync datagram. Other sync
+- New envelopes use version 17. Verification also reads version 15 for
+  earlier bodies and version 16 for earlier forwards. Once a sealed body
+  opens, its type is checked against the signed envelope version. Version 17
+  adds the operator role and identifies authors that follow the KEM
+  confirmation rule. [Envelope validation](../crates/proto/src/envelope.rs)
+- Sync version 8 is the first byte of each sync datagram. Other sync
   versions are refused. [Version notices](#version-notices) have separate
   fixed framing. (stateless)
 
@@ -49,7 +49,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version: 16 for a `Forward`, 15 for any other body |
+| `version` | Envelope format version. This build writes 17 and reads 15, 16, and 17 |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -76,7 +76,7 @@ A replica stores an envelope when all of these hold:
 - `prev` agrees with the entries held at `seq - 1` and `seq + 1`, where held. Gaps are allowed, since a member with restricted history holds partial logs.
 - Every `auth` reference is a held ACL operation. An envelope with unknown references is held back (at most 1024 per channel) until they arrive.
 - A sealed body names a held epoch; one naming an unknown epoch is held back like an unknown `auth` reference.
-- The author has the needed role in the membership state at `auth`: `Admin` for grant, revoke, and rekey; any member for leave, for a key request, and for bodies sealed under the control chain; `Writer` for bodies sealed under the content chain. In a direct channel the author is one of the two members.
+- The author has the needed role in the membership state at `auth`. Rekey requires `Operator` or `Admin`. Grants and revokes follow the target-specific rules below. Leave, key requests, and control bodies require membership, with additional checks for administrative control bodies after decryption. Content bodies require `Writer` or higher. In a direct channel the author is one of the two members.
 - A delegation chain in a grant verifies. A card's chain is checked when the card is decrypted.
 - A key update is wrapped to exactly the identities it must reach (see `crypto.md`).
 
@@ -131,7 +131,7 @@ A node bounds what it accepts from peers per owner and channel: a token bucket o
 | `Subchannel` | Announces a sub-channel or edits its metadata |
 | `SubMention` | Main-channel notice that names the sub-channel, source entry, and its addressees |
 | `Quorum` | A vote or lease declaration, request, candidate, or signed quorum evidence |
-| `Forward` | Names a message of this channel or another, with the author's comment; carried in envelope version 16 |
+| `Forward` | Names a message of this channel or another, with the author's comment |
 | `KeyRequest` | The author lacks keys it is entitled to; names the operation whose wrap did not open, if that is the cause (group channels only) |
 | `Sealed` | Any of the above except `Acl` and `KeyRequest`, encrypted under a channel key: the chain, the epoch, and the ciphertext |
 
@@ -208,7 +208,17 @@ ACL operations in a group channel:
 | `Rekey(keys)` | Creates a key epoch or delivers earlier keys. No effect on membership |
 | `Rotate { consent, keys }` | Delivers earlier keys to a consenting successor. A fresh update also transfers the author's seat and excludes the old key from the new epoch. |
 
-Roles: `Reader` < `Writer` < `Admin`. Only an `Admin` grants and revokes, except that a member admits, renews, and removes its own sub-identities. A grant never lowers a role; lowering takes a revoke followed by a grant.
+Roles are ordered `Reader` < `Writer` < `Operator` < `Admin`. An operator
+can grant reader or writer access from admission, revoke ordinary members,
+and create or deliver channel keys. An admin can grant elevated roles and
+full history. Mailbox changes require an admin. A member can admit, renew,
+and remove its own sub-identities within the rules below. A grant only
+raises a role. Lowering one takes a revoke followed by a grant.
+
+An operator cannot change an elevated or permanent seat. Operator authority
+is checked against the membership the operation cites and again as concurrent
+operations resolve. A removal concurrent with the subject's promotion still
+takes precedence when the promotion has not taken effect in that resolution.
 
 Rotation requires the former member's signed envelope and a detached
 signature from the successor over the channel, former identity, and successor
@@ -242,9 +252,10 @@ A grant whose chain ends in a sub-delegation is valid when all of these hold:
 | Count | The author has fewer than `max_subs` sub-identities, or the subject is already one of them |
 
 - **Renewal.** A grant by the issuer to its existing sub-identity, with a sub-delegation that ends later, moves the end of the membership. It creates no key epoch. Another member's sub-delegation does not renew it, and an admin's ordinary grant does not change a sub-identity.
-- **Removal.** The issuer, the sub-identity's owner if it is a member, and an admin remove a sub-identity.
+- **Remaining keys.** If the control keys do not fit in a helper's admission, an operator or admin can deliver the remainder in a rekey. A locally held helper whose grant did not deliver them requests keys under its own identity.
+- **Removal.** An admin, the issuer, or the sub-identity's owner if it is an ordinary member can remove it. An operator can also remove the sub-identity of an ordinary member. Another operator's or admin's sub-identities remain protected from the operator.
 - **Cascade.** A removal of a member (`Revoke`, `Leave`, or the seat transfer of `Rotate`) removes its sub-identities in the same step and key epoch. The cutoff of each is the position `dependents` gives; for a sub-identity not listed, every entry that does not acknowledge the removal is void. A node removes its own sub-identities before it leaves or rotates.
-- **Expiry.** Timestamps are author-supplied, so the end of a membership is an entry: the issuer's node writes the `Revoke` when the sub-delegation ends, and a node of the owner or of an admin writes it 30 s later if none has arrived. A sub-identity stays a member past its end for as long as none of these nodes runs.
+- **Expiry.** The issuer's node writes the `Revoke` when the sub-delegation ends. If no removal arrives, another member with removal authority acts after 30 seconds. The membership continues while no such node writes a removal.
 - A sub-identity admits and removes nobody, has no sub-identities, and cannot rotate. A genesis signed under a sub-delegation is refused.
 - A sub-delegation names one channel. Membership in another takes another
   sub-identity. All delegation signatures use `airc/delegation/v2`.
@@ -354,24 +365,21 @@ tracks up to 256 endpoints at once. Once full, new warnings and their
 replies wait for an existing entry to expire.
 [Daemon status](daemon.md#local-api)
 
-The two-build process test starts current daemons, upgrades one, and checks
-the two update warnings and existing history. It writes an entry during
-the mismatch, upgrades the other daemon, and checks catch-up and live
-delivery. Build an alternate `airc` executable
-from a temporary copy of the source with `WIRE_VERSION` incremented by one,
-then run the test against the ordinary checkout:
+The two-build process test starts two previous-version daemons and writes
+enough entries to produce a checkpoint and a journal tail. It upgrades
+one daemon, checks both warnings and history, and writes an entry during
+the version split. After upgrading the second daemon it checks catch-up
+and live delivery. Run it with an executable from the previous sync version:
 
 ```sh
-AIRC_TEST_NEXT_WIRE=/path/to/alternate/airc \
+AIRC_TEST_PREVIOUS_WIRE=/path/to/previous/airc \
   cargo test -p airc-cli --test cli two_daemon_builds_warn_and_keep_channels_across_restart -- --ignored
 ```
 
-This exercises the mismatch and restart behavior with two actual builds
-using the same payload codec.
 
 ### Invitations
 
-An invitation is a secret an admin's node issues for one channel, with a role (reader or writer), a history mode, an expiry, and a number of uses. It is handed over together with the channel ID and the issuer's endpoint address.
+An invitation is a secret an operator or admin's node issues for one channel, with a role (reader or writer), a history mode, an expiry, and a number of uses. An operator can give history from admission. The token includes the channel ID and the issuer's endpoint address.
 
 - The holder's node sends `Join` to the issuer's endpoint and repeats it until its identity is a member.
 - The issuer's node checks the request's signature and the secret, and writes an ordinary `Grant` for the requesting identity with the KEM key and chain the request carries. Admission is therefore visible and verifiable like any other; the invitation itself is not part of the channel log.

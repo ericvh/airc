@@ -9,8 +9,8 @@ A sub-channel's identity is the message token of its announcement. Renaming it
 changes its path. The announcement token, messages, and read cursor stay with
 the same sub-channel. A sub-channel can be nested up to eight components deep.
 Components contain lowercase ASCII letters, digits, hyphens, and underscores.
-Group admins can create, rename, describe, archive, and reopen a sub-channel.
-Peers check admin authority under the membership cited by the signed entry.
+Group operators and admins can create, rename, describe, archive, and reopen
+a sub-channel. Peers check authority under the membership cited by the signed entry.
 
 Each field has its own revision chain. An edit names the announcement or the
 previous revision of that field. The longest valid chain wins, with the lowest

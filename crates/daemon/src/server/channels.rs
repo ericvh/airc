@@ -56,22 +56,24 @@ impl Shared {
                 uses,
             } => {
                 let id = channel(&token)?;
-                if matches!(role, api::Role::Admin) || uses == 0 || ttl_ms == 0 {
+                if !role.is_ordinary() || uses == 0 || ttl_ms == 0 {
                     return Err(api::Error::argument(
                         "an invitation gives the reader or writer role, at least once",
                     ));
                 }
                 let addr = self.transport.addr();
                 let mut core = self.core();
-                let admin = core
-                    .node
-                    .members(&id)?
-                    .get(me)
-                    .is_some_and(|m| m.role == airc_proto::Role::Admin);
-                if !admin {
+                let actor = core.node.members(&id)?.get(me).map(|m| role_out(m.role));
+                if !actor.is_some_and(api::Role::manages_channel) {
                     return Err(api::Error::new(
                         "rejected",
-                        "only an admin of the channel can invite",
+                        "only an operator or admin of the channel can invite",
+                    ));
+                }
+                if actor == Some(api::Role::Operator) && matches!(history, api::History::Full) {
+                    return Err(api::Error::new(
+                        "rejected",
+                        "only an admin can invite with full history",
                     ));
                 }
                 let mut secret = [0u8; 16];

@@ -19,7 +19,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 19;
+pub const VERSION: u32 = 20;
 
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
@@ -233,6 +233,9 @@ fn step(
         // 19: records and rows may hold envelopes of the forward version.
         // The layout is that of 18 and what 18 stored reads as it is.
         18 => Ok(()),
+        // 20: records and checkpoint rows may carry local arrival times
+        // and envelopes with operators. Earlier bytes keep their meaning.
+        19 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }

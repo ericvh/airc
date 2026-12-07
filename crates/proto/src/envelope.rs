@@ -3,24 +3,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::encoding::check_max;
 use crate::{
-    AclOp, Body, Chain, ChannelId, Error, IdemKey, MentionTarget, MsgId, Result, Signable, Signed,
-    limits,
+    AclOp, Body, Chain, ChannelId, Electorate, Error, IdemKey, MentionTarget, MsgId, QuorumOp,
+    Result, Role, Signable, Signed, limits,
 };
 
-/// Wire version of [`Envelope`], for every body but [`Body::Forward`].
-pub const PROTOCOL_VERSION: u8 = 15;
+/// Version written by this build, including the operator role and KEM confirmation.
+pub const PROTOCOL_VERSION: u8 = 17;
 
-/// Wire version of an [`Envelope`] that carries a [`Body::Forward`]. A
-/// build that reads only [`PROTOCOL_VERSION`] refuses such an entry and
-/// misses that forward alone, as a gap in the author's content.
+/// First version whose authors must confirm the KEM key recorded for them.
+pub const KEM_CONFIRMATION_VERSION: u8 = 17;
+
+/// First envelope version supporting Operators and checking sub-grant authority on admission.
+pub const OPERATOR_ENVELOPE_VERSION: u8 = 17;
+
+/// Historical envelope version reserved for [`Body::Forward`].
 pub const FORWARD_VERSION: u8 = 16;
 
+/// Historical version for earlier bodies other than forwards.
+pub const LEGACY_ENVELOPE_VERSION: u8 = 15;
+
 /// Highest envelope version this build can open.
-pub const MAX_ENVELOPE_VERSION: u8 = if PROTOCOL_VERSION > FORWARD_VERSION {
-    PROTOCOL_VERSION
-} else {
-    FORWARD_VERSION
-};
+pub const MAX_ENVELOPE_VERSION: u8 = PROTOCOL_VERSION;
 
 /// One entry in an author's log of one channel.
 ///
@@ -29,8 +32,7 @@ pub const MAX_ENVELOPE_VERSION: u8 = if PROTOCOL_VERSION > FORWARD_VERSION {
 /// logs of different authors into a causal graph.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Envelope {
-    /// [`FORWARD_VERSION`] for a forward, else [`PROTOCOL_VERSION`]: the
-    /// version of the body, which [`Body::version`] tells.
+    /// Format version of the signed content.
     pub version: u8,
     /// Channel the entry belongs to.
     pub channel: ChannelId,
@@ -94,7 +96,7 @@ impl Signable for Envelope {
     }
 
     fn validate(&self, registry: &Registry) -> Result<()> {
-        if !matches!(self.version, PROTOCOL_VERSION | FORWARD_VERSION) {
+        if !Self::supports_version(self.version) {
             return Err(Error::Invalid("unsupported envelope version"));
         }
         let suite = self.channel.suite();
@@ -176,6 +178,14 @@ impl Signable for Envelope {
 }
 
 impl Envelope {
+    /// Whether this build can read an envelope of this version.
+    pub const fn supports_version(version: u8) -> bool {
+        matches!(
+            version,
+            LEGACY_ENVELOPE_VERSION | FORWARD_VERSION | PROTOCOL_VERSION
+        )
+    }
+
     /// Reads a newer version from the first byte of the canonical payload.
     /// The version is a header observation before envelope verification.
     pub fn newer_version(signed: &Signed<Self>) -> Option<u8> {
@@ -211,11 +221,22 @@ impl Envelope {
         }
     }
 
-    /// Checks that `body`, the envelope's body or its decryption, is of the
-    /// envelope's version: a forward of [`FORWARD_VERSION`], every other
-    /// body of [`PROTOCOL_VERSION`].
+    /// Checks whether this version can contain the body or its decryption.
     pub fn opened(&self, body: &Body) -> Result<()> {
-        if body.version() == self.version {
+        let legal = match self.version {
+            PROTOCOL_VERSION => true,
+            FORWARD_VERSION => matches!(body, Body::Forward { .. }),
+            LEGACY_ENVELOPE_VERSION => match body {
+                Body::Forward { .. } => false,
+                Body::Acl(AclOp::Grant(grant)) => grant.role != Role::Operator,
+                Body::Quorum(QuorumOp::Declare { declaration, .. }) => {
+                    declaration.electorate != Electorate::Role(Role::Operator)
+                }
+                _ => true,
+            },
+            _ => false,
+        };
+        if legal {
             Ok(())
         } else {
             Err(Error::Invalid("body is not of the envelope version"))

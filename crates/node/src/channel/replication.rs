@@ -307,6 +307,7 @@ mod tests {
                 Entry {
                     signed: Some(signed),
                     envelope,
+                    arrived_ms: None,
                 },
             );
         }
