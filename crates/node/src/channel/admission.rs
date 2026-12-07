@@ -271,6 +271,22 @@ impl Channel {
                         .map(|d| (d.identity.clone(), d.through_seq))
                         .collect(),
                 },
+                AclOp::Demote {
+                    subject,
+                    admission,
+                    role,
+                    through_seq,
+                    dependents,
+                } => Op::Demote {
+                    subject: subject.clone(),
+                    admission: admission.clone(),
+                    role: *role,
+                    through: *through_seq,
+                    dependents: dependents
+                        .iter()
+                        .map(|d| (d.identity.clone(), d.through_seq))
+                        .collect(),
+                },
                 AclOp::Leave => Op::Leave,
                 AclOp::Mailbox {
                     transport,
@@ -495,6 +511,22 @@ impl Channel {
             .map(|member| member.role);
         let needed = match &envelope.body {
             Body::Acl(AclOp::Create(..)) => return Ok(()),
+            Body::Acl(AclOp::Demote {
+                subject,
+                admission,
+                role: lower,
+                dependents,
+                ..
+            }) => {
+                if !role.is_some_and(|actor| state.may_demote(actor, subject, admission, *lower))
+                    || !state
+                        .demoted_helpers(subject, *lower)
+                        .eq(dependents.iter().map(|d| &d.identity))
+                {
+                    return Err(Reject::Role);
+                }
+                Role::Operator
+            }
             Body::Acl(AclOp::Grant(grant))
                 if let Some(issuer) = sub_issuer
                     && (envelope.version >= airc_proto::OPERATOR_ENVELOPE_VERSION

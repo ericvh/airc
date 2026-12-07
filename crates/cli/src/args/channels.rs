@@ -129,6 +129,21 @@ pub(crate) enum ChannelCommand {
         #[command(flatten)]
         idem: Idem,
     },
+    /// Lower a member's role in place. Helpers stay admitted and their roles are capped at the new role.
+    Demote {
+        /// Channel token or name.
+        channel: String,
+        /// Identity key of the member.
+        identity: String,
+        /// New role to give.
+        #[arg(long, value_enum)]
+        role: RoleArg,
+        /// Expected current role, as shown by 'airc channel members'.
+        #[arg(long, value_enum)]
+        previous: RoleArg,
+        #[command(flatten)]
+        idem: Idem,
+    },
     /// Remove a member. Later content is encrypted under new keys.
     Revoke {
         /// Channel token or name.

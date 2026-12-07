@@ -5,7 +5,7 @@ use airc_daemon::api::Request;
 use crate::attachment::{self, Destination};
 use crate::composer;
 use crate::daemon::{Anchor, Query, Stream, Target, WriteResult};
-use crate::dialog::{Content, DialogAction, ForwardForm};
+use crate::dialog::{Content, DialogAction, ForwardForm, GrantForm};
 use crate::discovery::FinderAction;
 use crate::later::LaterAction;
 use crate::message;
@@ -196,6 +196,20 @@ impl Chat {
                         identity,
                         name,
                     });
+                }
+            }
+            Action::Info(InfoAction::ChangeRole {
+                member,
+                actor,
+                name,
+            }) => {
+                if let Some(stream) = &self.app.stream {
+                    self.app.open(Content::Grant(GrantForm::for_member(
+                        stream.channel.clone(),
+                        actor,
+                        member,
+                        name,
+                    )));
                 }
             }
             Action::Info(InfoAction::Direct(identity, name)) => self.direct(identity, Some(name)),

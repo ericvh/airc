@@ -150,6 +150,21 @@ pub enum Request {
         #[serde(default)]
         idem: Option<String>,
     },
+    /// Changes a current member's role in place. Result: [`Written`].
+    ChannelChangeMemberRole {
+        /// The channel.
+        channel: String,
+        /// Identity of the selected member.
+        identity: String,
+        /// New role to grant.
+        role: Role,
+        /// For demotion, the member's expected current role. Omit for promotion.
+        #[serde(default)]
+        previous: Option<Role>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
     /// Transfers this identity's membership to a consenting replacement.
     /// Result: [`Written`].
     ChannelRotate {

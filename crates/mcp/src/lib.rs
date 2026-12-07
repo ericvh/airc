@@ -515,5 +515,19 @@ mod tests {
                 .to_string()
                 .contains("writer")
         );
+        let change = listed
+            .iter()
+            .find(|tool| tool["name"] == "change_member_role")
+            .unwrap();
+        assert_eq!(
+            change["inputSchema"]["required"],
+            json!(["channel", "identity", "role"])
+        );
+        assert!(
+            change["inputSchema"]["properties"]["previous"]["enum"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("writer"))
+        );
     }
 }

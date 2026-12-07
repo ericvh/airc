@@ -53,6 +53,7 @@ operation_results! {
     "channel_members" => "{members: [Member]}" [Member],
     "channel_direct" => Channel,
     "channel_grant" => Written,
+    "channel_change_member_role" => Written,
     "channel_rotate" => Written,
     "channel_request_keys" => Written,
     "channel_revoke" => Written,

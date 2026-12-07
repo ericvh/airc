@@ -27,13 +27,14 @@ peer uses an incompatible wire format.
 
 ## Consequences
 
-Journal 21 migrates SQLite versions 17–20. Older pre-release journals
+Journal 22 migrates SQLite versions 17–21. Older pre-release journals
 predate the supported migration baseline and are refused.
 Keys upgrade to version 2, state to 3, and desktop settings through 6.
 Sub-identity, profile, and daemon settings files still use their initial
-formats. Envelope 17 writes all new entries and reads version 15 history
-and version 16 forwards. The sync notice only reaches builds that
-understand it. Older peers need the release channel to learn to upgrade.
+formats. Envelope 18 adds [in-place demotion](0030-in-place-role-demotion.md).
+Other entries use envelope 17. Readers keep support for version 15 history
+and version 16 forwards. The sync notice reaches builds that understand it.
+Older peers need the release channel to learn to upgrade.
 
 ## Verification
 

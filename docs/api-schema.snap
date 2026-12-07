@@ -12,6 +12,7 @@ source: crates/cli/tests/cli/output.rs
     "card_list": "{cards: [Card]}",
     "card_set": "Written",
     "changes": "Changes",
+    "channel_change_member_role": "Written",
     "channel_create": "Channel",
     "channel_direct": "Channel",
     "channel_grant": "Written",
@@ -619,6 +620,54 @@ source: crates/cli/tests/cli/output.rs
           "contact",
           "role",
           "history"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Changes a current member's role in place. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "identity": {
+            "description": "Identity of the selected member.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_change_member_role",
+            "type": "string"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Role"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For demotion, the member's expected current role. Omit for promotion."
+          },
+          "role": {
+            "$ref": "#/$defs/Role",
+            "description": "New role to grant."
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "identity",
+          "role"
         ],
         "type": "object"
       },

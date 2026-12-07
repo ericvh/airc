@@ -457,14 +457,11 @@ impl Channel {
             return Some(Role::Writer);
         }
         self.acl
-            .state_at(&envelope.auth)
-            .members
-            .get(&envelope.author)
-            .map(|member| member.role)
+            .author_role(&envelope.author, envelope.seq, &envelope.auth)
     }
 
     /// Whether a held entry currently counts. Validity can be withdrawn by a
-    /// later revoke or fork proof.
+    /// later revoke, demotion, or fork proof.
     pub fn is_valid(&mut self, id: &MsgId) -> bool {
         let Some(entry) = self.entries.get(id) else {
             return false;
@@ -504,9 +501,14 @@ impl Channel {
         {
             return false;
         }
-        !is_cut(current.cutoffs.get(&envelope.author), envelope.seq, |r| {
-            self.acl.covers(&envelope.auth, r)
-        })
+        let acknowledges = |r: &MsgId| self.acl.covers(&envelope.auth, r);
+        !is_cut(
+            current.cutoffs.get(&envelope.author),
+            envelope.seq,
+            acknowledges,
+        ) && current
+            .role_limit(&envelope.author, envelope.seq, acknowledges)
+            .is_none_or(|limit| limit >= needed)
     }
 
     /// IDs of every valid entry.

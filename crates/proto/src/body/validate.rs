@@ -4,7 +4,32 @@ use crate::encoding::check_max;
 use crate::{ChannelId, Error, MentionTarget, Result, TransportKind, limits};
 use airc_crypto::{PublicKey, Registry};
 
-use super::{AclOp, AvatarFormat, Body, ContractOp, check_ref};
+use super::{AclOp, AvatarFormat, Body, ContractOp, Dependent, check_ref};
+
+fn check_acl_subject(
+    subject: &PublicKey,
+    dependents: &[Dependent],
+    suite: airc_crypto::SuiteId,
+) -> Result<()> {
+    if subject.suite != suite || dependents.iter().any(|d| d.identity.suite != suite) {
+        return Err(Error::Invalid(
+            "revoke or demote subject uses another suite",
+        ));
+    }
+    check_max(
+        "dependents",
+        usize::from(limits::MAX_SUBS),
+        dependents.len(),
+    )?;
+    if !dependents.is_sorted_by(|a, b| a.identity < b.identity)
+        || dependents.iter().any(|d| d.identity == *subject)
+    {
+        return Err(Error::Invalid(
+            "dependents are not strictly ascending and distinct from the subject",
+        ));
+    }
+    Ok(())
+}
 
 fn check_name(what: &'static str, name: &str) -> Result<()> {
     if name.is_empty() {
@@ -168,25 +193,22 @@ impl Body {
                         dependents,
                         ..
                     } => {
-                        if subject.suite != suite
-                            || dependents.iter().any(|d| d.identity.suite != suite)
-                        {
-                            return Err(Error::Invalid("revoke subject uses another suite"));
-                        }
-                        check_max(
-                            "dependents",
-                            usize::from(limits::MAX_SUBS),
-                            dependents.len(),
-                        )?;
-                        if !dependents.is_sorted_by(|a, b| a.identity < b.identity)
-                            || dependents.iter().any(|d| d.identity == *subject)
-                        {
-                            return Err(Error::Invalid(
-                                "dependents are not strictly ascending and distinct from the subject",
-                            ));
-                        }
+                        check_acl_subject(subject, dependents, suite)?;
                         if !keys.fresh {
                             return Err(Error::Invalid("revoke must create an epoch"));
+                        }
+                    }
+                    AclOp::Demote {
+                        subject,
+                        admission,
+                        role,
+                        dependents,
+                        ..
+                    } => {
+                        check_acl_subject(subject, dependents, suite)?;
+                        check_ref(admission, suite)?;
+                        if subject == author || *role == crate::Role::Admin {
+                            return Err(Error::Invalid("invalid role demotion"));
                         }
                     }
                     AclOp::Mailbox {

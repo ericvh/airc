@@ -20,7 +20,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 21;
+pub const VERSION: u32 = 22;
 
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
@@ -240,6 +240,8 @@ fn step(
         // 21 adds records for verified owner histories. Drivers still read
         // version 4 checkpoints and encode version 5 at the next checkpoint.
         20 => Ok(()),
+        // 22 admits demotion envelopes and the appended checkpoint ACL operation.
+        21 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }

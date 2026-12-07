@@ -16,7 +16,7 @@ values. An admin grants the role. Genesis sets no operator count limit.
 
 | Authority | Operator scope |
 |---|---|
-| Admission | Invite, admit, and adjust `Reader` and `Writer` through revoke and grant. History starts at the grant. An admin can extend that history later |
+| Admission | Invite, admit, and adjust `Reader` and `Writer`. History starts at admission. An admin can extend that history later. [In-place demotion](0030-in-place-role-demotion.md) defines how roles are lowered |
 | Removal | Remove ordinary members and their helpers, and remove the operator's own expired helpers. Elevated and permanent seats and other elevated members' helpers stay protected |
 | Keys | Issue `Rekey` after a removal or leave, and respond to key requests |
 | Sub-channels | Create, rename, describe, archive, and reopen |

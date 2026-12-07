@@ -407,7 +407,10 @@ fn a_forward_names_its_original_and_reveals_it_only_to_readers_of_its_channel() 
         .into_iter()
         .find(|item| item.id == sent)
         .unwrap();
-    assert_eq!(received.envelope.version, airc_proto::PROTOCOL_VERSION);
+    assert_eq!(
+        received.envelope.version,
+        airc_proto::OPERATOR_ENVELOPE_VERSION
+    );
     assert_eq!(
         received.body,
         Body::Forward {

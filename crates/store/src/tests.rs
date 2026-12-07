@@ -88,7 +88,7 @@ fn an_older_database_is_upgraded_once_and_a_copy_is_kept() {
     );
 }
 
-/// The database layout shared by versions 18 through 20.
+/// The database layout shared by versions 18 through 21.
 fn version_with_rows(
     path: &Path,
     version: u32,
@@ -143,7 +143,7 @@ fn version_with_rows(
 #[test]
 fn databases_with_rows_are_read_as_they_were() {
     let dir = tempfile::tempdir().unwrap();
-    for version in [18, 20] {
+    for version in [18, 20, 21] {
         let path = dir.path().join(format!("from-{version}.db"));
         version_with_rows(
             &path,

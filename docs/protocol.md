@@ -7,11 +7,11 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- New envelopes use version 17. Verification also reads version 15 for
-  earlier bodies and version 16 for earlier forwards. Once a sealed body
-  opens, its type is checked against the signed envelope version. Version 17
-  adds the operator role and identifies authors that follow the KEM
-  confirmation rule. [Envelope validation](../crates/proto/src/envelope.rs)
+- In-place demotions use envelope 18. Other new envelopes use version 17,
+  which added operators and KEM confirmation. Verification also reads older
+  bodies in version 15 and forwards in version 16. A sealed body's type is
+  checked against its signed version after decryption.
+  [Envelope validation](../crates/proto/src/envelope.rs)
 - Sync version 8 is the first byte of each sync datagram. Other sync
   versions are refused. [Version notices](#version-notices) have separate
   fixed framing. (stateless)
@@ -206,6 +206,7 @@ ACL operations in a group channel:
 |---|---|
 | `Create(genesis, keys)` | The creator's entry 0, with the first key epoch. The creator is `Admin`. Each observer named in the genesis is a `Reader` with full history. Neither can be removed or leave. |
 | `Grant { subject, chain, role, history, kem_key, keys }` | Admits the subject with a new key epoch, or raises its role or history access |
+| `Demote { subject, admission, role, through_seq, dependents }` | Lowers the member's role and any higher helper roles. The same admissions and epoch keys continue to apply |
 | `Revoke { subject, through_seq, dependents, keys }` | Removes the subject and its sub-identities, with a new key epoch. `dependents` lists each sub-identity with the last position of its log that the revoker accepts, sorted by identity |
 | `Leave` | Removes the author |
 | `Rekey(keys)` | Creates a key epoch or delivers earlier keys. No effect on membership |
@@ -216,7 +217,7 @@ can grant reader or writer access from admission, revoke ordinary members,
 and create or deliver channel keys. An admin can grant elevated roles and
 full history. Mailbox changes require an admin. A member can admit, renew,
 and remove its own sub-identities within the rules below. A grant only
-raises a role. Lowering one takes a revoke followed by a grant.
+raises a role. A demotion lowers an existing non-permanent member's role.
 
 An operator cannot change an elevated or permanent seat. Operator authority
 is checked against the membership the operation cites and again as concurrent
@@ -232,6 +233,19 @@ to that owner for later delegations.
 The next epoch grants the successor the seat's existing role, history policy,
 and permanence. The cutoff for the former identity is the rotation's own
 log position.
+
+### Demotion
+
+An admin can demote another non-permanent member. An operator can demote an
+ordinary non-permanent member. The signed entry names the current admission
+and the last accepted log position for the member and each affected helper.
+The sorted helper list includes exactly the admitted helpers above the lower
+role in the cited membership. Each of those roles is lowered to the new role.
+
+Entries within a cutoff retain their earlier authority. Beyond it, ACL
+operations must cite the demotion. Other entries that cite the old membership
+are evaluated at most at the lower role. Restoring the role takes a grant
+that acknowledges the demotion. [Demotion decision](adr/0030-in-place-role-demotion.md)
 
 ### Removal
 

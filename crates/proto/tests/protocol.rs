@@ -1342,6 +1342,44 @@ fn the_operator_role_keeps_earlier_permission_bytes_and_has_its_own_rank() {
 }
 
 #[test]
+fn demotions_use_version_18_and_keep_earlier_envelopes_compatible() {
+    let registry = registry();
+    let (secret, alice) = key(Classic::ID, "alice");
+    let (_, bob) = key(Classic::ID, "bob");
+    let channel = group(&alice);
+    let mut demotion = entry(
+        &channel,
+        &alice,
+        Body::Acl(AclOp::Demote {
+            subject: bob,
+            admission: MsgId(channel.digest().clone()),
+            role: Role::Reader,
+            through_seq: Some(2),
+            dependents: Vec::new(),
+        }),
+    );
+    assert_eq!(demotion.version, 18);
+    let signed = demotion.seal(&secret, &registry).unwrap();
+    assert_eq!(
+        Envelope::open(&signed, &registry).unwrap().envelope,
+        demotion
+    );
+    demotion.version = 17;
+    assert_eq!(
+        invalid(demotion.seal(&secret, &registry)),
+        "body is not of the envelope version"
+    );
+    let mut genesis = entry(&channel, &alice, create(&alice, 0));
+    assert_eq!(genesis.version, 17);
+    genesis.seal(&secret, &registry).unwrap();
+    genesis.version = 18;
+    assert_eq!(
+        invalid(genesis.seal(&secret, &registry)),
+        "body is not of the envelope version"
+    );
+}
+
+#[test]
 fn legacy_forwards_and_chat_keep_their_versions() {
     let registry = registry();
     let (secret, alice) = key(Classic::ID, "alice");
@@ -1356,8 +1394,8 @@ fn legacy_forwards_and_chat_keep_their_versions() {
         content: Content::text("plain"),
         reply_to: None,
     };
-    assert_eq!(forward.version(), PROTOCOL_VERSION);
-    assert_eq!(chat.version(), PROTOCOL_VERSION);
+    assert_eq!(forward.version(), airc_proto::OPERATOR_ENVELOPE_VERSION);
+    assert_eq!(chat.version(), airc_proto::OPERATOR_ENVELOPE_VERSION);
     assert!(!forward.is_control());
     assert_eq!(forward.content(), Some(&Content::text("look at this")));
 
@@ -1383,7 +1421,7 @@ fn legacy_forwards_and_chat_keep_their_versions() {
     );
 
     envelope.opened(&chat).unwrap();
-    envelope.version = PROTOCOL_VERSION;
+    envelope.version = airc_proto::OPERATOR_ENVELOPE_VERSION;
     envelope.opened(&forward).unwrap();
 
     // Future versions are refused before interpreting their payload.

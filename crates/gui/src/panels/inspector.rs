@@ -32,12 +32,18 @@ struct InfoRow {
     full: String,
     remove: Option<String>,
     copy: Option<String>,
+    administration: Administration,
     /// The member a row describes, for its avatar, its display name, and
     /// its status emoji.
     person: Option<(String, Option<String>, Option<String>)>,
     /// The identity a click on the title opens the direct channel with.
     /// Without one the click shows the row's details.
     direct: Option<String>,
+}
+
+enum Administration {
+    None,
+    ChangeRole { member: Member, actor: api::Role },
 }
 
 impl Default for Inspector {
@@ -53,6 +59,11 @@ pub(crate) enum InfoAction {
     Close,
     Tab(Detail),
     Remove(String, String),
+    ChangeRole {
+        member: Member,
+        actor: api::Role,
+        name: String,
+    },
     Inspect(String, String),
     /// Open the direct channel with an identity, shown under a name.
     Direct(String, String),
@@ -67,13 +78,13 @@ impl Inspector {
         details: Option<&Details>,
         names: &HashMap<String, String>,
     ) {
+        let actor = group.and_then(|group| group.members.iter().find(|member| member.me));
         self.rows = match self.tab {
             Detail::Members => {
                 let Some(group) = group else {
                     self.rows.clear();
                     return;
                 };
-                let actor = group.members.iter().find(|member| member.me);
                 let statuses: HashMap<_, _> = group
                     .statuses
                     .iter()
@@ -87,6 +98,9 @@ impl Inspector {
                             m,
                             names,
                             actor.is_some_and(|actor| may_remove_member(actor, m, &group.members)),
+                            actor
+                                .filter(|actor| may_change_role(actor, m))
+                                .map(|actor| actor.role),
                             statuses.get(m.identity.as_str()).copied(),
                         )
                     })
@@ -109,7 +123,13 @@ impl Inspector {
         };
     }
 
-    pub fn show(&self, ui: &mut Ui, loading: bool, error: Option<&str>) -> Option<InfoAction> {
+    pub fn show(
+        &self,
+        ui: &mut Ui,
+        loading: bool,
+        error: Option<&str>,
+        online: bool,
+    ) -> Option<InfoAction> {
         let mut action = None;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Channel details").size(15.0).strong());
@@ -246,6 +266,18 @@ impl Inspector {
                                             ui.ctx().copy_text(key.clone());
                                             ui.close();
                                         }
+                                        if online
+                                            && let Administration::ChangeRole { member, actor } =
+                                                &row.administration
+                                            && ui.button("Change role…").clicked()
+                                        {
+                                            action = Some(InfoAction::ChangeRole {
+                                                member: member.clone(),
+                                                actor: *actor,
+                                                name: row.title.clone(),
+                                            });
+                                            ui.close();
+                                        }
                                         if let Some(identity) = &row.remove
                                             && ui.button("Remove member…").clicked()
                                         {
@@ -286,10 +318,21 @@ fn may_remove_member(actor: &Member, member: &Member, members: &[Member]) -> boo
     }
 }
 
+fn may_change_role(actor: &Member, member: &Member) -> bool {
+    !member.me
+        && member.issuer.is_none()
+        && match actor.role {
+            api::Role::Admin => !member.permanent || member.role != api::Role::Admin,
+            api::Role::Operator => !member.permanent && member.role.is_ordinary(),
+            _ => false,
+        }
+}
+
 fn member_row(
     member: &Member,
     names: &HashMap<String, String>,
     may_remove: bool,
+    change_role: Option<api::Role>,
     status: Option<&api::StatusText>,
 ) -> InfoRow {
     let title = name(names, &member.identity);
@@ -326,6 +369,12 @@ fn member_row(
         ),
         remove: (may_remove && !member.me && !member.permanent).then(|| member.identity.clone()),
         copy: Some(member.identity.clone()),
+        administration: change_role.map_or(Administration::None, |actor| {
+            Administration::ChangeRole {
+                member: member.clone(),
+                actor,
+            }
+        }),
         person: Some((
             member.identity.clone(),
             names.get(&member.identity).cloned(),
@@ -367,6 +416,7 @@ fn task_row(task: &Task) -> InfoRow {
         summary: format!("{status} · {} updates", task.progress),
         full,
         copy: None,
+        administration: Administration::None,
         person: None,
         direct: None,
         remove: None,
@@ -391,6 +441,7 @@ fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoR
         ),
         remove: None,
         copy: None,
+        administration: Administration::None,
         person: None,
         direct: None,
     }];
@@ -429,6 +480,7 @@ fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoR
             full,
             remove: None,
             copy: None,
+            administration: Administration::None,
             person: None,
             direct: None,
         });
@@ -474,6 +526,7 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
         summary: state.to_owned(),
         full,
         copy: None,
+        administration: Administration::None,
         person: None,
         direct: None,
         remove: None,
@@ -488,6 +541,7 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
             theme::time(lease.deadline_ms, "%Y-%m-%d %H:%M:%S UTC")
         ),
         copy: None,
+        administration: Administration::None,
         person: None,
         direct: None,
         remove: None,

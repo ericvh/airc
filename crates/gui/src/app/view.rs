@@ -6,7 +6,7 @@ use egui::{Align, Context, Id, Layout, Panel, RichText, Ui};
 use crate::attachment::Destination;
 use crate::composer;
 use crate::daemon::{Anchor, Detail, Stream};
-use crate::dialog::{Content, InviteForm, SubEdit};
+use crate::dialog::{Content, GrantForm, InviteForm, SubEdit};
 use crate::icons::Icon;
 use crate::identifiers;
 use crate::message;
@@ -417,7 +417,7 @@ impl Chat {
                 self.app.detail_error.as_deref(),
             ),
         };
-        if let Some(action) = self.app.inspector.show(ui, loading, error) {
+        if let Some(action) = self.app.inspector.show(ui, loading, error, self.app.online) {
             actions.push(Action::Info(action));
         }
     }
@@ -720,12 +720,20 @@ impl Chat {
                                     // an accessibility client.
                                     true,
                                     |ui| {
-                                        if role.is_some_and(Role::manages_channel) {
+                                        if let Some(role) =
+                                            role.filter(|role| role.manages_channel())
+                                        {
+                                            if ui.button("Grant access…").clicked() {
+                                                actions.push(Action::Dialog(Content::Grant(
+                                                    GrantForm::new(stream.channel.clone(), role),
+                                                )));
+                                                ui.close();
+                                            }
                                             if ui.button("Invite participants…").clicked() {
                                                 actions.push(Action::Dialog(Content::Invite(
                                                     InviteForm::new(
                                                         stream.channel.clone(),
-                                                        role == Some(Role::Admin),
+                                                        role == Role::Admin,
                                                     ),
                                                 )));
                                                 ui.close();

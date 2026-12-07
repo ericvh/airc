@@ -22,7 +22,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, and endpoint keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 21 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, and pinned owner histories. A checkpoint replaces an earlier portion of the journal: the replica state, compressed with zstd, and one row per held entry, of which a checkpoint writes only the rows that changed. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 22 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, and pinned owner histories. A checkpoint replaces an earlier portion of the journal: the replica state, compressed with zstd, and one row per held entry, of which a checkpoint writes only the rows that changed. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
 | `state.json` | Format version 3. Peer addresses, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
@@ -318,6 +318,7 @@ shapes used by JSON clients.
 | `channel list`, `channel members CHANNEL` | Inspect |
 | `channel direct IDENTITY` | Open the direct channel with a member of a channel you are in |
 | `channel grant CHANNEL CONTACT [--role reader\|writer\|operator\|admin] [--history new\|full]` | Admit, or raise role or history access. An operator can grant ordinary roles with history from admission |
+| `channel demote CHANNEL IDENTITY --role ROLE --previous ROLE` | Lower a member’s role in place and cap helper roles at the new role |
 | `channel revoke CHANNEL IDENTITY`, `channel leave CHANNEL` | Remove a member; leave |
 | `channel request-keys CHANNEL` | Ask the operators and admins to deliver the channel keys again |
 | `mailbox run --channel CHANNEL [--peer ADDR]` | Run a keyless mailbox in a dedicated state directory |
@@ -527,7 +528,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `peer_not_found` | No enabled address lookup found a route | Yes |
 | `unknown_channel` | No tracked channel matches, or the channel is outside the acting helper's scope | No |
 | `ambiguous_channel` | Several tracked channels have the name; the message lists their tokens | No |
-| `rejected` | The channel's rules refuse the entry: not a member, role too low, forked log | No |
+| `rejected` | The channel's rules refuse the entry, or a requested role change no longer matches the active membership or revocation | No |
 | `usage` | The command line is malformed (exit status 2) | No |
 | `skill_conflict` | An existing skill file differs from the bundled copy | No |
 | `skill_install` | The project skill directory or file could not be created or read | No |
@@ -578,6 +579,9 @@ asynchronous functions for single requests.
 
 `airc schema` prints the operation names, request fields, and result shapes
 for this build. The repository keeps an [API schema snapshot](api-schema.snap).
+`channel_change_member_role` changes the role of a current member. For
+demotion, pass the expected role in `previous`. It writes one demotion,
+keeps helpers admitted, and lowers helper roles that exceed the new role.
 `changes`, `message_read`, `message_wait`, `message_fetch`, and
 `attachment_get` cap waits at 300,000 ms.
 A trusted request line may carry `as`, the identity to act as. A trusted

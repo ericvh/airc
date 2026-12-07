@@ -7,8 +7,11 @@ use crate::{
     Result, Role, Signable, Signed, limits,
 };
 
-/// Version written by this build, including the operator role and KEM confirmation.
-pub const PROTOCOL_VERSION: u8 = 17;
+/// Latest envelope version written by this build.
+pub const PROTOCOL_VERSION: u8 = 18;
+
+/// Envelope version reserved for in-place role demotions.
+pub const DEMOTION_ENVELOPE_VERSION: u8 = 18;
 
 /// First version whose authors must confirm the KEM key recorded for them.
 pub const KEM_CONFIRMATION_VERSION: u8 = 17;
@@ -182,7 +185,10 @@ impl Envelope {
     pub const fn supports_version(version: u8) -> bool {
         matches!(
             version,
-            LEGACY_ENVELOPE_VERSION | FORWARD_VERSION | PROTOCOL_VERSION
+            LEGACY_ENVELOPE_VERSION
+                | FORWARD_VERSION
+                | OPERATOR_ENVELOPE_VERSION
+                | DEMOTION_ENVELOPE_VERSION
         )
     }
 
@@ -224,10 +230,11 @@ impl Envelope {
     /// Checks whether this version can contain the body or its decryption.
     pub fn opened(&self, body: &Body) -> Result<()> {
         let legal = match self.version {
-            PROTOCOL_VERSION => true,
+            DEMOTION_ENVELOPE_VERSION => matches!(body, Body::Acl(AclOp::Demote { .. })),
+            OPERATOR_ENVELOPE_VERSION => !matches!(body, Body::Acl(AclOp::Demote { .. })),
             FORWARD_VERSION => matches!(body, Body::Forward { .. }),
             LEGACY_ENVELOPE_VERSION => match body {
-                Body::Forward { .. } => false,
+                Body::Forward { .. } | Body::Acl(AclOp::Demote { .. }) => false,
                 Body::Acl(AclOp::Grant(grant)) => grant.role != Role::Operator,
                 Body::Quorum(QuorumOp::Declare { declaration, .. }) => {
                     declaration.electorate != Electorate::Role(Role::Operator)

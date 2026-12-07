@@ -50,7 +50,9 @@ impl Channel {
         let mut expected: BTreeSet<&PublicKey> = state.members.keys().collect();
         let exact = match op {
             // Checked without state: the creator and every observer.
-            AclOp::Create(..) | AclOp::Leave | AclOp::Mailbox { .. } => return Ok(()),
+            AclOp::Create(..) | AclOp::Leave | AclOp::Mailbox { .. } | AclOp::Demote { .. } => {
+                return Ok(());
+            }
             AclOp::Grant(grant) if expected.contains(&grant.subject) => {
                 // An existing member receives earlier keys only.
                 expected = BTreeSet::from([&grant.subject]);

@@ -209,6 +209,7 @@ fn the_server_follows_the_protocol() {
             "join",
             "grant",
             "revoke",
+            "change_member_role",
             "leave",
             "request",
             "progress",

@@ -5,6 +5,9 @@ use crate::daemon::Stream;
 use crate::message::Details;
 use crate::theme::{self, ERROR, caption, primary, time};
 
+mod administration;
+pub(crate) use administration::GrantForm;
+
 pub(crate) struct Dialog {
     pub content: Content,
     pub error: Option<String>,
@@ -23,6 +26,7 @@ pub(crate) enum Content {
     },
     Invite(InviteForm),
     Invitation(Invite),
+    Grant(GrantForm),
     NewDirect {
         contact: String,
         text: String,
@@ -114,6 +118,7 @@ impl Content {
             Self::Join { .. } => "Join a channel",
             Self::Invite(_) => "Invite participants",
             Self::Invitation(_) => "Invitation ready",
+            Self::Grant(form) => form.title(),
             Self::NewDirect { .. } => "New direct message",
             Self::CreateSub { .. } => "Create a sub-channel",
             Self::EditSub { kind, .. } => match kind {
@@ -481,6 +486,7 @@ impl Dialog {
                 ui.add_space(8.0);
                 return None;
             }
+            Content::Grant(form) => form.show(ui, focus),
             Content::NewDirect { contact, text } => {
                 field(ui, "Recipient contact token", contact, "contact:…", focus);
                 ui.label("Message");
@@ -736,6 +742,8 @@ impl Retry {
         let mut sent = request.clone();
         let key = match &mut sent {
             Request::ChannelCreate { idem, .. }
+            | Request::ChannelGrant { idem, .. }
+            | Request::ChannelChangeMemberRole { idem, .. }
             | Request::ChannelRevoke { idem, .. }
             | Request::SubchannelCreate { idem, .. }
             | Request::SubchannelRename { idem, .. }

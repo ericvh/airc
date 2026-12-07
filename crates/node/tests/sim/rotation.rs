@@ -1,4 +1,5 @@
 use super::*;
+use airc_node::{MemberRoleChange, MemberRoleUpdate};
 
 #[test]
 fn a_delegated_member_can_rotate_only_to_a_key_authorized_by_its_owner() {
@@ -85,6 +86,73 @@ fn a_delegated_member_can_rotate_only_to_a_key_authorized_by_its_owner() {
     assert_eq!(
         world.chats(&c, &successor, &channel),
         ["former history", "successor message"]
+    );
+
+    let update = |role, change| MemberRoleUpdate {
+        subject: &successor,
+        role,
+        change,
+    };
+    let node = world.node(&a);
+    node.change_member_role(
+        &owner,
+        &channel,
+        update(Role::Operator, MemberRoleChange::Promote),
+        idem(5),
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(
+        node.change_member_role(
+            &owner,
+            &channel,
+            update(
+                Role::Reader,
+                MemberRoleChange::Demote {
+                    previous: Role::Writer
+                }
+            ),
+            idem(6),
+            NOW,
+        ),
+        Err(Error::MemberRoleChanged),
+    );
+    let demotion = node
+        .change_member_role(
+            &owner,
+            &channel,
+            update(
+                Role::Reader,
+                MemberRoleChange::Demote {
+                    previous: Role::Operator,
+                },
+            ),
+            idem(6),
+            NOW,
+        )
+        .unwrap();
+    let member = node.members(&channel).unwrap().remove(&successor).unwrap();
+    assert_eq!(member.role, Role::Reader);
+    assert_eq!(member.owner, owner);
+    assert_eq!(member.kind, Some(ParticipantKind::Agent));
+    assert_eq!(
+        node.change_member_role(
+            &owner,
+            &channel,
+            update(
+                Role::Reader,
+                MemberRoleChange::Demote {
+                    previous: Role::Operator
+                }
+            ),
+            idem(6),
+            NOW,
+        ),
+        Ok(demotion)
+    );
+    assert_eq!(
+        world.chats(&a, &owner, &channel),
+        ["before admission", "former history", "successor message"]
     );
 }
 

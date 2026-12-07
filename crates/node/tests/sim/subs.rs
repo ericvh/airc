@@ -1,5 +1,6 @@
 use super::*;
 use airc_node::ChannelTerms;
+use airc_node::{MemberRoleChange, MemberRoleUpdate};
 use airc_proto::limits::DEFAULT_SUB_LIFETIME_MS as HOUR;
 
 /// Admits the identity derived from `name` as a sub-identity of `issuer`
@@ -355,6 +356,130 @@ fn admissions_beyond_the_limits_are_refused_by_every_peer() {
         assert!(member(&mut world, peer, &channel, &helper));
     }
     assert_eq!(world.valid(&a, &channel), world.valid(&b, &channel));
+}
+
+#[test]
+fn demotion_preserves_helpers_history_and_rejects_late_writes() {
+    let mut world = World::new(1012);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol"]);
+    let [(a, alice), (b, bob), (c, carol)] = parties.as_slice() else {
+        unreachable!()
+    };
+    world.grant(a, alice, &channel, bob, Role::Operator, HistoryAccess::Full);
+    world.settle();
+    let helper = admit(&mut world, b, bob, &channel, "demotion-helper", NOW);
+    world.say(b, bob, &channel, "member history");
+    world.say(b, &helper, &channel, "helper history");
+    world.settle();
+    let before = world.node(a).members(&channel).unwrap();
+    let demote = |role, previous| MemberRoleUpdate {
+        subject: bob,
+        role,
+        change: MemberRoleChange::Demote { previous },
+    };
+    world
+        .net
+        .partition(std::slice::from_ref(b), &[a.clone(), c.clone()]);
+    let retry = world.fresh();
+    world
+        .node(a)
+        .change_member_role(
+            alice,
+            &channel,
+            demote(Role::Writer, Role::Operator),
+            retry,
+            NOW,
+        )
+        .unwrap();
+    world.say(b, bob, &channel, "offline write within the lower role");
+    world.net.heal();
+    world.settle();
+    assert_eq!(
+        world.node(b).members(&channel).unwrap()[&helper],
+        before[&helper]
+    );
+
+    world
+        .net
+        .partition(std::slice::from_ref(b), &[a.clone(), c.clone()]);
+    let retry = world.fresh();
+    world
+        .node(a)
+        .change_member_role(
+            alice,
+            &channel,
+            demote(Role::Reader, Role::Writer),
+            retry,
+            NOW,
+        )
+        .unwrap();
+    let late_member = world.say(b, bob, &channel, "late member write");
+    let late_helper = world.say(b, &helper, &channel, "late helper write");
+    world.say(a, alice, &channel, "after demotion");
+    world.settle();
+    world.net.heal();
+    world.settle();
+
+    let valid = world.valid(a, &channel);
+    assert!(!valid.contains(&late_member) && !valid.contains(&late_helper));
+    for peer in [a, b, c] {
+        let members = world.node(peer).members(&channel).unwrap();
+        assert_eq!(members[&helper].role, Role::Reader);
+        assert_eq!(members[bob].role, Role::Reader);
+        assert_eq!(members[bob].history, before[bob].history);
+        for identity in [bob, &helper] {
+            assert_eq!(members[identity].kem_key, before[identity].kem_key);
+            assert_eq!(members[identity].expires_ms, before[identity].expires_ms);
+            assert_eq!(members[identity].issuer, before[identity].issuer);
+        }
+        assert_eq!(world.valid(peer, &channel), valid);
+    }
+    for (peer, reader) in [(a, alice), (b, bob), (b, &helper), (c, carol)] {
+        let mut history = world.chats(peer, reader, &channel);
+        history.sort_unstable();
+        assert_eq!(
+            history,
+            [
+                "after demotion",
+                "helper history",
+                "member history",
+                "offline write within the lower role"
+            ]
+        );
+    }
+    for author in [bob, &helper] {
+        let retry = world.fresh();
+        assert_eq!(
+            world.node(b).send(
+                author,
+                &channel,
+                Content::text("readers cannot post"),
+                None,
+                retry,
+                NOW
+            ),
+            Err(Error::Rejected(Reject::Role))
+        );
+    }
+
+    let checkpoint = world.node(a).checkpoint().unwrap();
+    let mut restarted = Node::new(
+        Registry::default(),
+        a.clone(),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(b"demoted checkpoint")),
+    );
+    restarted
+        .add_identity(key("alice").0, kem("alice").0, &[], NOW)
+        .unwrap();
+    restarted.restore_checkpoint(&checkpoint).unwrap();
+    restarted.restored();
+    world.nodes.insert(a.clone(), restarted);
+    assert_eq!(
+        world.node(a).members(&channel).unwrap()[&helper].role,
+        Role::Reader
+    );
+    assert_eq!(world.valid(a, &channel), valid);
 }
 
 #[test]

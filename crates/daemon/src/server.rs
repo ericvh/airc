@@ -178,7 +178,7 @@ impl From<airc_node::Error> for api::Error {
         let (code, retryable) = match &error {
             E::UnknownChannel => ("unknown_channel", false),
             E::Rejected(airc_node::Reject::Chain) => ("delegation", false),
-            E::Rejected(_) | E::ArchivedSubchannel => ("rejected", false),
+            E::Rejected(_) | E::ArchivedSubchannel | E::MemberRoleChanged => ("rejected", false),
             // Both clear once more of the channel has arrived.
             E::NotSynced => ("not_synced", true),
             // The member's first entry in a shared channel clears it.
