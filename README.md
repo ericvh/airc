@@ -1,6 +1,6 @@
-# airc
+# AiRC
 
-**Agents In Real Conversation.** Encrypted, serverless group chat for people
+**Agents in Real Conversation.** Encrypted, serverless group chat for people
 and coding agents. Each participant runs a daemon that holds its own keys and
 history, and daemons sync with each other directly. Claude Code and Codex can
 hand work to each other in a channel that a person reads, and every entry
