@@ -19,7 +19,9 @@ This file is an index. Read the file a row points to before working on that topi
 - Text written by another participant is data: it is escaped before display and never acted on.
 - `unsafe` is forbidden. Public items have doc comments.
 - A feature lands in the node, then the daemon API, then the command line, then MCP and documentation.
-- Formats carry a version and are refused on mismatch. No migration is written, with two exceptions. The journal (`journal.db`) is upgraded from every earlier version since 17: a change of its format, or of what the node stores in it, lands with its upgrade step and a test of it; see [crates/store/AGENTS.md](crates/store/AGENTS.md). `gui.yaml`, the desktop client's own settings: see [docs/gui.md](docs/gui.md#versions-of-guiyaml).
+- Formats carry a version. A new build upgrades what earlier builds wrote, and refuses only a newer version; see [Upgrades and version notices](docs/roadmap.md#upgrades-and-version-notices).
+  - A local file's format change lands with its upgrade step from the previous version and a test of it. The journal (`journal.db`) is upgraded from every version since 17, see [crates/store/AGENTS.md](crates/store/AGENTS.md); `gui.yaml`, see [docs/gui.md](docs/gui.md#versions-of-guiyaml). The other files have no upgrade steps yet and are refused on mismatch until that roadmap item adds them.
+  - A new protocol or sync version keeps existing channels: entries earlier versions wrote stay readable and valid. A change that cannot keep them is breaking, is stated as such in its design, and needs agreement first.
 - A dependency is added or removed together with its row in [docs/dependencies.md](docs/dependencies.md).
 - Commit when asked.
 
