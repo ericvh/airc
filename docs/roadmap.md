@@ -27,7 +27,7 @@ Later, not ordered: the rest of [phase 12](#phase-12-code-structure); steps 2 to
 
 | Requirement | Gap | Closed in |
 |---|---|---|
-| Operation across the internet and NAT | Tested between daemons on one machine, through loopback and a relay, and between two machines on one network, invitation included. Not tested between two networks | Network test of phase 1; see [network-test.md](network-test.md) |
+| Operation across the internet and NAT | Tested between daemons on one machine, through loopback and a relay, and between two machines on one network. The current script verifies a signed receipt chain. The independent-network run still needs a second endpoint | Network test of phase 1; see [network-test.md](network-test.md) |
 
 ## Upgrades and version notices
 

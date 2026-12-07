@@ -1,6 +1,11 @@
 # Network test
 
-`scripts/network-test.sh` runs two daemons through an invitation and one message in each direction, and reports the relays and connections each daemon ended with. It needs `airc` (or `AIRC=/path/to/airc`) and `python3`. State directories are temporary and removed at the end.
+`scripts/network-test.sh` runs two daemons through an invitation and a
+chain of signed replies. The host and guest exchange a greeting, a reply,
+a receipt, and a confirmation of that receipt. Each reply refers to the
+preceding entry. The script reports the configured relays and connection
+state. It needs `airc` (or `AIRC=/path/to/airc`) and `python3`. State
+directories are temporary and removed when the daemons exit.
 
 ## Variants
 
@@ -9,13 +14,13 @@
 | Local, no relay | `network-test.sh local --no-relay` | The script itself; socket addresses on one machine |
 | Local, public relays only | `network-test.sh local --relay-only` | The relay path a pair of endpoints falls back to when hole punching fails; both daemons on one machine |
 | Local, own relay | `network-test.sh local --relay-only --relay URL` | The same through a self-hosted relay |
-| Two networks | `network-test.sh host` on one machine, then the printed `network-test.sh guest invite:…` on the other | Hole punching and relay fallback between two NATs |
+| Two networks | `network-test.sh host` on one machine, then the printed `network-test.sh guest invite:…` on the other | Invitation and message delivery between independently routed endpoints |
 
 Flags after the mode go to `airc daemon run`. In the two-network variant
-give both sides the same relay flags. `WAIT` sets the message wait in
-`local` and `guest` mode (default 60 seconds). In `host` mode,
-`WAIT_GUEST` sets the wait for the guest's reply (default 900 seconds),
-including the time to start the guest.
+give both sides the same relay flags. `WAIT` sets the maximum wait for
+each reply and for the host to disconnect after confirmation (default
+60 seconds). In `host` mode, `WAIT_GUEST` overrides the wait for the
+guest's first reply (default 900 seconds), including the time to start it.
 Both settings take positive whole seconds. The script advances its read
 position on each response and waits for the exact chat message.
 
@@ -24,8 +29,11 @@ position on each response and waits for the exact chat message.
 1. Put the machines on networks that do not route to each other: for example one on a home network and one on a phone's hotspot.
 2. On the first: `scripts/network-test.sh host`. It prints the command for the other side and waits.
 3. On the second: run the printed command.
-4. Check that both print `PASS`. The host has verified the guest's reply,
-   and the guest has verified the host's original message. Each peer report
+4. Check that both print `PASS`. The host verifies the confirmation before
+   stopping. The guest verifies the receipt, sends the confirmation, and
+   stays online briefly after the connection closes so a reconnect can
+   deliver the confirmation. The two results together verify the exchange.
+   Each peer report
    prints a list of tuples with an abbreviated endpoint ID and its
    current connection flag, for example `[('abcd1234', True)]`.
 5. Repeat with `--relay-only` on both sides to force the relay path, and with `--relay URL` to use a relay of your own.
@@ -46,4 +54,6 @@ The automated test `crates/node/tests/iroh.rs` runs two nodes through an in-proc
 | 2026-12-06 | Local, public relays only (`euc1-1.relay.n0.iroh.link`) | Pass |
 | 2026-12-06 | In-process relay (automated) | Pass |
 | 2026-12-07 | Two machines on one network: invitation and messages | Pass |
+| 2026-12-07 | Reply and receipt chain on loopback and through the public relay | Pass |
+| 2026-12-07 | Split host and guest on loopback, absent-guest timeout, and SIGTERM during the host wait | Pass |
 | | Two networks | Not run: needs a second machine on another network |

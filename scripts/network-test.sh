@@ -68,14 +68,16 @@ run() {
     "$AIRC" --state-dir "$work/$name" "$@"
 }
 
-# expect NAME CHANNEL TEXT: print the ID of the matching chat.
-expect() (
-    deadline=$(($(date +%s) + WAIT))
+# expect NAME CHANNEL TEXT [REPLY_TO] [SECONDS]: set awaited_message.
+# Keep the wait loop in the parent shell so a signal waits at most one read.
+expect() {
+    wait_seconds=${5:-$WAIT}
+    deadline=$(($(date +%s) + wait_seconds))
     cursor=0
     while :; do
         remaining=$((deadline - $(date +%s)))
         if [ "$remaining" -le 0 ]; then
-            echo "FAIL: $1 did not receive '$3' within $WAIT s" >&2
+            echo "FAIL: $1 did not receive '$3' within $wait_seconds s" >&2
             return 1
         fi
         [ "$remaining" -le 5 ] || remaining=5
@@ -85,18 +87,18 @@ import json, sys
 page = json.load(sys.stdin)["result"]
 print(page["next"])
 for item in page["items"]:
-    if item["kind"] == "chat" and item["text"] == sys.argv[1]:
+    if (item["kind"] == "chat" and item["text"] == sys.argv[1]
+            and (not sys.argv[2] or item.get("refers_to") == sys.argv[2])):
         print(item["id"])
         break
-' "$3")
+' "$3" "${4:-}")
         cursor=$(printf '%s\n' "$match" | sed -n '1p')
-        message=$(printf '%s\n' "$match" | sed -n '2p')
-        if [ -n "$message" ]; then
-            printf '%s\n' "$message"
+        awaited_message=$(printf '%s\n' "$match" | sed -n '2p')
+        if [ -n "$awaited_message" ]; then
             return 0
         fi
     done
-)
+}
 
 report() (
     status=$(run "$1" --json daemon status)
@@ -108,7 +110,7 @@ print([(p["peer"][:8], p["connected"]) for p in json.load(sys.stdin)["result"]["
 )
 
 guest_command() {
-    python3 -c 'import shlex, sys; print("  " + shlex.join(sys.argv[1:]))' "$0" guest "$@"
+    python3 -c 'import shlex, sys; print("  " + " ".join(map(shlex.quote, sys.argv[1:])))' "$0" guest "$@"
 }
 
 channel_from() (
@@ -116,45 +118,89 @@ channel_from() (
     printf '%s\n' "$reply" | field channel
 )
 
+offer_host() {
+    host_channel=$(channel_from host create nettest)
+    greeting=$(run host --plain message send "$host_channel" "from host")
+    invite=$(run host channel invite "$host_channel" --history full)
+}
+
+reply_guest() {
+    guest_channel=$(channel_from guest join "$1")
+    expect guest "$guest_channel" "from host"
+    reply=$(run guest --plain message send "$guest_channel" "from guest" --reply-to "$awaited_message")
+}
+
+receipt_host() {
+    expect host "$host_channel" "from guest" "$greeting" "$1"
+    host_receipt=$(run host --plain message send "$host_channel" "host received reply" --reply-to "$awaited_message")
+}
+
+confirm_guest() {
+    expect guest "$guest_channel" "host received reply" "$reply"
+    report guest
+    run guest --quiet message send "$guest_channel" "guest received receipt" --reply-to "$awaited_message"
+}
+
+confirm_host() {
+    expect host "$host_channel" "guest received receipt" "$host_receipt"
+    report host
+}
+
+# Leave time to reconnect and deliver the confirmation after a brief drop.
+# The confirmation is verified on the host, independently of this check.
+await_disconnect() {
+    disconnect_deadline=$(($(date +%s) + WAIT))
+    disconnected=0
+    while :; do
+        connections=$(run guest --json peer list)
+        connected=$(printf '%s\n' "$connections" | python3 -c 'import json, sys
+print(any(p["addr"] and p["connected"] for p in json.load(sys.stdin)["result"]["peers"]))')
+        now=$(date +%s)
+        if [ "$connected" = False ]; then
+            disconnected=$((disconnected + 1))
+            if [ "$disconnected" -ge 3 ] || [ "$now" -ge "$disconnect_deadline" ]; then
+                return 0
+            fi
+        else
+            disconnected=0
+        fi
+        if [ "$now" -ge "$disconnect_deadline" ]; then
+            echo "FAIL: host connection stayed open for $WAIT s after confirmation" >&2
+            return 1
+        fi
+        sleep 1
+    done
+}
+
 mode=${1:-}
 [ $# -gt 0 ] && shift
 case "$mode" in
 local)
     start host "$@"
     start guest "$@"
-    channel=$(channel_from host create nettest)
-    run host --quiet message send "$channel" "from host"
-    invite=$(run host channel invite "$channel" --history full)
-    run guest --quiet channel join "$invite"
-    expect guest "$channel" "from host" >/dev/null
-    run guest --quiet message send "$channel" "from guest"
-    expect host "$channel" "from guest" >/dev/null
-    report host
-    report guest
+    offer_host
+    reply_guest "$invite"
+    receipt_host "$WAIT"
+    confirm_guest
+    confirm_host
     echo "PASS"
     ;;
 host)
     start host "$@"
-    channel=$(channel_from host create nettest)
-    run host --quiet message send "$channel" "from host"
-    invite=$(run host channel invite "$channel" --history full)
+    offer_host
     echo "Run on the other machine:"
     guest_command "$invite" "$@"
-    WAIT=$WAIT_GUEST
-    expect host "$channel" "from guest" >/dev/null
-    report host
+    receipt_host "$WAIT_GUEST"
+    confirm_host
     echo "PASS"
     ;;
 guest)
     invite=${1:?usage: network-test.sh guest INVITE [DAEMON FLAGS]}
     shift
     start guest "$@"
-    channel=$(channel_from guest join "$invite")
-    expect guest "$channel" "from host" >/dev/null
-    run guest --quiet message send "$channel" "from guest"
-    report guest
-    # Leave the daemon running long enough for the message to be fetched.
-    sleep 10
+    reply_guest "$invite"
+    confirm_guest
+    await_disconnect
     echo "PASS"
     ;;
 *)
