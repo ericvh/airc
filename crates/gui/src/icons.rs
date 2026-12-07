@@ -27,6 +27,7 @@ pub(crate) enum Icon {
     Forward,
     React,
     Copy,
+    Expand,
     Check,
     Send,
     Attach,
@@ -234,6 +235,12 @@ impl Icon {
             Self::Copy => {
                 path(&[(6., 16.), (3.5, 16.), (3.5, 3.5), (16., 3.5), (16., 6.)]);
                 frame(p(8., 8.), p(20.5, 20.5), 1.6);
+            }
+            Self::Expand => {
+                path(&[(13.5, 4.), (20., 4.), (20., 10.5)]);
+                line(p(20., 4.), p(13., 11.));
+                path(&[(4., 13.5), (4., 20.), (10.5, 20.)]);
+                line(p(4., 20.), p(11., 13.));
             }
             Self::Check => path(&[(5., 12.), (10., 17.), (19., 7.)]),
             Self::Attach => {

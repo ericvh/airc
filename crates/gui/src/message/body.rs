@@ -31,6 +31,7 @@ struct Part {
 struct CodePanel {
     title: Arc<Galley>,
     text: String,
+    diff: Option<Arc<crate::patch::Diff>>,
 }
 
 const PADDING: f32 = 12.0;
@@ -154,7 +155,9 @@ impl BodyLayout {
                 continue;
             }
             let text = if let Some(code) = &part.code {
-                code.show(ui, id, rect);
+                if let Some(opened) = code.show(ui, id, rect, message) {
+                    patch = Some(opened);
+                }
                 top + vec2(PADDING, HEADER)
             } else {
                 top
@@ -169,26 +172,9 @@ impl BodyLayout {
                     id.with(("link", index)),
                     egui::Sense::click(),
                 );
-                if let Some(diff) = &link.diff {
-                    #[cfg(test)]
-                    ui.ctx().data_mut(|data| {
-                        data.insert_temp(egui::Id::unique(("patch-probe", message)), response.id)
-                    });
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Link, true, "Open patch")
-                    });
-                    if response
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        patch = Some(Arc::clone(diff));
-                    }
-                } else {
-                    link_response(ui, response, link);
-                }
+                link_response(ui, response, link);
             }
         }
-        let _ = message;
         patch
     }
 }
@@ -206,20 +192,22 @@ impl Part {
 
 impl CodePanel {
     fn new(ui: &Ui, code: markdown::Code, width: f32, typography: &Typography) -> Self {
+        let controls = if code.diff.is_some() { 2.0 } else { 1.0 };
         let title = theme::single_line(
             ui,
             &code.language,
             egui::FontId::new(typography.label_size() + 1.0, theme::bold_family()),
             TEXT,
-            (width - 2.0 * PADDING - CONTROL - 24.0).max(0.0),
+            (width - 2.0 * PADDING - controls * CONTROL - 24.0).max(0.0),
         );
         Self {
             title,
             text: code.text,
+            diff: code.diff,
         }
     }
 
-    fn show(&self, ui: &Ui, id: Id, rect: Rect) {
+    fn show(&self, ui: &Ui, id: Id, rect: Rect, _message: &str) -> Option<Arc<crate::patch::Diff>> {
         ui.painter().rect(
             rect,
             10.0,
@@ -258,6 +246,21 @@ impl CodePanel {
         {
             ui.ctx().copy_text(self.text.clone());
         }
+        let diff = self.diff.as_ref()?;
+        let response = Icon::Expand.control(
+            ui,
+            copy.translate(vec2(-CONTROL, 0.0)),
+            Control {
+                id: id.with("open-patch"),
+                label: "Open patch",
+                visible: true,
+                selected: false,
+            },
+        );
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(Id::unique(("patch-probe", _message)), response.id));
+        response.clicked().then(|| Arc::clone(diff))
     }
 }
 

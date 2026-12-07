@@ -15,7 +15,6 @@ pub(crate) struct Link {
     pub label: std::ops::Range<usize>,
     /// The destination as the author wrote it.
     pub url: String,
-    pub diff: Option<std::sync::Arc<crate::patch::Diff>>,
 }
 
 impl Link {
@@ -70,6 +69,7 @@ pub(crate) struct Part {
 pub(crate) struct Code {
     pub language: String,
     pub text: String,
+    pub diff: Option<std::sync::Arc<crate::patch::Diff>>,
 }
 
 /// Lays out prose and code separately so the message row can frame each block.
@@ -343,7 +343,6 @@ impl<'a> Renderer<'a> {
                     self.targets.push(Link {
                         label: offset..self.job.text.len(),
                         url: url.to_string(),
-                        diff: None,
                     });
                 }
                 if self.job.text.get(offset..) != Some(url.as_ref()) {
@@ -433,18 +432,8 @@ impl<'a> Renderer<'a> {
         let display = expanded.strip_suffix('\n').unwrap_or(&expanded);
         let mut job = LayoutJob::default();
         let style = self.typography.code(TEXT);
-        let mut links = Vec::new();
-        if let Some(diff) = diff {
-            append_diff(&mut job, &diff, &style);
-            let offset = job.text.len();
-            let mut link = self.typography.body(ACCENT);
-            link.underline = Stroke::new(1.0, ACCENT);
-            job.append("Open patch", 0.0, link);
-            links.push(Link {
-                label: offset..job.text.len(),
-                url: String::new(),
-                diff: Some(std::sync::Arc::new(diff)),
-            });
+        if let Some(diff) = &diff {
+            append_diff(&mut job, diff, &style);
         } else {
             let ticket = self.block_ticket(ctx, prior, &block.language, &expanded);
             if let Some(Some(spans)) = ticket.as_ref().and_then(syntax::Ticket::result) {
@@ -467,10 +456,11 @@ impl<'a> Renderer<'a> {
         }
         self.parts.push(Part {
             job,
-            links,
+            links: Vec::new(),
             code: Some(Code {
                 language: language_label(&block.language),
                 text,
+                diff: diff.map(std::sync::Arc::new),
             }),
         });
     }
@@ -562,7 +552,6 @@ impl<'a> Renderer<'a> {
             self.targets.push(Link {
                 label: offset..self.job.text.len(),
                 url,
-                diff: None,
             });
             text = &text[range.end..];
         }
@@ -653,9 +642,11 @@ fn append_diff(job: &mut LayoutJob, diff: &crate::patch::Diff, style: &TextForma
     if file.binary {
         job.append("Binary patch\n", 0.0, style.clone());
     } else {
-        for line in file.lines.iter().take(18) {
+        let lines = &file.lines[..file.lines.len().min(18)];
+        let numbers = crate::patch::LineNumbers::for_preview(lines);
+        for line in lines {
             let text = crate::patch::display(&line.text);
-            let cells = crate::patch::numbers(line);
+            let cells = numbers.prefix(line);
             job.append(
                 &format!("{cells}{text}\n"),
                 0.0,

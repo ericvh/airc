@@ -17,6 +17,7 @@ pub(crate) struct File {
     pub new: String,
     pub binary: bool,
     pub lines: Vec<Line>,
+    pub max_numbers: (u32, u32),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25,6 +26,15 @@ pub(crate) struct Line {
     pub old: Option<u32>,
     pub new: Option<u32>,
     pub text: String,
+}
+
+impl Line {
+    pub(crate) fn include_numbers(&self, (old, new): (u32, u32)) -> (u32, u32) {
+        (
+            old.max(self.old.unwrap_or_default()),
+            new.max(self.new.unwrap_or_default()),
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,12 +165,14 @@ pub(crate) fn parse(text: &str) -> Option<Diff> {
                 _ => None,
             };
             if let Some((kind, old, new)) = parsed {
-                file.lines.push(Line {
+                let line = Line {
                     kind,
                     old,
                     new,
                     text: line[1..].to_owned(),
-                });
+                };
+                file.max_numbers = line.include_numbers(file.max_numbers);
+                file.lines.push(line);
                 continue;
             }
             return None;
