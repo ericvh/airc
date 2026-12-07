@@ -13,6 +13,7 @@
 | Contracts, leases, votes, and quorum certificates | `coordination.md` |
 | Mailbox, checkpoints, and per-peer retention | `mailbox.md` |
 | Sub-channels | `subchannels.md` |
+| Setup tutorial for the desktop client, with screenshots in `images/` | `setup.md` |
 | Desktop client and rendering profile | `gui.md` |
 | Libraries used and what stays written here | `dependencies.md` |
 | Procedure for testing across networks | `network-test.md` |
