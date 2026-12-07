@@ -22,9 +22,11 @@ fn subchannel_patterns_notify_unsubscribed_readers_and_allow_late_catch_up() {
         .create_subchannel(
             alice,
             &channel,
-            None,
-            "project".into(),
-            String::new(),
+            airc_node::SubchannelDraft {
+                parent: None,
+                name: "project".into(),
+                description: String::new(),
+            },
             idem(30),
             NOW,
         )
@@ -43,9 +45,11 @@ fn subchannel_patterns_notify_unsubscribed_readers_and_allow_late_catch_up() {
         .create_subchannel(
             alice,
             &channel,
-            Some(parent.clone()),
-            "build".into(),
-            "Build logs".into(),
+            airc_node::SubchannelDraft {
+                parent: Some(parent.clone()),
+                name: "build".into(),
+                description: "Build logs".into(),
+            },
             idem(31),
             NOW,
         )
@@ -204,9 +208,11 @@ fn exact_subscriptions_fetch_a_pathless_subchannel_and_its_child() {
             .create_subchannel(
                 alice,
                 &channel,
-                None,
-                "ops".into(),
-                String::new(),
+                airc_node::SubchannelDraft {
+                    parent: None,
+                    name: "ops".into(),
+                    description: String::new(),
+                },
                 idem(n),
                 NOW,
             )
@@ -221,9 +227,11 @@ fn exact_subscriptions_fetch_a_pathless_subchannel_and_its_child() {
         .create_subchannel(
             alice,
             &channel,
-            Some(loser.clone()),
-            "ci".into(),
-            String::new(),
+            airc_node::SubchannelDraft {
+                parent: Some(loser.clone()),
+                name: "ci".into(),
+                description: String::new(),
+            },
             idem(22),
             NOW,
         )
@@ -309,9 +317,11 @@ fn pending_key_deliveries_preserve_tagged_positions_on_replay() {
         .create_subchannel(
             &alice,
             &channel,
-            None,
-            "ops".into(),
-            String::new(),
+            airc_node::SubchannelDraft {
+                parent: None,
+                name: "ops".into(),
+                description: String::new(),
+            },
             idem(2),
             NOW,
         )

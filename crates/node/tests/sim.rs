@@ -175,7 +175,19 @@ impl World {
         let key = self.fresh();
         let kem = self.kems[subject].clone();
         self.node(peer)
-            .grant(me, channel, subject, &kem, &[], role, history, key, NOW)
+            .grant(
+                me,
+                channel,
+                airc_node::MemberAdmission {
+                    subject,
+                    kem_key: &kem,
+                    chain: &[],
+                    role,
+                    history,
+                },
+                key,
+                NOW,
+            )
             .unwrap()
     }
 
@@ -519,11 +531,13 @@ fn an_identity_writes_nothing_where_the_key_recorded_for_it_is_not_its_own() {
         .grant(
             &alice,
             &group,
-            &bob,
-            &kem("carol").1,
-            &[],
-            Role::Writer,
-            HistoryAccess::Full,
+            airc_node::MemberAdmission {
+                subject: &bob,
+                kem_key: &kem("carol").1,
+                chain: &[],
+                role: Role::Writer,
+                history: HistoryAccess::Full,
+            },
             idem(2),
             NOW,
         )
@@ -710,11 +724,13 @@ fn history_is_filtered_per_identity_on_a_shared_node() {
         .grant(
             &alice,
             &channel,
-            &agent,
-            &kem("agent").1,
-            &chain,
-            Role::Writer,
-            HistoryAccess::FromGrant,
+            airc_node::MemberAdmission {
+                subject: &agent,
+                kem_key: &kem("agent").1,
+                chain: &chain,
+                role: Role::Writer,
+                history: HistoryAccess::FromGrant,
+            },
             idem(2),
             NOW,
         )
@@ -741,11 +757,13 @@ fn history_is_filtered_per_identity_on_a_shared_node() {
     let refused = world.node(&a).grant(
         &alice,
         &channel,
-        &late,
-        &kem("late").1,
-        &expired,
-        Role::Reader,
-        HistoryAccess::Full,
+        airc_node::MemberAdmission {
+            subject: &late,
+            kem_key: &kem("late").1,
+            chain: &expired,
+            role: Role::Reader,
+            history: HistoryAccess::Full,
+        },
         idem(3),
         NOW,
     );
@@ -776,11 +794,13 @@ fn repeated_operations_take_effect_once() {
             .grant(
                 &alice,
                 &channel,
-                &bob,
-                &kem("bob").1,
-                &[],
-                Role::Writer,
-                HistoryAccess::Full,
+                airc_node::MemberAdmission {
+                    subject: &bob,
+                    kem_key: &kem("bob").1,
+                    chain: &[],
+                    role: Role::Writer,
+                    history: HistoryAccess::Full,
+                },
                 idem(2),
                 now,
             )
@@ -1299,11 +1319,13 @@ fn agents_stop_replying_to_each_other_at_the_hop_limit() {
             .grant(
                 &alice,
                 &channel,
-                agent,
-                &kem,
-                chain,
-                Role::Writer,
-                HistoryAccess::Full,
+                airc_node::MemberAdmission {
+                    subject: agent,
+                    kem_key: &kem,
+                    chain,
+                    role: Role::Writer,
+                    history: HistoryAccess::Full,
+                },
                 idem(10 + n as u64),
                 NOW,
             )

@@ -19,11 +19,13 @@ fn admit(
         .admit_sub(
             issuer,
             channel,
-            key(name).0,
-            kem_secret,
-            ParticipantKind::Agent,
-            Role::Writer,
-            HOUR,
+            airc_node::SubIdentityAdmission {
+                secret: key(name).0,
+                kem_secret,
+                kind: ParticipantKind::Agent,
+                role: Role::Writer,
+                lifetime_ms: HOUR,
+            },
             idem,
             now,
         )
@@ -136,11 +138,13 @@ fn an_operator_cannot_grant_its_helper_full_history_or_an_elevated_role() {
             world.node(b).grant(
                 bob,
                 &channel,
-                &helper,
-                &helper_kem,
-                &chain,
-                role,
-                history,
+                airc_node::MemberAdmission {
+                    subject: &helper,
+                    kem_key: &helper_kem,
+                    chain: &chain,
+                    role,
+                    history
+                },
                 retry,
                 NOW
             ),
@@ -260,11 +264,13 @@ fn admissions_beyond_the_limits_are_refused_by_every_peer() {
         world.node(&b).admit_sub(
             me,
             &channel,
-            key("second").0,
-            kem("second").0,
-            ParticipantKind::Agent,
-            role,
-            lifetime,
+            airc_node::SubIdentityAdmission {
+                secret: key("second").0,
+                kem_secret: kem("second").0,
+                kind: ParticipantKind::Agent,
+                role,
+                lifetime_ms: lifetime,
+            },
             idem,
             NOW,
         )
@@ -291,11 +297,13 @@ fn admissions_beyond_the_limits_are_refused_by_every_peer() {
         world.node(&b).grant(
             &bob,
             &channel,
-            &second,
-            &second_kem,
-            &long,
-            Role::Reader,
-            HistoryAccess::FromGrant,
+            airc_node::MemberAdmission {
+                subject: &second,
+                kem_key: &second_kem,
+                chain: &long,
+                role: Role::Reader,
+                history: HistoryAccess::FromGrant
+            },
             key,
             NOW
         ),
@@ -313,11 +321,13 @@ fn admissions_beyond_the_limits_are_refused_by_every_peer() {
             world.node(peer).grant(
                 me,
                 &channel,
-                &second,
-                &second_kem,
-                &chain,
-                Role::Reader,
-                history,
+                airc_node::MemberAdmission {
+                    subject: &second,
+                    kem_key: &second_kem,
+                    chain: &chain,
+                    role: Role::Reader,
+                    history
+                },
                 key,
                 NOW
             ),
@@ -329,11 +339,13 @@ fn admissions_beyond_the_limits_are_refused_by_every_peer() {
     let _ = world.node(&a).grant(
         &alice,
         &channel,
-        &second,
-        &second_kem,
-        &chain,
-        Role::Reader,
-        HistoryAccess::FromGrant,
+        airc_node::MemberAdmission {
+            subject: &second,
+            kem_key: &second_kem,
+            chain: &chain,
+            role: Role::Reader,
+            history: HistoryAccess::FromGrant,
+        },
         key,
         NOW,
     );
@@ -528,11 +540,13 @@ fn an_agents_sub_identity_is_an_agent_under_the_agents_owner() {
         .grant(
             &alice,
             &channel,
-            &xavier,
-            &kem("xavier").1,
-            &delegate(true),
-            Role::Writer,
-            HistoryAccess::Full,
+            airc_node::MemberAdmission {
+                subject: &xavier,
+                kem_key: &kem("xavier").1,
+                chain: &delegate(true),
+                role: Role::Writer,
+                history: HistoryAccess::Full,
+            },
             key_,
             NOW,
         )
@@ -554,11 +568,13 @@ fn an_agents_sub_identity_is_an_agent_under_the_agents_owner() {
         world.node(&x).admit_sub(
             &xavier,
             &channel,
-            key("helper").0,
-            kem("helper").0,
-            ParticipantKind::Human,
-            Role::Writer,
-            HOUR,
+            airc_node::SubIdentityAdmission {
+                secret: key("helper").0,
+                kem_secret: kem("helper").0,
+                kind: ParticipantKind::Human,
+                role: Role::Writer,
+                lifetime_ms: HOUR
+            },
             key_,
             NOW
         ),
@@ -575,11 +591,13 @@ fn an_agents_sub_identity_is_an_agent_under_the_agents_owner() {
         .admit_sub(
             &xavier,
             &channel,
-            key("helper").0,
-            kem("helper").0,
-            ParticipantKind::Human,
-            Role::Writer,
-            HOUR,
+            airc_node::SubIdentityAdmission {
+                secret: key("helper").0,
+                kem_secret: kem("helper").0,
+                kind: ParticipantKind::Human,
+                role: Role::Writer,
+                lifetime_ms: HOUR,
+            },
             key_,
             NOW,
         )

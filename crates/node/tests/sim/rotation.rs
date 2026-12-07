@@ -35,11 +35,13 @@ fn a_delegated_member_can_rotate_only_to_a_key_authorized_by_its_owner() {
         .grant(
             &owner,
             &channel,
-            &former,
-            &former_kem,
-            &chain,
-            Role::Writer,
-            HistoryAccess::FromGrant,
+            airc_node::MemberAdmission {
+                subject: &former,
+                kem_key: &former_kem,
+                chain: &chain,
+                role: Role::Writer,
+                history: HistoryAccess::FromGrant,
+            },
             idem(2),
             NOW,
         )

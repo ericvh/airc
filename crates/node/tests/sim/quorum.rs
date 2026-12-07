@@ -40,9 +40,11 @@ fn one_equivocating_owner_cannot_certify_conflicting_quorum_grants() {
         .request_quorum_lease(
             bob,
             &channel,
-            &contract,
-            QuorumRequest::Acquire("slot".into()),
-            false,
+            airc_node::QuorumLeaseRequest {
+                contract: &contract,
+                request: QuorumRequest::Acquire("slot".into()),
+                auto_renew: false,
+            },
             idem(3),
             NOW,
         )
@@ -52,9 +54,11 @@ fn one_equivocating_owner_cannot_certify_conflicting_quorum_grants() {
         .request_quorum_lease(
             carol,
             &channel,
-            &contract,
-            QuorumRequest::Acquire("slot".into()),
-            false,
+            airc_node::QuorumLeaseRequest {
+                contract: &contract,
+                request: QuorumRequest::Acquire("slot".into()),
+                auto_renew: false,
+            },
             idem(4),
             NOW,
         )
@@ -297,9 +301,11 @@ fn a_quorum_reconfigures_after_old_epoch_leases_expire() {
         .request_quorum_lease(
             bob,
             &channel,
-            &contract,
-            QuorumRequest::Acquire("token".into()),
-            false,
+            airc_node::QuorumLeaseRequest {
+                contract: &contract,
+                request: QuorumRequest::Acquire("token".into()),
+                auto_renew: false,
+            },
             idem(3),
             NOW,
         )
@@ -332,11 +338,13 @@ fn a_quorum_reconfigures_after_old_epoch_leases_expire() {
         world.node(b).request_quorum_lease(
             bob,
             &channel,
-            &contract,
-            QuorumRequest::Renew(grant),
-            false,
+            airc_node::QuorumLeaseRequest {
+                contract: &contract,
+                request: QuorumRequest::Renew(grant),
+                auto_renew: false
+            },
             idem(4),
-            NOW + 1,
+            NOW + 1
         ),
         Err(Error::NoLease)
     );

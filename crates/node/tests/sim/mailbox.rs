@@ -73,9 +73,11 @@ fn a_mailbox_forwards_ciphertext_between_non_overlapping_members() {
         .create_subchannel(
             &alice,
             &channel,
-            None,
-            "ops".into(),
-            String::new(),
+            airc_node::SubchannelDraft {
+                parent: None,
+                name: "ops".into(),
+                description: String::new(),
+            },
             idem(3),
             NOW,
         )
@@ -204,11 +206,13 @@ fn history_cutoff_omits_old_epochs_but_can_fetch_a_single_older_entry() {
         .grant(
             &alice,
             &channel,
-            &bob,
-            &bob_kem,
-            &[],
-            Role::Writer,
-            HistoryAccess::Full,
+            airc_node::MemberAdmission {
+                subject: &bob,
+                kem_key: &bob_kem,
+                chain: &[],
+                role: Role::Writer,
+                history: HistoryAccess::Full,
+            },
             idem(4),
             recent,
         )

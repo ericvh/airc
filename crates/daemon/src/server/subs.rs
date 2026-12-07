@@ -290,11 +290,13 @@ impl Shared {
                 let granted = core.node.admit_sub(
                     me,
                     &id,
-                    secret,
-                    kem_secret,
-                    kind,
-                    role,
-                    lifetime,
+                    airc_node::SubIdentityAdmission {
+                        secret,
+                        kem_secret,
+                        kind,
+                        role,
+                        lifetime_ms: lifetime,
+                    },
                     key,
                     now(),
                 )?;

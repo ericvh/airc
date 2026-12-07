@@ -36,9 +36,11 @@ impl Shared {
                 let written = self.core().node.create_subchannel(
                     me,
                     &id,
-                    parent,
-                    name,
-                    description,
+                    airc_node::SubchannelDraft {
+                        parent,
+                        name,
+                        description,
+                    },
                     idem(key.as_deref())?,
                     now(),
                 )?;

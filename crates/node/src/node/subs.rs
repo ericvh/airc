@@ -27,6 +27,20 @@ pub struct SubGrant {
     pub id: MsgId,
 }
 
+/// The keys and limits supplied when admitting a sub-identity.
+pub struct SubIdentityAdmission {
+    /// New identity's signing secret.
+    pub secret: SecretKey,
+    /// New identity's encryption secret.
+    pub kem_secret: KemSecretKey,
+    /// Kind requested by the issuer.
+    pub kind: ParticipantKind,
+    /// Role to grant to the sub-identity.
+    pub role: Role,
+    /// Lifetime in milliseconds from admission.
+    pub lifetime_ms: u64,
+}
+
 impl Node {
     /// The grant an earlier call with the same retry key wrote.
     fn earlier_sub_grant(
@@ -108,19 +122,21 @@ impl Node {
     /// channel's limit. An agent's sub-identity is an agent whatever `kind`
     /// says. A retry with the same key returns the first grant, whose
     /// subject is then another identity than these keys.
-    #[allow(clippy::too_many_arguments)]
     pub fn admit_sub(
         &mut self,
         me: &PublicKey,
         channel: &ChannelId,
-        secret: SecretKey,
-        kem_secret: KemSecretKey,
-        kind: ParticipantKind,
-        role: Role,
-        lifetime_ms: u64,
+        admission: SubIdentityAdmission,
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<SubGrant> {
+        let SubIdentityAdmission {
+            secret,
+            kem_secret,
+            kind,
+            role,
+            lifetime_ms,
+        } = admission;
         if let Some(earlier) = self.earlier_sub_grant(me, channel, idem)? {
             return Ok(earlier);
         }
@@ -157,11 +173,13 @@ impl Node {
         let granted = self.grant(
             me,
             channel,
-            &subject,
-            &kem_key,
-            &chain,
-            role,
-            HistoryAccess::FromGrant,
+            super::MemberAdmission {
+                subject: &subject,
+                kem_key: &kem_key,
+                chain: &chain,
+                role,
+                history: HistoryAccess::FromGrant,
+            },
             idem,
             now_ms,
         );
@@ -206,11 +224,13 @@ impl Node {
         let id = self.grant(
             me,
             channel,
-            subject,
-            &kem_key,
-            &chain,
-            role,
-            HistoryAccess::FromGrant,
+            super::MemberAdmission {
+                subject,
+                kem_key: &kem_key,
+                chain: &chain,
+                role,
+                history: HistoryAccess::FromGrant,
+            },
             idem,
             now_ms,
         )?;

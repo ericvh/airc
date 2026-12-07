@@ -222,11 +222,13 @@ impl Shared {
                 let written = self.core().node.grant(
                     me,
                     &id,
-                    &subject.identity,
-                    &subject.kem,
-                    &subject.chain,
-                    role,
-                    history,
+                    airc_node::MemberAdmission {
+                        subject: &subject.identity,
+                        kem_key: &subject.kem,
+                        chain: &subject.chain,
+                        role,
+                        history,
+                    },
                     key,
                     now(),
                 )?;
@@ -371,18 +373,20 @@ impl Shared {
             let granted = core.node.grant(
                 &self.me,
                 &request.channel,
-                &request.identity,
-                &request.kem_key,
-                &request.chain,
-                if invite.writer {
-                    airc_proto::Role::Writer
-                } else {
-                    airc_proto::Role::Reader
-                },
-                if invite.full_history {
-                    HistoryAccess::Full
-                } else {
-                    HistoryAccess::FromGrant
+                airc_node::MemberAdmission {
+                    subject: &request.identity,
+                    kem_key: &request.kem_key,
+                    chain: &request.chain,
+                    role: if invite.writer {
+                        airc_proto::Role::Writer
+                    } else {
+                        airc_proto::Role::Reader
+                    },
+                    history: if invite.full_history {
+                        HistoryAccess::Full
+                    } else {
+                        HistoryAccess::FromGrant
+                    },
                 },
                 key,
                 at,

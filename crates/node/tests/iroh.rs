@@ -170,11 +170,13 @@ async fn a_channel_and_a_direct_message_work_through_a_relay() {
         node.grant(
             &alice.identity,
             &channel,
-            &bob.identity,
-            &bob.kem,
-            &[],
-            Role::Writer,
-            HistoryAccess::FromGrant,
+            airc_node::MemberAdmission {
+                subject: &bob.identity,
+                kem_key: &bob.kem,
+                chain: &[],
+                role: Role::Writer,
+                history: HistoryAccess::FromGrant,
+            },
             idem(3),
             now(),
         )

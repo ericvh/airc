@@ -18,6 +18,16 @@ pub(super) struct Preferences {
     retries: BTreeMap<IdemKey, BTreeSet<Subscription>>,
 }
 
+/// Fields supplied when creating a sub-channel.
+pub struct SubchannelDraft {
+    /// Parent announcement. None creates a top-level stream.
+    pub parent: Option<MsgId>,
+    /// Name of this sub-channel within its parent.
+    pub name: String,
+    /// Description shown to readers.
+    pub description: String,
+}
+
 impl Node {
     /// Lists sub-channels visible to this local identity.
     pub fn subchannels(
@@ -69,17 +79,19 @@ impl Node {
     }
 
     /// Announces a sub-channel as a group operator or admin.
-    #[allow(clippy::too_many_arguments)]
     pub fn create_subchannel(
         &mut self,
         me: &PublicKey,
         channel: &ChannelId,
-        parent: Option<MsgId>,
-        name: String,
-        description: String,
+        draft: SubchannelDraft,
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        let SubchannelDraft {
+            parent,
+            name,
+            description,
+        } = draft;
         if let Some(existing) = self.existing(me, channel, Some(idem))? {
             return Ok(existing);
         }

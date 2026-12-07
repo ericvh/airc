@@ -53,9 +53,11 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
         world.node(&d).lease_request(
             &observer,
             &channel,
-            &contract,
-            "worker",
-            false,
+            airc_node::LeaseRequest {
+                contract: &contract,
+                token: "worker",
+                renew: false
+            },
             idem(3),
             NOW
         ),
@@ -77,7 +79,17 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
         .unwrap();
     let first = world
         .node(&b)
-        .lease_request(&holder, &channel, &contract, "worker", false, idem(4), NOW)
+        .lease_request(
+            &holder,
+            &channel,
+            airc_node::LeaseRequest {
+                contract: &contract,
+                token: "worker",
+                renew: false,
+            },
+            idem(4),
+            NOW,
+        )
         .unwrap();
     world.settle();
     world.node(&a).tick(NOW);
@@ -139,9 +151,11 @@ fn an_arbiter_reassigns_an_expired_lease_and_readers_converge() {
         .lease_request(
             &next,
             &channel,
-            &contract,
-            "worker",
-            false,
+            airc_node::LeaseRequest {
+                contract: &contract,
+                token: "worker",
+                renew: false,
+            },
             idem(5),
             NOW + 100,
         )
@@ -214,13 +228,33 @@ fn a_late_reader_reconciles_a_grant_after_getting_its_requesters_fork_proof() {
     world.settle();
     let first = world
         .node(b)
-        .lease_request(holder, &channel, &contract, "worker", false, idem(2), NOW)
+        .lease_request(
+            holder,
+            &channel,
+            airc_node::LeaseRequest {
+                contract: &contract,
+                token: "worker",
+                renew: false,
+            },
+            idem(2),
+            NOW,
+        )
         .unwrap();
     world.settle();
     world.node(a).tick(NOW);
     let second = world
         .node(c)
-        .lease_request(next, &channel, &contract, "worker", false, idem(3), NOW)
+        .lease_request(
+            next,
+            &channel,
+            airc_node::LeaseRequest {
+                contract: &contract,
+                token: "worker",
+                renew: false,
+            },
+            idem(3),
+            NOW,
+        )
         .unwrap();
     world.settle();
     world.node(a).tick(NOW + 1_000);
@@ -284,7 +318,17 @@ fn a_restored_holder_renews_and_a_retried_release_does_not_reopen_the_request() 
     world.settle();
     let request = world
         .node(b)
-        .lease_request(holder, &channel, &contract, "worker", true, idem(3), NOW)
+        .lease_request(
+            holder,
+            &channel,
+            airc_node::LeaseRequest {
+                contract: &contract,
+                token: "worker",
+                renew: true,
+            },
+            idem(3),
+            NOW,
+        )
         .unwrap();
     world.settle();
     world.node(a).tick(NOW);
@@ -331,9 +375,11 @@ fn a_restored_holder_renews_and_a_retried_release_does_not_reopen_the_request() 
             .lease_request(
                 holder,
                 &channel,
-                &contract,
-                "worker",
-                true,
+                airc_node::LeaseRequest {
+                    contract: &contract,
+                    token: "worker",
+                    renew: true
+                },
                 idem(3),
                 NOW + 700
             )

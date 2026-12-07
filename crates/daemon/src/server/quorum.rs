@@ -169,9 +169,11 @@ impl Shared {
                 let written = self.core().node.request_quorum_lease(
                     me,
                     &id,
-                    &message(contract)?,
-                    request,
-                    auto_renew,
+                    airc_node::QuorumLeaseRequest {
+                        contract: &message(contract)?,
+                        request,
+                        auto_renew,
+                    },
                     idem(key)?,
                     now(),
                 )?;

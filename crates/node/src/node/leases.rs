@@ -14,6 +14,16 @@ use crate::contract::{Contract, Lease};
 #[cfg(test)]
 mod tests;
 
+/// The token and renewal policy for an arbiter lease request.
+pub struct LeaseRequest<'a> {
+    /// Arbiter contract declaring the token.
+    pub contract: &'a MsgId,
+    /// Token the lease would hold.
+    pub token: &'a str,
+    /// Whether the node should request extensions automatically.
+    pub renew: bool,
+}
+
 impl Node {
     /// Derived state of the contracts of `channel` as `me` reads them.
     pub fn contracts(
@@ -65,17 +75,19 @@ impl Node {
     /// which names the lease in later calls. With `renew`, the node asks
     /// for the lease to be extended, without being told, for as long as
     /// the request is not released.
-    #[allow(clippy::too_many_arguments)]
     pub fn lease_request(
         &mut self,
         me: &PublicKey,
         channel: &ChannelId,
-        contract: &MsgId,
-        token: &str,
-        renew: bool,
+        request: LeaseRequest<'_>,
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        let LeaseRequest {
+            contract,
+            token,
+            renew,
+        } = request;
         if let Some(existing) = self.existing(me, channel, Some(idem))? {
             return Ok(existing);
         }

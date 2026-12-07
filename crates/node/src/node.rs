@@ -5,13 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use airc_crypto::{Entropy, KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey};
 use airc_net::{Datagram, PeerId};
 use airc_proto::{
-    AclOp, Body, ChannelId, Content, Delegation, Envelope, Genesis, Grant, HistoryAccess, IdemKey,
-    JoinRequest, KeyUpdate, MsgId, Observer, ParticipantKind, Role, Signed, TransportBinding,
-    TransportKind, Wire, limits, verify_chain,
+    AclOp, Body, ChannelId, Content, Delegation, Envelope, Genesis, IdemKey, JoinRequest, MsgId,
+    Observer, ParticipantKind, Signed, TransportBinding, TransportKind, Wire, limits, verify_chain,
 };
 
 use authoring::DraftKind;
-use epochs::{KEYS_PER_ENTRY, KeyRecovery, KeyUpdateKind, Recipient, recipients_of};
+use epochs::{KeyRecovery, KeyUpdateKind, Recipient, recipients_of};
 use ingest::Arrival;
 use quota::Bucket;
 
@@ -30,6 +29,7 @@ mod epochs;
 mod history;
 mod ingest;
 mod leases;
+mod membership;
 mod quorum;
 mod quota;
 mod reading;
@@ -42,8 +42,12 @@ mod versions;
 
 pub(crate) use attachments::attachment_digest;
 pub use attachments::{Attachment, AttachmentUpload};
-pub use social::{Activity, Reaction, Thread, ThreadWatch};
-pub use subs::SubGrant;
+pub use leases::LeaseRequest;
+pub use membership::MemberAdmission;
+pub use quorum::QuorumLeaseRequest;
+pub use social::{Activity, ForwardMessage, Reaction, ReactionUpdate, Thread, ThreadWatch};
+pub use subchannels::SubchannelDraft;
+pub use subs::{SubGrant, SubIdentityAdmission};
 pub use versions::{VersionKind, VersionObservation};
 
 /// Join requests held for the driver. Further ones are dropped.
@@ -708,151 +712,6 @@ impl Node {
             self.channels
                 .insert(channel.clone(), Channel::group(channel.clone()));
         }
-    }
-
-    /// Admits `subject`, or raises its role or history access.
-    ///
-    /// Admitting creates a key epoch for the new membership. With full
-    /// history the subject is also given every earlier content key `me`
-    /// holds; otherwise it can read content from this epoch on. `kem_key` is
-    /// the subject's KEM key, obtained from the subject.
-    #[allow(clippy::too_many_arguments)]
-    pub fn grant(
-        &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        subject: &PublicKey,
-        kem_key: &KemPublicKey,
-        chain: &[Signed<Delegation>],
-        role: Role,
-        history: HistoryAccess,
-        idem: IdemKey,
-        now_ms: u64,
-    ) -> crate::Result<MsgId> {
-        if let Some(existing) = self.existing(me, channel, Some(idem))? {
-            return Ok(existing);
-        }
-        let draft = self.draft(me, channel, DraftKind::Next)?;
-        let members = self.replica(channel)?.members_at(&draft.auth);
-        let may_deliver = members
-            .get(me)
-            .is_some_and(|member| member.role >= Role::Operator);
-        let held = self.replica(channel)?.held_keys(me);
-        let mut earlier = match history {
-            HistoryAccess::Full => held,
-            HistoryAccess::FromGrant => held
-                .into_iter()
-                .map(|(id, keys)| (id, keys.control_only()))
-                .collect(),
-        };
-        // What does not fit this entry follows in entries of its own.
-        let mut later = earlier.split_off(earlier.len().min(KEYS_PER_ENTRY));
-        let mut wrapped_to = kem_key.clone();
-        let keys = match members.get(subject) {
-            // An existing member's role changes nothing about keys. Raising
-            // its history access delivers the earlier content keys.
-            Some(member) if history > member.history => {
-                wrapped_to = member.kem_key.clone();
-                let recipient = Recipient {
-                    earlier,
-                    ..Recipient::new(subject.clone(), wrapped_to.clone())
-                };
-                self.key_update(
-                    draft.slot(me, channel),
-                    KeyUpdateKind::EarlierOnly,
-                    vec![recipient],
-                )?
-            }
-            Some(_) => {
-                later.clear();
-                KeyUpdate::default()
-            }
-            None => {
-                let mut recipients = recipients_of(&members);
-                recipients.push(Recipient {
-                    earlier,
-                    ..Recipient::new(subject.clone(), kem_key.clone())
-                });
-                self.key_update(draft.slot(me, channel), KeyUpdateKind::NewEpoch, recipients)?
-            }
-        };
-        let grant = Grant {
-            subject: subject.clone(),
-            chain: chain.to_vec(),
-            role,
-            history,
-            kem_key: kem_key.clone(),
-            keys,
-        };
-        let body = Body::Acl(AclOp::Grant(grant));
-        let id = self.commit(me, channel, draft, body, Some(idem), now_ms)?;
-        // The grant is already committed. A member admitting its helper may
-        // lack authority to send the remaining keys in a separate Rekey.
-        let needs_delivery = !later.is_empty()
-            && (!may_deliver
-                || self
-                    .deliver(me, channel, subject, &wrapped_to, later, now_ms)
-                    .is_err());
-        if needs_delivery && self.locals.contains_key(subject) {
-            let _ = self.request_keys(subject, channel, None, now_ms);
-        }
-        Ok(id)
-    }
-
-    /// Removes `subject` and creates a key epoch without it. The subject's
-    /// entries held by this node stay valid; later ones that do not
-    /// acknowledge the revoke are void.
-    pub fn revoke(
-        &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        subject: &PublicKey,
-        idem: IdemKey,
-        now_ms: u64,
-    ) -> crate::Result<MsgId> {
-        if let Some(existing) = self.existing(me, channel, Some(idem))? {
-            return Ok(existing);
-        }
-        let draft = self.draft(me, channel, DraftKind::Next)?;
-        let mut dependents = self.dependents(channel, &draft.auth, subject)?;
-        let replica = self.replica(channel)?;
-        let through_seq = replica.last_seq(subject).map(|(seq, _)| seq);
-        let mut members = replica.members_at(&draft.auth);
-        if members.get(subject).is_some_and(|m| m.permanent) {
-            dependents.clear();
-        } else {
-            members.remove(subject);
-            for dependent in &dependents {
-                members.remove(&dependent.identity);
-            }
-        }
-        let keys = self.key_update(
-            draft.slot(me, channel),
-            KeyUpdateKind::NewEpoch,
-            recipients_of(&members),
-        )?;
-        let op = AclOp::Revoke {
-            subject: subject.clone(),
-            through_seq,
-            dependents,
-            keys,
-        };
-        self.commit(me, channel, draft, Body::Acl(op), Some(idem), now_ms)
-    }
-
-    /// Leaves a group channel. An operator or admin creates the next key epoch.
-    pub fn leave(
-        &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        idem: IdemKey,
-        now_ms: u64,
-    ) -> crate::Result<MsgId> {
-        if let Some(existing) = self.existing(me, channel, Some(idem))? {
-            return Ok(existing);
-        }
-        self.remove_subs(me, channel, now_ms)?;
-        self.author(me, channel, Body::Acl(AclOp::Leave), Some(idem), now_ms)
     }
 
     /// Sets the history a replica keeps, independent of channel access.

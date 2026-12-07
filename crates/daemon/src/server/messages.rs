@@ -57,9 +57,11 @@ impl Shared {
                     me,
                     &id,
                     sub.as_ref(),
-                    &source,
-                    original,
-                    content,
+                    airc_node::ForwardMessage {
+                        source: &source,
+                        message: original,
+                        comment: content,
+                    },
                     key,
                     now(),
                 )?;
@@ -163,10 +165,17 @@ impl Shared {
                 let id = channel(&token)?;
                 let target = message(&target)?;
                 let key = idem(key.as_deref())?;
-                let written = self
-                    .core()
-                    .node
-                    .react(me, &id, target, emoji, active, key, now())?;
+                let written = self.core().node.react(
+                    me,
+                    &id,
+                    airc_node::ReactionUpdate {
+                        target,
+                        emoji,
+                        active,
+                    },
+                    key,
+                    now(),
+                )?;
                 Self::written(&written, &id)
             }
             Request::MessageSearch { query, limit } => self.search_messages(&query, limit).await,

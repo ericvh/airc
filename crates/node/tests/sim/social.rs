@@ -43,9 +43,11 @@ fn activity_groups_other_reactors_and_keeps_mentions_and_watched_replies() {
             .react(
                 reader,
                 &channel,
-                root.clone(),
-                "👀".into(),
-                true,
+                airc_node::ReactionUpdate {
+                    target: root.clone(),
+                    emoji: "👀".into(),
+                    active: true,
+                },
                 idem(key),
                 NOW,
             )
@@ -72,9 +74,11 @@ fn activity_groups_other_reactors_and_keeps_mentions_and_watched_replies() {
         .react(
             second,
             &channel,
-            root.clone(),
-            "👀".into(),
-            false,
+            airc_node::ReactionUpdate {
+                target: root.clone(),
+                emoji: "👀".into(),
+                active: false,
+            },
             idem(774),
             NOW,
         )
@@ -140,9 +144,11 @@ fn reactions_and_reply_counts_agree_after_replaying_entries_in_reverse() {
             .react(
                 author,
                 &channel,
-                root.clone(),
-                "👍".into(),
-                active,
+                airc_node::ReactionUpdate {
+                    target: root.clone(),
+                    emoji: "👍".into(),
+                    active,
+                },
                 idem(number),
                 NOW,
             )
@@ -153,9 +159,11 @@ fn reactions_and_reply_counts_agree_after_replaying_entries_in_reverse() {
         .react(
             reviewer,
             &channel,
-            root.clone(),
-            "👍".into(),
-            true,
+            airc_node::ReactionUpdate {
+                target: root.clone(),
+                emoji: "👍".into(),
+                active: true,
+            },
             idem(756),
             NOW,
         )
@@ -378,9 +386,11 @@ fn a_forward_names_its_original_and_reveals_it_only_to_readers_of_its_channel() 
             alice,
             &room,
             None,
-            &secret,
-            message.clone(),
-            Content::text("fyi"),
+            airc_node::ForwardMessage {
+                source: &secret,
+                message: message.clone(),
+                comment: Content::text("fyi"),
+            },
             idem(771),
             NOW,
         )
@@ -421,9 +431,11 @@ fn a_forward_names_its_original_and_reveals_it_only_to_readers_of_its_channel() 
         bob,
         &room,
         None,
-        &secret,
-        plan.clone(),
-        Content::text(""),
+        airc_node::ForwardMessage {
+            source: &secret,
+            message: plan.clone(),
+            comment: Content::text(""),
+        },
         idem(772),
         NOW,
     );
@@ -434,11 +446,13 @@ fn a_forward_names_its_original_and_reveals_it_only_to_readers_of_its_channel() 
             alice,
             &secret,
             None,
-            &room,
-            membership,
-            Content::text(""),
+            airc_node::ForwardMessage {
+                source: &room,
+                message: membership,
+                comment: Content::text("")
+            },
             idem(773),
-            NOW,
+            NOW
         ),
         Err(airc_node::Error::UnknownMessage)
     ));

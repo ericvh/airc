@@ -3,7 +3,7 @@
 use airc_crypto::PublicKey;
 use airc_proto::{
     Body, ChannelId, EVIDENCE_BATCH, IdemKey, MsgId, QuorumClaim, QuorumDeclaration, QuorumKind,
-    QuorumOp, QuorumPosition, QuorumRequest, QuorumStatement, Role, Signed,
+    QuorumOp, QuorumRequest, QuorumStatement, Role, Signed,
 };
 
 use super::{Error, Node};
@@ -12,6 +12,16 @@ use crate::channel::Reject;
 use crate::quorum::{Evaluation, roster_id};
 
 const CLOCK_SAMPLE_MS: u64 = 1_000;
+
+/// A quorum lease operation and its local renewal policy.
+pub struct QuorumLeaseRequest<'a> {
+    /// Quorum contract controlling the lease.
+    pub contract: &'a MsgId,
+    /// Acquisition, renewal, or release.
+    pub request: QuorumRequest,
+    /// Whether to extend a newly acquired lease automatically.
+    pub auto_renew: bool,
+}
 
 impl Node {
     /// Announces an owner-counted vote or quorum lease contract.
@@ -108,27 +118,31 @@ impl Node {
             return Err(airc_proto::Error::Invalid("this owner has cast a ballot").into());
         }
         self.attest(
-            me,
-            channel,
-            evaluation.state.position,
-            QuorumClaim::Ballot(approve),
+            QuorumStatement {
+                channel: channel.clone(),
+                signer: me.clone(),
+                position: evaluation.state.position,
+                timestamp_ms: now_ms,
+                claim: QuorumClaim::Ballot(approve),
+            },
             Some(idem),
-            now_ms,
         )
     }
 
     /// Requests a lease transition. Renewal and release reference the grant's candidate ID.
-    #[allow(clippy::too_many_arguments)]
     pub fn request_quorum_lease(
         &mut self,
         me: &PublicKey,
         channel: &ChannelId,
-        contract: &MsgId,
-        request: QuorumRequest,
-        auto_renew: bool,
+        lease: QuorumLeaseRequest<'_>,
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        let QuorumLeaseRequest {
+            contract,
+            request,
+            auto_renew,
+        } = lease;
         if let Some(id) = self.existing(me, channel, Some(idem))? {
             return Ok(id);
         }
@@ -219,12 +233,14 @@ impl Node {
             );
         }
         self.attest(
-            me,
-            channel,
-            evaluation.state.position,
-            QuorumClaim::Acknowledge(candidate.clone()),
+            QuorumStatement {
+                channel: channel.clone(),
+                signer: me.clone(),
+                position: evaluation.state.position,
+                timestamp_ms: now_ms,
+                claim: QuorumClaim::Acknowledge(candidate.clone()),
+            },
             Some(idem),
-            now_ms,
         )
     }
 
@@ -239,26 +255,24 @@ impl Node {
         self.author(me, channel, Body::Quorum(op), idem, now_ms)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn attest(
         &mut self,
-        me: &PublicKey,
-        channel: &ChannelId,
-        position: QuorumPosition,
-        claim: QuorumClaim,
+        statement: QuorumStatement,
         idem: Option<IdemKey>,
-        now_ms: u64,
     ) -> crate::Result<MsgId> {
-        let statement = QuorumStatement {
-            channel: channel.clone(),
-            signer: me.clone(),
-            position,
-            timestamp_ms: now_ms,
-            claim,
-        };
-        let secret = &self.locals.get(me).ok_or(Error::UnknownIdentity)?.secret;
+        let secret = &self
+            .locals
+            .get(&statement.signer)
+            .ok_or(Error::UnknownIdentity)?
+            .secret;
         let signed = Signed::seal(&statement, secret, &self.registry)?;
-        self.write_quorum(me, channel, QuorumOp::Attest(signed), idem, now_ms)
+        self.write_quorum(
+            &statement.signer,
+            &statement.channel,
+            QuorumOp::Attest(signed),
+            idem,
+            statement.timestamp_ms,
+        )
     }
 
     pub(super) fn coordinate_quorums(&mut self, now_ms: u64) {
@@ -357,12 +371,14 @@ impl Node {
         if !has_acknowledged(evaluation.owner_claims.get(owner)) {
             if let Some((candidate, _)) = state.pending.first_key_value() {
                 let _ = self.attest(
-                    me,
-                    channel,
-                    state.position.clone(),
-                    QuorumClaim::Acknowledge(candidate.clone()),
+                    QuorumStatement {
+                        channel: channel.clone(),
+                        signer: me.clone(),
+                        position: state.position.clone(),
+                        timestamp_ms: now_ms,
+                        claim: QuorumClaim::Acknowledge(candidate.clone()),
+                    },
                     None,
-                    now_ms,
                 );
             } else if let Some(candidate) = &evaluation.suggested
                 && automatic_proposer(state).is_some_and(|selected| selected == owner)
@@ -387,12 +403,14 @@ impl Node {
                 .is_none_or(|last| now_ms.saturating_sub(*last) >= CLOCK_SAMPLE_MS)
         {
             let _ = self.attest(
-                me,
-                channel,
-                state.position.clone(),
-                QuorumClaim::Time(now_ms),
+                QuorumStatement {
+                    channel: channel.clone(),
+                    signer: me.clone(),
+                    position: state.position.clone(),
+                    timestamp_ms: now_ms,
+                    claim: QuorumClaim::Time(now_ms),
+                },
                 None,
-                now_ms,
             );
         }
     }
@@ -439,9 +457,11 @@ impl Node {
             let _ = self.request_quorum_lease(
                 me,
                 channel,
-                &state.id,
-                QuorumRequest::Renew(lease.grant.clone()),
-                false,
+                QuorumLeaseRequest {
+                    contract: &state.id,
+                    request: QuorumRequest::Renew(lease.grant.clone()),
+                    auto_renew: false,
+                },
                 IdemKey(bytes),
                 now_ms,
             );

@@ -199,11 +199,13 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
         .grant(
             &alice,
             &channel,
-            &bob,
-            &kem("bob").1,
-            &[],
-            Role::Writer,
-            HistoryAccess::Full,
+            airc_node::MemberAdmission {
+                subject: &bob,
+                kem_key: &kem("bob").1,
+                chain: &[],
+                role: Role::Writer,
+                history: HistoryAccess::Full,
+            },
             idem(2),
             recent,
         )

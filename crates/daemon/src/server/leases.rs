@@ -114,9 +114,11 @@ impl Shared {
                 let id = self.core().node.lease_request(
                     &self.me,
                     &channel,
-                    &contract,
-                    &token,
-                    auto_renew,
+                    airc_node::LeaseRequest {
+                        contract: &contract,
+                        token: &token,
+                        renew: auto_renew,
+                    },
                     key,
                     now(),
                 )?;

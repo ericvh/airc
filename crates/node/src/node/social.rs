@@ -65,6 +65,26 @@ pub struct Thread {
     pub newer: bool,
 }
 
+/// One reaction change on a readable message.
+pub struct ReactionUpdate {
+    /// Message receiving the reaction.
+    pub target: MsgId,
+    /// One Unicode emoji grapheme.
+    pub emoji: String,
+    /// Whether the reaction is present after this update.
+    pub active: bool,
+}
+
+/// A locally readable message to forward and the accompanying comment.
+pub struct ForwardMessage<'a> {
+    /// Channel of the original message.
+    pub source: &'a ChannelId,
+    /// Original message.
+    pub message: MsgId,
+    /// Text and mentions carried by the forward.
+    pub comment: Content,
+}
+
 impl Node {
     /// Reads timeline roots in one stream, preserving the positions of ordinary reads.
     pub fn timeline(
@@ -284,17 +304,19 @@ impl Node {
     }
 
     /// Sets an emoji reaction on a currently readable message in its original stream.
-    #[allow(clippy::too_many_arguments)]
     pub fn react(
         &mut self,
         me: &PublicKey,
         channel: &ChannelId,
-        target: MsgId,
-        emoji: String,
-        active: bool,
+        update: ReactionUpdate,
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        let ReactionUpdate {
+            target,
+            emoji,
+            active,
+        } = update;
         if let Some(existing) = self.existing(me, channel, Some(idem))? {
             return Ok(existing);
         }
@@ -327,18 +349,20 @@ impl Node {
     /// the comment. The forward carries the reference only: a reader that
     /// cannot read `source` learns that a message was forwarded, and not
     /// what it says.
-    #[allow(clippy::too_many_arguments)]
     pub fn forward(
         &mut self,
         me: &PublicKey,
         channel: &ChannelId,
         sub: Option<&MsgId>,
-        source: &ChannelId,
-        message: MsgId,
-        content: Content,
+        forward: ForwardMessage<'_>,
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        let ForwardMessage {
+            source,
+            message,
+            comment: content,
+        } = forward;
         if let Some(existing) = self.existing(me, channel, Some(idem))? {
             return Ok(existing);
         }
