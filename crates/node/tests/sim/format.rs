@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn unaddressed_messages_leave_address_subscriptions_unchanged() {
+    let mut world = World::new(202);
+    let (channel, parties) = shared_channel(&mut world, &["sender", "waiting", "other"]);
+    let [(a, sender), (b, waiting), (c, _other)] = parties.as_slice() else {
+        unreachable!()
+    };
+    for (peer, _) in &parties {
+        world.node(peer).take_addressed_changes();
+    }
+    for _ in 0..3 {
+        world.say(a, sender, &channel, "unrelated");
+    }
+    world.settle();
+    assert!(world.node(b).take_addressed_changes().is_empty());
+    assert!(world.node(c).take_addressed_changes().is_empty());
+
+    let retry = world.fresh();
+    let mut content = Content::text("for the waiting member");
+    content.mentions.push(Mention {
+        target: MentionTarget::Identity(waiting.clone()),
+        span: None,
+    });
+    let id = world
+        .node(a)
+        .send(sender, &channel, content, None, retry, NOW)
+        .unwrap();
+    world.settle();
+    assert_eq!(
+        world.node(b).take_addressed_changes(),
+        [waiting.clone()].into()
+    );
+    assert!(world.node(c).take_addressed_changes().is_empty());
+    let indexed = world
+        .node(b)
+        .read_addressed(waiting, &channel, 0, 1)
+        .unwrap();
+    assert_eq!(indexed[0].id, id);
+    assert!(
+        world
+            .node(b)
+            .read_addressed(waiting, &channel, indexed[0].position, 1)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn arrival_times_use_the_receiving_clock_and_survive_both_restore_paths() {
     let mut world = World::new(201);
     let (channel, parties) = shared_channel(&mut world, &["sender", "receiver"]);

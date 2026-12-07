@@ -73,6 +73,8 @@ pub(crate) struct Ingested {
     pub outcome: Outcome,
     /// Entries stored by this call, including released pending ones.
     pub accepted: Vec<MsgId>,
+    /// Streams gaining readable content as the replica stored these entries.
+    pub readable: BTreeSet<(PublicKey, Option<MsgId>)>,
     /// Authors newly proven forked by this call.
     pub forked: Vec<PublicKey>,
 }
@@ -99,9 +101,10 @@ impl Channel {
         let arrived_ms = incoming.source.arrived_ms();
         let outcome = self.offer(&incoming, arrived_ms, registry, locals, &mut forked);
         let mut accepted = Vec::new();
+        let mut readable = BTreeSet::new();
         match outcome {
             Outcome::Accepted => {
-                self.refresh(locals, &incoming.verified.id, registry);
+                self.refresh(locals, &incoming.verified.id, registry, &mut readable);
                 accepted.push(incoming.verified.id);
             }
             Outcome::Pending => {
@@ -124,7 +127,7 @@ impl Channel {
                 match self.offer(&incoming, accepted_ms, registry, locals, &mut forked) {
                     Outcome::Accepted => {
                         progress = true;
-                        self.refresh(locals, &incoming.verified.id, registry);
+                        self.refresh(locals, &incoming.verified.id, registry, &mut readable);
                         accepted.push(incoming.verified.id);
                     }
                     Outcome::Pending => self.pending.push(incoming),
@@ -135,6 +138,7 @@ impl Channel {
         Ingested {
             outcome,
             accepted,
+            readable,
             forked,
         }
     }
@@ -364,6 +368,7 @@ impl Channel {
         if let Some(entry) = acl_entry {
             self.acl.insert(id.clone(), entry);
             self.subchannel_cache.clear();
+            self.invalidate_addressing();
         }
         if let Some(keys) = op.and_then(AclOp::keys) {
             self.absorb(id, envelope, keys, locals, registry);
@@ -459,6 +464,7 @@ impl Channel {
         }
         self.acl.remove_from(&author, seq);
         self.subchannel_cache.clear();
+        self.invalidate_addressing();
         self.forks.insert(author, Fork { seq, first, second });
         if self.retention.since_ms.is_some() {
             self.refresh_retention();

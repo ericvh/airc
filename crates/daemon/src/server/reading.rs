@@ -1,6 +1,6 @@
 //! Reading streams and waiting for local API changes.
 
-use std::collections::BTreeMap;
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use airc_proto::{ChannelId, MsgId};
@@ -9,9 +9,6 @@ use tokio::time::Instant;
 
 use super::waiting::{self, Wait};
 use super::{Core, DEFAULT_LIMIT, Shared, api, message_out, now, result, text};
-
-/// Per channel, the last scanned position and entries addressing the identity.
-pub(super) type Scan = BTreeMap<ChannelId, (u64, Vec<api::Addressed>)>;
 
 pub(super) struct ReadOptions {
     pub(super) after: Option<u64>,
@@ -40,7 +37,12 @@ impl Shared {
             return Err(api::Error::argument("limit"));
         }
         let deadline = waiting::deadline(wait_ms);
-        waiting::until(self.changed.subscribe(), || {
+        let changes = if wait_ms == 0 {
+            self.changed.subscribe()
+        } else {
+            self.stream_watch(id, sub)
+        };
+        waiting::until(changes, || {
             let mut core = self.core();
             let from = after.unwrap_or_else(|| core.node.cursor_in(me, id, sub));
             let mut items: Vec<_> = core
@@ -129,10 +131,14 @@ impl Shared {
         if limit == 0 {
             return Err(api::Error::argument("limit"));
         }
-        let mut scan = Scan::new();
-        waiting::until(self.changed.subscribe(), || {
+        let changes = if wait_ms == 0 {
+            self.changed.subscribe()
+        } else {
+            self.address_watch()
+        };
+        waiting::until(changes, || {
             let mut core = self.core();
-            let items = self.addressed(&mut core, limit, &mut scan, false);
+            let items = self.addressed(&mut core, limit, false);
             let at = now();
             let instant = Instant::now();
             let reminders = self.due_reminders(&mut core, at);
@@ -173,30 +179,27 @@ impl Shared {
     /// from the channels in turn so that one busy channel does not hide
     /// the others.
     ///
-    /// `scan` carries what earlier calls of one waiting request found, so
-    /// that each wake-up reads only what arrived since. At most `limit`
-    /// entries are kept per channel; a channel is read no further once it
-    /// has that many.
+    /// Each query visits indexed matches after the current cursor. A
+    /// channel contributes at most `limit` results before interleaving.
     pub(super) fn addressed(
         &self,
         core: &mut Core,
         limit: usize,
-        scan: &mut Scan,
         mentions_only: bool,
     ) -> Vec<api::Addressed> {
         const CHUNK: usize = 256;
         let channels: Vec<ChannelId> = core.node.channels().cloned().collect();
+        let mut matches = Vec::new();
         for id in &channels {
             if mentions_only && id.is_direct() {
                 continue;
             }
             let channel = text::channel(id);
-            let cursor = core.node.cursor(&self.me, id);
-            let (scanned, found) = scan.entry(id.clone()).or_default();
-            found.retain(|item| item.message.position > cursor);
-            let mut after = cursor.max(*scanned);
+            let mut after = core.node.cursor(&self.me, id);
+            let mut found = VecDeque::new();
             while found.len() < limit {
-                let Ok(items) = core.node.read(&self.me, id, after, CHUNK) else {
+                let batch = (limit - found.len()).min(CHUNK);
+                let Ok(items) = core.node.read_addressed(&self.me, id, after, batch) else {
                     break;
                 };
                 let Some(last) = items.last() else {
@@ -207,37 +210,31 @@ impl Shared {
                     if mentions_only && !self.unread_mention(core, id, &channel, item) {
                         continue;
                     }
-                    if found.len() == limit {
-                        after = item.position - 1;
-                        break;
-                    }
-                    found.push(api::Addressed {
+                    found.push_back(api::Addressed {
                         channel: channel.clone(),
                         channel_kind: if id.is_direct() { "direct" } else { "group" }.to_owned(),
                         message: message_out(item),
                     });
                 }
-                if items.len() < CHUNK {
+                if items.len() < batch {
                     break;
                 }
             }
-            *scanned = after;
+            if !found.is_empty() {
+                matches.push(found);
+            }
         }
         let mut out = Vec::new();
-        let mut round = 0;
-        while out.len() < limit {
-            let before = out.len();
-            for (_, found) in scan.values() {
-                if let Some(item) = found.get(round)
-                    && out.len() < limit
-                {
-                    out.push(item.clone());
+        while out.len() < limit && !matches.is_empty() {
+            for found in &mut matches {
+                if out.len() == limit {
+                    break;
+                }
+                if let Some(item) = found.pop_front() {
+                    out.push(item);
                 }
             }
-            if out.len() == before {
-                break;
-            }
-            round += 1;
+            matches.retain(|found| !found.is_empty());
         }
         out
     }

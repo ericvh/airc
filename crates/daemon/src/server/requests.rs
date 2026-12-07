@@ -258,6 +258,7 @@ impl Shared {
                     core.node.set_delegation(me, &identity.chain, now())?;
                     core.identity = identity;
                 }
+                self.invalidate_streams(|stream| stream.reader == *me);
                 self.status()
             }
             Request::Status => self.status(),
@@ -348,11 +349,15 @@ impl Shared {
                 Ok(call) => match self.as_identity(call.acting.as_deref()) {
                     Ok(acting) => {
                         let local = changes_local_state(&call.request);
+                        let reminder_changed = matches!(call.request, Request::MessageSave { .. });
                         let stopping = matches!(call.request, Request::Stop);
                         let outcome = acting.handle(call.request).await;
                         stop = stopping && outcome.is_ok();
                         if local && outcome.is_ok() {
                             self.touch();
+                            if reminder_changed {
+                                self.publish_addresses([acting.me.clone()]);
+                            }
                         }
                         outcome
                     }

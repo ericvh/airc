@@ -239,6 +239,17 @@ impl Stored {
     }
 }
 
+/// A readable stream of one local identity.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReadableStream {
+    /// The local identity the stream is read as.
+    pub reader: PublicKey,
+    /// The channel containing the stream.
+    pub channel: ChannelId,
+    /// The sub-channel announcement, or `None` for the main stream.
+    pub sub: Option<MsgId>,
+}
+
 /// A protocol participant holding one or more identities.
 pub struct Node {
     registry: Registry,
@@ -264,6 +275,10 @@ pub struct Node {
     outbox: Vec<Datagram>,
     /// What was stored since the last [`Node::take_stored`].
     stored: Vec<Stored>,
+    readable_streams: BTreeSet<ReadableStream>,
+    invalidated_streams: BTreeSet<ChannelId>,
+    addressed_changes: BTreeSet<PublicKey>,
+    addressing_pending: BTreeSet<ChannelId>,
     /// Join requests received since the last [`Node::take_join_requests`].
     joins: Vec<JoinRequest>,
     quota: Option<Quota>,
@@ -307,6 +322,10 @@ impl Node {
             history: BTreeMap::new(),
             outbox: Vec::new(),
             stored: Vec::new(),
+            readable_streams: BTreeSet::new(),
+            invalidated_streams: BTreeSet::new(),
+            addressed_changes: BTreeSet::new(),
+            addressing_pending: BTreeSet::new(),
             joins: Vec::new(),
             quota: Some(Quota::default()),
             buckets: BTreeMap::new(),
@@ -435,6 +454,12 @@ impl Node {
         local.owner = principal.owner;
         local.chain = chain.to_vec();
         local.agent = principal.kind == Some(ParticipantKind::Agent);
+        for replica in self.channels.values_mut() {
+            replica.invalidate_addressing_for(me);
+            if replica.refresh_addressed(local.reader(me), &self.registry) {
+                self.addressed_changes.insert(me.clone());
+            }
+        }
         Ok(())
     }
 
@@ -558,6 +583,64 @@ impl Node {
         std::mem::take(&mut self.stored)
     }
 
+    /// Streams that gained readable entries since the last call. Replay
+    /// does not report streams because clients do not wait for it.
+    pub fn take_readable_streams(&mut self) -> BTreeSet<ReadableStream> {
+        std::mem::take(&mut self.readable_streams)
+    }
+
+    /// Channels whose membership, forks, or retention may have changed
+    /// access to their streams.
+    pub fn take_stream_invalidations(&mut self) -> BTreeSet<ChannelId> {
+        std::mem::take(&mut self.invalidated_streams)
+    }
+
+    /// Identities whose addressed entries changed since the last call.
+    pub fn take_addressed_changes(&mut self) -> BTreeSet<PublicKey> {
+        for channel in std::mem::take(&mut self.addressing_pending) {
+            self.refresh_addressing_in(&channel);
+        }
+        std::mem::take(&mut self.addressed_changes)
+    }
+
+    fn record_readable_streams(
+        &mut self,
+        channel: &ChannelId,
+        streams: BTreeSet<(PublicKey, Option<MsgId>)>,
+    ) {
+        self.addressing_pending.insert(channel.clone());
+        self.readable_streams
+            .extend(streams.into_iter().map(|(reader, sub)| ReadableStream {
+                reader,
+                channel: channel.clone(),
+                sub,
+            }));
+    }
+
+    fn refresh_addressing_in(&mut self, channel: &ChannelId) {
+        if let Some(replica) = self.channels.get_mut(channel) {
+            if replica.take_stream_invalidation() {
+                self.invalidated_streams.insert(channel.clone());
+            }
+            for (reader, local) in &self.locals {
+                if replica.refresh_addressed(local.reader(reader), &self.registry) {
+                    self.addressed_changes.insert(reader.clone());
+                }
+            }
+        }
+    }
+
+    /// Rebuilds the address index after restoring entries and thread choices.
+    pub fn prepare_addressing(&mut self) {
+        self.addressing_pending.clear();
+        for replica in self.channels.values_mut() {
+            replica.take_stream_invalidation();
+            for (reader, local) in &self.locals {
+                replica.refresh_addressed(local.reader(reader), &self.registry);
+            }
+        }
+    }
+
     /// Whether new retention information discarded content since the last flush.
     pub fn take_compaction_request(&mut self) -> bool {
         let mut discarded = false;
@@ -572,13 +655,12 @@ impl Node {
     /// sent and nothing is reported as stored again.
     pub fn restore(&mut self, stored: Stored) {
         let (outbox, kept) = (self.outbox.len(), self.stored.len());
-        let peer = self.peer.clone();
         match stored {
             Stored::Envelope(signed) => self.on_envelope(signed, Arrival::Journal(None)),
             Stored::TimedEnvelope { signed, arrived_ms } => {
                 self.on_envelope(signed, Arrival::Journal(Some(arrived_ms)));
             }
-            Stored::Fork(first, second) => self.on_fork(&peer, first, second),
+            Stored::Fork(first, second) => self.on_fork(None, first, second),
             Stored::Renewal {
                 identity,
                 channel,
@@ -788,6 +870,7 @@ impl Node {
         }
         self.join(channel);
         let policy = self.replica(channel)?.set_retention(since_ms);
+        self.addressing_pending.insert(channel.clone());
         self.retention_retries
             .insert((channel.clone(), idem), policy);
         self.stored.push(Stored::Retention {

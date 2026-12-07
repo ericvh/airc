@@ -60,6 +60,8 @@ impl Shared {
             ));
         };
         self.save_cursor(&mut core, id, sub.as_ref(), cursor)?;
+        self.publish_streams([self.stream_key(id, sub.as_ref())]);
+        self.publish_addresses([self.me.clone()]);
         Ok(match sub {
             Some(sub) => json!({ "cursor": cursor, "sub": text::message(&sub) }),
             None => json!({ "cursor": cursor }),

@@ -178,7 +178,7 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
         .node(&a)
         .create_channel(&alice, "weeks", &[], idem(1), early)
         .unwrap();
-    let mut old = Vec::new();
+    let mut old: Vec<MsgId> = Vec::new();
     for n in 0..20 {
         old.push(
             world
@@ -187,7 +187,7 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
                     &alice,
                     &channel,
                     Content::text(format!("old {n}")),
-                    None,
+                    (n == 1).then(|| old[0].clone()),
                     idem(100 + n),
                     early + 1 + n,
                 )
@@ -208,13 +208,13 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
             recent,
         )
         .unwrap();
-    world
+    let recent_reply = world
         .node(&a)
         .send(
             &alice,
             &channel,
             Content::text("new"),
-            None,
+            Some(old[1].clone()),
             idem(3),
             recent + 1,
         )
@@ -256,6 +256,7 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
         saved.rows.values().map(Vec::len).sum::<usize>() < rows_before.values().map(Vec::len).sum()
     );
     assert_eq!(world.chats(&b, &bob, &channel), ["new"]);
+    world.node(&b).prepare_addressing();
 
     // Lifting the cutoff fetches the content again: the rows change back.
     world
@@ -264,6 +265,15 @@ fn incremental_checkpoints_keep_pruned_and_refetched_entries() {
         .unwrap();
     world.settle();
     assert!(world.node(&b).export(&channel, &old[0]).is_some());
+    assert_eq!(
+        world
+            .node(&b)
+            .thread_watch(&bob, &channel, &recent_reply)
+            .unwrap()
+            .unwrap()
+            .root,
+        old[0]
+    );
     save_and_restart(
         &mut world,
         &mut saved,

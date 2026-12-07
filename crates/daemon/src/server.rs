@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use airc_crypto::{Entropy, OsEntropy, PublicKey, Registry};
 use airc_net::iroh::{Config, Relays, Transport};
-use airc_node::{Item, Node};
+use airc_node::{Item, Node, ReadableStream};
 use airc_proto::{
     Body, ChannelId, Content, IdemKey, Mention, MentionTarget, ParticipantKind, TransportKind,
 };
@@ -140,6 +140,8 @@ struct Inner {
     /// Counts changes of what clients read: stored entries and local state
     /// such as read cursors. Reported by `changes`.
     changed: watch::Sender<u64>,
+    stream_watches: Mutex<waiting::Watches<ReadableStream>>,
+    address_watches: Mutex<waiting::Watches<PublicKey>>,
     stop: Notify,
 }
 
@@ -290,6 +292,53 @@ impl Shared {
         self.core.lock().expect("lock")
     }
 
+    fn stream_key(&self, channel: &ChannelId, sub: Option<&airc_proto::MsgId>) -> ReadableStream {
+        ReadableStream {
+            reader: self.me.clone(),
+            channel: channel.clone(),
+            sub: sub.cloned(),
+        }
+    }
+
+    fn stream_watch(
+        &self,
+        channel: &ChannelId,
+        sub: Option<&airc_proto::MsgId>,
+    ) -> watch::Receiver<u64> {
+        self.stream_watches
+            .lock()
+            .expect("stream watches")
+            .subscribe(self.stream_key(channel, sub))
+    }
+
+    fn publish_streams(&self, streams: impl IntoIterator<Item = ReadableStream>) {
+        self.stream_watches
+            .lock()
+            .expect("stream watches")
+            .publish(streams);
+    }
+
+    fn invalidate_streams(&self, matches: impl Fn(&ReadableStream) -> bool) {
+        self.stream_watches
+            .lock()
+            .expect("stream watches")
+            .publish_where(matches);
+    }
+
+    fn address_watch(&self) -> watch::Receiver<u64> {
+        self.address_watches
+            .lock()
+            .expect("address watches")
+            .subscribe(self.me.clone())
+    }
+
+    fn publish_addresses(&self, identities: impl IntoIterator<Item = PublicKey>) {
+        self.address_watches
+            .lock()
+            .expect("address watches")
+            .publish(identities);
+    }
+
     /// Writes what the node stored to the journal and sends what it queued.
     /// False if the journal cannot be written: nothing is sent then, and
     /// what the node stored since the last call is lost with the process.
@@ -297,6 +346,9 @@ impl Shared {
         let outbox = {
             let mut core = self.core();
             let stored = core.node.take_stored();
+            let streams = core.node.take_readable_streams();
+            let addresses = core.node.take_addressed_changes();
+            let invalidated = core.node.take_stream_invalidations();
             if core.journal_failed {
                 // Nothing leaves a node that cannot record what it wrote.
                 core.node.take_outbox();
@@ -328,6 +380,19 @@ impl Shared {
             }
             if !stored.is_empty() {
                 self.touch();
+            }
+            if !streams.is_empty() {
+                self.publish_streams(
+                    streams
+                        .into_iter()
+                        .filter(|stream| !invalidated.contains(&stream.channel)),
+                );
+            }
+            if !invalidated.is_empty() {
+                self.invalidate_streams(|stream| invalidated.contains(&stream.channel));
+            }
+            if !addresses.is_empty() {
+                self.publish_addresses(addresses);
             }
             core.node.take_outbox()
         };
@@ -501,6 +566,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         }
     }
 
+    node.prepare_addressing();
     let shared = Arc::new(Shared {
         me: me.clone(),
         inner: Arc::new(Inner {
@@ -518,6 +584,8 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             paths,
             main: me,
             changed: watch::Sender::new(1),
+            stream_watches: Mutex::new(waiting::Watches::default()),
+            address_watches: Mutex::new(waiting::Watches::default()),
             stop: Notify::new(),
         }),
     });

@@ -1,5 +1,7 @@
 //! The entries a local identity can read and their positions in its streams.
 
+use std::collections::BTreeSet;
+
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::{Body, Envelope, MsgId, ParticipantKind, Role, Slot, Verified, verify_chain};
 
@@ -74,7 +76,13 @@ impl Channel {
     }
 
     /// Extends reader views at the same per-entry boundary used by journal replay.
-    pub(super) fn refresh(&mut self, locals: &Locals, accepted: &MsgId, registry: &Registry) {
+    pub(super) fn refresh(
+        &mut self,
+        locals: &Locals,
+        accepted: &MsgId,
+        registry: &Registry,
+        readable: &mut BTreeSet<(PublicKey, Option<MsgId>)>,
+    ) {
         for local in locals.keys() {
             let candidates = if self.dirty.remove(local) {
                 self.order.clone()
@@ -82,10 +90,25 @@ impl Channel {
                 vec![accepted.clone()]
             };
             for id in candidates {
-                if self.views.get(local).is_some_and(|v| v.seen.contains(&id)) {
+                let seen = self.views.get(local).is_some_and(|v| v.seen.contains(&id));
+                if seen && &id != accepted {
                     continue;
                 }
                 if let Some(body) = self.body_for(local, &id, registry) {
+                    let sub = &self.entries[&id].envelope.sub;
+                    if !matches!(
+                        body,
+                        Body::BlobChunk(_) | Body::Reaction { .. } | Body::Status(_)
+                    ) {
+                        readable.insert((local.clone(), sub.clone()));
+                    }
+                    if seen {
+                        // A refetched entry keeps its old stream position.
+                        let view = self.views.get_mut(local).expect("reader view");
+                        view.social.remove(sub);
+                        view.addressed.dirty |= sub.is_none();
+                        continue;
+                    }
                     let view = self.views.entry(local.clone()).or_default();
                     view.seen.insert(id.clone());
                     match body {
@@ -98,7 +121,7 @@ impl Channel {
                         }
                         _ => {}
                     }
-                    if let Some(sub) = &self.entries[&id].envelope.sub {
+                    if let Some(sub) = sub {
                         view.tagged.entry(sub.clone()).or_default().push(id);
                     } else {
                         view.order.push(id);

@@ -167,8 +167,7 @@ impl Node {
         let Some(found) = self.thread_watch(me, channel, message)? else {
             return Ok(None);
         };
-        self.replica(channel)?
-            .set_watch(me, found.root.clone(), choice);
+        self.set_thread_choice(me, channel, found.root.clone(), choice);
         self.thread_watch(me, channel, message)
     }
 
@@ -189,8 +188,23 @@ impl Node {
         root: MsgId,
         choice: bool,
     ) {
+        self.set_thread_choice(me, channel, root, Some(choice));
+    }
+
+    fn set_thread_choice(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        root: MsgId,
+        choice: Option<bool>,
+    ) {
         if let Some(replica) = self.channels.get_mut(channel) {
-            replica.set_watch(me, root, Some(choice));
+            replica.set_watch(me, root.clone(), choice);
+            if let Some(local) = self.locals.get(me)
+                && replica.refresh_addressed_thread(local.reader(me), &root, &self.registry)
+            {
+                self.addressed_changes.insert(me.clone());
+            }
         }
     }
 

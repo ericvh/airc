@@ -84,6 +84,9 @@ impl Node {
         {
             self.admit(&channel, &owner, bytes, now_ms, QuotaAction::Charge);
         }
+        if network.is_some() {
+            self.record_readable_streams(&channel, ingested.readable);
+        }
         let replay_peer;
         let from = match network {
             Some((from, _)) => from,

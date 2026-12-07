@@ -8,6 +8,7 @@ use airc_proto::{
     Principal, Role, Signed, SubOp, limits,
 };
 
+mod addressing;
 mod admission;
 mod attachments;
 mod checkpoint;
@@ -85,6 +86,8 @@ pub(crate) struct Fork {
 struct View {
     #[serde(skip)]
     social: BTreeMap<Option<MsgId>, social::Index>,
+    #[serde(skip)]
+    addressed: addressing::Index,
     order: Vec<MsgId>,
     seen: BTreeSet<MsgId>,
     /// The contract entries among them.
@@ -140,6 +143,8 @@ pub(crate) struct Channel {
     retention: Retention,
     #[serde(skip)]
     pruned: bool,
+    #[serde(skip)]
+    stream_invalidated: bool,
     /// Key requests no later delivery has answered, with their authors.
     requests: BTreeMap<MsgId, PublicKey>,
     /// Operations whose wrap for a local identity did not open.
@@ -191,6 +196,7 @@ impl Channel {
                 epoch_ms: None,
             },
             pruned: false,
+            stream_invalidated: false,
             requests: BTreeMap::new(),
             failed: Vec::new(),
             watches: BTreeMap::new(),

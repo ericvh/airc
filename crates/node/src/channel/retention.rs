@@ -42,6 +42,9 @@ impl Channel {
             .map(|(id, _)| id.clone())
             .collect();
         self.pruned |= !pruned.is_empty();
+        if !pruned.is_empty() {
+            self.invalidate_addressing();
+        }
         for id in pruned {
             let entry = self.entries.get_mut(&id).expect("held");
             entry.signed = None;

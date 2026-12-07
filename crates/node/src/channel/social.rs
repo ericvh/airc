@@ -14,8 +14,9 @@ type Positioned = (u64, MsgId, Body, u8);
 #[derive(Default)]
 pub(super) struct Index {
     through: usize,
-    parents: BTreeMap<MsgId, MsgId>,
+    parents: BTreeMap<MsgId, (MsgId, usize)>,
     children: BTreeMap<MsgId, Vec<(usize, MsgId)>>,
+    own_replies: Vec<(usize, MsgId)>,
     reactions: BTreeMap<MsgId, Vec<MsgId>>,
 }
 
@@ -74,12 +75,16 @@ impl Channel {
                     reply_to: Some(parent),
                     ..
                 }) => {
-                    index.parents.insert(id.clone(), parent.clone());
+                    let position = through + offset;
+                    index.parents.insert(id.clone(), (parent.clone(), position));
+                    if self.entries[&id].envelope.author == *identity {
+                        index.own_replies.push((position, id.clone()));
+                    }
                     index
                         .children
                         .entry(parent)
                         .or_default()
-                        .push((through + offset, id));
+                        .push((position, id));
                 }
                 Some(Body::Reaction { target, .. }) => {
                     index.reactions.entry(target).or_default().push(id);
@@ -110,7 +115,7 @@ impl Channel {
             .get(reader.identity)
             .and_then(|view| view.social.get(&stream))
             .and_then(|index| index.parents.get(&root))
-            .cloned()
+            .map(|(parent, _)| parent.clone())
         {
             if !self.visible_parent(reader, sub, &parent, registry) {
                 break;
@@ -298,13 +303,29 @@ impl Channel {
         if named {
             return true;
         }
-        self.reply_positions(reader, sub, root, registry)
-            .iter()
-            .take_while(|(_, reply)| Some(reply) != before)
-            .any(|(_, reply)| {
-                self.entry(reply)
-                    .is_some_and(|entry| entry.envelope.author == *reader.identity)
-            })
+        self.refresh_index(reader.identity, sub, registry);
+        let Some(index) = self
+            .views
+            .get(reader.identity)
+            .and_then(|view| view.social.get(&sub.cloned()))
+        else {
+            return false;
+        };
+        let own = before.and_then(|id| index.parents.get(id)).map_or(
+            index.own_replies.as_slice(),
+            |(_, before)| {
+                let end = index
+                    .own_replies
+                    .partition_point(|(position, _)| position < before);
+                &index.own_replies[..end]
+            },
+        );
+        let candidates: Vec<_> = own.iter().map(|(_, id)| id.clone()).collect();
+        candidates.iter().any(|reply| {
+            reply != root
+                && self.visible_parent(reader, sub, reply, registry)
+                && self.root(reader, sub, reply, registry) == *root
+        })
     }
 
     /// The identity's own choice for the thread that starts with `root`.

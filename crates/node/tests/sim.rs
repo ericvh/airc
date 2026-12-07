@@ -306,14 +306,22 @@ fn replies_address_the_identities_that_watch_their_thread() {
         id
     };
     let addressed = |world: &mut World, peer: &PeerId, me: &PublicKey| -> Vec<MsgId> {
-        world
-            .node(peer)
+        let node = world.node(peer);
+        let expected: Vec<_> = node
             .read(me, &channel, 0, usize::MAX)
             .unwrap()
             .into_iter()
             .filter(|item| item.addressed)
             .map(|item| item.id)
-            .collect()
+            .collect();
+        let indexed: Vec<_> = node
+            .read_addressed(me, &channel, 0, usize::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(indexed, expected);
+        indexed
     };
 
     // Alice starts a thread that mentions bob. Carol and dave are neither

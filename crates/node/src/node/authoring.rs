@@ -298,6 +298,7 @@ impl Node {
             Outcome::Pending => return Err(Error::NotSynced),
             Outcome::Duplicate | Outcome::Fork => return Err(Reject::Forked.into()),
         }
+        self.record_readable_streams(channel, ingested.readable);
         self.push(channel, &ingested.accepted, None);
         Ok(id)
     }

@@ -119,7 +119,7 @@ impl Node {
                 Ok(())
             }
             Wire::Fork { first, second } => {
-                self.on_fork(from, first, second);
+                self.on_fork(Some(from), first, second);
                 Ok(())
             }
             Wire::Fetch { channel, message } => self.on_fetch(from, &channel, &message),
@@ -229,7 +229,7 @@ impl Node {
 
     pub(super) fn on_fork(
         &mut self,
-        from: &PeerId,
+        source: Option<&PeerId>,
         first: Signed<Envelope>,
         second: Signed<Envelope>,
     ) {
@@ -253,7 +253,10 @@ impl Node {
             return;
         }
         if replica.record_fork(x.author.clone(), x.seq, first, second) {
-            self.announce_fork(&x.channel, &x.author, Some(from));
+            if source.is_some() {
+                self.addressing_pending.insert(x.channel.clone());
+            }
+            self.announce_fork(&x.channel, &x.author, source);
         }
     }
 

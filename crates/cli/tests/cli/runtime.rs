@@ -55,6 +55,34 @@ fn the_change_counter_moves_with_entries_and_read_cursors() {
 }
 
 #[test]
+fn a_stream_wait_wakes_when_the_stream_is_marked_unread() {
+    let mut party = Party::new("stream-cursor-wake");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "cursor"]), "channel");
+    let message = text(
+        &party.json(&["message", "send", &channel, "read again"]),
+        "id",
+    );
+    party.json(&["message", "read", &channel, "--ack"]);
+    let command = party.command(&["--json", "message", "read", &channel, "--wait", "10"]);
+    let (send, receive) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        send.send(command_output(command, None).unwrap()).unwrap();
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(receive.try_recv().is_err());
+    party.json(&["message", "unread", &channel, &message]);
+
+    let output = receive
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    reader.join().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["result"]["items"][0]["id"], message);
+}
+
+#[test]
 fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     let mut party = Party::new("check");
     // Before a first start there is no journal.

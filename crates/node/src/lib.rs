@@ -20,7 +20,8 @@ pub use channel::{Reject, Retention};
 pub use contract::{Contract, Lease, Token, Waiting};
 pub use node::{
     Activity, Attachment, AttachmentUpload, ChannelTerms, Checkpoint, Error, Item, Node, Quota,
-    Reaction, Stored, SubGrant, Thread, ThreadWatch, VersionKind, VersionObservation,
+    Reaction, ReadableStream, Stored, SubGrant, Thread, ThreadWatch, VersionKind,
+    VersionObservation,
 };
 pub use quorum::{CertifiedDecision, Equivocation, QuorumLease, QuorumState};
 pub use subchannel::{Subchannel, Subscription};

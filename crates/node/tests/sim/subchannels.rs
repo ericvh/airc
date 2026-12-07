@@ -127,6 +127,33 @@ fn subchannel_patterns_notify_unsubscribed_readers_and_allow_late_catch_up() {
         .read_in(dan, &channel, Some(&sub), 0, 10)
         .unwrap();
     assert_eq!(items[0].id, first);
+
+    world.node(b).take_readable_streams();
+    let retry = world.fresh();
+    world
+        .node(a)
+        .author_in(
+            alice,
+            &channel,
+            Some(&sub),
+            Body::Chat {
+                content: Content::text("a tagged update without mentions"),
+                reply_to: None,
+            },
+            Some(retry),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    assert_eq!(
+        world.node(b).take_readable_streams(),
+        [airc_node::ReadableStream {
+            reader: bob.clone(),
+            channel: channel.clone(),
+            sub: Some(sub.clone()),
+        }]
+        .into()
+    );
     world
         .node(d)
         .ack_in(dan, &channel, Some(&sub), items[0].position);

@@ -3,7 +3,6 @@
 use airc_proto::{Body, ChannelId};
 use serde_json::{Value, json};
 
-use super::reading::Scan;
 use super::{Core, DEFAULT_LIMIT, Item, Shared, api, now, result, search, text};
 
 impl Shared {
@@ -46,7 +45,7 @@ impl Shared {
             return Err(api::Error::argument("limit"));
         }
         let mut core = self.core();
-        let addressed = self.addressed(&mut core, limit + 1, &mut Scan::new(), true);
+        let addressed = self.addressed(&mut core, limit + 1, true);
         let more = addressed.len() > limit;
         let mut items: Vec<_> = addressed
             .into_iter()

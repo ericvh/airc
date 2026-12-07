@@ -172,6 +172,7 @@ impl Shared {
             core.node.remove_identity(identity);
             core.saved.subs.remove(token);
         }
+        self.invalidate_streams(|stream| gone.contains(&stream.reader));
         if let Err(error) = core
             .store
             .remove(&self.paths, |identity| tokens.iter().any(|t| t == identity))
@@ -368,6 +369,7 @@ impl Shared {
                         text::delegation(&granted.chain),
                         granted.expires_ms,
                     )?;
+                    self.publish_addresses([subject.clone()]);
                 }
                 result(self.sub_out(&mut core, &subject))
             }

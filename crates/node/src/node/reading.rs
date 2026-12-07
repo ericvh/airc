@@ -7,6 +7,33 @@ use super::{Error, Item, Node};
 use crate::channel::{Channel, ReadOrder, Reader};
 
 impl Node {
+    /// Reads the main-stream entries that address `me` after a cursor.
+    pub fn read_addressed(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        after: u64,
+        limit: usize,
+    ) -> crate::Result<Vec<Item>> {
+        if self.addressing_pending.remove(channel) {
+            self.refresh_addressing_in(channel);
+        }
+        let reader = self
+            .locals
+            .get(me)
+            .ok_or(Error::UnknownIdentity)?
+            .reader(me);
+        let replica = self
+            .channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?;
+        Ok(replica
+            .addressed(reader, after, limit, &self.registry)
+            .into_iter()
+            .map(|entry| Self::read_item(replica, &reader, &self.registry, entry))
+            .collect())
+    }
+
     /// Valid entries of `channel` that `me` holds the key for, after read
     /// position `after`, oldest first, at most `limit`.
     ///

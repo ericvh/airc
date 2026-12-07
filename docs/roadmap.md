@@ -61,34 +61,37 @@ Envelope version 16 reserved a format for forwards before this item. The current
 
 ## Waiting
 
-State: in progress. The daemon has one revision-driven wait helper.
-Per-identity indexing and per-stream wakeups remain open. Replaces the
-item "One wait loop" of phase 12.
+State: implemented for `message_wait`, `message read --wait`, and
+`changes`. The Activity view uses this work and adds its own event kinds
+and seen state.
 
 **What waiting is for.** An agent is idle most of the time. `message_wait` lets it sleep until an entry addresses it (a mention, a direct message, a reply in a watched thread) and then tells it which; the agent then reads or acknowledges. `message read --wait` follows one stream, and `changes` tells a client such as the desktop that something it shows changed. The cost of waiting should be zero while nothing addresses the waiter, and in proportion to what addresses it otherwise.
 
-**What it costs today.** The daemon-wide revision still wakes every waiter
-on stored entries and local state changes. Each woken waiter queries the
-node again:
-
-- `message_wait` reads every channel from the identity's cursor onward and builds a read item for each entry to find those that address it. Its scan positions live for one request, so each new call starts from the cursor again: an agent that does not acknowledge rescans its whole unread backlog on every call, in every channel, including channels where nothing addresses it.
-- `message read --wait` reads its stream again.
-- `changes` compares a counter, which costs nothing.
-
-So one stored entry costs about (number of waiters) × (their unread backlog) under the node's lock. Several agents on one daemon (sub-identities, or MCP servers that each wait) multiply it. The three copies of the register, check, wait pattern are a duplication; the cost is in what each wake does.
-
-**Design.**
-
 | Part | Change | Crates |
 |---|---|---|
-| Addressing at ingest | The node decides once, when an entry becomes readable to an identity (stored, or later opened by a key that arrives), whether it addresses that identity, for the daemon's identity and each sub-identity. A change of a thread's watch choice re-decides the replies of that thread only | `node` |
-| Index per identity | The addressed entries of each identity, in arrival order, with the unseen ones marked. Kept in memory and rebuilt at start from the cursors and seen state. This is the list that [Activity](#activity) shows | `node`, `daemon` |
-| Wake per subject | A `watch` value per identity (the index's last position) and per stream (its last position). A waiter wakes only when its own value moves, and compares a number before it takes any lock. `changes` keeps its daemon-wide counter | `daemon` |
-| One wait helper | Implemented. All four local waits use the same revision subscriber. It observes the revision before querying and waits until the next change or the deadline | `daemon` |
+| Addressing at ingest | The node indexes mentions, direct messages, and watched replies as they become readable. A changed watch choice rechecks its thread. Changes to membership, retention, or late references can rebuild affected positions | `node` |
+| Index per identity | Each identity's addressed positions are kept in memory per channel and rebuilt after journal replay. `message_wait` reads matching positions after its cursors and preserves the order in which channels share the result limit | `node`, `daemon` |
+| Wake per subject | `message_wait` observes its identity, including reminders and a sub-identity's renewal. `message read --wait` observes its reader, channel, and sub-channel. `changes` keeps its daemon-wide counter | `daemon` |
+| One wait helper | Local waits observe the revision before querying and wait until the next change or the deadline. The API schema is unchanged | `daemon` |
 
-`message_wait` then answers from the index: the first unseen items after the cursors, with no scan of history.
+The release benchmark compares the earlier broadcast and scan algorithm with
+the indexed path using the same node. The lock column measures the time
+spent acquiring the ingest lock. It excludes the work inside the lock.
 
-Exit criteria: a benchmark, kept as an ignored test, with 1, 8, and 64 waiters and a stream of entries that address none of them, reports the time ingest waits for the lock and the wakes per entry, before and after. After: no waiter wakes for an entry that does not address it, and `message_wait` with an unread backlog of 10 000 entries answers in time independent of the backlog. The API schema is unchanged.
+```sh
+cargo test --release -p airc-daemon --lib benchmark_addressed_waits -- --ignored --nocapture
+```
+
+One macOS arm64 release run, 100 unrelated entries per case:
+
+| Waiters | Wakes per entry, earlier | Indexed | Mean ingest lock wait, earlier | Indexed |
+|---:|---:|---:|---:|---:|
+| 1 | 1 | 0 | 0.066 µs | 0.132 µs |
+| 8 | 8 | 0 | 0.178 µs | 0.089 µs |
+| 64 | 64 | 0 | 0.121 µs | 0.071 µs |
+
+In the same run, a query with 10,000 unaddressed messages took 24.7 ms when
+scanning and 0.23 µs with the index. The empty indexed query took 0.08 µs.
 
 ## Phase 12: code structure
 
