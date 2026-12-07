@@ -42,16 +42,22 @@ impl Shared {
                 let connected = self.transport.connected();
                 let peers: Vec<api::Peer> = self
                     .peers(&core)
-                    .into_iter()
+                    .union(&core.owner_routes)
                     .map(|peer| api::Peer {
-                        addr: core
-                            .saved
-                            .peers
-                            .iter()
-                            .find(|t| text::parse_peer_addr(t).is_some_and(|a| a.peer == peer))
-                            .cloned(),
-                        connected: connected.contains(&peer),
-                        peer: text::peer(&peer),
+                        addr: if core.owner_routes.contains(peer) {
+                            self.transport
+                                .configured_address(peer)
+                                .as_ref()
+                                .map(text::peer_addr)
+                        } else {
+                            core.saved
+                                .peers
+                                .iter()
+                                .find(|t| text::parse_peer_addr(t).is_some_and(|a| &a.peer == peer))
+                                .cloned()
+                        },
+                        connected: connected.contains(peer),
+                        peer: text::peer(peer),
                     })
                     .collect();
                 Ok(json!({ "peers": peers }))
@@ -62,15 +68,26 @@ impl Shared {
         }
     }
 
-    /// Connected endpoints and endpoints saved by address.
+    pub(super) fn owner_only(&self, core: &Core, peer: &PeerId) -> bool {
+        core.owner_routes.contains(peer) && !self.transport.has_public_address(peer)
+    }
+
+    /// Endpoints used for ordinary channel sync and fetches. Pairing alone
+    /// does not turn an endpoint into a channel peer.
     pub(super) fn peers(&self, core: &Core) -> BTreeSet<PeerId> {
-        let mut peers: BTreeSet<PeerId> = self.transport.connected().into_iter().collect();
+        let mut peers: BTreeSet<PeerId> = self
+            .transport
+            .connected()
+            .into_iter()
+            .filter(|peer| !self.owner_only(core, peer))
+            .collect();
         peers.extend(
             core.saved
                 .peers
                 .iter()
                 .filter_map(|token| text::parse_peer_addr(token))
-                .map(|addr| addr.peer),
+                .map(|addr| addr.peer)
+                .filter(|peer| !self.owner_only(core, peer)),
         );
         peers
     }

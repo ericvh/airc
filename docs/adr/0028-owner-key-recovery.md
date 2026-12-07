@@ -3,8 +3,8 @@
 ## Status
 
 The detached owner record format, verification, path resolution, journal
-persistence, retirement of peer bindings, and paired node exchange are
-implemented. Durable contact configuration, channel succession, and history
+persistence, retirement of peer bindings, and configured daemon pairing
+are implemented. Delegation integration, channel succession, and history
 recovery are planned.
 
 ## Context
@@ -43,9 +43,11 @@ Detached history tests cover replay, conflicting ordinary and independent
 successors, threshold changes, and recovery into a different operational
 suite. Tests cover a reconnecting node completing an interrupted transfer
 while the provider advances, fair scheduling across watches, and delivery
-through an iroh relay with no shared channel. Daemon contact
-configuration, partitioned certification, retained history, and multi-peer
-suite migration remain open. Electorate policy and key-delivery
+through an iroh relay with no shared channel. The daemon tests import an
+independently signed recovery and restore its pin and routes on restart
+despite a stale saved address. They verify that pairing-only endpoints
+exchange only owner frames and stay out of discovery. Partitioned certification, retained history, and multi-peer suite
+migration remain open. Electorate policy and key-delivery
 persistence remain open in the design.
 [Detached history and peer binding tests](../../crates/node/tests/owner_history.rs) · [Frozen v1 records](../../crates/node/tests/fixtures/owner-v1)
 [Implementation steps and exit criteria](../roadmap.md#identity-key-rotation-and-recovery) · [Detailed proposal](../identity-recovery.md)

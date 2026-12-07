@@ -134,6 +134,20 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
         ("invalid_settings".to_owned(), 1)
     );
     std::fs::remove_file(party.dir.join("daemon.yaml")).unwrap();
+    let contacts = party.dir.join("owner-contacts.yaml");
+    fs::write(&contacts, "version: 99\n").unwrap();
+    for command in [
+        &["daemon", "check"][..],
+        &["daemon", "run", "--no-relay"][..],
+    ] {
+        let (reply, status) = party.raw(command);
+        assert_eq!(status, 1);
+        assert_eq!(reply["error"]["code"], "invalid_settings");
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(message.contains("owner-contacts.yaml") && message.contains("version 99"));
+    }
+    assert_eq!(fs::read_to_string(&contacts).unwrap(), "version: 99\n");
+    fs::remove_file(contacts).unwrap();
     for name in ["state.json", "subs.json", "profile.json"] {
         let path = party.dir.join(name);
         let newer = br#"{"version":100,"future_shape":true}"#;

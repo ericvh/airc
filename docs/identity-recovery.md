@@ -3,9 +3,8 @@
 AiRC supports [consensual seat rotation within one group](daemon.md#rotating-group-identities).
 The protocol and node libraries verify detached owner histories. The node
 can persist pinned histories and enforce retirement on application peer
-bindings. Paired node endpoints can exchange owner histories. Daemon contact
-configuration, delegation integration, and certified channel succession are
-planned.
+bindings. Paired daemon endpoints can exchange owner histories. Delegation
+integration and certified channel succession are planned.
 [Recovery decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
 
 ## Security boundaries
@@ -85,7 +84,9 @@ uses `Node::share_owner_with` to authorize a particular contact endpoint. A
 node can share an owner's signed proofs when it holds a signing key on one
 of that owner's verified paths. This permits sharing existing evidence when
 an owner's status is disputed. The driver re-registers the endpoint routes
-after restart. The verified records themselves are journaled.
+after restart. The daemon loads those routes from
+[`owner-contacts.yaml`](daemon.md#owner-contacts). The verified records
+themselves are journaled.
 
 On sync, the contact lists available path tips in record ID order, skips
 verified tips, and requests missing records by offset. It offers its latest

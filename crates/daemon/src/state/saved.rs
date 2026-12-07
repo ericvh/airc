@@ -37,6 +37,10 @@ struct LegacySaved {
 }
 
 impl PreparedSaved {
+    pub(crate) fn current(&self) -> &Saved {
+        &self.saved
+    }
+
     pub(crate) fn finish(self) -> Result<Saved, Error> {
         if let Some(legacy) = self.legacy {
             replace_upgraded(

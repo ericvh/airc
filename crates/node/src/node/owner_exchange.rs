@@ -180,7 +180,8 @@ impl Node {
         Ok(())
     }
 
-    pub(super) fn sync_owners_at(&mut self, peer: &PeerId, now_ms: u64) -> crate::Result<()> {
+    /// Requests updates from a watched endpoint without sending channel summaries.
+    pub fn sync_owner_contact(&mut self, peer: &PeerId, now_ms: u64) -> crate::Result<()> {
         self.owner_exchanges.expire(now_ms);
         let Some(watches) = self.owner_exchanges.pulls.get_mut(peer) else {
             return Ok(());

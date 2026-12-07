@@ -27,6 +27,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `state.json` | Format version 3. Peer addresses, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
+| `owner-contacts.yaml` | Optional owner pins and endpoint pairings, format version 1 |
 | `daemon.sock` | Unix socket for the local API while the daemon runs |
 | `daemon.pipe` | Windows named-pipe locator while the daemon runs |
 | `daemon.lock` | State-directory lock held through startup, serving, and shutdown |
@@ -75,6 +76,53 @@ dns_discovery: null       # DNS zone for endpoint lookups
 - A daemon run by `airc service` reads the file at each start. Options given to `service start` are recorded in the service definition and take precedence as above.
 
 `gui.yaml` is read and written by the desktop client, which also reads older versions of it and tolerates newer ones; see [gui.md](gui.md#versions-of-guiyaml).
+
+### Owner contacts
+
+Place an optional `owner-contacts.yaml` in the daemon's state directory.
+The daemon reads it at startup, after replaying the journal. Authenticate
+the owner ID and each peer endpoint through a route you already trust.
+
+```yaml
+version: 1
+owners:
+  - id: "owner:…"
+    records:
+      - "…"
+    watch:
+      - "peer:…"
+    share: []
+```
+
+`id` uses `airc_daemon::text::owner`. Each `records` item is the hexadecimal
+encoding of one `OwnerRecord::to_bytes()` value, ordered from enrollment
+to tip. A configured path supports up to 1,024 records and 16 MiB of
+decoded evidence. The file supports up to 256 owner entries and
+1,024 endpoint entries across both lists, within 64 MiB of YAML. The daemon verifies the full path against the pin and
+records newly accepted evidence before serving its local API. An existing
+journal pin can supply the starting history when `records` is empty.
+
+Use the peer address token from `airc daemon status` in `watch` or `share`.
+A watching daemon pulls updates from that endpoint. To provide updates,
+configure the owner's daemon with the same pin and the watching endpoint
+under `share`. A sharing daemon must hold an operational signing key from
+one of the verified paths. An endpoint-only address can authorize a
+watcher that dials the provider. Both lists are optional.
+
+Paired endpoints appear in `airc peer list`. AiRC combines the pairing's
+route hints with any separately saved address for the same endpoint.
+An endpoint configured only for owner exchange sends and receives owner
+proof frames. A separate peer address enables ordinary sync for that
+endpoint. Peer discovery advertises only address hints from the regular
+peer list.
+Restart the daemon to apply changes. Removing a pairing stops owner exchange
+on that route and leaves verified evidence in the journal.
+
+`airc daemon check` checks the file structure, address tokens, and provided
+signed paths. Startup also checks journal-only pins, routes to the local
+endpoint, and whether any requested share has a local signing key.
+Invalid settings stop startup.
+[Owner exchange and recovery](identity-recovery.md#contact-exchange)
 
 ## Keys at rest
 
