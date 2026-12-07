@@ -223,7 +223,9 @@ Limits:
   a message can pass it on.
 - Within a key epoch there is no forward secrecy.
 
-[Trust model](docs/trust.md) · [Cryptography](docs/crypto.md) · [Planned hybrid upgrades](docs/adr/0031-hybrid-post-quantum-cryptography.md)
+Peer QUIC prefers hybrid key exchange. The roadmap also covers hybrid
+peer authentication, channel epoch-key wrapping, and composite signatures
+on messages and membership changes. [Trust model](docs/trust.md) · [Cryptography](docs/crypto.md) · [Hybrid cryptography ADR](docs/adr/0031-hybrid-post-quantum-cryptography.md)
 
 ## Status
 

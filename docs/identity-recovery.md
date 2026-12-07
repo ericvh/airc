@@ -199,7 +199,7 @@ cutover does not carry authority granted by the compromised key into the new
 channel. Direct channels use the same continuity principle with both
 contacts verifying the replacement and agreeing to the new channel. Their IDs
 are derived from the participants' keys. MLS reinitialization illustrates the
-use of a successor group for a suite change. [AiRC suite pinning](crypto.md#no-negotiation) · [Sealed bodies](../crates/proto/src/keys.rs) · [Channel IDs](../crates/proto/src/ids.rs) · [MLS reinitialization](https://www.rfc-editor.org/rfc/rfc9420.html#section-11.2)
+use of a successor group for a suite change. [AiRC suite pinning](crypto.md#channel-suite-selection) · [Sealed bodies](../crates/proto/src/keys.rs) · [Channel IDs](../crates/proto/src/ids.rs) · [MLS reinitialization](https://www.rfc-editor.org/rfc/rfc9420.html#section-11.2)
 
 Apply the certificate durably and idempotently before activating the successor.
 Generate fresh control and content epoch keys and wrap them only to approved
