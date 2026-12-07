@@ -210,6 +210,25 @@ fn baseline(galley: &Galley, size: f32) -> f32 {
 }
 
 impl Row {
+    fn attachment_width(width: f32, style: RowStyle) -> f32 {
+        width
+            - TEXT_LEFT
+            - INSET
+            - if matches!(style, RowStyle::Card) {
+                24.0
+            } else {
+                0.0
+            }
+    }
+
+    pub(crate) fn estimated_attachment_height(message: &Message, width: f32) -> f32 {
+        if message.attachments.is_empty() {
+            return 0.0;
+        }
+        let style = Kind::of(message).presentation().style;
+        previews::estimated_height(&message.attachments, Self::attachment_width(width, style))
+    }
+
     /// Width the body text wraps at.
     #[cfg(test)]
     pub(crate) fn wrap_width(&self) -> f32 {
@@ -292,7 +311,7 @@ impl Row {
         let attachments = previews::Layout::new(
             ui,
             &message.attachments,
-            width - TEXT_LEFT - INSET - if card { 24.0 } else { 0.0 },
+            Self::attachment_width(width, presentation.style),
         );
         let quote = message
             .forwarded

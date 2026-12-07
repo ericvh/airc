@@ -106,16 +106,7 @@ pub(crate) fn texture(ctx: &Context, bytes: &[u8]) -> Option<TextureHandle> {
         return None;
     }
     let image = crate::previews::decode_bounded(bytes, MAX_RECEIVED_SIDE)?;
-    let image = image
-        .thumbnail(
-            image.width().min(AVATAR_SIDE),
-            image.height().min(AVATAR_SIDE),
-        )
-        .into_rgba8();
-    let image = egui::ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
-    );
+    let image = crate::previews::preview_pixels(image, (AVATAR_SIDE, AVATAR_SIDE));
     Some(ctx.load_texture("avatar", image, TextureOptions::LINEAR))
 }
 

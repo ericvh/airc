@@ -1,4 +1,5 @@
 use std::collections::{HashMap, hash_map::Entry};
+use std::ops::Range;
 
 use airc_daemon::api::{HistoryPage, Message, MessageActivity};
 use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
@@ -130,6 +131,7 @@ impl Timeline {
         self.state = None;
         self.start_at_end = at_end;
         self.at_end = at_end;
+        self.pin_end = false;
     }
 
     pub fn item(&self, id: &str) -> Option<&Message> {
@@ -149,7 +151,9 @@ impl Timeline {
         if self.page.as_ref() == Some(&page) && self.activity == activity {
             return;
         }
-        let old_y = self.state.map_or(0.0, |s| s.unclamped_offset().y);
+        let old_y = self
+            .next_offset
+            .unwrap_or_else(|| self.state.map_or(0.0, |s| s.unclamped_offset().y));
         let anchor = (!self.at_end)
             .then(|| {
                 let old = self.page.as_ref()?;
@@ -209,16 +213,18 @@ impl Timeline {
         if let Some(page) = &self.page {
             let mut sum = 0.0;
             for (item, calendar) in page.items.iter().zip(&self.chronology) {
-                let estimate = if calendar.continued {
-                    GROUPED_ESTIMATE
-                } else {
-                    ESTIMATE
-                };
                 sum += calendar.divider_height()
-                    + self
-                        .rows
-                        .get(&item.position)
-                        .map_or(estimate, |row| row.height);
+                    + self.rows.get(&item.position).map_or_else(
+                        || {
+                            let estimate = if calendar.continued {
+                                GROUPED_ESTIMATE
+                            } else {
+                                ESTIMATE
+                            };
+                            estimate + Row::estimated_attachment_height(item, self.width)
+                        },
+                        |row| row.height,
+                    );
                 self.offsets.push(sum);
             }
         }
@@ -294,8 +300,62 @@ impl Timeline {
             }
         }
         if measured {
+            let old_total = self.total();
             self.reindex();
+            self.pin_end |= self.at_end && self.jump.is_none() && self.total() != old_total;
         }
+    }
+
+    fn visible_rows(&self, viewport: Rect, count: usize) -> Range<usize> {
+        self.index_at((viewport.top() - OVERSCAN).max(0.0))
+            .min(count)..(self.index_at(viewport.bottom() + OVERSCAN) + 1).min(count)
+    }
+
+    /// Measures all rows in the corrected viewport before any of them paint.
+    fn measure_viewport(
+        &mut self,
+        ui: &Ui,
+        viewport: Rect,
+        names: &HashMap<String, String>,
+        previews: Option<&previews::View<'_>>,
+    ) -> (Range<usize>, f32) {
+        let count = self.page.as_ref().map_or(0, |page| page.items.len());
+        let mut visible = self.visible_rows(viewport, count);
+        #[cfg(test)]
+        if self.eager {
+            self.rows.clear();
+            visible = 0..count;
+        }
+        let anchor = self.index_at(viewport.top());
+        let keep_anchor =
+            anchor < count && viewport.top() >= 0.0 && !self.at_end && self.jump.is_none();
+        let inset = viewport.top() - self.offsets[anchor];
+        let mut measured = visible.start..visible.start;
+        let mut shift = 0.0;
+        loop {
+            let mut changed = false;
+            for index in (visible.start..measured.start).chain(measured.end..visible.end) {
+                changed |= self.measure(ui, index, names, previews);
+            }
+            if !changed {
+                break;
+            }
+            self.reindex();
+            ui.request_repaint();
+            if keep_anchor {
+                let height = self.offsets[anchor + 1] - self.offsets[anchor];
+                let max = (self.total() - viewport.height()).max(0.0);
+                let y = (self.offsets[anchor] + inset.min(height)).clamp(0.0, max);
+                shift = y - viewport.top();
+            }
+            let corrected = self.visible_rows(viewport.translate(vec2(0.0, shift)), count);
+            if corrected.start >= visible.start && corrected.end <= visible.end {
+                break;
+            }
+            measured = visible.clone();
+            visible = visible.start.min(corrected.start)..visible.end.max(corrected.end);
+        }
+        (visible, shift)
     }
 
     fn row_top(&self, index: usize) -> f32 {
@@ -347,39 +407,19 @@ impl Timeline {
             };
             scroll = scroll.vertical_scroll_offset(offset);
             self.start_at_end = self.page.is_none();
+            self.pin_end = false;
         } else if std::mem::take(&mut self.pin_end) {
             self.next_offset = None;
             scroll = scroll.vertical_scroll_offset((self.total() - viewport_height).max(0.0));
         } else if let Some(offset) = self.next_offset.take() {
             scroll = scroll.vertical_scroll_offset(offset.max(0.0));
         }
-        let mut corrected_offset = None;
+        let mut correction = None;
         let output = scroll.show_viewport(ui, |ui, viewport| {
-            let origin = ui.min_rect().min;
-            let item_count = self.page.as_ref().map_or(0, |p| p.items.len());
-            let anchor = self.index_at(viewport.top()).min(item_count);
-            let anchor_before = self.row_top(anchor);
-            let visible = self
-                .index_at((viewport.top() - OVERSCAN).max(0.0))
-                .min(item_count)
-                ..(self.index_at(viewport.bottom() + OVERSCAN) + 1).min(item_count);
-            #[cfg(test)]
-            let visible = if self.eager {
-                self.rows.clear();
-                0..item_count
-            } else {
-                visible
-            };
-            let mut measured = false;
-            for index in visible.clone() {
-                measured |= self.measure(ui, index, names, previews.as_ref());
-            }
-            if measured {
-                self.reindex();
-                if self.jump.is_none() && !self.at_end && self.row_top(anchor) != anchor_before {
-                    corrected_offset = Some(viewport.top() + self.row_top(anchor) - anchor_before);
-                }
-                ui.ctx().request_repaint();
+            let (visible, shift) = self.measure_viewport(ui, viewport, names, previews.as_ref());
+            let origin = ui.min_rect().min - vec2(0.0, shift);
+            if shift != 0.0 {
+                correction = Some((viewport.top(), viewport.top() + shift));
             }
             if let Some(jump) = self.jump.as_ref() {
                 let max = (self.total() - viewport.height()).max(0.0);
@@ -437,10 +477,16 @@ impl Timeline {
             }
             action
         });
+        let max = (self.total() - output.inner_rect.height()).max(0.0);
+        let offset = output.state.unclamped_offset().y;
+        // egui handles wheel and scrollbar movement after painting. Carry
+        // that movement forward from the corrected position.
+        self.next_offset = correction.map(|(before, after)| {
+            let movement = offset - before.clamp(0.0, max);
+            (after + movement).clamp(0.0, max)
+        });
         self.state = Some(output.state);
-        self.at_end =
-            output.state.unclamped_offset().y + output.inner_rect.height() >= self.total() - 2.0;
-        self.next_offset = corrected_offset;
+        self.at_end = self.next_offset.unwrap_or(offset) >= max - 2.0;
         output.inner
     }
 }

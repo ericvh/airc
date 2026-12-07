@@ -50,7 +50,13 @@ fn fixture(count: u64) -> HistoryPage {
     }
 }
 
-fn frame(ctx: &Context, timeline: &mut Timeline, index: usize, wheel: f32) {
+fn draw(
+    ctx: &Context,
+    timeline: &mut Timeline,
+    index: usize,
+    wheel: f32,
+    mut previews: Option<&mut previews::Cache>,
+) -> egui::FullOutput {
     let events = if wheel == 0.0 {
         Vec::new()
     } else {
@@ -74,11 +80,24 @@ fn frame(ctx: &Context, timeline: &mut Timeline, index: usize, wheel: f32) {
         },
         |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                timeline.show(ui, &HashMap::new(), WRITE, None);
+                timeline.show(
+                    ui,
+                    &HashMap::new(),
+                    WRITE,
+                    previews.as_deref_mut().map(|cache| previews::View {
+                        cache,
+                        channel: "test channel",
+                    }),
+                );
             });
         },
     );
     output.textures_delta.clear();
+    output
+}
+
+fn frame(ctx: &Context, timeline: &mut Timeline, index: usize, wheel: f32) {
+    let output = draw(ctx, timeline, index, wheel, None);
     std::hint::black_box(ctx.tessellate(output.shapes, output.pixels_per_point));
 }
 
@@ -348,20 +367,14 @@ fn profile_timeline() {
 
 /// Draws a frame and returns where text containing `needle` was painted:
 /// the top of its first line, if it is on screen.
-fn painted_at(ctx: &Context, timeline: &mut Timeline, index: usize, needle: &str) -> Option<f32> {
-    let mut output = ctx.run_ui(
-        RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(780.0, 525.0))),
-            time: Some(index as f64 / 60.0),
-            ..Default::default()
-        },
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                timeline.show(ui, &HashMap::new(), WRITE, None);
-            });
-        },
-    );
-    output.textures_delta.clear();
+fn painted_at(
+    ctx: &Context,
+    timeline: &mut Timeline,
+    index: usize,
+    needle: &str,
+    previews: Option<&mut previews::Cache>,
+) -> Option<f32> {
+    let output = draw(ctx, timeline, index, 0.0, previews);
     fn find(shape: &egui::Shape, needle: &str) -> Option<f32> {
         match shape {
             egui::Shape::Text(text) if text.galley.job.text.contains(needle) => Some(text.pos.y),
@@ -397,7 +410,7 @@ fn an_arriving_message_is_drawn_at_its_final_place_from_its_first_frame() {
     page.items.remove(0);
     timeline.accept(page);
     let places: Vec<Option<f32>> = (12..20)
-        .map(|i| painted_at(&ctx, &mut timeline, i, "A long report line."))
+        .map(|i| painted_at(&ctx, &mut timeline, i, "A long report line.", None))
         .collect();
     assert!(timeline.at_end);
     assert!(
@@ -407,5 +420,108 @@ fn an_arriving_message_is_drawn_at_its_final_place_from_its_first_frame() {
     assert!(
         places.windows(2).all(|pair| pair[0] == pair[1]),
         "the new message moved after its first frame: {places:?}"
+    );
+}
+
+fn image_page(image_index: usize) -> (HistoryPage, Message) {
+    let mut page = fixture(40);
+    for item in &mut page.items {
+        item.kind = "chat".into();
+        item.text = item.id.clone();
+        item.refers_to = None;
+    }
+    page.items[image_index]
+        .attachments
+        .push(airc_daemon::api::AttachmentRef {
+            blob: "test blob".into(),
+            size: 1,
+            media_type: "image/png".into(),
+            name: None,
+        });
+    let image = page.items[image_index].clone();
+    (page, image)
+}
+
+#[test]
+fn a_preview_above_the_viewport_keeps_the_scroll_anchor_in_place() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    timeline.reset(false);
+    let (page, image) = image_page(1);
+    timeline.accept(page);
+    let mut cache = previews::Cache::default();
+    let needle = "message-3";
+    painted_at(&ctx, &mut timeline, 0, needle, Some(&mut cache));
+    timeline.next_offset = Some(timeline.row_top(2));
+    let before = painted_at(&ctx, &mut timeline, 1, needle, Some(&mut cache)).unwrap();
+    let old_height = timeline.rows[&2].height;
+    cache.seed(&ctx, "test channel", &image);
+    let first = painted_at(&ctx, &mut timeline, 2, needle, Some(&mut cache))
+        .expect("image completion must not paint the anchor off screen");
+    let settled = painted_at(&ctx, &mut timeline, 3, needle, Some(&mut cache)).unwrap();
+
+    assert!(timeline.rows[&2].height < old_height);
+    assert!(
+        (first - before).abs() < 1.0,
+        "anchor jumped from {before} to {first}"
+    );
+    assert!(
+        (settled - first).abs() < 1.0,
+        "anchor moved again to {settled}"
+    );
+
+    let fitted_height = timeline.rows[&2].height;
+    cache.evict_preview("test channel", &image);
+    assert!(!cache.ready_for_message(&image.id));
+    painted_at(&ctx, &mut timeline, 4, needle, Some(&mut cache));
+    assert_eq!(timeline.rows[&2].height, fitted_height);
+    // Rebuilding the row still uses the known size.
+    timeline.invalidate_layout();
+    timeline.next_offset = Some(0.0);
+    painted_at(&ctx, &mut timeline, 5, needle, Some(&mut cache));
+    assert_eq!(timeline.rows[&2].height, fitted_height);
+}
+
+#[test]
+fn a_late_preview_does_not_cancel_a_wheel_event() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    timeline.reset(false);
+    let (page, image) = image_page(1);
+    timeline.accept(page);
+    let mut cache = previews::Cache::default();
+    draw(&ctx, &mut timeline, 0, 0.0, Some(&mut cache));
+    timeline.next_offset = Some(timeline.row_top(2));
+    draw(&ctx, &mut timeline, 1, 0.0, Some(&mut cache));
+
+    cache.seed(&ctx, "test channel", &image);
+    draw(&ctx, &mut timeline, 2, -100.0, Some(&mut cache));
+    let offset = timeline
+        .next_offset
+        .expect("a resized row above needs correction");
+    assert!(
+        offset > timeline.row_top(2),
+        "the wheel movement must be carried forward"
+    );
+}
+
+#[test]
+fn a_late_preview_keeps_the_timeline_pinned_to_the_end() {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let mut timeline = Timeline::default();
+    let (page, image) = image_page(38);
+    timeline.accept(page);
+    let mut cache = previews::Cache::default();
+    let needle = "message-40";
+    let before = painted_at(&ctx, &mut timeline, 0, needle, Some(&mut cache)).unwrap();
+    cache.seed(&ctx, "test channel", &image);
+    let after = painted_at(&ctx, &mut timeline, 1, needle, Some(&mut cache)).unwrap();
+    assert!(timeline.at_end);
+    assert!(
+        (before - after).abs() < 1.0,
+        "latest row moved from {before} to {after}"
     );
 }

@@ -182,7 +182,7 @@ pub(crate) enum Event {
     Original(crate::forward::Key, Result<api::Message, Error>),
     Preview(
         previews::Key,
-        Result<egui::TextureHandle, previews::ErrorKind>,
+        Result<previews::Preview, previews::ErrorKind>,
     ),
     /// An avatar's texture, or `None` when it cannot be shown.
     Avatar(String, Option<egui::TextureHandle>),

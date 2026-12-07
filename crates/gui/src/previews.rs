@@ -12,8 +12,8 @@ use airc_daemon::{
     client::{Client, Error},
 };
 use egui::{
-    Align2, ColorImage, Context, FontId, Galley, Pos2, Rect, Stroke, StrokeKind, TextureHandle,
-    TextureOptions, Ui, vec2,
+    Align2, Color32, ColorImage, Context, FontId, Galley, Pos2, Rect, Stroke, StrokeKind,
+    TextureHandle, TextureOptions, Ui, vec2,
 };
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
@@ -32,7 +32,9 @@ const VIEWER: u32 = 4096;
 const VIEWER_MARGIN: f32 = 40.0;
 const HEADER: f32 = 25.0;
 const GAP: f32 = 7.0;
-const CACHE_SIZE: usize = 24;
+const CACHE_ENTRIES: usize = 48;
+const CACHE_BYTES: usize = 96 * 1024 * 1024;
+const MEASURED_ENTRIES: usize = 2048;
 const IN_FLIGHT: usize = 2;
 const RETRY: Duration = Duration::from_secs(10);
 
@@ -52,16 +54,43 @@ pub(crate) enum ErrorKind {
     Unsupported,
 }
 
+pub(crate) struct Preview {
+    texture: TextureHandle,
+    original: egui::Vec2,
+}
+
 enum Cached {
-    Ready(TextureHandle),
+    Ready(Preview),
     RetryAt(Instant),
     Unsupported,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Extent {
+    Image(egui::Vec2),
+    Unsupported,
+}
+
+impl Cached {
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Ready(preview) => {
+                let [width, height] = preview.texture.resolution();
+                width * height * size_of::<Color32>()
+            }
+            _ => 0,
+        }
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct Cache {
     items: HashMap<Key, Cached>,
     order: VecDeque<Key>,
+    bytes: usize,
+    /// Layout survives texture eviction and retries.
+    measured: HashMap<Key, Extent>,
+    measured_order: VecDeque<Key>,
     outstanding: HashSet<Key>,
     queued: Vec<Key>,
     revision: u64,
@@ -83,23 +112,102 @@ impl Cache {
         }
     }
 
-    pub(crate) fn complete(&mut self, key: Key, result: Result<TextureHandle, ErrorKind>) {
+    pub(crate) fn complete(&mut self, key: Key, result: Result<Preview, ErrorKind>) {
         if !self.outstanding.remove(&key) {
             return;
         }
         let entry = match result {
-            Ok(texture) => Cached::Ready(texture),
+            Ok(preview) => Cached::Ready(preview),
             Err(ErrorKind::Temporary) => Cached::RetryAt(Instant::now() + RETRY),
             Err(ErrorKind::Unsupported) => Cached::Unsupported,
         };
-        if self.items.len() >= CACHE_SIZE
-            && let Some(old) = self.order.pop_front()
-        {
-            self.items.remove(&old);
+        self.remember_extent(&key, &entry);
+        self.insert(key, entry);
+    }
+
+    fn remember_extent(&mut self, key: &Key, entry: &Cached) {
+        if key.large {
+            return;
         }
+        let extent = match entry {
+            Cached::Ready(image) => Extent::Image(image.texture.resolution_vec2()),
+            Cached::Unsupported if !self.measured.contains_key(key) => Extent::Unsupported,
+            _ => return,
+        };
+        if let Some(old) = self.measured.get_mut(key) {
+            if *old == extent {
+                return;
+            }
+            *old = extent;
+        } else {
+            if self.measured.len() == MEASURED_ENTRIES
+                && let Some(old) = self.measured_order.pop_front()
+            {
+                self.measured.remove(&old);
+            }
+            self.measured_order.push_back(key.clone());
+            self.measured.insert(key.clone(), extent);
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn insert(&mut self, key: Key, entry: Cached) {
+        self.remove(&key);
+        let bytes = entry.bytes();
+        if bytes > CACHE_BYTES {
+            return;
+        }
+        while self.items.len() >= CACHE_ENTRIES || self.bytes + bytes > CACHE_BYTES {
+            let Some(index) = self.order.iter().position(|old| !self.view_uses(old)) else {
+                return;
+            };
+            let old = self.order.remove(index).expect("index in cache order");
+            self.remove_item(&old);
+        }
+        self.bytes += bytes;
         self.order.push_back(key.clone());
         self.items.insert(key, entry);
-        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn view_uses(&self, key: &Key) -> bool {
+        self.viewed.as_ref().is_some_and(|viewed| {
+            viewed.channel == key.channel
+                && viewed.message == key.message
+                && viewed.blob == key.blob
+                && viewed.size == key.size
+        })
+    }
+
+    fn remove(&mut self, key: &Key) {
+        self.order.retain(|old| old != key);
+        self.remove_item(key);
+    }
+
+    fn remove_item(&mut self, key: &Key) {
+        if let Some(old) = self.items.remove(key) {
+            self.bytes -= old.bytes();
+        }
+    }
+
+    fn touch(&mut self, key: &Key) {
+        if let Some(index) = self.order.iter().position(|old| old == key) {
+            let key = self.order.remove(index).expect("index in cache order");
+            self.order.push_back(key);
+        }
+    }
+
+    fn request(&mut self, ctx: &Context, key: Key) {
+        match self.items.get(&key) {
+            Some(Cached::RetryAt(due)) if *due > Instant::now() => {
+                ctx.request_repaint_after(due.saturating_duration_since(Instant::now()));
+            }
+            Some(Cached::Ready(_) | Cached::Unsupported) => {}
+            _ if self.outstanding.len() < IN_FLIGHT && self.outstanding.insert(key.clone()) => {
+                self.remove(&key);
+                self.queued.push(key);
+            }
+            _ => {}
+        }
     }
 
     /// Shows the image of a clicked preview over the window, as large as
@@ -112,38 +220,31 @@ impl Cache {
             self.viewed = None;
             return;
         };
-        let small = small.clone();
+        let (small, original) = (small.texture.clone(), small.original);
+        self.touch(&preview);
         let large = Key {
             large: true,
             ..preview
         };
-        // A preview that was not scaled down already holds every pixel.
-        let [width, height] = small.resolution();
-        let scaled = width as u32 >= TEXTURE.0 || height as u32 >= TEXTURE.1;
+        let space = (ctx.content_rect().size() - egui::Vec2::splat(2.0 * VIEWER_MARGIN))
+            .max(egui::Vec2::splat(1.0));
+        let scale = ctx.pixels_per_point();
+        let size = fit_image(original / scale, space);
+        let shown = size * scale;
+        let small_pixels = small.resolution_vec2();
         let texture = match self.items.get(&large) {
-            Some(Cached::Ready(texture)) => texture.clone(),
-            Some(_) => small,
-            None => {
-                if scaled && self.outstanding.insert(large.clone()) {
-                    self.queued.push(large.clone());
-                }
+            Some(Cached::Ready(preview)) => {
+                let ready = preview.texture.clone();
+                self.touch(&large);
+                ready
+            }
+            _ if shown.x > small_pixels.x + 1.0 || shown.y > small_pixels.y + 1.0 => {
+                self.request(ctx, large);
                 small
             }
+            _ => small,
         };
-        let space = ctx.content_rect().size() - egui::Vec2::splat(2.0 * VIEWER_MARGIN);
-        let pixels = texture.resolution_vec2();
-        // While the large texture loads, the preview stands in at the same
-        // place, so the image sharpens without moving.
-        let most = if scaled {
-            f32::INFINITY
-        } else {
-            1.0 / ctx.pixels_per_point()
-        };
-        let size = pixels
-            * (space.x / pixels.x)
-                .min(space.y / pixels.y)
-                .min(most)
-                .max(0.01);
+        // The original sets the viewer's size while the texture sharpens.
         let modal = egui::Modal::new(egui::Id::unique("image-viewer"))
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
@@ -155,10 +256,6 @@ impl Cache {
             });
         if modal.inner || modal.should_close() {
             self.viewed = None;
-            // The large texture is held only while it is shown.
-            self.items.remove(&large);
-            self.order.retain(|key| key != &large);
-            self.revision = self.revision.wrapping_add(1);
         }
     }
 
@@ -175,9 +272,32 @@ impl Cache {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn seed(&mut self, ctx: &Context, view: &str, message: &airc_daemon::api::Message) {
+        let key = key(view, message, &message.attachments[0]);
+        self.outstanding.insert(key.clone());
+        self.complete(
+            key,
+            Ok(Preview {
+                texture: ctx.load_texture(
+                    "test preview",
+                    ColorImage::filled([320, 60], Color32::WHITE),
+                    TextureOptions::LINEAR,
+                ),
+                original: vec2(320.0, 60.0),
+            }),
+        );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn evict_preview(&mut self, view: &str, message: &airc_daemon::api::Message) {
+        self.remove(&key(view, message, &message.attachments[0]));
+    }
+
     fn image(&mut self, ui: &Ui, frame: Rect, key: Key) {
-        let (label, retry) = match self.items.get(&key) {
-            Some(Cached::Ready(texture)) => {
+        let label = match self.items.get(&key) {
+            Some(Cached::Ready(preview)) => {
+                let texture = &preview.texture;
                 let original = texture.resolution_vec2();
                 let image = Rect::from_min_size(frame.min, fit_image(original, frame.size()));
                 egui::Image::new((texture.id(), original))
@@ -200,23 +320,16 @@ impl Cache {
                     egui::WidgetInfo::labeled(egui::Role::Button, true, "View the image")
                 });
                 if response.clicked() {
-                    self.viewed = Some(key);
+                    self.viewed = Some(key.clone());
                 }
+                self.touch(&key);
                 return;
             }
-            Some(Cached::RetryAt(due)) if *due > Instant::now() => {
-                ui.ctx()
-                    .request_repaint_after(due.saturating_duration_since(Instant::now()));
-                ("Image preview unavailable", false)
-            }
-            Some(Cached::Unsupported) => ("Image preview unavailable", false),
-            _ => ("Loading image preview…", true),
+            Some(Cached::RetryAt(due)) if *due > Instant::now() => "Image preview unavailable",
+            Some(Cached::Unsupported) => "Image preview unavailable",
+            _ => "Loading image preview…",
         };
-        if retry && self.outstanding.len() < IN_FLIGHT && self.outstanding.insert(key.clone()) {
-            self.items.remove(&key);
-            self.order.retain(|old| old != &key);
-            self.queued.push(key);
-        }
+        self.request(ui.ctx(), key);
         placeholder(ui, frame, label);
     }
 }
@@ -246,7 +359,7 @@ pub(crate) fn load(
     ctx: &Context,
     client: Result<&mut Client, Error>,
     key: &Key,
-) -> Result<TextureHandle, ErrorKind> {
+) -> Result<Preview, ErrorKind> {
     let client = client.map_err(|_| ErrorKind::Temporary)?;
     let attachment: AttachmentData = client
         .call_as(&Request::AttachmentGet {
@@ -268,34 +381,82 @@ pub(crate) fn load(
         return Err(ErrorKind::Unsupported);
     }
     let bytes = hex::decode(&attachment.data).map_err(|_| ErrorKind::Unsupported)?;
+    let side = u32::try_from(ctx.input(|input| input.max_texture_side))
+        .unwrap_or(VIEWER)
+        .clamp(1, VIEWER);
     let bounds = if key.large {
-        // No texture may exceed what the graphics device takes.
-        let side = ctx
-            .input(|input| input.max_texture_side)
-            .try_into()
-            .map_or(VIEWER, |most: u32| most.min(VIEWER));
         (side, side)
     } else {
-        TEXTURE
+        (TEXTURE.0.min(side), TEXTURE.1.min(side))
     };
-    let image = decode_within(&bytes, bounds).ok_or(ErrorKind::Unsupported)?;
-    Ok(ctx.load_texture("verified image attachment", image, TextureOptions::LINEAR))
+    let image = decode_full(&bytes).ok_or(ErrorKind::Unsupported)?;
+    let original = vec2(image.width() as f32, image.height() as f32);
+    let pixels = preview_pixels(image, bounds);
+    Ok(Preview {
+        texture: ctx.load_texture("verified image attachment", pixels, TextureOptions::LINEAR),
+        original,
+    })
 }
 
-pub(crate) fn decode(bytes: &[u8]) -> Option<ColorImage> {
-    decode_within(bytes, TEXTURE)
+pub(crate) fn preview_pixels(mut image: DynamicImage, bounds: (u32, u32)) -> ColorImage {
+    let (width, height) = (image.width(), image.height());
+    if width > bounds.0 || height > bounds.1 {
+        match &image {
+            DynamicImage::ImageRgb8(rgb) => {
+                return downsample(rgb, bounds, |[r, g, b]| Color32::from_rgb(r, g, b));
+            }
+            DynamicImage::ImageRgba8(rgba) => {
+                return downsample(rgba, bounds, |[r, g, b, a]| {
+                    Color32::from_rgba_unmultiplied(r, g, b, a)
+                });
+            }
+            _ => image = image.thumbnail(bounds.0, bounds.1),
+        }
+    }
+    let size = [image.width() as usize, image.height() as usize];
+    if let DynamicImage::ImageRgb8(rgb) = &image {
+        return ColorImage::from_rgb(size, rgb.as_raw());
+    }
+    let image = image.into_rgba8();
+    ColorImage::from_rgba_unmultiplied(size, image.as_raw())
 }
 
-/// Decodes an untrusted image and scales it down to fit `bounds` pixels.
-fn decode_within(bytes: &[u8], bounds: (u32, u32)) -> Option<ColorImage> {
-    let image = decode_full(bytes)?;
-    let image = image
-        .thumbnail(image.width().min(bounds.0), image.height().min(bounds.1))
-        .into_rgba8();
-    Some(ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
-    ))
+/// Average disjoint blocks of source pixels, as in an image thumbnail.
+/// Work on packed RGB(A) pixels and write directly to the texture's format.
+fn downsample<const CHANNELS: usize, P: image::Pixel<Subpixel = u8>>(
+    image: &image::ImageBuffer<P, Vec<u8>>,
+    bounds: (u32, u32),
+    color: impl Fn([u8; CHANNELS]) -> Color32,
+) -> ColorImage {
+    let (width, height) = (image.width() as usize, image.height() as usize);
+    let scale = (f64::from(bounds.0) / width as f64).min(f64::from(bounds.1) / height as f64);
+    let out_width = (width as f64 * scale).round().max(1.0) as usize;
+    let out_height = (height as f64 * scale).round().max(1.0) as usize;
+    let (source, remainder) = image.as_raw().as_chunks::<CHANNELS>();
+    debug_assert!(remainder.is_empty() && source.len() == width * height);
+    let columns: Vec<_> = (0..out_width)
+        .map(|x| (x * width).div_ceil(out_width)..((x + 1) * width).div_ceil(out_width))
+        .collect();
+    let mut pixels = Vec::with_capacity(out_width * out_height);
+    let mut top = 0;
+    for y in 1..=out_height {
+        let bottom = (y * height).div_ceil(out_height);
+        let rows = source[top * width..bottom * width].chunks_exact(width);
+        for cols in &columns {
+            let mut channels = [0_u64; CHANNELS];
+            for row in rows.clone() {
+                for pixel in &row[cols.clone()] {
+                    for (sum, &sample) in channels.iter_mut().zip(pixel) {
+                        *sum += u64::from(sample);
+                    }
+                }
+            }
+            let count = ((bottom - top) * cols.len()) as u64;
+            pixels.push(color(channels.map(|sum| ((sum + count / 2) / count) as u8)));
+        }
+        top = bottom;
+    }
+    ColorImage::new([out_width, out_height], pixels)
 }
 
 /// Longest side of an image that is decoded, in pixels.
@@ -310,7 +471,7 @@ pub(crate) fn decode_full(bytes: &[u8]) -> Option<DynamicImage> {
     decode_bounded(bytes, MAX_SIDE)
 }
 
-/// Why [`decode`] refuses `bytes`, for the person who chose the file.
+/// Why [`decode_full`] refuses `bytes`, for the person who chose the file.
 pub(crate) fn refusal(bytes: &[u8]) -> String {
     let decoder = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -326,6 +487,9 @@ pub(crate) fn refusal(bytes: &[u8]) -> String {
             "This image is {width} × {height} pixels. An image of up to {MAX_SIDE} pixels a \
              side can be shown."
         );
+    }
+    if width == 0 || height == 0 {
+        return "This image must have a nonzero width and height.".into();
     }
     if decoder.total_bytes() > MAX_DECODED {
         return format!(
@@ -354,7 +518,8 @@ pub(crate) fn decode_bounded(bytes: &[u8], side: u32) -> Option<DynamicImage> {
     limits.max_alloc = Some(MAX_DECODED + 64 * 1024 * 1024);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().ok()?;
-    if decoder.total_bytes() > MAX_DECODED {
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 || decoder.total_bytes() > MAX_DECODED {
         return None;
     }
     let orientation = decoder.orientation().ok();
@@ -378,9 +543,30 @@ struct Item {
     max_image_height: f32,
 }
 
+fn preview_width(width: f32) -> f32 {
+    (width * IMAGE_SHARE).max(70.0)
+}
+
+fn placeholder_height(attachment: &AttachmentRef, width: f32) -> f32 {
+    if is_image(attachment) {
+        (width * IMAGE_ASPECT).max(76.0)
+    } else {
+        0.0
+    }
+}
+
+/// Space for attachment rows before their labels and images have been laid out.
+pub(crate) fn estimated_height(attachments: &[AttachmentRef], width: f32) -> f32 {
+    let width = preview_width(width);
+    attachments
+        .iter()
+        .map(|attachment| HEADER + placeholder_height(attachment, width) + GAP)
+        .sum()
+}
+
 impl Layout {
     pub(crate) fn new(ui: &Ui, attachments: &[AttachmentRef], width: f32) -> Self {
-        let width = (width * IMAGE_SHARE).max(70.0);
+        let width = preview_width(width);
         let mut height = 0.0;
         let entries = attachments
             .iter()
@@ -394,11 +580,7 @@ impl Layout {
                 label.wrap.max_width = width - 14.0;
                 label.wrap.max_rows = 1;
                 label.wrap.break_anywhere = true;
-                let image_height = if is_image(attachment) {
-                    (width * IMAGE_ASPECT).max(76.0)
-                } else {
-                    0.0
-                };
+                let image_height = placeholder_height(attachment, width);
                 height += HEADER + image_height + GAP;
                 Item {
                     title: ui.painter().layout_job(label),
@@ -426,15 +608,14 @@ impl Layout {
                 continue;
             }
             let key = key(view.channel, message, attachment);
-            let height = match view.cache.items.get(&key) {
-                Some(Cached::Ready(texture)) => fit_image(
-                    texture.resolution_vec2(),
-                    vec2(self.width, slot.max_image_height),
-                )
-                .y
-                .max(14.0),
-                Some(Cached::Unsupported) => 32.0,
-                _ => slot.max_image_height,
+            let height = match view.cache.measured.get(&key) {
+                Some(Extent::Image(pixels)) => {
+                    fit_image(*pixels, vec2(self.width, slot.max_image_height))
+                        .y
+                        .max(14.0)
+                }
+                Some(Extent::Unsupported) => 32.0,
+                None => slot.image_height,
             };
             change += height - slot.image_height;
             slot.image_height = height;
@@ -498,15 +679,11 @@ fn key(channel: &str, message: &airc_daemon::api::Message, attachment: &Attachme
 }
 
 fn is_image(attachment: &AttachmentRef) -> bool {
-    let media = attachment
-        .media_type
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    media.starts_with("image/")
-        || (media == "application/octet-stream"
+    let media = attachment.media_type.split(';').next().unwrap_or("").trim();
+    media
+        .get(..6)
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("image/"))
+        || (media.eq_ignore_ascii_case("application/octet-stream")
             && attachment
                 .name
                 .as_deref()
@@ -520,23 +697,40 @@ fn is_image(attachment: &AttachmentRef) -> bool {
 }
 
 #[cfg(test)]
+mod profile;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_viewer_loads_a_large_texture_and_drops_it_when_closed() {
-        let ctx = Context::default();
-        let texture = |side: [usize; 2]| {
-            ctx.load_texture(
+    fn key_for(index: usize) -> Key {
+        Key {
+            channel: "ch".into(),
+            message: index.to_string(),
+            blob: "b".into(),
+            size: 1,
+            large: false,
+        }
+    }
+
+    fn texture(ctx: &Context, size: [usize; 2], original: egui::Vec2) -> Preview {
+        Preview {
+            texture: ctx.load_texture(
                 "test",
-                ColorImage::filled(side, egui::Color32::WHITE),
+                ColorImage::filled(size, Color32::WHITE),
                 TextureOptions::LINEAR,
-            )
-        };
-        let frame = |cache: &mut Cache, events: Vec<egui::Event>| {
+            ),
+            original,
+        }
+    }
+
+    #[test]
+    fn the_viewer_reuses_its_texture_and_only_loads_detail_when_needed() {
+        let ctx = Context::default();
+        let frame = |cache: &mut Cache, width: f32, events: Vec<egui::Event>| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 800.0))),
                     events,
                     ..Default::default()
                 },
@@ -544,30 +738,30 @@ mod tests {
             );
             output.textures_delta.clear();
         };
-        let preview = Key {
-            channel: "ch".into(),
-            message: "m".into(),
-            blob: "b".into(),
-            size: 1,
-            large: false,
-        };
+        let preview = key_for(0);
         let large = Key {
             large: true,
             ..preview.clone()
         };
         let mut cache = Cache::default();
+        let original = vec2(7979.0, 2298.0);
         cache.outstanding.insert(preview.clone());
-        cache.complete(preview.clone(), Ok(texture([1280, 369])));
+        cache.complete(preview.clone(), Ok(texture(&ctx, [1280, 369], original)));
 
-        // A preview that was scaled down asks for the large texture once.
         cache.viewed = Some(preview.clone());
-        frame(&mut cache, Vec::new());
-        frame(&mut cache, Vec::new());
+        frame(&mut cache, 800.0, Vec::new());
+        assert!(cache.queued.is_empty());
+        frame(&mut cache, 1600.0, Vec::new());
+        frame(&mut cache, 1600.0, Vec::new());
         assert_eq!(cache.queued, std::slice::from_ref(&large));
         cache.queued.clear();
-        cache.complete(large.clone(), Ok(texture([2048, 590])));
-        frame(&mut cache, Vec::new());
+        cache.complete(large.clone(), Ok(texture(&ctx, [2048, 590], original)));
+        frame(&mut cache, 1600.0, Vec::new());
         assert!(cache.viewing() && cache.items.contains_key(&large));
+        let Some(Cached::Ready(picture)) = cache.items.get(&large) else {
+            panic!("viewer texture missing");
+        };
+        let id = picture.texture.id();
 
         let escape = |pressed| egui::Event::Key {
             key: egui::Key::Escape,
@@ -576,25 +770,68 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         };
-        frame(&mut cache, vec![escape(true)]);
-        frame(&mut cache, vec![escape(false)]);
+        frame(&mut cache, 1600.0, vec![escape(true)]);
+        frame(&mut cache, 1600.0, vec![escape(false)]);
         assert!(!cache.viewing());
-        assert!(!cache.items.contains_key(&large) && cache.items.contains_key(&preview));
+        assert!(cache.items.contains_key(&preview));
+        cache.viewed = Some(preview.clone());
+        frame(&mut cache, 1600.0, Vec::new());
+        assert!(cache.queued.is_empty());
+        assert!(
+            matches!(cache.items.get(&large), Some(Cached::Ready(image)) if image.texture.id() == id)
+        );
 
-        // A preview that holds every pixel of its image asks for nothing.
-        let small = Key {
-            message: "n".into(),
-            ..preview
-        };
+        // A native-size preview that lands exactly on the texture bound is enough.
+        let small = key_for(1);
         cache.outstanding.insert(small.clone());
-        cache.complete(small.clone(), Ok(texture([300, 200])));
+        cache.complete(
+            small.clone(),
+            Ok(texture(&ctx, [1280, 720], vec2(1280.0, 720.0))),
+        );
         cache.viewed = Some(small);
-        frame(&mut cache, Vec::new());
+        frame(&mut cache, 1600.0, Vec::new());
         assert!(cache.viewing() && cache.queued.is_empty());
     }
 
     #[test]
+    fn texture_eviction_respects_the_byte_budget_and_preserves_recent_and_viewed_images() {
+        let ctx = Context::default();
+        let source = texture(&ctx, [2048, 2048], vec2(4000.0, 4000.0));
+        let mut cache = Cache::default();
+        let entries = CACHE_BYTES / (2048 * 2048 * size_of::<Color32>());
+        let ready = || {
+            Cached::Ready(Preview {
+                texture: source.texture.clone(),
+                original: source.original,
+            })
+        };
+        for index in 0..entries {
+            cache.insert(key_for(index), ready());
+        }
+        cache.viewed = Some(key_for(0));
+        cache.touch(&key_for(1));
+        cache.insert(key_for(entries), ready());
+        assert_eq!(cache.bytes, CACHE_BYTES);
+        assert_eq!(cache.items.len(), entries);
+        assert!(cache.items.contains_key(&key_for(0)));
+        assert!(cache.items.contains_key(&key_for(1)));
+        assert!(!cache.items.contains_key(&key_for(2)));
+    }
+
+    #[test]
+    fn packed_pixels_match_box_thumbnails_including_alpha() {
+        let source = image::RgbaImage::from_fn(7, 5, |x, y| {
+            image::Rgba([(x * 27) as u8, (y * 41) as u8, 125, ((x + y) * 24) as u8])
+        });
+        let image = DynamicImage::ImageRgba8(source);
+        let reference = image.thumbnail(3, 3).into_rgba8();
+        let expected = ColorImage::from_rgba_unmultiplied([3, 2], reference.as_raw());
+        assert_eq!(preview_pixels(image, (3, 3)), expected);
+    }
+
+    #[test]
     fn decoding_is_bounded_and_preserves_image_pixels() {
+        let decode = |bytes: &[u8]| Some(preview_pixels(decode_full(bytes)?, TEXTURE));
         let png = |image: DynamicImage| {
             let mut png = Cursor::new(Vec::new());
             image.write_to(&mut png, image::ImageFormat::Png).unwrap();

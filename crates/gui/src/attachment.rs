@@ -89,7 +89,7 @@ pub(crate) fn read(path: &Path) -> Result<Staged, String> {
         .ok()
         .filter(image::ImageFormat::reading_enabled)
         .ok_or("Choose a PNG, JPEG, GIF, WebP, BMP, ICO, or TIFF image.")?;
-    if crate::previews::decode(&bytes).is_none() {
+    if crate::previews::decode_full(&bytes).is_none() {
         return Err(crate::previews::refusal(&bytes));
     }
     let name = path.file_name().map_or_else(

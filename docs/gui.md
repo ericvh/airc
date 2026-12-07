@@ -259,11 +259,19 @@ reads versions other than its own. `daemon.yaml` has no such rule.
   refused when chosen and shows no preview when received.
 - Clicking a preview shows the image over the window, as large as the
   window allows and no larger than the image. A click or Escape closes it.
-  The viewer's texture is at most 4096 pixels a side, or what the graphics
-  device takes if that is less.
+  The viewer uses the inline texture until the window needs more detail.
+  The larger texture is at most 4096 pixels a side, subject to the graphics
+  device's limit.
 - Signed image attachments preview inline in the timeline and in threads.
   The renderer supports PNG, JPEG, GIF, WebP, BMP, ICO, and TIFF thumbnails.
   Animated image previews show their first frame.
+- Inline and viewer textures share a session-local memory cache. It retains
+  up to 48 entries and 96 MiB of texture pixels, keeps the open image
+  available, and evicts the least recently used entries as needed. Reopening
+  an image while its texture is cached reuses the prepared pixels. The
+  client keeps recently measured preview sizes separately so a texture
+  eviction leaves the row's height intact. The daemon stores the original
+  attachment under the channel's retention rules.
 - Message text supports CommonMark with nested lists and emphasis, quotes,
   fenced code, task markers, tables, and the composer's underline syntax.
   Keys, fingerprints, and hashes use a monospaced font. HTML is
@@ -414,6 +422,9 @@ A view at the end of a stream stays at the end when entries arrive. Before it
 draws a new page, the client measures the rows the end shows and places the
 view at the new end, so an entry leaving the top of the page does not shift
 the view for a frame.
+When an image first changes a row's height, the timeline lays out the
+corrected viewport before painting. The row at the top of the view stays
+anchored, and wheel or scrollbar movement from that frame is carried forward.
 
 The timeline profile compares eager layout with the viewport cache. It drives
 an 80-entry page of mixed message kinds and lengths at 780 × 525 points,
@@ -442,3 +453,24 @@ ASCII fast path avoids the escape pass for ordinary text, and cached galleys
 reuse the escaped layout as rows re-enter view. The benchmark measures CPU
 frame work for a synthetic conversation. It excludes daemon round trips and
 GPU presentation.
+
+### Image preview profile
+
+```sh
+cargo test --release -p airc-gui profile_image_previews -- --ignored --nocapture
+```
+
+The workload uses synthetic screenshots with pane boundaries and fine edges.
+It measures decoding and preparing texture pixels on the CPU, excluding
+daemon requests and GPU uploads. Measurements are from arm64 macOS 27.2.1
+with rustc 1.100.1 and the default desktop features. Each case has one warm-up
+and 30 measured runs. The baseline uses `e97e193` with the profiling harness.
+The optimized column shows the range across two runs of the workload.
+
+| Image | Target | Baseline p50 / p95 | Optimized p50 / p95 |
+|---|---|---:|---:|
+| PNG 1024 × 576 | Inline | 10.10 / 12.32 ms | 1.03–1.05 / 1.33–1.34 ms |
+| PNG 3840 × 2160 | Inline | 43.96 / 46.37 ms | 12.14–12.31 / 12.96–13.58 ms |
+| JPEG 3840 × 2160 | Inline | 52.28 / 53.35 ms | 20.84–20.91 / 21.31–22.31 ms |
+| PNG 3840 × 2160 | Viewer | 141.39 / 145.01 ms | 9.17–9.31 / 9.83–10.45 ms |
+| PNG 7979 × 2298 | Viewer | 145.48 / 146.90 ms | 34.63–34.77 / 35.84–37.15 ms |
