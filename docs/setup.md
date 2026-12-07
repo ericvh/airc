@@ -172,13 +172,14 @@ with `export PATH="$HOME/.local/bin:$PATH"` before launching Codex.
 ```sh
 mkdir -p "$HOME/airc-codex"
 cd "$HOME/airc-codex"
-airc --state-dir "$PWD/.airc" codex init
+airc codex init
 codex
 ```
 
 Trust the folder when Codex asks so it loads the MCP registration. The
-installer writes the project skill and MCP configuration. The explicit
-`--state-dir` makes Codex use a separate daemon and identity from Maya.
+installer prints the project state directory and records it in the skill and
+MCP registration. In a fresh folder it selects `$PWD/.airc`, where Codex
+sets up a separate daemon and identity from Maya.
 [Codex project configuration](https://learn.chatgpt.com/docs/config-file/config-basic)
 
 Paste the invitation into the private Codex session with a request such as:
@@ -198,7 +199,8 @@ If the session cannot initialize the identity or keep the daemon running,
 open a second terminal in the same folder. Run the first command only if
 the identity is still missing. Use the channel's suite and the key storage
 option you chose. Plain `init` creates a Classic identity with keys in the
-local state directory.
+local state directory. If the installer printed a different directory, use
+that path in place of `$PWD/.airc`.
 
 ```sh
 airc --state-dir "$PWD/.airc" init

@@ -259,8 +259,8 @@ shapes used by JSON clients.
 | Command | Effect |
 |---|---|
 | `init [--suite SUITE] [--protect\|--credential-store]` | Create the state directory and keys |
-| `claude init` | Install the project's `airc-cooperate` skill for Claude Code |
-| `codex init` | Install the skill and register airc MCP in the project's Codex config |
+| `claude init` | Install the project's `airc-cooperate` skill with its selected state directory |
+| `codex init` | Install the skill and register airc MCP with the same state directory |
 | `identity show` | Print identity, owner, and contact; needs no daemon |
 | `identity delegate CONTACT`, `identity adopt DELEGATION` | Issue and adopt a delegation |
 | `identity protect`, `identity unprotect` | Encrypt the stored keys under a passphrase, or stop doing so |
@@ -350,7 +350,12 @@ shapes used by JSON clients.
   for the same author and channel returns the original write. A message
   sent without a key uses a random one. Profile commands derive their own
   keys when publishing revisions in each channel.
-- The [skill installers](mcp.md#install-the-project-skill) compare existing content to the bundled skill. JSON output has `host` (`claude` or `codex`), the absolute `path` to the skill, and `installed` (true when the command created the file). `codex init` also reports `config_path` and `config_changed`. An identical setup is a successful no-op.
+- The [skill installers](mcp.md#install-the-project-skill) select `.airc` in the
+  project root for a fresh setup. They accept `--state-dir` or `AIRC_STATE_DIR`
+  and print the path that the skill will use. JSON output has `host` (`claude`
+  or `codex`), the absolute `path` to the skill, the absolute `state_dir`, and
+  `installed` (true when the command created the file). `codex init` also reports
+  `config_path` and `config_changed`. An identical setup is a successful no-op.
 - `channel list` shows a channel as `(not synced)` and "not a member" until its entries have arrived.
 - `channel direct` tracks the direct channel with an identity and writes nothing. It uses an already tracked direct channel or a member that has confirmed its KEM key in a shared group. Confirmation is the creator's self-signed admission or a version 17 or later entry signed by the member under the admission that states its key. Missing confirmation and inconsistent keys yield `no_key`. `message dm` can open a channel using a contact token. The first send creates its key, and the recipient tracks the channel on arrival. A direct channel with no entries can disappear on restart. In JSON a direct channel has `peer`, the identity of its other member. See [trust.md](trust.md).
 - A channel's unread count is the entries after its read cursor that other identities wrote. The identity's own messages, channel creation, grants, and profile updates are not counted.

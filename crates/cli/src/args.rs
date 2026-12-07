@@ -216,9 +216,10 @@ pub(crate) enum AgentCommand {
     /// Install the airc-cooperate skill for this project.
     ///
     /// Installs at the nearest Git root or in the current directory outside
-    /// Git. An identical skill already installed is a success. A different
-    /// file at the destination is a conflict. The command runs offline and
-    /// prints the skill path with --plain.
+    /// Git. Records the state directory in the skill, defaulting to .airc
+    /// in that folder. Use --state-dir or AIRC_STATE_DIR to set another
+    /// directory. A locally edited skill is a conflict. The command runs
+    /// offline and prints the skill path with --plain.
     Init,
 }
 
@@ -228,8 +229,10 @@ pub(crate) enum CodexCommand {
     ///
     /// Uses the nearest Git root or the current directory outside Git. In
     /// .codex/config.toml, registers airc and preapproves only its request
-    /// tool. Use --state-dir to select the daemon identity. Codex loads the
-    /// config once the project is trusted. --plain prints the skill path.
+    /// tool. The state directory defaults to .airc in the project folder.
+    /// Use --state-dir or AIRC_STATE_DIR to set another directory. Codex
+    /// loads the config once the project is trusted. --plain prints the
+    /// skill path.
     Init,
 }
 

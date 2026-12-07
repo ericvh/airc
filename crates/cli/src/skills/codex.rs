@@ -1,7 +1,7 @@
 //! Merge the local airc registration into Codex's project config.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
@@ -18,6 +18,7 @@ pub(super) struct Config {
     destination: PathBuf,
     original: Option<String>,
     updated: String,
+    state_dir: PathBuf,
 }
 
 impl Config {
@@ -25,15 +26,13 @@ impl Config {
     pub(super) fn prepare(
         directory: PathBuf,
         destination: PathBuf,
-        state_dir: Option<&Path>,
+        project: &Path,
+        selected_state: &Path,
+        explicit: bool,
     ) -> Result<Self, Failure> {
         let path = directory.join("config.toml");
         let destination = destination.join("config.toml");
         let original = read(&path, &destination)?;
-        let state_dir = state_dir
-            .map(std::path::absolute)
-            .transpose()
-            .map_err(|error| io_failure(&destination, error))?;
         let mut document = original
             .as_deref()
             .unwrap_or_default()
@@ -41,69 +40,47 @@ impl Config {
             .map_err(|_| conflict(&destination, "expected valid TOML"))?;
         let servers = table(document.as_table_mut(), "mcp_servers", &destination)?;
         let server = table(servers, "airc", &destination)?;
-        configure_server(server, state_dir.as_deref(), &destination)?;
+        let state_dir = configure_server(server, project, selected_state, explicit, &destination)?;
         Ok(Self {
             path,
             destination,
             original,
             updated: document.to_string(),
+            state_dir,
         })
+    }
+
+    /// State directory this registration will pass to the AiRC process.
+    pub(super) fn state_dir(&self) -> &Path {
+        &self.state_dir
     }
 
     /// Publish atomically and report whether the file changed.
     pub(super) fn save(self) -> Result<(PathBuf, bool), Failure> {
-        if self.original.as_deref() == Some(&self.updated) {
-            return Ok((self.destination, false));
-        }
-        let mut temporary =
-            tempfile::NamedTempFile::new_in(self.path.parent().expect("config has a directory"))
-                .map_err(|error| io_failure(&self.destination, error))?;
-        temporary
-            .write_all(self.updated.as_bytes())
-            .map_err(|error| io_failure(&self.destination, error))?;
-
-        let current = read(&self.path, &self.destination)?;
-        if current.as_deref() == Some(&self.updated) {
-            return Ok((self.destination, false));
-        }
-        if current != self.original {
-            return Err(conflict(
-                &self.destination,
-                "the file changed during setup; rerun init",
-            ));
-        }
-        if current.is_some() {
-            let permissions = fs::metadata(&self.path)
-                .map_err(|error| io_failure(&self.destination, error))?
-                .permissions();
-            temporary
-                .as_file()
-                .set_permissions(permissions)
-                .map_err(|error| io_failure(&self.destination, error))?;
-            temporary
-                .persist(&self.path)
-                .map_err(|error| io_failure(&self.destination, error.error))?;
-        } else if let Err(error) = temporary.persist_noclobber(&self.path) {
-            if error.error.kind() == io::ErrorKind::AlreadyExists {
-                if read(&self.path, &self.destination)?.as_deref() == Some(&self.updated) {
-                    return Ok((self.destination, false));
-                }
-                return Err(conflict(
+        let changed = super::publish(
+            &self.path,
+            self.original.as_deref(),
+            &self.updated,
+            || read(&self.path, &self.destination),
+            |error| io_failure(&self.destination, error),
+            || {
+                conflict(
                     &self.destination,
-                    "the file appeared during setup; rerun init",
-                ));
-            }
-            return Err(io_failure(&self.destination, error.error));
-        }
-        Ok((self.destination, true))
+                    "the file changed during setup; rerun init",
+                )
+            },
+        )?;
+        Ok((self.destination, changed))
     }
 }
 
 fn configure_server(
     server: &mut dyn TableLike,
-    state_dir: Option<&Path>,
+    project: &Path,
+    selected_state: &Path,
+    explicit: bool,
     destination: &Path,
-) -> Result<(), Failure> {
+) -> Result<PathBuf, Failure> {
     if server.contains_key("url")
         || server.get("command").is_some_and(|command| {
             !matches!(
@@ -133,7 +110,7 @@ fn configure_server(
         let cli = Cli::try_parse_from(std::iter::once("airc").chain(args)).ok()?;
         matches!(cli.command, Command::Mcp).then_some(cli.state_dir)
     });
-    let existing_state = match existing {
+    let argument_state = match existing {
         Some(Some(state)) => state,
         Some(None) => {
             return Err(conflict(
@@ -143,27 +120,41 @@ fn configure_server(
         }
         None => None,
     };
-    if let (Some(existing_state), Some(state_dir)) = (&existing_state, state_dir)
-        && existing_state != state_dir
+    let env_state = server
+        .get("env")
+        .and_then(|env| env.get("AIRC_STATE_DIR"))
+        .and_then(Item::as_str)
+        .filter(|value| !value.is_empty())
+        .map(Path::new);
+    let server_cwd = server
+        .get("cwd")
+        .and_then(Item::as_str)
+        .map_or_else(|| project.to_owned(), |cwd| project.join(cwd));
+    let existing_state = argument_state
+        .as_deref()
+        .or(env_state)
+        .map(|path| server_cwd.join(path));
+    if explicit
+        && existing_state
+            .as_deref()
+            .is_some_and(|path| path != selected_state)
     {
         return Err(conflict(
             destination,
             "mcp_servers.airc already selects a different state directory",
         ));
     }
-    if !server.contains_key("args") || (existing_state.is_none() && state_dir.is_some()) {
+    let state_dir = existing_state.unwrap_or_else(|| selected_state.to_owned());
+    if argument_state.as_deref().is_none_or(Path::is_relative) {
         let mut args = server
             .get("args")
             .and_then(Item::as_array)
             .cloned()
             .unwrap_or_else(|| Array::from_iter(["mcp"]));
-        if let Some(state_dir) = state_dir {
-            let path = state_dir
-                .to_str()
-                .ok_or_else(|| conflict(destination, "the state directory must be valid UTF-8"))?;
-            args.push("--state-dir");
-            args.push(path);
-        }
+        let path = state_dir
+            .to_str()
+            .ok_or_else(|| conflict(destination, "the state directory must be valid UTF-8"))?;
+        set_state_arg(&mut args, path);
         server.insert("args", value(args));
     }
 
@@ -212,7 +203,26 @@ fn configure_server(
         }
         request.insert("approval_mode", Item::Value(approved));
     }
-    Ok(())
+    Ok(state_dir)
+}
+
+fn set_state_arg(args: &mut Array, path: &str) {
+    let replacement = args.iter().enumerate().find_map(|(index, arg)| {
+        let arg = arg.as_str()?;
+        if arg == "--state-dir" {
+            Some((index + 1, path.to_owned()))
+        } else if arg.starts_with("--state-dir=") {
+            Some((index, format!("--state-dir={path}")))
+        } else {
+            None
+        }
+    });
+    if let Some((index, replacement)) = replacement {
+        args.replace(index, replacement);
+    } else {
+        args.push("--state-dir");
+        args.push(path);
+    }
 }
 
 fn table<'a>(

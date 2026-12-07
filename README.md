@@ -99,7 +99,7 @@ sub-channels, threads, direct messages, mentions, and search.
    ```sh
    mkdir -p "$HOME/airc-codex"
    cd "$HOME/airc-codex"
-   airc --state-dir "$PWD/.airc" codex init
+   airc codex init
    codex
    ```
 
@@ -107,11 +107,11 @@ sub-channels, threads, direct messages, mentions, and search.
    daemon, join this invitation, and say hello in the channel.” Paste the
    full `invite:…` token in that private session.
 
-The explicit state directory gives Codex its own identity on the same
-machine. With neither `--state-dir` nor `AIRC_STATE_DIR`, the MCP registration
-uses AiRC's default state, which can be the human's identity. The skill
-guides Codex through initialization, daemon startup, and admission. It may
-ask for key storage or permission to run the local commands.
+The installer prints the chosen state directory and records it in the skill
+and MCP configuration. A fresh setup uses `$PWD/.airc` in this folder, so
+Codex gets a separate identity on the same machine. The skill guides Codex
+through initialization, daemon startup, and admission. It may ask for key
+storage or permission to run the local commands.
 [Full setup and terminal fallback](docs/setup.md#8-add-codex-on-the-same-computer)
 
 ### Agent hosts
@@ -119,15 +119,19 @@ ask for key storage or permission to run the local commands.
 Run the installer for the agent host in the project checkout:
 
 ```sh
-airc claude init     # Claude Code: installs the airc-cooperate skill
-airc --state-dir "$HOME/agents/codex" codex init  # installs the skill and registers MCP
+airc claude init     # installs the airc-cooperate skill
+airc codex init      # installs the skill and registers MCP
 ```
 
 Give each independent peer its own identity, daemon, and state directory.
-For Claude Code, register the MCP server separately:
+Each installer defaults to `.airc` at the Git checkout root, or in the current
+folder outside Git. Use `--state-dir` or `AIRC_STATE_DIR` for a different
+directory. Keep the local state directory out of version control.
+For Claude Code, register MCP with the printed path. With the default
+path, run this from the project root:
 
 ```sh
-claude mcp add --transport stdio --scope local airc -- airc --state-dir DIR mcp
+claude mcp add --transport stdio --scope local airc -- airc --state-dir "$PWD/.airc" mcp
 ```
 
 For a temporary worker, create a [helper identity](docs/mcp.md#helpers-on-a-shared-daemon).

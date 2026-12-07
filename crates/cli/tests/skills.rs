@@ -15,13 +15,25 @@ use common::command_output;
 const SKILL: &str = include_str!("../skills/airc-cooperate/SKILL.md");
 
 fn init(project: &Path, host: &str, args: &[&str]) -> Output {
+    let mut command = init_command(project, host);
+    command.args(args);
+    command_output(command, None).unwrap()
+}
+
+fn init_command(project: &Path, host: &str) -> Command {
     let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
     command
         .current_dir(project)
-        .args([host, "init", "--state-dir"])
-        .arg(project.join("unused-state"))
-        .args(args);
-    command_output(command, None).unwrap()
+        .env_remove("AIRC_STATE_DIR")
+        .args([host, "init"]);
+    command
+}
+
+fn skill_state(path: &Path) -> String {
+    let skill = fs::read_to_string(path).unwrap();
+    let binding = skill.strip_prefix(SKILL).unwrap();
+    assert!(binding.contains("State directory selected by the installer"));
+    serde_json::from_str(binding.lines().last().unwrap().trim()).unwrap()
 }
 
 #[test]
@@ -39,8 +51,14 @@ fn installs_each_host_skill_at_the_checkout_root() {
         fs::create_dir(&subdirectory).unwrap();
         let path = root.join(target).join("skills/airc-cooperate/SKILL.md");
         let config_path = root.join(".codex/config.toml");
-        let mut text = format!("Installed airc-cooperate at {}\n", path.display());
-        let mut result = json!({ "host": host, "path": path, "installed": false });
+        let state = root.join(".airc");
+        let mut text = format!(
+            "Installed airc-cooperate at {}\nAiRC will use {} for this project.\n",
+            path.display(),
+            state.display()
+        );
+        let mut result =
+            json!({ "host": host, "path": path, "installed": false, "state_dir": state });
         if host == "codex" {
             text.push_str(&format!(
                 "Configured airc MCP at {} (request preapproved)\n",
@@ -55,9 +73,10 @@ fn installs_each_host_skill_at_the_checkout_root() {
             .success()
             .stdout(text)
             .stderr("");
-        assert_eq!(fs::read_to_string(&path).unwrap(), SKILL);
+        assert_eq!(skill_state(&path), state.to_str().unwrap());
         assert!(!subdirectory.join(target).exists());
-        assert!(!subdirectory.join("unused-state").exists());
+        assert!(!state.exists());
+        assert!(!subdirectory.join(".airc").exists());
 
         let rerun = init(&subdirectory, host, &["--json"]);
         assert!(rerun.status.success());
@@ -76,10 +95,7 @@ fn installs_each_host_skill_at_the_checkout_root() {
             let args = server["args"].as_array().unwrap();
             assert_eq!(args.get(0).unwrap().as_str(), Some("mcp"));
             assert_eq!(args.get(1).unwrap().as_str(), Some("--state-dir"));
-            assert_eq!(
-                args.get(2).unwrap().as_str(),
-                subdirectory.join("unused-state").to_str()
-            );
+            assert_eq!(args.get(2).unwrap().as_str(), state.to_str());
             assert!(!subdirectory.join(".codex").exists());
         }
         let escaped_path = path.to_str().unwrap().replace('\\', "\\\\");
@@ -108,10 +124,11 @@ fn installs_in_the_current_directory_outside_git_and_preserves_local_edits() {
         serde_json::from_slice::<Value>(&outcome.stdout).unwrap(),
         json!({ "ok": true, "result": {
             "host": "codex", "path": path, "installed": true,
+            "state_dir": root.join(".airc"),
             "config_path": root.join(".codex/config.toml"), "config_changed": true
         } })
     );
-    assert_eq!(fs::read_to_string(&path).unwrap(), SKILL);
+    assert_eq!(skill_state(&path), root.join(".airc").to_str().unwrap());
 
     fs::write(&path, "local workflow\n").unwrap();
     let conflict = init(&root, "codex", &["--json"]);
@@ -133,6 +150,9 @@ fn adds_only_the_request_preapproval_to_an_existing_codex_config() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path().canonicalize().unwrap();
     fs::create_dir(root.join(".codex")).unwrap();
+    let skill = root.join(".agents/skills/airc-cooperate/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, SKILL).unwrap();
     let config = root.join(".codex/config.toml");
     fs::write(
         &config,
@@ -156,29 +176,14 @@ approval_mode = "prompt"
     )
     .unwrap();
 
-    // No state directory is named, so the default one is resolved. It is
-    // looked up under a home of the test's own: resolving it moves a state
-    // directory found at the location of earlier versions.
-    let home = tempfile::tempdir().unwrap();
-    let run = || {
-        let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
-        command
-            .current_dir(&root)
-            .env("HOME", home.path())
-            .args(["codex", "init", "--json"]);
-        for name in [
-            "AIRC_STATE_DIR",
-            "XDG_STATE_HOME",
-            "XDG_DATA_HOME",
-            "XDG_CONFIG_HOME",
-        ] {
-            command.env_remove(name);
-        }
-        command_output(command, None).unwrap()
-    };
+    let run = || init(&root, "codex", &["--json"]);
     let outcome = run();
     assert!(outcome.status.success());
     assert!(outcome.stderr.is_empty());
+    let result = serde_json::from_slice::<Value>(&outcome.stdout).unwrap();
+    assert_eq!(result["result"]["installed"], false);
+    let state = root.join(".airc");
+    assert_eq!(skill_state(&skill), state.to_str().unwrap());
     let configured = fs::read_to_string(&config).unwrap();
     let doc = configured.parse::<DocumentMut>().unwrap();
     assert_eq!(doc["model"].as_str(), Some("example"));
@@ -188,7 +193,10 @@ approval_mode = "prompt"
     );
     let server = &doc["mcp_servers"]["airc"];
     assert_eq!(server["command"].as_str(), Some("airc"));
-    assert_eq!(server["args"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        server["args"].as_array().unwrap().get(2).unwrap().as_str(),
+        state.to_str()
+    );
     assert_eq!(server["tool_timeout_sec"].as_integer(), Some(90));
     assert_eq!(
         server["default_tools_approval_mode"].as_str(),
@@ -212,8 +220,111 @@ approval_mode = "prompt"
     let result = serde_json::from_slice::<Value>(&outcome.stdout).unwrap();
     assert_eq!(result["result"]["config_changed"], false);
     assert_eq!(fs::read_to_string(&config).unwrap(), configured);
-    // Setup creates no state directory.
-    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+    assert!(!state.exists());
+}
+
+#[test]
+fn explicit_state_overrides_the_environment_and_is_remembered_by_each_skill() {
+    for (host, target) in [("claude", ".claude"), ("codex", ".agents")] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        let path = root.join(target).join("skills/airc-cooperate/SKILL.md");
+        let state = root.join("agent data");
+        let mut command = init_command(&root, host);
+        command
+            .env("AIRC_STATE_DIR", "other")
+            .args(["--json", "--state-dir", "agent data"]);
+        let result = command_output(command, None).unwrap();
+        result.assert().success().stderr("");
+        assert_eq!(skill_state(&path), state.to_str().unwrap());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&init(&root, host, &["--json"]).stdout).unwrap()["result"]
+                ["state_dir"],
+            json!(state)
+        );
+        assert!(!state.exists());
+    }
+}
+
+#[test]
+fn uses_the_state_directory_selected_in_the_environment() {
+    for (host, target) in [("claude", ".claude"), ("codex", ".agents")] {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path().canonicalize().unwrap();
+        let path = root.join(target).join("skills/airc-cooperate/SKILL.md");
+        let mut command = init_command(&root, host);
+        command.env("AIRC_STATE_DIR", "agent-state");
+        command_output(command, None)
+            .unwrap()
+            .assert()
+            .success()
+            .stderr("");
+        assert_eq!(
+            skill_state(&path),
+            root.join("agent-state").to_str().unwrap()
+        );
+    }
+}
+
+#[test]
+fn keeps_an_existing_codex_state_directory_and_records_it_in_the_skill() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    fs::create_dir(root.join(".codex")).unwrap();
+    let config = root.join(".codex/config.toml");
+    fs::write(
+        &config,
+        "[mcp_servers.airc]\nargs = ['mcp', '--state-dir=agent']\ncwd = 'runtime'\n",
+    )
+    .unwrap();
+    init(&root, "codex", &[]).assert().success().stderr("");
+    let state = root.join("runtime/agent");
+    let skill = root.join(".agents/skills/airc-cooperate/SKILL.md");
+    assert_eq!(skill_state(&skill), state.to_str().unwrap());
+    let saved = fs::read_to_string(&config).unwrap();
+    let doc = saved.parse::<DocumentMut>().unwrap();
+    let server = &doc["mcp_servers"]["airc"];
+    assert_eq!(
+        server["args"].as_array().unwrap().get(1).unwrap().as_str(),
+        Some(format!("--state-dir={}", state.display()).as_str())
+    );
+
+    let attempt = init(&root, "codex", &["--json", "--state-dir", "another"]);
+    assert_eq!(attempt.status.code(), Some(1));
+    let error = serde_json::from_slice::<Value>(&attempt.stdout).unwrap();
+    assert_eq!(error["error"]["code"], "codex_config_conflict");
+    assert_eq!(fs::read_to_string(&config).unwrap(), saved);
+    assert_eq!(skill_state(&skill), state.to_str().unwrap());
+}
+
+#[test]
+fn concurrent_codex_installers_keep_the_skill_and_server_on_the_same_directory() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let skill = root.join(".agents/skills/airc-cooperate/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, SKILL).unwrap();
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| init(&root, "codex", &["--json", "--state-dir", "first"]));
+        let second = init(&root, "codex", &["--json", "--state-dir", "second"]);
+        (first.join().unwrap(), second)
+    });
+    let (ok, conflict) = match (first.status.success(), second.status.success()) {
+        (true, false) => (first, second),
+        (false, true) => (second, first),
+        _ => panic!("one requested directory must win"),
+    };
+    let result = serde_json::from_slice::<Value>(&ok.stdout).unwrap();
+    let error = serde_json::from_slice::<Value>(&conflict.stdout).unwrap();
+    assert_eq!(error["error"]["code"], "codex_config_conflict");
+    let config = fs::read_to_string(root.join(".codex/config.toml"))
+        .unwrap()
+        .parse::<DocumentMut>()
+        .unwrap();
+    let args = config["mcp_servers"]["airc"]["args"].as_array().unwrap();
+    let state = result["result"]["state_dir"].as_str().unwrap();
+    assert_eq!(args.get(2).unwrap().as_str(), Some(state));
+    assert_eq!(skill_state(&skill), state);
 }
 
 #[test]

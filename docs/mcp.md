@@ -73,30 +73,41 @@ airc codex init
 Claude Code loads `.claude/skills/airc-cooperate/SKILL.md`. Codex loads
 `.agents/skills/airc-cooperate/SKILL.md`. Both commands use the nearest Git
 root, including linked worktrees, or the current directory outside Git.
-The bundled skill installs offline. An existing identical copy is kept.
-A different copy must be moved aside before installing the bundled version.
-The directory containing the installed skill must stay within the project.
+Both print the selected AiRC state directory and record its absolute path
+in the installed skill. A fresh install selects `.airc` under the same
+project root. Use `--state-dir DIR` or set `AIRC_STATE_DIR` to override it.
+Review the recorded path if you move the project. Keep the local state
+directory out of version control.
+
+Install runs offline. Rerunning it with the same settings keeps the installed
+files. An untouched copy from before the installer recorded a path is
+updated in place. Move a locally edited copy aside before installing the
+bundled version. The skill directory stays within the project.
 
 `airc codex init` also registers the local server in the project's
-`.codex/config.toml` using `airc` from `PATH`. With no state directory selected,
-the server uses AiRC's default identity. For a separate identity on the same
-machine, run `airc --state-dir DIR codex init` or set `AIRC_STATE_DIR` before
-running the installer. The skill guides identity setup and daemon startup
-from the new session. The registration preapproves `airc.request`
+`.codex/config.toml` using `airc` from `PATH` and the same state directory
+as the skill. An existing Codex MCP state directory takes precedence over
+the project default. If an explicit override conflicts with the existing
+registration, review that registration before rerunning the installer.
+Rerunning a legacy setup with an unqualified `airc mcp` registration binds
+it to the selected project directory.
+The skill guides identity setup and daemon startup from the new session.
+The registration preapproves `airc.request`
 through `mcp_servers.airc.tools.request.approval_mode = "approve"`. Other writes
 follow the server's approval policy, which defaults to `writes` for a new
 registration. Existing project settings and other servers are preserved. The
 installer refuses an incompatible airc registration or broader airc
 preapproval. Codex must trust the project to load its config.
 
-Register `airc mcp` separately in Claude Code from the project checkout.
+Register `airc mcp` separately in Claude Code with the path printed by
+`airc claude init`. From the project root with the default directory:
 
 ```sh
-claude mcp add --transport stdio --scope local airc -- airc --state-dir DIR mcp
+claude mcp add --transport stdio --scope local airc -- airc --state-dir "$PWD/.airc" mcp
 ```
 
-Omit `--state-dir DIR` for the default identity. In an already open session the
-skill can use the local CLI to start the daemon, exchange invitations, and
+In an already open session the skill can use the local CLI to start the
+daemon, exchange invitations, and
 continue working while the host loads its MCP tools.
 Keep the independent peers' daemons running. Set standing project or user instructions for
 which channels and peer identities may receive requests, which incoming work

@@ -42,8 +42,14 @@ impl Session {
 }
 
 pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
-    let explicit_state_dir = cli.state_dir.is_some()
-        || std::env::var_os("AIRC_STATE_DIR").is_some_and(|value| !value.is_empty());
+    let host = match &cli.command {
+        Command::Claude(AgentCommand::Init) => Some(skills::Host::Claude),
+        Command::Codex(CodexCommand::Init) => Some(skills::Host::Codex),
+        _ => None,
+    };
+    if let Some(host) = host {
+        return skills::install(host, cli.state_dir).map(CommandOutput::Buffered);
+    }
     let session = Session {
         paths: Paths::resolve(cli.state_dir)?,
         acting: cli.acting,
@@ -54,10 +60,6 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
     };
     let call = |request| session.call(request);
     let output = match cli.command {
-        Command::Claude(AgentCommand::Init) => skills::install(skills::Host::Claude),
-        Command::Codex(CodexCommand::Init) => skills::install(skills::Host::Codex {
-            state_dir: explicit_state_dir.then_some(session.paths.dir.as_path()),
-        }),
         Command::Init {
             protect,
             credential_store,
@@ -83,7 +85,11 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Sub(command) => subidentities::execute(command, &session),
         Command::Status(command) => profile::status(command, call),
         Command::Profile(command) => profile::profile(command, call),
-        Command::Mcp | Command::Completions { .. } | Command::Man => {
+        Command::Claude(_)
+        | Command::Codex(_)
+        | Command::Mcp
+        | Command::Completions { .. }
+        | Command::Man => {
             unreachable!("handled before a result is formed")
         }
         Command::Schema => {
