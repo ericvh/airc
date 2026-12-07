@@ -86,23 +86,20 @@ scripts/package-macos.sh
 
 ### Versions of `gui.yaml`
 
-Builds of different ages can share one settings directory, so the client
-reads versions other than its own. `daemon.yaml` has no such rule.
+The client checks `gui.yaml` before opening its window.
 
 | The file states | The client |
 |---|---|
 | Its own version | Reads it. An unknown key stops the client. |
-| An older version, back to 1 | Reads it with the defaults for the keys added since. The file is rewritten in the current version the next time the client saves: on a change in **Preferences**, or on closing with another window size. Until then it is unchanged, and the older build still reads it. |
-| A newer version | Starts on the defaults, says so on stderr, and never writes the file. A change in **Preferences** lasts for the session and reports that it was not saved. |
-| No version, or one that is no number | Stops with a message on stderr. |
+| An older version, back to 1 | Fills in the defaults of added settings. At launch it saves the original bytes as `gui.yaml.vN`, where N is the old version, and writes the current version. |
+| A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
+| No version, or a version that is not an integer | Stops with a message on stderr. |
 
 - Version 4 added `preferences.quick_reactions`.
-- Builds that predate this rule require their own file version. Give one a
-  separate `--state-dir` to keep its settings independent.
+- Give an older build a separate `--state-dir` to keep its settings independent.
 - A version that renames or removes a key adds a step to
   `Settings::UPGRADES` in `crates/gui/src/settings.rs`; a version that only
   adds a key with a default adds an empty step.
-- No copy of the older file is kept when it is rewritten.
 
 - The navigation rail switches the conversation list between **Home**, **DMs**,
   and **Unread**. Switching lists keeps the open conversation in view.

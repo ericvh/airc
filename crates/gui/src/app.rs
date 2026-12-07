@@ -115,10 +115,19 @@ impl Chat {
     /// Connects to the daemon serving `paths`. A stopped daemon is retried automatically.
     pub fn connect(ctx: &Context, paths: Paths) -> Self {
         let settings = crate::settings::Settings::load(&paths).unwrap_or_default();
+        Self::connect_with_settings(ctx, paths, &settings)
+    }
+
+    /// Connects with settings already loaded by the launcher.
+    pub fn connect_with_settings(
+        ctx: &Context,
+        paths: Paths,
+        settings: &crate::settings::Settings,
+    ) -> Self {
         settings.typography.store(ctx);
         theme::install(ctx);
         let mut app = App::default();
-        let preferences = settings.preferences;
+        let preferences = settings.preferences.clone();
         preferences.clone().store(ctx);
         // A state directory without an identity is set up first.
         if !cfg!(test) && !paths.keys().is_file() {

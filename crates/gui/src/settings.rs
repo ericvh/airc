@@ -1,6 +1,6 @@
 //! `gui.yaml`: what the desktop client keeps between runs.
 
-use airc_daemon::settings::{self, Loaded, Upgrade};
+use airc_daemon::settings::{self, Upgrade};
 use airc_daemon::state::{Error, Paths};
 use serde::{Deserialize, Serialize};
 
@@ -92,43 +92,41 @@ impl Settings {
     /// `preferences.quick_reactions`), so no step changes a key.
     const UPGRADES: &[Upgrade] = &[|_| {}, |_| {}, |_| {}];
 
-    /// Reads `gui.yaml`: the defaults when there is none, and an older
-    /// version as this build reads it. A file of a newer version gives the
-    /// defaults; [`Settings::newer`] tells that case apart.
+    /// Reads `gui.yaml` without changing it. An absent file gives the defaults.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
-        Ok(
-            match settings::load_upgrading(&paths.gui_settings(), Self::VERSION, Self::UPGRADES)? {
-                Loaded::Current(settings) | Loaded::Upgraded(settings, _) => settings,
-                Loaded::Newer(_) => Self::default(),
-            },
-        )
+        settings::inspect(&paths.gui_settings(), Self::VERSION, Self::UPGRADES)
     }
 
-    /// The version of `gui.yaml` when a newer build wrote it. This build
-    /// then runs on the defaults and leaves the file as it is.
-    pub fn newer(paths: &Paths) -> Option<u32> {
-        match settings::load_upgrading::<Self>(&paths.gui_settings(), Self::VERSION, Self::UPGRADES)
-        {
-            Ok(Loaded::Newer(version)) => Some(version),
-            _ => None,
-        }
+    /// Opens `gui.yaml` for use, backing up and upgrading an older version.
+    pub fn open(paths: &Paths) -> Result<Self, Error> {
+        settings::open(&paths.gui_settings(), Self::VERSION, Self::UPGRADES, |_| {
+            Ok(())
+        })
     }
 
-    /// Replaces `gui.yaml`, which upgrades a file of an older version.
-    /// A file of a newer version is kept and the call fails.
+    /// Saves current settings without replacing a file from a newer build.
     pub fn save(&self, paths: &Paths) -> Result<(), Error> {
         let path = paths.gui_settings();
-        if let Some(version) = Self::newer(paths) {
+        if self.version != Version(Self::VERSION) {
             return Err(Error::Settings {
                 path,
-                reason: format!(
-                    "version {version} was written by a newer build; this build reads up to \
-                     version {} and leaves the file unchanged",
-                    Self::VERSION
-                ),
+                reason: "only the current settings version can be written".to_owned(),
             });
         }
-        settings::save(&path, self)
+        settings::save(&path, Self::VERSION, Self::UPGRADES, self)
+    }
+
+    /// Updates the settings without overwriting changes to unrelated fields.
+    pub fn update(paths: &Paths, edit: impl FnOnce(&mut Self)) -> Result<(), Error> {
+        settings::update(
+            &paths.gui_settings(),
+            Self::VERSION,
+            Self::UPGRADES,
+            |settings: &mut Self| {
+                edit(settings);
+                settings.version = Version(Self::VERSION);
+            },
+        )
     }
 }
 
@@ -169,14 +167,15 @@ mod tests {
     }
 
     #[test]
-    fn older_versions_are_read_and_upgraded_when_saved() {
+    fn older_versions_are_unchanged_by_inspection_and_upgraded_on_open() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
-        let first = "version: 1\nwindow:\n  width: 900\n  height: 700\n";
+        let first = "# exact copy\r\nversion: 1\r\nwindow:\r\n  width: 900\r\n  height: 700\r\n";
         let second = "version: 2\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n";
         let third = "version: 3\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\ntypography:\n  size: 15.0\n";
-        for (text, pictures) in [(first, true), (second, false), (third, false)] {
+        for (version, text, pictures) in [(1, first, true), (2, second, false), (3, third, false)] {
             std::fs::write(paths.gui_settings(), text).unwrap();
+            let backup = paths.dir.join(format!("gui.yaml.v{version}"));
             let settings = Settings::load(&paths).unwrap();
             assert_eq!(settings.version, Version(Settings::VERSION));
             assert_eq!(settings.window, Window::of([900.0, 700.0]));
@@ -186,35 +185,71 @@ mod tests {
                 settings.preferences.quick_reactions,
                 QuickReactions::default()
             );
-            assert_eq!(Settings::newer(&paths), None);
-            // Reading changes nothing on disk.
-            assert_eq!(std::fs::read_to_string(paths.gui_settings()).unwrap(), text);
-            settings.save(&paths).unwrap();
+            assert_eq!(
+                std::fs::read(paths.gui_settings()).unwrap(),
+                text.as_bytes()
+            );
+            assert!(!backup.exists());
+            assert_eq!(Settings::open(&paths).unwrap(), settings);
+            assert_eq!(std::fs::read(&backup).unwrap(), text.as_bytes());
             let saved = std::fs::read_to_string(paths.gui_settings()).unwrap();
             assert!(saved.starts_with("version: 4\n"), "{saved}");
-            assert_eq!(Settings::load(&paths).unwrap(), settings);
+            assert_eq!(Settings::open(&paths).unwrap(), settings);
+            assert_eq!(
+                std::fs::read_to_string(paths.gui_settings()).unwrap(),
+                saved
+            );
+            assert_eq!(std::fs::read(backup).unwrap(), text.as_bytes());
         }
-        // A key the older version did not have is still refused.
-        std::fs::write(paths.gui_settings(), "version: 2\ntheme: light\n").unwrap();
-        assert!(matches!(
-            Settings::load(&paths),
-            Err(Error::Settings { .. })
-        ));
     }
 
     #[test]
-    fn a_newer_version_gives_the_defaults_and_is_kept() {
+    fn a_newer_version_is_refused_and_kept() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
+        let before = Settings::load(&paths).unwrap();
         let text = "version: 5\nwindow:\n  width: 900\nlayout: wide\n";
         std::fs::write(paths.gui_settings(), text).unwrap();
-        assert_eq!(Settings::load(&paths).unwrap(), Settings::default());
-        assert_eq!(Settings::newer(&paths), Some(5));
-        assert!(matches!(
-            Settings::default().save(&paths),
-            Err(Error::Settings { .. })
-        ));
-        assert_eq!(std::fs::read_to_string(paths.gui_settings()).unwrap(), text);
+        for error in [
+            Settings::load(&paths).unwrap_err(),
+            Settings::open(&paths).unwrap_err(),
+            before.save(&paths).unwrap_err(),
+            Settings::update(&paths, |_| panic!("newer settings are never updated")).unwrap_err(),
+        ] {
+            assert!(matches!(
+                error,
+                Error::NewerVersion {
+                    path,
+                    found: 5,
+                    supported: 4,
+                } if path == paths.gui_settings()
+            ));
+        }
+        assert_eq!(
+            std::fs::read(paths.gui_settings()).unwrap(),
+            text.as_bytes()
+        );
+    }
+
+    #[test]
+    fn a_field_update_uses_the_latest_file_and_skips_unchanged_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let current = "# keep this comment\r\nversion: 4\r\nwindow:\r\n  width: 900\r\ntypography:\r\n  size: .nan\r\n";
+        std::fs::write(paths.gui_settings(), current).unwrap();
+        assert_eq!(Settings::open(&paths).unwrap().window.width, 900);
+        Settings::update(&paths, |settings| settings.window.width = 900).unwrap();
+        assert_eq!(
+            std::fs::read(paths.gui_settings()).unwrap(),
+            current.as_bytes()
+        );
+
+        Settings::update(&paths, |settings| settings.window.height = 700).unwrap();
+        Settings::update(&paths, |settings| settings.preferences.pictures = false).unwrap();
+        let saved = Settings::load(&paths).unwrap();
+        assert_eq!(saved.window, Window::of([900.0, 700.0]));
+        assert!(!saved.preferences.pictures);
+        assert!(saved.typography.size.is_nan());
     }
 
     #[test]
@@ -235,10 +270,15 @@ mod tests {
         ] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             assert!(
-                matches!(Settings::load(&paths), Err(Error::Settings { .. })),
+                matches!(Settings::open(&paths), Err(Error::Settings { .. })),
                 "{text}"
             );
+            assert_eq!(
+                std::fs::read(paths.gui_settings()).unwrap(),
+                text.as_bytes()
+            );
         }
+        assert!(!paths.dir.join("gui.yaml.v3").exists());
         std::fs::write(
             paths.gui_settings(),
             "version: 4\npreferences:\n  quick_reactions: [✅]\n",

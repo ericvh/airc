@@ -6,7 +6,7 @@ use std::io;
 use airc_crypto::{Entropy, OsEntropy};
 use serde::{Deserialize, Serialize};
 
-use super::{Error, Paths, io_at, replace};
+use super::{Error, Paths, io_at, replace, upgrade::version_of_json};
 use crate::text::{hex, unhex};
 
 /// Version of `profile.json`.
@@ -70,16 +70,17 @@ impl Profile {
     /// another version is refused.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
         let path = paths.profile();
-        match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<Self>(&bytes)
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Self::new(),
+            Err(e) => return Err(io_at(&path)(e)),
+        };
+        match version_of_json(&path, &bytes, PROFILE_VERSION)? {
+            PROFILE_VERSION => serde_json::from_slice::<Self>(&bytes)
                 .ok()
-                .filter(|profile| {
-                    profile.version == PROFILE_VERSION
-                        && unhex(&profile.nonce).is_some_and(|nonce| nonce.len() == 7)
-                })
+                .filter(|profile| unhex(&profile.nonce).is_some_and(|nonce| nonce.len() == 7))
                 .ok_or(Error::Malformed(path)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::new(),
-            Err(e) => Err(io_at(&path)(e)),
+            _ => Err(Error::Malformed(path)),
         }
     }
 

@@ -26,12 +26,12 @@ pub(crate) enum DaemonCommand {
     },
     /// Stop the daemon.
     Stop,
-    /// Check that this build can start a daemon for the state directory.
+    /// Check local file formats and rehearse pending journal upgrades.
     ///
-    /// Reads the public keys, daemon.yaml, and the journal's format
-    /// version. A journal of an earlier version is copied; the copy is
-    /// upgraded, read, and removed. Changes nothing else, needs no
-    /// passphrase, and may run while a daemon serves the directory.
+    /// Reads public keys, daemon settings, saved state, sub-identity records,
+    /// the profile, and the journal's format version. An older journal is
+    /// copied, upgraded and read on the copy, and the copy is removed. This
+    /// needs no passphrase and can run while the daemon serves the directory.
     Check,
 }
 

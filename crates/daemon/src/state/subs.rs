@@ -14,7 +14,7 @@ use airc_crypto::{Entropy, KemSecretKey, OsEntropy, Registry, SecretKey, SuiteId
 use serde::{Deserialize, Serialize};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
-use super::{Error, Paths, io_at, replace};
+use super::{Error, Paths, io_at, replace, upgrade::version_of_json};
 use crate::text::{hex, unhex};
 
 /// Version of `subs.json`.
@@ -74,23 +74,32 @@ impl SubStore {
             .get(..32)
             .ok_or_else(|| Error::Malformed(path.clone()))?;
         let key = SymmetricKey::new(main.suite, key.to_vec());
-        let records = match fs::read(&path) {
-            Ok(bytes) => {
-                let file: File =
-                    serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.clone()))?;
-                if file.version != VERSION {
-                    return Err(Error::Malformed(path));
-                }
-                file.subs
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(io_at(&path)(e)),
-        };
+        let records = Self::read(paths)?;
         Ok(Self {
             suite: main.suite,
             key,
             records,
         })
+    }
+
+    /// Validates the file format without using the identity's secret keys.
+    pub fn validate(paths: &Paths) -> Result<(), Error> {
+        Self::read(paths).map(drop)
+    }
+
+    fn read(paths: &Paths) -> Result<Vec<SubRecord>, Error> {
+        let path = paths.subs();
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(io_at(&path)(e)),
+        };
+        match version_of_json(&path, &bytes, VERSION)? {
+            VERSION => serde_json::from_slice::<File>(&bytes)
+                .map(|file| file.subs)
+                .map_err(|_| Error::Malformed(path)),
+            _ => Err(Error::Malformed(path)),
+        }
     }
 
     fn write(&self, paths: &Paths) -> Result<(), Error> {

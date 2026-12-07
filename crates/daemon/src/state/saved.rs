@@ -2,13 +2,49 @@
 
 use std::fs;
 use std::io;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
+use super::upgrade::replace_upgraded;
 use super::{Error, Paths, io_at, replace};
 
+const VERSION: u32 = 2;
+
+fn legacy_version() -> u32 {
+    1
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedFile<T> {
+    #[serde(default = "legacy_version")]
+    version: u32,
+    #[serde(flatten)]
+    saved: T,
+}
+
+pub(crate) struct PreparedSaved {
+    saved: Saved,
+    legacy: Option<LegacySaved>,
+}
+
+struct LegacySaved {
+    path: PathBuf,
+    original: Zeroizing<Vec<u8>>,
+}
+
+impl PreparedSaved {
+    pub(crate) fn finish(self) -> Result<Saved, Error> {
+        if let Some(legacy) = self.legacy {
+            replace_upgraded(&legacy.path, 1, &legacy.original, &self.saved.encode())?;
+        }
+        Ok(self.saved)
+    }
+}
+
 /// What the daemon remembers besides keys and envelopes.
-#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Saved {
     /// Address tokens of peers added by address.
     #[serde(default)]
@@ -123,22 +159,64 @@ impl Saved {
         }
     }
 
-    /// Reads `state.json`. Empty if the file does not exist.
+    /// Reads `state.json` without replacing it. Empty if the file does not exist.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
+        Ok(Self::prepare(paths)?.saved)
+    }
+
+    /// Validates the file before startup writes anything. The daemon holds
+    /// the state directory lock between preparing and finishing an upgrade.
+    pub(crate) fn prepare(paths: &Paths) -> Result<PreparedSaved, Error> {
         let path = paths.saved();
-        match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(io_at(&path)(e)),
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => Zeroizing::new(bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Ok(PreparedSaved {
+                    saved: Self::default(),
+                    legacy: None,
+                });
+            }
+            Err(e) => return Err(io_at(&path)(e)),
+        };
+        // Read the version before interpreting the saved fields. A newer
+        // version can change the representation of a known field.
+        let header: SavedFile<serde::de::IgnoredAny> =
+            serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.to_owned()))?;
+        match header.version {
+            1 | VERSION => {}
+            found if found > VERSION => {
+                return Err(Error::NewerVersion {
+                    path,
+                    found,
+                    supported: VERSION,
+                });
+            }
+            _ => return Err(Error::Malformed(path)),
         }
+        let saved =
+            serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.to_owned()))?;
+        Ok(PreparedSaved {
+            saved,
+            legacy: (header.version == 1).then_some(LegacySaved {
+                path,
+                original: bytes,
+            }),
+        })
     }
 
     /// Replaces `state.json` atomically.
     pub fn store(&self, paths: &Paths) -> Result<(), Error> {
-        let path = paths.saved();
-        let json = serde_json::to_vec_pretty(self).expect("state serializes");
-        // The file holds invitation secrets.
-        replace(&path, &json)
+        replace(&paths.saved(), &self.encode())
+    }
+
+    fn encode(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(
+            serde_json::to_vec_pretty(&SavedFile {
+                version: VERSION,
+                saved: self,
+            })
+            .expect("state serializes"),
+        )
     }
 }
 
@@ -146,6 +224,10 @@ impl Saved {
 mod tests {
     use super::super::scratch;
     use super::*;
+
+    fn upgrade(paths: &Paths) -> Result<Saved, Error> {
+        Saved::prepare(paths)?.finish()
+    }
 
     #[test]
     fn legacy_cursors_survive_the_first_write_of_new_per_identity_state() {
@@ -156,6 +238,8 @@ mod tests {
 
         let mut saved = Saved::load(&paths).unwrap();
         assert_eq!(fs::read(paths.saved()).unwrap(), fixture);
+        let backup = paths.dir.join("state.json.v1");
+        assert!(!backup.exists());
         assert_eq!(saved.channels, ["ch:legacy"]);
         assert_eq!(saved.cursors["ch:legacy"], 17);
         assert_eq!(saved.sub_cursors["ch:legacy"]["msg:build"], 4);
@@ -163,6 +247,18 @@ mod tests {
         assert!(saved.subs.is_empty());
         assert!(saved.thread_watches.is_empty());
         assert!(saved.later.is_empty());
+
+        assert_eq!(upgrade(&paths).unwrap(), saved);
+        assert_eq!(fs::read(&backup).unwrap(), fixture);
+        assert_eq!(Saved::load(&paths).unwrap(), saved);
+        let upgraded = fs::read(paths.saved()).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&upgraded).unwrap()["version"],
+            VERSION
+        );
+        upgrade(&paths).unwrap();
+        assert_eq!(fs::read(paths.saved()).unwrap(), upgraded);
+        assert_eq!(fs::read(&backup).unwrap(), fixture);
 
         let (cursors, sub_cursors, mentions) = saved.reads_mut(Some("helper"));
         cursors.insert("ch:legacy".into(), 3);
@@ -190,5 +286,108 @@ mod tests {
             reread.subs["helper"].mention_reads["ch:legacy"]["msg:notice"],
             3
         );
+    }
+
+    #[test]
+    fn explicit_v1_upgrades_all_saved_state_in_place() {
+        let (_temp, paths) = scratch("saved-v1");
+        let fixture = br#"{
+    "version": 1,
+    "peers": ["peer:other"],
+    "channels": ["ch:ops"],
+    "cursors": {"ch:ops": 17},
+    "sub_cursors": {"ch:ops": {"msg:build": 4}},
+    "mention_reads": {"ch:ops": {"msg:notice": 8}},
+    "invites": [{
+        "secret": "ab",
+        "channel": "ch:ops",
+        "writer": true,
+        "full_history": false,
+        "expires_ms": 99,
+        "uses": 1
+    }],
+    "joins": ["invite:pending"],
+    "subs": {"helper": {"cursors": {"ch:ops": 3}}},
+    "thread_watches": {"helper": {"ch:ops": {"msg:thread": false}}},
+    "later": {"helper": {"ch:ops": {"msg:saved": {"saved_ms": 20, "remind_ms": 30}}}}
+}
+"#;
+        fs::create_dir_all(&paths.dir).unwrap();
+        fs::write(paths.saved(), fixture).unwrap();
+
+        let before = Saved::load(&paths).unwrap();
+        assert_eq!(upgrade(&paths).unwrap(), before);
+        assert_eq!(Saved::load(&paths).unwrap(), before);
+        let backup = paths.dir.join("state.json.v1");
+        assert_eq!(fs::read(&backup).unwrap(), fixture);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for file in [paths.saved(), backup] {
+                assert_eq!(
+                    fs::metadata(file).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn missing_state_needs_no_upgrade_and_first_store_writes_current_version() {
+        let (_temp, paths) = scratch("new-saved");
+        assert_eq!(upgrade(&paths).unwrap(), Saved::default());
+        assert!(!paths.dir.exists());
+        let saved = Saved::load(&paths).unwrap();
+        assert_eq!(saved, Saved::default());
+
+        fs::create_dir_all(&paths.dir).unwrap();
+        saved.store(&paths).unwrap();
+        assert_eq!(Saved::load(&paths).unwrap(), saved);
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(paths.saved()).unwrap()).unwrap();
+        assert_eq!(json["version"], VERSION);
+        assert!(!paths.dir.join("state.json.v1").exists());
+    }
+
+    #[test]
+    fn malformed_or_newer_state_is_not_replaced() {
+        let (_temp, paths) = scratch("invalid-saved");
+        fs::create_dir_all(&paths.dir).unwrap();
+        for wrong in [
+            r#"{"version": 0}"#,
+            r#"{"version": "1"}"#,
+            r#"{"version": null}"#,
+            r#"{"version": 1, "version": 2}"#,
+            r#"{"version": 1, "cursors": []}"#,
+            r#"{"version": 1, "cursors": {}, "cursors": {}}"#,
+            r#"[]"#,
+            r#"{"version":"#,
+        ] {
+            fs::write(paths.saved(), wrong).unwrap();
+            assert!(
+                matches!(Saved::load(&paths), Err(Error::Malformed(_))),
+                "{wrong}"
+            );
+            assert!(
+                matches!(upgrade(&paths), Err(Error::Malformed(_))),
+                "{wrong}"
+            );
+            assert_eq!(fs::read_to_string(paths.saved()).unwrap(), wrong);
+            assert!(!paths.dir.join("state.json.v1").exists());
+        }
+        let newer = r#"{"version": 3, "cursors": ["changed representation"]}"#;
+        fs::write(paths.saved(), newer).unwrap();
+        for result in [Saved::load(&paths), upgrade(&paths)] {
+            assert!(matches!(
+                result,
+                Err(Error::NewerVersion {
+                    path,
+                    found: 3,
+                    supported: VERSION,
+                }) if path == paths.saved()
+            ));
+        }
+        assert_eq!(fs::read_to_string(paths.saved()).unwrap(), newer);
+        assert!(!paths.dir.join("state.json.v1").exists());
     }
 }

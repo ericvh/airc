@@ -34,8 +34,9 @@ Later, not ordered: the rest of [phase 12](#phase-12-code-structure); steps 2 to
 State: in progress. The notice frame and status presentation are
 implemented with sync version 7. A process test with builds using sync
 versions 7 and 8 verified both warnings, history across restart, and
-catch-up after the versions matched again. Local file upgrades remain
-open. Policy decided on 2026-12-07.
+catch-up after the versions matched again. Startup upgrades older key,
+saved state, and desktop settings files. The previous-format startup
+checks are in progress. Policy decided on 2026-12-07.
 
 Policy:
 
@@ -49,8 +50,8 @@ Work:
 |---|---|---|
 | Notice on receipt | Implemented. The node records incompatible sync versions and newer envelope headers from known endpoints. Daemon status reports counts by layer, and the CLI and desktop display an update notice | `net`, `node`, `daemon`, `cli`, `gui` |
 | Notice on send | Implemented. A peer that receives an older sync datagram from a known endpoint answers with a fixed control notice at most once per interval. The loopback wire fixture checks the response, and the two-build process test checks both update directions. [Version notices](protocol.md#version-notices) | `node`, `daemon` |
-| Upgrades of local files | `keys.json`, `subs.json`, `profile.json`, and `daemon.yaml` gain upgrade steps, as the journal and `gui.yaml` have them. `state.json` carries no version today; it gains one, and a file without it is read as version 1 | `daemon` |
-| Rules | The versioning text of [protocol.md](protocol.md) and [daemon.md](daemon.md) states the policy once it holds. [AGENTS.md](../AGENTS.md) states it for new work since 2026-12-07 | docs |
+| Upgrades of local files | Startup upgrades `keys.json` and `state.json` from their unversioned formats to version 2 and `gui.yaml` from versions 1–3 to 4. Each leaves the original bytes beside the upgraded file. The journal upgrades versions 17–18. `subs.json`, `profile.json`, and `daemon.yaml` are still at their first versions. A daemon restart test checks preserved keys, endpoint, channel history, and read cursor | `daemon`, `cli`, `gui` |
+| Rules | [Protocol version notices](protocol.md#version-notices), [daemon state](daemon.md#state-directory), and [desktop settings versions](gui.md#versions-of-guiyaml) document the implemented behavior. [AGENTS.md](../AGENTS.md) states the rules for format changes | docs |
 
 Exit criteria: a build with a newer sync version and one without it show each other's notice in a process test; every local file of the previous release opens after upgrade in a test.
 

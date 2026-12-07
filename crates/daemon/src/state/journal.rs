@@ -1,13 +1,12 @@
 //! Journal append, upgrade, checkpoint, and replay.
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use airc_node::{Node, Stored};
 use airc_proto::{decode_strict, encode};
 
-use super::{Error, Paths};
+use super::{Error, Paths, io_at};
 
 /// State needed to restore a node from the journal.
 pub struct JournalContents {
@@ -68,37 +67,21 @@ impl Journal {
         Ok(())
     }
 
-    /// Checks that [`Journal::open`] would succeed, without changing the
-    /// journal and while a daemon may have it open. A journal of an earlier
-    /// format version is copied, the copy is upgraded and read, and the
-    /// copy is removed.
+    /// Checks the format version without changing the journal, including
+    /// while a daemon has it open. A journal that needs an upgrade is copied,
+    /// upgraded and read on the copy, and the copy is removed.
     pub fn rehearse(paths: &Paths) -> Result<Rehearsal, Error> {
         Self::refuse_earlier_file(paths)?;
         let path = paths.journal();
         let found = airc_store::inspect(&path)?;
         if found.is_some_and(|found| found < airc_store::VERSION) {
-            let trial = paths.dir.join("journal.db.check");
-            let leftovers = |trial: &Path| {
-                let mut names = vec![trial.to_owned()];
-                for suffix in ["-wal", "-shm"]
-                    .map(str::to_owned)
-                    .into_iter()
-                    .chain(found.map(airc_store::backup_suffix))
-                {
-                    let mut name = trial.as_os_str().to_owned();
-                    name.push(suffix);
-                    names.push(PathBuf::from(name));
-                }
-                for name in names {
-                    let _ = fs::remove_file(name);
-                }
-            };
-            leftovers(&trial);
-            let opened = airc_store::copy(&path, &trial)
-                .map_err(Error::from)
-                .and_then(|()| Self::open_at(trial.clone()).map(drop));
-            leftovers(&trial);
-            opened?;
+            let scratch = tempfile::Builder::new()
+                .prefix(".journal-check-")
+                .tempdir_in(&paths.dir)
+                .map_err(io_at(&paths.dir))?;
+            let trial = scratch.path().join("journal.db");
+            airc_store::copy(&path, &trial)?;
+            Self::open_at(trial)?;
         }
         Ok(Rehearsal {
             found,
@@ -207,6 +190,8 @@ impl Journal {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::super::scratch;
     use super::*;
     use airc_crypto::{Registry, suites::Classic};

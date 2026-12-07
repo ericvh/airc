@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use airc_daemon::api;
-use airc_daemon::settings::{self, Daemon};
+use airc_daemon::settings::Daemon;
 use airc_daemon::state::Paths;
 use airc_net::iroh::Relays;
 use egui::{Context, Frame, Id, Margin, Modal, RichText, TextEdit, Ui};
@@ -717,10 +717,7 @@ impl DaemonPane {
                 .clicked()
             {
                 let daemon = self.network.daemon();
-                let saved = daemon.check().map_err(str::to_owned).and_then(|()| {
-                    settings::save(&self.paths.settings(), &daemon)
-                        .map_err(|error| error.to_string())
-                });
+                let saved = daemon.save(&self.paths).map_err(|error| error.to_string());
                 match saved {
                     Ok(()) => {
                         self.saved = self.network.clone();

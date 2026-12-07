@@ -1,11 +1,27 @@
 //! Platform-specific endpoints for the JSON-lines local API.
 
+use std::fs::{self, File};
+use std::io;
+
+use crate::state::{Paths, upgrade::open_lock};
+
+fn claim_daemon(paths: &Paths) -> io::Result<File> {
+    let lock = open_lock(&paths.dir.join("daemon.lock"))?;
+    lock.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => io::ErrorKind::AddrInUse.into(),
+        fs::TryLockError::Error(error) => error,
+    })?;
+    Ok(lock)
+}
+
 #[cfg(unix)]
 mod platform {
     use std::fs;
     use std::io;
+    use std::os::unix::fs::FileTypeExt;
     use std::path::PathBuf;
 
+    use super::claim_daemon;
     use crate::state::Paths;
 
     pub(crate) use std::os::unix::net::UnixStream as BlockingStream;
@@ -22,21 +38,35 @@ mod platform {
     pub(crate) struct Listener {
         inner: tokio::net::UnixListener,
         socket: PathBuf,
+        _lock: fs::File,
     }
 
     impl Listener {
         pub(crate) fn bind(paths: &Paths) -> io::Result<Self> {
+            let lock = claim_daemon(paths)?;
             let socket = paths.socket();
-            if BlockingStream::connect(&socket).is_ok() {
-                return Err(io::ErrorKind::AddrInUse.into());
-            }
-            match fs::remove_file(&socket) {
-                Ok(()) => {}
+            match fs::symlink_metadata(&socket) {
+                Ok(metadata) if metadata.file_type().is_socket() => {
+                    // Older daemons served this socket without a lock file.
+                    match BlockingStream::connect(&socket) {
+                        Ok(_) => return Err(io::ErrorKind::AddrInUse.into()),
+                        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
+                            fs::remove_file(&socket)?;
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok(_) => return Err(io::ErrorKind::AddrInUse.into()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
             }
             let inner = tokio::net::UnixListener::bind(&socket)?;
-            Ok(Self { inner, socket })
+            Ok(Self {
+                inner,
+                socket,
+                _lock: lock,
+            })
         }
 
         pub(crate) async fn accept(&self) -> io::Result<Stream> {
@@ -66,6 +96,7 @@ mod platform {
     use interprocess::os::windows::security_descriptor::SecurityDescriptor;
     use widestring::u16cstr;
 
+    use super::claim_daemon;
     use crate::state::{self, Paths};
 
     pub(crate) use interprocess::local_socket::Stream as BlockingStream;
@@ -101,16 +132,7 @@ mod platform {
 
     impl Listener {
         pub(crate) fn bind(paths: &Paths) -> io::Result<Self> {
-            let lock = fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(paths.dir.join("daemon.lock"))?;
-            lock.try_lock().map_err(|error| match error {
-                fs::TryLockError::WouldBlock => io::ErrorKind::AddrInUse.into(),
-                fs::TryLockError::Error(error) => error,
-            })?;
+            let lock = claim_daemon(paths)?;
             let mut random = [0u8; 32];
             OsEntropy.fill(&mut random).map_err(io::Error::other)?;
             let token = hex::encode(random);

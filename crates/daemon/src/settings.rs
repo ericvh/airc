@@ -4,9 +4,8 @@
 //! when the version or a key is not one this build knows. A missing file
 //! stands for the defaults.
 //!
-//! [`load_upgrading`] is for a file a program also writes, which builds of
-//! several ages may share: it reads older versions and reports a newer one
-//! without refusing it.
+//! [`inspect`] reads without writing. [`open`] upgrades an older file after
+//! validation and keeps its original bytes beside it.
 
 use std::fs;
 use std::io;
@@ -16,7 +15,7 @@ use airc_net::iroh::Relays;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::state::{self, Error, Paths};
+use crate::state::{self, Error, Paths, io_at};
 
 fn refused(path: &Path, reason: impl ToString) -> Error {
     Error::Settings {
@@ -25,72 +24,25 @@ fn refused(path: &Path, reason: impl ToString) -> Error {
     }
 }
 
-/// Reads the settings at `path`, which must state `version`. The defaults
-/// when there is no file.
-pub fn load<T: DeserializeOwned + Default>(path: &Path, version: u32) -> Result<T, Error> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
-        Err(source) => {
-            return Err(Error::Io {
-                path: path.to_owned(),
-                source,
-            });
-        }
-    };
-    let value: serde_yaml_ng::Value =
-        serde_yaml_ng::from_str(&text).map_err(|e| refused(path, e))?;
-    match value.get("version").map(serde_yaml_ng::Value::as_u64) {
-        Some(Some(found)) if found == u64::from(version) => {}
-        Some(Some(found)) => {
-            return Err(refused(
-                path,
-                format!("version {found} is not supported; this build reads version {version}"),
-            ));
-        }
-        _ => return Err(refused(path, format!("'version: {version}' is missing"))),
-    }
-    // Reading the text again gives errors that name the line.
-    serde_yaml_ng::from_str(&text).map_err(|e| refused(path, e))
-}
-
 /// A step that turns the keys of one version of a file into those of the
 /// next. `version` is set by the caller.
 pub type Upgrade = fn(&mut serde_yaml_ng::Mapping);
 
-/// What [`load_upgrading`] found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Loaded<T> {
-    /// The settings of a file of this build's version, or the defaults
-    /// when there is no file.
-    Current(T),
-    /// The settings of a file of the older version given, as this build
-    /// reads them. The file is unchanged.
-    Upgraded(T, u32),
-    /// The file states the newer version given. Its content is not read.
-    Newer(u32),
+struct Document {
+    text: String,
+    value: serde_yaml_ng::Value,
+    version: u32,
 }
 
-/// Reads the settings at `path`, of `version` or an older one.
-///
-/// `upgrades` ends with the step from `version - 1` to `version`, so a
-/// build reads the `upgrades.len()` versions before its own. A version
-/// before those, a missing version, and an unknown key are refused. A newer
-/// version is reported and not read.
-pub fn load_upgrading<T: DeserializeOwned + Default>(
-    path: &Path,
-    version: u32,
-    upgrades: &[Upgrade],
-) -> Result<Loaded<T>, Error> {
+fn oldest(version: u32, upgrades: &[Upgrade]) -> u32 {
+    version.saturating_sub(upgrades.len().try_into().unwrap_or(u32::MAX))
+}
+
+fn read(path: &Path, version: u32, upgrades: &[Upgrade]) -> Result<Option<Document>, Error> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Loaded::Current(T::default())),
-        Err(source) => {
-            return Err(Error::Io {
-                path: path.to_owned(),
-                source,
-            });
-        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(io_at(path)(source)),
     };
     let value: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(&text).map_err(|e| refused(path, e))?;
@@ -98,48 +50,145 @@ pub fn load_upgrading<T: DeserializeOwned + Default>(
         .get("version")
         .and_then(serde_yaml_ng::Value::as_u64)
         .ok_or_else(|| refused(path, format!("'version: {version}' is missing")))?;
-    let oldest = version.saturating_sub(upgrades.len().try_into().unwrap_or(u32::MAX));
-    let found = match u32::try_from(found) {
-        Ok(found) if found > version => return Ok(Loaded::Newer(found)),
-        Ok(found) if found >= oldest => found,
-        Ok(_) => {
-            return Err(refused(
-                path,
-                format!(
-                    "version {found} is not supported; this build reads versions {oldest} to {version}"
-                ),
-            ));
-        }
-        Err(_) => return Ok(Loaded::Newer(u32::MAX)),
-    };
-    if found == version {
-        // Reading the text again gives errors that name the line.
-        return serde_yaml_ng::from_str(&text)
-            .map(Loaded::Current)
-            .map_err(|e| refused(path, e));
+    if found > u64::from(version) {
+        return Err(Error::NewerVersion {
+            path: path.to_owned(),
+            found: u32::try_from(found).unwrap_or(u32::MAX),
+            supported: version,
+        });
     }
-    let serde_yaml_ng::Value::Mapping(mut keys) = value else {
-        return Err(refused(path, "the file is not a mapping of keys"));
-    };
-    for upgrade in &upgrades[(found - oldest) as usize..] {
-        upgrade(&mut keys);
+    let found = found as u32;
+    let oldest = oldest(version, upgrades);
+    if found < oldest {
+        let supported = if oldest == version {
+            format!("version {version}")
+        } else {
+            format!("versions {oldest} to {version}")
+        };
+        return Err(refused(
+            path,
+            format!("version {found} is not supported; this build reads {supported}"),
+        ));
     }
-    keys.insert("version".into(), version.into());
-    serde_yaml_ng::from_value(serde_yaml_ng::Value::Mapping(keys))
-        .map(|settings| Loaded::Upgraded(settings, found))
-        .map_err(|e| refused(path, e))
+    Ok(Some(Document {
+        text,
+        value,
+        version: found,
+    }))
 }
 
-/// Replaces the settings at `path`, creating its directory.
-pub fn save<T: Serialize>(path: &Path, settings: &T) -> Result<(), Error> {
-    let text = serde_yaml_ng::to_string(settings).map_err(|e| refused(path, e))?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|source| Error::Io {
-            path: parent.to_owned(),
-            source,
-        })?;
+fn decode<T: DeserializeOwned + Default>(
+    path: &Path,
+    file: Option<&Document>,
+    version: u32,
+    upgrades: &[Upgrade],
+) -> Result<T, Error> {
+    let Some(file) = file else {
+        return Ok(T::default());
+    };
+    if file.version == version {
+        // Reading the text again gives errors that name the line.
+        return serde_yaml_ng::from_str(&file.text).map_err(|e| refused(path, e));
     }
-    state::replace(path, text.as_bytes())
+    let serde_yaml_ng::Value::Mapping(mut keys) = file.value.clone() else {
+        return Err(refused(path, "the file is not a mapping of keys"));
+    };
+    let remaining = &upgrades[(file.version - oldest(version, upgrades)) as usize..];
+    for (from, upgrade) in (file.version..version).zip(remaining) {
+        upgrade(&mut keys);
+        keys.insert("version".into(), (from + 1).into());
+    }
+    serde_yaml_ng::from_value(serde_yaml_ng::Value::Mapping(keys)).map_err(|e| refused(path, e))
+}
+
+/// Reads settings without writing. `upgrades` ends with the step from
+/// `version - 1` to `version`. No file gives the defaults.
+pub fn inspect<T: DeserializeOwned + Default>(
+    path: &Path,
+    version: u32,
+    upgrades: &[Upgrade],
+) -> Result<T, Error> {
+    let file = read(path, version, upgrades)?;
+    decode(path, file.as_ref(), version, upgrades)
+}
+
+/// Reads and validates settings. An older file is upgraded and its original
+/// bytes are backed up. A current or missing file is unchanged.
+pub fn open<T: DeserializeOwned + Default + Serialize>(
+    path: &Path,
+    version: u32,
+    upgrades: &[Upgrade],
+    validate: impl FnOnce(&T) -> Result<(), &'static str>,
+) -> Result<T, Error> {
+    let mut file = read(path, version, upgrades)?;
+    let _lock = if file.as_ref().is_some_and(|file| file.version < version) {
+        let lock = write_lock(path)?;
+        file = read(path, version, upgrades)?;
+        Some(lock)
+    } else {
+        None
+    };
+    let settings = decode(path, file.as_ref(), version, upgrades)?;
+    validate(&settings).map_err(|reason| refused(path, reason))?;
+    if file.as_ref().is_some_and(|file| file.version < version) {
+        write(path, version, file, &encode(path, &settings)?)?;
+    }
+    Ok(settings)
+}
+
+fn write_lock(path: &Path) -> Result<fs::File, Error> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    if let Some(parent) = parent {
+        fs::create_dir_all(parent).map_err(io_at(parent))?;
+    }
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
+    state::upgrade::lock(Path::new(&lock))
+}
+
+fn encode(path: &Path, settings: &impl Serialize) -> Result<String, Error> {
+    serde_yaml_ng::to_string(settings).map_err(|e| refused(path, e))
+}
+
+fn write(path: &Path, version: u32, file: Option<Document>, text: &str) -> Result<(), Error> {
+    if let Some(file) = file.filter(|file| file.version < version) {
+        state::upgrade::replace_upgraded(path, file.version, file.text.as_bytes(), text.as_bytes())
+    } else {
+        state::replace(path, text.as_bytes())
+    }
+}
+
+/// Saves current settings. Keeps the original bytes of an older file and
+/// refuses a newer file, even if it appeared after the settings were loaded.
+pub fn save(
+    path: &Path,
+    version: u32,
+    upgrades: &[Upgrade],
+    settings: &impl Serialize,
+) -> Result<(), Error> {
+    let _lock = write_lock(path)?;
+    let file = read(path, version, upgrades)?;
+    write(path, version, file, &encode(path, settings)?)
+}
+
+/// Reads and changes settings under the same lock. An unchanged value is
+/// kept byte for byte.
+pub fn update<T: DeserializeOwned + Default + Serialize>(
+    path: &Path,
+    version: u32,
+    upgrades: &[Upgrade],
+    edit: impl FnOnce(&mut T),
+) -> Result<(), Error> {
+    let _lock = write_lock(path)?;
+    let file = read(path, version, upgrades)?;
+    let mut settings: T = decode(path, file.as_ref(), version, upgrades)?;
+    let previous = encode(path, &settings)?;
+    edit(&mut settings);
+    let updated = encode(path, &settings)?;
+    if updated != previous {
+        write(path, version, file, &updated)?;
+    }
+    Ok(())
 }
 
 /// `daemon.yaml`: how the daemon reaches peers. Each key has the meaning of
@@ -179,12 +228,38 @@ impl Daemon {
     /// Version of `daemon.yaml`.
     pub const VERSION: u32 = 1;
 
-    /// Reads and checks `daemon.yaml`.
+    /// `daemon.yaml` was introduced at version 1.
+    const UPGRADES: &[Upgrade] = &[];
+
+    /// Reads and checks `daemon.yaml` without writing it.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
         let path = paths.settings();
-        let settings: Self = load(&path, Self::VERSION)?;
+        let settings: Self = inspect(&path, Self::VERSION, Self::UPGRADES)?;
         settings.check().map_err(|reason| refused(&path, reason))?;
         Ok(settings)
+    }
+
+    /// Opens `daemon.yaml` for use, upgrading an older format when necessary.
+    pub fn open(paths: &Paths) -> Result<Self, Error> {
+        open(
+            &paths.settings(),
+            Self::VERSION,
+            Self::UPGRADES,
+            Self::check,
+        )
+    }
+
+    /// Saves checked settings without replacing a file from a newer build.
+    pub fn save(&self, paths: &Paths) -> Result<(), Error> {
+        let path = paths.settings();
+        self.check().map_err(|reason| refused(&path, reason))?;
+        if self.version != Self::VERSION {
+            return Err(refused(
+                &path,
+                "only the current settings version can be written",
+            ));
+        }
+        save(&path, Self::VERSION, Self::UPGRADES, self)
     }
 
     /// Why the settings cannot be combined, if they cannot.
@@ -273,9 +348,13 @@ mod tests {
     #[test]
     fn a_missing_file_gives_the_defaults() {
         let dir = tempfile::tempdir().unwrap();
-        let settings = Daemon::load(&Paths::at(dir.path().join("absent"))).unwrap();
+        let paths = Paths::at(dir.path().join("absent"));
+        let settings = Daemon::load(&paths).unwrap();
         assert_eq!(settings, Daemon::default());
-        assert_eq!((settings.relays, settings.direct), (Relays::Public, true));
+        assert_eq!(settings.relays, Relays::Public);
+        assert!(settings.direct);
+        assert_eq!(Daemon::open(&paths).unwrap(), settings);
+        assert!(!paths.dir.exists());
     }
 
     #[test]
@@ -325,7 +404,7 @@ mod tests {
                 dns_discovery: Some("zone.example".to_owned()),
                 ..Daemon::default()
             };
-            save(&paths.settings(), &settings).unwrap();
+            settings.save(&paths).unwrap();
             assert_eq!(Daemon::load(&paths).unwrap(), settings);
         }
         assert!(
@@ -340,8 +419,8 @@ mod tests {
         assert_eq!(reason(""), "'version: 1' is missing");
         assert_eq!(reason("relays: none\n"), "'version: 1' is missing");
         assert_eq!(
-            reason("version: 2\n"),
-            "version 2 is not supported; this build reads version 1"
+            reason("version: 0\n"),
+            "version 0 is not supported; this build reads version 1"
         );
         assert!(reason("version: 1\nrelay: none\n").contains("unknown field `relay`"));
         assert!(reason("version: 1\nrelays: private\n").contains("public, none, or a list"));
@@ -352,5 +431,33 @@ mod tests {
         assert!(
             reason("version: 1\ndiscover_lan: true\ndirect: false\n").starts_with("local-network")
         );
+    }
+
+    #[test]
+    fn current_daemon_yaml_stays_intact_and_newer_settings_cannot_be_replaced() {
+        let current = "# keep this comment\r\nversion: 1\r\nrelays: none\r\n";
+        let (_dir, paths) = file(current);
+        let settings = Daemon::open(&paths).unwrap();
+        assert_eq!(settings.relays, Relays::Disabled);
+        assert_eq!(fs::read(paths.settings()).unwrap(), current.as_bytes());
+        assert_eq!(fs::read_dir(&paths.dir).unwrap().count(), 1);
+
+        let newer = "# a future daemon setting\nversion: 2\nrelay_codec: next\n";
+        fs::write(paths.settings(), newer).unwrap();
+        for error in [
+            Daemon::load(&paths).unwrap_err(),
+            Daemon::open(&paths).unwrap_err(),
+            settings.save(&paths).unwrap_err(),
+        ] {
+            assert!(matches!(
+                error,
+                Error::NewerVersion {
+                    path,
+                    found: 2,
+                    supported: 1,
+                } if path == paths.settings()
+            ));
+        }
+        assert_eq!(fs::read(paths.settings()).unwrap(), newer.as_bytes());
     }
 }

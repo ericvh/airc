@@ -1,6 +1,7 @@
 //! The local socket boundary and exhaustive dispatch to request handlers.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use airc_proto::ChannelId;
 use serde_json::{Value, json};
@@ -8,6 +9,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use super::{Request, Shared, api, identity, kind_out, local, now, result, text};
 use crate::api::Response;
+
+/// How long to try replying before shutting down for a local stop request.
+const STOP_REPLY_WAIT: Duration = Duration::from_secs(1);
 
 /// The argument of a request that names a channel the daemon tracks. It
 /// holds a channel token or, before [`Shared::resolve_channel`], a channel
@@ -257,10 +261,7 @@ impl Shared {
                 self.status()
             }
             Request::Status => self.status(),
-            Request::Stop => {
-                self.stop.notify_one();
-                Ok(json!({}))
-            }
+            Request::Stop => Ok(json!({})),
             Request::Changes { after, wait_ms } => self.wait_changes(after, wait_ms).await,
             request @ (Request::PeerAdd { .. }
             | Request::PeerList
@@ -342,11 +343,14 @@ impl Shared {
         let (reader, mut writer) = tokio::io::split(stream);
         let mut lines = BufReader::new(reader).lines();
         while let Ok(Some(line)) = lines.next_line().await {
+            let mut stop = false;
             let outcome = match serde_json::from_str::<api::Call>(&line) {
                 Ok(call) => match self.as_identity(call.acting.as_deref()) {
                     Ok(acting) => {
                         let local = changes_local_state(&call.request);
+                        let stopping = matches!(call.request, Request::Stop);
                         let outcome = acting.handle(call.request).await;
+                        stop = stopping && outcome.is_ok();
                         if local && outcome.is_ok() {
                             self.touch();
                         }
@@ -378,6 +382,12 @@ impl Shared {
             };
             let mut bytes = serde_json::to_vec(&response).expect("response serializes");
             bytes.push(b'\n');
+            if stop {
+                // Shutdown cancels connection tasks after the stop response.
+                let _ = tokio::time::timeout(STOP_REPLY_WAIT, writer.write_all(&bytes)).await;
+                self.stop.notify_one();
+                break;
+            }
             if writer.write_all(&bytes).await.is_err() {
                 break;
             }

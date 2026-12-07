@@ -12,6 +12,7 @@ use airc_proto::{
 };
 use serde_json::Value;
 use tokio::sync::Notify;
+use tokio::task::JoinSet;
 
 use crate::api::{self, Request};
 use crate::identity::{self, Identity};
@@ -378,8 +379,6 @@ impl Shared {
 pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let paths = options.paths;
     let keys = Keys::load(&paths, options.passphrase.as_ref())?;
-    let saved = Saved::load(&paths)?;
-    let profile = Profile::load(&paths)?;
 
     let listener = local::Listener::bind(&paths).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AddrInUse {
@@ -388,7 +387,13 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             Error::Socket(error)
         }
     })?;
+    let profile = Profile::load(&paths)?;
+    let mut store = SubStore::open(&paths, &keys.identity)?;
+    let identity = identity::load(&paths, now())?;
+    let saved = Saved::prepare(&paths)?;
     let (journal, contents) = Journal::open(&paths)?;
+    let saved = saved.finish()?;
+    Keys::upgrade(&paths)?;
 
     let transport = Transport::bind(Config {
         secret: Some(keys.endpoint),
@@ -410,8 +415,6 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         TransportKind::Iroh,
         Box::new(OsEntropy),
     );
-    let identity = identity::load(&paths, now())?;
-    let mut store = SubStore::open(&paths, &keys.identity)?;
     let me = node.add_identity(keys.identity, keys.kem, &identity.chain, now())?;
     // The sub-identities held: those whose keys open and whose
     // sub-delegation has not ended. The others are dropped from the file;
@@ -528,6 +531,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let mut timer = tokio::time::interval(TICK);
     let mut ticks = 0u32;
     let shutdown = crate::shutdown_signal().map_err(Error::Socket)?;
+    let mut connections = JoinSet::new();
     tokio::pin!(shutdown);
     loop {
         tokio::select! {
@@ -565,17 +569,20 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             }
             connection = listener.accept() => {
                 if let Ok(stream) = connection {
-                    tokio::spawn(Arc::clone(&shared).serve(stream));
+                    connections.spawn(Arc::clone(&shared).serve(stream));
                 }
             }
+            _ = connections.join_next(), if !connections.is_empty() => continue,
             _ = shared.stop.notified() => break,
             _ = &mut shutdown => break,
         }
         shared.admit();
         shared.flush();
     }
+    connections.shutdown().await;
     shared.flush();
-    drop(listener);
     shared.transport.close().await;
+    drop(shared);
+    drop(listener);
     Ok(())
 }

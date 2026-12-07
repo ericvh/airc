@@ -245,12 +245,8 @@ impl Chat {
     pub(super) fn set_preferences(&mut self, preferences: Preferences) {
         let before = std::mem::replace(&mut self.preferences, preferences.clone());
         preferences.clone().store(&self.ctx);
-        let saved = crate::settings::Settings::load(&self.paths).and_then(|settings| {
-            crate::settings::Settings {
-                preferences: preferences.clone(),
-                ..settings
-            }
-            .save(&self.paths)
+        let saved = crate::settings::Settings::update(&self.paths, |settings| {
+            settings.preferences = preferences.clone();
         });
         if let Err(error) = saved
             && let Some(pane) = &mut self.app.profile

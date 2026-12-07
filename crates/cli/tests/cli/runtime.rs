@@ -1,4 +1,6 @@
-use crate::common::{Party, command_output, pair};
+use std::fs;
+
+use crate::common::{Party, command_output, pair, text};
 use serde_json::json;
 
 #[test]
@@ -104,6 +106,18 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
         ("invalid_settings".to_owned(), 1)
     );
     std::fs::remove_file(party.dir.join("daemon.yaml")).unwrap();
+    for name in ["state.json", "subs.json", "profile.json"] {
+        let path = party.dir.join(name);
+        let newer = br#"{"version":100,"future_shape":true}"#;
+        fs::write(&path, newer).unwrap();
+        let (reply, status) = party.raw(&["daemon", "check"]);
+        assert_eq!(status, 1);
+        assert_eq!(reply["error"]["code"], "state_directory");
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(message.contains(name) && message.contains("version 100"));
+        assert_eq!(fs::read(&path).unwrap(), newer);
+        fs::remove_file(&path).unwrap();
+    }
     let journal = party.dir.join("journal.db");
     let held = std::fs::read(&journal).unwrap();
     std::fs::write(
@@ -123,4 +137,76 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
         empty.error(&["daemon", "check"]),
         ("not_initialized".to_owned(), 1)
     );
+}
+
+#[test]
+fn startup_upgrades_legacy_keys_and_saved_state_with_history_intact() {
+    let mut party = Party::new("legacy-start");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "kept"]), "channel");
+    party.json(&["message", "send", &channel, "before the upgrade"]);
+    let acknowledged = party.json(&["message", "read", &channel, "--ack"]);
+    let position = acknowledged["items"].as_array().unwrap().last().unwrap()["position"].clone();
+    let history = party.json(&["message", "read", &channel, "--after", "0"]);
+    let before = party.json(&["daemon", "status"]);
+    party.stop();
+
+    let keys_path = party.dir.join("keys.json");
+    let saved_path = party.dir.join("state.json");
+    let read_json = |path: &std::path::Path| -> serde_json::Value {
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    };
+    let keys = read_json(&keys_path);
+    let legacy_keys = json!({
+        "suite": keys["suite"],
+        "identity": keys["secrets"]["identity"],
+        "kem": keys["secrets"]["kem"],
+        "endpoint": keys["secrets"]["endpoint"],
+    });
+    let mut legacy_saved = read_json(&saved_path);
+    legacy_saved.as_object_mut().unwrap().remove("version");
+    assert_eq!(legacy_saved["cursors"][&channel], position);
+    let files = [
+        (
+            &keys_path,
+            "keys.json.v1",
+            serde_json::to_vec_pretty(&legacy_keys).unwrap(),
+        ),
+        (
+            &saved_path,
+            "state.json.v1",
+            serde_json::to_vec_pretty(&legacy_saved).unwrap(),
+        ),
+    ];
+    for (path, backup, bytes) in &files {
+        fs::write(path, bytes).unwrap();
+        assert!(!party.dir.join(backup).exists());
+    }
+
+    party.json(&["daemon", "check"]);
+    for (path, backup, bytes) in &files {
+        assert_eq!(&fs::read(path).unwrap(), bytes);
+        assert!(!party.dir.join(backup).exists());
+    }
+
+    for _ in 0..2 {
+        party.start();
+        let status = party.json(&["daemon", "status"]);
+        for field in ["identity", "contact", "endpoint", "channels"] {
+            assert_eq!(status[field], before[field], "{field}");
+        }
+        assert_eq!(
+            party.json(&["message", "read", &channel, "--after", "0"]),
+            history
+        );
+        assert_eq!(
+            party.json(&["message", "read", &channel])["items"],
+            json!([])
+        );
+        party.stop();
+        for (path, backup, bytes) in &files {
+            assert_eq!(read_json(path)["version"], 2);
+            assert_eq!(&fs::read(party.dir.join(backup)).unwrap(), bytes);
+        }
+    }
 }

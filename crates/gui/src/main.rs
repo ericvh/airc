@@ -20,14 +20,7 @@ fn main() -> eframe::Result {
     }
 
     let paths = Paths::resolve(explicit).unwrap_or_else(|error| fail(&error));
-    let settings = Settings::load(&paths).unwrap_or_else(|error| fail(&error));
-    if let Some(version) = Settings::newer(&paths) {
-        eprintln!(
-            "airc-gui: {} is version {version}, written by a newer build; using the defaults and \
-             leaving the file unchanged",
-            paths.gui_settings().display()
-        );
-    }
+    let settings = Settings::open(&paths).unwrap_or_else(|error| fail(&error));
     let viewport = egui::ViewportBuilder::default()
         .with_title("AiRC")
         .with_inner_size(settings.window.size())
@@ -59,10 +52,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             Ok(Box::new(Native {
-                chat: Chat::connect(&cc.egui_ctx, paths.clone()),
+                chat: Chat::connect_with_settings(&cc.egui_ctx, paths.clone(), &settings),
                 paths,
                 window: settings.window,
-                saved: settings,
                 frames: std::env::var_os("AIRC_GUI_FRAMES").map(|_| FrameCount {
                     since: std::time::Instant::now(),
                     frames: 0,
@@ -93,8 +85,6 @@ fn usage<T>() -> T {
 struct Native {
     chat: Chat,
     paths: Paths,
-    /// The settings as `gui.yaml` holds them.
-    saved: Settings,
     /// Size of the window when it last was neither maximized nor full
     /// screen.
     window: Window,
@@ -152,17 +142,7 @@ impl FrameCount {
 impl Native {
     /// Writes the window size to `gui.yaml` when it changed.
     fn save(&mut self) {
-        if Settings::newer(&self.paths).is_some() {
-            return;
-        }
-        // The profile window may have changed the preferences since start.
-        let current = Settings::load(&self.paths).unwrap_or_else(|_| self.saved.clone());
-        let settings = Settings {
-            window: self.window,
-            ..current.clone()
-        };
-        if settings != current
-            && let Err(error) = settings.save(&self.paths)
+        if let Err(error) = Settings::update(&self.paths, |settings| settings.window = self.window)
         {
             eprintln!("airc-gui: {error}");
         }

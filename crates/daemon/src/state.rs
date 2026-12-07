@@ -20,6 +20,7 @@ mod paths;
 mod profile;
 mod saved;
 mod subs;
+pub mod upgrade;
 
 pub use journal::{Journal, JournalContents, Rehearsal};
 pub use keys::{Keys, PublicKeys};
@@ -57,6 +58,18 @@ pub enum Error {
     /// A file does not have the expected content.
     #[error("{0} is malformed")]
     Malformed(PathBuf),
+    /// A local file was written by a newer build.
+    #[error(
+        "{path}: version {found} is not supported by this build (reads through version {supported}); update AiRC"
+    )]
+    NewerVersion {
+        /// The file.
+        path: PathBuf,
+        /// The version the file declares.
+        found: u32,
+        /// The latest version this build supports.
+        supported: u32,
+    },
     /// The journal database could not be opened, read, or written.
     #[error(transparent)]
     Store(#[from] airc_store::Error),
@@ -96,7 +109,7 @@ pub enum Error {
     },
 }
 
-fn io_at(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
+pub(crate) fn io_at(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
     move |source| Error::Io {
         path: path.to_owned(),
         source,
@@ -107,13 +120,18 @@ fn io_at(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
 /// beside it that only the user can read, flushed to the device, and
 /// renamed over it. A reader sees the old content or the new.
 pub fn replace(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    stage(path, bytes)?
+        .persist(path)
+        .map(drop)
+        .map_err(|e| io_at(path)(e.error))
+}
+
+fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile, Error> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(io_at(dir))?;
     file.write_all(bytes).map_err(io_at(file.path()))?;
     file.as_file().sync_all().map_err(io_at(file.path()))?;
-    file.persist(path)
-        .map(drop)
-        .map_err(|e| io_at(path)(e.error))
+    Ok(file)
 }
 
 #[cfg(test)]

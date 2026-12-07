@@ -83,7 +83,10 @@ pub(super) fn execute(
         }
         DaemonCommand::Check => {
             Keys::public(paths)?;
-            settings::Daemon::load(paths)?;
+            settings::Daemon::load(paths).map_err(settings_failure)?;
+            state::Saved::load(paths)?;
+            state::Profile::load(paths)?;
+            state::SubStore::validate(paths)?;
             let journal = state::Journal::rehearse(paths)?;
             let line = match (journal.found, &journal.backup) {
                 (None, _) => "none yet".to_owned(),
@@ -185,7 +188,7 @@ fn run_daemon(
 /// The settings of `daemon.yaml` with each option given taking the place
 /// of its setting.
 fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemon, Failure> {
-    let mut settings = settings::Daemon::load(paths)?;
+    let mut settings = settings::Daemon::open(paths).map_err(settings_failure)?;
     let DaemonRunArgs {
         transport:
             RunArgs {
@@ -223,4 +226,11 @@ fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemo
         )
     })?;
     Ok(settings)
+}
+
+fn settings_failure(error: state::Error) -> Failure {
+    match error {
+        state::Error::NewerVersion { .. } => failure("invalid_settings", error.to_string()),
+        _ => error.into(),
+    }
 }
