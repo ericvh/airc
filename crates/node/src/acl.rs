@@ -36,7 +36,7 @@ pub struct Member {
     pub expires_ms: Option<u64>,
     /// Operation that admitted the member.
     pub(crate) admitted_by: MsgId,
-    /// Operation that last raised the member's role.
+    /// Operation that last changed the member's role.
     pub(crate) role_by: MsgId,
     /// Earlier keys of this same seat, for history delivery.
     prior_identities: BTreeSet<PublicKey>,
@@ -94,6 +94,13 @@ pub(crate) enum Op {
         endpoint: Vec<u8>,
         enabled: bool,
     },
+    Demote {
+        subject: PublicKey,
+        admission: MsgId,
+        role: Role,
+        through: Option<u64>,
+        dependents: Vec<(PublicKey, Option<u64>)>,
+    },
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -104,9 +111,15 @@ pub(crate) struct AclEntry {
     pub op: Op,
 }
 
-/// Removal of a subject: the operation and the last log position it leaves
-/// valid.
+/// Operation and the last log position it leaves valid under old authority.
 pub(crate) type Cutoff = (MsgId, Option<u64>);
+
+#[derive(Debug, PartialEq, Eq)]
+struct RoleCutoff {
+    id: MsgId,
+    through: Option<u64>,
+    role: Role,
+}
 
 /// Membership derived from a set of ACL operations.
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -119,6 +132,8 @@ pub(crate) struct Resolution {
     pub known_mailboxes: BTreeMap<TransportKind, BTreeSet<Vec<u8>>>,
     /// Effective removals, per subject.
     pub cutoffs: BTreeMap<PublicKey, Vec<Cutoff>>,
+    /// Effective demotions, per subject or helper whose role was lowered.
+    role_cutoffs: BTreeMap<PublicKey, Vec<RoleCutoff>>,
     /// Operations that took effect.
     pub valid: BTreeSet<MsgId>,
     /// Effective operations that added or removed a member.
@@ -130,6 +145,20 @@ pub(crate) struct Resolution {
 }
 
 impl Resolution {
+    pub(crate) fn role_limit(
+        &self,
+        author: &PublicKey,
+        seq: u64,
+        acknowledges: impl Fn(&MsgId) -> bool,
+    ) -> Option<Role> {
+        self.role_cutoffs
+            .get(author)?
+            .iter()
+            .filter(|cut| cut.through.is_none_or(|through| seq > through) && !acknowledges(&cut.id))
+            .map(|cut| cut.role)
+            .min()
+    }
+
     fn owner<'a>(&'a self, key: &'a PublicKey) -> &'a PublicKey {
         self.rotated_owners.get(key).unwrap_or(key)
     }
@@ -178,6 +207,33 @@ impl Resolution {
                     .is_some_and(|issuer| issuer == author || who.owner == *author)
             }),
         }
+    }
+
+    pub(crate) fn may_demote(
+        &self,
+        actor: Role,
+        subject: &PublicKey,
+        admission: &MsgId,
+        role: Role,
+    ) -> bool {
+        self.members.get(subject).is_some_and(|member| {
+            !member.permanent
+                && member.issuer.is_none()
+                && member.admitted_by == *admission
+                && role < member.role
+                && (actor == Role::Admin
+                    || (actor == Role::Operator && member.role <= Role::Writer))
+        })
+    }
+
+    pub(crate) fn demoted_helpers<'a>(
+        &'a self,
+        subject: &'a PublicKey,
+        role: Role,
+    ) -> impl Iterator<Item = &'a PublicKey> {
+        self.members.iter().filter_map(move |(identity, member)| {
+            (member.issuer.as_ref() == Some(subject) && member.role > role).then_some(identity)
+        })
     }
 
     pub(crate) fn may_grant_sub(
@@ -341,6 +397,29 @@ impl AclGraph {
         self.state_at(&heads)
     }
 
+    /// Role an entry can use, including reductions it has yet to acknowledge.
+    pub(crate) fn author_role(
+        &mut self,
+        author: &PublicKey,
+        seq: u64,
+        auth: &[MsgId],
+    ) -> Option<Role> {
+        let cited = self.state_at(auth).members.get(author)?.role;
+        Some(self.cap_role(author, seq, auth, cited))
+    }
+
+    pub(crate) fn cap_role(
+        &mut self,
+        author: &PublicKey,
+        seq: u64,
+        auth: &[MsgId],
+        role: Role,
+    ) -> Role {
+        self.current()
+            .role_limit(author, seq, |cut| self.covers(auth, cut))
+            .map_or(role, |limit| role.min(limit))
+    }
+
     /// The exact ACL ancestry a past quorum epoch cited. Return no state if
     /// any operation of that ancestry has not arrived.
     pub fn historical(&self, heads: &[MsgId]) -> Option<Resolution> {
@@ -361,15 +440,16 @@ impl AclGraph {
         &self.ops[id]
     }
 
-    /// Topological order of `set`. Among operations whose predecessors are
-    /// all placed, removals go first, then the lower ID.
+    /// Topological order of `set`. Among ready operations, demotions go
+    /// before removals and rotations, then other operations, then by ID.
     fn linearize(&self, set: &BTreeSet<MsgId>, historical: bool) -> Vec<MsgId> {
         let mut waiting: BTreeMap<&MsgId, usize> = BTreeMap::new();
         let mut children: BTreeMap<&MsgId, Vec<&MsgId>> = BTreeMap::new();
         let mut ready = BinaryHeap::new();
         let rank = |id: &MsgId| match self.operation(id, historical).op {
-            Op::Revoke { .. } | Op::Leave | Op::Rotate { fresh: true, .. } => 0u8,
-            _ => 1,
+            Op::Demote { .. } => 0u8,
+            Op::Revoke { .. } | Op::Leave | Op::Rotate { fresh: true, .. } => 1,
+            _ => 2,
         };
         for id in set {
             let parents: BTreeSet<&MsgId> = self
@@ -408,6 +488,7 @@ impl AclGraph {
         'pass: loop {
             let mut state = Resolution::default();
             let mut applied: Vec<&MsgId> = Vec::new();
+            let mut prior_roles: BTreeMap<PublicKey, Vec<(&MsgId, Role)>> = BTreeMap::new();
             let mut removed_mailboxes: BTreeMap<(TransportKind, &[u8]), BTreeSet<&MsgId>> =
                 BTreeMap::new();
             for id in &order {
@@ -418,15 +499,23 @@ impl AclGraph {
                 let ancestors = &self.ancestors[id];
                 if is_cut(state.cutoffs.get(&entry.author), entry.seq, |r| {
                     ancestors.contains(r)
-                }) {
+                }) || state
+                    .role_limit(&entry.author, entry.seq, |r| ancestors.contains(r))
+                    .is_some()
+                {
                     continue;
                 }
-                // An operation at or before the cutoff of a removal it does not
-                // acknowledge keeps the role its author held until then.
-                let role = state
-                    .members
+                // Acknowledged changes use the new role. A concurrent operation
+                // within the signed cutoff retains its earlier authority.
+                let role = prior_roles
                     .get(&entry.author)
-                    .map(|m| m.role)
+                    .and_then(|changes| {
+                        changes
+                            .iter()
+                            .find(|(change, _)| !ancestors.contains(*change))
+                    })
+                    .map(|(_, role)| *role)
+                    .or_else(|| state.members.get(&entry.author).map(|m| m.role))
                     .or_else(|| {
                         state
                             .former
@@ -528,6 +617,14 @@ impl AclGraph {
                         {
                             continue;
                         }
+                        // Only a grant that observes a demotion may restore the role.
+                        if state
+                            .role_cutoffs
+                            .get(subject)
+                            .is_some_and(|cuts| cuts.iter().any(|cut| !ancestors.contains(&cut.id)))
+                        {
+                            continue;
+                        }
                         match state.members.get_mut(subject) {
                             Some(member) => {
                                 if *granted > member.role {
@@ -569,6 +666,64 @@ impl AclGraph {
                             continue;
                         }
                         Some((subject, *through))
+                    }
+                    Op::Demote {
+                        subject,
+                        admission,
+                        role: lower,
+                        through,
+                        dependents,
+                    } => {
+                        if !role.is_some_and(|actor| {
+                            state.may_demote(actor, subject, admission, *lower)
+                        }) {
+                            continue;
+                        }
+                        let cutoffs: BTreeMap<_, _> = std::iter::once((subject.clone(), *through))
+                            .chain(state.demoted_helpers(subject, *lower).map(|helper| {
+                                let through = dependents
+                                    .binary_search_by(|(id, _)| id.cmp(helper))
+                                    .ok()
+                                    .and_then(|index| dependents[index].1);
+                                (helper.clone(), through)
+                            }))
+                            .collect();
+                        let late: Vec<_> = applied
+                            .iter()
+                            .filter(|earlier| {
+                                let other = self.operation(earlier, historical);
+                                cutoffs.get(&other.author).is_some_and(|through| {
+                                    through.is_none_or(|seq| other.seq > seq)
+                                })
+                            })
+                            .map(|earlier| (*earlier).clone())
+                            .collect();
+                        if !late.is_empty() {
+                            banned.extend(late);
+                            continue 'pass;
+                        }
+                        for (identity, through) in cutoffs {
+                            let member = state
+                                .members
+                                .get_mut(&identity)
+                                .expect("member being demoted");
+                            prior_roles
+                                .entry(identity.clone())
+                                .or_default()
+                                .push((id, member.role));
+                            member.role = *lower;
+                            member.role_by = id.clone();
+                            state
+                                .role_cutoffs
+                                .entry(identity)
+                                .or_default()
+                                .push(RoleCutoff {
+                                    id: id.clone(),
+                                    through,
+                                    role: *lower,
+                                });
+                        }
+                        None
                     }
                     Op::Mailbox {
                         transport,

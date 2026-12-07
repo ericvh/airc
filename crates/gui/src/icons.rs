@@ -430,12 +430,17 @@ impl Icon {
         label: &str,
         selected: bool,
         badge: usize,
+        height: f32,
     ) -> Response {
-        let (_, rect) = ui.allocate_space(vec2(52.0, 50.0));
+        let (_, rect) = ui.allocate_space(vec2(52.0, height));
         let response = ui.interact(rect, id, Sense::click());
         let enabled = ui.is_enabled();
         response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, selected, label));
-        let icon = Rect::from_center_size(pos2(rect.center().x, rect.top() + 17.), vec2(33., 30.));
+        let icon_height = (height - 18.0).min(30.0);
+        let icon = Rect::from_center_size(
+            pos2(rect.center().x, rect.top() + 2.0 + icon_height / 2.0),
+            vec2(33.0, icon_height),
+        );
         if selected || response.hovered() {
             ui.painter()
                 .rect_filled(icon, 8.0, if selected { SELECTED } else { SURFACE });
@@ -455,14 +460,14 @@ impl Icon {
         };
         self.paint(ui.painter(), icon.center(), 21.0, color);
         ui.painter().text(
-            pos2(rect.center().x, rect.top() + 40.0),
+            pos2(rect.center().x, rect.bottom() - 10.0),
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(10.5),
             color,
         );
         if badge > 0 {
-            let badge_at = pos2(icon.right() - 1.0, icon.top() + 2.0);
+            let badge_at = pos2(icon.right() - 1.0, rect.top() + 7.0);
             let text = if badge > 9 {
                 "9+".to_owned()
             } else {

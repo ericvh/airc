@@ -287,12 +287,12 @@ pub struct Grant {
     pub keys: KeyUpdate,
 }
 
-/// A sub-identity removed together with its issuer.
+/// An issuer's helper and its cutoff for a removal or role demotion.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Dependent {
     /// The sub-identity.
     pub identity: PublicKey,
-    /// Last position of its log that stays valid, as in a revoke.
+    /// Last position in the helper's log accepted before the change.
     pub through_seq: Option<u64>,
 }
 
@@ -342,6 +342,19 @@ pub enum AclOp {
         /// every other member.
         keys: KeyUpdate,
     },
+    /// Lowers an admitted member's role without altering its admission or keys.
+    Demote {
+        /// Identity whose role is lowered.
+        subject: PublicKey,
+        /// Admission the demotion applies to.
+        admission: MsgId,
+        /// Lower role to assign.
+        role: Role,
+        /// Last position accepted under the member's former role.
+        through_seq: Option<u64>,
+        /// Cutoffs for helpers whose roles are lowered, sorted by identity.
+        dependents: Vec<Dependent>,
+    },
 }
 
 impl AclOp {
@@ -353,7 +366,7 @@ impl AclOp {
             | Self::Revoke { keys, .. }
             | Self::Rotate { keys, .. } => Some(keys),
             Self::Grant(grant) => Some(&grant.keys),
-            Self::Leave | Self::Mailbox { .. } => None,
+            Self::Leave | Self::Mailbox { .. } | Self::Demote { .. } => None,
         }
     }
 }
@@ -721,7 +734,10 @@ impl Body {
 
     /// The version used when writing an envelope for this body.
     pub fn version(&self) -> u8 {
-        crate::PROTOCOL_VERSION
+        match self {
+            Self::Acl(AclOp::Demote { .. }) => crate::DEMOTION_ENVELOPE_VERSION,
+            _ => crate::OPERATOR_ENVELOPE_VERSION,
+        }
     }
 
     /// Whether the body is a control entry.

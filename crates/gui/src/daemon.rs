@@ -962,6 +962,7 @@ fn write(client: &mut Client, request: &Request) -> Result<WriteResult, Error> {
         Request::MessageSend { .. }
         | Request::MessageAttach { .. }
         | Request::MessageDm { .. }
+        | Request::ChannelChangeMemberRole { .. }
         | Request::SubchannelCreate { .. } => client.call_as(request).map(WriteResult::Written),
         _ => client.call(request).map(|_| WriteResult::Updated),
     }

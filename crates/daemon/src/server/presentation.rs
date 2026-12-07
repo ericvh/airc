@@ -124,6 +124,10 @@ fn describe(body: &Body) -> Presentation {
                 )
                 .to_lowercase(),
                 AclOp::Revoke { subject, .. } => format!("removed {subject}"),
+                AclOp::Demote { subject, role, .. } => {
+                    let role = format!("{:?}", role_out(*role)).to_lowercase();
+                    format!("lowered role to {role} for {subject}")
+                }
                 AclOp::Leave => "left".to_owned(),
                 AclOp::Rekey(_) => "changed keys".to_owned(),
                 AclOp::Rotate { keys, .. } => if keys.fresh {

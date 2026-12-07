@@ -109,6 +109,17 @@ The client checks `gui.yaml` before opening its window.
 - Group operators can invite an ordinary member from admission and manage
   sub-channels from the channel menu. The member list labels the operator
   role and exposes removal for members within the operator's authority.
+- **Channel actions → Grant access** admits a member by contact token. Admins
+  can grant elevated roles and full history. Operators can grant Reader and
+  Writer access from admission. **Details → Members → Change role** uses the
+  selected member's recorded admission.
+  Admins can promote permanent members. Lowering a role keeps the member and
+  their helpers admitted, preserves their history access, and lowers any
+  helper role above the member's new role.
+- **Channel actions → Request channel keys** asks operators and admins to
+  resend the keys the member is entitled to. **Details → Leases** offers
+  **Release lease** on held arbiter leases for the holder, operators, and
+  admins. The confirmation names the resource, holder, and fencing counter.
 - The rail’s **New** button opens **New channel** and **New direct message**;
   **Join**, above it, takes an invitation. Contacts entered as permanent observers can read the
   channel’s entire history.
@@ -224,8 +235,9 @@ The client checks `gui.yaml` before opening its window.
   picker. The dialog shows hunk ranges, old and new line numbers, shaded rows
   for additions and deletions, and code colouring for supported file extensions. The
   line-number columns fit the numbers shown in each view.
-  **Patch…** on an attachment reads the verified file and recognizes
-  unified diffs by content up to 4 MiB. Any author, date, and subject
+  **Patch…** is available for non-image attachments up to 4 MiB. It
+  reads the verified file and recognizes unified diffs by content.
+  Any author, date, and subject
   displayed in the preview come from the patch metadata. Use
   `airc message download` for the complete file when it exceeds the
   viewer’s file or line budget.

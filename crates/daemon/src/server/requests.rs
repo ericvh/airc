@@ -25,6 +25,7 @@ fn request_scope(request: &mut Request) -> RequestScope<'_> {
         Request::IdentityRotationProof { channel, .. }
         | Request::ChannelInvite { channel, .. }
         | Request::ChannelGrant { channel, .. }
+        | Request::ChannelChangeMemberRole { channel, .. }
         | Request::ChannelRotate { channel, .. }
         | Request::ChannelRevoke { channel, .. }
         | Request::MailboxSet { channel, .. }
@@ -325,6 +326,7 @@ impl Shared {
             | Request::ChannelDirect { .. }
             | Request::ChannelMembers { .. }
             | Request::ChannelGrant { .. }
+            | Request::ChannelChangeMemberRole { .. }
             | Request::ChannelRevoke { .. }
             | Request::ChannelRequestKeys { .. }
             | Request::ChannelLeave { .. }

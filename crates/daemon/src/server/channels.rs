@@ -236,6 +236,35 @@ impl Shared {
                 )?;
                 Self::written(&written, &id)
             }
+            Request::ChannelChangeMemberRole {
+                channel: token,
+                identity,
+                role,
+                previous,
+                idem: key,
+            } => {
+                let channel = channel(&token)?;
+                let subject = text::parse_identity(&identity)
+                    .ok_or_else(|| api::Error::argument("identity"))?;
+                use airc_node::MemberRoleChange;
+                let change = previous.map_or(MemberRoleChange::Promote, |previous| {
+                    MemberRoleChange::Demote {
+                        previous: role_in(previous),
+                    }
+                });
+                let written = self.core().node.change_member_role(
+                    me,
+                    &channel,
+                    airc_node::MemberRoleUpdate {
+                        subject: &subject,
+                        role: role_in(role),
+                        change,
+                    },
+                    idem(key.as_deref())?,
+                    now(),
+                )?;
+                Self::written(&written, &channel)
+            }
             Request::ChannelRevoke {
                 channel: token,
                 identity,

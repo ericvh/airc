@@ -134,3 +134,6 @@ Sync 8, envelope 17, and journal 20 shipped
 [operators](adr/0018-channel-operators.md),
 [asserted KEM key confirmation](adr/0019-confirm-member-kem-keys.md), and
 [Activity arrival time](adr/0021-identity-activity.md) together.
+
+Envelope 18 and journal 22 support [in-place member demotion](adr/0030-in-place-role-demotion.md)
+with continued helper admissions and channel history.

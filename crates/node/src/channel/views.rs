@@ -212,10 +212,8 @@ impl Channel {
             Body::Subchannel(_) => {
                 if self
                     .acl
-                    .state_at(&envelope.auth)
-                    .members
-                    .get(&envelope.author)
-                    .is_none_or(|member| member.role < Role::Operator)
+                    .author_role(&envelope.author, envelope.seq, &envelope.auth)
+                    .is_none_or(|role| role < Role::Operator)
                 {
                     return None;
                 }
@@ -240,10 +238,8 @@ impl Channel {
                         .is_some_and(|entry| entry.envelope.sub.as_ref() != Some(sub))
                     || self
                         .acl
-                        .state_at(&envelope.auth)
-                        .members
-                        .get(&envelope.author)
-                        .is_none_or(|member| member.role < Role::Writer)
+                        .author_role(&envelope.author, envelope.seq, &envelope.auth)
+                        .is_none_or(|role| role < Role::Writer)
                 {
                     return None;
                 }

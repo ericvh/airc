@@ -24,6 +24,8 @@ need one way to revoke the member and its helpers together.
   epoch. Explicit dependent cutoffs preserve accepted entries. For a helper
   omitted from the cutoff list, entries that fail to acknowledge the removal
   become void.
+- [An in-place demotion](0030-in-place-role-demotion.md) keeps helpers admitted
+  and lowers any helper role above the issuer's new role.
 - Keep helper keys and read positions in the generating daemon across
   restart. Enforce the acting helper's group and reserve shared controls
   for the primary identity.

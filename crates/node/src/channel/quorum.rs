@@ -209,7 +209,11 @@ impl Channel {
                         .get(author)
                         .filter(|m| m.role >= Role::Writer)?
                 };
-            (member.owner.clone(), member.kind, member.role)
+            let role = self.acl.cap_role(author, envelope.seq, auth, member.role);
+            if role < Role::Writer {
+                return None;
+            }
+            (member.owner.clone(), member.kind, role)
         };
         Some(Move {
             id,

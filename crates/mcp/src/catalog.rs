@@ -351,6 +351,14 @@ pub(super) const TOOLS: &[Tool] = &[
          Permanent seats cannot be removed.",
     ),
     tool(
+        "change_member_role",
+        "channel_change_member_role",
+        false,
+        Effect::Membership,
+        "Changes a current member's role. For demotion, supply their current role in `previous`. \
+         Helpers stay admitted and any helper above the new role moves to that role.",
+    ),
+    tool(
         "leave",
         "channel_leave",
         false,

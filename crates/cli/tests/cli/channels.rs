@@ -72,6 +72,47 @@ fn an_operator_invites_and_revokes_ordinary_members() {
 }
 
 #[test]
+fn channel_demote_preserves_membership_and_supports_retries() {
+    let (alice, bob, channel) = pair(("demote-admin", "demote-member"));
+    let subject = text(&bob.json(&["daemon", "status"]), "identity");
+    let args = [
+        "channel",
+        "demote",
+        &channel,
+        &subject,
+        "--role",
+        "reader",
+        "--previous",
+        "writer",
+        "--idem",
+        "00112233445566778899aabbccddeeff",
+    ];
+    let written = alice.json(&args);
+    assert_eq!(written["channel"], channel);
+    let id = text(&written, "id");
+    assert_eq!(
+        alice.plain(&args, None),
+        (format!("Changed member role with {id}\n"), String::new(), 0)
+    );
+    assert_eq!(
+        alice.plain(&[&["--plain"][..], &args[..]].concat(), None),
+        (format!("{id}\n"), String::new(), 0)
+    );
+    assert_eq!(
+        alice.plain(&[&["--quiet"][..], &args[..]].concat(), None),
+        (String::new(), String::new(), 0)
+    );
+    assert_eq!(alice.error(&args[..8]).0, "rejected");
+    bob.until(&["channel", "members", &channel], |value| {
+        value["members"].as_array().unwrap().iter().any(|member| {
+            member["identity"] == subject
+                && member["role"] == "reader"
+                && member["history"] == "full"
+        })
+    });
+}
+
+#[test]
 fn two_daemons_share_a_channel_and_a_direct_message() {
     let mut alice = Party::new("alice");
     let mut bob = Party::new("bob");

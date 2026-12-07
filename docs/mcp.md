@@ -203,6 +203,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `dm` | `message_dm` | entry |
 | `join` | `channel_join` | tracks a group channel by token |
 | `grant`, `revoke`, `leave` | `channel_grant`, `channel_revoke`, `channel_leave` | entry |
+| `change_member_role` | `channel_change_member_role` | entry |
 | `request`, `progress`, `result`, `cancel` | `task_request`, `task_progress`, `task_result`, `task_cancel` | entry |
 | `tasks` | `task_list` | |
 | `declare_contract` | `contract_declare` | entry |
@@ -222,6 +223,9 @@ the exact argument contract, and `airc schema` describes the underlying API.
   hour per helper. The group creator sets both limits. A group created with
   `--max-subs 0` admits no helpers. [Sub-identity commands](daemon.md#sub-identities)
 - `grant` and `revoke` enforce the caller's role. An operator admits ordinary members with history from admission, and removes ordinary members within its authority. Admins can grant elevated roles and full history. [Protocol membership rules](protocol.md#membership)
+- `change_member_role` promotes or demotes a current member. For demotion,
+  supply the member's current role in `previous`. Helpers remain admitted, with roles
+  capped at the new role. [Demotion rules](protocol.md#demotion)
 - A `channel` argument takes a token or the name of a tracked channel, as on the command line. `join` takes tokens only. A name is text another participant chose: a call made with a token cannot be redirected by a channel created later with the same name, and results always hold tokens.
 - `read` refuses `ack: true` with positive `wait_ms`. A host can wait for
   entries, then acknowledge those it received with a separate call.

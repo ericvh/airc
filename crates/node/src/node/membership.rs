@@ -2,12 +2,12 @@
 
 use airc_crypto::{KemPublicKey, PublicKey};
 use airc_proto::{
-    AclOp, Body, ChannelId, Delegation, Grant, HistoryAccess, IdemKey, KeyUpdate, MsgId, Role,
-    Signed,
+    AclOp, Body, ChannelId, Delegation, Dependent, Grant, HistoryAccess, IdemKey, KeyUpdate, MsgId,
+    Role, Signed,
 };
 
 use super::epochs::{KEYS_PER_ENTRY, KeyUpdateKind, Recipient, recipients_of};
-use super::{DraftKind, Node};
+use super::{DraftKind, Error, Node};
 
 /// Admission or access changes for a group member.
 pub struct MemberAdmission<'a> {
@@ -23,7 +23,103 @@ pub struct MemberAdmission<'a> {
     pub history: HistoryAccess,
 }
 
+/// A role change that reuses a recorded membership.
+pub struct MemberRoleUpdate<'a> {
+    /// Member whose role is changing.
+    pub subject: &'a PublicKey,
+    /// Desired role.
+    pub role: Role,
+    /// Kind of role change to author.
+    pub change: MemberRoleChange,
+}
+
+/// A promotion or an in-place demotion.
+pub enum MemberRoleChange {
+    /// Raise a current member's role.
+    Promote,
+    /// Lower a current member's role.
+    Demote {
+        /// Role the member had when the change was requested.
+        previous: Role,
+    },
+}
+
 impl Node {
+    /// Changes a current member's role without changing their admission or
+    /// history access. A demotion also lowers any helpers above the new role.
+    pub fn change_member_role(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        update: MemberRoleUpdate<'_>,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
+        let registry = self.registry.clone();
+        let replica = self.replica(channel)?;
+        let members = replica.members();
+        let member = members
+            .get(update.subject)
+            .ok_or(Error::MemberRoleChanged)?;
+        if let MemberRoleChange::Demote { previous } = update.change {
+            if member.role != previous || update.role >= previous {
+                return Err(Error::MemberRoleChanged);
+            }
+            let dependents = members
+                .iter()
+                .filter(|(_, helper)| {
+                    helper.issuer.as_ref() == Some(update.subject) && helper.role > update.role
+                })
+                .map(|(identity, _)| Dependent {
+                    identity: identity.clone(),
+                    through_seq: replica.last_seq(identity).map(|(seq, _)| seq),
+                })
+                .collect();
+            let body = Body::Acl(AclOp::Demote {
+                subject: update.subject.clone(),
+                admission: member.admitted_by.clone(),
+                role: update.role,
+                through_seq: replica.last_seq(update.subject).map(|(seq, _)| seq),
+                dependents,
+            });
+            return self.author(me, channel, body, Some(idem), now_ms);
+        }
+        if update.role <= member.role {
+            return Err(Error::MemberRoleChanged);
+        }
+        let admitted = &replica
+            .entry(&member.admitted_by)
+            .ok_or(Error::NotSynced)?
+            .envelope;
+        let chain = match &admitted.body {
+            Body::Acl(AclOp::Create(genesis, _)) if genesis.creator == *update.subject => {
+                genesis.creator_chain.clone()
+            }
+            Body::Acl(AclOp::Create(..)) => Vec::new(),
+            Body::Acl(AclOp::Grant(admission)) => admission.chain.clone(),
+            Body::Acl(AclOp::Rotate { consent, .. }) => {
+                consent.open(&registry)?.value.replacement_chain
+            }
+            _ => return Err(Error::NotSynced),
+        };
+        self.grant(
+            me,
+            channel,
+            MemberAdmission {
+                subject: update.subject,
+                kem_key: &member.kem_key,
+                chain: &chain,
+                role: update.role,
+                history: HistoryAccess::FromGrant,
+            },
+            idem,
+            now_ms,
+        )
+    }
+
     /// Admits `subject`, or raises its role or history access.
     ///
     /// Admitting creates a key epoch for the new membership. With full

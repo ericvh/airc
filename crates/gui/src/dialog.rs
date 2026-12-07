@@ -5,6 +5,9 @@ use crate::daemon::Stream;
 use crate::message::Details;
 use crate::theme::{self, ERROR, caption, primary, time};
 
+mod administration;
+pub(crate) use administration::{GrantForm, LeaseRelease};
+
 pub(crate) struct Dialog {
     pub content: Content,
     pub error: Option<String>,
@@ -23,6 +26,14 @@ pub(crate) enum Content {
     },
     Invite(InviteForm),
     Invitation(Invite),
+    Grant(GrantForm),
+    RequestKeys {
+        channel: String,
+    },
+    ReleaseLease {
+        channel: String,
+        lease: LeaseRelease,
+    },
     NewDirect {
         contact: String,
         text: String,
@@ -114,6 +125,9 @@ impl Content {
             Self::Join { .. } => "Join a channel",
             Self::Invite(_) => "Invite participants",
             Self::Invitation(_) => "Invitation ready",
+            Self::Grant(form) => form.title(),
+            Self::RequestKeys { .. } => "Request channel keys",
+            Self::ReleaseLease { .. } => "Release lease",
             Self::NewDirect { .. } => "New direct message",
             Self::CreateSub { .. } => "Create a sub-channel",
             Self::EditSub { kind, .. } => match kind {
@@ -239,6 +253,7 @@ impl Dialog {
 
     pub fn show(&mut self, ctx: &Context, pending: bool) -> Option<DialogAction> {
         let message_details = matches!(&self.content, Content::Message(_));
+        let role_change = matches!(&self.content, Content::Grant(form) if form.is_role_change());
         let modal = Modal::new(Id::unique(("modal", self.content.title()))).frame(
             Frame::popup(&ctx.global_style())
                 .inner_margin(18)
@@ -249,6 +264,9 @@ impl Dialog {
             if message_details {
                 ui.set_width((ctx.content_rect().width() - 64.0).clamp(280.0, 410.0));
                 title = title.family(theme::bold_family());
+            } else if role_change {
+                ui.set_width((ctx.content_rect().width() - 52.0).clamp(220.0, 340.0));
+                title = title.size(18.0).family(theme::bold_family());
             } else {
                 ui.set_width(ui.available_width().clamp(300.0, 450.0));
             }
@@ -265,11 +283,16 @@ impl Dialog {
                     ui.add_enabled_ui(!pending, |ui| self.fields(ui)).inner
                 })
                 .inner;
-            ui.add_space(5.0);
+            ui.add_space(if role_change { 9.0 } else { 5.0 });
             if let Some((label, request)) = form {
-                ui.horizontal(|ui| {
-                    let valid = request.is_some();
-                    if ui.add_enabled(!pending && valid, primary(label)).clicked()
+                let actions = |ui: &mut Ui| {
+                    let enabled = !pending && request.is_some();
+                    let submit = if role_change && !enabled {
+                        egui::Button::new(RichText::new(label).strong().color(theme::MUTED))
+                    } else {
+                        primary(label)
+                    };
+                    if ui.add_enabled(enabled, submit).clicked()
                         && let Some(request) = request
                     {
                         match self.retry.prepare(request) {
@@ -283,8 +306,16 @@ impl Dialog {
                     ui.add_enabled(!pending, egui::Button::new("Cancel"))
                         .clicked()
                         .then_some(DialogAction::Close)
-                })
-                .inner
+                };
+                if role_change {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), actions)
+                            .inner
+                    })
+                    .inner
+                } else {
+                    ui.horizontal(actions).inner
+                }
             } else if message_details {
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -480,6 +511,21 @@ impl Dialog {
                 )));
                 ui.add_space(8.0);
                 return None;
+            }
+            Content::Grant(form) => form.show(ui, focus),
+            Content::RequestKeys { channel } => {
+                ui.label(
+                    "Ask the channel’s operators and admins to resend the keys you can access.",
+                );
+                (
+                    "Send request",
+                    Some(Request::ChannelRequestKeys {
+                        channel: channel.clone(),
+                    }),
+                )
+            }
+            Content::ReleaseLease { channel, lease } => {
+                ("Confirm release", Some(lease.show(ui, channel)))
             }
             Content::NewDirect { contact, text } => {
                 field(ui, "Recipient contact token", contact, "contact:…", focus);
@@ -736,7 +782,10 @@ impl Retry {
         let mut sent = request.clone();
         let key = match &mut sent {
             Request::ChannelCreate { idem, .. }
+            | Request::ChannelGrant { idem, .. }
+            | Request::ChannelChangeMemberRole { idem, .. }
             | Request::ChannelRevoke { idem, .. }
+            | Request::LeaseRelease { idem, .. }
             | Request::SubchannelCreate { idem, .. }
             | Request::SubchannelRename { idem, .. }
             | Request::SubchannelDescribe { idem, .. }

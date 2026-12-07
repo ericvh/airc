@@ -476,6 +476,67 @@ mod tests {
     }
 
     #[test]
+    fn envelope_17_channel_history_survives_the_version_21_journal_upgrade() {
+        let (_temp, paths) = scratch("journal-demotion-upgrade");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let seed = b"version 21 channel";
+        let (mut original, me) = seeded_node(seed);
+        let channel = original
+            .create_channel(&me, "legacy", &[], retry_key(0), 1)
+            .unwrap();
+        let (mut journal, _) = Journal::open(&paths).unwrap();
+        original
+            .send(
+                &me,
+                &channel,
+                Content::text("checkpoint history"),
+                None,
+                retry_key(1),
+                2,
+            )
+            .unwrap();
+        journal.append(&original.take_stored()).unwrap();
+        journal.checkpoint(&mut original).unwrap();
+        original
+            .send(
+                &me,
+                &channel,
+                Content::text("journal tail"),
+                None,
+                retry_key(2),
+                3,
+            )
+            .unwrap();
+        journal.append(&original.take_stored()).unwrap();
+        drop(journal);
+
+        let path = paths.journal();
+        let mut bytes = fs::read(&path).unwrap();
+        assert_eq!(&bytes[..16], b"SQLite format 3\0");
+        bytes[60..64].copy_from_slice(&21u32.to_be_bytes());
+        fs::write(&path, bytes).unwrap();
+
+        let (_, contents) = Journal::open(&paths).unwrap();
+        let (mut restored, _) = seeded_node(seed);
+        restored
+            .restore_checkpoint(&contents.checkpoint.unwrap())
+            .unwrap();
+        for record in contents.records {
+            restored.restore(record).unwrap();
+        }
+        restored.restored();
+        assert_eq!(airc_store::inspect(&path).unwrap(), Some(22));
+        assert_eq!(
+            airc_store::inspect(&paths.dir.join("journal.db.v21")).unwrap(),
+            Some(21)
+        );
+        let before = original.read(&me, &channel, 0, usize::MAX).unwrap();
+        assert_eq!(before.len(), 3);
+        assert!(before.iter().all(|item| item.envelope.version == 17));
+        assert_eq!(restored.read(&me, &channel, 0, usize::MAX).unwrap(), before);
+    }
+
+    #[test]
     fn the_previous_journal_keeps_history_and_can_store_a_recovered_contact() {
         use airc_crypto::Digest;
         use airc_node::OwnerResolution;

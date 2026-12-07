@@ -9,6 +9,7 @@ use egui::{
 };
 
 use crate::daemon::{Detail, Details, Group};
+use crate::dialog::LeaseRelease;
 use crate::icons::Icon;
 use crate::theme::{self, WARNING, caption, literal, short};
 
@@ -32,12 +33,19 @@ struct InfoRow {
     full: String,
     remove: Option<String>,
     copy: Option<String>,
+    administration: Administration,
     /// The member a row describes, for its avatar, its display name, and
     /// its status emoji.
     person: Option<(String, Option<String>, Option<String>)>,
     /// The identity a click on the title opens the direct channel with.
     /// Without one the click shows the row's details.
     direct: Option<String>,
+}
+
+enum Administration {
+    None,
+    ChangeRole { member: Member, actor: api::Role },
+    ReleaseLeases(Vec<LeaseRelease>),
 }
 
 impl Default for Inspector {
@@ -53,6 +61,12 @@ pub(crate) enum InfoAction {
     Close,
     Tab(Detail),
     Remove(String, String),
+    ChangeRole {
+        member: Member,
+        actor: api::Role,
+        name: String,
+    },
+    ReleaseLease(LeaseRelease),
     Inspect(String, String),
     /// Open the direct channel with an identity, shown under a name.
     Direct(String, String),
@@ -67,13 +81,13 @@ impl Inspector {
         details: Option<&Details>,
         names: &HashMap<String, String>,
     ) {
+        let actor = group.and_then(|group| group.members.iter().find(|member| member.me));
         self.rows = match self.tab {
             Detail::Members => {
                 let Some(group) = group else {
                     self.rows.clear();
                     return;
                 };
-                let actor = group.members.iter().find(|member| member.me);
                 let statuses: HashMap<_, _> = group
                     .statuses
                     .iter()
@@ -87,6 +101,9 @@ impl Inspector {
                             m,
                             names,
                             actor.is_some_and(|actor| may_remove_member(actor, m, &group.members)),
+                            actor
+                                .filter(|actor| may_change_role(actor, m))
+                                .map(|actor| actor.role),
                             statuses.get(m.identity.as_str()).copied(),
                         )
                     })
@@ -101,7 +118,7 @@ impl Inspector {
             Detail::Leases => match details {
                 Some(Details::Leases { contracts, quorums }) => contracts
                     .iter()
-                    .flat_map(|c| lease_rows(c, names))
+                    .flat_map(|c| lease_rows(c, names, actor))
                     .chain(quorums.iter().flat_map(quorum_rows))
                     .collect(),
                 _ => Vec::new(),
@@ -109,7 +126,13 @@ impl Inspector {
         };
     }
 
-    pub fn show(&self, ui: &mut Ui, loading: bool, error: Option<&str>) -> Option<InfoAction> {
+    pub fn show(
+        &self,
+        ui: &mut Ui,
+        loading: bool,
+        error: Option<&str>,
+        online: bool,
+    ) -> Option<InfoAction> {
         let mut action = None;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Channel details").size(15.0).strong());
@@ -165,7 +188,14 @@ impl Inspector {
                             vec2(ui.available_width(), INFO_ROW),
                             Sense::hover(),
                         );
-                        let has_menu = row.remove.is_some() || row.copy.is_some();
+                        let releases = match &row.administration {
+                            Administration::ReleaseLeases(releases) if online => {
+                                releases.as_slice()
+                            }
+                            _ => &[],
+                        };
+                        let has_menu =
+                            row.remove.is_some() || row.copy.is_some() || !releases.is_empty();
                         let text =
                             rect.with_max_x(rect.right() - if has_menu { MENU } else { 0.0 });
                         let side = if row.person.is_some() {
@@ -232,8 +262,32 @@ impl Inspector {
                                     .max_rect(menu)
                                     .layout(Layout::right_to_left(Align::Center)),
                                 |ui| {
-                                    let id = Id::unique(("member-options", row.copy.as_deref()));
-                                    Icon::More.menu(ui, id, "Member actions", reveal, |ui| {
+                                    let (id, label) = match releases.first() {
+                                        Some(lease) => (
+                                            Id::unique(("lease-options", lease.request.as_str())),
+                                            "Lease actions",
+                                        ),
+                                        None => (
+                                            Id::unique(("member-options", row.copy.as_deref())),
+                                            "Member actions",
+                                        ),
+                                    };
+                                    Icon::More.menu(ui, id, label, reveal, |ui| {
+                                        for lease in releases {
+                                            let label = if releases.len() == 1 {
+                                                "Release lease…".to_owned()
+                                            } else {
+                                                format!(
+                                                    "Release {}’s lease · fence {}…",
+                                                    lease.holder, lease.fence
+                                                )
+                                            };
+                                            if ui.button(label).clicked() {
+                                                action =
+                                                    Some(InfoAction::ReleaseLease(lease.clone()));
+                                                ui.close();
+                                            }
+                                        }
                                         if let Some((identity, _, _)) = &row.person
                                             && ui.button("Show profile").clicked()
                                         {
@@ -244,6 +298,18 @@ impl Inspector {
                                             && ui.button("Copy identity").clicked()
                                         {
                                             ui.ctx().copy_text(key.clone());
+                                            ui.close();
+                                        }
+                                        if online
+                                            && let Administration::ChangeRole { member, actor } =
+                                                &row.administration
+                                            && ui.button("Change role…").clicked()
+                                        {
+                                            action = Some(InfoAction::ChangeRole {
+                                                member: member.clone(),
+                                                actor: *actor,
+                                                name: row.title.clone(),
+                                            });
                                             ui.close();
                                         }
                                         if let Some(identity) = &row.remove
@@ -286,10 +352,21 @@ fn may_remove_member(actor: &Member, member: &Member, members: &[Member]) -> boo
     }
 }
 
+fn may_change_role(actor: &Member, member: &Member) -> bool {
+    !member.me
+        && member.issuer.is_none()
+        && match actor.role {
+            api::Role::Admin => !member.permanent || member.role != api::Role::Admin,
+            api::Role::Operator => !member.permanent && member.role.is_ordinary(),
+            _ => false,
+        }
+}
+
 fn member_row(
     member: &Member,
     names: &HashMap<String, String>,
     may_remove: bool,
+    change_role: Option<api::Role>,
     status: Option<&api::StatusText>,
 ) -> InfoRow {
     let title = name(names, &member.identity);
@@ -326,6 +403,12 @@ fn member_row(
         ),
         remove: (may_remove && !member.me && !member.permanent).then(|| member.identity.clone()),
         copy: Some(member.identity.clone()),
+        administration: change_role.map_or(Administration::None, |actor| {
+            Administration::ChangeRole {
+                member: member.clone(),
+                actor,
+            }
+        }),
         person: Some((
             member.identity.clone(),
             names.get(&member.identity).cloned(),
@@ -367,13 +450,18 @@ fn task_row(task: &Task) -> InfoRow {
         summary: format!("{status} · {} updates", task.progress),
         full,
         copy: None,
+        administration: Administration::None,
         person: None,
         direct: None,
         remove: None,
     }
 }
 
-fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoRow> {
+fn lease_rows(
+    contract: &Contract,
+    names: &HashMap<String, String>,
+    actor: Option<&Member>,
+) -> Vec<InfoRow> {
     let title = literal(&contract.name, false);
     let state = if !contract.arbiter_present {
         "Arbiter absent"
@@ -391,10 +479,12 @@ fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoR
         ),
         remove: None,
         copy: None,
+        administration: Administration::None,
         person: None,
         direct: None,
     }];
     for (resource, token) in &contract.tokens {
+        let resource = literal(resource, false);
         let mut full = format!("{title}\n\nLatest fencing counter · {}", token.counter);
         for lease in &token.leases {
             let state = if lease.released.is_some() {
@@ -423,12 +513,31 @@ fn lease_rows(contract: &Contract, names: &HashMap<String, String>) -> Vec<InfoR
             ),
             None => format!("{} waiting · fence {}", token.waiting.len(), token.counter),
         };
+        let releases = token
+            .leases
+            .iter()
+            .filter(|lease| {
+                lease.released.is_none()
+                    && actor.is_some_and(|actor| {
+                        actor.role.manages_channel() || actor.identity == lease.holder
+                    })
+            })
+            .map(|lease| LeaseRelease {
+                contract: contract.id.clone(),
+                contract_name: title.clone(),
+                request: lease.request.clone(),
+                resource: resource.clone(),
+                holder: name(names, &lease.holder).to_owned(),
+                fence: lease.counter,
+            })
+            .collect();
         rows.push(InfoRow {
-            title: literal(resource, false),
+            title: resource,
             summary,
             full,
             remove: None,
             copy: None,
+            administration: Administration::ReleaseLeases(releases),
             person: None,
             direct: None,
         });
@@ -474,6 +583,7 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
         summary: state.to_owned(),
         full,
         copy: None,
+        administration: Administration::None,
         person: None,
         direct: None,
         remove: None,
@@ -488,6 +598,7 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
             theme::time(lease.deadline_ms, "%Y-%m-%d %H:%M:%S UTC")
         ),
         copy: None,
+        administration: Administration::None,
         person: None,
         direct: None,
         remove: None,

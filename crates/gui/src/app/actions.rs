@@ -5,7 +5,7 @@ use airc_daemon::api::Request;
 use crate::attachment::{self, Destination};
 use crate::composer;
 use crate::daemon::{Anchor, Query, Stream, Target, WriteResult};
-use crate::dialog::{Content, DialogAction, ForwardForm};
+use crate::dialog::{Content, DialogAction, ForwardForm, GrantForm};
 use crate::discovery::FinderAction;
 use crate::later::LaterAction;
 use crate::message;
@@ -57,6 +57,7 @@ pub(super) enum PendingWrite {
     /// A message saved for later, or taken off the list.
     Later,
     Dialog,
+    RequestKeys,
     Subchannel(String),
     Direct(String),
     DirectPeer,
@@ -168,6 +169,7 @@ impl Chat {
                                 short(&c.identity.to_string()).to_owned()
                             }),
                     ),
+                    Request::ChannelRequestKeys { .. } => PendingWrite::RequestKeys,
                     _ => PendingWrite::Dialog,
                 };
                 self.begin_write(request, target);
@@ -195,6 +197,28 @@ impl Chat {
                         channel: stream.channel.clone(),
                         identity,
                         name,
+                    });
+                }
+            }
+            Action::Info(InfoAction::ChangeRole {
+                member,
+                actor,
+                name,
+            }) => {
+                if let Some(stream) = &self.app.stream {
+                    self.app.open(Content::Grant(GrantForm::for_member(
+                        stream.channel.clone(),
+                        actor,
+                        member,
+                        name,
+                    )));
+                }
+            }
+            Action::Info(InfoAction::ReleaseLease(lease)) => {
+                if let Some(stream) = &self.app.stream {
+                    self.app.open(Content::ReleaseLease {
+                        channel: stream.channel.clone(),
+                        lease,
                     });
                 }
             }
@@ -583,6 +607,9 @@ impl Chat {
             }
         };
         self.app.modal = None;
+        if matches!(target, PendingWrite::RequestKeys) {
+            self.app.note = Some(("Channel key request sent.".to_owned(), false));
+        }
         match result {
             WriteResult::Channel(channel) => {
                 if let PendingWrite::Direct(label) = target {

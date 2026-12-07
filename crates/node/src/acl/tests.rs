@@ -122,6 +122,46 @@ fn revoke_beats_a_concurrent_grant_by_the_revoked_admin() {
 }
 
 #[test]
+fn demotion_wins_over_late_authority_and_concurrent_promotion_in_any_arrival_order() {
+    let mut prefix = vec![
+        (10, A, 0, &[][..], create()),
+        (11, A, 1, &[10][..], grant(B, Role::Admin)),
+        (12, A, 2, &[11][..], grant(C, Role::Admin)),
+    ];
+    // The signed cutoff includes B's earlier admission of 8, even when that
+    // admission arrives after the demotion.
+    let operations = [
+        (13, B, 0, &[12][..], grant(8, Role::Writer)),
+        (14, B, 1, &[13][..], grant(9, Role::Reader)),
+        (15, C, 0, &[12][..], grant(B, Role::Admin)),
+        (
+            16,
+            A,
+            3,
+            &[12][..],
+            Op::Demote {
+                subject: key(B),
+                admission: id(11),
+                role: Role::Reader,
+                through: Some(0),
+                dependents: Vec::new(),
+            },
+        ),
+    ];
+    let baseline = prefix.clone();
+    for order in [[0, 1, 2, 3], [3, 2, 0, 1], [2, 0, 3, 1]] {
+        prefix.clone_from(&baseline);
+        prefix.extend(order.map(|index| operations[index].clone()));
+        let state = graph(&prefix).current();
+        assert_eq!(state.members[&key(B)].role, Role::Reader);
+        assert!(state.members.contains_key(&key(8)));
+        assert!(!state.members.contains_key(&key(9)));
+        assert!(state.valid.contains(&id(13)));
+        assert!(!state.valid.contains(&id(14)) && !state.valid.contains(&id(15)));
+    }
+}
+
+#[test]
 fn operations_up_to_the_cutoff_survive_a_revoke() {
     let mut g = graph(&[
         (10, A, 0, &[], create()),

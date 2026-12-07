@@ -198,6 +198,22 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 idem: idem.idem,
             })?,
         ),
+        ChannelCommand::Demote {
+            channel,
+            identity,
+            role,
+            previous,
+            idem,
+        } => written(
+            "Changed member role with",
+            session.call(Request::ChannelChangeMemberRole {
+                channel,
+                identity,
+                role: role.into(),
+                previous: Some(previous.into()),
+                idem: idem.idem,
+            })?,
+        ),
         ChannelCommand::RequestKeys { channel } => written(
             "Asked for the keys with",
             session.call(Request::ChannelRequestKeys { channel })?,

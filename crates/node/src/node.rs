@@ -46,7 +46,7 @@ mod versions;
 pub(crate) use attachments::attachment_digest;
 pub use attachments::{Attachment, AttachmentUpload};
 pub use leases::LeaseRequest;
-pub use membership::MemberAdmission;
+pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use quorum::QuorumLeaseRequest;
 pub use social::{Activity, ForwardMessage, Reaction, ReactionUpdate, Thread, ThreadWatch};
 pub use subchannels::SubchannelDraft;
@@ -71,6 +71,9 @@ pub enum Error {
     /// The node has no replica of the channel.
     #[error("unknown channel")]
     UnknownChannel,
+    /// The selected member no longer matches the requested role transition.
+    #[error("the member’s role or admission changed. Refresh the member list and try again.")]
+    MemberRoleChanged,
     /// The channel replica refused the entry.
     #[error("rejected: {0}")]
     Rejected(#[from] Reject),

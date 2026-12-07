@@ -16,6 +16,7 @@ use crate::theme::short;
 
 const CONVERSATION_LEFT: f32 = 300.0;
 
+mod administration;
 mod commands;
 mod fixture;
 use fixture::{Fixture, FixtureApi, Screen};
@@ -55,6 +56,68 @@ fn loopback_ticket(invite: &Invite) -> String {
         "fixture daemon has no direct address"
     );
     airc_daemon::text::invite(&token)
+}
+
+#[test]
+fn rail_controls_stay_separate_when_the_window_height_changes() {
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("owner");
+    let _daemon = fixture.start(&paths);
+    let mut screen = Screen::new(&paths);
+    screen.until("Connected");
+
+    let controls = [
+        "rail-home",
+        "rail-direct",
+        "rail-unread",
+        "rail-activity",
+        "rail-later",
+        panels::JOIN,
+        panels::CREATE_MENU,
+        panels::IDENTITY_BUTTON,
+    ];
+    let layout =
+        |screen: &Screen| controls.map(|id| screen.ctx.read_response(Id::unique(id)).unwrap());
+    let [width, height] = crate::settings::Window::MIN.size();
+    for height in [780.0, height] {
+        screen.size = egui::vec2(width, height);
+        screen.paint(Vec::new());
+        screen.paint(Vec::new());
+        let buttons = layout(&screen);
+        assert!(buttons.last().unwrap().rect.bottom() <= height);
+        for (id, button) in controls.into_iter().zip(&buttons) {
+            assert_eq!(button.rect, button.interact_rect, "{id} was clipped");
+        }
+        for pair in buttons.windows(2) {
+            assert!(pair[0].rect.bottom() <= pair[1].rect.top(), "{pair:?}");
+        }
+    }
+
+    // Zoom can leave the rail with fewer logical points than the native minimum.
+    screen.size.y = 300.0;
+    screen.paint(Vec::new());
+    screen.paint(Vec::new());
+    let [home, .., new, profile] = layout(&screen);
+    assert!(profile.rect.bottom() <= screen.size.y, "{profile:?}");
+    assert_ne!(new.interact_rect, new.rect, "expected the rail to overflow");
+    screen.paint(vec![
+        egui::Event::PointerMoved(home.rect.center()),
+        egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Unknown,
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -300.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    screen.wait_for("visible New button", |screen| {
+        let [.., new, after] = layout(screen);
+        assert_eq!(profile.rect, after.rect);
+        (new.rect == new.interact_rect && new.rect.bottom() <= after.rect.top()).then_some(())
+    });
+    screen.click_control(Id::unique(panels::CREATE_MENU));
+    screen.click("New channel");
+    screen.until("Create a channel");
 }
 
 #[test]
@@ -688,6 +751,11 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert!(screen.chat.app.drafts[&destination].image.is_none());
+    screen.until("build-report.png");
+    assert!(screen.ctx.data(|data| {
+        data.get_temp::<Id>(Id::unique(("patch-attachment-probe", &attached)))
+            .is_none()
+    }));
 
     screen.chat.open_thread(attached.clone(), true, None);
     screen.until("Reply in thread");
@@ -719,6 +787,10 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
                 item.attachments[0].name.as_deref(),
                 Some("thread-image.png")
             );
+            assert!(screen.ctx.data(|data| {
+                data.get_temp::<Id>(Id::unique(("patch-attachment-probe", &item.id)))
+                    .is_none()
+            }));
             assert!(screen.chat.app.timeline.item(&item.id).is_none());
             break;
         }
