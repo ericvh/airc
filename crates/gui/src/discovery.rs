@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use std::sync::Arc;
-
-use airc_daemon::api::{Channel, LaterItem, LaterList, MentionResults, SearchHit, SearchResults};
+use airc_daemon::api::{Channel, MentionResults, SearchHit, SearchResults};
 use egui::{
     Align2, Context, FontId, Id, Key, KeyboardShortcut, Modal, Modifiers, Rect, RichText, Role,
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
@@ -26,9 +24,6 @@ pub(crate) struct Finder {
     mentions: Option<MentionResults>,
     mention_rows: Vec<ResultRow>,
     mention_error: Option<String>,
-    later: Option<LaterList>,
-    later_rows: Vec<ResultRow>,
-    later_error: Option<String>,
 }
 
 /// What the finder shows.
@@ -37,49 +32,6 @@ enum View {
     #[default]
     Search,
     Mentions,
-    Later,
-}
-
-/// Whether a message is saved for later, and its reminder, as the last
-/// answer of the daemon told.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Saved {
-    /// When it reminds this identity, Unix milliseconds.
-    pub remind_ms: Option<u64>,
-    /// Whether the reminder time has passed.
-    pub due: bool,
-}
-
-impl Saved {
-    fn id() -> Id {
-        Id::unique("saved-for-later")
-    }
-
-    /// The saved state of `message`, if it is saved.
-    pub(crate) fn of(ctx: &Context, message: &str) -> Option<Self> {
-        ctx.data(|data| {
-            data.get_temp::<Arc<HashMap<String, Self>>>(Self::id())?
-                .get(message)
-                .copied()
-        })
-    }
-
-    fn store(ctx: &Context, list: &LaterList) {
-        let saved: HashMap<String, Self> = list
-            .items
-            .iter()
-            .map(|item| {
-                (
-                    item.message.clone(),
-                    Self {
-                        remind_ms: item.remind_ms,
-                        due: item.due,
-                    },
-                )
-            })
-            .collect();
-        ctx.data_mut(|data| data.insert_temp(Self::id(), Arc::new(saved)));
-    }
 }
 
 pub(crate) enum FinderAction {
@@ -114,56 +66,8 @@ impl Finder {
         self.jump_error = None;
     }
 
-    pub fn open_later(&mut self) {
-        self.open = true;
-        self.view = View::Later;
-        self.jump_error = None;
-    }
-
     pub fn showing_mentions(&self) -> bool {
         self.open && self.view == View::Mentions
-    }
-
-    pub fn showing_later(&self) -> bool {
-        self.open && self.view == View::Later
-    }
-
-    /// Reminders that are due.
-    pub fn due_reminders(&self) -> usize {
-        self.later.as_ref().map_or(0, |later| {
-            later.items.iter().filter(|item| item.due).count()
-        })
-    }
-
-    /// Takes the list of saved messages. True when it changed, and with it
-    /// what the timeline marks.
-    pub fn receive_later(
-        &mut self,
-        ctx: &Context,
-        result: Result<LaterList, String>,
-        channels: &[Channel],
-        dms: &HashMap<String, String>,
-    ) -> bool {
-        match result {
-            Ok(later) => {
-                self.later_error = None;
-                if self.later.as_ref() != Some(&later) {
-                    Saved::store(ctx, &later);
-                    self.later_rows = later
-                        .items
-                        .iter()
-                        .map(|item| ResultRow::from_later(item, channels, dms))
-                        .collect();
-                    self.later = Some(later);
-                    return true;
-                }
-                false
-            }
-            Err(error) => {
-                self.later_error = Some(error);
-                false
-            }
-        }
     }
 
     pub fn unread_mentions(&self) -> usize {
@@ -248,7 +152,6 @@ impl Finder {
             let title = match self.view {
                 View::Search => "Search messages",
                 View::Mentions => "Unread mentions",
-                View::Later => "Later",
             };
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).strong().size(19.0));
@@ -267,7 +170,6 @@ impl Finder {
             .or_else(|| match self.view {
                 View::Search => self.search_content(ui, ctx, jumping),
                 View::Mentions => self.mention_content(ui, ctx, jumping),
-                View::Later => self.later_content(ui, ctx, jumping),
             })
         });
         let close = modal.should_close();
@@ -291,27 +193,6 @@ impl Finder {
             }
             show_rows(ui, ctx, "mention-results", &self.mention_rows)
         } else if self.mention_error.is_none() {
-            ui.spinner();
-            None
-        } else {
-            None
-        }
-    }
-
-    fn later_content(&self, ui: &mut Ui, ctx: &Context, jumping: bool) -> Option<FinderAction> {
-        ui.add_space(7.0);
-        self.jump_status(ui, jumping);
-        if let Some(error) = &self.later_error {
-            ui.label(RichText::new(error).color(ERROR));
-        }
-        if let Some(later) = &self.later {
-            if later.items.is_empty() {
-                ui.label(caption(
-                    "Nothing saved. Use More actions on a message to save it or to set a reminder.",
-                ));
-            }
-            show_rows(ui, ctx, "later-results", &self.later_rows)
-        } else if self.later_error.is_none() {
             ui.spinner();
             None
         } else {
@@ -390,33 +271,6 @@ impl Finder {
 }
 
 impl ResultRow {
-    fn from_later(item: &LaterItem, channels: &[Channel], dms: &HashMap<String, String>) -> Self {
-        let path = item
-            .entry
-            .as_ref()
-            .and_then(|entry| entry.sub.as_deref())
-            .map(short);
-        let timestamp = match item.remind_ms {
-            Some(_) if item.due => "Reminder due".to_owned(),
-            Some(at) => format!("Remind {}", local_time(at)),
-            None => format!("Saved {}", local_time(item.saved_ms)),
-        };
-        Self {
-            location: location(channels, dms, &item.channel, path),
-            timestamp,
-            target: Target {
-                channel: item.channel.clone(),
-                message: item.message.clone(),
-                fetch: false,
-                notice: None,
-            },
-            preview: item.entry.as_ref().map_or_else(
-                || "Not held: the channel was left or the message removed".to_owned(),
-                |entry| literal(&entry.text, false),
-            ),
-        }
-    }
-
     fn from_hit(
         hit: &SearchHit,
         channels: &[Channel],
@@ -436,18 +290,6 @@ impl ResultRow {
             preview: literal(&hit.preview, false),
         }
     }
-}
-
-/// A time by the local clock, as a reminder is chosen.
-fn local_time(ms: u64) -> String {
-    theme::timestamp(ms).map_or_else(
-        || format!("{ms} ms"),
-        |at| {
-            at.to_zoned_datetime(jiff::tz::TimeZone::system())
-                .strftime("%b %d, %H:%M")
-                .to_string()
-        },
-    )
 }
 
 fn show_rows(
@@ -510,7 +352,7 @@ fn paint_line(ui: &Ui, pos: egui::Pos2, width: f32, text: &str) {
     ui.painter().galley(pos, galley, TEXT);
 }
 
-fn location(
+pub(crate) fn location(
     channels: &[Channel],
     dms: &HashMap<String, String>,
     channel: &str,
@@ -523,7 +365,13 @@ fn location(
             channels
                 .iter()
                 .find(|item| item.channel == channel)
-                .map(panels::title)
+                .map(|item| {
+                    if item.kind == "group" {
+                        format!("#{}", panels::title(item))
+                    } else {
+                        panels::title(item)
+                    }
+                })
         })
         .unwrap_or_else(|| short(channel).to_owned());
     if let Some(sub) = sub {

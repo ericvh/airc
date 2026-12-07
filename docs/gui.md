@@ -219,11 +219,15 @@ reads versions other than its own. `daemon.yaml` has no such rule.
   original is kept for the session.
 - A saved message is tinted and says so on a line above it: **Saved for
   later**, **Reminder** with its time, or **Reminder due**.
-- **Later** in the rail lists the saved messages: due reminders first, then
-  reminders to come, then the rest. Its badge counts the due reminders. A
-  row opens the message in its conversation. The list is read every 30
-  seconds and on every change, so a reminder can show as due up to 30
-  seconds late.
+- **Later** in the rail shows the saved messages in the left pane, in place
+  of the conversation list, until **Home**, **DMs**, or **Unread** is
+  chosen: due reminders first, then reminders to come, then the rest. Each
+  row names the conversation, the reminder or the time it was saved, the
+  author, and the first two lines of the text. A row opens the message in
+  its conversation; **Done**, shown while the pointer is on the row, takes
+  it off the list. The rail's badge counts the due reminders. The list is
+  read every 30 seconds and on every change, so a reminder can show as due
+  up to 30 seconds late.
 - Use **Reply in thread** or the reply count beneath a message to open the side
   panel. Participant icons show up to four recent reply authors. Search and
   mentions open the thread directly when the matching message is a reply.

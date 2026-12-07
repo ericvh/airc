@@ -17,6 +17,7 @@ use crate::dialog::{Content, Dialog, DialogAction, ForwardForm, InviteForm, Retr
 use crate::discovery::{Finder, FinderAction};
 use crate::icons::Icon;
 use crate::identifiers;
+use crate::later::LaterAction;
 use crate::message;
 use crate::panels::{self, InfoAction, Inspector, NavAction, RailAction, Scope, Sidebar};
 use crate::people::{self, People};
@@ -93,6 +94,7 @@ struct App {
     modal: Option<Dialog>,
     pending_write: Option<PendingWrite>,
     finder: Finder,
+    later: crate::later::Later,
     pending_jump: Option<u64>,
     pending_ack: Option<(Stream, u64)>,
     ack_retry: Option<Instant>,
@@ -359,16 +361,13 @@ impl Chat {
             .show(ui, |ui| {
                 if let Some(action) = panels::rail(
                     ui,
-                    self.app.scope,
+                    (!self.app.later.open).then_some(self.app.scope),
                     self.app.sidebar.unread(),
                     (
                         self.app.finder.showing_mentions(),
                         self.app.finder.unread_mentions(),
                     ),
-                    (
-                        self.app.finder.showing_later(),
-                        self.app.finder.due_reminders(),
-                    ),
+                    (self.app.later.open, self.app.later.due()),
                     self.app.online,
                     self.app.workspace.as_ref().map(|workspace| {
                         (
@@ -389,6 +388,23 @@ impl Chat {
             .resizable(false)
             .frame(theme::panel(SIDEBAR, 10, 13))
             .show(ui, |ui| {
+                if self.app.later.open {
+                    ui.label(RichText::new("Later").strong().size(18.0));
+                    ui.add_space(10.0);
+                    let labels = crate::later::Labels {
+                        channels: self
+                            .app
+                            .workspace
+                            .as_ref()
+                            .map_or(&[][..], |workspace| workspace.channels.as_slice()),
+                        dms: &self.app.dm_labels,
+                        names: &self.app.names,
+                    };
+                    if let Some(action) = self.app.later.show(ui, &labels) {
+                        actions.push(Action::Later(action));
+                    }
+                    return;
+                }
                 panels::sidebar_title(ui, self.app.scope);
                 if panels::filter_field(
                     ui,
@@ -763,15 +779,10 @@ impl Chat {
             }
             Event::Later(result) => {
                 self.later_poll.busy = false;
-                let changed = self.app.finder.receive_later(
-                    &self.ctx,
-                    result.map_err(|error| error_text(&error)),
-                    self.app
-                        .workspace
-                        .as_ref()
-                        .map_or(&[][..], |workspace| workspace.channels.as_slice()),
-                    &self.app.dm_labels,
-                );
+                let changed = self
+                    .app
+                    .later
+                    .receive(&self.ctx, result.map_err(|error| error_text(&error)));
                 if changed {
                     self.app.timeline.names_changed();
                     if let Some(thread) = &mut self.app.thread {
@@ -1152,6 +1163,7 @@ impl Chat {
     fn act(&mut self, action: Action) {
         match action {
             Action::Rail(RailAction::Scope(scope)) => {
+                self.app.later.open = false;
                 if scope != self.app.scope {
                     self.app.scope = scope;
                     self.app.filter.clear();
@@ -1164,9 +1176,19 @@ impl Chat {
                 self.mentions_poll.invalidate();
             }
             Action::Rail(RailAction::Later) => {
-                self.app.finder.open_later();
+                self.app.later.open = true;
                 self.later_poll.invalidate();
             }
+            Action::Later(LaterAction::Open(target)) => self.jump(target),
+            Action::Later(LaterAction::Done(target)) => self.begin_write(
+                Request::MessageSave {
+                    channel: target.channel,
+                    message: target.message,
+                    remind_ms: None,
+                    remove: true,
+                },
+                PendingWrite::Later,
+            ),
             Action::Rail(RailAction::Identity) => {
                 if let Some(workspace) = &self.app.workspace {
                     let tab = if workspace.profile.card.is_none() {
@@ -2368,6 +2390,7 @@ enum Action {
     Person(PersonAction),
     OpenSearch,
     Finder(FinderAction),
+    Later(LaterAction),
     Earlier,
     Newer,
     Latest,

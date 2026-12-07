@@ -58,9 +58,11 @@ pub(crate) enum RailAction {
     Later,
 }
 
+/// The navigation rail. `scope` is the list the left pane shows, `None`
+/// while it shows Later.
 pub(crate) fn rail(
     ui: &mut Ui,
-    scope: Scope,
+    scope: Option<Scope>,
     unread: usize,
     mentions: (bool, usize),
     later: (bool, usize),
@@ -79,7 +81,7 @@ pub(crate) fn rail(
             (Scope::Unread, Icon::Unread, "Unread", "rail-unread", unread),
         ] {
             if icon
-                .destination(ui, Id::unique(id), label, scope == view, badge)
+                .destination(ui, Id::unique(id), label, scope == Some(view), badge)
                 .clicked()
             {
                 action = Some(RailAction::Scope(view));

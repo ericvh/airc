@@ -591,7 +591,7 @@ impl Row {
             .forwarded
             .as_ref()
             .map(|original| Quote::layout(ui, original, text_width, &typography));
-        let saved = crate::discovery::Saved::of(ui.ctx(), &message.id).map(|saved| {
+        let saved = crate::later::Saved::of(ui.ctx(), &message.id).map(|saved| {
             let (text, color) = match saved.remind_ms {
                 Some(_) if saved.due => ("Reminder due".to_owned(), WARNING),
                 Some(at) => (
@@ -748,13 +748,6 @@ impl Row {
                 typography.above_group()
             };
         let left = rect.left() + TEXT_LEFT;
-        // A saved message says so on a line of its own, above its author.
-        if let Some((label, color)) = &self.saved {
-            let middle = top + label.size().y / 2.0;
-            Icon::Bookmark.paint(ui.painter(), pos2(left - 14.0, middle), 13.0, *color);
-            ui.painter().galley(pos2(left, top), label.clone(), *color);
-            top += SAVED_HEIGHT;
-        }
         let card = matches!(self.presentation.style, RowStyle::Card);
         let event = matches!(self.presentation.style, RowStyle::Event);
 
@@ -779,6 +772,13 @@ impl Row {
                 );
                 ui.painter().rect_filled(marker, 1.0, MESSAGE_MARK);
             }
+        }
+        // Over the background: a saved message says so on a line of its own, above its author.
+        if let Some((label, color)) = &self.saved {
+            let middle = top + label.size().y / 2.0;
+            Icon::Bookmark.paint(ui.painter(), pos2(left - 14.0, middle), 13.0, *color);
+            ui.painter().galley(pos2(left, top), label.clone(), *color);
+            top += SAVED_HEIGHT;
         }
 
         let mut direct = false;
@@ -1076,7 +1076,7 @@ impl Row {
                         watch: content && can.watch,
                         copy: content,
                         watched,
-                        saved: crate::discovery::Saved::of(ui.ctx(), &message.id),
+                        saved: crate::later::Saved::of(ui.ctx(), &message.id),
                     },
                 )
             })
@@ -1261,7 +1261,7 @@ struct Menu {
     /// Whether its thread is watched.
     watched: bool,
     /// Whether it is saved for later, and its reminder.
-    saved: Option<crate::discovery::Saved>,
+    saved: Option<crate::later::Saved>,
 }
 
 /// The items of a message's menu of actions, and the one chosen.
@@ -1545,8 +1545,8 @@ mod tests {
             due,
             entry: None,
         };
-        let mut finder = crate::discovery::Finder::default();
-        assert!(finder.receive_later(
+        let mut later = crate::later::Later::default();
+        assert!(later.receive(
             &ctx,
             Ok(LaterList {
                 items: vec![
@@ -1555,8 +1555,6 @@ mod tests {
                 ],
                 more: false,
             }),
-            &[],
-            &HashMap::new(),
         ));
         let layout = |id: &str| {
             let mut out = None;
