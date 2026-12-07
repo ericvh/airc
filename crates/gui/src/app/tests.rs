@@ -689,6 +689,11 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert!(screen.chat.app.drafts[&destination].image.is_none());
+    screen.until("build-report.png");
+    assert!(screen.ctx.data(|data| {
+        data.get_temp::<Id>(Id::unique(("patch-attachment-probe", &attached)))
+            .is_none()
+    }));
 
     screen.chat.open_thread(attached.clone(), true, None);
     screen.until("Reply in thread");
@@ -720,6 +725,10 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
                 item.attachments[0].name.as_deref(),
                 Some("thread-image.png")
             );
+            assert!(screen.ctx.data(|data| {
+                data.get_temp::<Id>(Id::unique(("patch-attachment-probe", &item.id)))
+                    .is_none()
+            }));
             assert!(screen.chat.app.timeline.item(&item.id).is_none());
             break;
         }

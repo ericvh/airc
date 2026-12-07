@@ -235,8 +235,9 @@ The client checks `gui.yaml` before opening its window.
   picker. The dialog shows hunk ranges, old and new line numbers, shaded rows
   for additions and deletions, and code colouring for supported file extensions. The
   line-number columns fit the numbers shown in each view.
-  **Patch…** on an attachment reads the verified file and recognizes
-  unified diffs by content up to 4 MiB. Any author, date, and subject
+  **Patch…** is available for non-image attachments up to 4 MiB. It
+  reads the verified file and recognizes unified diffs by content.
+  Any author, date, and subject
   displayed in the preview come from the patch metadata. Use
   `airc message download` for the complete file when it exceeds the
   viewer’s file or line budget.

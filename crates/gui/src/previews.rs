@@ -551,6 +551,7 @@ struct Item {
     title: std::sync::Arc<Galley>,
     image_height: f32,
     max_image_height: f32,
+    patch_width: f32,
 }
 
 fn preview_width(width: f32) -> f32 {
@@ -587,20 +588,22 @@ impl Layout {
                     .unwrap_or_else(|| theme::short(&attachment.blob));
                 let mut label =
                     identifiers::label(&theme::literal(name, false), 12.5, theme::MUTED);
-                let action_width = if attachment.size <= crate::patch::MAX_BYTES as u64 {
-                    62.0
-                } else {
-                    0.0
-                };
-                label.wrap.max_width = (width - 14.0 - action_width).max(18.0);
+                let image_height = placeholder_height(attachment, width);
+                let patch_width =
+                    if image_height == 0.0 && attachment.size <= crate::patch::MAX_BYTES as u64 {
+                        62.0
+                    } else {
+                        0.0
+                    };
+                label.wrap.max_width = (width - 14.0 - patch_width).max(18.0);
                 label.wrap.max_rows = 1;
                 label.wrap.break_anywhere = true;
-                let image_height = placeholder_height(attachment, width);
                 height += HEADER + image_height + GAP;
                 Item {
                     title: ui.painter().layout_job(label),
                     image_height,
                     max_image_height: image_height,
+                    patch_width,
                 }
             })
             .collect();
@@ -652,10 +655,10 @@ impl Layout {
             if header.intersects(ui.clip_rect()) {
                 ui.painter()
                     .galley(origin + vec2(2.0, 4.0), slot.title.clone(), theme::MUTED);
-                if attachment.size <= crate::patch::MAX_BYTES as u64 {
+                if slot.patch_width > 0.0 {
                     let button = Rect::from_min_size(
-                        header.right_top() - vec2(62.0, 0.0),
-                        vec2(62.0, HEADER),
+                        header.right_top() - vec2(slot.patch_width, 0.0),
+                        vec2(slot.patch_width, HEADER),
                     );
                     let response = ui.interact(
                         button,
