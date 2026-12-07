@@ -416,8 +416,18 @@ impl Row {
                         && details::membership_subject(&message.text)
                             .is_some_and(|(_, id)| changed(id))
                 };
-                self.stale.activity |= activity
-                    .is_some_and(|activity| activity.participants.iter().any(|id| changed(id)));
+                self.stale.activity |= activity.is_some_and(|activity| {
+                    activity
+                        .participants
+                        .iter()
+                        .chain(
+                            activity
+                                .reactions
+                                .iter()
+                                .flat_map(|reaction| &reaction.reactors),
+                        )
+                        .any(|id| changed(id))
+                });
             }
             LayoutUpdate::Clock => self.stale.header = true,
             LayoutUpdate::Original(key) => {

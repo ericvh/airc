@@ -364,6 +364,12 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     let remaining = [api::EmojiReaction {
         emoji: "👍".to_owned(),
         count: 1,
+        reactors: vec![
+            owner_api
+                .call_as::<Status>(&Request::Status)
+                .unwrap()
+                .identity,
+        ],
         mine: true,
     }];
     screen.wait_for("only the thumbs-up reaction remains", |_| {
@@ -936,7 +942,7 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
         daemon.directory == second.dir && daemon.identity == second_status.identity
     }));
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    screen.click("Connections");
+    screen.click("Local daemons");
     screen.click("Path to an AiRC state directory");
     screen.input(second.dir.to_str().unwrap());
     screen.click("Connect");
@@ -1003,7 +1009,7 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     );
 
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    screen.click("Connections");
+    screen.click("Local daemons");
     let home = first.dir.display().to_string();
     let row = screen.wait_for_label(&home, |label, _| {
         label == home
@@ -1173,17 +1179,19 @@ fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
     let show_direct_peers = |screen: &mut Screen| {
         screen.until("Connected");
         screen.click_control(Id::unique(panels::DAEMON_STATUS));
-        screen.click("Connections");
-        screen.click("Direct peers");
+        screen.click("Peers");
+        screen.until("Peer connections");
     };
     let mut sender = Screen::new(&first);
     let [width, height] = crate::settings::Window::MIN.size();
     sender.size = egui::vec2(width, height);
     show_direct_peers(&mut sender);
+    sender.click("Add peer…");
     sender.click("Copy address");
-    let copied = sender.copied_text.as_deref().unwrap();
+    let copied = sender.copied_text.clone().unwrap();
+    sender.click("Back to peers");
     let original = airc_daemon::text::parse_peer_addr(&first_status.addr).unwrap();
-    let mut address = airc_daemon::text::parse_peer_addr(copied).unwrap();
+    let mut address = airc_daemon::text::parse_peer_addr(&copied).unwrap();
     assert_eq!(address.peer, original.peer);
     assert_eq!(address.direct, original.direct);
     assert!(!address.direct.is_empty());
@@ -1196,6 +1204,7 @@ fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
     receiver.size = sender.size;
     let initial_settings = Daemon::load(&second).unwrap();
     show_direct_peers(&mut receiver);
+    receiver.click("Add peer…");
     receiver.click("Paste peer address");
     receiver.input(&airc_daemon::text::peer_addr(&address));
     receiver.click("Add peer");
@@ -1218,11 +1227,34 @@ fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
     );
 
     assert_eq!(Daemon::load(&second).unwrap(), initial_settings);
-    receiver.until("Direct paths and relays");
+    receiver.until("1 connected");
+    let release = format!("AiRC {}", airc_proto::BUILD_VERSION);
+    receiver.until(&release);
+    sender.until(&release);
+    #[cfg(unix)]
+    {
+        let bounds = |screen: &Screen| {
+            screen
+                .ctx
+                .memory(|memory| memory.area_rect(Id::unique("daemon-window")))
+                .unwrap()
+        };
+        let before = bounds(&receiver);
+        receiver.click("SSH");
+        receiver.until("Saved SSH connections");
+        assert_eq!(bounds(&receiver), before);
+        receiver.click("Peers");
+        receiver.until(&release);
+        assert_eq!(bounds(&receiver), before);
+        let add = receiver.wait_for_label("Add peer…", |label, _| label == "Add peer…");
+        let peer = receiver.wait_for_label(&release, |label, _| label.contains(&release));
+        assert!(add.y < peer.y);
+    }
 
     // A DNS draft stays unsaved, and edits another process saved while this
     // window was open survive the direct-only shortcut.
     receiver.click("Network");
+    receiver.until("Direct paths and relays");
     receiver.click("Custom");
     receiver.click("One https:// URL per line");
     receiver.paint(vec![egui::Event::Paste(
@@ -1238,7 +1270,6 @@ fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
     receiver.until("No DNS zone");
     receiver.click("No DNS zone");
     receiver.input("draft.example");
-    receiver.click("Connections");
     let other_settings = Daemon {
         discover_lan: true,
         share_known_peers: true,
@@ -1249,7 +1280,6 @@ fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
     receiver.click("Save direct-only mode");
     receiver.until("Direct-only mode saved. Restart the daemon to apply it.");
     receiver.wait_for_label("Direct only", |label, _| label == "Direct only");
-    receiver.until("Paste peer address");
     let expected = Daemon {
         relays: Relays::Disabled,
         direct: true,
@@ -1257,7 +1287,6 @@ fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
     };
     assert_eq!(Daemon::load(&second).unwrap(), expected);
 
-    receiver.click("Network");
     receiver.until("draft.example");
     receiver.click("Save changes");
     receiver.until("Saved. The daemon reads it at its next start.");
@@ -1270,9 +1299,56 @@ fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
     );
 }
 
+#[test]
+fn version_warning_opens_the_endpoint_in_peer_connections() {
+    use airc_net::iroh::{Config, Relays, Transport};
+    use airc_proto::WIRE_VERSION;
+
+    let fixture = Fixture::new(2);
+    let paths = fixture.state("version-warning");
+    let daemon = fixture.start(&paths);
+    let status: Status = daemon.call_as(&Request::Status).unwrap();
+    let address = airc_daemon::text::parse_peer_addr(&status.addr).unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let peer = runtime
+        .block_on(Transport::bind(Config {
+            relays: Relays::Disabled,
+            loopback: true,
+            ..Config::default()
+        }))
+        .unwrap();
+    peer.add_peer(&address).unwrap();
+    let saved: api::Peer = daemon
+        .call_as(&Request::PeerAdd {
+            addr: airc_daemon::text::peer_addr(&peer.addr()),
+        })
+        .unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            peer.send(&address.peer, &[WIRE_VERSION - 1, 0, 0, 0, 1]),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    });
+
+    let mut screen = Screen::new(&paths);
+    screen.click("A peer needs to update AiRC");
+    screen.until("Peer connections");
+    screen.until(short(&saved.peer));
+    screen.until("Peer needs an update");
+    screen.until(&format!("Sync {} on peer", WIRE_VERSION - 1));
+    runtime.block_on(peer.close());
+}
+
 #[cfg(unix)]
 #[test]
-fn only_the_daemon_table_scrolls_in_a_small_connections_window() {
+fn only_the_ssh_table_scrolls_in_a_small_daemon_window() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");
     let _daemon = fixture.start(&paths);
@@ -1293,12 +1369,11 @@ fn only_the_daemon_table_scrolls_in_a_small_connections_window() {
     screen.size = egui::vec2(width, height);
     screen.until("Connected");
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    screen.click("Connections");
     screen.click("SSH");
     let body = screen.wait_for_label("SSH workstation 01", |label, _| {
         label == "SSH workstation 01"
     });
-    let header = screen.wait_for_label("Connections", |label, _| label == "Connections");
+    let header = screen.wait_for_label("Peers", |label, _| label == "Peers");
     let add = screen.wait_for_label("Add SSH connection…", |label, _| {
         label == "Add SSH connection…"
     });
@@ -1329,7 +1404,7 @@ fn only_the_daemon_table_scrolls_in_a_small_connections_window() {
         (add.y - add_after.y).abs() <= 1.0,
         "the add action scrolled with the table"
     );
-    let after = screen.wait_for_label("Connections", |label, _| label == "Connections");
+    let after = screen.wait_for_label("Peers", |label, _| label == "Peers");
     assert!(
         (header.y - after.y).abs() <= 1.0,
         "the header scrolled with the table"

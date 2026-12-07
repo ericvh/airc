@@ -5,7 +5,7 @@ use egui::{Align, Context, Id, Layout, Panel, RichText, Ui};
 
 use crate::attachment::Destination;
 use crate::composer;
-use crate::daemon::{Anchor, Detail, Stream};
+use crate::daemon::{Anchor, Detail, Endpoint, Stream};
 use crate::dialog::{Content, GrantForm, InviteForm, SubEdit};
 use crate::icons::Icon;
 use crate::identifiers;
@@ -48,7 +48,7 @@ impl Chat {
                         .link(RichText::new(notice.update_message()).color(WARNING))
                         .clicked()
                     {
-                        actions.push(Action::Daemon);
+                        actions.push(Action::PeerVersions);
                     }
                 });
         }
@@ -152,6 +152,11 @@ impl Chat {
             let local = self.remote.is_none().then_some(&self.paths);
             let alternatives = self.connections.alternatives(local);
             let choices = Choices {
+                endpoint: self
+                    .remote
+                    .as_ref()
+                    .map(|tunnel| tunnel.endpoint.clone())
+                    .unwrap_or_else(|| Endpoint::local(self.paths.clone())),
                 alternatives: &alternatives,
                 ssh: &self.connections.ssh,
                 pending_write: pending,
@@ -313,11 +318,11 @@ impl Chat {
                     self.app.rebuild_sidebar();
                 }
                 ui.add_space(11.0);
-                if let Some(action) = self.app.sidebar.show(
-                    ui,
-                    self.app.stream.as_ref(),
-                    !self.app.filter.trim().is_empty(),
-                ) {
+                if let Some(action) =
+                    self.app
+                        .sidebar
+                        .show(ui, self.app.stream.as_ref(), self.app.online)
+                {
                     actions.push(Action::Navigation(action));
                 }
             });

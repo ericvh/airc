@@ -34,6 +34,9 @@ pub struct Status {
     pub connected: usize,
     /// Number of tracked channels.
     pub channels: usize,
+    /// The version of the running daemon, when it reports its build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<PeerRelease>,
     /// Recent incompatible versions observed from known endpoints.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub version_notices: Vec<PeerVersion>,
@@ -109,6 +112,47 @@ pub struct Peer {
     /// TLS group negotiated on peer QUIC, when connected and reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_exchange: Option<String>,
+    /// The versions recently advertised by this endpoint, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<PeerRelease>,
+    /// Sync version recently observed in this endpoint's traffic or notices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_sync: Option<u8>,
+    /// Recent incompatible versions observed from this endpoint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub version_notices: Vec<PeerVersion>,
+}
+
+/// Release and protocol versions reported by a peer daemon.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PeerRelease {
+    /// AiRC build version, including commit metadata when available.
+    pub version: String,
+    /// Sync version the peer sends.
+    pub sync: u8,
+    /// Highest envelope version the peer reads.
+    pub envelope: u8,
+}
+
+impl PeerRelease {
+    /// Identifies the running daemon build and its protocol versions.
+    pub fn local() -> Self {
+        Self {
+            version: airc_proto::BUILD_VERSION.into(),
+            sync: airc_proto::WIRE_VERSION,
+            envelope: airc_proto::MAX_ENVELOPE_VERSION,
+        }
+    }
+}
+
+impl From<&airc_proto::PeerRelease> for PeerRelease {
+    fn from(value: &airc_proto::PeerRelease) -> Self {
+        Self {
+            version: value.version.clone(),
+            sync: value.sync,
+            envelope: value.envelope,
+        }
+    }
 }
 
 /// A direct address supplied by an endpoint that shares its known peers.

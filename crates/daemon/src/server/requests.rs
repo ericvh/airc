@@ -211,27 +211,8 @@ impl Shared {
         let (connected, channels, version_notices) = if let Some(sub) = &sub {
             (0, usize::from(sub.member), Vec::new())
         } else {
-            let notices = core
-                .node
-                .version_observations()
-                .map(|(peer, kind, notice)| {
-                    let (layer, supported) = match kind {
-                        airc_node::VersionKind::Sync => {
-                            (api::VersionLayer::Sync, airc_proto::WIRE_VERSION)
-                        }
-                        airc_node::VersionKind::Envelope => (
-                            api::VersionLayer::Envelope,
-                            airc_proto::MAX_ENVELOPE_VERSION,
-                        ),
-                    };
-                    api::PeerVersion {
-                        peer: text::peer(peer),
-                        layer,
-                        version: notice.version,
-                        supported,
-                        count: notice.count,
-                    }
-                })
+            let notices = super::peers::version_notices(&core)
+                .map(|(_, notice)| notice)
                 .collect();
             (
                 self.transport.connected().len(),
@@ -251,6 +232,7 @@ impl Shared {
             relays: addr.relays,
             connected,
             channels,
+            release: Some(api::PeerRelease::local()),
             version_notices,
             sub,
         })

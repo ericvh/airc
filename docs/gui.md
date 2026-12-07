@@ -6,8 +6,8 @@ Run `cargo run -p airc-gui -- --state-dir DIR` with an initialized, running
 daemon built from the same revision. Without `--state-dir`, the GUI uses the daemon's
 [normal state directory](daemon.md). It retries the local socket automatically.
 The toolbar's status button reads **Connected** or **Offline**. It opens the
-[daemon window](#daemon-window) and retries the socket. Its **Connections**
-tab switches the workspace to another local daemon or a saved SSH target.
+[daemon window](#daemon-window) and retries the socket. **Peers** lists network
+endpoints. **Local daemons** and **SSH** switch the workspace to another daemon.
 On macOS the window has no title bar: its controls sit at the toolbar's left
 edge, and dragging or double-clicking the empty toolbar moves or zooms the
 window.
@@ -106,6 +106,11 @@ The client checks `gui.yaml` before opening its window.
 
 - The navigation rail switches the conversation list between **Home**, **DMs**,
   and **Unread**. Switching lists keeps the open conversation in view.
+- Hover over the **Channels** section heading or move keyboard focus to it
+  to reveal **New channel**, **Filter conversations**, and **Channel options**.
+  The options menu includes **Join a channel**. Click the heading to collapse
+  or expand the channel list. Filtering temporarily shows matching channels
+  in a collapsed section.
 - Group operators can invite an ordinary member from admission and manage
   sub-channels from the channel menu. The member list labels the operator
   role and exposes removal for members within the operator's authority.
@@ -302,15 +307,18 @@ The client checks `gui.yaml` before opening its window.
   read every 30 seconds and on every change, so a reminder can show as due
   up to 30 seconds late.
 - Use **Reply in thread** or the reply count beneath a message to open the side
-  panel. Participant icons show up to four recent reply authors. Search and
-  activity rows open the thread directly when the matching message is a reply.
+  panel. Participant icons show up to four recent reply authors. Hover over
+  the reply row to reveal its outline, the last reply time, and a chevron.
+  Search and activity rows open the thread directly when the matching message
+  is a reply.
 - **Message details** shows the entry above its identifiers. Use the copy
   controls for full values or select **Show full IDs** to read them in place.
 - **Add emoji reaction** opens the emoji browser. Browse by category, search by
   name, or paste one emoji into the search field. Enter selects the first search
   result. The browser keeps recent picks for the current desktop session. Select
-  a reaction beneath a message to add or remove your reaction. Counts are per
-  signing identity.
+  a reaction beneath a message to add or remove your reaction. Hover over it
+  for a larger emoji, its name, and up to four identities that reacted. The
+  card counts the remaining reactors. Counts are per signing identity.
 - The composer toolbar inserts minimal Markdown for emphasis, headings,
   lists, quotes, links, and code. A rendered link shows its destination
   as literal text beside its label. Use **Attach an image** to choose one image up to 4 MiB. The composer
@@ -328,6 +336,9 @@ The client checks `gui.yaml` before opening its window.
   The larger texture is at most 4096 pixels a side, subject to the graphics
   device's limit.
 - Signed image attachments preview inline in the timeline and in threads.
+  Click the filename or its arrow to hide or show the preview. The arrow
+  points down when expanded and right when collapsed. AiRC remembers the
+  choice for each attachment during the session.
   The renderer supports PNG, JPEG, GIF, WebP, BMP, ICO, and TIFF thumbnails.
   Animated image previews show their first frame.
 - Inline and viewer textures share a session-local memory cache. It retains
@@ -398,13 +409,16 @@ with it show it. It is read again when the daemon reports a change.
 ## Daemon window
 
 An incompatible version seen from a known peer displays an update notice
-under the toolbar. Click it to open the daemon window and inspect the
-endpoint and version it sent. [Version notices](protocol.md#version-notices)
+under the toolbar. Click it to open **Daemon → Peers** and see which
+endpoint or local daemon needs to update. [Version notices](protocol.md#version-notices)
 
 The window shows the running daemon, runs it as a service, edits its network
 settings, and sets up a state directory that has no identity. It opens from
 the toolbar's status button, and by itself at launch when the state directory
 holds no `keys.json`.
+
+The daemon window sizes itself to the available viewport and keeps that size
+across sections. Long lists and settings scroll inside the window.
 
 - The service and the setup are verbs of the `airc` command, run as a child
   process with `--json --no-input`, and with `--state-dir` when the client
@@ -422,21 +436,24 @@ holds no `keys.json`.
   `airc` beside the client's executable, else `~/.local/bin/airc`, else the
   first on `$PATH`, `~/.cargo/bin`, `/opt/homebrew/bin`, and
   `/usr/local/bin`.
-- **Connections** keeps the current target, navigation, and forms visible.
+- **Peers** shows the active daemon's connected and saved endpoints. Recent
+  update warnings appear first, including warnings from endpoints that
+  disconnected. Rows show endpoint IDs and their saved direct addresses when
+  available. The list shows advertised builds and protocol versions. For peers
+  without a release advertisement, it shows the sync version observed in
+  traffic when available. **Status** shows the selected daemon's build.
   The **Local daemons** and **SSH** tables scroll when they outgrow their
   space. **Local daemons** lists daemons that answer a local status check. Use **Refresh**
   to check again. The launcher directory and recent selections are also
   available. Enter an initialized state directory or use **Choose folder…**
   to connect directly. [Local discovery](daemon.md#local-daemon-discovery)
-- **Direct peers** exchanges addresses with another daemon on the same LAN
-  or VPN. Use **Copy address** on either daemon, then paste it and choose
-  **Add peer** on the other. This saves the peer's direct routes and starts
-  syncing. **Relay settings** shows the local daemon's saved mode. **Save
-  direct-only mode** enables direct paths and disables relays for that daemon
-  without changing its discovery settings. Apply direct-only mode on both
-  daemons by saving and restarting them. A running macOS login service can
-  be restarted from this page. Launch options can override the saved mode.
-  For an SSH connection, manage relay settings on the remote host.
+- **Add peer…** stays above the peer list and opens the pairing form. Use
+  **Copy address** on either daemon, then paste it and choose **Add peer** on
+  the other. This saves the peer's direct routes and starts syncing.
+  **Network** shows the saved routing mode and has the **Save direct-only
+  mode** shortcut, which keeps discovery settings. Apply direct-only mode on
+  both daemons by saving and restarting them. Launch options can override the
+  saved mode. For an SSH connection, manage relay settings on the remote host.
 - On macOS and Linux, **SSH** shows saved connections. **Add SSH connection…**
   takes a name, an OpenSSH host
   alias or `user@host`, an absolute remote `daemon.sock` path, and the complete

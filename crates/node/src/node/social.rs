@@ -17,6 +17,8 @@ pub struct Activity {
     pub root: Option<MsgId>,
     /// Number of readable replies to a thread root.
     pub replies: usize,
+    /// Latest timestamp among readable replies.
+    pub last_reply_ms: Option<u64>,
     /// Up to four recent, distinct reply authors.
     pub participants: Vec<PublicKey>,
     /// Emoji with at least one active reaction.
@@ -35,6 +37,8 @@ pub struct Reaction {
     pub emoji: String,
     /// Distinct signing identities with an active reaction.
     pub count: usize,
+    /// Up to four identities with an active reaction.
+    pub reactors: Vec<PublicKey>,
     /// Whether the local reader is one of those identities.
     pub mine: bool,
 }

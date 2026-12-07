@@ -688,6 +688,11 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                     shared.rejoin(&mut core);
                     sweep_helpers = true;
                 }
+                if ticks.is_multiple_of(SYNC_EVERY * 3) {
+                    for peer in shared.transport.connected() {
+                        core.node.announce_release(&peer);
+                    }
+                }
                 if ticks.is_multiple_of(profile::PUBLISH_EVERY) {
                     shared.publish_profile(&mut core, true);
                 }

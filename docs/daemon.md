@@ -670,12 +670,21 @@ wait. The bound stream also closes at removal or expiry. Renewal extends a
 live stream along with the admission. A bound request line is limited to 9 MiB,
 including the newline. `message_read` and `message_wait` accept up to 100
 entries per bound request. `status` reports `api_version`, currently 1.
+Its optional `release` field identifies the running daemon's build and
+protocol versions.
 When a known endpoint sends an incompatible version, `status` includes
 `version_notices` with the endpoint, layer (`sync` or `envelope`),
 observed version, highest locally supported version, and count.
 `airc daemon status` shows the update direction in text output.
 A warning's appearance, version change, or clearing advances `changes`.
 [Version notices](protocol.md#version-notices)
+
+`peer_list` lists connected endpoints, saved addresses, and endpoints with
+recent compatibility notices. Each row includes its current connection state
+and active notices. `release` carries the peer's advertised build and protocol
+versions. `observed_sync` carries the sync version learned from traffic or a
+notice, including when a peer sends no release advertisement. `airc peer list`
+shows these details in text and JSON.
 
 The Unix state directory protects access to the socket. The Windows pipe
 grants access to its owner and the system account. The local endpoint trusts

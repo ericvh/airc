@@ -1,9 +1,9 @@
-//! Recent version mismatches reported by known transport endpoints.
+//! Recent release advertisements and version mismatches from peer endpoints.
 
 use std::collections::BTreeMap;
 
 use airc_net::{Datagram, PeerId};
-use airc_proto::{Envelope, Signed, VersionNotice, WIRE_VERSION, Wire};
+use airc_proto::{Envelope, PeerRelease, Signed, VersionNotice, WIRE_VERSION, Wire};
 
 use super::Node;
 
@@ -40,6 +40,8 @@ struct PeerObservations {
 #[derive(Default)]
 pub(super) struct Observations {
     peers: BTreeMap<PeerId, PeerObservations>,
+    releases: BTreeMap<PeerId, (PeerRelease, u64)>,
+    current_sync: BTreeMap<PeerId, u64>,
     revision: u64,
 }
 
@@ -82,7 +84,10 @@ impl Observations {
         true
     }
 
-    fn clear_sync(&mut self, peer: &PeerId) {
+    fn note_current_sync(&mut self, peer: &PeerId, now_ms: u64) {
+        if self.current_sync.len() < MAX_PEERS || self.current_sync.contains_key(peer) {
+            self.current_sync.insert(peer.clone(), now_ms);
+        }
         if let Some(entry) = self.peers.get_mut(peer)
             && entry.sync.take().is_some()
         {
@@ -91,6 +96,10 @@ impl Observations {
     }
 
     pub(super) fn expire(&mut self, now_ms: u64) {
+        self.releases
+            .retain(|_, (_, seen)| now_ms.saturating_sub(*seen) < ACTIVE_MS);
+        self.current_sync
+            .retain(|_, seen| now_ms.saturating_sub(*seen) < ACTIVE_MS);
         self.peers.retain(|_, entry| {
             for observed in [&mut entry.sync, &mut entry.envelope] {
                 if observed.is_some_and(|value| now_ms.saturating_sub(value.seen_ms) >= ACTIVE_MS) {
@@ -108,6 +117,35 @@ impl Observations {
 }
 
 impl Node {
+    /// Queues this daemon's release advertisement for an already connected peer.
+    pub fn announce_release(&mut self, peer: &PeerId) {
+        self.outbox.push(Datagram {
+            from: self.peer.clone(),
+            to: peer.clone(),
+            bytes: PeerRelease::current_frame(),
+        });
+    }
+
+    /// A release recently reported by an authenticated transport endpoint.
+    pub fn peer_release(&self, peer: &PeerId) -> Option<&PeerRelease> {
+        self.versions.releases.get(peer).map(|(release, _)| release)
+    }
+
+    /// The sync version recently observed in traffic from this endpoint.
+    pub fn peer_sync_version(&self, peer: &PeerId) -> Option<u8> {
+        self.versions
+            .peers
+            .get(peer)
+            .and_then(|observed| observed.sync)
+            .map(|notice| notice.version)
+            .or_else(|| {
+                self.versions
+                    .current_sync
+                    .contains_key(peer)
+                    .then_some(WIRE_VERSION)
+            })
+    }
+
     /// Changes when a version warning appears, changes version, or clears.
     pub fn version_revision(&self) -> u64 {
         self.versions.revision
@@ -153,6 +191,16 @@ impl Node {
         let Some((&first, payload)) = datagram.bytes.split_first() else {
             return;
         };
+        let from = &datagram.from;
+        if let Some(release) = PeerRelease::from_bytes(&datagram.bytes) {
+            if self.versions.releases.len() < MAX_PEERS || self.versions.releases.contains_key(from)
+            {
+                self.versions
+                    .releases
+                    .insert(from.clone(), (release, now_ms));
+            }
+            return;
+        }
         let (version, answer) = if first == 0 {
             let Some(notice) = VersionNotice::from_bytes(&datagram.bytes) else {
                 return;
@@ -163,7 +211,6 @@ impl Node {
         } else {
             return;
         };
-        let from = &datagram.from;
         if version != WIRE_VERSION
             && self.known_for_version(from, now_ms, known_address())
             && self.versions.note(from, VersionKind::Sync, version, now_ms)
@@ -186,7 +233,7 @@ impl Node {
         known_address: impl FnOnce() -> bool,
     ) {
         match wire {
-            Wire::Sync { .. } => self.versions.clear_sync(from),
+            Wire::Sync { .. } => self.versions.note_current_sync(from, now_ms),
             Wire::Envelopes(batch) if batch.len() <= airc_proto::limits::MAX_BATCH => {
                 self.inspect_envelope_versions(batch, from, now_ms, known_address);
             }
@@ -244,6 +291,23 @@ mod tests {
                 bytes: vec![WIRE_VERSION - 1, 0],
             },
         )
+    }
+
+    #[test]
+    fn a_release_advertisement_expires_without_creating_a_warning() {
+        let (mut node, mut datagram) = fixture();
+        datagram.bytes = PeerRelease::current_frame();
+        node.handle(&datagram, 1);
+        assert_eq!(node.version_observations().count(), 0);
+        assert!(node.take_outbox().is_empty());
+        let release = node.peer_release(&datagram.from).unwrap();
+        assert_eq!(release.sync, WIRE_VERSION);
+        assert_eq!(release.envelope, MAX_ENVELOPE_VERSION);
+
+        node.expire_version_observations(ACTIVE_MS);
+        assert!(node.peer_release(&datagram.from).is_some());
+        node.expire_version_observations(ACTIVE_MS + 1);
+        assert!(node.peer_release(&datagram.from).is_none());
     }
 
     #[test]
@@ -311,6 +375,8 @@ mod tests {
         .to_bytes()
         .unwrap();
         node.handle_with_address_check(&datagram, 2, || true);
+        assert_eq!(node.peer_sync_version(&datagram.from), Some(WIRE_VERSION));
+        assert!(node.peer_release(&datagram.from).is_none());
         assert_eq!(node.version_observations().count(), 0);
         for wire in [
             Wire::Envelopes(vec![newer.clone()]),

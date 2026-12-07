@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::{Passphrases, Session};
 use crate::args::{DaemonCommand, DaemonRunArgs, RunArgs};
-use crate::output::{Failure, Output, failure, typed, utc};
+use crate::output::{Failure, Output, failure, label, typed, utc};
 
 pub(super) fn execute(
     command: DaemonCommand,
@@ -47,6 +47,17 @@ pub(super) fn execute(
             } else {
                 String::new()
             };
+            let build = status.release.as_ref().map_or_else(
+                || "unreported".into(),
+                |release| {
+                    format!(
+                        "{} (sync {}, max envelope {})",
+                        label(&release.version),
+                        release.sync,
+                        release.envelope
+                    )
+                },
+            );
             let notices: String = status
                 .version_notices
                 .iter()
@@ -67,7 +78,7 @@ pub(super) fn execute(
             Ok(Output {
                 plain: None,
                 text: format!(
-                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}{}{notices}",
+                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}\nBuild:     {build}{}{notices}",
                     status.identity,
                     status.contact,
                     status.endpoint,

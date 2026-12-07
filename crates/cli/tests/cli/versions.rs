@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use airc_daemon::text::{parse_peer_addr, peer_addr};
 use airc_net::iroh::{Config, Relays, Transport};
-use airc_proto::{VersionNotice, WIRE_VERSION};
+use airc_proto::{
+    BUILD_VERSION, MAX_ENVELOPE_VERSION, PeerRelease, VersionNotice, WIRE_VERSION, Wire,
+};
 use predicates::prelude::PredicateBooleanExt;
 use serde_json::json;
 
@@ -23,6 +25,11 @@ fn known_loopback_peer_can_exchange_version_notices() {
     party.start();
     let status = party.json(&["daemon", "status"]);
     assert!(status.get("version_notices").is_none());
+    assert_eq!(status["release"]["version"], BUILD_VERSION);
+    party
+        .assert(&["--version"], None)
+        .success()
+        .stdout(format!("airc {BUILD_VERSION}\n"));
     let daemon_addr = parse_peer_addr(&text(&status, "addr")).unwrap();
     let peer = runtime
         .block_on(Transport::bind(Config {
@@ -34,6 +41,30 @@ fn known_loopback_peer_can_exchange_version_notices() {
     peer.add_peer(&daemon_addr).unwrap();
     let added = party.json(&["peer", "add", &peer_addr(&peer.addr())]);
     let peer_id = text(&added, "peer");
+    let sync = Wire::Sync {
+        bindings: Vec::new(),
+        summaries: Vec::new(),
+        reply: true,
+    }
+    .to_bytes()
+    .unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), peer.send(&daemon_addr.peer, &sync))
+            .await
+            .unwrap()
+            .unwrap();
+    });
+    let legacy = party.until(&["peer", "list"], |list| {
+        list["peers"][0]["observed_sync"] == WIRE_VERSION
+    });
+    assert_eq!(legacy["peers"][0]["connected"], true);
+    assert!(legacy["peers"][0]["release"].is_null());
+    party
+        .assert(&["peer", "list"], None)
+        .success()
+        .stdout(predicates::str::contains(format!(
+            "sync {WIRE_VERSION} observed  release unreported"
+        )));
     let generation = party.json(&["daemon", "changes"])["generation"]
         .as_u64()
         .unwrap();
@@ -95,11 +126,54 @@ fn known_loopback_peer_can_exchange_version_notices() {
         party.json(&["daemon", "status"])["version_notices"][0]["version"],
         WIRE_VERSION + 1
     );
+    runtime.block_on(async {
+        peer.send(&daemon_addr.peer, &PeerRelease::current_frame())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let received = peer.recv().await.unwrap();
+                if let Some(release) = PeerRelease::from_bytes(&received.bytes) {
+                    assert_eq!(release.version, BUILD_VERSION);
+                    assert_eq!(received.from, daemon_addr.peer);
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the connected daemon must advertise its release");
+    });
+    let list = party.until(&["peer", "list"], |list| {
+        !list["peers"][0]["release"].is_null()
+    });
+    let peer_entry = &list["peers"][0];
+    assert_eq!(peer_entry["peer"], peer_id);
+    assert_eq!(peer_entry["connected"], true);
+    assert_eq!(
+        peer_entry["version_notices"][0]["version"],
+        WIRE_VERSION + 1
+    );
+    assert_eq!(
+        peer_entry["release"],
+        json!({
+            "version": BUILD_VERSION,
+            "sync": WIRE_VERSION,
+            "envelope": MAX_ENVELOPE_VERSION,
+        })
+    );
+    party.assert(&["peer", "list"], None).success().stdout(
+        predicates::str::contains(format!("AiRC {BUILD_VERSION}"))
+            .and(predicates::str::contains("Update AiRC")),
+    );
     party.assert(&["daemon", "status"], None).success().stdout(
         predicates::str::contains("Update AiRC: a peer uses a newer version")
-            .and(predicates::str::contains(peer_id)),
+            .and(predicates::str::contains(peer_id.as_str())),
     );
     runtime.block_on(peer.close());
+    party.until(&["peer", "list"], |list| {
+        let entry = &list["peers"][0];
+        entry["peer"] == peer_id && entry["connected"] == false && entry["addr"].is_string()
+    });
 }
 
 #[test]

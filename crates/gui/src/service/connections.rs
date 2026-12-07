@@ -15,16 +15,10 @@ use crate::icons::Icon;
 use crate::profile::label;
 use crate::theme::{self, BORDER, HOVER, MUTED, SURFACE, TEXT, caption, literal};
 
-use super::{DaemonPane, PaneAction};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum ConnectionTab {
-    Local,
-    Ssh,
-    Peers,
-}
+use super::{DaemonPane, PaneAction, Tab};
 
 pub(crate) struct Choices<'a> {
+    pub endpoint: crate::daemon::Endpoint,
     pub alternatives: &'a [PathBuf],
     pub ssh: &'a [SshProfile],
     pub pending_write: bool,
@@ -81,48 +75,7 @@ impl Discovery {
 }
 
 impl DaemonPane {
-    pub(super) fn connection_header(&mut self, ui: &mut Ui, status: Option<&api::Status>) {
-        Frame::new()
-            .inner_margin(Margin {
-                left: 20,
-                right: 20,
-                top: 8,
-                bottom: 8,
-            })
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 8.0;
-                self.current_daemon(ui, status);
-                ui.horizontal(|ui| {
-                    let before = self.connection_tab;
-                    ui.selectable_value(
-                        &mut self.connection_tab,
-                        ConnectionTab::Local,
-                        "Local daemons",
-                    );
-                    if cfg!(unix) {
-                        ui.selectable_value(&mut self.connection_tab, ConnectionTab::Ssh, "SSH");
-                    }
-                    ui.selectable_value(
-                        &mut self.connection_tab,
-                        ConnectionTab::Peers,
-                        "Direct peers",
-                    );
-                    if self.connection_tab != before && self.busy.is_none() {
-                        self.error = None;
-                        self.notice = None;
-                    }
-                });
-            });
-        let rect = ui.min_rect();
-        ui.painter().hline(
-            rect.x_range(),
-            ui.cursor().top(),
-            egui::Stroke::new(1.0, BORDER),
-        );
-    }
-
-    fn current_daemon(&self, ui: &mut Ui, status: Option<&api::Status>) {
+    pub(super) fn current_daemon(&self, ui: &mut Ui, status: Option<&api::Status>) {
         Frame::new()
             .fill(SURFACE)
             .corner_radius(6)
@@ -169,12 +122,10 @@ impl DaemonPane {
             });
     }
 
-    pub(super) fn connections(
+    pub(super) fn daemon_targets(
         &mut self,
         ui: &mut Ui,
-        status: Option<&api::Status>,
         choices: &Choices<'_>,
-        bottom: f32,
     ) -> Option<PaneAction> {
         if choices.connecting {
             ui.label(caption("Connecting over SSH…"));
@@ -190,23 +141,18 @@ impl DaemonPane {
         }
         ui.add_enabled_ui(
             !choices.pending_write && !choices.connecting && self.busy.is_none(),
-            |ui| match self.connection_tab {
-                ConnectionTab::Local => self
+            |ui| match self.tab {
+                Tab::LocalDaemons => self
                     .choose_directory(ui)
-                    .or_else(|| self.local_choices(ui, choices.alternatives, bottom)),
-                ConnectionTab::Ssh => self.ssh_choices(ui, choices.ssh, bottom),
-                ConnectionTab::Peers => self.direct_peers(ui, status),
+                    .or_else(|| self.local_choices(ui, choices.alternatives)),
+                Tab::Ssh => self.ssh_choices(ui, choices.ssh),
+                _ => unreachable!("only the daemon target sections use this view"),
             },
         )
         .inner
     }
 
-    fn local_choices(
-        &mut self,
-        ui: &mut Ui,
-        alternatives: &[PathBuf],
-        bottom: f32,
-    ) -> Option<PaneAction> {
+    fn local_choices(&mut self, ui: &mut Ui, alternatives: &[PathBuf]) -> Option<PaneAction> {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             label(ui, "Local daemon targets");
@@ -267,7 +213,6 @@ impl DaemonPane {
             "local-targets",
             ["State directory", "Identity / status"],
             &rows,
-            bottom,
         )
         .map(|index| PaneAction::Switch(targets[index].0.clone()))
     }
@@ -312,12 +257,7 @@ impl DaemonPane {
         })
     }
 
-    fn ssh_choices(
-        &mut self,
-        ui: &mut Ui,
-        profiles: &[SshProfile],
-        bottom: f32,
-    ) -> Option<PaneAction> {
+    fn ssh_choices(&mut self, ui: &mut Ui, profiles: &[SshProfile]) -> Option<PaneAction> {
         if self.ssh_form.is_none() {
             ui.horizontal(|ui| {
                 label(ui, "Saved SSH connections");
@@ -367,7 +307,7 @@ impl DaemonPane {
             .iter()
             .map(|profile| (literal(&profile.name, false), literal(&profile.host, false)))
             .collect();
-        target_table(ui, "ssh-targets", ["Connection", "Host"], &rows, bottom)
+        target_table(ui, "ssh-targets", ["Connection", "Host"], &rows)
             .map(|index| PaneAction::ConnectSsh(profiles[index].clone()))
     }
 }
@@ -382,13 +322,12 @@ fn target_table(
     id: &str,
     headers: [&str; 2],
     rows: &[(String, String)],
-    bottom: f32,
 ) -> Option<usize> {
     let width = ui.available_width() - 10.0;
     let font = egui::TextStyle::Body.resolve(ui.style());
     let row_height = (font.size + 13.0).max(28.0);
     table_row(ui, headers, width, row_height, &font, false);
-    let height = (bottom - ui.cursor().top()).max(row_height);
+    let height = ui.available_height();
     ui.style_mut().spacing.scroll = egui::style::ScrollStyle {
         dormant_handle_opacity: 0.55,
         ..egui::style::ScrollStyle::solid()

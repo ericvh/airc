@@ -380,6 +380,17 @@ sender's nonzero sync version. The zero byte reserves this control frame
 outside the postcard sync format. A notice carries no application identity
 or channel data. Nodes neither reply to notices nor forward them.
 
+An optional release advertisement begins with `00 41 49 52 43 03 01`,
+the sender's nonzero sync version and maximum readable envelope version,
+then 1–64 ASCII version characters (`A–Z`, `a–z`, `0–9`, `.`, `+`, `-`).
+Daemons and mailboxes send it periodically to connected endpoints. The receiver
+keeps the reported version for 60 seconds in a cache of at most 256 authenticated
+endpoints. Builds that predate the advertisement ignore it and continue
+syncing with compatible peers. The advertisement supplies display metadata.
+Its version string includes the source commit when the sender was built from
+a [Git checkout](rust-development.md#build-and-release-versions).
+Update notices still come from observed protocol mismatches.
+
 A known endpoint is one added by address, one with an unexpired proven
 binding for a current member of a shared channel, or one authorized as a
 mailbox. Bindings are learned through compatible sync and are rebuilt after
@@ -388,7 +399,9 @@ mismatch when the endpoints are added by address. A
 known endpoint sending an older sync datagram receives this build's notice
 at most once every five seconds. An incompatible notice or a sync
 datagram with another version is recorded against the sending endpoint.
-A supported `Sync` message clears that endpoint's sync warning. In a
+A supported `Sync` message clears that endpoint's sync warning. The node
+keeps its version for 60 seconds in a cache of up to 256 endpoints, including
+when the endpoint sends no release advertisement. In a
 supported sync frame, the receiver also checks the first byte of signed
 envelope payloads for newer versions before verification. This records
 what the endpoint sent and confers no authority on the envelope.
