@@ -27,7 +27,7 @@ peer uses an incompatible wire format.
 
 ## Consequences
 
-Journal 20 migrates SQLite versions 17–19. Older pre-release journals
+Journal 21 migrates SQLite versions 17–20. Older pre-release journals
 predate the supported migration baseline and are refused.
 Keys upgrade to version 2, state to 3, and desktop settings through 6.
 Sub-identity, profile, and daemon settings files still use their initial

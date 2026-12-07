@@ -192,7 +192,7 @@ fn reactions_and_reply_counts_agree_after_replaying_entries_in_reverse() {
     let (copy, _) = world.add_device("restored-author", "author");
     let restored = world.node(&copy);
     for stored in prefix.into_iter().chain(tail.into_iter().rev()) {
-        restored.restore(stored);
+        restored.restore(stored).unwrap();
     }
     restored.restored();
     assert_eq!(summarize(restored), original);
@@ -266,7 +266,7 @@ fn the_latest_status_by_log_position_holds_whatever_the_arrival_order() {
     let (copy, _) = world.add_device("restored-author", "author");
     let restored = world.node(&copy);
     for stored in prefix.into_iter().chain(tail.into_iter().rev()) {
-        restored.restore(stored);
+        restored.restore(stored).unwrap();
     }
     restored.restored();
     assert_eq!(summarize(restored, author), original);

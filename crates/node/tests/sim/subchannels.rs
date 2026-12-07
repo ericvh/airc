@@ -471,7 +471,7 @@ fn pending_key_deliveries_preserve_tagged_positions_on_replay() {
         .add_identity(key("bob").0, kem("bob").0, &[], NOW)
         .unwrap();
     for record in world.node(&b).take_stored() {
-        restored.restore(record);
+        restored.restore(record).unwrap();
     }
     restored.restored();
     assert_eq!(

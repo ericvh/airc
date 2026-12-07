@@ -14,11 +14,11 @@ const VERSION: u8 = 1;
 const DOMAIN: &str = "airc/owner-history/v1";
 
 /// A detached record's statement hash using the suite of its enrollment.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 pub struct OwnerRecordId(pub Digest);
 
 /// Stable owner ID derived from the enrollment statement.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 pub struct OwnerId(pub OwnerRecordId);
 
 /// The operational signing and encapsulation keys of an owner.

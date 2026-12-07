@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use airc_crypto::Registry;
+use airc_crypto::{PublicKey, Registry};
 
 use super::{
     DOMAIN, OwnerChange, OwnerId, OwnerKeys, OwnerLink, OwnerRecord, OwnerRecordId, RecoveryLink,
@@ -18,6 +18,7 @@ pub struct VerifiedOwnerHistory {
     recovery: RecoveryPolicy,
     records: Vec<OwnerRecordId>,
     authority: Vec<OwnerRecordId>,
+    signing_keys: BTreeSet<PublicKey>,
 }
 
 impl VerifiedOwnerHistory {
@@ -47,12 +48,12 @@ impl VerifiedOwnerHistory {
 
         let mut history = Self {
             owner: pin.clone(),
+            signing_keys: BTreeSet::from([keys.signing.clone()]),
             keys,
             recovery,
             records: vec![id.clone()],
             authority: vec![id],
         };
-        let mut signing = BTreeSet::from([history.keys.signing.clone()]);
         let mut encapsulation = BTreeSet::from([history.keys.encapsulation.clone()]);
         let mut recovery_signers: BTreeSet<_> = history.recovery.signers.iter().cloned().collect();
         for record in updates {
@@ -97,7 +98,11 @@ impl VerifiedOwnerHistory {
                     history.check_link(&link)?;
                     history.check_authority(&authority)?;
                     recovery.validate(registry)?;
-                    if recovery.signers.iter().any(|key| signing.contains(key)) {
+                    if recovery
+                        .signers
+                        .iter()
+                        .any(|key| history.signing_keys.contains(key))
+                    {
                         return Err(Error::Invalid(
                             "owner signing and recovery keys must be independent",
                         ));
@@ -116,7 +121,7 @@ impl VerifiedOwnerHistory {
             };
             replacement.validate(registry)?;
             if recovery_signers.contains(&replacement.signing)
-                || !signing.insert(replacement.signing.clone())
+                || !history.signing_keys.insert(replacement.signing.clone())
                 || !encapsulation.insert(replacement.encapsulation.clone())
             {
                 return Err(Error::Invalid(
@@ -161,6 +166,11 @@ impl VerifiedOwnerHistory {
     /// Active pair at the end of this path.
     pub fn keys(&self) -> &OwnerKeys {
         &self.keys
+    }
+
+    /// Every operational signer verified on this path, including the active key.
+    pub fn signing_keys(&self) -> impl Iterator<Item = &PublicKey> {
+        self.signing_keys.iter()
     }
 
     /// Current independent policy at the end of this path.

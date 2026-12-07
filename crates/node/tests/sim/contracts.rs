@@ -337,7 +337,7 @@ fn a_restored_holder_renews_and_a_retried_release_does_not_reopen_the_request() 
     let (peer, identity) = world.add("holder");
     assert_eq!((&peer, &identity), (b, holder));
     for record in journal {
-        world.node(b).restore(record);
+        world.node(b).restore(record).unwrap();
     }
     world.node(b).restored();
     assert_eq!(world.node(b).renewing().count(), 1);

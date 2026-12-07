@@ -508,7 +508,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         node.restore_checkpoint(&checkpoint)?;
     }
     for record in contents.records {
-        node.restore(record);
+        node.restore(record)?;
     }
     node.restored();
     held.retain(|identity, helper| {

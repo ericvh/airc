@@ -10,10 +10,15 @@ use airc_crypto::PublicKey;
 use airc_proto::{ChannelId, IdemKey, MsgId, decode_strict, encode};
 use serde::{Deserialize, Serialize};
 
-use super::{Node, subchannels::ChannelSubscriptions};
+use super::{
+    Node,
+    contacts::{Contacts, SavedContacts},
+    subchannels::ChannelSubscriptions,
+};
 use crate::channel::{Channel, Retention, decode_row, row_key, version_3};
 
-const VERSION: u8 = 4;
+const VERSION_WITH_ROWS: u8 = 4;
+const VERSION: u8 = 5;
 
 /// Saved replica state of a node, from [`Node::checkpoint`] or
 /// [`Node::checkpoint_changes`].
@@ -28,15 +33,13 @@ pub struct Checkpoint {
 }
 
 impl Checkpoint {
-    /// The checkpoint that holds what `value` holds, where `value` is the
-    /// one value of checkpoint version 3, which kept every entry inside the
-    /// replica state. Nothing but the encoding changes.
+    /// Converts a version 3 checkpoint to the version 4 state and row layout.
     pub fn upgrade(value: &[u8]) -> crate::Result<Self> {
         if value.first() != Some(&3) {
             return Err(airc_proto::Error::Invalid("not a version 3 replica checkpoint").into());
         }
         let mut snapshot: Snapshot = version_3(|| decode_strict(value))?;
-        snapshot.version = VERSION;
+        snapshot.version = VERSION_WITH_ROWS;
         let mut rows = BTreeMap::new();
         for replica in snapshot.channels.values() {
             rows.extend(replica.rows(true)?);
@@ -109,7 +112,7 @@ impl Node {
     }
 
     fn encode_checkpoint(&self, all: bool) -> crate::Result<Checkpoint> {
-        let state = encode(&State {
+        let snapshot = State {
             version: VERSION,
             mailbox: self.mailbox,
             channels: &self.channels,
@@ -117,7 +120,8 @@ impl Node {
             renewing: &self.renewing,
             subscriptions: &self.subscriptions,
             retention_retries: &self.retention_retries,
-        })?;
+        };
+        let state = encode(&(snapshot, self.contacts.snapshot()))?;
         let mut rows = BTreeMap::new();
         for replica in self.channels.values() {
             rows.extend(replica.rows(all)?);
@@ -141,13 +145,21 @@ impl Node {
     /// and before restoring records appended since the checkpoint.
     pub fn restore_checkpoint(&mut self, checkpoint: &Checkpoint) -> crate::Result<()> {
         let incompatible = || airc_proto::Error::Invalid("incompatible replica checkpoint");
-        if checkpoint.state.first() != Some(&VERSION) || !checkpoint.removed.is_empty() {
+        if !checkpoint.removed.is_empty() {
             return Err(incompatible().into());
         }
-        let mut snapshot: Snapshot = decode_strict(&checkpoint.state)?;
+        let (mut snapshot, owners): (Snapshot, SavedContacts) =
+            match checkpoint.state.first().copied() {
+                Some(VERSION_WITH_ROWS) => {
+                    (decode_strict(&checkpoint.state)?, SavedContacts::new())
+                }
+                Some(VERSION) => decode_strict(&checkpoint.state)?,
+                _ => return Err(incompatible().into()),
+            };
         if snapshot.mailbox != self.mailbox {
             return Err(incompatible().into());
         }
+        let contacts = Contacts::restore(owners, &self.registry)?;
         for (key, value) in &checkpoint.rows {
             let (id, entry) = decode_row(key, value)?;
             let replica = snapshot
@@ -161,6 +173,8 @@ impl Node {
         self.renewing = snapshot.renewing;
         self.subscriptions = snapshot.subscriptions;
         self.retention_retries = snapshot.retention_retries;
+        self.contacts = contacts;
+        self.refresh_contact_bindings();
         for replica in self.channels.values_mut() {
             replica.restore_keys(&self.kem_secrets, &self.registry);
         }

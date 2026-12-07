@@ -88,8 +88,14 @@ fn an_older_database_is_upgraded_once_and_a_copy_is_kept() {
     );
 }
 
-/// A database as version 18 wrote it.
-fn version_18(path: &Path, checkpoint: &[u8], rows: &[(&[u8], &[u8])], records: &[&[u8]]) {
+/// The database layout shared by versions 18 through 20.
+fn version_with_rows(
+    path: &Path,
+    version: u32,
+    checkpoint: &[u8],
+    rows: &[(&[u8], &[u8])],
+    records: &[&[u8]],
+) {
     let connection = Connection::open(path).unwrap();
     connection
         .execute_batch(
@@ -106,9 +112,11 @@ fn version_18(path: &Path, checkpoint: &[u8], rows: &[(&[u8], &[u8])], records: 
              CREATE TABLE records (
                  position INTEGER PRIMARY KEY AUTOINCREMENT,
                  record BLOB NOT NULL
-             ) STRICT;
-             PRAGMA user_version = 18;",
+             ) STRICT;",
         )
+        .unwrap();
+    connection
+        .pragma_update(None, "user_version", version)
         .unwrap();
     let compressed = zstd::bulk::compress(checkpoint, LEVEL).unwrap();
     connection
@@ -133,32 +141,31 @@ fn version_18(path: &Path, checkpoint: &[u8], rows: &[(&[u8], &[u8])], records: 
 }
 
 #[test]
-fn a_version_18_database_is_read_as_it_was() {
+fn databases_with_rows_are_read_as_they_were() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.db");
-    version_18(&path, b"state", &[(b"a", b"entry")], &[b"one", b"two"]);
-    let mut steps = Vec::new();
-    let (_, contents) = Log::open_upgrading(&path, &mut |from, held| {
-        steps.push(from);
-        Ok(held)
-    })
-    .unwrap();
-    // The step changes no layout and leaves what was stored to be read
-    // as it is: the caller is not asked to rewrite it.
-    assert!(steps.is_empty());
-    assert_eq!(
-        contents,
-        Contents {
-            checkpoint: Some(b"state".to_vec()),
-            rows: vec![(b"a".to_vec(), b"entry".to_vec())],
-            records: vec![b"one".to_vec(), b"two".to_vec()],
-        }
-    );
-    assert_eq!(inspect(&path).unwrap(), Some(VERSION));
-    assert_eq!(
-        inspect(&dir.path().join("journal.db.v18")).unwrap(),
-        Some(18)
-    );
+    for version in [18, 20] {
+        let path = dir.path().join(format!("from-{version}.db"));
+        version_with_rows(
+            &path,
+            version,
+            b"state",
+            &[(b"a", b"entry")],
+            &[b"one", b"two"],
+        );
+        let (_, contents) =
+            Log::open_upgrading(&path, &mut |_, _| panic!("layout already matches")).unwrap();
+        assert_eq!(
+            contents,
+            Contents {
+                checkpoint: Some(b"state".to_vec()),
+                rows: vec![(b"a".to_vec(), b"entry".to_vec())],
+                records: vec![b"one".to_vec(), b"two".to_vec()],
+            }
+        );
+        assert_eq!(inspect(&path).unwrap(), Some(VERSION));
+        let backup = dir.path().join(format!("from-{version}.db.v{version}"));
+        assert_eq!(inspect(&backup).unwrap(), Some(version));
+    }
 }
 
 #[test]

@@ -1,9 +1,10 @@
 # Identity key rotation and channel recovery
 
 AiRC supports [consensual seat rotation within one group](daemon.md#rotating-group-identities).
-Detached owner histories can be verified and reconciled in the protocol and
-node libraries. Contact enrollment, durable retirement, and certified
-channel succession are planned.
+The protocol and node libraries verify detached owner histories. The node
+can persist pinned histories and enforce retirement on application peer
+bindings. Contact enrollment and exchange between daemons, delegation
+integration, and certified channel succession are planned.
 [Recovery decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
 
 ## Security boundaries
@@ -65,12 +66,19 @@ transition cannot reuse keys retired in their history. A superseded ordinary
 branch alone does not establish permanent retirement across paths.
 [Owner resolver](../crates/node/src/owner.rs)
 
-The next step stores verified records and accepted evidence durably and
-relays contact updates without a shared group. An offline peer will learn of
-retirement when it receives the evidence. Authentication, contact updates,
-delegations, and encryption will consult the accepted owner keys once wired
-into the daemon. Historical signatures remain verifiable under the keys and
-rules at their relevant boundary.
+The node stores verified paths in the journal and checkpoint. It discards
+redundant prefixes and keeps competing tips for restart. A learned history
+must match a locally pinned enrollment. New peer bindings require the active
+signing key for any known owner on that path. If any pinned history marks a
+key retired or disputed, peer binding authorization for that key is refused.
+The node removes cached bindings and drops pending datagrams to their
+endpoints. Explicit mailbox grants use the channel's separate endpoint
+authorization. [Contact evidence](../crates/node/src/node/contacts.rs)
+
+The next step relays contact updates without a shared group and applies
+retirement to new delegations. An offline peer will learn of retirement when
+it receives the evidence. Historical signatures remain verifiable under
+the keys and rules at their relevant boundary.
 
 Without an enrolled independent recovery authority, a notice signed by the
 compromised key cannot establish continuity. Contacts verify the new key

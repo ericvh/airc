@@ -29,14 +29,20 @@ pub fn resolve_owner<'a>(
     pin: &OwnerId,
     histories: &'a [VerifiedOwnerHistory],
 ) -> OwnerResolution<'a> {
-    let candidates = || histories.iter().filter(|history| history.owner() == pin);
-    let Some(latest) =
-        candidates().max_by_key(|history| (history.authority().len(), history.records().len()))
+    resolve_histories(histories.iter().filter(|history| history.owner() == pin))
+}
+
+pub(crate) fn resolve_histories<'a>(
+    histories: impl Iterator<Item = &'a VerifiedOwnerHistory> + Clone,
+) -> OwnerResolution<'a> {
+    let Some(latest) = histories
+        .clone()
+        .max_by_key(|history| (history.authority().len(), history.records().len()))
     else {
         return OwnerResolution::Unknown;
     };
     let mut rotation_conflict = false;
-    for history in candidates() {
+    for history in histories {
         if !latest.authority().starts_with(history.authority()) {
             return OwnerResolution::Disputed(OwnerConflict::Recovery);
         }

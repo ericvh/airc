@@ -133,7 +133,7 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
         node.restore_checkpoint(&checkpoint)?;
     }
     for record in contents.records {
-        node.restore(record);
+        node.restore(record)?;
     }
     node.restored();
     node.set_mailbox_scope(options.channels.into_iter().collect())?;

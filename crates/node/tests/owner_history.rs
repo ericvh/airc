@@ -1,15 +1,17 @@
 //! Portable owner enrollment and resolution across independently verified paths.
 
-use airc_crypto::{Digest, Registry, SecretKey, SeededEntropy, SuiteId, suites};
-use airc_node::{OwnerConflict, OwnerResolution, resolve_owner};
+use airc_crypto::{Digest, KemSecretKey, Registry, SecretKey, SeededEntropy, SuiteId, suites};
+use airc_net::{Datagram, PeerId};
+use airc_node::{Node, OwnerConflict, OwnerResolution, Stored, resolve_owner};
 use airc_proto::owner::{
     OwnerChange, OwnerEndorsement, OwnerId, OwnerKeys, OwnerLink, OwnerRecord, OwnerRecordId,
     RecoveryLink, RecoveryPolicy, VerifiedOwnerHistory,
 };
-use airc_proto::{Error, limits};
+use airc_proto::{Content, Error, IdemKey, Signed, TransportBinding, TransportKind, Wire, limits};
 
 struct Identity {
     secret: SecretKey,
+    kem: KemSecretKey,
     keys: OwnerKeys,
 }
 
@@ -18,9 +20,10 @@ impl Identity {
         let suite = registry.get(suite).unwrap();
         let mut entropy = SeededEntropy::new(&[seed; 32]);
         let (secret, signing) = suite.sig_keygen(&mut entropy).unwrap();
-        let (_, encapsulation) = suite.kem_keygen(&mut entropy).unwrap();
+        let (kem, encapsulation) = suite.kem_keygen(&mut entropy).unwrap();
         Self {
             secret,
+            kem,
             keys: OwnerKeys {
                 signing,
                 encapsulation,
@@ -124,6 +127,176 @@ fn authority(history: &VerifiedOwnerHistory) -> RecoveryLink {
     }
 }
 
+fn contact_replica() -> Node {
+    Node::new(
+        Registry::default(),
+        PeerId(b"contact replica".to_vec()),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(b"contact replica")),
+    )
+}
+
+#[test]
+fn known_owner_forks_and_recovery_survive_checkpoint_and_tail_replay() {
+    let fixture = Enrollment::new();
+    let root = fixture.verify(&[]).unwrap();
+    let enrolled = std::slice::from_ref(&fixture.root);
+    let mut node = contact_replica();
+    assert!(node.learn_owner_history(&fixture.pin, enrolled).is_err());
+    assert!(node.take_stored().is_empty());
+    assert!(node.pin_owner(fixture.pin.clone(), enrolled).unwrap());
+    assert!(!node.pin_owner(fixture.pin.clone(), enrolled).unwrap());
+    assert_eq!(node.take_stored().len(), 1);
+    let a = [
+        fixture.root.clone(),
+        fixture.rotation(&root, &fixture.owner, &fixture.classic(4)),
+    ];
+    let b = [
+        fixture.root.clone(),
+        fixture.rotation(&root, &fixture.owner, &fixture.classic(5)),
+    ];
+    for path in [&a, &b] {
+        assert!(node.learn_owner_history(&fixture.pin, path).unwrap());
+    }
+    let conflicted = node.checkpoint().unwrap();
+    node.take_stored();
+    let mut restarted = contact_replica();
+    restarted.restore_checkpoint(&conflicted).unwrap();
+    assert_eq!(
+        restarted.owner_contact(&fixture.pin),
+        OwnerResolution::Disputed(OwnerConflict::Rotation)
+    );
+
+    let next = fixture.classic(6);
+    let recovery = fixture.recovery(&root, &next);
+    let recovery = sign(
+        &recovery,
+        [&fixture.offline[0], &fixture.offline[1], &next],
+        &fixture.registry,
+    );
+    assert!(
+        node.learn_owner_history(&fixture.pin, &[fixture.root.clone(), recovery])
+            .unwrap()
+    );
+    for record in node.take_stored() {
+        let bytes = airc_proto::encode(&record).unwrap();
+        let saved: Stored = airc_proto::decode_strict(&bytes).unwrap();
+        restarted.restore(saved).unwrap();
+    }
+    assert!(restarted.take_stored().is_empty());
+    assert!(restarted.take_outbox().is_empty());
+    assert_eq!(
+        restarted.owner_contact(&fixture.pin),
+        node.owner_contact(&fixture.pin)
+    );
+    assert_eq!(restarted.checkpoint().unwrap(), node.checkpoint().unwrap());
+    for path in [&a, &b] {
+        assert!(!restarted.learn_owner_history(&fixture.pin, path).unwrap());
+    }
+}
+
+#[test]
+fn recovery_retires_cached_bindings_and_the_output_they_authorized() {
+    let fixture = Enrollment::new();
+    let root = fixture.verify(&[]).unwrap();
+    let alice = fixture.classic(5);
+    let next = fixture.classic(6);
+    let old_endpoint = PeerId(b"former endpoint".to_vec());
+    let new_endpoint = PeerId(b"replacement endpoint".to_vec());
+    let mut receiver = contact_replica();
+    receiver
+        .add_identity(alice.secret.clone(), alice.kem.clone(), &[], 1)
+        .unwrap();
+    receiver
+        .pin_owner(fixture.pin.clone(), std::slice::from_ref(&fixture.root))
+        .unwrap();
+    for (index, contact) in [&fixture.owner, &next].into_iter().enumerate() {
+        receiver
+            .dm(
+                &alice.keys.signing,
+                &contact.keys.signing,
+                Some(&contact.keys.encapsulation),
+                Content::text("message for a verified contact"),
+                IdemKey([index as u8; 16]),
+                1,
+            )
+            .unwrap();
+    }
+    receiver.take_outbox();
+
+    let send_sync = |receiver: &mut Node, endpoint: &PeerId, identity: Option<&Identity>| {
+        let bindings = identity
+            .map(|identity| {
+                Signed::seal(
+                    &TransportBinding {
+                        identity: identity.keys.signing.clone(),
+                        transport: TransportKind::InMemory,
+                        node_id: endpoint.0.clone(),
+                        not_after_ms: 1_000,
+                    },
+                    &identity.secret,
+                    &fixture.registry,
+                )
+                .unwrap()
+            })
+            .into_iter()
+            .collect();
+        let bytes = Wire::Sync {
+            bindings,
+            summaries: Vec::new(),
+            reply: false,
+        }
+        .to_bytes()
+        .unwrap();
+        receiver.handle(
+            &Datagram {
+                from: endpoint.clone(),
+                to: receiver.peer_id().clone(),
+                bytes,
+            },
+            2,
+        );
+    };
+    let sync = |receiver: &mut Node, endpoint: &PeerId, identity: Option<&Identity>| {
+        send_sync(receiver, endpoint, identity);
+        receiver.take_outbox().iter().any(|reply| matches!(Wire::from_bytes(&reply.bytes), Ok(Wire::Envelopes(items)) if !items.is_empty()))
+    };
+    assert!(sync(&mut receiver, &old_endpoint, Some(&fixture.owner)));
+    assert!(
+        sync(&mut receiver, &old_endpoint, None),
+        "binding is cached"
+    );
+    send_sync(&mut receiver, &old_endpoint, None);
+    let recover = sign(
+        &fixture.recovery(&root, &next),
+        [&fixture.offline[0], &fixture.offline[1], &next],
+        &fixture.registry,
+    );
+    receiver
+        .learn_owner_history(&fixture.pin, &[fixture.root.clone(), recover])
+        .unwrap();
+    assert!(
+        receiver.take_outbox().is_empty(),
+        "output selected under the former binding is discarded"
+    );
+    assert!(
+        !sync(&mut receiver, &old_endpoint, None),
+        "cached binding is revoked"
+    );
+    assert!(!sync(&mut receiver, &old_endpoint, Some(&fixture.owner)));
+    assert!(sync(&mut receiver, &new_endpoint, Some(&next)));
+
+    let mut restarted = contact_replica();
+    restarted
+        .add_identity(alice.secret, alice.kem, &[], 1)
+        .unwrap();
+    restarted
+        .restore_checkpoint(&receiver.checkpoint().unwrap())
+        .unwrap();
+    assert!(!sync(&mut restarted, &old_endpoint, Some(&fixture.owner)));
+    assert!(sync(&mut restarted, &new_endpoint, Some(&next)));
+}
+
 #[test]
 fn reads_the_original_v1_enrollment_and_recovery() {
     // Frozen Classic records from the initial v1 implementation, signed with
@@ -132,10 +305,7 @@ fn reads_the_original_v1_enrollment_and_recovery() {
     let recovery = include_bytes!("fixtures/owner-v1/recovery.postcard");
     let pin = OwnerId(OwnerRecordId(Digest::new(
         suites::Classic::ID,
-        vec![
-            144, 130, 37, 176, 113, 33, 210, 146, 247, 187, 73, 36, 105, 217, 98, 37, 131, 187,
-            160, 139, 32, 8, 250, 78, 198, 85, 127, 51, 99, 8, 153, 6,
-        ],
+        include_bytes!("fixtures/owner-v1/enrollment.digest").to_vec(),
     )));
     let head = OwnerRecordId(Digest::new(
         suites::Classic::ID,

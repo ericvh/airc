@@ -73,7 +73,7 @@ impl Mailbox {
                     replica.restore_checkpoint(&state).unwrap();
                 }
                 for entry in contents.records {
-                    replica.restore(entry);
+                    replica.restore(entry).unwrap();
                 }
                 if replica.export(&channel, &id).is_some() {
                     return;

@@ -429,7 +429,7 @@ mod tests {
                 .restore_checkpoint(&contents.checkpoint.unwrap())
                 .unwrap();
             for record in contents.records {
-                restored.restore(record);
+                restored.restore(record).unwrap();
             }
             restored.restored();
             restored.ack(&me, &channel, sent / 2);
@@ -450,6 +450,119 @@ mod tests {
         );
         assert!(size("journal.db-wal") <= 1 << 20);
         let _ = fs::remove_dir_all(&paths.dir);
+    }
+
+    #[test]
+    fn the_previous_journal_keeps_history_and_can_store_a_recovered_contact() {
+        use airc_crypto::Digest;
+        use airc_node::OwnerResolution;
+        use airc_proto::owner::{OwnerId, OwnerRecord, OwnerRecordId};
+
+        let (_temp, paths) = scratch("journal-owner-history");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let seed = b"legacy journal owner history";
+        let (mut original, me) = seeded_node(seed);
+        let channel = original
+            .create_channel(&me, "legacy", &[], retry_key(0), 1)
+            .unwrap();
+        let (mut journal, _) = Journal::open(&paths).unwrap();
+        let old = Checkpoint::upgrade(&original.checkpoint_version_3().unwrap()).unwrap();
+        assert_eq!(old.state.first(), Some(&4));
+        journal
+            .log
+            .checkpoint(
+                &old.state,
+                old.rows
+                    .iter()
+                    .map(|(key, value)| airc_store::Change::Put(key, value)),
+            )
+            .unwrap();
+        original.take_stored();
+        original
+            .send(
+                &me,
+                &channel,
+                Content::text("legacy tail"),
+                None,
+                retry_key(1),
+                2,
+            )
+            .unwrap();
+        journal.append(&original.take_stored()).unwrap();
+        drop(journal);
+        // The fixture uses only the v20 layout, checkpoint and record types.
+        let path = paths.journal();
+        let mut bytes = fs::read(&path).unwrap();
+        assert_eq!(&bytes[..16], b"SQLite format 3\0");
+        bytes[60..64].copy_from_slice(&20u32.to_be_bytes());
+        fs::write(&path, bytes).unwrap();
+
+        let load = |contents: JournalContents| {
+            let (mut node, _) = seeded_node(seed);
+            node.restore_checkpoint(&contents.checkpoint.unwrap())
+                .unwrap();
+            for record in contents.records {
+                node.restore(record).unwrap();
+            }
+            node.restored();
+            node
+        };
+        let (mut journal, contents) = Journal::open(&paths).unwrap();
+        let mut restored = load(contents);
+        assert_eq!(
+            airc_store::inspect(&paths.dir.join("journal.db.v20")).unwrap(),
+            Some(20)
+        );
+        let mut expected = original.read(&me, &channel, 0, usize::MAX).unwrap();
+        // The genesis came from a v3 checkpoint, which had no local arrival
+        // time. The v20 tail still carries its original timestamp.
+        expected[0].arrived_ms = None;
+        assert_eq!(
+            restored.read(&me, &channel, 0, usize::MAX).unwrap(),
+            expected
+        );
+
+        let pin = OwnerId(OwnerRecordId(Digest::new(
+            Classic::ID,
+            include_bytes!("../../../node/tests/fixtures/owner-v1/enrollment.digest").to_vec(),
+        )));
+        let enrollment = OwnerRecord::from_bytes(include_bytes!(
+            "../../../node/tests/fixtures/owner-v1/enrollment.postcard"
+        ))
+        .unwrap();
+        let recovery = OwnerRecord::from_bytes(include_bytes!(
+            "../../../node/tests/fixtures/owner-v1/recovery.postcard"
+        ))
+        .unwrap();
+        assert!(
+            restored
+                .pin_owner(pin.clone(), std::slice::from_ref(&enrollment))
+                .unwrap()
+        );
+        journal.append(&restored.take_stored()).unwrap();
+        journal.checkpoint(&mut restored).unwrap();
+        assert!(
+            restored
+                .learn_owner_history(&pin, &[enrollment, recovery])
+                .unwrap()
+        );
+        journal.append(&restored.take_stored()).unwrap();
+        drop(journal);
+
+        let (_, contents) = Journal::open(&paths).unwrap();
+        assert_eq!(
+            contents.checkpoint.as_ref().unwrap().state.first(),
+            Some(&5)
+        );
+        let restarted = load(contents);
+        assert!(
+            matches!(restarted.owner_contact(&pin), OwnerResolution::Active(history) if history.authority().len() == 2)
+        );
+        assert_eq!(restarted.owner_contact(&pin), restored.owner_contact(&pin));
+        assert_eq!(
+            restarted.checkpoint().unwrap(),
+            restored.checkpoint().unwrap()
+        );
     }
 
     #[test]

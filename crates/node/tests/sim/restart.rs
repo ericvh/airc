@@ -36,7 +36,7 @@ fn a_node_restored_from_its_stored_envelopes_reads_the_same() {
         .add_identity(key("bob").0, kem("bob").0, &[], NOW)
         .unwrap();
     for signed in journal {
-        restored.restore(signed);
+        restored.restore(signed).unwrap();
     }
     assert!(restored.take_outbox().is_empty() && restored.take_stored().is_empty());
     for id in [&channel, &direct] {
@@ -92,7 +92,7 @@ fn a_restored_node_still_knows_a_fork() {
         .add_identity(key("alice").0, kem("alice").0, &[], NOW)
         .unwrap();
     for stored in journal {
-        restored.restore(stored);
+        restored.restore(stored).unwrap();
     }
     // Without contact with any peer.
     assert_eq!(restored.forked(&channel), BTreeSet::from([mallory]));
@@ -203,7 +203,7 @@ fn a_restart_writes_no_new_key_requests() {
             .add_identity(key("bob").0, kem("bob").0, &[], NOW)
             .unwrap();
         for s in journal.clone() {
-            restored.restore(s);
+            restored.restore(s).unwrap();
         }
         restored.restored();
         restored.tick(NOW + 1000 * (restart + 1));

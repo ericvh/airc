@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{Entropy, KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey};
 use airc_net::{Datagram, PeerId};
+use airc_proto::owner::OwnerId;
 use airc_proto::{
     AclOp, Body, ChannelId, Content, Delegation, Envelope, Genesis, IdemKey, JoinRequest, MsgId,
     Observer, ParticipantKind, Signed, TransportBinding, TransportKind, Wire, limits, verify_chain,
@@ -22,6 +23,7 @@ pub(crate) mod activity_feed;
 mod attachments;
 mod authoring;
 mod checkpoint;
+mod contacts;
 
 pub use checkpoint::Checkpoint;
 pub use quota::Quota;
@@ -232,6 +234,13 @@ pub enum Stored {
         /// The receiving replica's clock when it stored the entry.
         arrived_ms: u64,
     },
+    /// Evidence received for a locally pinned owner, including its enrollment.
+    OwnerHistory {
+        /// Independently authenticated owner pin.
+        owner: OwnerId,
+        /// Ordered, canonical owner records comprising one verified path.
+        records: Vec<Vec<u8>>,
+    },
 }
 
 impl Stored {
@@ -267,6 +276,7 @@ pub struct Node {
     entropy: Box<dyn Entropy + Send>,
     key_recovery: KeyRecovery,
     channels: BTreeMap<ChannelId, Channel>,
+    contacts: contacts::Contacts,
     /// Identities each endpoint has proven it speaks for, with the latest
     /// expiration time of each signed binding.
     peers: BTreeMap<PeerId, BTreeMap<PublicKey, u64>>,
@@ -317,6 +327,7 @@ impl Node {
             entropy,
             key_recovery: KeyRecovery::default(),
             channels: BTreeMap::new(),
+            contacts: contacts::Contacts::default(),
             peers: BTreeMap::new(),
             cursors: BTreeMap::new(),
             subscriptions: BTreeMap::new(),
@@ -658,7 +669,7 @@ impl Node {
     /// Loads something saved from [`Node::take_stored`]. The identities the
     /// node held when it was stored must have been added first. Nothing is
     /// sent and nothing is reported as stored again.
-    pub fn restore(&mut self, stored: Stored) {
+    pub fn restore(&mut self, stored: Stored) -> crate::Result<()> {
         let (outbox, kept) = (self.outbox.len(), self.stored.len());
         match stored {
             Stored::Envelope(signed) => self.on_envelope(signed, Arrival::Journal(None)),
@@ -691,9 +702,13 @@ impl Node {
                 }
                 self.retention_retries.insert((channel, idem), policy);
             }
+            Stored::OwnerHistory { owner, records } => {
+                self.restore_owner_history(&owner, records)?
+            }
         }
         self.outbox.truncate(outbox);
         self.stored.truncate(kept);
+        Ok(())
     }
 
     /// Ends a series of [`Node::restore`] calls. Wraps that did not open

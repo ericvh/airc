@@ -155,6 +155,7 @@ impl Node {
             if binding.transport == self.transport
                 && binding.node_id == from.0
                 && now_ms < binding.not_after_ms
+                && self.contacts.accepts_signing_key(&binding.identity)
             {
                 self.peers
                     .entry(from.clone())

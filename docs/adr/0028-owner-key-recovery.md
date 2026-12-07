@@ -2,9 +2,9 @@
 
 ## Status
 
-The detached owner record format, verification, and path resolution are
-implemented. Contact integration, channel succession, and history recovery
-are planned.
+The detached owner record format, verification, path resolution, journal
+persistence, and retirement of peer bindings are implemented. Contact
+exchange, channel succession, and history recovery are planned.
 
 ## Context
 
@@ -43,5 +43,5 @@ successors, threshold changes, and recovery into a different operational
 suite. Offline contacts, partitioned certification, retained history, and
 multi-peer suite migration remain open. Electorate policy and key-delivery
 persistence remain open in the design.
-[Detached history tests](../../crates/node/tests/owner_history.rs) · [Frozen v1 records](../../crates/node/tests/fixtures/owner-v1)
+[Detached history and peer binding tests](../../crates/node/tests/owner_history.rs) · [Frozen v1 records](../../crates/node/tests/fixtures/owner-v1)
 [Implementation steps and exit criteria](../roadmap.md#identity-key-rotation-and-recovery) · [Detailed proposal](../identity-recovery.md)

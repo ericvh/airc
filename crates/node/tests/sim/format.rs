@@ -85,10 +85,12 @@ fn arrival_times_use_the_receiving_clock_and_survive_both_restore_paths() {
         let (tail_peer, _) = world.add_device(device, "receiver");
         let restarted = world.node(&tail_peer);
         for record in tail.iter().cloned() {
-            restarted.restore(match record {
-                Stored::TimedEnvelope { signed, .. } if legacy => Stored::Envelope(signed),
-                record => record,
-            });
+            restarted
+                .restore(match record {
+                    Stored::TimedEnvelope { signed, .. } if legacy => Stored::Envelope(signed),
+                    record => record,
+                })
+                .unwrap();
         }
         restarted.restored();
         assert_eq!(
