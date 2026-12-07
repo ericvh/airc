@@ -1,8 +1,8 @@
 //! Local API for owner-counted and quorum decisions.
 
 use airc_proto::{
-    Consistency, Decision, Electorate, MsgId, QuorumDeclaration, QuorumKind, QuorumOp,
-    QuorumProposal, QuorumRequest, Threshold,
+    Consistency, Decision, Electorate, MsgId, QuorumDeclaration, QuorumKind, QuorumProposal,
+    QuorumRequest, Threshold,
 };
 use serde_json::{Value, json};
 
@@ -154,28 +154,6 @@ fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
             .collect(),
         reconfiguring: state.reconfiguring,
     }
-}
-
-pub(super) fn describe(op: &QuorumOp) -> (&'static str, String, Option<String>, Vec<String>) {
-    let (text, reference) = match op {
-        QuorumOp::Declare { declaration, .. } => (format!("declared '{}'", declaration.name), None),
-        QuorumOp::Request { contract, .. } => (
-            "requested a quorum lease transition".to_owned(),
-            Some(contract),
-        ),
-        QuorumOp::Propose(proposal) => (
-            "proposed a quorum decision".to_owned(),
-            Some(&proposal.position.contract),
-        ),
-        QuorumOp::Certificate { proposal, .. } => (
-            "published quorum certificate evidence".to_owned(),
-            Some(&proposal.position.contract),
-        ),
-        QuorumOp::Attest(_) => ("signed a quorum statement".to_owned(), None),
-        QuorumOp::Evidence(_) => ("published quorum evidence".to_owned(), None),
-        QuorumOp::DeclarationProof(_) => ("relayed a signed quorum declaration".to_owned(), None),
-    };
-    ("quorum", text, reference.map(text::message), Vec::new())
 }
 
 impl Shared {

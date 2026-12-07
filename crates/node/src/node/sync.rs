@@ -8,8 +8,8 @@ use airc_proto::{
     Body, ChannelId, Envelope, MsgId, Signed, Summary, TransportBinding, Wire, limits,
 };
 
-use super::{BINDING_TTL_MS, MAX_JOIN_REQUESTS, Node, Stored};
-use crate::channel::{Channel, MailboxAccess};
+use super::{Arrival, BINDING_TTL_MS, MAX_JOIN_REQUESTS, Node, Stored};
+use crate::channel::MailboxAccess;
 
 const PAGE_RANGES: usize = 128;
 const PAGE_SUBSCRIPTIONS: usize = 128;
@@ -94,7 +94,7 @@ impl Node {
             Wire::Envelopes(items) => {
                 if items.len() <= limits::MAX_BATCH {
                     for signed in items {
-                        self.on_envelope(from, signed, Some(now_ms));
+                        self.on_envelope(signed, Arrival::Network { from, now_ms });
                     }
                 }
                 Ok(())
@@ -200,88 +200,6 @@ impl Node {
         out.iter().try_for_each(|wire| self.emit(from, wire))
     }
 
-    /// Offers an envelope to its channel's replica. With `metered`, the
-    /// time of arrival, the envelope counts against its owner's quota.
-    pub(super) fn on_envelope(
-        &mut self,
-        from: &PeerId,
-        signed: Signed<Envelope>,
-        metered: Option<u64>,
-    ) {
-        let Ok(verified) = Envelope::open(&signed, &self.registry) else {
-            return;
-        };
-        let channel = verified.envelope.channel.clone();
-        if metered.is_some() && !self.mailbox_tracks(&channel) {
-            return;
-        }
-        if metered.is_some() {
-            if self.mailbox {
-                let Some(replica) = self.channels.get_mut(&channel) else {
-                    return;
-                };
-                if !matches!(verified.envelope.body, Body::Acl(_))
-                    && !replica.allows_mailbox(self.transport, &self.peer.0)
-                {
-                    return;
-                }
-            } else if let Some(sub) = &verified.envelope.sub
-                && !self.interested_in(&channel, sub)
-            {
-                return;
-            }
-        }
-        // The owner whose allowance the envelope counts against. An entry
-        // of a non-member is not metered: it is refused or held back, and
-        // the number held back is bounded.
-        let mut charge = None;
-        if let (Some(now_ms), Some(replica)) = (metered, self.channels.get_mut(&channel))
-            && replica.entry(&verified.id).is_none()
-            && let Some(member) = replica.members().get(&verified.envelope.author)
-        {
-            let owner = member.owner.clone();
-            let bytes = signed.payload().len() as u64;
-            if !self.admit(&channel, &owner, bytes, now_ms, false) {
-                return;
-            }
-            charge = Some((owner, bytes, now_ms));
-        }
-        let id = verified.id.clone();
-        if !self.channels.contains_key(&channel) {
-            // A direct channel opens on first contact if it is ours.
-            let author = &verified.envelope.author;
-            let mine = self.locals.keys().find(|local| {
-                ChannelId::direct(local, author, &self.registry).is_ok_and(|id| id == channel)
-            });
-            let Some(mine) = mine.cloned() else {
-                return;
-            };
-            self.channels.insert(
-                channel.clone(),
-                Channel::direct(channel.clone(), mine, author.clone()),
-            );
-        }
-        let replica = self.channels.get_mut(&channel).expect("replica exists");
-        let ingested = replica.ingest(
-            verified,
-            signed,
-            &self.registry,
-            &self.kem_secrets,
-            metered.is_some(),
-        );
-        // Only a stored entry uses up allowance: one that is refused or
-        // held back can be sent again by anyone, at no cost to its author.
-        if let Some((owner, bytes, now_ms)) = charge
-            && ingested.accepted.contains(&id)
-        {
-            self.admit(&channel, &owner, bytes, now_ms, true);
-        }
-        self.push(&channel, &ingested.accepted, Some(from));
-        for author in &ingested.forked {
-            self.announce_fork(&channel, author, Some(from));
-        }
-    }
-
     pub(super) fn on_fork(
         &mut self,
         from: &PeerId,
@@ -375,7 +293,12 @@ impl Node {
         }
     }
 
-    fn announce_fork(&mut self, channel: &ChannelId, author: &PublicKey, source: Option<&PeerId>) {
+    pub(super) fn announce_fork(
+        &mut self,
+        channel: &ChannelId,
+        author: &PublicKey,
+        source: Option<&PeerId>,
+    ) {
         let Some(replica) = self.channels.get_mut(channel) else {
             return;
         };

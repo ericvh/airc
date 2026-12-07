@@ -5,7 +5,8 @@ use airc_proto::{
     AclOp, Body, ChannelId, IdemKey, MsgId, QuorumKind, Rotation, Signed, verify_chain,
 };
 
-use super::{Error, KEYS_PER_ENTRY, Node, Reject, recipients_of};
+use super::epochs::KEYS_PER_ENTRY;
+use super::{DraftKind, Error, KeyUpdateKind, Node, Recipient, Reject, recipients_of};
 
 impl Node {
     /// Proof from a local replacement identity. The former member must sign
@@ -53,7 +54,7 @@ impl Node {
         )?;
         // The rotation carries no cutoffs for the sub-identities it removes.
         self.remove_subs(me, channel, now_ms)?;
-        let draft = self.draft(me, channel, false)?;
+        let draft = self.draft(me, channel, DraftKind::Next)?;
         let replica = self.replica(channel)?;
         let mut members = replica.members_at(&draft.auth);
         members.remove(me).ok_or(Reject::NotMember)?;
@@ -109,15 +110,15 @@ impl Node {
         let final_history = deliveries.next_back().unwrap_or_default();
         let registry = self.registry.clone();
         let suite = registry.get(channel.suite())?;
-        let recipient = |history: &[_]| {
-            (
+        let recipient = |history: &[_]| Recipient {
+            earlier: history.to_vec(),
+            ..Recipient::new(
                 rotation.replacement.clone(),
                 rotation.replacement_kem.clone(),
-                history.to_vec(),
             )
         };
         for history in deliveries {
-            let draft = self.draft(me, channel, false)?;
+            let draft = self.draft(me, channel, DraftKind::Next)?;
             let covered: Vec<_> = history.iter().map(|(id, _)| id).collect();
             let material = airc_proto::encode(&(&rotation.replacement, idem, covered))?;
             let digest = suite.hash(&[b"airc/rotation-history-retry/v1", &material]);
@@ -131,17 +132,21 @@ impl Node {
             if self.existing(me, channel, Some(retry))?.is_some() {
                 continue;
             }
-            let keys = self.key_update(me, channel, draft.seq, false, vec![recipient(history)])?;
+            let keys = self.key_update(
+                draft.slot(me, channel),
+                KeyUpdateKind::EarlierOnly,
+                vec![recipient(history)],
+            )?;
             let body = Body::Acl(AclOp::Rotate {
                 consent: consent.clone(),
                 keys,
             });
             self.commit(me, channel, draft, body, Some(retry), now_ms)?;
         }
-        let draft = self.draft(me, channel, false)?;
+        let draft = self.draft(me, channel, DraftKind::Next)?;
         let mut recipients = recipients_of(&members);
         recipients.push(recipient(final_history));
-        let keys = self.key_update(me, channel, draft.seq, true, recipients)?;
+        let keys = self.key_update(draft.slot(me, channel), KeyUpdateKind::NewEpoch, recipients)?;
         let body = Body::Acl(AclOp::Rotate { consent, keys });
         self.commit(me, channel, draft, body, Some(idem), now_ms)
     }

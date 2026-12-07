@@ -11,7 +11,7 @@ Reordered on 2026-12-07. Items 1 to 7 are in order. Items 8, 11, and 12 have no 
 | 1 | [Network test across two networks](#requirements-not-yet-met) | The only unmet requirement, and the default-relays decision waits on it. Two machines on one network passed on 2026-12-07 |
 | 2 | [Upgrades and version notices](#upgrades-and-version-notices) | The release builds are distributed. The next protocol version must not cut peers off silently, so the notice ships in a build before that version |
 | 3 | [Waiting](#waiting) | `message_wait` scans unread history on every change in the daemon. Activity reads the index this item adds |
-| 4 | [Code structure](#phase-12-code-structure): ingest and body presentation | Activity changes ingest and presents every body kind. The rest of phase 12 goes between later items |
+| 4 | [Code structure](#phase-12-code-structure): ingest and body presentation (implemented) | Activity changes ingest and presents every body kind. The rest of phase 12 goes between later items |
 | 5 | [Journal benchmark](#phase-11-journal-size) (step 1) | Activity stores an arrival time with every entry; the benchmark measures the journal before and after |
 | 6 | Format batch: [Operators](#operators), the KEM confirmation rule, [Activity](#activity)'s arrival time | One protocol version and one journal version for the three, so that peers update once |
 | 7 | [Activity](#activity) | Builds on items 3, 4, and 6 |
@@ -83,18 +83,18 @@ Exit criteria: a benchmark, kept as an ignored test, with 1, 8, and 64 waiters a
 
 ## Phase 12: code structure
 
-State: not started. No behaviour changes in this phase. Enums for flags, Parameter structs, and Body presentation come before Activity (item 4 of [Order of work](#order-of-work)); the other items go between later items. The item "One wait loop" became [Waiting](#waiting), which changes behaviour.
+State: in progress. This phase preserves behaviour. The ingest and body presentation work before Activity is implemented, along with the rekey grace test. The rest of the phase goes between later roadmap items. The item "One wait loop" became [Waiting](#waiting), which changes behaviour.
 
 An uncommitted refactoring from 2026-12-06, based on `c385d4a`, was discarded after master had moved past it. The items below record its ideas. They are to be applied in spirit and adapted to the current code base: names, module boundaries, and signatures follow the code as it stands when each item is done, not the discarded patch. Each item lands as its own commits, with the workspace tests passing after each.
 
 | Item | Change | Crates |
 |---|---|---|
-| Rekey grace test | A simulation test that the second admin rekeys a channel with no usable epoch at `REKEY_DELAY_MS`, and not before. No test covers the rule | `node` |
-| Modules by concern | Split the largest files. Channel: admission and pending entries, epochs and keyring, reader views, replication summaries, contracts. Node: authoring local entries, key epochs and recovery, lease coordination. Daemon server and command line: one module per command group. Simulation tests: keys and restart in their own files | `node`, `daemon`, `cli` |
-| Enums for flags | Replace boolean arguments with named variants: the source of an ingested entry (peer or local), its arrival (network with time, or journal), a key update (new epoch or earlier keys only), a draft (genesis or next entry), and a blocked check (pending or rejected). Removes `#[allow(clippy::too_many_arguments)]` from ingest | `node` |
-| Parameter structs | Group values passed together: an incoming entry with its source, a key recipient with its earlier keys, a draft's sequence and auth references, a reader, the daemon's read options. Group the key recovery timers on `Node` in one struct | `node`, `daemon` |
+| Rekey grace test | Implemented. A simulation leaves the backup admin without a usable epoch and checks that it rekeys at the 5,000 ms boundary | `node` |
+| Modules by concern | In progress. Channel admission, pending entries, and epochs have their own modules. Node authoring, ingest, and epoch recovery are separate. The daemon's body presentation, stream reading, and task projection and the simulation's key and restart tests have moved out of their parent files. Reader views, replication summaries, contracts, lease coordination, and remaining daemon and command-line groups are open | `node`, `daemon`, `cli` |
+| Enums for flags | Implemented. Entry source, network or journal arrival, key update, draft, and blocked reference checks use named variants. Ingest needs no argument-count allowance | `node` |
+| Parameter structs | Implemented. An incoming entry carries its source and verified envelope. Key recipients, drafts, readers, read options, and key recovery timers group values passed together | `node`, `daemon` |
 | Lease plan | Lease coordination computes a plan (live requests; renew, end, extend, and grant operations) from a read-only view of the channel, then writes it. The plan becomes testable without a network | `node` |
-| Body presentation | One function maps each body kind to its label, text, reference, and mentions for the local API | `daemon` |
+| Body presentation | Implemented. One exhaustive mapping produces each body's label, text, references, mentions, and attachment fields for the local API | `daemon` |
 | Batch commands | One input and reporting path for `--batch` in `message send` and `task`: command-line fields override record fields, failures are reported per record, the exit status is 1 if any record failed. A result type separates buffered output from streamed output | `cli` |
 
 Exit criteria: no source file over about 1,000 lines outside tests; no `too_many_arguments` allowance in `node`; the API schema snapshot unchanged; workspace tests and clippy pass.

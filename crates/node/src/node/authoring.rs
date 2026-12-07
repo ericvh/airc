@@ -1,0 +1,300 @@
+//! Drafting, sealing, and storing locally authored envelopes.
+
+use airc_crypto::PublicKey;
+use airc_proto::{Body, Chain, ChannelId, Envelope, IdemKey, MsgId, Sealed, Slot, limits};
+
+use super::{Error, Node, Reject};
+use crate::channel::{EntrySource, Incoming, Outcome};
+
+pub(super) enum DraftKind {
+    Genesis,
+    Next,
+}
+
+/// Position and references of an entry about to be written.
+pub(super) struct Draft {
+    hops: u8,
+    seq: u64,
+    prev: Option<MsgId>,
+    control_prev: Option<MsgId>,
+    sub: Option<MsgId>,
+    parents: Vec<MsgId>,
+    pub(super) auth: Vec<MsgId>,
+}
+
+impl Draft {
+    pub(super) fn slot<'a>(&self, author: &'a PublicKey, channel: &'a ChannelId) -> Slot<'a> {
+        Slot {
+            channel,
+            author,
+            seq: self.seq,
+        }
+    }
+}
+
+impl Node {
+    /// Writes `body` as the next entry of `me` in `channel`.
+    ///
+    /// Any body other than an ACL operation is sealed under an epoch that
+    /// matches the current membership. With a retry key that `me` already
+    /// used in the channel, returns the existing entry and writes nothing.
+    pub fn author(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        body: Body,
+        idem: Option<IdemKey>,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        self.author_in(me, channel, None, body, idem, now_ms)
+    }
+
+    /// Writes a body in the main channel or one open sub-channel.
+    ///
+    /// Tagged messages with addressees also write a control notice.
+    pub fn author_in(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        body: Body,
+        idem: Option<IdemKey>,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, idem)? {
+            return Ok(existing);
+        }
+        // Named before the keys are looked for: a wrong key recorded for
+        // `me` is also why none may open.
+        let heads = self.replica(channel)?.acl_heads();
+        self.own_key(me, channel, &heads)?;
+        if !matches!(body, Body::Acl(_))
+            && let Some(to) = self.direct_peer(me, channel)
+        {
+            self.direct_key(me, channel, &to, None, now_ms)?;
+        }
+        let mut draft = self.draft(me, channel, DraftKind::Next)?;
+        if let Some(sub) = sub {
+            if self.subchannel(me, channel, sub)?.archived {
+                return Err(Error::ArchivedSubchannel);
+            }
+            draft.sub = Some(sub.clone());
+        }
+        if self.locals[me].agent
+            && !matches!(
+                body,
+                Body::Acl(_)
+                    | Body::Contract(_)
+                    | Body::Quorum(_)
+                    | Body::Subchannel(_)
+                    | Body::SubMention { .. }
+            )
+        {
+            let registry = self.registry.clone();
+            let replica = self.replica(channel)?;
+            let answered = body
+                .refers_to()
+                .map_or(0, |target| replica.hops(me, target, &registry));
+            draft.hops = answered.saturating_add(1);
+            if draft.hops > replica.max_hops() {
+                return Err(Error::HopLimit);
+            }
+        }
+        let targets = body.content().map(|content| {
+            content
+                .mentions
+                .iter()
+                .map(|m| m.target.clone())
+                .collect::<Vec<_>>()
+        });
+        let notice =
+            sub.zip(targets.filter(|targets| !targets.is_empty()))
+                .map(|(sub, targets)| {
+                    let next = Draft {
+                        seq: draft.seq.saturating_add(1),
+                        sub: None,
+                        prev: None,
+                        hops: draft.hops,
+                        control_prev: draft.control_prev.clone(),
+                        parents: draft.parents.clone(),
+                        auth: draft.auth.clone(),
+                    };
+                    (sub, targets, next)
+                });
+        let version = body.version();
+        let body = self.seal_body(me, channel, draft.seq, body)?;
+        self.own_key(me, channel, &draft.auth)?;
+        let first = self.sign_entry(me, channel, draft, (version, body), idem, now_ms)?;
+        let second = if let Some((sub, targets, mut draft)) = notice {
+            let source = first.verified().id.clone();
+            draft.prev = Some(source.clone());
+            let body = Body::SubMention {
+                sub: sub.clone(),
+                source,
+                targets,
+            };
+            let version = body.version();
+            let body = self.seal_body(me, channel, draft.seq, body)?;
+            Some(self.sign_entry(me, channel, draft, (version, body), None, now_ms)?)
+        } else {
+            None
+        };
+        let id = self.accept_local(channel, first)?;
+        if let Some(second) = second {
+            self.accept_local(channel, second)?;
+        }
+        Ok(id)
+    }
+
+    fn seal_body(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        seq: u64,
+        body: Body,
+    ) -> crate::Result<Body> {
+        if matches!(
+            body,
+            Body::Acl(_) | Body::KeyRequest { .. } | Body::Sealed(_)
+        ) {
+            return Ok(body);
+        }
+        let chain = if body.is_control() {
+            Chain::Control
+        } else {
+            Chain::Content
+        };
+        let (epoch, keys) = self
+            .replica(channel)?
+            .epoch_for(me, chain)
+            .ok_or(Error::NoKey)?;
+        let slot = Slot {
+            channel,
+            author: me,
+            seq,
+        };
+        Ok(Body::Sealed(Sealed::seal(
+            slot,
+            chain,
+            &epoch,
+            &keys,
+            &body,
+            &self.registry,
+        )?))
+    }
+
+    /// Entry `me` already wrote in `channel` under `idem`.
+    pub(super) fn existing(
+        &self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        idem: Option<IdemKey>,
+    ) -> crate::Result<Option<MsgId>> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let replica = self.channels.get(channel).ok_or(Error::UnknownChannel)?;
+        Ok(idem.and_then(|key| replica.by_idem(me, &key)).cloned())
+    }
+
+    /// Position and references of the next entry of `me` in `channel`.
+    pub(super) fn draft(
+        &self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        kind: DraftKind,
+    ) -> crate::Result<Draft> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let replica = self.channels.get(channel).ok_or(Error::UnknownChannel)?;
+        let last = replica.last_seq(me);
+        let control_prev = last.and_then(|(_, id)| {
+            let envelope = &replica.entry(id)?.envelope;
+            if envelope.is_sealed_control() {
+                Some(id.clone())
+            } else {
+                envelope.control_prev.clone()
+            }
+        });
+        let mut auth = replica.acl_heads();
+        auth.truncate(limits::MAX_AUTH);
+        if channel.is_direct() || matches!(kind, DraftKind::Genesis) {
+            auth.clear();
+        } else if auth.is_empty() {
+            return Err(Error::NotSynced);
+        }
+        let mut skip = auth.clone();
+        skip.extend(last.map(|(_, id)| id.clone()));
+        Ok(Draft {
+            hops: 0,
+            seq: last.map_or(0, |(seq, _)| seq + 1),
+            prev: last.map(|(_, id)| id.clone()),
+            control_prev,
+            sub: None,
+            parents: replica.parents(&skip),
+            auth,
+        })
+    }
+
+    /// Signs and stores the drafted entry and forwards it.
+    pub(super) fn commit(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        draft: Draft,
+        body: Body,
+        idem: Option<IdemKey>,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        self.own_key(me, channel, &draft.auth)?;
+        let signed = self.sign_entry(me, channel, draft, (body.version(), body), idem, now_ms)?;
+        self.accept_local(channel, signed)
+    }
+
+    /// Signs the entry of `me` that `draft` describes. `body` is the
+    /// version of the plaintext body and the body as sent, sealed or not.
+    fn sign_entry(
+        &self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        draft: Draft,
+        (version, body): (u8, Body),
+        idem: Option<IdemKey>,
+        now_ms: u64,
+    ) -> crate::Result<Incoming> {
+        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        let envelope = Envelope {
+            hops: draft.hops,
+            seq: draft.seq,
+            prev: draft.prev,
+            control_prev: draft.control_prev,
+            sub: draft.sub,
+            parents: draft.parents,
+            auth: draft.auth,
+            timestamp_ms: now_ms,
+            idem,
+            version,
+            ..Envelope::new(channel.clone(), me.clone(), 0, None, body)
+        };
+        let signed = envelope.seal(&local.secret, &self.registry)?;
+        Ok(Incoming::open(signed, EntrySource::Local, &self.registry)?)
+    }
+
+    fn accept_local(&mut self, channel: &ChannelId, incoming: Incoming) -> crate::Result<MsgId> {
+        let id = incoming.verified().id.clone();
+        let replica = self
+            .channels
+            .get_mut(channel)
+            .ok_or(Error::UnknownChannel)?;
+        let ingested = replica.ingest(incoming, &self.registry, &self.kem_secrets);
+        match ingested.outcome {
+            Outcome::Accepted => {}
+            Outcome::Rejected(reject) => return Err(reject.into()),
+            Outcome::Pending => return Err(Error::NotSynced),
+            Outcome::Duplicate | Outcome::Fork => return Err(Reject::Forked.into()),
+        }
+        self.push(channel, &ingested.accepted, None);
+        Ok(id)
+    }
+}

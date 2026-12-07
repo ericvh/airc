@@ -3,7 +3,7 @@
 use airc_crypto::{Digest, PublicKey, Suite};
 use airc_proto::{BlobChunk, BlobRef, Body, Chain, ChannelId, Content, IdemKey, MsgId, limits};
 
-use super::{Error, Node, Reader};
+use super::{Error, Node};
 
 /// The decrypted contents of a referenced attachment.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -124,11 +124,7 @@ impl Node {
         hash: &Digest,
     ) -> crate::Result<Attachment> {
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let reader = Reader {
-            identity: me,
-            owner: &local.owner,
-            agent: local.agent,
-        };
+        let reader = local.reader(me);
         self.channels
             .get_mut(channel)
             .ok_or(Error::UnknownChannel)?

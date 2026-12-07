@@ -9,13 +9,12 @@ use airc_net::PeerId;
 use airc_net::iroh::{Config, Relays, Transport};
 use airc_node::{Item, Node, Subscription};
 use airc_proto::{
-    AclOp, Body, ChannelId, Content, HistoryAccess, IdemKey, Mention, MentionTarget, MsgId,
-    Observer, ParticipantKind, SubChange, SubOp, TransportKind,
+    AclOp, Body, ChannelId, Content, HistoryAccess, IdemKey, Mention, MentionTarget, Observer,
+    ParticipantKind, SubChange, TransportKind,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::Notify;
-use tokio::time::Instant;
 
 use crate::api::{self, Request, Response};
 use crate::identity::{self, Identity};
@@ -29,12 +28,18 @@ mod history;
 mod later;
 mod mentions;
 mod peers;
+mod presentation;
 mod profile;
 mod quorum;
+mod reading;
 mod rotation;
 mod search;
 mod social;
 mod subs;
+mod tasks;
+
+use presentation::message_out;
+use reading::ReadOptions;
 
 /// How often the node is advanced.
 const TICK: Duration = Duration::from_millis(500);
@@ -387,16 +392,6 @@ fn result<T: serde::Serialize>(value: T) -> Result<Value, api::Error> {
     serde_json::to_value(value).map_err(|e| api::Error::new("internal", e.to_string()))
 }
 
-fn mention_strings<'a>(targets: impl IntoIterator<Item = &'a MentionTarget>) -> Vec<String> {
-    targets
-        .into_iter()
-        .filter_map(|target| match target {
-            MentionTarget::Identity(key) | MentionTarget::Owner(key) => Some(text::identity(key)),
-            MentionTarget::Everyone => None,
-        })
-        .collect()
-}
-
 /// Text and mentions as message content.
 fn content(text: String, mentions: &[String]) -> Result<Content, api::Error> {
     let mut content = Content::text(text);
@@ -410,10 +405,6 @@ fn content(text: String, mentions: &[String]) -> Result<Content, api::Error> {
     }
     Ok(content)
 }
-
-/// Per channel: the position one waiting request has read up to, and the
-/// entries addressing the identity it found.
-type Scan = std::collections::BTreeMap<ChannelId, (u64, Vec<api::Addressed>)>;
 
 fn message(text: &str) -> Result<airc_proto::MsgId, api::Error> {
     text::parse_message(text).ok_or_else(|| api::Error::argument("message"))
@@ -487,190 +478,6 @@ fn contract_out(contract: airc_node::Contract) -> api::Contract {
                 )
             })
             .collect(),
-    }
-}
-
-fn message_out(item: &Item) -> api::Message {
-    let (kind, text, refers_to, mentions) = describe(&item.body);
-    api::Message {
-        position: item.position,
-        id: text::message(&item.id),
-        sub: match &item.body {
-            Body::SubMention { sub, .. } => Some(text::message(sub)),
-            _ => item.envelope.sub.as_ref().map(text::message),
-        },
-        author: text::identity(&item.envelope.author),
-        owner: text::identity(&item.owner),
-        author_kind: kind_out(item.kind),
-        timestamp_ms: item.envelope.timestamp_ms,
-        kind: kind.to_owned(),
-        text,
-        refers_to,
-        mentions,
-        attachments: item.body.content().map_or_else(Vec::new, |content| {
-            content
-                .attachments
-                .iter()
-                .map(attachments::reference_out)
-                .collect()
-        }),
-        forwarded: match &item.body {
-            Body::Forward {
-                channel, message, ..
-            } => Some(api::Forwarded {
-                channel: text::channel(channel),
-                message: text::message(message),
-            }),
-            _ => None,
-        },
-        addressed: item.addressed,
-        hops: item.hops,
-    }
-}
-
-/// Kind, text, reference, and mentions of a decrypted body.
-fn describe(body: &Body) -> (&'static str, String, Option<String>, Vec<String>) {
-    let content = |kind, c: &Content, refers: Option<&airc_proto::MsgId>| {
-        (
-            kind,
-            c.text.clone(),
-            refers.map(text::message),
-            mention_strings(c.mentions.iter().map(|m| &m.target)),
-        )
-    };
-    match body {
-        Body::Chat {
-            content: c,
-            reply_to,
-        } => content("chat", c, reply_to.as_ref()),
-        Body::Request { content: c, .. } => content("request", c, None),
-        Body::Forward { content: c, .. } => content("forward", c, None),
-        Body::Progress { task, content: c } => content("progress", c, Some(task)),
-        Body::Result {
-            task, content: c, ..
-        } => content("result", c, Some(task)),
-        Body::Cancel { task } => ("cancel", String::new(), Some(text::message(task)), vec![]),
-        Body::Card(card) => ("card", card.display_name.clone(), None, vec![]),
-        Body::Status(status) => (
-            "status",
-            status
-                .emoji
-                .iter()
-                .chain(std::iter::once(&status.text))
-                .filter(|part| !part.is_empty())
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" "),
-            None,
-            vec![],
-        ),
-        Body::Acl(op) => {
-            let text = match op {
-                AclOp::Create(genesis, _) => format!("created channel '{}'", genesis.name),
-                AclOp::Grant(grant) => format!(
-                    "granted {:?} with {} history to {}",
-                    role_out(grant.role),
-                    match grant.history {
-                        HistoryAccess::Full => "full",
-                        HistoryAccess::FromGrant => "new",
-                    },
-                    grant.subject
-                )
-                .to_lowercase(),
-                AclOp::Revoke { subject, .. } => format!("removed {subject}"),
-                AclOp::Leave => "left".to_owned(),
-                AclOp::Rekey(_) => "changed keys".to_owned(),
-                AclOp::Rotate { keys, .. } => if keys.fresh {
-                    "rotated this identity"
-                } else {
-                    "delivered earlier keys to the replacement"
-                }
-                .to_owned(),
-                AclOp::Mailbox {
-                    endpoint, enabled, ..
-                } => format!(
-                    "{} mailbox {}",
-                    if *enabled { "authorized" } else { "removed" },
-                    hex::encode(endpoint),
-                ),
-            };
-            ("membership", text, None, vec![])
-        }
-        Body::KeyRequest { .. } => (
-            "membership",
-            "asked for the channel keys again".to_owned(),
-            None,
-            vec![],
-        ),
-        Body::Contract(op) => {
-            use airc_proto::{ContractOp, EndReason};
-            let (text, refers) = match op {
-                ContractOp::Declare(d) => (
-                    format!(
-                        "declared contract '{}': {} per token, leases of {} s, arbiter {}",
-                        d.name,
-                        d.slots,
-                        d.lease_ms / 1000,
-                        d.arbiter
-                    ),
-                    None,
-                ),
-                ContractOp::Request { contract, token } => {
-                    (format!("asked for '{token}'"), Some(contract))
-                }
-                ContractOp::Renew { grant, .. } => ("asked to renew".to_owned(), Some(grant)),
-                ContractOp::Release { request, .. } => ("released".to_owned(), Some(request)),
-                ContractOp::Grant { request, .. } => ("granted".to_owned(), Some(&request.id)),
-                ContractOp::Extend { grant, .. } => ("extended".to_owned(), Some(grant)),
-                ContractOp::End { grant, reason, .. } => (
-                    match reason {
-                        EndReason::Released => "ended: released",
-                        EndReason::Expired => "ended: expired",
-                        EndReason::Removed => "ended: holder removed",
-                        EndReason::Forced => "ended: released by an admin",
-                    }
-                    .to_owned(),
-                    Some(grant),
-                ),
-            };
-            ("contract", text, refers.map(text::message), vec![])
-        }
-        Body::Subchannel(op) => {
-            let (text, refers) = match op {
-                SubOp::Create { name, parent, .. } => {
-                    (format!("created sub-channel '{name}'"), parent.as_ref())
-                }
-                SubOp::Edit { sub, change, .. } => {
-                    let text = match change {
-                        SubChange::Rename(name) => format!("renamed sub-channel to '{name}'"),
-                        SubChange::Describe(_) => "described sub-channel".to_owned(),
-                        SubChange::Archive(true) => "archived sub-channel".to_owned(),
-                        SubChange::Archive(false) => "reopened sub-channel".to_owned(),
-                    };
-                    (text, Some(sub))
-                }
-            };
-            ("subchannel", text, refers.map(text::message), vec![])
-        }
-        Body::SubMention {
-            sub,
-            source,
-            targets,
-        } => (
-            "sub_mention",
-            format!("mentioned in sub-channel {}", text::message(sub)),
-            Some(text::message(source)),
-            mention_strings(targets),
-        ),
-        Body::Quorum(op) => quorum::describe(op),
-        Body::BlobChunk(_) => ("attachment_piece", String::new(), None, vec![]),
-        Body::Reaction { target, emoji, .. } => (
-            "reaction",
-            emoji.clone(),
-            Some(text::message(target)),
-            vec![],
-        ),
-        Body::Sealed(_) => ("sealed", String::new(), None, vec![]),
     }
 }
 
@@ -940,173 +747,6 @@ impl Shared {
             id: text::message(id),
             channel: text::channel(channel),
         })
-    }
-
-    fn read(
-        &self,
-        core: &mut Core,
-        id: &ChannelId,
-        sub: Option<&MsgId>,
-        after: Option<u64>,
-        limit: usize,
-    ) -> Result<Vec<api::Message>, api::Error> {
-        let after = after.unwrap_or_else(|| core.node.cursor_in(&self.me, id, sub));
-        let items = core.node.read_in(&self.me, id, sub, after, limit)?;
-        Ok(items.iter().map(message_out).collect())
-    }
-
-    /// Unread entries that address this identity, over all channels.
-    /// Unread entries that address this identity, at most `limit`, taken
-    /// from the channels in turn so that one busy channel does not hide
-    /// the others.
-    ///
-    /// `scan` carries what earlier calls of one waiting request found, so
-    /// that each wake-up reads only what arrived since. At most `limit`
-    /// entries are kept per channel; a channel is read no further once it
-    /// has that many.
-    fn addressed(
-        &self,
-        core: &mut Core,
-        limit: usize,
-        scan: &mut Scan,
-        mentions_only: bool,
-    ) -> Vec<api::Addressed> {
-        const CHUNK: usize = 256;
-        let channels: Vec<ChannelId> = core.node.channels().cloned().collect();
-        for id in &channels {
-            if mentions_only && id.is_direct() {
-                continue;
-            }
-            let channel = text::channel(id);
-            let cursor = core.node.cursor(&self.me, id);
-            let (scanned, found) = scan.entry(id.clone()).or_default();
-            found.retain(|item| item.message.position > cursor);
-            let mut after = cursor.max(*scanned);
-            while found.len() < limit {
-                let Ok(items) = core.node.read(&self.me, id, after, CHUNK) else {
-                    break;
-                };
-                let Some(last) = items.last() else {
-                    break;
-                };
-                after = last.position;
-                for item in items.iter().filter(|item| item.addressed) {
-                    if mentions_only && !self.unread_mention(core, id, &channel, item) {
-                        continue;
-                    }
-                    if found.len() == limit {
-                        after = item.position - 1;
-                        break;
-                    }
-                    found.push(api::Addressed {
-                        channel: channel.clone(),
-                        channel_kind: if id.is_direct() { "direct" } else { "group" }.to_owned(),
-                        message: message_out(item),
-                    });
-                }
-                if items.len() < CHUNK {
-                    break;
-                }
-            }
-            *scanned = after;
-        }
-        let mut out = Vec::new();
-        let mut round = 0;
-        while out.len() < limit {
-            let before = out.len();
-            for (_, found) in scan.values() {
-                if let Some(item) = found.get(round)
-                    && out.len() < limit
-                {
-                    out.push(item.clone());
-                }
-            }
-            if out.len() == before {
-                break;
-            }
-            round += 1;
-        }
-        out
-    }
-
-    /// The tasks of a channel, oldest first.
-    ///
-    /// A task ends with the earliest of its results and its requester's
-    /// cancellation, by the time each entry states and then by entry ID.
-    /// The order entries arrived in does not matter, so every node that
-    /// holds the same entries shows the same state.
-    fn tasks(&self, core: &mut Core, id: &ChannelId) -> Result<Vec<api::Task>, api::Error> {
-        let items = core.node.read(&self.me, id, 0, usize::MAX)?;
-        let mut tasks: Vec<api::Task> = Vec::new();
-        let mut index: std::collections::BTreeMap<airc_proto::MsgId, usize> = Default::default();
-        for item in &items {
-            if let Body::Request { deadline_ms, .. } = &item.body {
-                index.insert(item.id.clone(), tasks.len());
-                tasks.push(api::Task {
-                    task: text::message(&item.id),
-                    channel: text::channel(id),
-                    state: api::TaskState::Open,
-                    request: message_out(item),
-                    deadline_ms: *deadline_ms,
-                    progress: 0,
-                    latest_progress: None,
-                    ended_by: None,
-                });
-            }
-        }
-        let when = |item: &Item| (item.envelope.timestamp_ms, item.id.clone());
-        // The entry that ends each task. An event for a request this
-        // identity cannot read changes nothing.
-        let mut ends: std::collections::BTreeMap<usize, &Item> = Default::default();
-        for item in &items {
-            let Some(at) = item.body.task().and_then(|task| index.get(task)) else {
-                continue;
-            };
-            let ending = match &item.body {
-                Body::Result { .. } => true,
-                // Only the requester withdraws its request.
-                Body::Cancel { .. } => {
-                    text::identity(&item.envelope.author) == tasks[*at].request.author
-                }
-                _ => false,
-            };
-            if ending && ends.get(at).is_none_or(|held| when(item) < when(held)) {
-                ends.insert(*at, item);
-            }
-        }
-        for item in &items {
-            let Body::Progress { task, .. } = &item.body else {
-                continue;
-            };
-            let Some(at) = index.get(task) else {
-                continue;
-            };
-            // A report after the end of its task changes nothing.
-            if ends.get(at).is_some_and(|end| when(end) < when(item)) {
-                continue;
-            }
-            let held = &mut tasks[*at];
-            held.progress += 1;
-            let later = held.latest_progress.as_ref().is_none_or(|latest| {
-                (latest.timestamp_ms, &latest.id)
-                    < (item.envelope.timestamp_ms, &text::message(&item.id))
-            });
-            if later {
-                held.latest_progress = Some(message_out(item));
-            }
-        }
-        for (at, end) in ends {
-            tasks[at].state = match &end.body {
-                Body::Result {
-                    outcome: airc_proto::Outcome::Success,
-                    ..
-                } => api::TaskState::Succeeded,
-                Body::Result { .. } => api::TaskState::Failed,
-                _ => api::TaskState::Cancelled,
-            };
-            tasks[at].ended_by = Some(message_out(end));
-        }
-        Ok(tasks)
     }
 
     /// The latest card of each identity in a channel, by identity.
@@ -1755,62 +1395,14 @@ impl Shared {
             } => {
                 let id = channel(&token)?;
                 let sub = sub.as_deref().map(message).transpose()?;
-                if limit == Some(0) {
-                    return Err(api::Error::argument("limit"));
-                }
-                let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
-                let deadline = Instant::now() + wait;
-                loop {
-                    let changed = self.changed.notified();
-                    tokio::pin!(changed);
-                    changed.as_mut().enable();
-                    {
-                        let mut core = self.core();
-                        let mut items = self.read(
-                            &mut core,
-                            &id,
-                            sub.as_ref(),
-                            after,
-                            limit.unwrap_or(DEFAULT_LIMIT),
-                        )?;
-                        if !items.is_empty() || Instant::now() >= deadline {
-                            if let Some(budget) = max_bytes {
-                                // The first entry is returned whatever its
-                                // size, so that a reader always advances.
-                                let mut used = 0u64;
-                                let mut keep = 0;
-                                for item in &items {
-                                    used = used.saturating_add(item.text.len() as u64);
-                                    if keep > 0 && used > budget {
-                                        break;
-                                    }
-                                    keep += 1;
-                                }
-                                items.truncate(keep);
-                            }
-                            let from =
-                                after.unwrap_or_else(|| core.node.cursor_in(me, &id, sub.as_ref()));
-                            let next = items.last().map_or(from, |last| last.position);
-                            let cursor = match items.last() {
-                                Some(last) if ack => {
-                                    self.ack(&mut core, &id, sub.as_ref(), last.position)?
-                                }
-                                _ => core.node.cursor_in(me, &id, sub.as_ref()),
-                            };
-                            let more = !core
-                                .node
-                                .read_in(me, &id, sub.as_ref(), next, 1)?
-                                .is_empty();
-                            return result(api::Messages {
-                                items,
-                                cursor,
-                                next,
-                                more,
-                            });
-                        }
-                    }
-                    let _ = tokio::time::timeout_at(deadline, changed).await;
-                }
+                let options = ReadOptions {
+                    after,
+                    limit,
+                    wait_ms,
+                    ack,
+                    max_bytes,
+                };
+                self.read_messages(&id, sub.as_ref(), options).await
             }
             Request::MessageHistory {
                 channel: token,
@@ -1820,21 +1412,7 @@ impl Shared {
             } => {
                 let id = channel(&token)?;
                 let sub = sub.as_deref().map(message).transpose()?;
-                let limit = limit.unwrap_or(DEFAULT_LIMIT);
-                if !(1..=DEFAULT_LIMIT).contains(&limit) {
-                    return Err(api::Error::argument("limit"));
-                }
-                let mut core = self.core();
-                let mut items = core
-                    .node
-                    .read_before(me, &id, sub.as_ref(), before, limit + 1)?;
-                let older = items.len() > limit;
-                items.truncate(limit);
-                result(api::HistoryPage {
-                    items: items.iter().rev().map(message_out).collect(),
-                    cursor: core.node.cursor_in(me, &id, sub.as_ref()),
-                    older,
-                })
+                self.message_history(&id, sub.as_ref(), before, limit)
             }
             Request::MessageTimeline {
                 channel: token,
@@ -1889,66 +1467,8 @@ impl Shared {
             } => result(self.message_context(&channel(&token)?, &message(&target)?, radius)?),
             Request::MessageMentions { limit } => self.mentions(limit),
             Request::MessageMentionRead { channel, notice } => self.mention_read(&channel, &notice),
-            Request::Changes { after, wait_ms } => {
-                let deadline = Instant::now() + Duration::from_millis(wait_ms).min(MAX_WAIT);
-                loop {
-                    let changed = self.changed.notified();
-                    tokio::pin!(changed);
-                    changed.as_mut().enable();
-                    let generation = self.generation();
-                    if generation != after || Instant::now() >= deadline {
-                        return result(api::Changes { generation });
-                    }
-                    let _ = tokio::time::timeout_at(deadline, changed).await;
-                }
-            }
-            Request::MessageWait { wait_ms, limit } => {
-                let wait = Duration::from_millis(wait_ms).min(MAX_WAIT);
-                let deadline = Instant::now() + wait;
-                let limit = limit.unwrap_or(DEFAULT_LIMIT);
-                if limit == 0 {
-                    return Err(api::Error::argument("limit"));
-                }
-                let mut scan = Scan::new();
-                loop {
-                    let changed = self.changed.notified();
-                    tokio::pin!(changed);
-                    changed.as_mut().enable();
-                    let wake = {
-                        let mut core = self.core();
-                        let items = self.addressed(&mut core, limit, &mut scan, false);
-                        let at = now();
-                        let reminders = self.due_reminders(&mut core, at);
-                        let after = |due_ms: u64| {
-                            Instant::now() + Duration::from_millis(due_ms.saturating_sub(at))
-                        };
-                        // A sub-identity is told once, when it asks, that
-                        // little of its lifetime is left.
-                        let mut wake = match self.expiring(&mut core) {
-                            Ok(Some(sub)) => {
-                                let mut out = json!({ "items": items, "expiring": sub });
-                                if !reminders.is_empty() {
-                                    out["reminders"] = json!(reminders);
-                                }
-                                return Ok(out);
-                            }
-                            Ok(None) => deadline,
-                            Err(due_ms) => deadline.min(after(due_ms)),
-                        };
-                        if let Some(due_ms) = self.next_reminder(&core, at) {
-                            wake = wake.min(after(due_ms));
-                        }
-                        if !reminders.is_empty() {
-                            return Ok(json!({ "items": items, "reminders": reminders }));
-                        }
-                        if !items.is_empty() || Instant::now() >= deadline {
-                            return Ok(json!({ "items": items }));
-                        }
-                        wake
-                    };
-                    let _ = tokio::time::timeout_at(wake, changed).await;
-                }
-            }
+            Request::Changes { after, wait_ms } => self.wait_changes(after, wait_ms).await,
+            Request::MessageWait { wait_ms, limit } => self.wait_messages(wait_ms, limit).await,
             Request::TaskRequest {
                 channel: token,
                 text: body,

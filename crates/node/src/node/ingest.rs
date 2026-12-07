@@ -1,0 +1,126 @@
+//! Envelope ingest from the network and journal replay.
+
+use airc_net::PeerId;
+use airc_proto::{AclOp, Body, ChannelId, Envelope, Signed};
+
+use super::Node;
+use crate::channel::{Channel, EntrySource, Incoming};
+
+pub(super) enum Arrival<'a> {
+    Network { from: &'a PeerId, now_ms: u64 },
+    Journal,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum QuotaAction {
+    Check,
+    Charge,
+}
+
+impl Node {
+    pub(super) fn on_envelope(&mut self, signed: Signed<Envelope>, arrival: Arrival<'_>) {
+        let (source, network) = match arrival {
+            Arrival::Network { from, now_ms } => (EntrySource::Peer, Some((from, now_ms))),
+            Arrival::Journal => (EntrySource::Journal, None),
+        };
+        let Ok(incoming) = Incoming::open(signed, source, &self.registry) else {
+            return;
+        };
+        let verified = incoming.verified();
+        if source == EntrySource::Journal {
+            self.prepare_replay(&verified.envelope);
+        }
+        let channel = verified.envelope.channel.clone();
+        if network.is_some() && !self.mailbox_tracks(&channel) {
+            return;
+        }
+        if network.is_some() {
+            if self.mailbox {
+                let Some(replica) = self.channels.get_mut(&channel) else {
+                    return;
+                };
+                if !matches!(verified.envelope.body, Body::Acl(_))
+                    && !replica.allows_mailbox(self.transport, &self.peer.0)
+                {
+                    return;
+                }
+            } else if let Some(sub) = &verified.envelope.sub
+                && !self.interested_in(&channel, sub)
+            {
+                return;
+            }
+        }
+        // The owner whose allowance the envelope counts against. An entry
+        // of a non-member is not metered: it is refused or held back, and
+        // the number held back is bounded.
+        let mut charge = None;
+        if let (Some((_, now_ms)), Some(replica)) = (network, self.channels.get_mut(&channel))
+            && replica.entry(&verified.id).is_none()
+            && let Some(member) = replica.members().get(&verified.envelope.author)
+        {
+            let owner = member.owner.clone();
+            let bytes = incoming.payload_len() as u64;
+            if !self.admit(&channel, &owner, bytes, now_ms, QuotaAction::Check) {
+                return;
+            }
+            charge = Some((owner, bytes, now_ms));
+        }
+        let id = verified.id.clone();
+        if !self.channels.contains_key(&channel) {
+            // A direct channel opens on first contact if it is ours.
+            let author = &verified.envelope.author;
+            let mine = self.locals.keys().find(|local| {
+                ChannelId::direct(local, author, &self.registry).is_ok_and(|id| id == channel)
+            });
+            let Some(mine) = mine.cloned() else {
+                return;
+            };
+            self.channels.insert(
+                channel.clone(),
+                Channel::direct(channel.clone(), mine, author.clone()),
+            );
+        }
+        let replica = self.channels.get_mut(&channel).expect("replica exists");
+        let ingested = replica.ingest(incoming, &self.registry, &self.kem_secrets);
+        // Only a stored entry uses up allowance: one that is refused or
+        // held back can be sent again by anyone, at no cost to its author.
+        if let Some((owner, bytes, now_ms)) = charge
+            && ingested.accepted.contains(&id)
+        {
+            self.admit(&channel, &owner, bytes, now_ms, QuotaAction::Charge);
+        }
+        let replay_peer;
+        let from = match network {
+            Some((from, _)) => from,
+            None => {
+                replay_peer = self.peer.clone();
+                &replay_peer
+            }
+        };
+        self.push(&channel, &ingested.accepted, Some(from));
+        for author in &ingested.forked {
+            self.announce_fork(&channel, author, Some(from));
+        }
+    }
+
+    fn prepare_replay(&mut self, envelope: &Envelope) {
+        self.join(&envelope.channel);
+        // A direct channel this node opened starts with its own key
+        // operation, which names the other member.
+        if let Body::Acl(AclOp::Rekey(keys)) = &envelope.body
+            && envelope.channel.is_direct()
+            && self.locals.contains_key(&envelope.author)
+            && !self.channels.contains_key(&envelope.channel)
+            && let Some(other) = keys.recipients().find(|r| **r != envelope.author)
+        {
+            self.channels.insert(
+                envelope.channel.clone(),
+                Channel::direct(
+                    envelope.channel.clone(),
+                    envelope.author.clone(),
+                    other.clone(),
+                ),
+            );
+        }
+    }
+}

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use airc_crypto::PublicKey;
 use airc_proto::{Body, ChannelId, Content, IdemKey, MsgId};
 
-use super::{Error, Item, Node, ReadOrder, Reader};
+use super::{Error, Item, Node, ReadOrder};
 
 /// Visible reply and reaction summaries for a message.
 #[derive(Debug)]
@@ -91,11 +91,7 @@ impl Node {
             self.subchannel(me, channel, sub)?;
         }
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let reader = Reader {
-            identity: me,
-            owner: &local.owner,
-            agent: local.agent,
-        };
+        let reader = local.reader(me);
         let replica = self
             .channels
             .get_mut(channel)
@@ -117,19 +113,11 @@ impl Node {
             .channels
             .get_mut(channel)
             .ok_or(Error::UnknownChannel)?;
+        let reader = local.reader(me);
         Ok(replica
             .statuses(me, &self.registry)
             .into_iter()
-            .map(|entry| {
-                Self::read_item(
-                    replica,
-                    me,
-                    &local.owner,
-                    local.agent,
-                    &self.registry,
-                    entry,
-                )
-            })
+            .map(|entry| Self::read_item(replica, &reader, &self.registry, entry))
             .collect())
     }
 
@@ -150,11 +138,7 @@ impl Node {
             return Ok(None);
         };
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let reader = Reader {
-            identity: me,
-            owner: &local.owner,
-            agent: local.agent,
-        };
+        let reader = local.reader(me);
         let replica = self
             .channels
             .get_mut(channel)
@@ -223,11 +207,7 @@ impl Node {
             return Ok(None);
         };
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let reader = Reader {
-            identity: me,
-            owner: &local.owner,
-            agent: local.agent,
-        };
+        let reader = local.reader(me);
         let replica = self
             .channels
             .get_mut(channel)
@@ -254,16 +234,9 @@ impl Node {
         let indexes = std::iter::once(root_position as usize - 1)
             .chain(positions[start..end].iter().map(|(index, _)| *index));
         let entries = replica.positioned_thread(reader, sub.as_ref(), indexes, &self.registry);
-        let mut entries = entries.into_iter().map(|entry| {
-            Self::read_item(
-                replica,
-                me,
-                &local.owner,
-                local.agent,
-                &self.registry,
-                entry,
-            )
-        });
+        let mut entries = entries
+            .into_iter()
+            .map(|entry| Self::read_item(replica, &reader, &self.registry, entry));
         let Some(root) = entries.next().filter(|item| item.id == root) else {
             return Ok(None);
         };

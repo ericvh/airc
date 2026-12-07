@@ -5,7 +5,6 @@ use airc_net::PeerId;
 use airc_proto::{ChannelId, Envelope, MsgId, Signed, Verified, Wire};
 
 use super::{Error, Node};
-use crate::channel::Reader;
 
 const MAX_HISTORY_FETCHES: usize = 32;
 const FETCH_LIFETIME_MS: u64 = 5 * 60 * 1_000;
@@ -95,17 +94,7 @@ impl Node {
                     .then_some(fetch.envelope.as_ref()?)
                     .cloned()
             });
-        Ok(fetched.and_then(|fetched| {
-            replica.history(
-                Reader {
-                    identity: me,
-                    owner: &local.owner,
-                    agent: local.agent,
-                },
-                fetched,
-                &self.registry,
-            )
-        }))
+        Ok(fetched.and_then(|fetched| replica.history(local.reader(me), fetched, &self.registry)))
     }
 
     pub(super) fn on_fetch(

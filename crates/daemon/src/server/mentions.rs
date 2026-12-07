@@ -3,7 +3,8 @@
 use airc_proto::{Body, ChannelId};
 use serde_json::{Value, json};
 
-use super::{Core, DEFAULT_LIMIT, Item, Scan, Shared, api, now, result, search, text};
+use super::reading::Scan;
+use super::{Core, DEFAULT_LIMIT, Item, Shared, api, now, result, search, text};
 
 impl Shared {
     pub(super) fn unread_mention(
