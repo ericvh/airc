@@ -1,0 +1,300 @@
+//! Detached cutover certificates, pinned policies, and quorum boundaries.
+
+use airc_crypto::suites::{Classic, PostQuantum};
+use airc_crypto::{Digest, PublicKey, Registry, SecretKey, SeededEntropy, SuiteId};
+use airc_proto::migration::{
+    MigrationCertificate, MigrationId, MigrationOwner, MigrationPolicy, MigrationProposal,
+    MigrationVote, MigrationVoter,
+};
+use airc_proto::{ChannelId, MsgId, PROTOCOL_VERSION};
+
+struct Cutover {
+    registry: Registry,
+    secrets: Vec<SecretKey>,
+    voters: Vec<MigrationVoter>,
+    policy: MigrationPolicy,
+    proposal: MigrationProposal,
+}
+
+impl Cutover {
+    fn group() -> Self {
+        Self::with_voter_suites([Classic::ID, Classic::ID, Classic::ID, PostQuantum::ID])
+    }
+
+    fn with_voter_suites(suites: [SuiteId; 4]) -> Self {
+        let registry = Registry::default();
+        let mut entropy = SeededEntropy::new(b"migration electorate");
+        let (secrets, voters) = suites
+            .into_iter()
+            .map(|id| {
+                let suite = registry.get(id).unwrap();
+                let (secret, authority) = suite.sig_keygen(&mut entropy).unwrap();
+                let (_, legacy) = suite.sig_keygen(&mut entropy).unwrap();
+                let voter = MigrationVoter {
+                    owner: MigrationOwner::Legacy(legacy),
+                    authority,
+                };
+                (secret, voter)
+            })
+            .unzip::<_, _, Vec<_>, Vec<_>>();
+        let source = ChannelId::Group(digest(&registry, Classic::ID, b"predecessor"));
+        let successor = ChannelId::Group(digest(&registry, PostQuantum::ID, b"successor"));
+        let policy = MigrationPolicy::new(source.clone(), 3, 1, voters.clone(), &registry).unwrap();
+        let proposal = MigrationProposal {
+            policy: policy.id(&registry).unwrap(),
+            previous: None,
+            acl: vec![MsgId(digest(&registry, Classic::ID, b"source ACL"))],
+            history: digest(&registry, Classic::ID, b"accepted history"),
+            roster: digest(&registry, PostQuantum::ID, b"successor roster"),
+            source,
+            successor,
+            successor_version: PROTOCOL_VERSION,
+        };
+        Self {
+            registry,
+            secrets,
+            voters,
+            policy,
+            proposal,
+        }
+    }
+
+    fn votes(&self, proposal: &MigrationProposal, indices: &[usize]) -> Vec<MigrationVote> {
+        indices
+            .iter()
+            .map(|&index| {
+                proposal
+                    .endorse(
+                        &self.proposal.policy,
+                        &self.policy,
+                        &self.secrets[index],
+                        &self.registry,
+                    )
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    fn certify(&self, proposal: MigrationProposal, indices: &[usize]) -> MigrationCertificate {
+        let votes = self.votes(&proposal, indices);
+        MigrationCertificate::new(proposal, votes).unwrap()
+    }
+}
+
+fn digest(registry: &Registry, id: SuiteId, value: &[u8]) -> Digest {
+    registry.get(id).unwrap().hash(&[value])
+}
+
+fn legacy_key(voter: &MigrationVoter) -> &PublicKey {
+    let MigrationOwner::Legacy(key) = &voter.owner else {
+        unreachable!("fixture uses legacy owners")
+    };
+    key
+}
+
+#[test]
+fn mixed_suite_certificate_round_trips_with_subset_independent_id() {
+    let f = Cutover::group();
+    let registry = &f.registry;
+    let a = f.certify(f.proposal.clone(), &[3, 2, 1]);
+    let b = f.certify(f.proposal.clone(), &[0, 1, 3]);
+    assert_ne!(a, b);
+    let bytes = a.to_bytes().unwrap();
+    assert_eq!(MigrationCertificate::from_bytes(&bytes).unwrap(), a);
+
+    let expected_id = f.proposal.id(registry).unwrap();
+    for certificate in [a, b] {
+        assert_eq!(
+            certificate
+                .verify(&f.proposal.policy, &f.policy, registry)
+                .unwrap(),
+            expected_id
+        );
+    }
+
+    let mut unsupported = bytes;
+    unsupported[0] += 1;
+    assert!(MigrationCertificate::from_bytes(&unsupported).is_err());
+}
+
+#[test]
+fn a_partition_cannot_certify_competing_cutoffs_with_one_double_voter() {
+    let f = Cutover::group();
+    let mut alternative = f.proposal.clone();
+    alternative.history = digest(&f.registry, Classic::ID, b"partitioned history");
+    let a = f.certify(f.proposal.clone(), &[0, 1, 2]);
+    let b = f.certify(alternative, &[0, 3]);
+
+    assert!(a.verify(&f.proposal.policy, &f.policy, &f.registry).is_ok());
+    assert!(
+        b.verify(&f.proposal.policy, &f.policy, &f.registry)
+            .is_err()
+    );
+    assert!(
+        MigrationCertificate::new(f.proposal.clone(), f.votes(&f.proposal, &[0, 0, 3])).is_err()
+    );
+}
+
+#[test]
+fn signatures_cannot_be_moved_to_a_different_history_or_successor() {
+    let f = Cutover::group();
+    let votes = f.votes(&f.proposal, &[0, 1, 3]);
+
+    let mut alternatives = vec![f.proposal.clone(); 4];
+    alternatives[0].acl[0] = MsgId(digest(&f.registry, Classic::ID, b"different ACL"));
+    alternatives[1].history = digest(&f.registry, Classic::ID, b"different history");
+    alternatives[2].successor = ChannelId::Group(digest(&f.registry, PostQuantum::ID, b"other"));
+    alternatives[3].roster = digest(&f.registry, PostQuantum::ID, b"different roster");
+
+    for proposal in alternatives {
+        assert_ne!(
+            f.proposal.id(&f.registry).unwrap(),
+            proposal.id(&f.registry).unwrap()
+        );
+        let modified = MigrationCertificate::new(proposal, votes.clone()).unwrap();
+        assert!(
+            modified
+                .verify(&f.proposal.policy, &f.policy, &f.registry)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn policy_cannot_reduce_the_quorum_duplicate_owners_or_replace_the_pin() {
+    let f = Cutover::group();
+    let source = f.proposal.source.clone();
+    assert!(MigrationPolicy::new(source.clone(), 2, 1, f.voters.clone(), &f.registry).is_err());
+    assert!(MigrationPolicy::new(source.clone(), 3, 2, f.voters.clone(), &f.registry).is_err());
+
+    let mut duplicate = f.voters.clone();
+    duplicate[0].owner = duplicate[1].owner.clone();
+    assert!(MigrationPolicy::new(source.clone(), 3, 1, duplicate, &f.registry).is_err());
+
+    let mut reused = f.voters.clone();
+    reused[0].authority = reused[1].authority.clone();
+    assert!(MigrationPolicy::new(source.clone(), 3, 1, reused, &f.registry).is_err());
+
+    let alternative = MigrationPolicy::new(source, 4, 1, f.voters.clone(), &f.registry).unwrap();
+    let unpinned = MigrationProposal {
+        policy: alternative.id(&f.registry).unwrap(),
+        ..f.proposal.clone()
+    };
+    assert!(
+        unpinned
+            .endorse(&f.proposal.policy, &alternative, &f.secrets[0], &f.registry)
+            .is_err()
+    );
+    let certificate = f.certify(f.proposal.clone(), &[0, 1, 2, 3]);
+    assert!(
+        certificate
+            .verify(
+                &alternative.id(&f.registry).unwrap(),
+                &f.policy,
+                &f.registry
+            )
+            .is_err()
+    );
+    assert!(
+        certificate
+            .verify(&f.proposal.policy, &alternative, &f.registry)
+            .is_err()
+    );
+}
+
+#[test]
+fn a_direct_cutover_requires_both_contacts() {
+    let f = Cutover::group();
+    let registry = &f.registry;
+    let voters = f.voters[..2].to_vec();
+    let source =
+        ChannelId::direct(legacy_key(&voters[0]), legacy_key(&voters[1]), registry).unwrap();
+    let successor =
+        ChannelId::direct(&voters[0].authority, &voters[1].authority, registry).unwrap();
+    assert!(MigrationPolicy::new(source.clone(), 1, 0, voters.clone(), registry).is_err());
+    let policy = MigrationPolicy::new(source.clone(), 2, 1, voters, registry).unwrap();
+    let proposal = MigrationProposal {
+        source,
+        successor,
+        policy: policy.id(registry).unwrap(),
+        roster: digest(registry, Classic::ID, b"direct roster"),
+        acl: Vec::new(),
+        ..f.proposal
+    };
+    let first = proposal
+        .endorse(&proposal.policy, &policy, &f.secrets[0], registry)
+        .unwrap();
+    let second = proposal
+        .endorse(&proposal.policy, &policy, &f.secrets[1], registry)
+        .unwrap();
+    let one = MigrationCertificate::new(proposal.clone(), vec![first.clone()]).unwrap();
+    assert!(one.verify(&proposal.policy, &policy, registry).is_err());
+    let both = MigrationCertificate::new(proposal.clone(), vec![first, second]).unwrap();
+    assert!(both.verify(&proposal.policy, &policy, registry).is_ok());
+}
+
+#[test]
+fn a_peer_without_the_successor_suite_can_authenticate_the_cutover() {
+    let f = Cutover::with_voter_suites([Classic::ID; 4]);
+    let mut proposal = f.proposal.clone();
+    proposal.previous = Some(MigrationId(digest(
+        &f.registry,
+        PostQuantum::ID,
+        b"previous",
+    )));
+    let certificate = f.certify(proposal.clone(), &[0, 1, 2]);
+    let mut legacy_registry = Registry::empty();
+    legacy_registry
+        .register(std::sync::Arc::new(Classic))
+        .unwrap();
+
+    assert!(
+        certificate
+            .verify(&f.proposal.policy, &f.policy, &legacy_registry)
+            .is_ok()
+    );
+    assert!(
+        proposal
+            .endorse(
+                &f.proposal.policy,
+                &f.policy,
+                &f.secrets[0],
+                &legacy_registry
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn an_oversized_certificate_cannot_be_constructed_or_decoded() {
+    use airc_crypto::Signature;
+    use airc_proto::{decode_strict, encode, limits::MAX_MIGRATION_CERTIFICATE_BYTES};
+
+    let f = Cutover::group();
+    let signature = Signature::new(Classic::ID, vec![0; MAX_MIGRATION_CERTIFICATE_BYTES]);
+    let encoded_vote = encode(&(0_u16, &signature)).unwrap();
+    let vote: MigrationVote = decode_strict(&encoded_vote).unwrap();
+    assert!(MigrationCertificate::new(f.proposal.clone(), vec![vote]).is_err());
+
+    let encoded_certificate = encode(&(1_u8, (&f.proposal, vec![(0_u16, signature)]))).unwrap();
+    assert!(MigrationCertificate::from_bytes(&encoded_certificate).is_err());
+
+    let certificate: MigrationCertificate = decode_strict(&encoded_certificate[1..]).unwrap();
+    assert!(
+        certificate
+            .verify(&f.proposal.policy, &f.policy, &f.registry)
+            .is_err()
+    );
+}
+
+#[test]
+fn decoding_internal_fields_does_not_bypass_portable_vote_order() {
+    use airc_proto::{decode_strict, encode};
+
+    let f = Cutover::group();
+    let mut votes = f.votes(&f.proposal, &[0, 1, 2]);
+    votes.push(votes[0].clone());
+    let fields = encode(&(&f.proposal, &votes)).unwrap();
+    let certificate: MigrationCertificate = decode_strict(&fields).unwrap();
+    assert!(certificate.to_bytes().is_err());
+}

@@ -15,6 +15,7 @@ mod error;
 mod ids;
 mod keys;
 pub mod limits;
+pub mod migration;
 pub mod owner;
 mod quorum;
 mod rotation;

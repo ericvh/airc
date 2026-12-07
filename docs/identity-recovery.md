@@ -4,7 +4,9 @@ AiRC supports [consensual seat rotation within one group](daemon.md#rotating-gro
 The protocol and node libraries verify detached owner histories. The node
 persists pinned histories and enforces retirement on peer bindings and
 fresh delegation checks. Paired daemon endpoints exchange owner histories.
-Certified channel succession and history-key recovery are planned.
+The protocol library verifies detached cutover certificates against a
+pinned migration policy. Node enforcement of channel succession and
+history-key recovery are planned.
 [Recovery decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
 
 ## Security boundaries
@@ -147,31 +149,45 @@ The migration design must preserve the channel's guarantees for these seats
 and specify how its permanent roles can move to verified replacements.
 [Existing membership and rotation rules](protocol.md#membership) · [Observers](crypto.md#observers)
 
-A channel migration policy identifies which owners can authorize a cutover and
-sets the threshold before it is needed. Count signatures once per owner and
-verify them against a frozen, authenticated electorate. The authority of a
-compromised participant's key cannot be used as independent approval of its
-replacement. The rules need to specify how a verified recovery affects a
-signer's eligibility. Select the threshold and locking rule so two valid
-certificates for the same cutover would require an honest owner to sign both
-under the stated fault assumptions. For `n` eligible owners, a threshold of
-`q` and at most `f` dishonest owners, quorum intersection requires
-`2q − n > f`. An unavailable quorum stalls the cutover.
-Conflicting valid certificates are evidence of a failure of those assumptions;
-peers surface the conflict and stop advancing that channel. The existing
-coordination certificate model supplies a precedent for owner counting and
-conflict handling. [Quorum decisions](coordination.md#decision-modes) · [Finality](coordination.md#finality)
+A migration policy is fixed for its source channel. It pins a voting key
+for each owner and fixes the quorum before proposals are considered. A
+proposal's ACL frontier supplies evidence about history and roster changes.
+Electorate membership comes from an independently authenticated policy
+pin. Legacy groups can establish a pin by unanimous approval of permanent
+owner anchors authenticated from genesis, or by an independent trusted
+route. Direct channels require both original contacts. A contact that
+cannot authenticate a compromised owner's replacement through a prior
+enrollment or an independent route stalls. This bootstrap is planned.
+
+A policy counts distinct owners and distinct voting keys. For `n` owners
+and a bound of `f` dishonest or compromised voting authorities, the threshold
+`q` must satisfy `2q > n + f`. Direct channels require two owners and both
+votes. The planned node signer locks each owner to one proposal ID per
+source channel before sending a vote. Recovery preserves that lock.
+An unavailable quorum stalls the cutover. Distinct certified proposals
+for one source channel stop its advancement. [Quorum finality](coordination.md#finality)
 
 The certificate signs one proposal covering all of the following:
 
-- Source channel ID, previous cutover if any, and the ACL state used to
-  establish the electorate.
-- The accepted history boundary, expressed as authenticated log heads and
-  their ancestry. Signed log evidence determines which entries belong to the
-  accepted prefix. Author-supplied timestamps cannot resolve a dispute.
-- The successor channel's genesis ID, version, suite, and the approved roster
-  with each owner's active keys, role, observer status, and history policy.
+- Source channel ID, the pinned policy ID, the previous cutover if any,
+  and the ACL frontier that supplies roster and history evidence.
+- A source-suite commitment to the accepted author-log heads. The node
+  will authenticate their ancestry to determine accepted prefixes.
+  Author-supplied timestamps cannot resolve a dispute.
+- The successor channel's ID and bootstrap envelope version, and a
+  successor-suite commitment to the approved roster. The roster will bind
+  each owner's active keys, role, observer status, and history policy.
   Successor bootstrap and admission must agree with that roster.
+
+The detached certificate uses a version byte and canonical postcard
+encoding. Voters sign the proposal under `airc/channel-migration-vote/v1`.
+Its ID hashes the same signing input under the source suite, so different
+quorum proof subsets have the same ID. Proofs are ordered by their indices
+in the policy's owner-sorted electorate. Certificates are limited to 2 MiB,
+256 voters, and 256 ACL heads. An over-limit frontier needs a complete
+supported boundary before it can be certified. Verification can authenticate
+a certificate for an unsupported successor suite when the source and
+electorate suites are supported. [Certificate codec and verifier](../crates/proto/src/migration.rs)
 
 AiRC pins a suite at channel creation, and sealed entries authenticate their
 original channel and epoch. For a suite change, prepare a successor channel
@@ -246,10 +262,11 @@ implementations and published test vectors when registering a new suite.
 - Specify how existing contacts enroll a recovery policy safely, which
   verification evidence the daemon retains, and the sync limits for
   portable histories.
-- Specify the channel electorate, threshold and locking rules, including
-  legacy channels and permanent seats. Define how active coordination contracts
-  are closed or transferred before successor activation. Choose how peers obtain
-  verification evidence after retention or while the source channel is offline.
+- Specify how a legacy peer authenticates and persists the initial policy
+  pin, how independent vote locks survive recovery, and how the node validates
+  permanent-seat continuity and the roster and history commitments. Define
+  how active contracts are closed or transferred before successor activation.
+  Choose how peers obtain evidence after retention or while the source is offline.
 - Specify how historical entitlement and recovered key material survive
   restart, how peers resume interrupted deliveries, and the wire and journal
   versions needed for the compatibility policy.
