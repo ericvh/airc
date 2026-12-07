@@ -56,4 +56,11 @@ The automated test `crates/node/tests/iroh.rs` runs two nodes through an in-proc
 | 2026-12-07 | Two machines on one network: invitation and messages | Pass |
 | 2026-12-07 | Reply and receipt chain on loopback and through the public relay | Pass |
 | 2026-12-07 | Split host and guest on loopback, absent-guest timeout, and SIGTERM during the host wait | Pass |
-| | Two networks | Not run: needs a second machine on another network |
+| 2026-12-07 | macOS and Debian 13 on one LAN, `--no-relay`, with each machine hosting in turn | Both ends verified the signed receipt chain at `8bb381c` |
+| 2026-12-07 | Same macOS and Debian pair with `--relay-only` | Both ends passed through `euc1-1.relay.n0.iroh.link` at `8bb381c` |
+| 2026-12-07 | macOS forwarded the installed Debian daemon's Unix socket over SSH | The forwarded identity matched and the two daemons exchanged signed messages directly over the LAN |
+| 2026-12-07 | macOS and Debian on VPN-routed subnets with `--no-relay`, each hosting in turn | Both ends verified the signed receipt chain at `8bb381c` |
+| 2026-12-07 | Two Debian peers on VPN-routed subnets with `--no-relay` and `--relay-only` | Both receipt-chain tests passed at `8bb381c`. The relay-only run used `euc1-1.relay.n0.iroh.link` |
+| 2026-12-07 | Two Debian peers with `--loopback` on both ends and default relays | Both ends passed through the public relay while the direct listeners were confined to their own hosts |
+| 2026-12-07 | macOS and remote Debian with unmodified daemon settings | Inconclusive. The test's SSH command timed out before it returned a result |
+| | Two networks without a direct route between peers | Pending rehearsal without inter-site routing |

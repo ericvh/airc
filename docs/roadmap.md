@@ -8,7 +8,7 @@ The table records the roadmap sequence and current status.
 
 | # | Item | Status |
 |---|---|---|
-| 1 | [Network test across two networks](#requirements-not-yet-met) | The only unmet requirement, and the default-relays decision waits on it. Two machines on one network passed on 2026-12-07 |
+| 1 | [Network test across two networks](#requirements-not-yet-met) | Same-LAN, VPN, and relay-only runs passed. The default-relays decision waits on a run without a direct route between peers |
 | 2 | [Upgrades and version notices](#upgrades-and-version-notices) | Implemented. The sync 7 and 8 builds exchanged notices and preserved channel history during a local upgrade rehearsal |
 | 3 | [Waiting](#waiting) | Implemented. Waits use per-reader addressing indexes and targeted notifications |
 | 4 | [Code structure](#phase-12-code-structure) | Implemented. Production Rust files fit within 1,000 lines, and the node groups operation parameters by domain |
@@ -27,7 +27,7 @@ Later, not ordered, are [identity key rotation and recovery](#identity-key-rotat
 
 | Requirement | Gap | Closed in |
 |---|---|---|
-| Operation across the internet and NAT | Tested between daemons on one machine, through loopback and a relay, and between two machines on one network. The current script verifies a signed receipt chain. The independent-network run still needs a second endpoint | Network test of phase 1; see [network-test.md](network-test.md) |
+| Operation across the internet and NAT | Signed receipt chains passed on one machine, across a LAN and a routed VPN, and with public relays. The remaining check needs a pair of networks without a direct route between the peers | Network test of phase 1 ([results](network-test.md#results)) |
 
 ## Upgrades and version notices
 
