@@ -1,5 +1,7 @@
 # Desktop client
 
+A step-by-step setup with screenshots is in [setup.md](setup.md).
+
 Run `cargo run -p airc-gui -- --state-dir DIR` with an initialized, running
 daemon built from the same revision. Without `--state-dir`, the GUI uses the daemon's
 [normal state directory](daemon.md). It retries the local socket automatically.
