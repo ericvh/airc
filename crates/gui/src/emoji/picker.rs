@@ -2,8 +2,8 @@ use std::sync::LazyLock;
 
 use egui::{
     Align, Color32, CursorIcon, FontId, Frame, Id, Key, Label, Layout, Margin, Popup,
-    PopupCloseBehavior, Rect, RectAlign, Response, RichText, Role, ScrollArea, Sense, Separator,
-    Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
+    PopupCloseBehavior, Rect, RectAlign, Response, RichText, Role, ScrollArea, Sense, Stroke,
+    StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
 };
 
 use crate::icons::{Control, Icon};
@@ -161,33 +161,47 @@ fn contents(ui: &mut Ui, id: Id, opening: bool) -> Option<String> {
     let (changed, enter) = search_field(ui, id, &mut state.query, opening);
     let mut reset_scroll = opening || changed;
 
-    ui.horizontal(|ui| {
-        let searching = !state.query.trim().is_empty();
-        if category_button(
-            ui,
-            id.with("all"),
-            None,
-            "All emoji",
-            !searching && state.category.is_none(),
-        )
-        .clicked()
-        {
-            state.query.clear();
-            state.category = None;
-            reset_scroll = true;
-        }
-        for (index, &(name, icon)) in GROUPS.iter().enumerate() {
-            let selected = !searching && state.category == Some(index);
-            if category_button(ui, id.with(("category", index)), Some(icon), name, selected)
+    // One segmented control: the groups are alternatives, of which one is
+    // chosen.
+    Frame::new()
+        .fill(BACKGROUND)
+        .stroke(Stroke::new(1.0_f32, BORDER))
+        .corner_radius(8)
+        .inner_margin(3)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let segment = vec2(
+                    (ui.available_width() / (GROUPS.len() + 1) as f32).floor(),
+                    26.0,
+                );
+                let searching = !state.query.trim().is_empty();
+                if category_button(
+                    ui,
+                    id.with("all"),
+                    segment,
+                    None,
+                    "All emoji",
+                    !searching && state.category.is_none(),
+                )
                 .clicked()
-            {
-                state.query.clear();
-                state.category = Some(index);
-                reset_scroll = true;
-            }
-        }
-    });
-    ui.add(Separator::default().spacing(2.0));
+                {
+                    state.query.clear();
+                    state.category = None;
+                    reset_scroll = true;
+                }
+                for (index, &(name, icon)) in GROUPS.iter().enumerate() {
+                    let selected = !searching && state.category == Some(index);
+                    let id = id.with(("category", index));
+                    if category_button(ui, id, segment, Some(icon), name, selected).clicked() {
+                        state.query.clear();
+                        state.category = Some(index);
+                        reset_scroll = true;
+                    }
+                }
+            });
+        });
+    ui.add_space(2.0);
 
     let query = state.query.trim();
     let view_id = id.with((state.category, query));
@@ -339,11 +353,21 @@ fn search_field(ui: &mut Ui, id: Id, query: &mut String, opening: bool) -> (bool
 fn category_button(
     ui: &mut Ui,
     id: Id,
+    size: egui::Vec2,
     icon: Option<&str>,
     name: &str,
     selected: bool,
 ) -> Response {
-    let response = tile(ui, id, vec2(30.0, 29.0), name, selected);
+    let response = tile(ui, id, size, name, selected);
+    if selected {
+        // The outline of the chosen segment of a segmented control.
+        ui.painter().rect_stroke(
+            response.rect,
+            6,
+            Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.55)),
+            StrokeKind::Inside,
+        );
+    }
     let center = response.rect.center();
     if let Some(icon) = icon {
         paint_emoji(ui, response.rect, icon, 16.0);
