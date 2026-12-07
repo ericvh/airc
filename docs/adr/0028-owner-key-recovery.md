@@ -5,8 +5,10 @@
 The detached owner record format, verification, path resolution, journal
 persistence, retirement of peer bindings and fresh delegations, and
 configured daemon pairing are implemented. The protocol library verifies
-detached cutover certificates against a pinned policy. Node enforcement of
-channel succession and history-key recovery are planned.
+detached cutover certificates against a pinned policy. The offline
+authority persists its policy and vote locks. Replica validation of
+the committed cutover evidence, channel succession, and history-key
+recovery are planned.
 
 ## Context
 
@@ -51,10 +53,10 @@ exchange only owner frames and stay out of discovery. Retirement tests
 cover intermediate signers, grant retries, helper creation and renewal,
 live and offline delegation adoption, and replay of grants after recovery.
 Detached certificate tests cover incomplete quorums, duplicate authority,
-statement substitution, independent pins, and mixed suites. The offline
-migration authority stores authenticated policy pins and records a durable vote
-lock before it signs. Tests cover restart, checkpoint replay, and concurrent
-access to one state directory. Initial policy authentication, partitioned
-replica certification, retained history, and multi-peer suite migration remain open.
+statement substitution, independent pins, and mixed suites. Offline
+signing tests require a committed lock before releasing a vote and cover
+conflicting proposals, retired voters, restart, compaction, and v22
+journal upgrade. Legacy and direct policy bootstrap, partitioned replica
+certification, retained history, and multi-peer suite migration remain open.
 [Detached history and peer binding tests](../../crates/node/tests/owner_history.rs) · [Frozen v1 records](../../crates/node/tests/fixtures/owner-v1)
 [Implementation steps and exit criteria](../roadmap.md#identity-key-rotation-and-recovery) · [Detailed proposal](../identity-recovery.md)

@@ -118,6 +118,7 @@ impl Node {
     /// [`Checkpoint::upgrade`]: nothing else writes that version.
     #[doc(hidden)]
     pub fn checkpoint_version_3(&self) -> crate::Result<Vec<u8>> {
+        self.ensure_migration_restore_at_startup()?;
         Ok(version_3(|| {
             encode(&State {
                 version: 3,

@@ -40,9 +40,9 @@ Detached owner history verification, journal persistence, and retirement
 of peer bindings and fresh delegations are implemented. Paired daemons
 can exchange signed histories on reconnect. Consensual group seat rotation
 is already available. Detached cutover certificates verify against a pinned
-electorate. The offline migration authority persists independently authenticated
-policy pins and locks each owner to one vote per source channel. Authenticated
-policy bootstrap and history and roster validation are still needed for step 3.
+electorate. The offline signer journals authenticated pins and one vote
+lock per owner and source. Legacy and direct policy bootstrap and replica
+validation of the history and roster still remain in step 3.
 The [recovery design](identity-recovery.md) specifies which authority can
 recover an owner, certify a cutover, and deliver history keys.
 [Recovery decision](adr/0028-owner-key-recovery.md)

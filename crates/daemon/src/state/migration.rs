@@ -10,6 +10,7 @@ use airc_proto::migration::{MigrationPolicy, MigrationPolicyId, MigrationProposa
 
 use super::{Journal, Keys, Paths, io_at};
 use crate::Error;
+use crate::server::owner_contacts::Pairings;
 
 /// An offline writer for one channel migration authority.
 ///
@@ -28,7 +29,7 @@ impl MigrationAuthority {
         Keys::public(paths)?;
         let lock = crate::local::claim_stopped_daemon(paths)
             .map_err(io_at(&paths.dir.join("daemon.lock")))?;
-        let (journal, contents) = Journal::open(paths)?;
+        let (mut journal, contents) = Journal::open(paths)?;
         let mut node = Node::new(
             registry,
             PeerId(Vec::new()),
@@ -48,6 +49,8 @@ impl MigrationAuthority {
                 node.restore(record)?;
             }
         }
+        Pairings::load(paths)?.restore_pins(&mut node)?;
+        journal.append(&node.take_stored())?;
         Ok(Self {
             node,
             journal,
