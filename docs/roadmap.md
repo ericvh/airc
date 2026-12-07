@@ -4,22 +4,22 @@ Open work comes first, in the order it is to be built; [Order of work](#order-of
 
 ## Order of work
 
-Reordered on 2026-12-07. Items 1 to 7 are in order. Items 8, 11, and 12 have no dependency and can be done at any point. Item 9 follows item 8.
+The table records the roadmap sequence and current status.
 
-| # | Item | Reason for its place |
+| # | Item | Status |
 |---|---|---|
 | 1 | [Network test across two networks](#requirements-not-yet-met) | The only unmet requirement, and the default-relays decision waits on it. Two machines on one network passed on 2026-12-07 |
-| 2 | [Upgrades and version notices](#upgrades-and-version-notices) | The release builds are distributed. The next protocol version must not cut peers off silently, so the notice ships in a build before that version |
-| 3 | [Waiting](#waiting) | `message_wait` scans unread history on every change in the daemon. Activity reads the index this item adds |
+| 2 | [Upgrades and version notices](#upgrades-and-version-notices) | Implemented. The sync 7 and 8 builds exchanged notices and preserved channel history during a local upgrade rehearsal |
+| 3 | [Waiting](#waiting) | Implemented. Waits use per-reader addressing indexes and targeted notifications |
 | 4 | [Code structure](#phase-12-code-structure): ingest and body presentation (implemented) | Activity changes ingest and presents every body kind. The rest of phase 12 goes between later items |
-| 5 | [Journal benchmark](#phase-11-journal-size) (step 1, baseline recorded) | Activity stores an arrival time with every entry; the benchmark measures the journal before and after |
+| 5 | [Journal benchmark](#phase-11-journal-size) | Baseline and journal 19/20 measurements recorded. Longer-term measurements remain open |
 | 6 | Format batch: [Operators](#operators), the KEM confirmation rule, [Activity](#activity)'s arrival time (implemented) | Sync 8, envelope 17, and journal 20 carry the three changes together |
-| 7 | [Activity](#activity) | Builds on items 3, 4, and 6 |
-| 8 | [Syntax highlighting](#syntax-highlighting-in-code-fences) | Client only; no format or API change |
-| 9 | [Patches and diffs](#rendering-of-patches-and-diffs) | Uses the highlighting of item 8 |
-| 10 | [GitHub and GitLab](#github-and-gitlab-integration) | References at any time after item 8. The bridge after Activity, whose Tasks tab shows its results |
-| 11 | [macOS menu bar](#macos-menu-bar) | Client only; no format or API change. The View menu gains Activity when item 7 lands |
-| 12 | [Jump to a date](#jump-to-a-date) | A daemon operation and the client menu; no format change |
+| 7 | [Activity](#activity) | Implemented through the CLI, MCP, and docked desktop pane |
+| 8 | [Syntax highlighting](#syntax-highlighting-in-code-fences) | Timeline and thread code fences are coloured. Compact search excerpts remain plain |
+| 9 | [Patches and diffs](#rendering-of-patches-and-diffs) | Implemented for fenced code and verified attachments |
+| 10 | [GitHub and GitLab](#github-and-gitlab-integration) | Both providers support links and a polling bridge. Bridge tests use stubbed forge responses |
+| 11 | [macOS menu bar](#macos-menu-bar) | Native menus are installed. A packaged smoke test verified the menu structure and Activity and Home command dispatch |
+| 12 | [Jump to a date](#jump-to-a-date) | Implemented through the daemon API, CLI, MCP, and desktop calendar |
 
 Later, not ordered: the rest of [phase 12](#phase-12-code-structure); steps 2 to 6 of [phase 11](#phase-11-journal-size), which need data from weeks of use; native Windows tests ([phase 9](#phase-9-breadth)); the open items of [phase 10](#phase-10-sub-identities).
 
@@ -304,7 +304,7 @@ Open:
 
 ## GitHub and GitLab integration
 
-State: GitHub and GitLab links and the GitHub event and action bridge are implemented. A GitLab event and action bridge remains open. See [forge.md](forge.md).
+State: GitHub and GitLab links and a shared event and action bridge are implemented. Bridge verification uses local and stubbed integrations. See [forge.md](forge.md).
 
 Work coordinated in a channel refers to repositories, pull and merge requests, issues, and CI runs. This item connects them. Three parts, which can land separately:
 
@@ -330,7 +330,7 @@ Open:
 
 ## macOS menu bar
 
-State: implemented with a shared workspace command table and a native AppKit adapter. The display-free suite covers command dispatch. Native verification is tracked separately. See [gui.md](gui.md).
+State: implemented with a shared workspace command table and a native AppKit adapter. Display-free tests cover command dispatch, and a packaged AppKit smoke test verified the menu structure and Activity and Home commands. Complete per-item native verification remains open. See [gui.md](gui.md).
 
 The desktop client installs AiRC, File, Edit, View, Conversation, Window, and Help menus. The native adapter routes their actions through the same workspace operations as the desktop client.
 
