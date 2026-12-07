@@ -758,6 +758,61 @@ fn clicking_offline_status_retries_before_the_next_poll() {
 }
 
 #[test]
+fn activity_asks_for_a_daemon_upgrade_and_recovers_when_supported() {
+    use crate::{activity::Filter, daemon::Event};
+
+    let fixture = Fixture::new(1);
+    let paths = fixture.state("activity");
+    let daemon = fixture.start(&paths);
+    let mut screen = Screen::new(&paths);
+    screen.until("Connected");
+    // Supply the same reply an older daemon returns, without racing the live watch.
+    drop(screen.chat.worker.take());
+    screen.chat.handle(Event::Activity(
+        Filter::Badge,
+        Err(api::Error::new(
+            "invalid_request",
+            "unknown variant `activity_list`, expected one of `status`, `changes`, `stop` at line 1 column 92",
+        )
+        .into()),
+    ));
+    screen.chat.app.activity.open = true;
+    screen.paint(Vec::new());
+    let shows =
+        |screen: &Screen, text: &str| screen.labels.iter().any(|(label, _)| label.contains(text));
+    assert!(shows(&screen, "Activity requires a newer AiRC daemon."));
+    assert!(!shows(&screen, "expected one of"));
+    assert!(!shows(&screen, "Unread only"));
+
+    let filter = screen.chat.app.activity.watch();
+    screen.chat.handle(Event::Activity(
+        filter.clone(),
+        Ok(api::ActivityPage {
+            items: Vec::new(),
+            next: None,
+            unread: 0,
+        }),
+    ));
+    screen.paint(Vec::new());
+    assert!(shows(&screen, "No matching activity."));
+    assert!(shows(&screen, "Unread only"));
+    assert!(!shows(&screen, "Activity requires a newer AiRC daemon."));
+
+    screen.chat.handle(Event::Activity(
+        filter,
+        Err(api::Error::new(
+            "invalid_request",
+            "unknown variant `digest`, expected `direct`",
+        )
+        .into()),
+    ));
+    screen.paint(Vec::new());
+    assert!(shows(&screen, "unknown variant `digest`"));
+    assert!(!shows(&screen, "Activity requires a newer AiRC daemon."));
+    daemon.call(&Request::Stop).unwrap();
+}
+
+#[test]
 fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     let fixture = Fixture::new(3);
     let first = fixture.state("first");

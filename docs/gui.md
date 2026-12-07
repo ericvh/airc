@@ -236,7 +236,8 @@ The client checks `gui.yaml` before opening its window.
   readable profiles in its channel. Pictures load for visible rows and
   follow the Pictures preference. If a tagged mention's message has
   yet to sync, the desktop requests it from a peer and fills in nearby
-  context when it becomes available.
+  context when it becomes available. If the connected daemon predates
+  Activity, the pane asks for a daemon update and reconnect.
 - Hover over a row or focus one of its actions to reveal the toolbar. Chat,
   task requests, progress, and results offer **Forward message** in the
   connected timeline, including in read-only streams. In a writable stream

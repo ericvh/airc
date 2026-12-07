@@ -25,6 +25,19 @@ pub enum Error {
     Api(#[from] api::Error),
 }
 
+impl Error {
+    /// Whether the daemon rejected the operation name while decoding the request.
+    pub fn unknown_operation(&self, operation: &str) -> bool {
+        matches!(
+            self,
+            Self::Api(error) if error.code == "invalid_request"
+                && error.message.strip_prefix("unknown variant `")
+                    .and_then(|detail| detail.split_once("`, expected "))
+                    .is_some_and(|(variant, _)| variant == operation)
+        )
+    }
+}
+
 /// A connection to a daemon.
 pub struct Client {
     stream: BufReader<BlockingStream>,

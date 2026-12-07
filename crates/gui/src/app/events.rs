@@ -435,7 +435,7 @@ impl Chat {
                 self.activity_poll.busy = false;
                 self.app.activity.receive(
                     filter,
-                    result.map_err(|error| error_text(&error)),
+                    result,
                     self.app
                         .workspace
                         .as_ref()

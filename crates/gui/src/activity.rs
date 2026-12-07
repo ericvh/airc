@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use airc_daemon::api::{
     ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Channel, Request,
 };
+use airc_daemon::client::Error;
 use egui::{Align2, FontId, Id, Pos2, Rect, ScrollArea, Sense, TextureHandle, Ui, vec2};
 use jiff::tz::TimeZone;
 
@@ -76,6 +77,7 @@ pub(crate) struct Feed {
     pages: Vec<ActivityCursor>,
     next: Option<ActivityCursor>,
     error: Option<String>,
+    requires_upgrade: bool,
     entries: Vec<Row>,
     visible_faces: Vec<AvatarRequest>,
 }
@@ -113,12 +115,25 @@ impl Feed {
     pub fn receive(
         &mut self,
         filter: Filter,
-        result: Result<ActivityPage, String>,
+        result: Result<ActivityPage, Error>,
         channels: &[Channel],
         dms: &HashMap<String, String>,
     ) {
-        if let Ok(page) = &result {
-            self.unread = page.unread;
+        match &result {
+            Ok(page) => {
+                self.unread = page.unread;
+                self.requires_upgrade = false;
+            }
+            Err(error) if error.unknown_operation("activity_list") => {
+                self.requires_upgrade = true;
+                self.unread = 0;
+                self.result_filter = None;
+                self.next = None;
+                self.error = None;
+                self.entries.clear();
+                return;
+            }
+            Err(_) => {}
         }
         if filter != self.filter() {
             return;
@@ -136,7 +151,7 @@ impl Feed {
                     .collect();
             }
             Err(error) => {
-                self.error = Some(error);
+                self.error = Some(literal(&error.to_string(), true));
                 self.next = None;
                 self.entries.clear();
             }
@@ -173,6 +188,13 @@ impl Feed {
         names: &HashMap<String, String>,
         faces: Option<&HashMap<String, TextureHandle>>,
     ) -> Option<Target> {
+        if self.requires_upgrade {
+            ui.colored_label(
+                ERROR,
+                "Activity requires a newer AiRC daemon. Update the connected daemon and reconnect.",
+            );
+            return None;
+        }
         let previous = self.filter();
         if ui.available_width() < 280.0 {
             let selected = TABS
