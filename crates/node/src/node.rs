@@ -900,6 +900,13 @@ impl Node {
             .members())
     }
 
+    /// Whether this replica currently admits `identity` in `channel`.
+    pub fn has_member(&mut self, channel: &ChannelId, identity: &PublicKey) -> bool {
+        self.channels
+            .get_mut(channel)
+            .is_some_and(|replica| replica.has_member(identity))
+    }
+
     /// IDs of every valid entry held for `channel`, regardless of reader.
     pub fn valid_ids(&mut self, channel: &ChannelId) -> crate::Result<BTreeSet<MsgId>> {
         Ok(self

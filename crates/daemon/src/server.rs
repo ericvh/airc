@@ -23,6 +23,7 @@ use crate::text;
 mod activity;
 mod attachments;
 mod channels;
+mod connection;
 mod cursors;
 mod history;
 mod later;
@@ -107,8 +108,9 @@ struct Held {
     channel: ChannelId,
     /// The local identity that created it.
     issuer: PublicKey,
-    /// End of its latest sub-delegation, Unix milliseconds.
-    expires_ms: u64,
+    /// End of its latest sub-delegation, Unix milliseconds. Bound connections
+    /// follow renewal and close when this sender is dropped on removal.
+    admission: watch::Sender<u64>,
     /// Length of that sub-delegation's validity window, in milliseconds.
     window_ms: u64,
     /// Whether a `message_wait` has reported that the end is near.
@@ -389,6 +391,7 @@ impl Shared {
             }
             if !invalidated.is_empty() {
                 self.invalidate_streams(|stream| invalidated.contains(&stream.channel));
+                self.forget_removed_subs(&mut core, |channel| invalidated.contains(channel));
             }
             if !addresses.is_empty() {
                 self.publish_addresses(addresses);
@@ -494,11 +497,6 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             held.insert(public, sub);
         }
     }
-    store.remove(&paths, |token| {
-        !held
-            .keys()
-            .any(|identity| text::identity(identity) == token)
-    })?;
     for token in &saved.channels {
         if let Some(id) = text::parse_channel(token) {
             node.join(&id);
@@ -511,6 +509,16 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         node.restore(record);
     }
     node.restored();
+    held.retain(|identity, helper| {
+        let member = node.has_member(&helper.channel, identity);
+        if !member {
+            node.remove_identity(identity);
+        }
+        member
+    });
+    store.remove(&paths, |token| {
+        !text::parse_identity(token).is_some_and(|identity| held.contains_key(&identity))
+    })?;
     for (identity, channels) in &saved.thread_watches {
         let Some(identity) = text::parse_identity(identity) else {
             continue;
@@ -599,6 +607,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let mut connections = JoinSet::new();
     tokio::pin!(shutdown);
     loop {
+        let mut sweep_helpers = false;
         tokio::select! {
             datagram = shared.transport.recv() => match datagram {
                 Some(datagram) => {
@@ -626,7 +635,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                         let _ = core.node.sync(&peer, now());
                     }
                     shared.rejoin(&mut core);
-                    shared.forget_removed_subs(&mut core);
+                    sweep_helpers = true;
                 }
                 if ticks.is_multiple_of(profile::PUBLISH_EVERY) {
                     shared.publish_profile(&mut core, true);
@@ -642,7 +651,9 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             _ = &mut shutdown => break,
         }
         shared.admit();
-        shared.flush();
+        if shared.flush() && sweep_helpers {
+            shared.forget_removed_subs(&mut shared.core(), |_| true);
+        }
     }
     connections.shutdown().await;
     shared.flush();

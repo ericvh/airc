@@ -94,7 +94,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Vote(command) => quorum::vote(command, call),
         Command::Quorum(command) => quorum::quorum(command, call),
         Command::Card(command) => profile::card(command, call),
-        Command::Sub(command) => subidentities::execute(command, &session),
+        Command::Sub(command) => return subidentities::execute(command, &session),
         Command::Status(command) => profile::status(command, call),
         Command::Profile(command) => profile::profile(command, call),
         Command::Claude(_)

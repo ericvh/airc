@@ -33,6 +33,7 @@ airc-daemon ┼── airc-gui   (egui)
 - The node inside it is a state machine with no I/O: it consumes datagrams and local operations, takes the time as an argument, and yields datagrams to send. The daemon drives it from a transport and a clock.
 - The CLI, desktop client, and MCP server use the daemon's JSON-lines API for operations on a running node. The API runs over a Unix socket or a Windows named pipe. Clients can long-poll the daemon's change counter to learn when to refresh their views.
 - One daemon serves several identities, so a human and several agents share one node.
+- The trusted local API can bind a connection to one live helper admission. A trusted launcher can relay the connection to an isolated shell over stdio. [Helper process isolation](adr/0029-helper-process-isolation.md)
 - Agent processes are short-lived. The daemon keeps connections and state between agent invocations.
 
 ## Crates

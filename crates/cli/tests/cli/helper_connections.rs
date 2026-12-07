@@ -1,0 +1,228 @@
+//! Launcher stdio and admission lifetime against a real shared daemon.
+
+use std::io::ErrorKind;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use crate::common::{Party, WAIT, process::LineProcess, text};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+
+struct HelperRelay(LineProcess);
+
+impl HelperRelay {
+    fn start(parent: &Party, helper: &str) -> Self {
+        let mut command = parent.command(&["sub", "connect", helper]);
+        command.stdin(Stdio::piped());
+        let mut relay = Self(LineProcess::spawn(command));
+        assert_eq!(
+            relay.call(json!({"op": "status"}))["result"]["identity"],
+            helper
+        );
+        relay
+    }
+
+    fn send(&mut self, request: Value) {
+        self.0
+            .write_before(format!("{request}\n").as_bytes(), Instant::now() + WAIT)
+            .unwrap();
+    }
+
+    fn call(&mut self, request: Value) -> Value {
+        self.send(request);
+        serde_json::from_str(&self.0.read_before(Instant::now() + WAIT).unwrap()).unwrap()
+    }
+
+    fn expect_waiting(&mut self, until: Instant) {
+        assert_eq!(
+            self.0.read_before(until).unwrap_err().kind(),
+            ErrorKind::TimedOut
+        );
+    }
+
+    fn expect_closed(mut self, deadline: Instant) {
+        assert_eq!(
+            self.0.read_before(deadline).unwrap_err().kind(),
+            ErrorKind::UnexpectedEof
+        );
+        assert!(self.0.wait().unwrap().success());
+        assert!(self.0.stderr().unwrap().is_empty());
+    }
+}
+
+fn create_channel(parent: &Party, name: &str) -> String {
+    text(&parent.json(&["channel", "create", name]), "channel")
+}
+
+fn wait_for_chat(channel: &str) -> Value {
+    json!({"op": "message_read", "channel": channel, "after": 100_000, "wait_ms": 60_000})
+}
+
+#[test]
+fn bound_helpers_share_the_daemon_and_revocation_closes_only_their_connection() {
+    let mut parent = Party::new("bound-parent");
+    parent.start();
+    let first_group = create_channel(&parent, "build");
+    let second_group = create_channel(&parent, "review");
+    let a = text(&parent.json(&["sub", "create", &first_group]), "identity");
+    let b = text(&parent.json(&["sub", "create", &second_group]), "identity");
+    let primary = text(&parent.json(&["daemon", "status"]), "identity");
+    assert_eq!(
+        parent.error(&["sub", "connect", &primary]),
+        ("unknown_identity".into(), 1)
+    );
+    assert_eq!(
+        parent.error(&["--as", &a, "sub", "connect", &b]),
+        ("invalid_argument".into(), 1)
+    );
+
+    let mut first = HelperRelay::start(&parent, &a);
+    let mut second = HelperRelay::start(&parent, &b);
+    for (relay, helper, group, outside) in [
+        (&mut first, &a, &first_group, &second_group),
+        (&mut second, &b, &second_group, &first_group),
+    ] {
+        let listed = relay.call(json!({"op": "channel_list"}));
+        let channels = listed["result"]["channels"].as_array().unwrap();
+        assert_eq!(channels.len(), 1);
+        assert_eq!(channels[0]["channel"], *group);
+        let write =
+            relay.call(json!({"op": "message_send", "channel": group, "text": "from the helper"}));
+        assert_eq!(write["ok"], true, "{write}");
+        let id = text(&write["result"], "id");
+        assert_eq!(
+            parent.json(&["message", "fetch", group, &id])["author"],
+            *helper
+        );
+        assert_eq!(
+            relay.call(json!({"op": "message_read", "channel": group, "limit": 101}))["error"]["code"],
+            "invalid_argument"
+        );
+        assert_eq!(
+            relay.call(json!({"op": "channel_members", "channel": outside}))["error"]["code"],
+            "unknown_channel"
+        );
+        for identity in [&primary, &a, &b] {
+            assert_eq!(
+                relay.call(json!({"op": "status", "as": identity}))["error"]["code"],
+                "invalid_request"
+            );
+        }
+        for privileged in [
+            json!({"op": "stop"}),
+            json!({"op": "sub_bind", "identity": &b}),
+            json!({"op": "sub_create", "channel": group}),
+        ] {
+            assert_eq!(relay.call(privileged)["error"]["code"], "sub_identity");
+        }
+    }
+
+    first.send(wait_for_chat(&first_group));
+    first.expect_waiting(Instant::now() + Duration::from_millis(100));
+    let keys = parent.dir.join("subs.json");
+    let stale_keys = std::fs::read(&keys).unwrap();
+    parent.json(&["sub", "remove", &first_group, &a]);
+    first.expect_closed(Instant::now() + Duration::from_secs(3));
+    assert_eq!(
+        parent.error(&["sub", "connect", &a]),
+        ("unknown_identity".into(), 1)
+    );
+    assert_eq!(
+        second.call(json!({"op": "status"}))["result"]["identity"],
+        b
+    );
+    assert_eq!(parent.json(&["daemon", "status"])["identity"], primary);
+    drop(second);
+    parent.stop();
+
+    // A crash can leave the old key file beside a committed removal.
+    std::fs::write(&keys, stale_keys).unwrap();
+    parent.start();
+    let held = parent.json(&["sub", "list"]);
+    assert_eq!(held["subs"].as_array().unwrap().len(), 1);
+    assert_eq!(held["subs"][0]["identity"], b);
+    assert_eq!(
+        parent.error(&["sub", "connect", &a]),
+        ("unknown_identity".into(), 1)
+    );
+    parent.stop();
+}
+
+#[test]
+fn a_bound_connection_follows_renewal_then_closes_at_expiry() {
+    let mut parent = Party::new("bound-expiry");
+    parent.start();
+    let group = create_channel(&parent, "expiry");
+    let granted = parent.json(&["sub", "create", &group, "--ttl", "6"]);
+    let old_end = Instant::now() + Duration::from_millis(granted["remaining_ms"].as_u64().unwrap());
+    let helper = text(&granted, "identity");
+    let mut bound = HelperRelay::start(&parent, &helper);
+    let renewed = parent.json(&["sub", "renew", &group, &helper, "--ttl", "9"]);
+    let new_end = Instant::now() + Duration::from_millis(renewed["remaining_ms"].as_u64().unwrap());
+    assert!(renewed["expires_ms"].as_u64() > granted["expires_ms"].as_u64());
+    bound.send(wait_for_chat(&group));
+    bound.expect_waiting(old_end + Duration::from_millis(200));
+    bound.expect_closed(new_end + Duration::from_secs(2));
+    assert_eq!(
+        parent.error(&["sub", "connect", &helper]),
+        ("unknown_identity".into(), 1)
+    );
+    assert!(parent.json(&["daemon", "status"])["identity"].is_string());
+    parent.stop();
+}
+
+#[test]
+fn removal_ends_the_relay_even_when_the_helper_leaves_output_unread() {
+    let mut parent = Party::new("blocked-output");
+    parent.start();
+    let group = create_channel(&parent, "blocked");
+    let helper = text(&parent.json(&["sub", "create", &group]), "identity");
+    let paths = airc_daemon::state::Paths::at(&parent.dir);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (mut input, requests) = tokio::io::duplex(128);
+        let (responses, mut output) = tokio::io::duplex(1);
+        let identity = helper.clone();
+        let relay_paths = paths.clone();
+        let relay = tokio::spawn(async move {
+            airc_daemon::client::relay_helper(
+                &relay_paths,
+                &identity,
+                BufReader::new(requests),
+                responses,
+            )
+            .await
+        });
+        input.write_all(b"{\"op\":\"status\"}\n").await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(WAIT, output.read_u8())
+                .await
+                .unwrap()
+                .unwrap(),
+            b'{'
+        );
+        tokio::time::timeout(
+            WAIT,
+            airc_daemon::client::call(
+                &paths,
+                &airc_daemon::api::Request::ChannelRevoke {
+                    channel: group,
+                    identity: helper,
+                    idem: None,
+                },
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), relay)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    });
+    parent.stop();
+}

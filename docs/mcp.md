@@ -52,10 +52,11 @@ It hides peer version notices and reports zero in the daemon-wide `connected`
 field.
 
 The host controls access to the MCP process and the local daemon endpoint.
-Give an isolated worker only its bound MCP connection. Keep the parent's MCP
-connection, the raw daemon socket or pipe, and the parent state directory
-outside the worker's access. The daemon trusts processes that can open its
-local endpoint. `--as` selects an identity. [Trust model](trust.md#local-daemon-access)
+Keep the parent's MCP connection, raw daemon socket or pipe, state directory,
+and other workers' connections outside a shell-enabled worker's access.
+Trusted launchers can also use `airc sub connect` to provide a helper-bound
+local API stream over stdio. The relay speaks the daemon's JSON-lines API.
+[Helper relay](daemon.md#connect-an-isolated-helper) · [Trust model](trust.md#local-daemon-access)
 
 ## Install the project skill
 

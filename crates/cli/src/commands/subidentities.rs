@@ -1,13 +1,52 @@
 //! Sub-identity creation, renewal, and local listings.
 
-use airc_daemon::api::{self, Request};
+use std::io::IsTerminal;
+use std::process::ExitCode;
+
+use airc_daemon::{
+    api::{self, Request},
+    client,
+};
 use serde_json::Value;
 
 use super::Session;
 use crate::args::SubCommand;
-use crate::output::{Failure, Output, list, records, typed, utc, written, yes};
+use crate::output::{
+    CommandOutput, Failure, Output, failure, list, records, typed, utc, written, yes,
+};
 
-pub(super) fn execute(command: SubCommand, session: &Session) -> Result<Output, Failure> {
+pub(super) fn execute(command: SubCommand, session: &Session) -> Result<CommandOutput, Failure> {
+    if let SubCommand::Connect { identity } = command {
+        return connect(session, &identity);
+    }
+    buffered(command, session).map(CommandOutput::Buffered)
+}
+
+fn connect(session: &Session, identity: &str) -> Result<CommandOutput, Failure> {
+    if session.acting.is_some() || std::io::stdin().is_terminal() {
+        return Err(failure(
+            "invalid_argument",
+            "sub connect needs piped JSON lines and a trusted connection without --as",
+        ));
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| failure("connection_failed", error.to_string()))?;
+    let outcome = runtime.block_on(client::relay_helper(
+        &session.paths,
+        identity,
+        tokio::io::BufReader::new(tokio::io::stdin()),
+        tokio::io::stdout(),
+    ));
+    // Tokio's blocking stdin read can remain pending if the helper's
+    // connection closes while its launcher still holds the input pipe.
+    runtime.shutdown_background();
+    outcome?;
+    Ok(CommandOutput::Streamed(ExitCode::SUCCESS))
+}
+
+fn buffered(command: SubCommand, session: &Session) -> Result<Output, Failure> {
     let created = |what: &str, value: Value| -> Result<Output, Failure> {
         let sub: api::Sub = typed(&value)?;
         Ok(Output {
@@ -24,6 +63,7 @@ pub(super) fn execute(command: SubCommand, session: &Session) -> Result<Output, 
         })
     };
     match command {
+        SubCommand::Connect { .. } => unreachable!("streaming command"),
         SubCommand::Create {
             channel,
             role,

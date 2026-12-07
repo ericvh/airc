@@ -40,11 +40,11 @@ Store and wire changes follow the [upgrade policy](adr/0017-versioned-upgrades.m
 
 ### Helper process isolation
 
-State is proposed. Add a connection bound to a single helper on the shared
-daemon and pair it with host isolation. Test restricted access and
-admission expiry on each supported host. The current sub-identity scope
-is implemented.
-[Proposed isolation and exit tests](adr/0029-helper-process-isolation.md) · [Current sub-identities](adr/0014-channel-scoped-sub-identities.md)
+The shared daemon supports connections bound to a single helper. Process
+tests cover scope, revocation, and expiry through the stdio relay. Pair the
+relay with host isolation and verify access restrictions on each supported
+host.
+[Isolation design and exit tests](adr/0029-helper-process-isolation.md) · [Current sub-identities](adr/0014-channel-scoped-sub-identities.md)
 
 ### Journal growth
 

@@ -57,6 +57,7 @@ struct Secrets {
 pub struct SubStore {
     suite: SuiteId,
     key: SymmetricKey,
+    removals_pending: bool,
     /// The records, in the order admitted.
     pub records: Vec<SubRecord>,
 }
@@ -78,6 +79,7 @@ impl SubStore {
         Ok(Self {
             suite: main.suite,
             key,
+            removals_pending: false,
             records,
         })
     }
@@ -102,13 +104,15 @@ impl SubStore {
         }
     }
 
-    fn write(&self, paths: &Paths) -> Result<(), Error> {
+    fn write(&mut self, paths: &Paths) -> Result<(), Error> {
         let file = File {
             version: VERSION,
             subs: self.records.clone(),
         };
         let json = serde_json::to_vec_pretty(&file).expect("sub-identities serialize");
-        replace(&paths.subs(), &json)
+        replace(&paths.subs(), &json)?;
+        self.removals_pending = false;
+        Ok(())
     }
 
     fn aad(identity: &str) -> Vec<u8> {
@@ -195,9 +199,14 @@ impl SubStore {
     pub fn remove(&mut self, paths: &Paths, gone: impl Fn(&str) -> bool) -> Result<(), Error> {
         let before = self.records.len();
         self.records.retain(|record| !gone(&record.identity));
-        if self.records.len() == before {
-            return Ok(());
+        self.removals_pending |= self.records.len() != before;
+        self.retry_removals(paths)
+    }
+
+    pub(crate) fn retry_removals(&mut self, paths: &Paths) -> Result<(), Error> {
+        if self.removals_pending {
+            self.write(paths)?;
         }
-        self.write(paths)
+        Ok(())
     }
 }

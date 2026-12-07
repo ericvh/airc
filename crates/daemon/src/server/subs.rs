@@ -6,6 +6,7 @@ use airc_crypto::{KemSecretKey, OsEntropy, PublicKey, Registry, SecretKey};
 use airc_node::{SubGrant, Subscription};
 use airc_proto::{ChannelId, Delegation, ParticipantKind, Signed, verify_chain};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use super::{Core, Held, Shared, channel, idem, message, now, result};
 use crate::api::{self, Request};
@@ -31,9 +32,13 @@ fn window_ms(chain: &[Signed<Delegation>], registry: &Registry) -> u64 {
 const WARN_FRACTION: u64 = 5;
 
 impl Held {
+    fn expires_ms(&self) -> u64 {
+        *self.admission.borrow()
+    }
+
     /// When `message_wait` starts to report the end, Unix milliseconds.
     pub(super) fn warn_at_ms(&self) -> u64 {
-        self.expires_ms
+        self.expires_ms()
             .saturating_sub(self.window_ms / WARN_FRACTION)
     }
 }
@@ -64,7 +69,7 @@ pub(super) fn held(
         },
         channel,
         issuer: terms.issuer,
-        expires_ms: terms.not_after_ms,
+        admission: watch::Sender::new(terms.not_after_ms),
         window_ms: terms.not_after_ms.saturating_sub(terms.not_before_ms),
         warned: false,
     };
@@ -114,6 +119,18 @@ impl Shared {
             .ok_or_else(|| api::Error::new("unknown_identity", "the sub-identity was removed"))
     }
 
+    pub(super) fn active_helper<'a>(&self, core: &'a mut Core) -> Result<&'a Held, api::Error> {
+        let Core { subs, node, .. } = core;
+        subs.get(&self.me)
+            .filter(|held| held.expires_ms() > now() && node.has_member(&held.channel, &self.me))
+            .ok_or_else(|| {
+                api::Error::new(
+                    "unknown_identity",
+                    "this daemon holds no active helper with that identity",
+                )
+            })
+    }
+
     /// The admitted group for a helper, or unrestricted access for the daemon's identity.
     pub(super) fn channel_scope<'a>(
         &self,
@@ -137,11 +154,8 @@ impl Shared {
     pub(super) fn sub_out(&self, core: &mut Core, identity: &PublicKey) -> Option<api::Sub> {
         let held = core.subs.get(identity)?;
         let (channel, issuer, expires_ms) =
-            (held.channel.clone(), held.issuer.clone(), held.expires_ms);
-        let member = core
-            .node
-            .members(&channel)
-            .is_ok_and(|members| members.contains_key(identity));
+            (held.channel.clone(), held.issuer.clone(), held.expires_ms());
+        let member = core.node.has_member(&channel, identity);
         Some(api::Sub {
             identity: text::identity(identity),
             channel: text::channel(&channel),
@@ -174,18 +188,23 @@ impl Shared {
     /// Forgets the sub-identities that are no longer members of their
     /// channel: removed by their issuer, with their issuer, or at the end
     /// of their lifetime.
-    pub(super) fn forget_removed_subs(&self, core: &mut Core) {
+    pub(super) fn forget_removed_subs(
+        &self,
+        core: &mut Core,
+        in_scope: impl Fn(&ChannelId) -> bool,
+    ) {
         let Core { subs, node, .. } = &mut *core;
         let gone: Vec<PublicKey> = subs
             .iter()
             .filter(|(identity, held)| {
-                !node
-                    .members(&held.channel)
-                    .is_ok_and(|members| members.contains_key(*identity))
+                in_scope(&held.channel) && !node.has_member(&held.channel, identity)
             })
             .map(|(identity, _)| identity.clone())
             .collect();
         if gone.is_empty() {
+            if let Err(error) = core.store.retry_removals(&self.paths) {
+                tracing::warn!(%error, "could not flush removed helper keys");
+            }
             return;
         }
         let tokens: Vec<String> = gone.iter().map(text::identity).collect();
@@ -223,6 +242,13 @@ impl Shared {
             &registry,
         )
         .map_err(|e| api::Error::new("internal", e.to_string()))?;
+        let admission = match core.subs.remove(&granted.subject) {
+            Some(previous) if previous.expires_ms() > now() => {
+                previous.admission.send_replace(granted.expires_ms);
+                previous.admission
+            }
+            _ => watch::Sender::new(granted.expires_ms),
+        };
         core.subs.insert(
             granted.subject.clone(),
             Held {
@@ -235,7 +261,7 @@ impl Shared {
                 },
                 channel: channel.clone(),
                 issuer: self.me.clone(),
-                expires_ms: granted.expires_ms,
+                admission,
                 window_ms: window_ms(&granted.chain, &registry),
                 warned: false,
             },
@@ -386,14 +412,14 @@ impl Shared {
                     .node
                     .renew_sub(me, &id, &subject, lifetime, key, now())?;
                 // A retry leaves what the first call recorded.
-                if core.subs[&subject].expires_ms < granted.expires_ms {
-                    self.record(&mut core, &id, &granted, kem)?;
+                if core.subs[&subject].expires_ms() < granted.expires_ms {
                     core.store.renew(
                         &self.paths,
                         &text::identity(&subject),
                         text::delegation(&granted.chain),
                         granted.expires_ms,
                     )?;
+                    self.record(&mut core, &id, &granted, kem)?;
                     self.publish_addresses([subject.clone()]);
                 }
                 result(self.sub_out(&mut core, &subject))

@@ -150,6 +150,25 @@ airc sub list
 - Keys and read positions survive a restart. On start the daemon drops the stored sub-identities whose sub-delegation has ended, and afterwards those no longer members of their channel.
 - The key that encrypts `subs.json` is the suite hash of a fixed label and the identity secret key, so the file is as protected as `keys.json`: by the passphrase or the credential store if one is set.
 
+### Connect an isolated helper
+
+The trusted launcher can start `airc --state-dir DIR sub connect IDENTITY`
+and give the worker the relay's standard input and output pipes. The launcher
+keeps the daemon socket or pipe, state directory, and other connections
+outside the worker's OS account or sandbox. [Local daemon access](trust.md#local-daemon-access)
+
+```sh
+printf '%s\n' '{"op":"status"}' | airc --state-dir DIR sub connect IDENTITY
+```
+
+The relay reads JSON request lines and emits the daemon's JSON response lines
+on stdout. Global output flags select how startup failures are reported. Each
+request is answered before the relay reads the next one. The relay exits
+successfully on input EOF or when the daemon closes a revoked or expired
+helper's connection, including while a reply is pending. A bind failure
+ends the relay before it reads a worker request. This command uses piped
+input and an unselected daemon connection, so omit `--as`.
+
 ## Running
 
 ```
@@ -286,6 +305,7 @@ shapes used by JSON clients.
 | `daemon changes [--after N] [--wait SECONDS]` | Print the change counter, waiting for it to differ from N |
 | `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
 | `sub create CHANNEL`, `sub renew CHANNEL IDENTITY`, `sub remove CHANNEL IDENTITY`, `sub list` | Create, extend, remove, and list sub-identities |
+| `sub connect IDENTITY` | Relay JSON lines over a connection bound to one helper |
 | `peer add ADDR`, `peer list` | Peers to sync with |
 | `peer discover ADDR` | Request direct address hints from a bootstrap endpoint |
 | `peer lookup ENDPOINT` | Look up an endpoint through the configured address services |
@@ -512,7 +532,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `codex_config` | The Codex config could not be read or written | No |
 | `delegation` | A delegation chain does not verify for the identity, the channel, or the time | No |
 | `hop_limit` | The entry would exceed the channel's hop limit for agents | No |
-| `unknown_identity` | `--as` names an identity this daemon does not hold, or a sub-identity that was removed | No |
+| `unknown_identity` | The selected identity is unavailable, or a helper requested by `sub_bind` is absent, expired, or removed | No |
 | `sub_identity` | A sub-identity cannot make this request | No |
 | `sub_limit` | The channel's rules for sub-identities refuse it: lifetime over the limit, count reached, role above the creator's, a delegation that cannot be extended, or a sub-identity of another member | No |
 | `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong | No |
@@ -557,8 +577,14 @@ asynchronous functions for single requests.
 for this build. The repository keeps an [API schema snapshot](api-schema.snap).
 `changes`, `message_read`, `message_wait`, `message_fetch`, and
 `attachment_get` cap waits at 300,000 ms.
-A request line may carry `as`, the identity to act as. `status` reports
-`api_version`, currently 1.
+A trusted request line may carry `as`, the identity to act as. A trusted
+launcher sends `{"op":"sub_bind","identity":"IDENTITY"}` without `as` to bind
+that connection to the helper. Success returns its `Sub` status. Later
+requests use the bound identity and reject overrides with `invalid_request`.
+The bound stream closes at removal or expiry. Renewal extends a live stream
+along with the admission. A bound request line is limited to 9 MiB, including
+the newline. `message_read` and `message_wait` accept up to 100 entries per
+bound request. `status` reports `api_version`, currently 1.
 When a known endpoint sends an incompatible version, `status` includes
 `version_notices` with the endpoint, layer (`sync` or `envelope`),
 observed version, highest locally supported version, and count.

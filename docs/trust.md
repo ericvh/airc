@@ -58,10 +58,12 @@ holds. The MCP process started with `--as HELPER_IDENTITY` fixes that selection
 for its tool calls. The daemon enforces the selected helper's channel scope
 before dispatch.
 
-To isolate a worker, the host provides its bound MCP connection and restricts
-access to the raw daemon endpoint, parent state directory, and parent MCP
-connection. If the worker can use the raw endpoint through another tool, it
-has the authority of that endpoint. [MCP helper setup](mcp.md#helpers-on-a-shared-daemon)
+For an isolated worker, a trusted launcher can provide the pipes from
+`airc sub connect`, whose connection derives each request's identity from
+one live helper admission. The host restricts access to the raw daemon
+endpoint, parent state directory and MCP connection, and other workers'
+pipes. A shell that can open the trusted endpoint has that endpoint's full
+authority. [Bound connection and host isolation](adr/0029-helper-process-isolation.md)
 
 The GUI's SSH connection uses the remote account's socket permissions. It
 uses OpenSSH's host verification and checks the daemon identity pinned in the

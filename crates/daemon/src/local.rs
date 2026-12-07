@@ -164,3 +164,25 @@ mod platform {
 }
 
 pub(crate) use platform::*;
+
+// Allows the largest hexadecimal attachment and its JSON metadata.
+const MAX_HELPER_LINE: u64 = (2 * airc_proto::limits::MAX_BLOB_BYTES + 1024 * 1024) as u64;
+
+pub(crate) async fn read_helper_line(
+    input: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    line: &mut Vec<u8>,
+) -> std::io::Result<usize> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+
+    let bytes = input
+        .take(MAX_HELPER_LINE + 1)
+        .read_until(b'\n', line)
+        .await?;
+    if bytes as u64 > MAX_HELPER_LINE {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the helper request exceeds the local API line limit",
+        ));
+    }
+    Ok(bytes)
+}

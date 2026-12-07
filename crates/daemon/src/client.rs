@@ -2,7 +2,7 @@
 
 use serde::de::DeserializeOwned;
 use std::io::{BufRead, BufReader, Write};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::api::{self, Request, Response};
 use crate::local::{self, BlockingStream};
@@ -108,6 +108,74 @@ pub async fn call_as(
         .read_line(&mut answer)
         .await?;
     response_value(&answer)
+}
+
+/// Binds a trusted daemon connection to `identity` before reading any
+/// requests from `input`. Relays local API JSON lines until input ends or
+/// the bound connection closes. Request-level refusals are response lines.
+pub async fn relay_helper(
+    paths: &Paths,
+    identity: &str,
+    mut input: impl AsyncBufRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+) -> Result<(), Error> {
+    let stream = local::connect(paths)
+        .await
+        .map_err(|_| Error::NotRunning(paths.dir.clone()))?;
+    let mut stream = tokio::io::BufReader::new(stream);
+    let bind = Request::SubBind {
+        identity: identity.to_owned(),
+    };
+    stream
+        .get_mut()
+        .write_all(&request_line(&bind, None)?)
+        .await?;
+    let mut answer = String::new();
+    stream.read_line(&mut answer).await?;
+    // An older daemon can reject the operation. Never relay to an unbound
+    // connection, even when the first request from the worker is ready.
+    let bound: api::Sub =
+        serde_json::from_value(response_value(&answer)?).map_err(|_| Error::Protocol)?;
+    if bound.identity != identity || !bound.member {
+        return Err(Error::Protocol);
+    }
+
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        tokio::select! {
+            biased;
+            pending = stream.fill_buf() => {
+                return if pending?.is_empty() { Ok(()) } else { Err(Error::Protocol) };
+            }
+            count = local::read_helper_line(&mut input, &mut line) => {
+                if count? == 0 {
+                    return Ok(());
+                }
+            }
+        }
+        if !line.ends_with(b"\n") {
+            line.push(b'\n');
+        }
+        stream.get_mut().write_all(&line).await?;
+        answer.clear();
+        if stream.read_line(&mut answer).await? == 0 {
+            return Ok(());
+        }
+        if !answer.ends_with('\n') {
+            return Err(Error::Protocol);
+        }
+        tokio::select! {
+            biased;
+            pending = stream.fill_buf() => {
+                return if pending?.is_empty() { Ok(()) } else { Err(Error::Protocol) };
+            }
+            written = async {
+                output.write_all(answer.as_bytes()).await?;
+                output.flush().await
+            } => written?,
+        }
+    }
 }
 
 fn request_line(request: &Request, acting: Option<&str>) -> Result<Vec<u8>, Error> {

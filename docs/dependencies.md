@@ -41,7 +41,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `hex` 0.4 | `airc-daemon` | Hex in tokens | A hand-written encoder and decoder |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-daemon`, `airc-cli` | Daemon and mailbox diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
-| `tokio` | `airc-net`, `airc-daemon`, `airc-cli`, `airc-mcp`, `airc-gui` tests | Runtime for iroh, `rmcp`, test daemons, and test subprocess I/O | — |
+| `tokio` | `airc-net`, `airc-daemon`, `airc-cli`, `airc-mcp`, `airc-gui` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, and test subprocess I/O | — |
 | `interprocess` 2.4, `widestring` 1 | `airc-daemon` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
 | `iroh` | `airc-net` | Transport: QUIC, hole punching, relays | — |
 | `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |

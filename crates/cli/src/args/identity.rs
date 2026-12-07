@@ -124,6 +124,13 @@ pub(crate) enum SubCommand {
         #[command(flatten)]
         idem: Idem,
     },
+    /// Relay local API JSON lines over a connection bound to one helper.
+    /// Run from the trusted launcher. Reads stdin and writes only API
+    /// response lines to stdout until EOF, expiry, or removal.
+    Connect {
+        /// Identity token of a currently admitted local helper.
+        identity: String,
+    },
     /// List the sub-identities this daemon holds that this identity
     /// created.
     List,

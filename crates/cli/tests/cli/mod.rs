@@ -8,6 +8,7 @@ mod discovery;
 #[cfg(unix)]
 mod fixtures;
 mod forward;
+mod helper_connections;
 mod identities;
 mod later;
 mod mailbox;

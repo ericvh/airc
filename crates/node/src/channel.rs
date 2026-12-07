@@ -559,7 +559,7 @@ impl Channel {
     pub fn has_member(&mut self, identity: &PublicKey) -> bool {
         match &self.direct {
             Some((a, b)) => identity == a || identity == b,
-            None => self.members().contains_key(identity),
+            None => self.acl.current().members.contains_key(identity),
         }
     }
 

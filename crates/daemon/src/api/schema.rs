@@ -114,6 +114,7 @@ operation_results! {
     "card_list" => "{cards: [Card]}" [Card],
     "sub_create" => Sub,
     "sub_renew" => Sub,
+    "sub_bind" => Sub,
     "sub_list" => "{subs: [Sub]}" [Sub],
     "avatar_get" => AvatarData,
     "status_set" => Written,
@@ -129,8 +130,9 @@ pub fn schema() -> Value {
     json!({
         "api_version": API_VERSION,
         "request": schema_for!(Request),
-        "as": "Optional field of a request line, beside op: the identity token of the daemon's \
-               own identity or of a sub-identity it holds, to act as.",
+        "as": "Optional field of a trusted request line, beside op: the identity token of the \
+               daemon's own identity or of a sub-identity it holds. Connections bound with \
+               sub_bind reject identity overrides.",
         "response": schema_for!(Response),
         "operations": RESULTS.iter().map(|&(op, result)| (op.to_owned(), Value::from(result)))
             .collect::<Map<_, _>>(),

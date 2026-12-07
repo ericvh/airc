@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed. Implementation is open.
+The daemon's bound connection and launcher relay are implemented. Host
+isolation and its verification on supported hosts remain open.
 
 ## Context
 
@@ -31,6 +32,11 @@ need an isolation mechanism for each supported host. The primary
 connection remains available after a helper's access ends.
 
 ## Verification
+
+Process tests exercise `sub connect` with two helpers in separate groups on
+one loopback daemon. They check channel scope and write authorship, refusal
+of identity overrides and daemon controls, cancellation of a pending call on
+removal, and renewal followed by expiry. [Helper connection tests](../../crates/cli/tests/cli/helper_connections.rs)
 
 On each supported host, test two shell-enabled helpers in separate groups
 on one daemon. Each can use its group tools. Attempts to cross groups,

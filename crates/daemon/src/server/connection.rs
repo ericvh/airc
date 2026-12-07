@@ -1,0 +1,260 @@
+//! Trusted and helper-bound local API connections.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::watch;
+
+use super::{Request, Shared, api, local, now, result};
+use api::{Call, Response};
+
+/// How long to try replying before shutting down for a local stop request.
+const STOP_REPLY_WAIT: Duration = Duration::from_secs(1);
+
+struct Connection {
+    stream: BufReader<local::Stream>,
+    bound: bool,
+}
+
+struct Bound {
+    actor: Arc<Shared>,
+    expires: watch::Receiver<u64>,
+    sub: Value,
+}
+
+impl Connection {
+    async fn read(&mut self) -> Option<Result<Call, api::Error>> {
+        let mut line = Vec::new();
+        let bytes = if self.bound {
+            local::read_helper_line(&mut self.stream, &mut line).await
+        } else {
+            self.stream.read_until(b'\n', &mut line).await
+        };
+        if bytes.ok()? == 0 {
+            return None;
+        }
+        Some(
+            serde_json::from_slice(&line)
+                .map_err(|error| api::Error::new("invalid_request", error.to_string())),
+        )
+    }
+
+    async fn write(&mut self, outcome: Result<Value, api::Error>) -> std::io::Result<()> {
+        let response = match outcome {
+            Ok(value) => Response {
+                ok: true,
+                result: Some(value),
+                error: None,
+            },
+            Err(error) => Response {
+                ok: false,
+                result: None,
+                error: Some(error),
+            },
+        };
+        let mut bytes = serde_json::to_vec(&response).expect("response serializes");
+        bytes.push(b'\n');
+        self.stream.get_mut().write_all(&bytes).await
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Connection {
+    fn drop(&mut self) {
+        if self.bound {
+            // Disconnect even if the helper is holding unread replies.
+            let local::Stream::NamedPipe(pipe) = self.stream.get_ref();
+            pipe.inner().assume_flushed();
+        }
+    }
+}
+
+/// Whether a successful request changes what clients read without storing an entry.
+fn changes_local_state(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::MessageAck { .. }
+            | Request::MessageUnread { .. }
+            | Request::MessageSave { .. }
+            | Request::MessageMentionRead { .. }
+            | Request::ActivityRead { .. }
+            | Request::MessageWatch { .. }
+            | Request::ChannelJoin { .. }
+            | Request::ChannelDirect { .. }
+            | Request::PeerAdd { .. }
+            | Request::SubchannelSubscribe { .. }
+            | Request::ChannelRetain { .. }
+            | Request::IdentityReload
+            | Request::ProfileSet { .. }
+            | Request::ProfileStatus { .. }
+    )
+}
+
+/// Completes at expiry or when the daemon forgets the admission. Renewal
+/// moves the deadline without granting a new connection or identity.
+async fn admission_ended(mut expires: watch::Receiver<u64>) {
+    loop {
+        let remaining = expires.borrow_and_update().saturating_sub(now());
+        if remaining == 0 {
+            return;
+        }
+        tokio::select! {
+            biased;
+            changed = expires.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            () = tokio::time::sleep(Duration::from_millis(remaining)) => {}
+        }
+    }
+}
+
+impl Shared {
+    fn bind(self: &Arc<Self>, identity: &str) -> Result<Bound, api::Error> {
+        let actor = self.as_identity(Some(identity))?;
+        let mut core = actor.core();
+        let expires = actor.active_helper(&mut core)?.admission.subscribe();
+        let sub = result(actor.sub_out(&mut core, &actor.me).expect("active helper"))?;
+        drop(core);
+        Ok(Bound {
+            actor,
+            expires,
+            sub,
+        })
+    }
+
+    async fn dispatch(self: &Arc<Self>, request: Request) -> Result<Value, api::Error> {
+        let local = changes_local_state(&request);
+        let reminder_changed = matches!(request, Request::MessageSave { .. });
+        let outcome = self.handle(request).await;
+        if local && outcome.is_ok() {
+            self.touch();
+            if reminder_changed {
+                self.publish_addresses([self.me.clone()]);
+            }
+        }
+        outcome
+    }
+
+    async fn reply(
+        self: &Arc<Self>,
+        connection: &mut Connection,
+        outcome: Result<Value, api::Error>,
+        stop: bool,
+    ) -> bool {
+        let outcome = self.flush_outcome(outcome);
+        if stop {
+            let _ = tokio::time::timeout(STOP_REPLY_WAIT, connection.write(outcome)).await;
+            self.stop.notify_one();
+            return false;
+        }
+        connection.write(outcome).await.is_ok()
+    }
+
+    fn flush_outcome(
+        self: &Arc<Self>,
+        outcome: Result<Value, api::Error>,
+    ) -> Result<Value, api::Error> {
+        if self.flush() {
+            outcome
+        } else {
+            Err(api::Error::new(
+                "internal",
+                "the journal cannot be written; the daemon is stopping",
+            ))
+        }
+    }
+
+    fn binding_active(&self, admission: &watch::Receiver<u64>) -> bool {
+        let mut core = self.core();
+        admission.has_changed().is_ok() && self.active_helper(&mut core).is_ok()
+    }
+
+    async fn serve_bound(
+        self: Arc<Self>,
+        connection: &mut Connection,
+        admission: &watch::Receiver<u64>,
+        sub: Value,
+    ) {
+        let outcome = self.flush_outcome(Ok(sub));
+        if !self.binding_active(admission) || connection.write(outcome).await.is_err() {
+            return;
+        }
+        while let Some(call) = connection.read().await {
+            if !self.binding_active(admission) {
+                return;
+            }
+            let outcome = match call {
+                Ok(Call {
+                    acting: Some(_), ..
+                }) => Err(api::Error::new(
+                    "invalid_request",
+                    "a helper connection cannot override its identity",
+                )),
+                Ok(Call {
+                    request:
+                        Request::MessageRead {
+                            limit: Some(limit), ..
+                        }
+                        | Request::MessageWait {
+                            limit: Some(limit), ..
+                        },
+                    ..
+                }) if limit > super::DEFAULT_LIMIT => Err(api::Error::argument("limit")),
+                Ok(call) => self.dispatch(call.request).await,
+                Err(error) => Err(error),
+            };
+            let outcome = self.flush_outcome(outcome);
+            if !self.binding_active(admission) || connection.write(outcome).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    pub(super) async fn serve(self: Arc<Self>, stream: local::Stream) {
+        let mut connection = Connection {
+            stream: BufReader::new(stream),
+            bound: false,
+        };
+        while let Some(call) = connection.read().await {
+            let mut stop = false;
+            let outcome = match call {
+                Ok(Call {
+                    acting: None,
+                    request: Request::SubBind { identity },
+                }) => match self.bind(&identity) {
+                    Ok(Bound {
+                        actor,
+                        expires,
+                        sub,
+                    }) => {
+                        connection.bound = true;
+                        tokio::select! {
+                            biased;
+                            () = admission_ended(expires.clone()) => {},
+                            () = actor.serve_bound(&mut connection, &expires, sub) => {},
+                        }
+                        return;
+                    }
+                    Err(error) => Err(error),
+                },
+                Ok(call) => match self.as_identity(call.acting.as_deref()) {
+                    Ok(actor) => {
+                        let stopping = matches!(call.request, Request::Stop);
+                        let outcome = actor.dispatch(call.request).await;
+                        stop = stopping && outcome.is_ok();
+                        outcome
+                    }
+                    Err(error) => Err(error),
+                },
+                Err(error) => Err(error),
+            };
+            if !self.reply(&mut connection, outcome, stop).await {
+                return;
+            }
+        }
+    }
+}

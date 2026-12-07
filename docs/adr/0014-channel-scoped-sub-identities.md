@@ -3,7 +3,7 @@
 ## Status
 
 Accepted. Implemented. [Process isolation](0029-helper-process-isolation.md)
-is proposed.
+has a bound daemon connection and a launcher relay. Host verification remains open.
 
 ## Context
 

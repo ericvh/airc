@@ -1,17 +1,11 @@
 //! The local socket boundary and exhaustive dispatch to request handlers.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use airc_proto::ChannelId;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use super::{Core, Request, Shared, api, identity, kind_out, local, now, result, text};
-use crate::api::Response;
-
-/// How long to try replying before shutting down for a local stop request.
-const STOP_REPLY_WAIT: Duration = Duration::from_secs(1);
+use super::{Core, Request, Shared, api, identity, kind_out, now, result, text};
 
 /// The authority a request needs at the local API boundary. Listing every
 /// operation here requires new requests to choose a scope before dispatch.
@@ -39,6 +33,7 @@ fn request_scope(request: &mut Request) -> RequestScope<'_> {
         | Request::SubRenew { channel, .. } => RequestScope::DaemonChannel(channel),
         Request::Changes { .. }
         | Request::Stop
+        | Request::SubBind { .. }
         | Request::IdentityReload
         | Request::PeerAdd { .. }
         | Request::PeerList
@@ -116,28 +111,6 @@ fn request_scope(request: &mut Request) -> RequestScope<'_> {
         | Request::MessageUnread { channel, .. }
         | Request::MessageSave { channel, .. } => RequestScope::Channel(channel),
     }
-}
-
-/// Whether a successful request changes what clients read without storing
-/// an entry, so that `changes` reports it.
-fn changes_local_state(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::MessageAck { .. }
-            | Request::MessageUnread { .. }
-            | Request::MessageSave { .. }
-            | Request::MessageMentionRead { .. }
-            | Request::ActivityRead { .. }
-            | Request::MessageWatch { .. }
-            | Request::ChannelJoin { .. }
-            | Request::ChannelDirect { .. }
-            | Request::PeerAdd { .. }
-            | Request::SubchannelSubscribe { .. }
-            | Request::ChannelRetain { .. }
-            | Request::IdentityReload
-            | Request::ProfileSet { .. }
-            | Request::ProfileStatus { .. }
-    )
 }
 
 impl Shared {
@@ -278,7 +251,10 @@ impl Shared {
         })
     }
 
-    async fn handle(self: &Arc<Self>, mut request: Request) -> Result<Value, api::Error> {
+    pub(super) async fn handle(
+        self: &Arc<Self>,
+        mut request: Request,
+    ) -> Result<Value, api::Error> {
         self.authorize_request(&mut request)?;
         let me = &self.me;
         match request {
@@ -300,6 +276,10 @@ impl Shared {
             }
             Request::Status => self.status(),
             Request::Stop => Ok(json!({})),
+            Request::SubBind { .. } => Err(api::Error::new(
+                "invalid_request",
+                "a helper can only be bound on a trusted connection",
+            )),
             Request::Changes { after, wait_ms } => self.wait_changes(after, wait_ms).await,
             request @ (Request::ActivityList { .. } | Request::ActivityRead { .. }) => {
                 self.handle_activity(request)
@@ -378,65 +358,6 @@ impl Shared {
             | Request::ProfileGet
             | Request::ProfileSet { .. }
             | Request::ProfileStatus { .. }) => self.handle_profile(request),
-        }
-    }
-
-    pub(super) async fn serve(self: Arc<Self>, stream: local::Stream) {
-        let (reader, mut writer) = tokio::io::split(stream);
-        let mut lines = BufReader::new(reader).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let mut stop = false;
-            let outcome = match serde_json::from_str::<api::Call>(&line) {
-                Ok(call) => match self.as_identity(call.acting.as_deref()) {
-                    Ok(acting) => {
-                        let local = changes_local_state(&call.request);
-                        let reminder_changed = matches!(call.request, Request::MessageSave { .. });
-                        let stopping = matches!(call.request, Request::Stop);
-                        let outcome = acting.handle(call.request).await;
-                        stop = stopping && outcome.is_ok();
-                        if local && outcome.is_ok() {
-                            self.touch();
-                            if reminder_changed {
-                                self.publish_addresses([acting.me.clone()]);
-                            }
-                        }
-                        outcome
-                    }
-                    Err(error) => Err(error),
-                },
-                Err(error) => Err(api::Error::new("invalid_request", error.to_string())),
-            };
-            let outcome = if self.flush() {
-                outcome
-            } else {
-                Err(api::Error::new(
-                    "internal",
-                    "the journal cannot be written; the daemon is stopping",
-                ))
-            };
-            let response = match outcome {
-                Ok(value) => Response {
-                    ok: true,
-                    result: Some(value),
-                    error: None,
-                },
-                Err(error) => Response {
-                    ok: false,
-                    result: None,
-                    error: Some(error),
-                },
-            };
-            let mut bytes = serde_json::to_vec(&response).expect("response serializes");
-            bytes.push(b'\n');
-            if stop {
-                // Shutdown cancels connection tasks after the stop response.
-                let _ = tokio::time::timeout(STOP_REPLY_WAIT, writer.write_all(&bytes)).await;
-                self.stop.notify_one();
-                break;
-            }
-            if writer.write_all(&bytes).await.is_err() {
-                break;
-            }
         }
     }
 }

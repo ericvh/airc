@@ -9,8 +9,8 @@ use super::*;
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Call {
     /// Identity token of the daemon's own identity or of a sub-identity it
-    /// holds. The daemon's own identity when absent. Another value is
-    /// refused with `unknown_identity`.
+    /// holds. The daemon's own identity when absent on a trusted connection.
+    /// A connection bound with `sub_bind` refuses identity overrides.
     #[serde(rename = "as", default, skip_serializing_if = "Option::is_none")]
     pub acting: Option<String>,
     /// The request.
@@ -985,6 +985,14 @@ pub enum Request {
         /// Retry key.
         #[serde(default)]
         idem: Option<String>,
+    },
+    /// Permanently binds this trusted connection to a currently admitted
+    /// sub-identity. Requires a call without `as`. Subsequent calls derive
+    /// their identity from the connection. The connection closes when the
+    /// helper expires or is removed. Result: [`Sub`].
+    SubBind {
+        /// The local sub-identity to bind.
+        identity: String,
     },
     /// Lists the sub-identities this daemon holds that the acting identity
     /// created. Result: `{"subs":[Sub…]}`.

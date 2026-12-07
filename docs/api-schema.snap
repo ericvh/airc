@@ -3,7 +3,7 @@ source: crates/cli/tests/cli/output.rs
 ---
 {
   "api_version": 1,
-  "as": "Optional field of a request line, beside op: the identity token of the daemon's own identity or of a sub-identity it holds, to act as.",
+  "as": "Optional field of a trusted request line, beside op: the identity token of the daemon's own identity or of a sub-identity it holds. Connections bound with sub_bind reject identity overrides.",
   "operations": {
     "activity_list": "ActivityPage",
     "activity_read": "ActivityRead",
@@ -72,6 +72,7 @@ source: crates/cli/tests/cli/output.rs
     "status_list": "{statuses: [MemberStatus]}",
     "status_set": "Written",
     "stop": "{}",
+    "sub_bind": "Sub",
     "sub_create": "Sub",
     "sub_list": "{subs: [Sub]}",
     "sub_renew": "Sub",
@@ -3149,6 +3150,24 @@ source: crates/cli/tests/cli/output.rs
         "required": [
           "op",
           "channel",
+          "identity"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Permanently binds this trusted connection to a currently admitted\nsub-identity. Requires a call without `as`. Subsequent calls derive\ntheir identity from the connection. The connection closes when the\nhelper expires or is removed. Result: [`Sub`].",
+        "properties": {
+          "identity": {
+            "description": "The local sub-identity to bind.",
+            "type": "string"
+          },
+          "op": {
+            "const": "sub_bind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
           "identity"
         ],
         "type": "object"
