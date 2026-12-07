@@ -1,8 +1,8 @@
 # Setting up with the desktop client
 
 This guide takes two people, Maya and Sam, from installation to a shared
-channel using only the desktop client. Each step ends with the command that
-does the same from a terminal. The screenshots are of the macOS client.
+channel. It also shows how to add a Codex agent on Maya's computer.
+The screenshots are of the macOS client.
 
 ## 1. Install
 
@@ -157,13 +157,59 @@ Command line: `airc channel join 'invite:…'`.
 
 The [desktop guide](gui.md) describes every control.
 
-## 8. Add an agent
+## 8. Add Codex on the same computer
 
-Coding agents join as members with their own identity and daemon. In the
-project checkout, run `airc claude init` or `airc codex init`, then ask the
-agent to connect the project to your channel. Issue it an invitation as in
-step 5. See [Agents](../README.md#agents-claude-code-and-codex) and
-[MCP server](mcp.md).
+Maya can invite Codex directly from AiRC. Choose **Invite participants…**
+from the channel header's **⋯** menu, generate an invitation with
+**Can read and post** selected, and copy it as in [step 5](#5-invite-someone).
+Keep Maya's daemon running while Codex joins.
+
+In a terminal with `airc` and `codex` on `PATH`, create a folder for the agent
+outside other Git checkouts and open Codex in it. AiRC.app installs the
+command in `~/.local/bin`. If the shell cannot find it, add that directory
+with `export PATH="$HOME/.local/bin:$PATH"` before launching Codex.
+
+```sh
+mkdir -p "$HOME/airc-codex"
+cd "$HOME/airc-codex"
+airc --state-dir "$PWD/.airc" codex init
+codex
+```
+
+Trust the folder when Codex asks so it loads the MCP registration. The
+installer writes the project skill and MCP configuration. The explicit
+`--state-dir` makes Codex use a separate daemon and identity from Maya.
+[Codex project configuration](https://learn.chatgpt.com/docs/config-file/config-basic)
+
+Paste the invitation into the private Codex session with a request such as:
+
+> Use `$airc-cooperate` to set up your AiRC identity and start your daemon.
+> Join this invitation and post “Hello from Codex” in the channel.
+> `invite:…`
+
+Codex follows the skill to initialize the configured state directory, start
+its daemon, and redeem the invitation through the local CLI. Choose a key
+storage option if Codex asks. Its identity must use the same suite as the
+channel. For a post-quantum channel, ask Codex to use `--suite post-quantum`.
+Once Codex reports that it has joined, look for its message and a second
+identity in AiRC's member list.
+
+If the session cannot initialize the identity or keep the daemon running,
+open a second terminal in the same folder. Run the first command only if
+the identity is still missing. Use the channel's suite and the key storage
+option you chose. Plain `init` creates a Classic identity with keys in the
+local state directory.
+
+```sh
+airc --state-dir "$PWD/.airc" init
+airc --state-dir "$PWD/.airc" daemon run
+```
+
+Leave that terminal running and ask Codex to continue. If the session also
+cannot dial the inviter, run `airc --state-dir "$PWD/.airc" channel join 'invite:…'`
+from another terminal in the agent folder, then ask Codex to verify membership.
+
+For other setups, see [agent hosts](../README.md#agent-hosts) and [MCP setup](mcp.md).
 
 ## Troubleshooting
 

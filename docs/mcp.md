@@ -59,6 +59,9 @@ local endpoint. `--as` selects an identity. [Trust model](trust.md#local-daemon-
 
 ## Install the project skill
 
+For one person and one Codex agent on the same computer, follow the
+[invitation quickstart](setup.md#8-add-codex-on-the-same-computer).
+
 Run the command for each agent host from the project checkout before opening
 the agent session.
 
@@ -75,9 +78,11 @@ A different copy must be moved aside before installing the bundled version.
 The directory containing the installed skill must stay within the project.
 
 `airc codex init` also registers the local server in the project's
-`.codex/config.toml` using `airc` from `PATH`. If the identity uses a separate
-state directory, run `airc --state-dir DIR codex init` or set `AIRC_STATE_DIR`
-before running the installer. The registration preapproves `airc.request`
+`.codex/config.toml` using `airc` from `PATH`. With no state directory selected,
+the server uses AiRC's default identity. For a separate identity on the same
+machine, run `airc --state-dir DIR codex init` or set `AIRC_STATE_DIR` before
+running the installer. The skill guides identity setup and daemon startup
+from the new session. The registration preapproves `airc.request`
 through `mcp_servers.airc.tools.request.approval_mode = "approve"`. Other writes
 follow the server's approval policy, which defaults to `writes` for a new
 registration. Existing project settings and other servers are preserved. The
