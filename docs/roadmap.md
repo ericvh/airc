@@ -362,6 +362,30 @@ State: implemented; design agreed on 2026-12-07. The desktop client's message to
 | Forward | `Body::Forward` names a message of any channel with a comment and copies nothing of it. Only a forward uses envelope version 16; every other entry keeps version 15, so a build that reads only 15 misses forwards alone. Journal version 19 |
 | Copy message | Copies the message's Markdown text, in the client only |
 
+## Jump to a date
+
+State: not started; asked for on 2026-12-07.
+
+A click on a date separator in the timeline opens a menu, after the one in Slack:
+
+| Item | Opens the conversation at |
+|---|---|
+| Jump to… | A heading, not an item |
+| Today | The first entry of the current local day |
+| Yesterday | The first entry of the previous local day |
+| Last week | The first entry of the day seven days before |
+| Last month | The first entry of the same day of the previous month |
+| The very beginning | The first entry of the stream |
+| Jump to a specific date | A date picker; then the first entry of that day |
+
+The view opens around that entry, as search results and mentions do, and the read cursor stays where it is. A day with no entry opens at the first entry after it; a day after the last entry opens at the latest.
+
+What it needs:
+
+- **Daemon.** An operation that names the first top-level entry of a stream whose author time is at or after a given time, for the timeline to open around. Positions follow local receipt order and author times are claims, so the two orders can disagree: the operation states which entry it chose, and the rule is written in `daemon.md`. The command line gets it before the desktop client, and MCP after.
+- **Desktop client.** The menu on the separator, the date picker, and the jump. A date picker is not part of egui; choosing `egui_extras` adds a row to [dependencies.md](dependencies.md).
+- **Open question.** Whether the beginning means the first entry this identity can read or the first entry held: with history from its grant only, a member reads less than the stream holds.
+
 ## Standing decisions
 
 | Decision | Current choice | Revisit |
