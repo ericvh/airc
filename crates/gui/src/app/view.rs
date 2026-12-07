@@ -149,9 +149,11 @@ impl Chat {
                 .workspace
                 .as_ref()
                 .map(|workspace| &workspace.identity);
-            match pane.show(ctx, status, self.app.online) {
+            let alternatives = self.connections.alternatives(&self.paths);
+            match pane.show(ctx, status, self.app.online, &alternatives, pending) {
                 Some(PaneAction::Close) => actions.push(Action::CloseDaemon),
                 Some(PaneAction::Reconnect) => actions.push(Action::Reconnect),
+                Some(PaneAction::Switch(path)) => actions.push(Action::SwitchDaemon(path)),
                 None => {}
             }
         }
@@ -386,7 +388,7 @@ impl Chat {
                 }
                 // The status button ends short of the window's edge.
                 let status = rect.with_max_x(rect.max.x - 6.0);
-                if panels::status(ui, status, self.app.online) {
+                if panels::status(ui, status, self.app.online, &self.paths.dir) {
                     actions.push(Action::Daemon);
                 }
             });

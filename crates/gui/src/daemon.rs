@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -133,6 +135,8 @@ pub(crate) struct AvatarRequest {
 }
 
 pub(crate) enum Query {
+    /// The window detached from this daemon.
+    Stop,
     /// Starts, replaces, or (with `None`) ends the watch in a slot. A new
     /// watch is read at once and its first answer always delivered.
     Watch(Slot, Option<(Watch, Duration)>),
@@ -201,6 +205,16 @@ pub(crate) struct Worker {
     pub events: Receiver<Event>,
     pub lookups: Sender<Query>,
     pub previews: Sender<previews::Key>,
+    stopped: Arc<AtomicBool>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        for sender in [&self.commands, &self.lookups] {
+            let _ = sender.send(Query::Stop);
+        }
+    }
 }
 
 impl Worker {
@@ -208,6 +222,14 @@ impl Worker {
         let (commands, queued) = mpsc::channel();
         let (results, events) = mpsc::channel();
         let (lookups, lookup_queue) = mpsc::channel();
+        let (previews, image_requests) = mpsc::channel();
+        let worker = Self {
+            commands,
+            events,
+            lookups,
+            previews,
+            stopped: Arc::new(AtomicBool::new(false)),
+        };
         for (name, jobs) in [
             ("airc-gui daemon", queued),
             ("airc-gui lookup", lookup_queue),
@@ -218,12 +240,13 @@ impl Worker {
                 .spawn(move || serve(&ctx, Connection::new(paths), &jobs, &results))?;
         }
         {
-            let (paths, workers) = (paths.clone(), [commands.clone(), lookups.clone()]);
+            let paths = paths.clone();
+            let workers = [worker.commands.clone(), worker.lookups.clone()];
+            let stopped = worker.stopped.clone();
             std::thread::Builder::new()
                 .name("airc-gui changes".into())
-                .spawn(move || watch_changes(paths, &workers))?;
+                .spawn(move || watch_changes(paths, &workers, &stopped))?;
         }
-        let (previews, image_requests) = mpsc::channel();
         std::thread::Builder::new()
             .name("airc-gui image previews".into())
             .spawn(move || {
@@ -239,12 +262,7 @@ impl Worker {
                     ctx.request_repaint();
                 }
             })?;
-        Ok(Self {
-            commands,
-            events,
-            lookups,
-            previews,
-        })
+        Ok(worker)
     }
 }
 
@@ -290,11 +308,11 @@ const CHANGES_WAIT: Duration = Duration::from_secs(25);
 /// Waits on the daemon's change counter and tells the workers to read
 /// their watches when it moves, and when the daemon goes away or comes
 /// back. Ends when the workers are gone.
-fn watch_changes(paths: Paths, workers: &[Sender<Query>]) {
+fn watch_changes(paths: Paths, workers: &[Sender<Query>], stopped: &AtomicBool) {
     let mut client: Option<Client> = None;
     let mut generation = 0;
     let mut reachable = true;
-    loop {
+    while !stopped.load(Ordering::Relaxed) {
         let answer = client
             .take()
             .map_or_else(
@@ -482,6 +500,7 @@ fn serve(
             None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match received {
+            Ok(Query::Stop) | Err(RecvTimeoutError::Disconnected) => return,
             Ok(Query::Watch(slot, Some((watch, every)))) => {
                 watches.insert(
                     slot,
@@ -544,7 +563,6 @@ fn serve(
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
         }
         if visible && !read_due(&mut watches, &mut connection, results) {
             return;
@@ -561,7 +579,7 @@ fn serve(
 /// Answers a one-off query.
 fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Event {
     match query {
-        Query::Watch(..) | Query::Refresh(_) | Query::Changed | Query::Visible(_) => {
+        Query::Stop | Query::Watch(..) | Query::Refresh(_) | Query::Changed | Query::Visible(_) => {
             unreachable!("watches are kept by the caller")
         }
         Query::Write(request) => Event::Write(connection.call(|c| write(c, &request))),

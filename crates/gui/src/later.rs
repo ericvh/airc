@@ -29,6 +29,11 @@ impl Saved {
         Id::unique("saved-for-later")
     }
 
+    /// Releases the previous connection's saved marks.
+    pub(crate) fn clear(ctx: &Context) {
+        ctx.data_mut(|data| data.remove::<Arc<HashMap<String, Self>>>(Self::id()));
+    }
+
     /// The saved state of `message`, if it is saved.
     pub(crate) fn of(ctx: &Context, message: &str) -> Option<Self> {
         ctx.data(|data| {

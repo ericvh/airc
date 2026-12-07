@@ -21,12 +21,14 @@ use crate::thread::Thread;
 use crate::timeline::Timeline;
 
 mod actions;
+mod connections;
 mod events;
 mod menu;
 mod view;
 mod workspace;
 
 use actions::PendingWrite;
+use connections::Connections;
 use events::Poll;
 
 /// Composable chat workspace. All socket I/O runs outside the egui frame.
@@ -34,6 +36,7 @@ pub struct Chat {
     app: App,
     ctx: Context,
     paths: Paths,
+    connections: Connections,
     preferences: Preferences,
     /// Whether the window could be seen when last asked.
     visible: bool,
@@ -161,6 +164,7 @@ impl Chat {
         Self {
             app,
             ctx: ctx.clone(),
+            connections: Connections::new(paths.clone(), settings.daemon_directories.clone()),
             paths,
             preferences,
             visible: true,
@@ -202,7 +206,12 @@ impl Chat {
         self.desktop_shortcut(ui);
         let actions = self.paint_workspace(ui, ctx);
         for action in actions {
+            let switches_daemon = matches!(action, actions::Action::SwitchDaemon(_));
             self.act(action);
+            // Remaining actions were painted for the old connection.
+            if switches_daemon {
+                break;
+            }
         }
         self.app.previews.viewer(ctx);
         theme::pointer(ctx);

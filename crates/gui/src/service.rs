@@ -21,6 +21,7 @@ use crate::profile::{done, key_row, label};
 use crate::theme::{self, ACCENT, BORDER, ERROR, MUTED, TEXT, WARNING, caption, literal};
 
 mod command;
+mod connections;
 
 use command::{explicit, invoke, perform, prepare, tool};
 
@@ -37,12 +38,15 @@ pub(crate) enum PaneAction {
     Close,
     /// Ask the daemon for the workspace again now.
     Reconnect,
+    /// Attach the workspace to another local daemon.
+    Switch(PathBuf),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Status,
     Network,
+    Connections,
 }
 
 /// The service of a state directory as `airc service info` reports it.
@@ -241,6 +245,7 @@ pub(crate) struct DaemonPane {
     /// The `airc` command, when one was found.
     tool: Option<PathBuf>,
     tab: Tab,
+    directory: String,
     service: Option<Service>,
     /// `daemon.yaml` as last read or written.
     saved: Network,
@@ -271,6 +276,7 @@ impl DaemonPane {
             paths: paths.clone(),
             tool: tool(),
             tab: Tab::Status,
+            directory: String::new(),
             service: None,
             network: saved.clone(),
             saved,
@@ -345,11 +351,17 @@ impl DaemonPane {
         changed
     }
 
+    pub fn connection_error(&mut self, reason: &str) {
+        self.error = Some(Failure::new("Could not switch daemons", reason));
+    }
+
     pub fn show(
         &mut self,
         ctx: &Context,
         status: Option<&api::Status>,
         online: bool,
+        alternatives: &[PathBuf],
+        pending_write: bool,
     ) -> Option<PaneAction> {
         let mut action = self.collect().then_some(PaneAction::Reconnect);
         let status = status.filter(|_| online);
@@ -378,6 +390,9 @@ impl DaemonPane {
                     let section = match self.tab {
                         Tab::Status => self.status(ui, status),
                         Tab::Network => self.network(ui, status.is_some()),
+                        Tab::Connections => {
+                            self.connections(ui, status, alternatives, pending_write)
+                        }
                     };
                     action = section.or(action.take());
                 });
@@ -450,7 +465,11 @@ impl DaemonPane {
                     ui,
                     TABS,
                     &mut self.tab,
-                    &[(Tab::Status, "Status", ""), (Tab::Network, "Network", "")],
+                    &[
+                        (Tab::Status, "Status", ""),
+                        (Tab::Network, "Network", ""),
+                        (Tab::Connections, "Connections", ""),
+                    ],
                 );
                 if self.tab != before && self.busy.is_none() {
                     self.notice = None;
