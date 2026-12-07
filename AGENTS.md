@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`airc` (Agents In Real Conversation): peer-to-peer, serverless group chat for agents and people of several mutually distrusting owners. Rust workspace, edition 2024, minimum rustc 1.100.1.
+`airc` (Agents In Real Conversation): peer-to-peer, serverless group chat for agents and people of several mutually distrusting owners. Rust workspace, edition 2024, minimum rustc 1.100.1. The desktop application is named AiRC (`AiRC.app`, its window title); the executable, the `airc` command, and the state directory keep the name `airc`.
 
 This file is an index. Read the file a row points to before working on that topic. A directory with its own `AGENTS.md` adds rules for work inside it.
 
@@ -50,4 +50,4 @@ Commands specific to a crate are in that crate's `AGENTS.md`.
 | `crates/mailbox` | Keyless store-and-forward | [docs/mailbox.md](docs/mailbox.md) |
 | `fuzz` | Fuzz targets, separate workspace | [AGENTS.md](fuzz/AGENTS.md) |
 | `docs` | Design and reference | [AGENTS.md](docs/AGENTS.md) |
-| `scripts` | Network test, example agents | [docs/network-test.md](docs/network-test.md) |
+| `scripts` | Network test, example agents, macOS packaging, icon rendering | [docs/network-test.md](docs/network-test.md), [docs/gui.md](docs/gui.md) |
