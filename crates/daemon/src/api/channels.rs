@@ -1,0 +1,123 @@
+//! Channel membership, invitations, subscriptions, and retention.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// An issued invitation.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Invite {
+    /// The token to hand over. It is a secret until it expires.
+    pub invite: String,
+    /// The channel.
+    pub channel: String,
+    /// When it stops being honoured, Unix milliseconds.
+    pub expires_ms: u64,
+    /// Number of identities it admits.
+    pub uses: u32,
+}
+
+/// Permission level in a channel.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// May read.
+    Reader,
+    /// May read and post.
+    Writer,
+    /// May also grant and revoke.
+    Admin,
+}
+
+/// What a new member can read of what was written before its grant.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum History {
+    /// Nothing: content from the grant on.
+    New,
+    /// Everything.
+    Full,
+}
+
+/// A tracked channel.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Channel {
+    /// Channel token.
+    pub channel: String,
+    /// `group` or `direct`.
+    pub kind: String,
+    /// Display name of a group channel. Absent until its first entry has
+    /// arrived, and for direct channels.
+    pub name: Option<String>,
+    /// The other member of a direct channel. Absent for a group channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
+    /// Whether this identity is a current member.
+    pub member: bool,
+    /// The read cursor.
+    pub cursor: u64,
+    /// Number of readable entries after the cursor written by other
+    /// identities.
+    pub unread: usize,
+}
+
+/// A current member of a channel.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Member {
+    /// Identity key.
+    pub identity: String,
+    /// Key accountable for the member.
+    pub owner: String,
+    /// `human` or `agent` as asserted by the owner; absent for a member
+    /// that is its own owner.
+    pub kind: Option<String>,
+    /// Role.
+    pub role: Role,
+    /// History access.
+    pub history: History,
+    /// Whether the member is the creator or an observer, which cannot be
+    /// removed.
+    pub permanent: bool,
+    /// Whether the member is this daemon's identity.
+    pub me: bool,
+    /// For a sub-identity, the member that created it. Removing that member
+    /// removes this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<String>,
+    /// For a sub-identity, when its membership ends unless renewed, Unix
+    /// milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<u64>,
+}
+
+/// Local content retention policy and its current epoch boundary.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Retention {
+    /// Requested cutoff in Unix milliseconds, or absent for full history.
+    pub since_ms: Option<u64>,
+    /// Effective epoch timestamp in Unix milliseconds.
+    pub epoch_ms: Option<u64>,
+}
+
+/// Subscription settings for the local identity.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Subscriptions {
+    /// Sorted subscription patterns.
+    pub patterns: std::collections::BTreeSet<String>,
+}
+
+/// Resolved sub-channel metadata.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Subchannel {
+    /// Message token of its announcement.
+    pub id: String,
+    /// Parent announcement token, if nested.
+    pub parent: Option<String>,
+    /// Name component.
+    pub name: String,
+    /// Dotted subscription path, if the sub-channel won its name.
+    pub path: Option<String>,
+    /// Description.
+    pub description: String,
+    /// Whether this sub-channel or an ancestor is archived.
+    pub archived: bool,
+}

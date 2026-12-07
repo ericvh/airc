@@ -52,6 +52,16 @@ airc-daemon ┼── airc-gui   (egui)
 
 Dependency direction: `crypto` ← `proto` ← `node` ← `daemon`, with `net` and `store` beside `node`. Frontends depend on the daemon's API types only.
 
+## Command handling
+
+The daemon's [request dispatcher](../crates/daemon/src/server/requests.rs) owns identity selection, channel-name resolution, and replies. Domain handlers execute requests through the node. All replies pass through the same journal flush.
+
+The daemon's [API module](../crates/daemon/src/api.rs) re-exports its request and response types for clients. Requests are declared in [request.rs](../crates/daemon/src/api/request.rs). Each operation's result declaration registers the corresponding schemas in [schema.rs](../crates/daemon/src/api/schema.rs).
+
+The CLI groups command grammar under [args](../crates/cli/src/args.rs) and routes commands through [commands](../crates/cli/src/commands/mod.rs). A shared session applies the selected daemon and acting identity. Batch commands use the same reader and reporting code, while buffered commands send one result through the shared output formatter.
+
+The daemon's [state module](../crates/daemon/src/state.rs) owns file paths and atomic replacement. Separate modules own the encoding and lifecycle of the key file, journal, saved state, and profile.
+
 ## Network
 
 - **Transport**: iroh 1.6. Peers dial by endpoint key over QUIC, with hole punching and relay fallback. See "iroh transport" below.
