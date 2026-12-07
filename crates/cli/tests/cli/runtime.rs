@@ -113,7 +113,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
         party.plain(&["daemon", "check"], None).0,
-        "Local file formats checked\nJournal: format version 22\n"
+        "Local file formats checked\nJournal: format version 23\n"
     );
     let files = |party: &Party| {
         let mut names: Vec<_> = std::fs::read_dir(&party.dir)
