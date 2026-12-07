@@ -31,6 +31,9 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                         "not connected"
                     };
                     let mut line = format!("{}  {state}", p.peer);
+                    if let Some(group) = &p.key_exchange {
+                        let _ = write!(line, " ({})", label(group));
+                    }
                     if let Some(release) = &p.release {
                         let _ = write!(
                             line,

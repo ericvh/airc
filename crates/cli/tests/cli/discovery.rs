@@ -9,7 +9,7 @@ fn one_bootstrap_address_leads_to_a_direct_connection() {
     let mut first = Party::new("first");
     let mut bootstrap = Party::new("bootstrap");
     let mut third = Party::new("third");
-    first.start();
+    first.start_with(&["--require-hybrid"]);
     bootstrap.start_with(&["--share-known-peers"]);
     third.start();
 
@@ -65,6 +65,31 @@ fn one_bootstrap_address_leads_to_a_direct_connection() {
     let contact = text(&third_status, "contact");
     let message = first.json(&["message", "dm", &contact, "reached directly"]);
     third.sees(&text(&message, "channel"), &["reached directly"]);
+
+    let peer_list = ["peer", "list"];
+    let id = text(&third_status, "endpoint");
+    let peers = first.json(&peer_list);
+    let first_peer = peers["peers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|peer| peer["peer"] == id)
+        .expect("third endpoint in peer list");
+    assert_eq!(first_peer["key_exchange"], "X25519MLKEM768");
+    first
+        .assert(&peer_list, None)
+        .success()
+        .stdout(predicates::str::contains(format!(
+            "{id}  connected (X25519MLKEM768)\n"
+        )))
+        .stderr("");
+    let (stdout, stderr, code) = first.plain(&["--plain", "peer", "list"], None);
+    assert_eq!((stderr.as_str(), code), ("", 0));
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line == format!("{id}\tyes\t{hint}"))
+    );
 }
 
 #[test]

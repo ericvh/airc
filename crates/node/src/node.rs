@@ -7,7 +7,7 @@ use airc_net::{Datagram, PeerId};
 use airc_proto::owner::OwnerId;
 use airc_proto::{
     AclOp, Body, ChannelId, Content, Delegation, Envelope, Genesis, IdemKey, JoinRequest, MsgId,
-    Observer, ParticipantKind, Signed, TransportBinding, TransportKind, Wire, limits, verify_chain,
+    Observer, ParticipantKind, Signed, TransportBinding, TransportKind, Wire, limits,
 };
 
 use authoring::DraftKind;
@@ -65,6 +65,9 @@ pub enum Error {
     /// The identity is not held by this node.
     #[error("identity is not local")]
     UnknownIdentity,
+    /// A pinned owner history disallows a signing key for a new authorization.
+    #[error("signing key is retired or disputed")]
+    UnavailableSigner,
     /// The node has no replica of the channel.
     #[error("unknown channel")]
     UnknownChannel,
@@ -411,7 +414,7 @@ impl Node {
         let suite = self.registry.get(secret.suite)?;
         let public = suite.sig_public(&secret)?;
         let kem_public = suite.kem_public(&kem_secret)?;
-        let principal = verify_chain(chain, &public, None, now_ms, &self.registry)?;
+        let principal = self.verify_current_delegation(chain, &public, None, now_ms)?;
         self.kem_secrets.insert(public.clone(), kem_secret);
         self.locals.insert(
             public.clone(),
@@ -439,6 +442,7 @@ impl Node {
         now_ms: u64,
     ) -> crate::Result<()> {
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        self.check_join_authority(me, channel, now_ms)?;
         let request = JoinRequest {
             channel: channel.clone(),
             identity: me.clone(),
@@ -471,7 +475,7 @@ impl Node {
         chain: &[Signed<Delegation>],
         now_ms: u64,
     ) -> crate::Result<()> {
-        let principal = verify_chain(chain, me, None, now_ms, &self.registry)?;
+        let principal = self.verify_current_delegation(chain, me, None, now_ms)?;
         let local = self.locals.get_mut(me).ok_or(Error::UnknownIdentity)?;
         local.owner = principal.owner;
         local.chain = chain.to_vec();
@@ -568,6 +572,7 @@ impl Node {
             max_subs: terms.max_subs,
         };
         let id = genesis.channel_id(&self.registry)?;
+        self.authorize_new_genesis(&genesis, &id, now_ms)?;
         if !self.channels.contains_key(&id) {
             self.channels.insert(id.clone(), Channel::group(id.clone()));
         }
@@ -594,6 +599,24 @@ impl Node {
             }
         }
         Ok(id)
+    }
+
+    fn authorize_new_genesis(
+        &self,
+        genesis: &Genesis,
+        channel: &ChannelId,
+        now_ms: u64,
+    ) -> crate::Result<()> {
+        self.verify_membership_delegation(
+            &genesis.creator_chain,
+            &genesis.creator,
+            channel,
+            now_ms,
+        )?;
+        for observer in &genesis.observers {
+            self.require_current_signer(&observer.identity)?;
+        }
+        Ok(())
     }
 
     /// Envelopes, fork proofs, and local policies stored since the last
@@ -821,6 +844,7 @@ impl Node {
     ) -> crate::Result<(ChannelId, MsgId)> {
         let channel = ChannelId::direct(me, to, &self.registry)?;
         if !self.channels.contains_key(&channel) {
+            self.require_current_direct_parties(me, to)?;
             self.channels.insert(
                 channel.clone(),
                 Channel::direct(channel.clone(), me.clone(), to.clone()),
@@ -844,6 +868,7 @@ impl Node {
         }
         let channel = ChannelId::direct(me, to, &self.registry)?;
         if !self.channels.contains_key(&channel) {
+            self.require_current_direct_parties(me, to)?;
             self.kem_of(to).ok_or(Error::UnconfirmedKey)?;
             self.channels.insert(
                 channel.clone(),

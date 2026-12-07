@@ -36,6 +36,14 @@ pub const MAX_OBSERVERS: usize = 8;
 pub const MAX_CHAIN_LINKS: usize = 3;
 /// Maximum channels listed in one delegation scope.
 pub const MAX_SCOPE_CHANNELS: usize = 64;
+/// Maximum number of distinct migration voters pinned for one channel.
+pub const MAX_MIGRATION_VOTERS: usize = 256;
+/// Maximum number of heads in a complete cutover ACL frontier.
+pub const MAX_MIGRATION_ACL_HEADS: usize = 256;
+/// Maximum digest length of a cutover link to a channel in another suite.
+pub const MAX_MIGRATION_DIGEST_BYTES: usize = 64;
+/// Maximum byte length of a detached cutover certificate.
+pub const MAX_MIGRATION_CERTIFICATE_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum number of independent signers in an owner recovery policy.
 pub const MAX_RECOVERY_SIGNERS: usize = 8;
 /// Maximum size of a detached owner record, including its proofs.

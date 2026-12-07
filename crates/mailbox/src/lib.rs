@@ -29,6 +29,8 @@ pub struct Options {
     pub relays: Relays,
     /// Whether to use direct QUIC paths.
     pub direct: bool,
+    /// Require X25519MLKEM768 on peer QUIC connections.
+    pub require_hybrid: bool,
 }
 
 /// Why a mailbox could not start or keep storing entries.
@@ -115,6 +117,7 @@ pub async fn run(options: Options, ready: impl FnOnce(PeerAddr)) -> Result<(), E
             secret: Some(secret),
             relays: options.relays,
             direct: options.direct,
+            require_hybrid: options.require_hybrid,
             ..Config::default()
         })
         .await?,

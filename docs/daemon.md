@@ -27,6 +27,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `state.json` | Format version 3. Peer addresses, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
+| `owner-contacts.yaml` | Optional owner pins and endpoint pairings, format version 1 |
 | `daemon.sock` | Unix socket for the local API while the daemon runs |
 | `daemon.pipe` | Windows named-pipe locator while the daemon runs |
 | `daemon.lock` | State-directory lock held through startup, serving, and shutdown |
@@ -76,6 +77,53 @@ dns_discovery: null       # DNS zone for endpoint lookups
 
 `gui.yaml` is read and written by the desktop client, which also reads older versions of it and tolerates newer ones; see [gui.md](gui.md#versions-of-guiyaml).
 
+### Owner contacts
+
+Place an optional `owner-contacts.yaml` in the daemon's state directory.
+The daemon reads it at startup, after replaying the journal. Authenticate
+the owner ID and each peer endpoint through a route you already trust.
+
+```yaml
+version: 1
+owners:
+  - id: "owner:…"
+    records:
+      - "…"
+    watch:
+      - "peer:…"
+    share: []
+```
+
+`id` uses `airc_daemon::text::owner`. Each `records` item is the hexadecimal
+encoding of one `OwnerRecord::to_bytes()` value, ordered from enrollment
+to tip. A configured path supports up to 1,024 records and 16 MiB of
+decoded evidence. The file supports up to 256 owner entries and
+1,024 endpoint entries across both lists, within 64 MiB of YAML. The daemon verifies the full path against the pin and
+records newly accepted evidence before serving its local API. An existing
+journal pin can supply the starting history when `records` is empty.
+
+Use the peer address token from `airc daemon status` in `watch` or `share`.
+A watching daemon pulls updates from that endpoint. To provide updates,
+configure the owner's daemon with the same pin and the watching endpoint
+under `share`. A sharing daemon must hold an operational signing key from
+one of the verified paths. An endpoint-only address can authorize a
+watcher that dials the provider. Both lists are optional.
+
+Paired endpoints appear in `airc peer list`. AiRC combines the pairing's
+route hints with any separately saved address for the same endpoint.
+An endpoint configured only for owner exchange sends and receives owner
+proof frames. A separate peer address enables ordinary sync for that
+endpoint. Peer discovery advertises only address hints from the regular
+peer list.
+Restart the daemon to apply changes. Removing a pairing stops owner exchange
+on that route and leaves verified evidence in the journal.
+
+`airc daemon check` checks the file structure, address tokens, and provided
+signed paths. Startup also checks journal-only pins, routes to the local
+endpoint, and whether any requested share has a local signing key.
+Invalid settings stop startup.
+[Owner exchange and recovery](identity-recovery.md#contact-exchange)
+
 ## Keys at rest
 
 `airc init --protect` and `airc identity protect` encrypt the secret keys under a passphrase; `airc identity unprotect` stores them in the clear again.
@@ -105,9 +153,25 @@ owner$ airc identity delegate contact:… --kind agent [--expires-days DAYS] [--
 agent$ airc identity adopt delegation:…
 ```
 
-- `delegate` runs offline in the owner's state directory and changes nothing there. `adopt` verifies the chain for the local identity, stores it, and a running daemon uses it at once.
-- The chain travels in the identity's contact token, so a grant made from that token records the owner and the kind. `channel members` and `daemon status` show both.
-- A grant whose chain is expired, out of scope for the channel, or signed for another key is refused.
+- `delegate` signs offline in the owner's state directory and changes nothing
+  there. With a running daemon, `adopt` checks its pinned owner histories
+  before storing and activating the chain. A refusal leaves the stored
+  delegation unchanged. Offline adoption holds the state directory lock
+  and checks the chain against the configured and journaled owner histories
+  before replacing the file. Offline issuance signs against the current
+  durable snapshot. A relying daemon checks its own current evidence when
+  it accepts the result.
+- The contact token carries the delegation, so a grant from that token
+  records the owner and kind. `channel members` and `daemon status` show both.
+  Direct messages and the permanent observer list use the signing and
+  encryption keys from the contact token.
+- A CLI talking to a running daemon from before `identity_adopt` asks for
+  a restart with the newer build before adopting the delegation.
+- Grants refuse expired or out-of-scope links, links signed for another
+  subject, and any signing key retired or disputed in a pinned history.
+  The trusted local API exposes `identity_adopt` and `identity_reload` for
+  the daemon's own identity. Both report `delegation` for retired or disputed
+  signing keys. [Owner retirement](identity-recovery.md#live-delegations)
 
 ## Sub-identities
 
@@ -181,6 +245,7 @@ airc daemon run                      # public iroh relays
 airc daemon run --relay https://relay.example
 airc daemon run --no-relay           # socket addresses only
 airc daemon run --relay-only         # no direct paths
+airc daemon run --require-hybrid     # require X25519MLKEM768 in peer QUIC
 airc daemon run --no-relay --share-known-peers
 airc daemon run --no-relay --discover-lan
 airc daemon run --dns-discovery discovery.example.org
@@ -197,6 +262,15 @@ On Windows the API uses a randomly named local pipe recorded in
 one daemon ownership of the directory. The pipe permits the owner and Local
 System. State files inherit permissions from the state directory. Use an
 account-private state directory.
+
+Peer QUIC prefers `X25519MLKEM768`. Older peers can connect using a
+classical group. Use `--require-hybrid` with `daemon run`, `service start`,
+`service run`, or `mailbox run` to accept only the hybrid group on peer
+connections. `airc peer list` shows the negotiated group for a live
+connection. JSON includes `key_exchange` when the handshake reports it.
+Set `AIRC_LOG=debug` at startup to see the peer and negotiated group when
+required mode rejects a connection.
+[Transport keys](crypto.md#transport-keys)
 
 Sharing is off by default. With `--share-known-peers`, any endpoint that can
 establish an authenticated connection may request up to 32 addresses from
@@ -309,7 +383,7 @@ shapes used by JSON clients.
 | `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
 | `sub create CHANNEL`, `sub renew CHANNEL IDENTITY`, `sub remove CHANNEL IDENTITY`, `sub list` | Create, extend, remove, and list sub-identities |
 | `sub connect IDENTITY` | Relay JSON lines over a connection bound to one helper |
-| `peer add ADDR`, `peer list` | Peers to sync with |
+| `peer add ADDR`, `peer list` | Peers to sync with and their negotiated QUIC groups |
 | `peer discover ADDR` | Request direct address hints from a bootstrap endpoint |
 | `peer lookup ENDPOINT` | Look up an endpoint through the configured address services |
 | `channel create NAME [--observer CONTACT]… [--max-hops N] [--sub-ttl SECONDS] [--max-subs N]` | Create a group with optional permanent observers and sub-identity limits |
@@ -524,6 +598,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 |---|---|---|
 | `invalid_argument` | A token, key, or text is malformed or over a limit | No |
 | `peer_sharing_disabled` | The bootstrap endpoint has sharing disabled | No |
+| `peer_hybrid_required` | The bootstrap peer negotiated a group other than the required `X25519MLKEM768` or the group was unavailable | No |
 | `peer_discovery_failed` | The bootstrap endpoint could not be reached or supplied no valid reply | Yes |
 | `peer_not_found` | No enabled address lookup found a route | Yes |
 | `unknown_channel` | No tracked channel matches, or the channel is outside the acting helper's scope | No |

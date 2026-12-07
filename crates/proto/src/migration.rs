@@ -1,0 +1,368 @@
+//! Detached channel cutover statements and signatures from a pinned electorate.
+
+use std::collections::BTreeSet;
+
+use airc_crypto::{Digest, PublicKey, Registry, SecretKey, Signature};
+use serde::{Deserialize, Serialize};
+
+use crate::encoding::check_max;
+use crate::owner::{OwnerId, OwnerRecordId};
+use crate::{
+    ChannelId, Envelope, Error, FORWARD_VERSION, MsgId, Result, decode_strict, encode, limits,
+    signing_input,
+};
+
+const VERSION: u8 = 1;
+const POLICY_DOMAIN: &str = "airc/channel-migration-policy/v1";
+const VOTE_DOMAIN: &str = "airc/channel-migration-vote/v1";
+
+/// An owner represented by a pinned enrollment or an authenticated legacy key.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
+pub enum MigrationOwner {
+    /// A legacy owner identified by its original signing key.
+    Legacy(PublicKey),
+    /// A stable owner identified by its independently verified enrollment.
+    Enrolled(OwnerId),
+}
+
+/// One owner's authority pinned specifically for certifying channel cutover.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct MigrationVoter {
+    /// The owner represented by this authority.
+    pub owner: MigrationOwner,
+    /// The fixed verification key used for migration votes.
+    pub authority: PublicKey,
+}
+
+/// Commitment to a cutover electorate and fault assumption for a source channel.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct MigrationPolicyId(pub Digest);
+
+/// A fixed electorate. Authenticate its owner bindings and pin its ID before
+/// using it to authorize any cutover.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct MigrationPolicy {
+    source: ChannelId,
+    threshold: u16,
+    max_faults: u16,
+    voters: Vec<MigrationVoter>,
+}
+
+impl MigrationPolicy {
+    /// Constructs a candidate policy. Direct cutovers require both owners.
+    /// Group thresholds must intersect in more than the declared fault bound.
+    pub fn new(
+        source: ChannelId,
+        threshold: u16,
+        max_faults: u16,
+        mut voters: Vec<MigrationVoter>,
+        registry: &Registry,
+    ) -> Result<Self> {
+        voters.sort_unstable_by(|a, b| a.owner.cmp(&b.owner));
+        let policy = Self {
+            source,
+            threshold,
+            max_faults,
+            voters,
+        };
+        policy.validate(registry)?;
+        Ok(policy)
+    }
+
+    /// Returns the ID to authenticate independently of the proposed cutover.
+    pub fn id(&self, registry: &Registry) -> Result<MigrationPolicyId> {
+        self.validate(registry)?;
+        let input = signing_input(POLICY_DOMAIN, &encode(self)?);
+        let suite = registry.get(self.source.suite())?;
+        Ok(MigrationPolicyId(suite.hash(&[&input])))
+    }
+
+    fn validate(&self, registry: &Registry) -> Result<()> {
+        validate_digest(self.source.digest(), registry)?;
+        let n = self.voters.len();
+        let q = usize::from(self.threshold);
+        let f = usize::from(self.max_faults);
+        if n > limits::MAX_MIGRATION_VOTERS
+            || q > n
+            || 2 * q <= n + f
+            || (self.source.is_direct() && (n != 2 || q != 2))
+        {
+            return Err(Error::Invalid("invalid channel migration quorum"));
+        }
+        if !self
+            .voters
+            .windows(2)
+            .all(|pair| pair[0].owner < pair[1].owner)
+        {
+            return Err(Error::Invalid("duplicate or unsorted migration owners"));
+        }
+        let mut authorities = BTreeSet::new();
+        for voter in &self.voters {
+            match &voter.owner {
+                MigrationOwner::Legacy(key) => {
+                    registry.get(key.suite)?.validate_signing_key(key)?;
+                }
+                MigrationOwner::Enrolled(OwnerId(OwnerRecordId(digest))) => {
+                    validate_digest(digest, registry)?;
+                }
+            }
+            if !authorities.insert(&voter.authority) {
+                return Err(Error::Invalid("duplicate migration authority"));
+            }
+            registry
+                .get(voter.authority.suite)?
+                .validate_signing_key(&voter.authority)?;
+        }
+        Ok(())
+    }
+}
+
+/// Commitment to the cutover statement, independent of its proof subset.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct MigrationId(pub Digest);
+
+/// The signed description of one channel cutover.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct MigrationProposal {
+    /// Channel to close to new entries.
+    pub source: ChannelId,
+    /// Previously authenticated, fixed electorate for the source.
+    pub policy: MigrationPolicyId,
+    /// Certificate that created the source, if it is itself a successor.
+    pub previous: Option<MigrationId>,
+    /// Strictly ascending source ACL heads. Empty for direct channels.
+    pub acl: Vec<MsgId>,
+    /// Source-suite commitment to the accepted author-log heads.
+    pub history: Digest,
+    /// Group genesis ID or direct ID of the replacement channel.
+    pub successor: ChannelId,
+    /// Envelope version used by the replacement's bootstrap.
+    pub successor_version: u8,
+    /// Successor-suite commitment to its roles, keys, and history policy.
+    pub roster: Digest,
+}
+
+impl MigrationProposal {
+    /// Returns the cutover's ID for use in a durable one-vote lock.
+    pub fn id(&self, registry: &Registry) -> Result<MigrationId> {
+        let input = self.signing_input(registry)?;
+        Ok(MigrationId(
+            registry.get(self.source.suite())?.hash(&[&input]),
+        ))
+    }
+
+    /// Signs using a pinned voting key. Callers must durably lock the source
+    /// and owner to this proposal's ID before releasing a vote.
+    pub fn endorse(
+        &self,
+        pin: &MigrationPolicyId,
+        policy: &MigrationPolicy,
+        secret: &SecretKey,
+        registry: &Registry,
+    ) -> Result<MigrationVote> {
+        self.check_policy(pin, policy, registry)?;
+        if !Envelope::supports_version(self.successor_version) {
+            return Err(Error::Invalid("unsupported successor envelope version"));
+        }
+        registry.get(self.successor.suite())?;
+        let input = self.signing_input(registry)?;
+        let suite = registry.get(secret.suite)?;
+        let signer = suite.sig_public(secret)?;
+        let position = policy
+            .voters
+            .iter()
+            .position(|voter| voter.authority == signer)
+            .ok_or(Error::SignerMismatch)?;
+        Ok(MigrationVote {
+            position: u16::try_from(position).expect("bounded voter count"),
+            signature: suite.sign(secret, &input)?,
+        })
+    }
+
+    fn check_policy(
+        &self,
+        pin: &MigrationPolicyId,
+        policy: &MigrationPolicy,
+        registry: &Registry,
+    ) -> Result<()> {
+        if &self.policy != pin {
+            return Err(Error::Invalid("untrusted channel migration policy"));
+        }
+        if self.source != policy.source || self.policy != policy.id(registry)? {
+            return Err(Error::Invalid("channel migration policy mismatch"));
+        }
+        Ok(())
+    }
+
+    fn signing_input(&self, registry: &Registry) -> Result<Vec<u8>> {
+        if self.source == self.successor
+            || self.source.is_direct() != self.successor.is_direct()
+            || matches!(self.successor_version, 0 | FORWARD_VERSION)
+        {
+            return Err(Error::Invalid("invalid successor channel"));
+        }
+        if self.acl.is_empty() != self.source.is_direct()
+            || !self.acl.windows(2).all(|pair| pair[0] < pair[1])
+        {
+            return Err(Error::Invalid("invalid cutover ACL frontier"));
+        }
+        check_max(
+            "cutover ACL heads",
+            limits::MAX_MIGRATION_ACL_HEADS,
+            self.acl.len(),
+        )?;
+        let source_suite = self.source.suite();
+        let successor_suite = self.successor.suite();
+        if self.policy.0.suite != source_suite
+            || self.history.suite != source_suite
+            || self.roster.suite != successor_suite
+            || self.acl.iter().any(|id| id.0.suite != source_suite)
+        {
+            return Err(Error::Invalid("cutover commitment uses the wrong suite"));
+        }
+        for digest in [self.source.digest(), &self.policy.0, &self.history]
+            .into_iter()
+            .chain(self.acl.iter().map(|id| &id.0))
+        {
+            validate_digest(digest, registry)?;
+        }
+        // A peer can authenticate the cutoff even if a linked channel
+        // uses a suite it cannot open.
+        for digest in [self.successor.digest(), &self.roster]
+            .into_iter()
+            .chain(self.previous.iter().map(|id| &id.0))
+        {
+            validate_linked_commitment(digest, registry)?;
+        }
+        Ok(signing_input(VOTE_DOMAIN, &encode(self)?))
+    }
+}
+
+/// One signature over a cutover statement, indexed by its policy's voter order.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct MigrationVote {
+    position: u16,
+    signature: Signature,
+}
+
+/// Bounded detached certificate. Verification requires an independently
+/// authenticated policy pin and a matching policy.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct MigrationCertificate {
+    proposal: MigrationProposal,
+    votes: Vec<MigrationVote>,
+}
+
+impl MigrationCertificate {
+    /// Collects votes in canonical order. Call verify before accepting them.
+    pub fn new(proposal: MigrationProposal, mut votes: Vec<MigrationVote>) -> Result<Self> {
+        votes.sort_unstable_by_key(|vote| vote.position);
+        let certificate = Self { proposal, votes };
+        certificate.check_votes()?;
+        certificate.check_size()?;
+        Ok(certificate)
+    }
+
+    /// Returns the signed proposal. Its ACL, history, and roster still require
+    /// verification against actual channel state before applying a cutoff.
+    pub fn proposal(&self) -> &MigrationProposal {
+        &self.proposal
+    }
+
+    /// Encodes the certificate in its versioned detached format.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        self.check_votes()?;
+        self.check_size()?;
+        encode(&(VERSION, self))
+    }
+
+    /// Decodes a bounded, canonical certificate without verifying its signatures.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        check_max(
+            "migration certificate",
+            limits::MAX_MIGRATION_CERTIFICATE_BYTES,
+            bytes.len(),
+        )?;
+        let Some((&VERSION, payload)) = bytes.split_first() else {
+            return Err(Error::Invalid("unsupported migration certificate version"));
+        };
+        let certificate: Self = decode_strict(payload)?;
+        certificate.check_votes()?;
+        Ok(certificate)
+    }
+
+    /// Checks every vote against the independently pinned policy. The returned
+    /// ID is identical for any valid proof subset over the same cutover.
+    pub fn verify(
+        &self,
+        pin: &MigrationPolicyId,
+        policy: &MigrationPolicy,
+        registry: &Registry,
+    ) -> Result<MigrationId> {
+        self.check_votes()?;
+        self.check_size()?;
+        self.proposal.check_policy(pin, policy, registry)?;
+        if self.votes.len() < usize::from(policy.threshold) {
+            return Err(Error::Invalid("missing channel migration quorum"));
+        }
+        let input = self.proposal.signing_input(registry)?;
+        for vote in &self.votes {
+            let voter = policy
+                .voters
+                .get(usize::from(vote.position))
+                .ok_or(Error::Invalid("unknown migration voter"))?;
+            registry.get(voter.authority.suite)?.verify(
+                &voter.authority,
+                &input,
+                &vote.signature,
+            )?;
+        }
+        let suite = registry.get(self.proposal.source.suite())?;
+        Ok(MigrationId(suite.hash(&[&input])))
+    }
+
+    fn check_size(&self) -> Result<()> {
+        let size = postcard::experimental::serialized_size(&(VERSION, self))
+            .map_err(|error| Error::Encode(error.to_string()))?;
+        check_max(
+            "migration certificate",
+            limits::MAX_MIGRATION_CERTIFICATE_BYTES,
+            size,
+        )
+    }
+
+    fn check_votes(&self) -> Result<()> {
+        check_max(
+            "migration votes",
+            limits::MAX_MIGRATION_VOTERS,
+            self.votes.len(),
+        )?;
+        if !self
+            .votes
+            .windows(2)
+            .all(|pair| pair[0].position < pair[1].position)
+        {
+            return Err(Error::Invalid("duplicate or unsorted migration votes"));
+        }
+        Ok(())
+    }
+}
+
+fn validate_digest(digest: &Digest, registry: &Registry) -> Result<()> {
+    let len = registry.get(digest.suite)?.hash(&[]).bytes.len();
+    if digest.bytes.len() != len {
+        return Err(Error::Invalid("invalid migration digest length"));
+    }
+    Ok(())
+}
+
+fn validate_linked_commitment(digest: &Digest, registry: &Registry) -> Result<()> {
+    let len = digest.bytes.len();
+    if len == 0 || len > limits::MAX_MIGRATION_DIGEST_BYTES {
+        return Err(Error::Invalid("invalid cutover link commitment length"));
+    }
+    if registry.get(digest.suite).is_ok() {
+        validate_digest(digest, registry)?;
+    }
+    Ok(())
+}

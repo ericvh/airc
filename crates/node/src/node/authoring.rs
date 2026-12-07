@@ -1,7 +1,7 @@
 //! Drafting, sealing, and storing locally authored envelopes.
 
 use airc_crypto::PublicKey;
-use airc_proto::{Body, Chain, ChannelId, Envelope, IdemKey, MsgId, Sealed, Slot, limits};
+use airc_proto::{AclOp, Body, Chain, ChannelId, Envelope, IdemKey, MsgId, Sealed, Slot, limits};
 
 use super::{Error, Node, Reject};
 use crate::channel::{EntrySource, Incoming, Outcome};
@@ -63,6 +63,31 @@ impl Node {
     ) -> crate::Result<MsgId> {
         if let Some(existing) = self.existing(me, channel, idem)? {
             return Ok(existing);
+        }
+        if let Body::Acl(operation) = &body {
+            match operation {
+                AclOp::Create(genesis, _) => {
+                    self.authorize_new_genesis(genesis, channel, now_ms)?
+                }
+                AclOp::Grant(grant) => {
+                    self.verify_membership_delegation(
+                        &grant.chain,
+                        &grant.subject,
+                        channel,
+                        now_ms,
+                    )?;
+                }
+                AclOp::Rotate { consent, .. } => {
+                    let rotation = consent.open(&self.registry)?.value;
+                    self.verify_current_delegation(
+                        &rotation.replacement_chain,
+                        &rotation.replacement,
+                        Some(channel),
+                        now_ms,
+                    )?;
+                }
+                _ => {}
+            }
         }
         // Named before the keys are looked for: a wrong key recorded for
         // `me` is also why none may open.
@@ -264,6 +289,11 @@ impl Node {
         now_ms: u64,
     ) -> crate::Result<Incoming> {
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        if matches!(&body, Body::Acl(AclOp::Rekey(keys)) if keys.fresh)
+            && let Some(peer) = self.direct_peer(me, channel)
+        {
+            self.require_current_direct_parties(me, &peer)?;
+        }
         let envelope = Envelope {
             hops: draft.hops,
             seq: draft.seq,

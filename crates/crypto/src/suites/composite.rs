@@ -1,0 +1,139 @@
+//! RFC 10073 ML-DSA-65 and ECDSA P-384 composite signatures.
+
+use ml_dsa::{EncodedSignature, EncodedVerifyingKey, Keypair, MlDsa65, SigningKey, VerifyingKey};
+use p384::ecdsa::VerifyingKey as P384VerifyingKey;
+use p384::ecdsa::signature::{Signer, Verifier};
+use p384::ecdsa::{Signature as P384Signature, SigningKey as P384SigningKey};
+use sha2::{Digest, Sha512};
+use zeroize::Zeroizing;
+
+use crate::suite::fixed;
+use crate::{Entropy, Error, Result};
+
+const PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
+const LABEL: &[u8] = b"COMPSIG-MLDSA65-ECDSA-P384-SHA512";
+const ML_DSA_SEED_BYTES: usize = 32;
+const P384_SCALAR_BYTES: usize = 48;
+const SECRET_BYTES: usize = ML_DSA_SEED_BYTES + P384_SCALAR_BYTES;
+const ML_DSA_KEY_BYTES: usize = 1952;
+const P384_POINT_BYTES: usize = 97;
+const ML_DSA_SIGNATURE_BYTES: usize = 3309;
+const MAX_P384_SIGNATURE_BYTES: usize = 104;
+
+pub(super) fn generate_secret(entropy: &mut dyn Entropy) -> Result<Zeroizing<[u8; SECRET_BYTES]>> {
+    let mut bytes = Zeroizing::new([0u8; SECRET_BYTES]);
+    let (mldsa, p384) = bytes.split_at_mut(ML_DSA_SEED_BYTES);
+    entropy.fill(mldsa)?;
+    for _ in 0..128 {
+        entropy.fill(p384)?;
+        // Rejection sampling keeps the P-384 scalar uniform.
+        if p384::SecretKey::from_slice(p384).is_ok() {
+            return Ok(bytes);
+        }
+    }
+    Err(Error::Entropy)
+}
+
+pub(super) struct Secret {
+    mldsa: SigningKey<MlDsa65>,
+    p384: P384SigningKey,
+}
+
+impl Secret {
+    pub(super) fn decode(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() != SECRET_BYTES {
+            return Err(Error::InvalidKey);
+        }
+        let (mldsa, p384) = bytes.split_at(ML_DSA_SEED_BYTES);
+        let p384 = P384SigningKey::from_slice(p384).map_err(|_| Error::InvalidKey)?;
+        let seed = Zeroizing::new(ml_dsa::Seed::from(fixed("ML-DSA seed", mldsa)?));
+        Ok(Self {
+            mldsa: SigningKey::from_seed(&seed),
+            p384,
+        })
+    }
+
+    pub(super) fn public(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(ML_DSA_KEY_BYTES + P384_POINT_BYTES);
+        bytes.extend_from_slice(self.mldsa.verifying_key().encode().as_slice());
+        bytes.extend_from_slice(self.p384.verifying_key().to_sec1_point(false).as_bytes());
+        bytes
+    }
+
+    pub(super) fn sign(&self, payload: &[u8]) -> Result<Vec<u8>> {
+        let message = signing_message(payload);
+        let mldsa = self
+            .mldsa
+            .expanded_key()
+            .sign_deterministic(&message, LABEL)
+            .map_err(|_| Error::InvalidSignature)?;
+        let p384: P384Signature = self
+            .p384
+            .try_sign(&message)
+            .map_err(|_| Error::InvalidSignature)?;
+        let p384 = p384.to_der();
+        let mut bytes = Vec::with_capacity(ML_DSA_SIGNATURE_BYTES + p384.as_bytes().len());
+        bytes.extend_from_slice(mldsa.encode().as_slice());
+        bytes.extend_from_slice(p384.as_bytes());
+        Ok(bytes)
+    }
+}
+
+pub(super) struct Public {
+    mldsa: VerifyingKey<MlDsa65>,
+    p384: P384VerifyingKey,
+}
+
+impl Public {
+    pub(super) fn decode(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() != ML_DSA_KEY_BYTES + P384_POINT_BYTES {
+            return Err(Error::InvalidKey);
+        }
+        let (mldsa, p384) = bytes.split_at(ML_DSA_KEY_BYTES);
+        if p384[0] != 4 {
+            return Err(Error::InvalidKey);
+        }
+        let p384 = P384VerifyingKey::from_sec1_bytes(p384).map_err(|_| Error::InvalidKey)?;
+        let mldsa =
+            EncodedVerifyingKey::<MlDsa65>::try_from(mldsa).map_err(|_| Error::InvalidKey)?;
+        Ok(Self {
+            mldsa: VerifyingKey::decode(&mldsa),
+            p384,
+        })
+    }
+
+    pub(super) fn verify(&self, payload: &[u8], bytes: &[u8]) -> Result<()> {
+        let (mldsa, p384) = bytes
+            .split_at_checked(ML_DSA_SIGNATURE_BYTES)
+            .ok_or(Error::InvalidSignature)?;
+        if p384.len() > MAX_P384_SIGNATURE_BYTES {
+            return Err(Error::InvalidSignature);
+        }
+        let mldsa = EncodedSignature::<MlDsa65>::try_from(mldsa)
+            .ok()
+            .and_then(|encoded| ml_dsa::Signature::<MlDsa65>::decode(&encoded))
+            .ok_or(Error::InvalidSignature)?;
+        let p384_signature = P384Signature::from_der(p384).map_err(|_| Error::InvalidSignature)?;
+        if p384_signature.to_der().as_bytes() != p384 {
+            return Err(Error::InvalidSignature);
+        }
+        let message = signing_message(payload);
+        if !self.mldsa.verify_with_context(&message, LABEL, &mldsa) {
+            return Err(Error::InvalidSignature);
+        }
+        self.p384
+            .verify(&message, &p384_signature)
+            .map_err(|_| Error::InvalidSignature)
+    }
+}
+
+fn signing_message(payload: &[u8]) -> Vec<u8> {
+    // AiRC supplies an already domain-framed payload and uses an empty
+    // application context. Pure ML-DSA gets the separate RFC algorithm label.
+    let mut message = Vec::with_capacity(PREFIX.len() + LABEL.len() + 1 + 64);
+    message.extend_from_slice(PREFIX);
+    message.extend_from_slice(LABEL);
+    message.push(0);
+    message.extend_from_slice(&Sha512::digest(payload));
+    message
+}

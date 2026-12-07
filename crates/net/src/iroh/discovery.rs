@@ -9,7 +9,7 @@ use ::iroh::EndpointId;
 use ::iroh::endpoint::Connection;
 use n0_future::StreamExt;
 
-use super::{Error, PeerAddr, Shared, Transport, endpoint_id, peer_id};
+use super::{Error, PeerAddr, Shared, Transport, endpoint_id, peer_id, usable};
 use crate::PeerId;
 
 const REQUEST: &[u8] = b"airc/share-known-peers/v1";
@@ -47,7 +47,7 @@ impl Shared {
 
     fn direct_peers(&self, requester: EndpointId) -> DirectPeers {
         let addresses = self.addresses.lock().expect("lock");
-        let ordered: BTreeMap<_, _> = addresses.iter().collect();
+        let ordered: BTreeMap<_, _> = addresses.advertised.iter().collect();
         ordered
             .into_iter()
             .filter(|(id, _)| **id != requester && **id != self.endpoint.id())
@@ -148,8 +148,4 @@ impl Transport {
             })
             .collect()
     }
-}
-
-fn usable(addr: &SocketAddr) -> bool {
-    addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast()
 }

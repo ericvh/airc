@@ -31,39 +31,34 @@ impl Shared {
                 core.saved.peers.push(addr.clone());
                 core.saved.store(&self.paths)?;
                 core.node.sync(&parsed.peer, now())?;
-                result(api::Peer {
-                    peer: text::peer(&parsed.peer),
-                    addr: Some(addr),
-                    connected: self.transport.connected().contains(&parsed.peer),
-                    release: core.node.peer_release(&parsed.peer).map(Into::into),
-                    observed_sync: core.node.peer_sync_version(&parsed.peer),
-                    version_notices: Vec::new(),
-                })
+                result(self.peer(&core, &parsed.peer, Some(addr), Vec::new()))
             }
             Request::PeerList => {
                 let core = self.core();
-                let connected: BTreeSet<_> = self.transport.connected().into_iter().collect();
-                let mut peers: BTreeMap<_, _> =
-                    connected.iter().cloned().map(|id| (id, None)).collect();
-                for token in &core.saved.peers {
-                    if let Some(addr) = text::parse_peer_addr(token) {
-                        peers.insert(addr.peer, Some(token.clone()));
-                    }
-                }
+                let mut peer_ids = self.peers(&core);
+                peer_ids.extend(core.owner_routes.iter().cloned());
                 let mut notices: BTreeMap<_, Vec<_>> = BTreeMap::new();
                 for (peer, notice) in version_notices(&core) {
-                    peers.entry(peer.clone()).or_default();
+                    peer_ids.insert(peer.clone());
                     notices.entry(peer).or_default().push(notice);
                 }
-                let peers: Vec<_> = peers
+                let peers: Vec<_> = peer_ids
                     .into_iter()
-                    .map(|(peer, addr)| api::Peer {
-                        addr,
-                        connected: connected.contains(&peer),
-                        peer: text::peer(&peer),
-                        release: core.node.peer_release(&peer).map(Into::into),
-                        observed_sync: core.node.peer_sync_version(&peer),
-                        version_notices: notices.remove(&peer).unwrap_or_default(),
+                    .map(|peer| {
+                        let addr = if core.owner_routes.contains(&peer) {
+                            self.transport
+                                .configured_address(&peer)
+                                .as_ref()
+                                .map(text::peer_addr)
+                        } else {
+                            core.saved
+                                .peers
+                                .iter()
+                                .find(|t| text::parse_peer_addr(t).is_some_and(|a| a.peer == peer))
+                                .cloned()
+                        };
+                        let notices = notices.remove(&peer).unwrap_or_default();
+                        self.peer(&core, &peer, addr, notices)
                     })
                     .collect();
                 Ok(json!({ "peers": peers }))
@@ -74,15 +69,45 @@ impl Shared {
         }
     }
 
-    /// Connected endpoints and endpoints saved by address.
+    fn peer(
+        &self,
+        core: &Core,
+        peer: &PeerId,
+        addr: Option<String>,
+        version_notices: Vec<api::PeerVersion>,
+    ) -> api::Peer {
+        let connection = self.transport.peer_connection(peer);
+        api::Peer {
+            peer: text::peer(peer),
+            addr,
+            connected: connection.is_some(),
+            key_exchange: connection.and_then(|connection| connection.key_exchange),
+            release: core.node.peer_release(peer).map(Into::into),
+            observed_sync: core.node.peer_sync_version(peer),
+            version_notices,
+        }
+    }
+
+    pub(super) fn owner_only(&self, core: &Core, peer: &PeerId) -> bool {
+        core.owner_routes.contains(peer) && !self.transport.has_public_address(peer)
+    }
+
+    /// Endpoints used for ordinary channel sync and fetches. Pairing alone
+    /// does not turn an endpoint into a channel peer.
     pub(super) fn peers(&self, core: &Core) -> BTreeSet<PeerId> {
-        let mut peers: BTreeSet<PeerId> = self.transport.connected().into_iter().collect();
+        let mut peers: BTreeSet<PeerId> = self
+            .transport
+            .connected()
+            .into_iter()
+            .filter(|peer| !self.owner_only(core, peer))
+            .collect();
         peers.extend(
             core.saved
                 .peers
                 .iter()
                 .filter_map(|token| text::parse_peer_addr(token))
-                .map(|addr| addr.peer),
+                .map(|addr| addr.peer)
+                .filter(|peer| !self.owner_only(core, peer)),
         );
         peers
     }
@@ -112,6 +137,10 @@ impl Shared {
             .await
             .map_err(|error| match error {
                 Error::Address(_) | Error::PeerId => api::Error::argument("address"),
+                Error::HybridRequired => api::Error::new(
+                    "peer_hybrid_required",
+                    "the bootstrap connection did not negotiate X25519MLKEM768",
+                ),
                 Error::SharingDisabled => api::Error::new(
                     "peer_sharing_disabled",
                     "the bootstrap peer has sharing disabled",

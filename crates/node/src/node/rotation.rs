@@ -1,9 +1,7 @@
 //! Consensual replacement of a local member's group identity.
 
 use airc_crypto::PublicKey;
-use airc_proto::{
-    AclOp, Body, ChannelId, IdemKey, MsgId, QuorumKind, Rotation, Signed, verify_chain,
-};
+use airc_proto::{AclOp, Body, ChannelId, IdemKey, MsgId, QuorumKind, Rotation, Signed};
 
 use super::epochs::KEYS_PER_ENTRY;
 use super::{DraftKind, Error, KeyUpdateKind, Node, Recipient, Reject, recipients_of};
@@ -16,8 +14,10 @@ impl Node {
         me: &PublicKey,
         channel: &ChannelId,
         former: &PublicKey,
+        now_ms: u64,
     ) -> crate::Result<Signed<Rotation>> {
         let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
+        self.verify_current_delegation(&local.chain, me, Some(channel), now_ms)?;
         let consent = Rotation {
             channel: channel.clone(),
             former: former.clone(),
@@ -45,12 +45,11 @@ impl Node {
         if rotation.channel != *channel || rotation.former != *me {
             return Err(airc_proto::Error::Invalid("rotation does not name this member").into());
         }
-        let principal = verify_chain(
+        let principal = self.verify_current_delegation(
             &rotation.replacement_chain,
             &rotation.replacement,
             Some(channel),
             now_ms,
-            &self.registry,
         )?;
         // The rotation carries no cutoffs for the sub-identities it removes.
         self.remove_subs(me, channel, now_ms)?;

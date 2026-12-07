@@ -36,6 +36,7 @@ fn request_scope(request: &mut Request) -> RequestScope<'_> {
         | Request::Stop
         | Request::SubBind { .. }
         | Request::IdentityReload
+        | Request::IdentityAdopt { .. }
         | Request::PeerAdd { .. }
         | Request::PeerList
         | Request::PeerDiscover { .. }
@@ -199,11 +200,14 @@ impl Shared {
     }
 
     fn status(&self) -> Result<Value, api::Error> {
+        self.status_with(&mut self.core())
+    }
+
+    fn status_with(&self, core: &mut Core) -> Result<Value, api::Error> {
         let me = &self.me;
         let addr = self.transport.addr();
-        let mut core = self.core();
-        let sub = self.sub_out(&mut core, me);
-        let identity = self.acting(&core)?;
+        let sub = self.sub_out(core, me);
+        let identity = self.acting(core)?;
         let (connected, channels, version_notices) = if let Some(sub) = &sub {
             (0, usize::from(sub.member), Vec::new())
         } else {
@@ -247,15 +251,41 @@ impl Shared {
             request @ (Request::IdentityRotationProof { .. } | Request::ChannelRotate { .. }) => {
                 self.handle_rotation(request)
             }
-            Request::IdentityReload => {
-                let identity = identity::load(&self.paths, now())?;
-                {
+            Request::IdentityReload | Request::IdentityAdopt { .. } => {
+                let status = {
                     let mut core = self.core();
-                    core.node.set_delegation(me, &identity.chain, now())?;
-                    core.identity = identity;
-                }
+                    let at = now();
+                    match request {
+                        Request::IdentityReload => {
+                            let identity = identity::load(&self.paths, at)?;
+                            core.node.set_delegation(me, &identity.chain, at)?;
+                            core.identity = identity;
+                        }
+                        Request::IdentityAdopt { delegation } => {
+                            let chain = text::parse_delegation(&delegation)
+                                .ok_or_else(|| api::Error::argument("delegation"))?;
+                            let principal = core
+                                .node
+                                .verify_current_delegation(&chain, me, None, at)
+                                .map_err(|error| {
+                                    api::Error::new("delegation", error.to_string())
+                                })?;
+                            crate::state::replace(
+                                &self.paths.delegation(),
+                                text::delegation(&chain).as_bytes(),
+                            )?;
+                            // This identity and its current histories still apply under the lock.
+                            core.node.set_delegation(me, &chain, at)?;
+                            core.identity.chain = chain;
+                            core.identity.owner = principal.owner;
+                            core.identity.kind = principal.kind;
+                        }
+                        _ => unreachable!("identity update request"),
+                    }
+                    self.status_with(&mut core)?
+                };
                 self.invalidate_streams(|stream| stream.reader == *me);
-                self.status()
+                Ok(status)
             }
             Request::Status => self.status(),
             Request::Stop => Ok(json!({})),

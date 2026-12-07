@@ -116,10 +116,12 @@ impl Shared {
                         "the invitation has expired",
                     ));
                 }
+                let mut core = self.core();
+                let at = now();
+                core.node.check_join_authority(me, &invite.channel, at)?;
                 self.transport
                     .add_peer(&invite.addr)
                     .map_err(|_| api::Error::argument("invitation"))?;
-                let mut core = self.core();
                 let addr = text::peer_addr(&invite.addr);
                 core.saved.peers.retain(|held| {
                     text::parse_peer_addr(held).is_none_or(|a| a.peer != invite.addr.peer)
@@ -138,7 +140,7 @@ impl Shared {
                     &invite.addr.peer,
                     &invite.channel,
                     invite.secret,
-                    now(),
+                    at,
                 )?;
                 core.node.sync(&invite.addr.peer, now())?;
                 result(self.channel_info(&mut core, &invite.channel))

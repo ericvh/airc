@@ -31,6 +31,7 @@ use tokio::sync::mpsc;
 use crate::{Datagram, PeerId};
 
 mod discovery;
+mod tls;
 
 /// Protocol identifier of the QUIC connections.
 pub const ALPN: &[u8] = b"airc/1";
@@ -101,6 +102,9 @@ pub enum Error {
     /// The peer could not be reached.
     #[error("connect: {0}")]
     Connect(String),
+    /// The peer QUIC handshake did not establish the required hybrid group.
+    #[error("peer QUIC requires X25519MLKEM768")]
+    HybridRequired,
     /// The connection failed while sending.
     #[error("send: {0}")]
     Send(String),
@@ -137,6 +141,8 @@ pub struct Config {
     pub relays: Relays,
     /// Whether to use IP paths. When false, all traffic goes through relays.
     pub direct: bool,
+    /// Accept peer QUIC only when it negotiated X25519MLKEM768.
+    pub require_hybrid: bool,
     /// Whether to share explicitly added direct peer addresses on request.
     pub share_known_peers: bool,
     /// Advertise and look up direct endpoints on the local network.
@@ -161,6 +167,7 @@ impl Default for Config {
             secret: None,
             relays: Relays::default(),
             direct: true,
+            require_hybrid: false,
             share_known_peers: false,
             discover_lan: false,
             dns_discovery: None,
@@ -184,6 +191,14 @@ pub struct PeerAddr {
 }
 
 impl PeerAddr {
+    /// Checks the endpoint key, relay URLs, and advertised socket addresses.
+    pub fn validate(&self) -> Result<(), Error> {
+        if let Some(unusable) = self.direct.iter().find(|addr| !usable(addr)) {
+            return Err(Error::Address(unusable.to_string()));
+        }
+        self.to_iroh().map(drop)
+    }
+
     fn to_iroh(&self) -> Result<EndpointAddr, Error> {
         let mut addr = EndpointAddr::new(endpoint_id(&self.peer)?);
         for relay in &self.relays {
@@ -204,6 +219,10 @@ impl PeerAddr {
     }
 }
 
+fn usable(addr: &SocketAddr) -> bool {
+    addr.port() != 0 && !addr.ip().is_unspecified() && !addr.ip().is_multicast()
+}
+
 fn relay_url(url: &str) -> Result<RelayUrl, Error> {
     url.parse().map_err(|_| Error::Address(url.to_owned()))
 }
@@ -217,13 +236,37 @@ fn endpoint_id(peer: &PeerId) -> Result<EndpointId, Error> {
     EndpointId::from_bytes(bytes).map_err(|_| Error::PeerId)
 }
 
+#[derive(Default)]
+struct AddressBook {
+    advertised: HashMap<EndpointId, EndpointAddr>,
+    private: HashMap<EndpointId, EndpointAddr>,
+}
+
+impl AddressBook {
+    fn contains(&self, peer: &EndpointId) -> bool {
+        self.advertised.contains_key(peer) || self.private.contains_key(peer)
+    }
+
+    fn route(&self, peer: &EndpointId) -> Option<EndpointAddr> {
+        match (self.advertised.get(peer), self.private.get(peer)) {
+            (Some(public), Some(private)) => Some(EndpointAddr::from_parts(
+                *peer,
+                public.addrs.union(&private.addrs).cloned(),
+            )),
+            (Some(addr), None) | (None, Some(addr)) => Some(addr.clone()),
+            (None, None) => None,
+        }
+    }
+}
+
 struct Shared {
     endpoint: Endpoint,
+    require_hybrid: bool,
     /// One connection per peer, used for sending. Datagrams are received on
     /// every connection, including ones not listed here.
     connections: Mutex<HashMap<EndpointId, Connection>>,
     /// Addresses given by the application.
-    addresses: Mutex<HashMap<EndpointId, EndpointAddr>>,
+    addresses: Mutex<AddressBook>,
     inbox: mpsc::Sender<Datagram>,
     limits: Limits,
     share_known_peers: bool,
@@ -236,10 +279,10 @@ impl Shared {
     /// with endpoints the application did not name.
     ///
     /// A connection this endpoint opened, and one with an endpoint given
-    /// to [`Transport::add_peer`], is bounded per endpoint only. Unknown
+    /// an application address book, is bounded per endpoint only. Unknown
     /// endpoints can therefore not take the places of chosen peers.
     fn admit(&self, remote: EndpointId, outbound: bool) -> Option<bool> {
-        let named = outbound || self.addresses.lock().expect("lock").contains_key(&remote);
+        let named = outbound || self.addresses.lock().expect("lock").contains(&remote);
         let mut live = self.live.lock().expect("lock");
         let held = live.per_peer.get(&remote).copied().unwrap_or(0);
         if held >= self.limits.max_connections_per_peer
@@ -277,13 +320,15 @@ impl Shared {
     }
 
     /// Makes `connection` the one used for sending unless one exists, and
-    /// reads datagrams from it until it closes. A connection beyond the
-    /// limits is closed. Returns whether it was kept.
-    fn adopt(self: &Arc<Self>, connection: Connection, outbound: bool) -> bool {
+    /// reads datagrams from it until it closes.
+    fn adopt(self: &Arc<Self>, connection: Connection, outbound: bool) -> Result<(), Error> {
+        if self.require_hybrid {
+            tls::require_hybrid(&connection)?;
+        }
         let remote = connection.remote_id();
         let Some(unnamed) = self.admit(remote, outbound) else {
             connection.close(1u32.into(), b"too many connections");
-            return false;
+            return Err(Error::Connect("too many connections".to_owned()));
         };
         connection.set_max_concurrent_uni_streams(MAX_STREAMS.into());
         self.serve_discovery(connection.clone());
@@ -333,7 +378,7 @@ impl Shared {
             }
             shared.release(remote, &connection, unnamed);
         });
-        true
+        Ok(())
     }
 
     async fn connection(self: &Arc<Self>, remote: EndpointId) -> Result<Connection, Error> {
@@ -341,8 +386,7 @@ impl Shared {
             .addresses
             .lock()
             .expect("lock")
-            .get(&remote)
-            .cloned()
+            .route(&remote)
             .unwrap_or_else(|| EndpointAddr::new(remote));
         self.dial(addr).await
     }
@@ -357,9 +401,7 @@ impl Shared {
             .connect(addr, ALPN)
             .await
             .map_err(|e| Error::Connect(e.to_string()))?;
-        if !self.adopt(connection.clone(), true) {
-            return Err(Error::Connect("too many connections".to_owned()));
-        }
+        self.adopt(connection.clone(), true)?;
         Ok(connection)
     }
 
@@ -369,6 +411,13 @@ impl Shared {
         stream.write_all(bytes).await.map_err(|e| failed(&e))?;
         stream.finish().map_err(|e| failed(&e))
     }
+}
+
+/// Information from a completed peer QUIC handshake.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PeerConnection {
+    /// TLS group actually negotiated, if the TLS session reports it.
+    pub key_exchange: Option<String>,
 }
 
 /// An iroh endpoint that sends and receives [`Datagram`]s.
@@ -392,7 +441,8 @@ impl Transport {
                     .collect::<Result<Vec<_>, _>>()?,
             ),
         };
-        let mut builder = Endpoint::builder(presets::Minimal)
+        let mut builder = Endpoint::builder(presets::Empty)
+            .crypto_provider(tls::provider())
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(relay_mode);
         if config.direct && config.discover_lan {
@@ -429,6 +479,7 @@ impl Transport {
         let (sender, receiver) = mpsc::channel(INBOX);
         let shared = Arc::new(Shared {
             endpoint: endpoint.clone(),
+            require_hybrid: config.require_hybrid,
             connections: Mutex::default(),
             addresses: Mutex::default(),
             inbox: sender,
@@ -443,7 +494,7 @@ impl Transport {
                     let shared = Arc::clone(&shared);
                     tokio::spawn(async move {
                         if let Ok(connection) = incoming.await {
-                            shared.adopt(connection, false);
+                            let _ = shared.adopt(connection, false);
                         }
                     });
                 }
@@ -483,25 +534,69 @@ impl Transport {
             .addresses
             .lock()
             .expect("lock")
+            .advertised
             .insert(addr.id, addr);
         Ok(())
     }
 
-    /// Whether this endpoint was explicitly added by address.
-    pub fn has_address(&self, peer: &PeerId) -> bool {
+    /// Adds a route for dialing that is withheld from peer discovery.
+    pub fn add_private_peer(&self, addr: &PeerAddr) -> Result<(), Error> {
+        let addr = addr.to_iroh()?;
+        self.shared
+            .addresses
+            .lock()
+            .expect("lock")
+            .private
+            .insert(addr.id, addr);
+        Ok(())
+    }
+
+    /// All explicitly configured address hints for this endpoint.
+    pub fn configured_address(&self, peer: &PeerId) -> Option<PeerAddr> {
+        let id = endpoint_id(peer).ok()?;
+        let addr = self.shared.addresses.lock().expect("lock").route(&id)?;
+        Some(PeerAddr::from_iroh(&addr))
+    }
+
+    /// Whether this endpoint has a regular address eligible for discovery.
+    pub fn has_public_address(&self, peer: &PeerId) -> bool {
         endpoint_id(peer).is_ok_and(|id| {
             self.shared
                 .addresses
                 .lock()
                 .expect("lock")
+                .advertised
                 .contains_key(&id)
         })
+    }
+
+    /// Whether this endpoint was explicitly added by address.
+    pub fn has_address(&self, peer: &PeerId) -> bool {
+        endpoint_id(peer).is_ok_and(|id| self.shared.addresses.lock().expect("lock").contains(&id))
     }
 
     /// Endpoints with an open connection.
     pub fn connected(&self) -> Vec<PeerId> {
         let connections = self.shared.connections.lock().expect("lock");
         connections.keys().map(peer_id).collect()
+    }
+
+    /// The live connection used for sending to this peer.
+    pub fn peer_connection(&self, peer: &PeerId) -> Option<PeerConnection> {
+        let remote = endpoint_id(peer).ok()?;
+        let connection = self
+            .shared
+            .connections
+            .lock()
+            .expect("lock")
+            .get(&remote)?
+            .clone();
+        if connection.close_reason().is_some() {
+            return None;
+        }
+        Some(PeerConnection {
+            key_exchange: tls::group(&connection).map(|group| format!("{group:?}")),
+        })
     }
 
     /// Sends `bytes` to `to`, connecting first if needed. One further

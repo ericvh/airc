@@ -22,20 +22,25 @@ The sections below record their own sequencing and dependencies.
 
 The opt-in `0x0002` suite already uses ML-DSA-65 and ML-KEM-768. The
 [hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md)
-proposes a peer transport upgrade and a new pinned application suite.
+tracks the hybrid peer transport and a proposed pinned application suite.
+The transport uses hybrid-first QUIC. Independent-network and
+constrained-path checks remain open.
 
 | Work | Exit criteria |
 |---|---|
-| Upgrade peer connections first to TLS 1.3 `X25519MLKEM768` | Direct and relayed peer QUIC negotiate the hybrid group. Compatibility mode identifies classical peers and required mode refuses classical exchange in both directions. |
-| Validate X-Wing for channel epoch-key wraps | The reviewed `MLKEM768-X25519` revision passes vectors and independent interoperability. Group and direct epochs retain recipient binding and fit the protocol limits. |
-| Validate composite ML-DSA-65 and ECDSA P-384 for message and membership signatures | RFC 10073 vectors and interoperability pass. Each component is required on message envelopes and proofs that authorize membership. |
+| Upgrade peer connections first to TLS 1.3 `X25519MLKEM768` | Loopback verifies the group on both ends of direct and relay-only sessions and after reconnection. Compatibility mode reports the classical group with a ring peer. Required mode rejects it in both directions. Both endpoints reported hybrid exchange through a public relay. Independent-network and constrained-path checks remain open. |
+| Validate X-Wing for channel epoch-key wraps | The private suite matches the CFRG -04 and CIRCL vectors. Channel and recipient binding, 256 wraps in one envelope, direct delivery, and group delivery through a keyless mailbox pass. Review the final specification and implementation before assigning the production ID. |
+| Validate composite ML-DSA-65 and ECDSA P-384 for message and membership signatures | The private suite passes the RFC 10073 reference vector and independent verification. Altering either component fails verification. Review delegation and rotation proofs, equivalent ECDSA signatures, and sync and replay costs before release. |
 | Release the new suite and migrate existing channels through certified succession | New channels can select the suite. Group and direct cutovers pass the identity recovery exit criteria, including original history, fresh epochs, and upgrade notices for older peers. |
 
 ### Identity key rotation and recovery
 
-Detached owner history verification, journal persistence, and peer binding
-retirement are implemented. Paired nodes can exchange signed histories on
-reconnect. Consensual group seat rotation is already available.
+Detached owner history verification, journal persistence, and retirement
+of peer bindings and fresh delegations are implemented. Paired daemons
+can exchange signed histories on reconnect. Consensual group seat rotation
+is already available. Detached cutover certificates verify against a pinned
+electorate. Policy bootstrap, node vote locks, and authenticated history and
+roster validation are still needed for step 3.
 The [recovery design](identity-recovery.md) specifies which authority can
 recover an owner, certify a cutover, and deliver history keys.
 [Recovery decision](adr/0028-owner-key-recovery.md)
@@ -43,7 +48,7 @@ recover an owner, certify a cutover, and deliver history keys.
 | Step | Work | Exit criteria |
 |---|---|---|
 | 1 | Verify a detached stable owner ID, signed key history, and recovery enrollment | Implemented and tested. Records bind the predecessor, replacement keys, and suite. Enrolled recovery retires a compromised key without its signature. Tests cover replay, rollback, competing successors, and recovery policy changes |
-| 2 | Persist verified key history and notify contacts without a shared channel | Journal restart, peer binding retirement, interrupted transfer, and proof delivery through a local relay without a shared channel pass. Add durable daemon contact pairing and reject new delegations from retired keys |
+| 2 | Persist verified key history and notify contacts without a shared channel | Journal restart, peer binding retirement, interrupted transfer, proof delivery through a local relay without a shared channel, configured daemon pairing, and local rejection of fresh delegations signed by retired keys pass |
 | 3 | Specify and implement channel migration policy and certificates for legacy groups, permanent seats, and recovered owners | An authenticated electorate certifies one successor and one history boundary. Test competing proposals, a compromised signer, a partition, and a missing quorum |
 | 4 | Link group and direct predecessors and successors. Apply a certified cutoff and fresh epochs | Peers converge after restart and delayed delivery. Accepted late history stays readable. Upgraded peers refuse new writes to the predecessor. Retired keys cannot open the first successor epoch |
 | 5 | Restore entitled history keys from a trusted archive or an authorized peer | Report missing epochs. A new successor member gains no predecessor access. Envelopes and attachment ciphertext, IDs, and signatures stay byte-for-byte intact |

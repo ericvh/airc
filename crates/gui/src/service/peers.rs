@@ -161,6 +161,7 @@ impl DaemonPane {
                     peer: notice.peer.clone(),
                     addr: None,
                     connected: false,
+                    key_exchange: None,
                     release: None,
                     observed_sync: (notice.layer == api::VersionLayer::Sync)
                         .then_some(notice.version),

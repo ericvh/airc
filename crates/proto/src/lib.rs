@@ -15,6 +15,7 @@ mod error;
 mod ids;
 mod keys;
 pub mod limits;
+pub mod migration;
 pub mod owner;
 mod quorum;
 mod rotation;
@@ -29,7 +30,7 @@ pub use body::{
     Observer, Outcome, Role, Span, Status,
 };
 pub use delegation::{
-    ChannelScope, Delegation, ParticipantKind, Principal, SubTerms, verify_chain,
+    ChannelScope, Delegation, ParticipantKind, Principal, SubTerms, verify_chain, verify_chain_with,
 };
 pub use emoji::is_reaction_emoji;
 pub use encoding::{decode_strict, encode};

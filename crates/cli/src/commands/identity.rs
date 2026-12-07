@@ -100,18 +100,38 @@ pub(super) fn execute(
             })
         }
         IdentityCommand::Adopt { delegation } => {
-            let chain = text::parse_delegation(&delegation)
-                .ok_or_else(|| failure("invalid_argument", "invalid delegation"))?;
-            let adopted = identity::adopt(paths, &chain, now_ms())?;
-            // A running daemon takes the chain up at once.
-            let reloaded = match Client::connect(paths) {
-                Ok(mut client) => {
-                    client.call(&Request::IdentityReload)?;
-                    true
-                }
-                Err(_) => false,
+            let offline_adopt = || -> Result<_, Failure> {
+                let chain = text::parse_delegation(&delegation)
+                    .ok_or_else(|| failure("invalid_argument", "invalid delegation"))?;
+                let identity = identity::adopt(paths, &chain, now_ms())?;
+                Ok(identity_value(paths, &identity))
             };
-            let mut value = identity_value(paths, &adopted);
+            let result = match Client::connect(paths) {
+                Ok(mut client) => {
+                    let request = Request::IdentityAdopt {
+                        delegation: delegation.clone(),
+                    };
+                    let value = match client.call_as::<api::Status>(&request) {
+                        Ok(status) => json!({
+                            "identity": status.identity,
+                            "owner": status.owner,
+                            "kind": status.kind,
+                            "contact": status.contact,
+                            "state_dir": paths.dir,
+                        }),
+                        Err(error) if error.unknown_operation("identity_adopt") => {
+                            return Err(failure(
+                                "invalid_request",
+                                "restart the daemon with this build to adopt a delegation",
+                            ));
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
+                    (value, true)
+                }
+                Err(_) => (offline_adopt()?, false),
+            };
+            let (mut value, reloaded) = result;
             value["daemon_reloaded"] = reloaded.into();
             Ok(Output {
                 plain: None,

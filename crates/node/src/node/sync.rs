@@ -83,12 +83,22 @@ impl Node {
     pub fn sync(&mut self, peer: &PeerId, now_ms: u64) -> crate::Result<()> {
         let frames = self.sync_messages(peer, false, now_ms)?;
         frames.iter().try_for_each(|wire| self.emit(peer, wire))?;
-        self.sync_owners_at(peer, now_ms)
+        self.sync_owner_contact(peer, now_ms)
     }
 
     /// Processes a datagram. Malformed or unverifiable input is dropped.
     pub fn handle(&mut self, datagram: &Datagram, now_ms: u64) {
         self.handle_with_address_check(datagram, now_ms, || false);
+    }
+
+    /// Processes only a detached owner proof on a paired endpoint.
+    pub fn handle_owner_contact(&mut self, datagram: &Datagram, now_ms: u64) {
+        if datagram.bytes.len() <= MAX_DATAGRAM_BYTES
+            && self.owner_exchanges.paired(&datagram.from)
+            && let Ok(frame) = OwnerExchange::from_bytes(&datagram.bytes)
+        {
+            self.on_owner_exchange(&datagram.from, frame, now_ms);
+        }
     }
 
     /// Processes an authenticated datagram. Version warnings can also
@@ -103,11 +113,7 @@ impl Node {
             return;
         }
         if OwnerExchange::recognizes(&datagram.bytes) {
-            if self.owner_exchanges.paired(&datagram.from)
-                && let Ok(frame) = OwnerExchange::from_bytes(&datagram.bytes)
-            {
-                self.on_owner_exchange(&datagram.from, frame, now_ms);
-            }
+            self.handle_owner_contact(datagram, now_ms);
             return;
         }
         let Ok(wire) = Wire::from_bytes(&datagram.bytes) else {

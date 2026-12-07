@@ -124,6 +124,10 @@ pub(crate) struct RunArgs {
     /// Send all traffic through relays; use no direct path.
     #[arg(long, conflicts_with = "no_relay")]
     pub(crate) relay_only: bool,
+    /// Require X25519MLKEM768 on peer QUIC connections. By default,
+    /// prefer hybrid exchange and accept classical peers.
+    #[arg(long)]
+    pub(crate) require_hybrid: bool,
 }
 
 #[derive(Subcommand)]

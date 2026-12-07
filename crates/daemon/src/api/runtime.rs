@@ -109,6 +109,9 @@ pub struct Peer {
     pub addr: Option<String>,
     /// Whether a connection is open.
     pub connected: bool,
+    /// TLS group negotiated on peer QUIC, when connected and reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_exchange: Option<String>,
     /// The versions recently advertised by this endpoint, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<PeerRelease>,

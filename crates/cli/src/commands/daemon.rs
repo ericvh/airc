@@ -99,6 +99,8 @@ pub(super) fn execute(
         DaemonCommand::Check => {
             Keys::public(paths)?;
             settings::Daemon::load(paths).map_err(settings_failure)?;
+            airc_daemon::check_owner_contacts(paths)
+                .map_err(|error| failure("invalid_settings", error.to_string()))?;
             state::Saved::load(paths)?;
             state::Profile::load(paths)?;
             state::SubStore::validate(paths)?;
@@ -145,6 +147,7 @@ fn run_daemon(
 ) -> Result<Output, Failure> {
     super::init_service_diagnostics();
     let loopback = args.loopback;
+    let require_hybrid = args.transport.require_hybrid;
     let settings::Daemon {
         version: _,
         relays,
@@ -157,6 +160,7 @@ fn run_daemon(
         paths: paths.clone(),
         relays,
         direct,
+        require_hybrid,
         share_known_peers,
         discover_lan,
         dns_discovery,
@@ -175,6 +179,7 @@ fn run_daemon(
         .map_err(|e| {
             let code = match &e {
                 airc_daemon::Error::Running(_) => "daemon_already_running",
+                airc_daemon::Error::OwnerContacts(_) => "invalid_settings",
                 airc_daemon::Error::State(state::Error::Uninitialized(_)) => "not_initialized",
                 airc_daemon::Error::State(state::Error::CredentialStore(_)) => "keyring",
                 airc_daemon::Error::State(state::Error::Passphrase) => "wrong_passphrase",
@@ -200,6 +205,7 @@ fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemo
                 relay,
                 no_relay,
                 relay_only,
+                require_hybrid: _,
             },
         share_known_peers,
         discover_lan,
