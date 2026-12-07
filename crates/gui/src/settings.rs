@@ -133,7 +133,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preferences::QuickReactions;
+    use crate::preferences::{Clock, QuickReactions};
 
     #[test]
     fn a_saved_window_size_reads_back() {
@@ -172,7 +172,7 @@ mod tests {
         let paths = Paths::at(dir.path());
         let first = "# exact copy\r\nversion: 1\r\nwindow:\r\n  width: 900\r\n  height: 700\r\n";
         let second = "version: 2\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\n";
-        let third = "version: 3\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\ntypography:\n  size: 15.0\n";
+        let third = "version: 3\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\ntypography:\n  size: 19.0\n";
         for (version, text, pictures) in [(1, first, true), (2, second, false), (3, third, false)] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             let backup = paths.dir.join(format!("gui.yaml.v{version}"));
@@ -180,7 +180,22 @@ mod tests {
             assert_eq!(settings.version, Version(Settings::VERSION));
             assert_eq!(settings.window, Window::of([900.0, 700.0]));
             assert_eq!(settings.preferences.pictures, pictures);
-            assert_eq!(settings.typography, Typography::default());
+            assert_eq!(
+                settings.preferences.clock,
+                if version == 1 {
+                    Clock::TwentyFour
+                } else {
+                    Clock::Twelve
+                },
+            );
+            assert_eq!(
+                settings.typography.size,
+                if version == 3 {
+                    19.0
+                } else {
+                    Typography::default().size
+                },
+            );
             assert_eq!(
                 settings.preferences.quick_reactions,
                 QuickReactions::default()

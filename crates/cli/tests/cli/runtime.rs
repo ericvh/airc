@@ -65,7 +65,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     assert_eq!(
         party.plain(&["daemon", "check"], None),
         (
-            "This build can start the daemon\nJournal: none yet\n".to_owned(),
+            "Local file formats checked\nJournal: none yet\n".to_owned(),
             String::new(),
             0
         )
@@ -85,7 +85,7 @@ fn daemon_check_reads_the_state_a_start_needs_and_changes_nothing() {
     assert_eq!(party.json(&["daemon", "check"]), current);
     assert_eq!(
         party.plain(&["daemon", "check"], None).0,
-        "This build can start the daemon\nJournal: format version 19\n"
+        "Local file formats checked\nJournal: format version 19\n"
     );
     let files = |party: &Party| {
         let mut names: Vec<_> = std::fs::read_dir(&party.dir)
@@ -209,4 +209,20 @@ fn startup_upgrades_legacy_keys_and_saved_state_with_history_intact() {
             assert_eq!(&fs::read(party.dir.join(backup)).unwrap(), bytes);
         }
     }
+}
+
+#[test]
+fn a_newer_saved_state_is_refused_before_the_journal_is_created() {
+    let party = Party::new("newer-state-start");
+    let path = party.dir.join("state.json");
+    let newer = br#"{"version":100,"future_shape":true}"#;
+    fs::write(&path, newer).unwrap();
+
+    let (reply, status) = party.raw(&["daemon", "run", "--no-relay", "--loopback"]);
+    assert_eq!(status, 1);
+    assert_eq!(reply["error"]["code"], "daemon_failed");
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert!(message.contains("state.json") && message.contains("version 100"));
+    assert_eq!(fs::read(&path).unwrap(), newer);
+    assert!(!party.dir.join("journal.db").exists());
 }

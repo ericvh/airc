@@ -106,7 +106,7 @@ pub(super) fn execute(
                     }
                     .to_owned(),
                 ),
-                text: format!("This build can start the daemon\nJournal: {line}"),
+                text: format!("Local file formats checked\nJournal: {line}"),
                 value: json!({
                     "journal_version": journal.found,
                     "reads_version": journal.reads,

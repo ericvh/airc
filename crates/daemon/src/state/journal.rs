@@ -464,4 +464,48 @@ mod tests {
         assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));
         let _ = fs::remove_dir_all(&paths.dir);
     }
+
+    #[test]
+    fn overlapping_rehearsals_leave_the_previous_journal_unchanged() {
+        let (_temp, paths) = scratch("journal-rehearsal");
+        fs::create_dir_all(&paths.dir).unwrap();
+        drop(Journal::open(&paths).unwrap());
+        let path = paths.journal();
+        let mut old = fs::read(&path).unwrap();
+        // Versions 18 and 19 have identical layouts. The empty database
+        // holds no records in a newer format. SQLite stores user_version
+        // as a big-endian integer at offset 60 in the database header.
+        assert_eq!(&old[..16], b"SQLite format 3\0");
+        old[60..64].copy_from_slice(&18u32.to_be_bytes());
+        fs::write(&path, &old).unwrap();
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    ready.wait();
+                    let result = Journal::rehearse(&paths).unwrap();
+                    assert_eq!(result.found, Some(18));
+                    assert_eq!(result.backup.as_deref(), Some("journal.db.v18"));
+                });
+            }
+        });
+        assert_eq!(fs::read(&path).unwrap(), old);
+        assert!(fs::read_dir(&paths.dir).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".journal-check-")
+        }));
+        assert!(!paths.dir.join("journal.db.v18").exists());
+        drop(Journal::open(&paths).unwrap());
+        assert_eq!(
+            airc_store::inspect(&path).unwrap(),
+            Some(airc_store::VERSION)
+        );
+        assert_eq!(
+            airc_store::inspect(&paths.dir.join("journal.db.v18")).unwrap(),
+            Some(18)
+        );
+    }
 }

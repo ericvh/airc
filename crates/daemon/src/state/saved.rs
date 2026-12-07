@@ -316,6 +316,16 @@ mod tests {
         fs::write(paths.saved(), fixture).unwrap();
 
         let before = Saved::load(&paths).unwrap();
+        assert_eq!(before.peers, ["peer:other"]);
+        assert_eq!(before.joins, ["invite:pending"]);
+        assert_eq!(before.mention_reads["ch:ops"]["msg:notice"], 8);
+        assert_eq!(before.invites[0].secret, "ab");
+        assert_eq!(before.subs["helper"].cursors["ch:ops"], 3);
+        assert!(!before.thread_watches["helper"]["ch:ops"]["msg:thread"]);
+        assert_eq!(
+            before.later["helper"]["ch:ops"]["msg:saved"].remind_ms,
+            Some(30)
+        );
         assert_eq!(upgrade(&paths).unwrap(), before);
         assert_eq!(Saved::load(&paths).unwrap(), before);
         let backup = paths.dir.join("state.json.v1");

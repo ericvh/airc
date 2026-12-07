@@ -374,6 +374,7 @@ name = "airc-store"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
+ "same-file",
  "tempfile",
  "thiserror 2.0.21",
  "zstd",

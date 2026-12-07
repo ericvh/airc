@@ -11,9 +11,8 @@ publish.workspace = true
 rusqlite = { version = "0.43", features = ["bundled"] }
 zstd = { version = "0.14", default-features = false }
 thiserror.workspace = true
-
-[dev-dependencies]
 tempfile = "3"
+same-file = "1"
 
 [lints]
 workspace = true

@@ -13,6 +13,10 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
+mod backup;
+
+pub use backup::copy;
+
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
 pub const VERSION: u32 = 19;
@@ -132,15 +136,9 @@ pub fn inspect(path: &Path) -> Result<Option<u32>, Error> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(sqlite)?;
-    let found: u32 = connection
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(sqlite)?;
-    let tables: u32 = connection
-        .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
-        .map_err(sqlite)?;
-    if tables == 0 {
+    let Some(found) = format_version(&connection).map_err(sqlite)? else {
         return Ok(None);
-    }
+    };
     if !(OLDEST..=VERSION).contains(&found) {
         return Err(Error::Version {
             path: path.to_owned(),
@@ -150,45 +148,13 @@ pub fn inspect(path: &Path) -> Result<Option<u32>, Error> {
     Ok(Some(found))
 }
 
-/// Writes a consistent copy of the database at `path` to `to`, readable by
-/// the user only, without changing the database and while another process
-/// may have it open. Replaces `to` in one rename.
-pub fn copy(path: &Path, to: &Path) -> Result<(), Error> {
-    let sqlite = |source| Error::Sqlite {
-        path: path.to_owned(),
-        source,
-    };
-    let io = |source| Error::Io {
-        path: to.to_owned(),
-        source,
-    };
-    let mut partial = to.as_os_str().to_owned();
-    partial.push(".partial");
-    let partial = PathBuf::from(partial);
-    match std::fs::remove_file(&partial) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(io(error)),
-        _ => {}
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(&partial).map_err(io)?;
-    let connection = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(sqlite)?;
-    // Into an empty file: one read transaction, whatever the write-ahead
-    // log holds.
-    let copied = connection
-        .execute("VACUUM INTO ?1", [partial.to_string_lossy()])
-        .map_err(sqlite)
-        .and_then(|_| std::fs::rename(&partial, to).map_err(io));
-    if copied.is_err() {
-        let _ = std::fs::remove_file(&partial);
-    }
-    copied
+fn format_version(connection: &Connection) -> rusqlite::Result<Option<u32>> {
+    let found = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let empty = found == 0
+        && connection.query_row("SELECT count(*) = 0 FROM sqlite_master", [], |row| {
+            row.get(0)
+        })?;
+    Ok((!empty).then_some(found))
 }
 
 /// Brings a database of version `from` to version `from + 1` inside
@@ -280,7 +246,8 @@ impl Log {
     /// version the step starts from. A step that fails leaves the database
     /// at the version it had. Before the first step the database is copied
     /// beside itself, under its name and [`backup_suffix`], readable by the
-    /// user only; the copy is never read or removed here.
+    /// user only. A matching copy left by an interrupted upgrade is
+    /// reused; a conflicting copy stops the upgrade.
     pub fn open_upgrading(path: &Path, upgrade: Upgrade<'_>) -> Result<(Self, Contents), Error> {
         let sqlite = |source| Error::Sqlite {
             path: path.to_owned(),
@@ -301,13 +268,7 @@ impl Log {
                     detail,
                 });
             }
-            let mut backup = path.as_os_str().to_owned();
-            backup.push(backup_suffix(found));
-            let backup = PathBuf::from(backup);
-            // A copy left by an interrupted upgrade is of the same database.
-            if !backup.exists() {
-                copy(path, &backup)?;
-            }
+            backup::before_upgrade(&connection, path, found)?;
             for from in found..VERSION {
                 let failed = |detail| Error::Upgrade {
                     path: path.to_owned(),
@@ -350,13 +311,9 @@ impl Log {
         )
         .map_err(sqlite)?;
         // A file that is no database fails here.
-        let found: u32 = connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(sqlite)?;
-        let tables: u32 = connection
-            .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
-            .map_err(sqlite)?;
-        if tables > 0 && found != VERSION {
+        if let Some(found) = format_version(&connection).map_err(sqlite)?
+            && found != VERSION
+        {
             return Err(Error::Version {
                 path: path.to_owned(),
                 found,
@@ -715,6 +672,70 @@ mod tests {
         let (_, contents) = Log::open_upgrading(&path, &mut |_, held| Ok(held)).unwrap();
         assert_eq!(contents.checkpoint.as_deref(), Some(b"value".as_slice()));
         assert_eq!(contents.records, [b"one".to_vec()]);
+    }
+
+    #[test]
+    fn an_unrelated_backup_cannot_authorize_overwriting_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.db");
+        let backup = dir.path().join("journal.db.v17");
+        let unrelated = dir.path().join("unrelated.db");
+        version_17(&path, Some(b"kept"), &[b"one"]);
+        version_17(&unrelated, Some(b"kept"), &[b"other"]);
+        copy(&unrelated, &backup).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let conflicting = std::fs::read(&backup).unwrap();
+
+        let opened = Log::open_upgrading(&path, &mut |_, _| panic!("upgrade ran"));
+        assert!(matches!(opened, Err(Error::Upgrade { from: 17, .. })));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(std::fs::read(&backup).unwrap(), conflicting);
+    }
+
+    #[test]
+    fn a_hard_link_is_not_a_journal_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.db");
+        let backup = dir.path().join("journal.db.v17");
+        version_17(&path, None, &[b"one"]);
+        std::fs::hard_link(&path, &backup).unwrap();
+
+        let opened = Log::open_upgrading(&path, &mut |_, _| panic!("upgrade ran"));
+        assert!(matches!(opened, Err(Error::Upgrade { from: 17, .. })));
+        assert_eq!(inspect(&path).unwrap(), Some(17));
+    }
+
+    #[test]
+    fn a_stamp_in_an_empty_database_is_respected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.db");
+        let version = VERSION + 1;
+        let db = Connection::open(&path).unwrap();
+        db.pragma_update(None, "user_version", version).unwrap();
+        drop(db);
+        let original = std::fs::read(&path).unwrap();
+
+        assert!(matches!(inspect(&path), Err(Error::Version { found, .. }) if found == version));
+        assert!(matches!(Log::open(&path), Err(Error::Version { found, .. }) if found == version));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_backup_uses_the_exact_unix_path() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join(std::ffi::OsStr::from_bytes(b"state-\xff"));
+        let lossy = dir.path().join("state-\u{fffd}");
+        std::fs::create_dir(&state).unwrap();
+        std::fs::create_dir(&lossy).unwrap();
+        let path = state.join("journal.db");
+        version_17(&path, Some(b"value"), &[b"record"]);
+        Log::open_upgrading(&path, &mut |_, held| Ok(held)).unwrap();
+        let backup = state.join("journal.db.v17");
+        assert_eq!(inspect(&backup).unwrap(), Some(17));
+        assert_eq!(std::fs::read_dir(lossy).unwrap().count(), 0);
     }
 
     #[test]

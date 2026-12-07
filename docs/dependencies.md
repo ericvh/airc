@@ -28,7 +28,8 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `schemars` 1 | `airc-daemon`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
 | `rusqlite` 0.43 (`bundled`) | `airc-store` | Daemon and mailbox checkpoints, durable appends, and compaction | The journal file format: header, length and payload checks, cutting off an interrupted record |
 | `zstd` 0.14 | `airc-store` | Compression of the checkpoint's replica state | Nothing; the state was stored uncompressed |
-| `tempfile` 3 | `airc-daemon`, `airc-cli` | Atomic state replacement and attachment downloads that leave existing files intact | Hand-written temporary names and renames |
+| `tempfile` 3 | `airc-daemon`, `airc-cli`, `airc-store` | Atomic state replacement, attachment downloads, and journal backup staging | Hand-written temporary names and renames |
+| `same-file` 1 | `airc-store` | Check that a journal upgrade backup has an independent file identity | Platform-specific file identity checks |
 | `serde_yaml_ng` 0.10 | `airc-daemon` | Read and write the YAML settings files `daemon.yaml` and `gui.yaml` | Nothing; new settings files |
 | `etcetera` 0.11 | `airc-daemon` | Default state and settings directories by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
 | `secrecy` 0.10 | `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
