@@ -226,17 +226,23 @@ pub(crate) struct Row {
     quote: Option<Quote>,
 }
 
-/// The original a forward names, set in a box under the comment.
+/// The original a forward names, set in a box under the comment: a line
+/// that says whose it is and where it was written, then its text.
 struct Quote {
-    galley: Arc<Galley>,
+    heading: Arc<Galley>,
+    body: Option<Arc<Galley>>,
     /// The original, when it can be opened.
     target: Option<crate::forward::Key>,
 }
 
 impl Quote {
-    /// Space between the comment and the box, and inside the box.
+    /// Space between the comment and the box, inside the box, and between
+    /// the heading and the text.
     const GAP: f32 = 6.0;
-    const PAD: f32 = 8.0;
+    const PAD: f32 = 10.0;
+    const LINE: f32 = 4.0;
+    /// Most lines of the original's text shown.
+    const ROWS: usize = 6;
 
     fn layout(
         ui: &Ui,
@@ -247,50 +253,79 @@ impl Quote {
         use crate::forward::Original;
         let key = (original.channel.clone(), original.message.clone());
         let known = crate::forward::get(ui.ctx(), &key).unwrap_or(Original::Loading);
-        let mut job = egui::text::LayoutJob::default();
-        let heading = egui::TextFormat {
-            font_id: FontId::new(typography.label_size(), theme::bold_family()),
-            color: TEXT,
+        let inner = (width - 2.0 * Self::PAD - 3.0).max(40.0);
+        let size = typography.label_size();
+        let muted = egui::TextFormat {
+            font_id: FontId::proportional(size),
+            color: MUTED,
             ..Default::default()
         };
-        let note = typography.event(MUTED);
-        let target = match &known {
+        let mut heading = egui::text::LayoutJob::default();
+        heading.wrap.max_width = inner;
+        heading.wrap.max_rows = 1;
+        let (body, target) = match &known {
             Original::Held {
                 author,
                 location,
+                timestamp_ms,
                 text,
             } => {
-                job.append(&literal(author, false), 0.0, heading);
-                job.append(&format!(" in {}\n", literal(location, false)), 0.0, note);
-                // The original's text, cut to a few lines.
-                let lines: Vec<&str> = text.lines().take(4).collect();
-                let mut shown = lines.join("\n");
-                if shown.chars().count() > 600 {
-                    shown = shown.chars().take(600).collect::<String>() + "…";
-                } else if text.lines().count() > lines.len() {
-                    shown.push('…');
-                }
-                identifiers::append(&mut job, &literal(&shown, true), &typography.body(TEXT));
-                Some(key)
+                heading.append(
+                    &literal(author, false),
+                    0.0,
+                    egui::TextFormat {
+                        font_id: FontId::new(size, theme::bold_family()),
+                        color: TEXT,
+                        ..Default::default()
+                    },
+                );
+                let when = theme::timestamp(*timestamp_ms).map_or_else(String::new, |at| {
+                    at.to_zoned_datetime(TimeZone::system())
+                        .strftime("%b %d, %H:%M")
+                        .to_string()
+                });
+                heading.append(
+                    &format!("  {}  ·  {when}", literal(location, false)),
+                    0.0,
+                    muted.clone(),
+                );
+                let (mut job, _) = crate::markdown::layout_addressed(text, inner, typography, &[]);
+                job.wrap.max_rows = Self::ROWS;
+                (Some(ui.painter().layout_job(job)), Some(key))
             }
             Original::Loading => {
-                job.append("Loading the forwarded message…", 0.0, note);
-                None
+                heading.append("Loading the forwarded message…", 0.0, muted);
+                (None, None)
             }
             Original::Unreadable => {
-                job.append("Forwarded from a conversation you cannot read", 0.0, note);
-                None
+                heading.append("Forwarded from a conversation you cannot read", 0.0, muted);
+                (None, None)
             }
         };
-        job.wrap.max_width = (width - 2.0 * Self::PAD - 3.0).max(40.0);
         Self {
-            galley: ui.painter().layout_job(job),
+            heading: ui.painter().layout_job(heading),
+            body,
             target,
         }
     }
 
+    fn content_height(&self) -> f32 {
+        self.heading.size().y
+            + self
+                .body
+                .as_ref()
+                .map_or(0.0, |body| Self::LINE + body.size().y)
+    }
+
+    fn content_width(&self) -> f32 {
+        self.heading
+            .size()
+            .x
+            .max(self.body.as_ref().map_or(0.0, |body| body.size().x))
+    }
+
     fn height(&self) -> f32 {
-        Self::GAP + self.galley.size().y + 2.0 * Self::PAD
+        Self::GAP + self.content_height() + 2.0 * Self::PAD
     }
 
     /// Paints the box with its top-left at `at`, `width` wide. True when
@@ -299,8 +334,8 @@ impl Quote {
         let frame = Rect::from_min_size(
             pos2(at.x, at.y + Self::GAP),
             vec2(
-                width.min(self.galley.size().x + 2.0 * Self::PAD + 3.0),
-                self.galley.size().y + 2.0 * Self::PAD,
+                width.min(self.content_width() + 2.0 * Self::PAD + 3.0),
+                self.content_height() + 2.0 * Self::PAD,
             ),
         );
         let response = ui.interact(frame, id, egui::Sense::click());
@@ -325,11 +360,15 @@ impl Quote {
             },
             ACCENT,
         );
-        ui.painter().galley(
-            frame.min + vec2(Self::PAD + 3.0, Self::PAD),
-            self.galley.clone(),
-            TEXT,
-        );
+        let text = frame.min + vec2(Self::PAD + 3.0, Self::PAD);
+        ui.painter().galley(text, self.heading.clone(), TEXT);
+        if let Some(body) = &self.body {
+            ui.painter().galley(
+                text + vec2(0.0, self.heading.size().y + Self::LINE),
+                body.clone(),
+                TEXT,
+            );
+        }
         if self.target.is_none() {
             return false;
         }
@@ -1382,9 +1421,14 @@ mod tests {
                     &TimeZone::UTC,
                 );
                 let quote = row.quote.as_ref().unwrap();
+                let body = quote
+                    .body
+                    .as_ref()
+                    .map(|body| format!("\n{}", body.text()))
+                    .unwrap_or_default();
                 out = Some((
                     row.height,
-                    quote.galley.text().to_owned(),
+                    format!("{}{body}", quote.heading.text()),
                     quote.target.clone(),
                 ));
             });
@@ -1403,12 +1447,20 @@ mod tests {
             key.clone(),
             Original::Held {
                 author: "Bob".into(),
-                location: "secret".into(),
-                text: "the plan\nin three lines\nof text".into(),
+                location: "#secret".into(),
+                timestamp_ms: 0,
+                text: "the **plan**\n\nin two paragraphs".into(),
             },
         );
         let (held_height, text, target) = layout(&ctx);
-        assert_eq!(text, "Bob in secret\nthe plan\nin three lines\nof text");
+        // The heading names author, conversation, and time; the text is
+        // Markdown as rendered, without its markers.
+        assert!(text.starts_with("Bob  #secret  ·  "), "{text}");
+        assert!(
+            text.contains("\nthe plan") && text.contains("in two paragraphs"),
+            "{text}"
+        );
+        assert!(!text.contains("**"));
         assert_eq!(target, Some(key.clone()));
         assert!(held_height > loading_height);
 

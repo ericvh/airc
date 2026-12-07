@@ -787,7 +787,13 @@ impl Chat {
                                         .channels
                                         .iter()
                                         .find(|channel| channel.channel == key.0)
-                                        .map(panels::title)
+                                        .map(|channel| {
+                                            if channel.kind == "group" {
+                                                format!("#{}", panels::title(channel))
+                                            } else {
+                                                panels::title(channel)
+                                            }
+                                        })
                                 })
                             })
                             .unwrap_or_else(|| short(&key.0).to_owned());
@@ -799,6 +805,7 @@ impl Chat {
                                 .cloned()
                                 .unwrap_or_else(|| short(&message.author).to_owned()),
                             location,
+                            timestamp_ms: message.timestamp_ms,
                             text: message.text,
                         }
                     }

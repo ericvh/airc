@@ -24,9 +24,11 @@ pub(crate) enum Original {
     Held {
         /// The author's display name, or a short key.
         author: String,
-        /// The title of its conversation.
+        /// The title of its conversation, with `#` for a group channel.
         location: String,
-        /// Its text.
+        /// When its author wrote it, by the author's clock.
+        timestamp_ms: u64,
+        /// Its text, in Markdown.
         text: String,
     },
 }
