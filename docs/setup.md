@@ -109,10 +109,11 @@ the creator is one.
 | Expires after | A period from now | 1 hour |
 | Can be used | Number of identities it admits | Once |
 
-**Generate invitation** shows the token. **Copy invitation** puts the full
-`invite:…` token on the clipboard.
+**Generate invitation** shows the start of the token, how many participants
+it admits, and when it expires. **Copy invitation** puts the full `invite:…`
+token on the clipboard.
 
-![The Invitation ready dialog with the Copy invitation button](images/setup-invitation-ready.jpg)
+![The Invitation ready dialog with the token, what it admits, when it expires, and the Copy invitation button](images/setup-invitation-ready.jpg)
 
 Send the token to Sam over a private channel you already trust. Anyone who
 holds it can join until it is used up or expires. Maya's daemon must be

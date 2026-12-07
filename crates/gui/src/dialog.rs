@@ -3,7 +3,7 @@ use egui::{Align, Context, Frame, Id, Layout, Modal, RichText, ScrollArea, TextE
 
 use crate::daemon::Stream;
 use crate::message::Details;
-use crate::theme::{self, ERROR, MUTED, caption, primary, short, time};
+use crate::theme::{self, ERROR, caption, primary, time};
 
 pub(crate) struct Dialog {
     pub content: Content,
@@ -247,6 +247,30 @@ impl Dialog {
                     .inner
                 })
                 .inner
+            } else if let Content::Invitation(invite) = &self.content {
+                let id = egui::Id::unique("invitation-copied");
+                let now = ui.input(|input| input.time);
+                let copied = ui
+                    .data(|data| data.get_temp::<f64>(id))
+                    .is_some_and(|at| now - at < 2.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let label = if copied { "Copied" } else { "Copy invitation" };
+                        if ui.add_sized([132.0, 28.0], primary(label)).clicked() {
+                            ui.ctx().copy_text(invite.invite.clone());
+                            ui.data_mut(|data| data.insert_temp(id, now));
+                        }
+                        if copied {
+                            ui.ctx()
+                                .request_repaint_after(std::time::Duration::from_millis(250));
+                        }
+                        ui.add_sized([65.0, 28.0], egui::Button::new("Done"))
+                            .clicked()
+                            .then_some(DialogAction::Close)
+                    })
+                    .inner
+                })
+                .inner
             } else {
                 ui.button("Done").clicked().then_some(DialogAction::Close)
             }
@@ -371,12 +395,40 @@ impl Dialog {
                 )
             }
             Content::Invitation(invite) => {
+                ui.label(
+                    "Send this invitation to the people you are inviting. Whoever holds it \
+                     can join, so send it privately.",
+                );
+                ui.add_space(8.0);
+                // The token on one line, cut with an ellipsis, in a box of
+                // its own.
+                egui::Frame::new()
+                    .fill(theme::BACKGROUND)
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let token = theme::single_line(
+                            ui,
+                            &invite.invite,
+                            egui::FontId::monospace(crate::typography::monospaced(14.0)),
+                            theme::TEXT,
+                            ui.available_width(),
+                        );
+                        ui.label(token);
+                    });
+                ui.add_space(6.0);
                 ui.label(caption(format!(
-                    "{} use(s) · expires {} · keep this token private",
-                    invite.uses,
+                    "Admits {} · expires {}",
+                    if invite.uses == 1 {
+                        "one participant".to_owned()
+                    } else {
+                        format!("{} participants", invite.uses)
+                    },
                     time(invite.expires_ms, "%d %b %H:%M UTC")
                 )));
-                token_value(ui, "Copy invitation", &invite.invite);
+                ui.add_space(8.0);
                 return None;
             }
             Content::NewDirect { contact, text } => {
@@ -572,13 +624,6 @@ fn multiline(ui: &mut Ui, value: &mut String, hint: &str) -> egui::Response {
             .desired_rows(3)
             .desired_width(f32::INFINITY),
     )
-}
-
-fn token_value(ui: &mut Ui, label: &str, token: &str) {
-    ui.label(RichText::new(short(token)).monospace().color(MUTED));
-    if ui.button(label).clicked() {
-        ui.ctx().copy_text(token.to_owned());
-    }
 }
 
 pub(crate) struct Retry<T = Request> {

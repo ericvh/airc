@@ -330,7 +330,6 @@ Found on 2026-12-07 while driving the desktop client through the setup in [setup
 
 | Defect | Observed | Where |
 |---|---|---|
-| Invitation preview carries no information | **Invitation ready** shows `invite:000120`: `short()` keeps 13 characters for every kind but `msg:` and `ch:`, so only six hexadecimal digits follow `invite:`, a prefix that every invitation of the classic suite shares | `crates/gui/src/theme.rs`, `short`; used by `token_value` in `dialog.rs` |
 | Grant entries name the key, not the member | "granted writer with new history to `0001:…`" shows the full identity key after the member's card has arrived and their messages show their display name | GUI timeline, membership entries |
 | Unread count grows on the open channel | Entries arriving while the window is in the background raise the open channel's badge (11 in the test); it clears when the window comes to the front. Whether a background window should advance the read cursor is undecided; the badge on the open channel reads as unread either way | GUI read cursor |
 | **Channel actions** does not open by accessibility | `AXPress` on the **⋯** button has no effect; a pointer click opens the menu. Other buttons and the composer respond to `AXPress`. The button is drawn only on hover (`reveal`) | `crates/gui/src/app.rs`, `Icon::More.menu` |
