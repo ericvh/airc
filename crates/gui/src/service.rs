@@ -13,7 +13,7 @@ use airc_daemon::api;
 use airc_daemon::settings::Daemon;
 use airc_daemon::state::Paths;
 use airc_net::iroh::Relays;
-use egui::{Context, Frame, Id, Margin, Modal, RichText, TextEdit, Ui};
+use egui::{Context, Frame, Id, Margin, Modal, RichText, ScrollArea, TextEdit, Ui};
 use serde::Deserialize;
 
 use crate::icons::Icon;
@@ -28,7 +28,8 @@ pub(crate) use connections::Choices;
 
 use command::{explicit, invoke, perform, prepare, tool};
 
-const WIDTH: f32 = 470.0;
+const WIDTH: f32 = 648.0;
+const WINDOW_MARGIN: f32 = 18.0;
 const TABS: f32 = 30.0;
 /// Width of the names in the list of facts.
 const NAMES: f32 = 118.0;
@@ -49,7 +50,7 @@ pub(crate) enum PaneAction {
     AddDirectPeer(String),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Tab {
     Status,
     Network,
@@ -252,6 +253,7 @@ pub(crate) struct DaemonPane {
     /// The `airc` command, when one was found.
     tool: Option<PathBuf>,
     tab: Tab,
+    connection_tab: connections::ConnectionTab,
     directory: String,
     peer_address: String,
     remote: Option<String>,
@@ -292,6 +294,7 @@ impl DaemonPane {
             paths: paths.clone(),
             tool: remote.is_none().then(tool).flatten(),
             tab: Tab::Status,
+            connection_tab: connections::ConnectionTab::Local,
             directory: String::new(),
             peer_address: String::new(),
             remote: remote.map(str::to_owned),
@@ -391,42 +394,26 @@ impl DaemonPane {
                 .corner_radius(14),
         );
         let result = modal.show(ctx, |ui| {
-            ui.set_width(WIDTH.min(ctx.content_rect().width() - 48.0));
+            let bounds = ctx.content_rect();
+            ui.set_width(WIDTH.min(bounds.width() - 2.0 * WINDOW_MARGIN));
             ui.spacing_mut().item_spacing.y = 0.0;
-            self.header(ui, status);
+            let top = ui.cursor().top();
+            let close = self.header(ui, status);
             self.tabs(ui);
+            if self.tab == Tab::Connections {
+                self.connection_header(ui, status);
+            }
+            let bottom = top + bounds.height() - 2.0 * WINDOW_MARGIN - 14.0;
             Frame::new()
-                .inner_margin(Margin::symmetric(22, 16))
+                .inner_margin(Margin::symmetric(20, 14))
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 7.0;
-                    if let Some(error) = &self.error {
-                        failure(ui, error);
-                        ui.add_space(6.0);
-                    } else if let Some(notice) = self.busy.or(self.notice.as_deref()) {
-                        ui.label(RichText::new(notice).color(ACCENT));
-                        ui.add_space(6.0);
-                    }
-                    let section = match self.tab {
-                        Tab::Status => {
-                            if let Some(remote) = &self.remote {
-                                fact(ui, "SSH connection", &literal(remote, false));
-                                if let Some(status) = status {
-                                    fact(ui, "Identity", theme::short(&status.identity));
-                                    fact(ui, "Peers connected", &status.connected.to_string());
-                                    fact(ui, "Channels", &status.channels.to_string());
-                                } else {
-                                    ui.label(caption("Open Connections to reconnect over SSH."));
-                                }
-                                None
-                            } else {
-                                self.status(ui, status)
-                            }
-                        }
-                        Tab::Network => self.network(ui, status.is_some()),
-                        Tab::Connections => self.connections(ui, status, &choices),
-                    };
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let section = self.body(ui, status, &choices, bottom);
                     action = section.or(action.take());
                 });
+            if close {
+                action = Some(PaneAction::Close);
+            }
         });
         let close = !busy
             && result.is_top_modal
@@ -438,8 +425,41 @@ impl DaemonPane {
         action
     }
 
-    fn header(&self, ui: &mut Ui, status: Option<&api::Status>) {
-        // The header's own fill follows the window's round top corners.
+    fn body(
+        &mut self,
+        ui: &mut Ui,
+        status: Option<&api::Status>,
+        choices: &Choices<'_>,
+        bottom: f32,
+    ) -> Option<PaneAction> {
+        if let Some(error) = &self.error {
+            failure(ui, error);
+        } else if let Some(notice) = self.busy.or(self.notice.as_deref()) {
+            ui.label(RichText::new(notice).color(ACCENT));
+        }
+        match self.tab {
+            Tab::Status => {
+                if let Some(remote) = &self.remote {
+                    fact(ui, "SSH connection", &literal(remote, false));
+                    if let Some(status) = status {
+                        fact(ui, "Identity", theme::short(&status.identity));
+                        fact(ui, "Process", &status.pid.to_string());
+                        fact(ui, "Peers connected", &status.connected.to_string());
+                        fact(ui, "Channels", &status.channels.to_string());
+                    } else {
+                        ui.label(caption("Open Connections to reconnect over SSH."));
+                    }
+                    None
+                } else {
+                    self.status(ui, status)
+                }
+            }
+            Tab::Network => self.network(ui, status.is_some()),
+            Tab::Connections => self.connections(ui, status, choices, bottom),
+        }
+    }
+
+    fn header(&self, ui: &mut Ui, status: Option<&api::Status>) -> bool {
         Frame::new()
             .fill(theme::TOOLBAR)
             .corner_radius(egui::CornerRadius {
@@ -449,10 +469,10 @@ impl DaemonPane {
                 se: 0,
             })
             .inner_margin(Margin {
-                left: 22,
-                right: 22,
-                top: 16,
-                bottom: 12,
+                left: 20,
+                right: 12,
+                top: 11,
+                bottom: 6,
             })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -460,24 +480,36 @@ impl DaemonPane {
                     ui.label(
                         RichText::new("Daemon")
                             .family(theme::bold_family())
-                            .size(17.0)
+                            .size(18.0)
                             .color(TEXT),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        match status {
-                            Some(status) => {
-                                ui.label(
-                                    RichText::new(format!("Connected · process {}", status.pid))
-                                        .color(ACCENT),
-                                );
-                            }
-                            None => {
-                                ui.label(RichText::new("Offline").color(WARNING));
-                            }
-                        }
-                    });
-                });
-            });
+                        let close = ui
+                            .add_enabled_ui(self.busy.is_none(), |ui| {
+                                Icon::Close
+                                    .button(
+                                        ui,
+                                        Id::unique("close-daemon"),
+                                        "Close daemon",
+                                        true,
+                                        false,
+                                    )
+                                    .clicked()
+                            })
+                            .inner;
+                        let (label, color) = if status.is_some() {
+                            ("Connected", ACCENT)
+                        } else {
+                            ("Offline", WARNING)
+                        };
+                        ui.label(RichText::new(label).small().color(color));
+                        close
+                    })
+                    .inner
+                })
+                .inner
+            })
+            .inner
     }
 
     fn tabs(&mut self, ui: &mut Ui) {
@@ -516,6 +548,7 @@ impl DaemonPane {
             return self.setup(ui);
         }
         if let Some(status) = status {
+            fact(ui, "Process", &status.pid.to_string());
             fact(ui, "Peers connected", &status.connected.to_string());
             fact(ui, "Channels", &status.channels.to_string());
             let relays = if status.relays.is_empty() {
@@ -710,59 +743,26 @@ impl DaemonPane {
 
     fn network(&mut self, ui: &mut Ui, online: bool) -> Option<PaneAction> {
         ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 5.0;
-            logicraft_ui::Property::settings("Relays")
-                .hover("Relays carry traffic to peers that no direct path reaches.")
-                .segments(
-                    ui,
-                    &mut self.network.relays,
-                    &[
-                        (RelayChoice::Public, "Public", ""),
-                        (RelayChoice::None, "None", ""),
-                        (RelayChoice::Custom, "Custom", ""),
-                    ],
-                );
-            if self.network.relays == RelayChoice::Custom {
-                ui.add(
-                    TextEdit::multiline(&mut self.network.custom)
-                        .hint_text("https://relay.example, one URL a line")
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY),
-                );
-            }
-            logicraft_ui::Property::settings("Direct paths")
-                .hover("When off, all traffic passes through relays.")
-                .toggle(ui, &mut self.network.direct);
-            logicraft_ui::Property::settings("Local discovery")
-                .hover("Advertises this endpoint's addresses on the local network.")
-                .toggle(ui, &mut self.network.discover_lan);
-            logicraft_ui::Property::settings("Share peers")
-                .hover(
-                    "Gives the addresses of saved peers to any endpoint that connects and \
-                     asks.",
-                )
-                .toggle(ui, &mut self.network.share_known_peers);
+            ui.spacing_mut().item_spacing.x = 22.0;
+            ui.columns(2, |columns| {
+                self.traffic_paths(&mut columns[0]);
+                self.peer_discovery(&mut columns[1]);
+            });
         });
-        ui.add_space(6.0);
-        label(ui, "DNS discovery zone");
-        ui.add(
-            TextEdit::singleline(&mut self.network.dns_discovery)
-                .hint_text("None")
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(6.0);
-        ui.label(caption(format!(
-            "Written to {}. The daemon reads it when it starts. An option given when the \
-             daemon or its service was started takes precedence.",
-            self.paths.settings().display()
-        )));
+        ui.separator();
+        ui.label(caption(
+            "Changes apply on restart. Launch options take precedence.",
+        ))
+        .on_hover_text(self.paths.settings().display().to_string());
         let mut action = None;
-        ui.add_space(10.0);
         ui.horizontal(|ui| {
             let changed = self.network != self.saved;
             let managed = self.service.as_ref().is_some_and(|service| service.running);
             if ui
-                .add_enabled(changed && self.busy.is_none(), egui::Button::new("Save"))
+                .add_enabled(
+                    changed && self.busy.is_none(),
+                    theme::primary("Save changes"),
+                )
                 .clicked()
             {
                 let daemon = self.network.daemon();
@@ -806,6 +806,58 @@ impl DaemonPane {
             }
         });
         action
+    }
+
+    fn traffic_paths(&mut self, ui: &mut Ui) {
+        label(ui, "Traffic paths");
+        ui.label(caption("Relays"))
+            .on_hover_text("Relays carry traffic to peers that no direct path reaches.");
+        logicraft_ui::segments_sized(
+            ui,
+            TABS,
+            &mut self.network.relays,
+            &[
+                (RelayChoice::Public, "Public", ""),
+                (RelayChoice::None, "None", ""),
+                (RelayChoice::Custom, "Custom", ""),
+            ],
+        );
+        if self.network.relays == RelayChoice::Custom {
+            let relays = ui.label(caption("Relay URLs"));
+            ScrollArea::vertical()
+                .id_salt("custom-relay-urls")
+                .max_height(72.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add(
+                        TextEdit::multiline(&mut self.network.custom)
+                            .hint_text("One https:// URL per line")
+                            .desired_rows(2)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(relays.id);
+                });
+        }
+        ui.checkbox(&mut self.network.direct, "Use direct paths")
+            .on_hover_text("When off, all traffic passes through relays.");
+    }
+
+    fn peer_discovery(&mut self, ui: &mut Ui) {
+        label(ui, "Peer discovery");
+        ui.checkbox(&mut self.network.discover_lan, "Discover peers on LAN")
+            .on_hover_text("Advertises this endpoint's addresses on the local network.");
+        ui.checkbox(
+            &mut self.network.share_known_peers,
+            "Share saved peer addresses",
+        )
+        .on_hover_text("Any endpoint that connects can ask for these addresses.");
+        let dns = ui.label(caption("DNS discovery zone"));
+        ui.add(
+            TextEdit::singleline(&mut self.network.dns_discovery)
+                .hint_text("No DNS zone")
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(dns.id);
     }
 }
 

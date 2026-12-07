@@ -179,16 +179,29 @@ pub fn update<T: DeserializeOwned + Default + Serialize>(
     upgrades: &[Upgrade],
     edit: impl FnOnce(&mut T),
 ) -> Result<(), Error> {
+    edit_settings(path, version, upgrades, |settings| {
+        edit(settings);
+        Ok(())
+    })
+    .map(drop)
+}
+
+fn edit_settings<T: DeserializeOwned + Default + Serialize>(
+    path: &Path,
+    version: u32,
+    upgrades: &[Upgrade],
+    edit: impl FnOnce(&mut T) -> Result<(), &'static str>,
+) -> Result<T, Error> {
     let _lock = write_lock(path)?;
     let file = read(path, version, upgrades)?;
     let mut settings: T = decode(path, file.as_ref(), version, upgrades)?;
     let previous = encode(path, &settings)?;
-    edit(&mut settings);
+    edit(&mut settings).map_err(|reason| refused(path, reason))?;
     let updated = encode(path, &settings)?;
     if updated != previous {
         write(path, version, file, &updated)?;
     }
-    Ok(())
+    Ok(settings)
 }
 
 /// `daemon.yaml`: how the daemon reaches peers. Each key has the meaning of
@@ -260,6 +273,20 @@ impl Daemon {
             ));
         }
         save(&path, Self::VERSION, Self::UPGRADES, self)
+    }
+
+    /// Enables direct paths and disables relays in the saved network settings.
+    pub fn save_direct_only(paths: &Paths) -> Result<Self, Error> {
+        edit_settings(
+            &paths.settings(),
+            Self::VERSION,
+            Self::UPGRADES,
+            |settings: &mut Self| {
+                settings.relays = Relays::Disabled;
+                settings.direct = true;
+                settings.check()
+            },
+        )
     }
 
     /// Why the settings cannot be combined, if they cannot.

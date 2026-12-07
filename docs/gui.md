@@ -399,19 +399,23 @@ holds no `keys.json`.
   `airc` beside the client's executable, else `~/.local/bin/airc`, else the
   first on `$PATH`, `~/.cargo/bin`, `/opt/homebrew/bin`, and
   `/usr/local/bin`.
-- **Connections** shows the current target and identity. **Running on this
-  machine** lists daemons that answer a local status check. Use **Refresh**
+- **Connections** keeps the current target, navigation, and forms visible.
+  The **Local daemons** and **SSH** tables scroll when they outgrow their
+  space. **Local daemons** lists daemons that answer a local status check. Use **Refresh**
   to check again. The launcher directory and recent selections are also
   available. Enter an initialized state directory or use **Choose folder…**
   to connect directly. [Local discovery](daemon.md#local-daemon-discovery)
-- **Direct peers on LAN or VPN** copies the selected daemon's direct address
-  and accepts an address copied from another daemon. **Add direct peer** saves
-  its direct routes on the selected daemon and starts syncing. Change both
-  daemons' network settings to disable relays for direct-only sync. On a local
-  workspace, **Direct-only settings…** selects **None** for relays and enables
-  **Direct paths** in the Network tab. Save the settings and restart the daemon
-  to apply them.
-- On macOS and Linux, **Add SSH connection…** takes a name, an OpenSSH host
+- **Direct peers** exchanges addresses with another daemon on the same LAN
+  or VPN. Use **Copy address** on either daemon, then paste it and choose
+  **Add peer** on the other. This saves the peer's direct routes and starts
+  syncing. **Relay settings** shows the local daemon's saved mode. **Save
+  direct-only mode** enables direct paths and disables relays for that daemon
+  without changing its discovery settings. Apply direct-only mode on both
+  daemons by saving and restarting them. A running macOS login service can
+  be restarted from this page. Launch options can override the saved mode.
+  For an SSH connection, manage relay settings on the remote host.
+- On macOS and Linux, **SSH** shows saved connections. **Add SSH connection…**
+  takes a name, an OpenSSH host
   alias or `user@host`, an absolute remote `daemon.sock` path, and the complete
   AiRC identity key shown by `airc --state-dir DIR daemon status` on the
   remote host. Set up and verify ordinary SSH access first. AiRC uses the
@@ -448,11 +452,11 @@ holds no `keys.json`.
   are kept (the state directory, or the credential store), runs `airc init`
   with them, and then `airc service start`. Keys protected by a passphrase
   are created with the command line only.
-- **Network** edits [`daemon.yaml`](daemon.md#settings): relays, direct
-  paths, local discovery, sharing of known peers, and the DNS discovery
-  zone. Combinations the daemon refuses are refused before the file is
-  written. The daemon reads the file at its next start; **Restart daemon**
-  restarts it as on **Status**.
+- **Network** edits [`daemon.yaml`](daemon.md#settings). **Traffic paths**
+  groups relays and direct IP paths. **Peer discovery** groups local
+  discovery, sharing of known peers, and the DNS discovery zone. **Save
+  changes** validates the settings before writing the file. The daemon reads
+  the file at its next start. **Restart daemon** restarts it as on **Status**.
 - Outside macOS there is no service: the window shows information, creates
   the identity, and edits the settings. The daemon is started with
   `airc daemon run`.
