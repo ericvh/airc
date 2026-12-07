@@ -62,5 +62,5 @@ The automated test `crates/node/tests/iroh.rs` runs two nodes through an in-proc
 | 2026-12-07 | macOS and Debian on VPN-routed subnets with `--no-relay`, each hosting in turn | Both ends verified the signed receipt chain at `8bb381c` |
 | 2026-12-07 | Two Debian peers on VPN-routed subnets with `--no-relay` and `--relay-only` | Both receipt-chain tests passed at `8bb381c`. The relay-only run used `euc1-1.relay.n0.iroh.link` |
 | 2026-12-07 | Two Debian peers with `--loopback` on both ends and default relays | Both ends passed through the public relay while the direct listeners were confined to their own hosts |
-| 2026-12-07 | macOS and remote Debian with unmodified daemon settings | Inconclusive. The test's SSH command timed out before it returned a result |
+| 2026-12-07 | macOS and remote Debian across the VPN with default daemon settings | Both peers passed the signed receipt-chain test |
 | | Two networks without a direct route between peers | Pending rehearsal without inter-site routing |
