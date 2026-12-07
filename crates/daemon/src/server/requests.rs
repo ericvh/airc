@@ -211,7 +211,7 @@ impl Shared {
         let (connected, channels, version_notices) = if let Some(sub) = &sub {
             (0, usize::from(sub.member), Vec::new())
         } else {
-            let notices = super::peers::version_notices(&core)
+            let notices = super::peers::version_notices(core)
                 .map(|(_, notice)| notice)
                 .collect();
             (
