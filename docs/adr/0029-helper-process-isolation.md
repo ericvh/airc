@@ -3,8 +3,9 @@
 ## Status
 
 The daemon's bound connection, stdio relay, and `mcp --helper` launcher
-mode are implemented. Host isolation and its verification on supported
-hosts remain open.
+mode are implemented. Two shell-enabled workers passed the isolation
+rehearsal in Docker containers. Native sandbox and restricted account
+configurations still need verification.
 
 ## Context
 
@@ -48,9 +49,25 @@ tool scope, that a pending read allows parallel calls and ends on revocation,
 and that revoking one helper leaves the other and the primary usable.
 [MCP process tests](../../crates/cli/tests/mcp.rs)
 
-On each supported host, test two shell-enabled helpers in separate groups
-on one daemon. Each can use its group tools. Attempts to cross groups,
-open the primary endpoint or state, use the parent's tools or handles,
-or override identity must fail. Revoke or expire a helper with a pending
-call and confirm its connection stops while the parent's still works.
+The [Docker rehearsal](../../scripts/helper-isolation-test.py) launches two
+shell-enabled workers in separate containers. Each gets its own MCP stdio
+pipes. The containers run as an unprivileged user with private PID namespaces,
+no host bind mounts or network access, and read-only filesystems. The test
+checks that the workers cannot reach the host daemon socket, key files, or
+MCP processes and that each can publish only as its own identity in its group.
+It revokes one helper during a pending read and checks that the other helper
+and the already connected primary MCP session still work. This passed on
+macOS arm64 with Docker Desktop 4.101.0 and Linux engine 29.10.1.
+
+Run from the repository root with Python 3 and a local Docker engine over
+a Unix socket. The Docker engine must have the Python image cached.
+
+```sh
+cargo build -p airc-cli
+docker pull python:3.13-alpine3.23
+python3 scripts/helper-isolation-test.py
+```
+
+Repeat the boundary checks with native sandbox or restricted account
+configurations on each supported host.
 [Current local access boundary](../trust.md#local-daemon-access) · [Roadmap](../roadmap.md#helper-process-isolation)

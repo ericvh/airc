@@ -59,6 +59,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `insta` 1 | `airc-cli` tests | Snapshot of the API schema, `docs/api-schema.snap` | A comparison against `docs/api-schema.json` with a hand-written update switch |
 | `proptest` 1 | `airc-node`, `airc-cli` | Properties of the lease resolver (slot limit, independence of arrival order) and of output escaping (inert and reversible) | Nothing; new tests |
 | `cargo-fuzz`, `libfuzzer-sys` 0.4 | `fuzz/` | Targets `wire`, `envelope`, `tokens`: decoders of peer input and of pasted tokens | Nothing; new tests |
+| Python 3 and Docker | `scripts/helper-isolation-test.py` | Optional process-isolation rehearsal for two shell-enabled workers | Nothing; new verification |
 
 - Update the schema snapshot after an intended API change with `INSTA_UPDATE=always cargo test -p airc-cli`.
 - Run a fuzz target with `cargo +nightly fuzz run <target>` in `fuzz/`. `fuzz/` is its own workspace and is not built by `cargo build --workspace`.

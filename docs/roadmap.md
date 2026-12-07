@@ -42,7 +42,9 @@ Store and wire changes follow the [upgrade policy](adr/0017-versioned-upgrades.m
 
 The shared daemon supports connections bound to a single helper. Process
 tests cover those connections through the stdio relay and `mcp --helper`.
-Pair the launcher with host isolation and verify access restrictions on
+A Docker rehearsal with shell-enabled workers verified the host access
+restrictions and independent revocation on one daemon. Verify those
+restrictions with native sandbox or restricted account configurations on
 each supported host.
 [Isolation design and exit tests](adr/0029-helper-process-isolation.md) · [Current sub-identities](adr/0014-channel-scoped-sub-identities.md)
 
