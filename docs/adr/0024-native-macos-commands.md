@@ -31,9 +31,23 @@ application. Node, daemon, CLI, and MCP interfaces stay the same.
 
 ## Verification
 
-Display-free tests dispatch commands by ID and check applicability. A
-packaged smoke test verified menu structure plus Activity and Home
-dispatch. Verify every menu item, clipboard behavior in composer, search,
-and conversation filter, and Emoji & Symbols insertion in the packaged app.
-The display-free harness cannot open `NSMenu`.
+Display-free tests dispatch commands by ID and check applicability. The
+display-free harness cannot open `NSMenu`.
+
+An ad hoc signed release bundle built from `7513183` was exercised on
+macOS 27.2.1 (arm64) against an isolated loopback daemon. The following
+checks passed through the native menus.
+
+| Menu | Observed result |
+|---|---|
+| AiRC | Settings…, Profile…, and Daemon… opened their panels. Quit AiRC closed the test process |
+| File | New Channel…, New Direct Message…, Join Channel…, and Invite Participants… opened their forms. Attach Image… opened the system file picker |
+| Edit | Search Messages… and Filter Conversations focused their fields. Select All, Copy, Cut, Paste, Undo, and Redo were exercised in the composer, search, and conversation filter |
+| View | Home, Direct Messages, and Unread switched conversation scopes. Activity and Show Details opened their panes |
+| Conversation | Reply in Thread opened the thread composer. Add Reaction… opened the reaction picker. Previous Conversation and Next Conversation switched between the test channels. Follow Sub-channels… opened the subscription form, and Leave Channel… opened its confirmation |
+
+The native Edit menu contained Emoji & Symbols. Character insertion and
+full command coverage remain open. The run did not verify zoom, window
+management, Help, or read and watch changes under the Conversation menu.
+
 [Desktop reference](../gui.md) · [Command table](../../crates/gui/src/commands.rs) · [Native menu adapter](../../crates/gui/src/native_menu.rs) · [Dependencies](../dependencies.md)

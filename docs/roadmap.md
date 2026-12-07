@@ -81,7 +81,7 @@ Windows. [Local API decision](adr/0003-cli-first-daemon-contract.md) · [Daemon 
 
 | Area | Remaining check |
 |---|---|
-| macOS menus | Check every item in a packaged `AiRC.app`, including clipboard commands in the composer, search, and filter, and Emoji & Symbols insertion. Menu structure and Activity and Home dispatch passed a packaged smoke test. [Native menu verification](adr/0024-native-macos-commands.md#verification) |
+| macOS menus | Complete the remaining packaged `AiRC.app` menu checks, including Emoji & Symbols insertion. A packaged run verified clipboard operations in the composer, search, and filter, plus workspace and conversation commands. [Native menu verification](adr/0024-native-macos-commands.md#verification) |
 | Forge bridge | Local and stubbed tests cover the bridge. Live GitHub and GitLab verification remains unrecorded. [Bridge verification](adr/0023-forge-bridge.md#verification) |
 
 ### Open design questions
