@@ -23,77 +23,94 @@ fn is_refused_where_there_is_no_launchd() {
 
 #[cfg(target_os = "macos")]
 mod launchd {
+    use std::io;
     use std::path::{Path, PathBuf};
-    use std::process::{Command, Output, Stdio};
+    use std::process::{Command, ExitStatus, Output, Stdio};
     use std::time::{Duration, Instant};
 
     use serde_json::Value;
 
     use super::Party;
-    use crate::common::WAIT;
+    use crate::common::{
+        WAIT, command_output,
+        process::{spawn_child, wait_for_child},
+    };
 
     /// A party whose service definitions go to a temporary home directory.
     /// Its job is removed from launchd when the test ends.
     struct Serviced {
         party: Party,
         home: tempfile::TempDir,
+        domain: String,
         label: String,
     }
 
     impl Drop for Serviced {
         fn drop(&mut self) {
-            let _ = Command::new("/bin/launchctl")
-                .args(["bootout", &format!("{}/{}", domain(), self.label)])
-                .output();
+            if !self.label.is_empty() {
+                let _ = launchctl_status(&["bootout", &format!("{}/{}", self.domain, self.label)]);
+            }
         }
     }
 
     fn domain() -> String {
-        let uid = Command::new("/usr/bin/id").arg("-u").output().unwrap();
-        format!("gui/{}", String::from_utf8(uid.stdout).unwrap().trim())
+        let mut command = Command::new("/usr/bin/id");
+        command.arg("-u");
+        let uid = command_output(command, None).unwrap();
+        assert!(uid.status.success(), "{uid:?}");
+        let uid: u32 = String::from_utf8(uid.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        format!("gui/{uid}")
     }
 
     /// Whether the process has a login session whose launchd accepts jobs.
-    fn session() -> bool {
-        Command::new("/bin/launchctl")
-            .args(["print", &domain()])
+    fn session(domain: &str) -> bool {
+        launchctl_status(&["print", domain]).is_ok_and(|status| status.success())
+    }
+
+    fn launchctl_status(args: &[&str]) -> io::Result<ExitStatus> {
+        let mut command = Command::new("/bin/launchctl");
+        command
+            .args(args)
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+            .stderr(Stdio::null());
+        wait_for_child(&mut spawn_child(command)?, WAIT)
     }
 
     impl Serviced {
         /// None where no login session exists, as on a headless builder.
         fn new(name: &str) -> Option<Self> {
-            if !session() {
+            let domain = domain();
+            if !session(&domain) {
                 eprintln!("skipped: no login session");
                 return None;
             }
             let mut serviced = Self {
                 party: Party::new(name),
                 home: tempfile::tempdir().unwrap(),
+                domain,
                 label: String::new(),
             };
-            serviced.label = serviced.json(&["service", "info"])["label"]
-                .as_str()
-                .unwrap()
-                .to_owned();
+            let info = serviced.json(&["service", "info"]);
+            let label = info["label"].as_str().unwrap();
+            let suffix = label.strip_prefix("airc.daemon.").unwrap();
+            assert!(suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()));
+            serviced.label = label.to_owned();
             Some(serviced)
         }
 
         fn command(&self, args: &[&str]) -> Command {
             let mut command = self.party.command(args);
-            command
-                .env("HOME", self.home.path())
-                .env_remove("AIRC_PASSPHRASE_FILE")
-                .env_remove("AIRC_LOG")
-                .stdin(Stdio::null());
+            command.env("HOME", self.home.path()).env_remove("AIRC_LOG");
             command
         }
 
         fn run(&self, args: &[&str]) -> Output {
-            self.command(args).output().unwrap()
+            command_output(self.command(args), None).unwrap()
         }
 
         fn raw(&self, args: &[&str]) -> (Value, i32) {
@@ -362,12 +379,9 @@ mod launchd {
 
         let empty = tempfile::tempdir().unwrap();
         let state = empty.path().join("state");
-        let output = service
-            .command(&["--json", "service", "start"])
-            .arg("--state-dir")
-            .arg(&state)
-            .output()
-            .unwrap();
+        let mut command = service.command(&["--json", "service", "start"]);
+        command.arg("--state-dir").arg(&state);
+        let output = command_output(command, None).unwrap();
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(value["error"]["code"], "not_initialized");
         assert_eq!(output.status.code(), Some(1));
@@ -421,11 +435,9 @@ mod launchd {
             (&false.into(), &false.into(), &Value::Null)
         );
 
-        let started = service
-            .command(&["--json", "service", "start", "--no-relay"])
-            .env("AIRC_PASSPHRASE_FILE", &right)
-            .output()
-            .unwrap();
+        let mut command = service.command(&["--json", "service", "start", "--no-relay"]);
+        command.env("AIRC_PASSPHRASE_FILE", &right);
+        let started = command_output(command, None).unwrap();
         assert!(started.status.success(), "{started:?}");
         let definition = std::fs::read_to_string(service.agent()).unwrap();
         assert!(definition.contains(&format!(

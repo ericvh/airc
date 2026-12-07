@@ -2,21 +2,26 @@
 
 use std::fs;
 use std::path::Path;
+use std::process::{Command, Output};
 
-use assert_cmd::Command;
+use assert_cmd::assert::OutputAssertExt;
 use predicates::str::contains;
 use serde_json::{Value, json};
 use toml_edit::DocumentMut;
 
+mod common;
+use common::command_output;
+
 const SKILL: &str = include_str!("../skills/airc-cooperate/SKILL.md");
 
-fn init(project: &Path, host: &str) -> Command {
-    let mut command = assert_cmd::cargo::cargo_bin_cmd!("airc");
+fn init(project: &Path, host: &str, args: &[&str]) -> Output {
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
     command
         .current_dir(project)
         .args([host, "init", "--state-dir"])
-        .arg(project.join("unused-state"));
-    command
+        .arg(project.join("unused-state"))
+        .args(args);
+    command_output(command, None).unwrap()
 }
 
 #[test]
@@ -45,7 +50,7 @@ fn installs_each_host_skill_at_the_checkout_root() {
             result["config_changed"] = json!(false);
         }
 
-        init(&subdirectory, host)
+        init(&subdirectory, host, &[])
             .assert()
             .success()
             .stdout(text)
@@ -54,7 +59,7 @@ fn installs_each_host_skill_at_the_checkout_root() {
         assert!(!subdirectory.join(target).exists());
         assert!(!subdirectory.join("unused-state").exists());
 
-        let rerun = init(&subdirectory, host).arg("--json").output().unwrap();
+        let rerun = init(&subdirectory, host, &["--json"]);
         assert!(rerun.status.success());
         assert!(rerun.stderr.is_empty());
         assert_eq!(
@@ -78,14 +83,12 @@ fn installs_each_host_skill_at_the_checkout_root() {
             assert!(!subdirectory.join(".codex").exists());
         }
         let escaped_path = path.to_str().unwrap().replace('\\', "\\\\");
-        init(&subdirectory, host)
-            .arg("--plain")
+        init(&subdirectory, host, &["--plain"])
             .assert()
             .success()
             .stdout(format!("{escaped_path}\n"))
             .stderr("");
-        init(&subdirectory, host)
-            .arg("--quiet")
+        init(&subdirectory, host, &["--quiet"])
             .assert()
             .success()
             .stdout("")
@@ -98,7 +101,7 @@ fn installs_in_the_current_directory_outside_git_and_preserves_local_edits() {
     let project = tempfile::tempdir().unwrap();
     let root = project.path().canonicalize().unwrap();
     let path = root.join(".agents/skills/airc-cooperate/SKILL.md");
-    let outcome = init(&root, "codex").arg("--json").output().unwrap();
+    let outcome = init(&root, "codex", &["--json"]);
     assert!(outcome.status.success());
     assert!(outcome.stderr.is_empty());
     assert_eq!(
@@ -111,7 +114,7 @@ fn installs_in_the_current_directory_outside_git_and_preserves_local_edits() {
     assert_eq!(fs::read_to_string(&path).unwrap(), SKILL);
 
     fs::write(&path, "local workflow\n").unwrap();
-    let conflict = init(&root, "codex").arg("--json").output().unwrap();
+    let conflict = init(&root, "codex", &["--json"]);
     assert_eq!(conflict.status.code(), Some(1));
     assert!(conflict.stderr.is_empty());
     assert_eq!(
@@ -158,7 +161,7 @@ approval_mode = "prompt"
     // directory found at the location of earlier versions.
     let home = tempfile::tempdir().unwrap();
     let run = || {
-        let mut command = assert_cmd::cargo::cargo_bin_cmd!("airc");
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
         command
             .current_dir(&root)
             .env("HOME", home.path())
@@ -171,7 +174,7 @@ approval_mode = "prompt"
         ] {
             command.env_remove(name);
         }
-        command.output().unwrap()
+        command_output(command, None).unwrap()
     };
     let outcome = run();
     assert!(outcome.status.success());
@@ -228,7 +231,7 @@ fn rejects_incompatible_codex_config_without_replacing_it() {
         fs::create_dir(root.join(".codex")).unwrap();
         let config = root.join(".codex/config.toml");
         fs::write(&config, input).unwrap();
-        let attempt = init(root, "codex").arg("--json").output().unwrap();
+        let attempt = init(root, "codex", &["--json"]);
         assert_eq!(attempt.status.code(), Some(1));
         assert!(attempt.stderr.is_empty());
         let error = serde_json::from_slice::<Value>(&attempt.stdout).unwrap();
@@ -247,7 +250,7 @@ fn refuses_a_skill_directory_outside_the_project() {
     let root = project.path().canonicalize().unwrap();
     let link = root.join(".claude");
     std::os::unix::fs::symlink(outside.path(), &link).unwrap();
-    init(&root, "claude")
+    init(&root, "claude", &[])
         .assert()
         .code(1)
         .stdout("")
@@ -261,8 +264,7 @@ fn refuses_a_skill_directory_outside_the_project() {
 #[test]
 fn help_describes_skill_installation_without_installing() {
     let project = tempfile::tempdir().unwrap();
-    init(project.path(), "claude")
-        .arg("--help")
+    init(project.path(), "claude", &["--help"])
         .assert()
         .success()
         .stdout(contains(

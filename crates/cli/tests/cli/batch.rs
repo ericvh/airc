@@ -1,8 +1,6 @@
 //! Process contracts for scoped batch writes.
 
-mod common;
-
-use common::{Party, items, text};
+use crate::common::{Party, items, text};
 use serde_json::{Value, json};
 
 #[test]
@@ -71,4 +69,38 @@ fn task_batches_report_failures_and_continue_with_the_next_record() {
     assert_eq!(err, "airc: record 2: not a record of this command\n");
     assert_eq!(tasks[0]["state"], "succeeded");
     assert_eq!(tasks[0]["progress"], 1);
+}
+
+#[test]
+fn jsonl_batch_skips_blank_lines_and_keeps_record_order() {
+    let mut party = Party::new("batch-records");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "records"]), "channel");
+    let command = ["--json", "message", "send", &channel, "--batch"];
+    assert_eq!(
+        party.plain(&command, Some("\n\n")),
+        (String::new(), String::new(), 0)
+    );
+
+    let (out, err, exit) = party.plain(
+        &command,
+        Some(include_str!("../fixtures/mixed-batch.jsonl")),
+    );
+    assert_eq!((err.as_str(), exit), ("", 1));
+    let records: Vec<Value> = out
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let outcomes: Vec<bool> = records
+        .iter()
+        .map(|line| line["ok"].as_bool().unwrap())
+        .collect();
+    assert_eq!(outcomes, [true, false, true, false, true]);
+    for index in [1, 3] {
+        assert_eq!(records[index]["error"]["code"], "invalid_argument");
+    }
+    for index in [0, 2, 4] {
+        assert_eq!(records[index]["result"]["channel"], channel);
+    }
+    assert_eq!(party.chats(&channel), ["first", "second", "third"]);
 }

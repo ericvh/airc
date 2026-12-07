@@ -1393,7 +1393,7 @@ fn reaction_button(
     reaction: &EmojiReaction,
     can_react: bool,
 ) -> egui::Response {
-    emoji::button(
+    let response = emoji::button(
         ui,
         ui.make_persistent_id((
             "emoji-reaction",
@@ -1404,7 +1404,18 @@ fn reaction_button(
         reaction.count,
         reaction.mine,
         can_react,
-    )
+    );
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(reaction_probe(&message.id, &reaction.emoji), response.id);
+    });
+    response
+}
+
+/// The storage key for a reaction's widget ID in headless tests.
+#[cfg(test)]
+pub(crate) fn reaction_probe(message: &str, emoji: &str) -> egui::Id {
+    egui::Id::unique(("reaction-test-response", message, emoji))
 }
 
 fn reaction_action(message: &Message, reaction: &EmojiReaction) -> Action {

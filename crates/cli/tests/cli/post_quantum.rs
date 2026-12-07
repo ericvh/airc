@@ -1,12 +1,13 @@
 //! Daemon and local API behavior with post-quantum identities.
 
-mod common;
-use common::*;
+use airc_crypto::suites::PostQuantum;
+
+use crate::common::*;
 
 #[test]
 fn post_quantum_identities_exchange_group_and_direct_messages() {
-    let mut alice = Party::new_with_suite("pq-alice", "post-quantum", "0002");
-    let mut bob = Party::new_with_suite("pq-bob", "post-quantum", "0002");
+    let mut alice = Party::new_with_suite("pq-alice", PostQuantum::ID);
+    let mut bob = Party::new_with_suite("pq-bob", PostQuantum::ID);
     alice.start();
     bob.start();
     let a = alice.json(&["daemon", "status"]);

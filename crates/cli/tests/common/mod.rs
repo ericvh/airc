@@ -2,58 +2,98 @@
 //! without a relay.
 #![allow(dead_code, missing_docs)]
 
-use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use airc_crypto::{SuiteId, suites::Classic};
+use airc_daemon::{
+    api::{self, Request},
+    client,
+    state::{Keys, Paths},
+};
+use assert_cmd::assert::OutputAssertExt;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::process::Child;
+
+pub mod process;
+pub use process::command_output;
 
 pub const WAIT: Duration = Duration::from_secs(30);
+const POLL: Duration = Duration::from_millis(20);
+
+/// Creates a temporary root with room for a local API socket under `state_subdir`.
+pub fn daemon_tempdir(prefix: &str, state_subdir: &str) -> tempfile::TempDir {
+    daemon_tempdir_in(&std::env::temp_dir(), prefix, state_subdir)
+}
+
+/// Creates a daemon fixture directory using an explicit temporary root.
+pub fn daemon_tempdir_in(root: &Path, prefix: &str, state_subdir: &str) -> tempfile::TempDir {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    let temporary = builder.tempdir_in(root).unwrap();
+    #[cfg(unix)]
+    {
+        let root = temporary.path().canonicalize().unwrap();
+        let socket = Paths::at(root.join(state_subdir)).socket();
+        if std::os::unix::net::SocketAddr::from_pathname(socket).is_err() {
+            return builder.tempdir_in("/tmp").unwrap();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = state_subdir;
+    temporary
+}
 
 /// A state directory and, while running, its daemon.
 pub struct Party {
     pub dir: PathBuf,
-    pub daemon: Option<Child>,
+    daemon: Option<Child>,
     /// Removes the directory when the party is dropped.
     temporary: tempfile::TempDir,
 }
 
 impl Party {
     pub fn new(name: &str) -> Self {
-        Self::new_with_suite(name, "classic", "0001")
+        Self::new_with_suite(name, Classic::ID)
     }
 
-    pub fn new_with_suite(name: &str, suite: &str, prefix: &str) -> Self {
-        let temporary = tempfile::Builder::new()
-            .prefix(&format!("airc-{name}-"))
-            .tempdir()
-            .unwrap();
-        // The daemon creates its state directory itself.
+    pub fn new_with_suite(name: &str, suite: SuiteId) -> Self {
+        let party = Self::uninitialized(name);
+        Keys::create_with_suite(&Paths::at(&party.dir), suite, None).unwrap();
+        party
+    }
+
+    /// An empty directory fixture for tests of the CLI's initialization.
+    pub fn uninitialized(name: &str) -> Self {
+        let temporary = daemon_tempdir(&format!("airc-{name}-"), "state");
         let dir = temporary.path().join("state");
-        let party = Self {
+        Self::at(temporary, dir)
+    }
+
+    /// Owns temporary storage for a daemon that uses an explicit state path.
+    pub fn at(temporary: tempfile::TempDir, dir: PathBuf) -> Self {
+        Self {
             dir,
             daemon: None,
             temporary,
-        };
-        let created = party.json(&["init", "--suite", suite]);
-        assert_eq!(party.error(&["init", "--protect"]).0, "invalid_argument");
-        assert!(
-            created["identity"]
-                .as_str()
-                .unwrap()
-                .starts_with(&format!("{prefix}:"))
-        );
-        party
+        }
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
-        command.arg("--state-dir").arg(&self.dir).args(args);
+        command
+            .env_remove("AIRC_PASSPHRASE_FILE")
+            .arg("--state-dir")
+            .arg(&self.dir)
+            .args(args);
         command
     }
 
     pub fn run(&self, args: &[&str]) -> Output {
-        self.command(args).stdin(Stdio::null()).output().unwrap()
+        command_output(self.command(args), None).unwrap()
     }
 
     /// Runs with `--json` and returns the parsed stdout and the exit status.
@@ -94,33 +134,111 @@ impl Party {
     }
 
     pub fn start_with(&mut self, options: &[&str]) {
-        let mut args = vec!["daemon", "run", "--no-relay", "--loopback"];
+        let mut args = vec!["--no-relay", "--loopback"];
         args.extend_from_slice(options);
-        let child = self
-            .command(&args)
+        self.start_daemon(&args);
+    }
+
+    /// Starts the real executable with exactly the given daemon options.
+    pub fn start_daemon(&mut self, options: &[&str]) {
+        assert!(self.daemon.is_none(), "fixture daemon already started");
+        let mut args = vec!["daemon", "run"];
+        args.extend_from_slice(options);
+        let log = File::create(self.daemon_log_path()).unwrap();
+        let mut command = self.command(&args);
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        self.daemon = Some(child);
+            .stderr(log);
+        self.daemon = Some(process::spawn_child(command).unwrap());
         let deadline = Instant::now() + WAIT;
-        while self.raw(&["daemon", "status"]).1 != 0 {
-            assert!(Instant::now() < deadline, "daemon did not start");
-            std::thread::sleep(Duration::from_millis(50));
+        loop {
+            if let Some(status) = self.daemon.as_mut().unwrap().try_wait().unwrap() {
+                panic!(
+                    "daemon exited during startup ({status}): {}",
+                    self.daemon_log()
+                );
+            }
+            if self
+                .daemon_log()
+                .lines()
+                .any(|line| line.starts_with("airc: daemon running for "))
+            {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "daemon did not start: {}",
+                self.daemon_log()
+            );
+            std::thread::sleep(POLL);
         }
     }
 
     pub fn stop(&mut self) {
         self.json(&["daemon", "stop"]);
-        let status = self.daemon.take().unwrap().wait().unwrap();
-        assert!(status.success());
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(status) = self.daemon.as_mut().unwrap().try_wait().unwrap() {
+                self.daemon.take();
+                assert!(
+                    status.success(),
+                    "daemon exited with {status}: {}",
+                    self.daemon_log()
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "daemon did not stop: {}",
+                self.daemon_log()
+            );
+            std::thread::sleep(POLL);
+        }
         let locator = if cfg!(windows) {
             "daemon.pipe"
         } else {
             "daemon.sock"
         };
         assert!(!self.dir.join(locator).exists());
+    }
+
+    fn daemon_log_path(&self) -> PathBuf {
+        self.temporary.path().join("daemon.stderr")
+    }
+
+    fn daemon_log(&self) -> String {
+        fs::read_to_string(self.daemon_log_path()).unwrap_or_default()
+    }
+
+    fn call_before(&self, request: &Request, deadline: Instant) -> Result<Value, client::Error> {
+        let paths = Paths::at(&self.dir);
+        process::runtime()
+            .block_on(async {
+                tokio::time::timeout_at(deadline.into(), client::call(&paths, request)).await
+            })
+            .unwrap_or_else(|_| panic!("timed out waiting for local request {request:?}"))
+    }
+
+    fn call<T: DeserializeOwned>(&self, request: &Request) -> T {
+        let value = self.call_before(request, Instant::now() + WAIT).unwrap();
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// Waits on the local API during setup, without spawning a CLI process for each probe.
+    fn until_rpc(&self, request: &Request, ready: impl Fn(&Value) -> bool) {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let value = self.call_before(request, deadline);
+            if value.as_ref().is_ok_and(&ready) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "waiting for {request:?}: {value:?}"
+            );
+            std::thread::sleep(POLL);
+        }
     }
 
     /// Texts of the chat entries of a channel, read from the start.
@@ -138,36 +256,32 @@ impl Party {
     }
 
     pub fn sees(&self, channel: &str, expected: &[&str]) {
-        let deadline = Instant::now() + WAIT;
-        loop {
-            let (value, _) = self.raw(&["message", "read", channel, "--after", "0"]);
-            let got: Vec<&str> = value["result"]["items"]
-                .as_array()
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter(|item| item["kind"] == "chat")
-                        .filter_map(|item| item["text"].as_str())
-                        .collect()
-                })
-                .unwrap_or_default();
-            if got == expected {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "expected {expected:?}, read {got:?}"
-            );
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        let request = Request::MessageRead {
+            channel: channel.to_owned(),
+            sub: None,
+            after: Some(0),
+            limit: Some(1000),
+            wait_ms: 0,
+            ack: false,
+            max_bytes: None,
+        };
+        self.until_rpc(&request, |value| {
+            value["items"].as_array().is_some_and(|items| {
+                items
+                    .iter()
+                    .filter(|item| item["kind"] == "chat")
+                    .filter_map(|item| item["text"].as_str())
+                    .eq(expected.iter().copied())
+            })
+        });
+        assert_eq!(self.chats(channel), expected);
     }
 }
 
 impl Drop for Party {
     fn drop(&mut self) {
         if let Some(mut daemon) = self.daemon.take() {
-            let _ = daemon.kill();
-            let _ = daemon.wait();
+            process::kill_child(&mut daemon);
         }
     }
 }
@@ -187,11 +301,12 @@ impl Party {
     /// Runs the command, with `stdin` if given, for assertions on its
     /// output and exit status.
     pub fn assert(&self, args: &[&str], stdin: Option<&str>) -> assert_cmd::assert::Assert {
-        let mut command = assert_cmd::Command::from_std(self.command(args));
-        if let Some(input) = stdin {
-            command.write_stdin(input);
-        }
-        command.assert()
+        let command = self.command(args);
+        let description = format!("{command:?}");
+        command_output(command, stdin.map(str::as_bytes))
+            .unwrap()
+            .assert()
+            .append_context("command", description)
     }
 
     /// Polls a command until `done` accepts its result.
@@ -223,12 +338,27 @@ pub fn pair(names: (&str, &str)) -> (Party, Party, String) {
     let mut bob = Party::new(names.1);
     alice.start();
     bob.start();
-    let channel = text(&alice.json(&["channel", "create", "work"]), "channel");
-    let invite = text(
-        &alice.json(&["channel", "invite", &channel, "--history", "full"]),
-        "invite",
-    );
-    bob.json(&["channel", "join", &invite]);
-    bob.until(&["channel", "list"], |r| r["channels"][0]["member"] == true);
+    let channel: api::Channel = alice.call(&Request::ChannelCreate {
+        name: "work".to_owned(),
+        observers: Vec::new(),
+        max_hops: None,
+        sub_ttl_ms: None,
+        max_subs: None,
+        idem: None,
+    });
+    let channel = channel.channel;
+    let invite: api::Invite = alice.call(&Request::ChannelInvite {
+        channel: channel.clone(),
+        role: api::Role::Writer,
+        history: api::History::Full,
+        ttl_ms: 86_400_000,
+        uses: 1,
+    });
+    let _: Value = bob.call(&Request::ChannelJoin {
+        channel: invite.invite,
+    });
+    bob.until_rpc(&Request::ChannelList, |r| {
+        r["channels"][0]["member"] == true
+    });
     (alice, bob, channel)
 }

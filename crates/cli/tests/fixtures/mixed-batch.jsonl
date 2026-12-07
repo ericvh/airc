@@ -1,0 +1,6 @@
+{"text":"first"}
+
+[]
+{"text":"second","op":"stop","channel":"ignored"}
+null
+{"text":"third"}

@@ -1,7 +1,6 @@
 //! Offline delivery and local retention through the real CLI and iroh.
 
-use std::io::{BufRead, BufReader};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use airc_crypto::{OsEntropy, Registry};
@@ -11,24 +10,27 @@ use airc_node::Node;
 use airc_proto::TransportKind;
 use serde_json::Value;
 
-mod common;
-use common::*;
+use crate::common::process::LineProcess;
+use crate::common::*;
 
 struct Mailbox {
+    // End the process before cleaning up its state directory.
+    process: Option<LineProcess>,
     state: tempfile::TempDir,
-    child: Option<Child>,
 }
 
 impl Mailbox {
     fn new() -> Self {
         Self {
+            process: None,
             state: tempfile::tempdir().unwrap(),
-            child: None,
         }
     }
 
     fn start(&mut self, channel: &str, peer: &str) -> String {
-        let mut child = Command::new(assert_cmd::cargo::cargo_bin("airc"))
+        assert!(self.process.is_none(), "mailbox already started");
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
+        command
             .arg("--state-dir")
             .arg(self.state.path())
             .args([
@@ -41,14 +43,14 @@ impl Mailbox {
                 peer,
                 "--no-relay",
             ])
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        self.child = Some(child);
-        let line = BufReader::new(stdout).lines().next().unwrap().unwrap();
+            .stdin(Stdio::null());
+        let mut process = LineProcess::spawn(command);
+        let line = process
+            .read_before(Instant::now() + WAIT)
+            .expect("waiting for the mailbox address");
         let result: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(result["ok"], true, "{result}");
+        self.process = Some(process);
         text(&result["result"], "addr")
     }
 
@@ -82,22 +84,18 @@ impl Mailbox {
     }
 
     fn stop(&mut self) {
-        let mut child = self.child.take().unwrap();
-        let status = Command::new("/bin/kill")
-            .args(["-TERM", &child.id().to_string()])
-            .status()
-            .unwrap();
-        assert!(status.success());
-        assert!(child.wait().unwrap().success());
-    }
-}
-
-impl Drop for Mailbox {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        let mut process = self.process.take().unwrap();
+        #[cfg(unix)]
+        {
+            let mut signal = Command::new("/bin/kill");
+            signal.args(["-TERM", &process.id().to_string()]);
+            let output = command_output(signal, None).unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(process.wait().unwrap().success());
         }
+        // The test observes the stored journal before each restart.
+        #[cfg(not(unix))]
+        process.kill().unwrap();
     }
 }
 

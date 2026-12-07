@@ -141,3 +141,54 @@ impl Saved {
         replace(&path, &json)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::scratch;
+    use super::*;
+
+    #[test]
+    fn legacy_cursors_survive_the_first_write_of_new_per_identity_state() {
+        let (_temp, paths) = scratch("legacy-saved");
+        let fixture = include_bytes!("../../tests/fixtures/legacy-state.json");
+        fs::create_dir_all(&paths.dir).unwrap();
+        fs::write(paths.saved(), fixture).unwrap();
+
+        let mut saved = Saved::load(&paths).unwrap();
+        assert_eq!(fs::read(paths.saved()).unwrap(), fixture);
+        assert_eq!(saved.channels, ["ch:legacy"]);
+        assert_eq!(saved.cursors["ch:legacy"], 17);
+        assert_eq!(saved.sub_cursors["ch:legacy"]["msg:build"], 4);
+        assert!(saved.mention_reads.is_empty());
+        assert!(saved.subs.is_empty());
+        assert!(saved.thread_watches.is_empty());
+        assert!(saved.later.is_empty());
+
+        let (cursors, sub_cursors, mentions) = saved.reads_mut(Some("helper"));
+        cursors.insert("ch:legacy".into(), 3);
+        sub_cursors
+            .entry("ch:legacy".into())
+            .or_default()
+            .insert("msg:build".into(), 2);
+        mentions
+            .entry("ch:legacy".into())
+            .or_default()
+            .insert("msg:notice".into(), 3);
+        saved.store(&paths).unwrap();
+
+        let reread = Saved::load(&paths).unwrap();
+        assert_eq!(reread.channels, ["ch:legacy"]);
+        assert_eq!(reread.cursors["ch:legacy"], 17);
+        assert_eq!(reread.sub_cursors["ch:legacy"]["msg:build"], 4);
+        assert!(reread.mention_reads.is_empty());
+        assert_eq!(reread.subs["helper"].cursors["ch:legacy"], 3);
+        assert_eq!(
+            reread.subs["helper"].sub_cursors["ch:legacy"]["msg:build"],
+            2
+        );
+        assert_eq!(
+            reread.subs["helper"].mention_reads["ch:legacy"]["msg:notice"],
+            3
+        );
+    }
+}

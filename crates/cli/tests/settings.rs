@@ -4,21 +4,18 @@
 mod common;
 
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Command, Output};
 
-use common::{Party, WAIT};
+#[cfg(target_os = "macos")]
+use common::daemon_tempdir;
+use common::{Party, command_output};
 use serde_json::Value;
 
 /// `airc --json` with `home` as the home directory and nothing else that
 /// selects a directory.
 fn at_home(home: &Path, args: &[&str]) -> Output {
     let mut command = Command::new(assert_cmd::cargo::cargo_bin("airc"));
-    command
-        .arg("--json")
-        .args(args)
-        .env("HOME", home)
-        .stdin(Stdio::null());
+    command.arg("--json").args(args).env("HOME", home);
     for name in [
         "AIRC_STATE_DIR",
         "XDG_STATE_HOME",
@@ -27,7 +24,7 @@ fn at_home(home: &Path, args: &[&str]) -> Output {
     ] {
         command.env_remove(name);
     }
-    command.output().unwrap()
+    command_output(command, None).unwrap()
 }
 
 fn answer(output: &Output) -> (Value, i32) {
@@ -79,27 +76,14 @@ fn state_goes_to_the_platforms_directory() {
 #[cfg(target_os = "macos")]
 #[test]
 fn state_at_the_earlier_default_moves_once_its_daemon_stops() {
-    let home = tempfile::tempdir().unwrap();
-    let home = home.path().canonicalize().unwrap();
-    let earlier = home.join(".local/state/airc");
+    let state_subdir = ".local/state/airc";
+    let temporary = daemon_tempdir("airc-home-", state_subdir);
+    let home = temporary.path().canonicalize().unwrap();
+    let earlier = home.join(state_subdir);
     let dir = home.join("Library/Application Support/airc");
-    let explicit = ["--state-dir", earlier.to_str().unwrap()];
-    let with = |args: &[&str]| at_home(&home, &[&explicit[..], args].concat());
-
-    let created = result(&with(&["init"]));
-    let mut daemon = Command::new(assert_cmd::cargo::cargo_bin("airc"))
-        .args(explicit)
-        .args(["daemon", "run", "--no-relay"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + WAIT;
-    while answer(&with(&["daemon", "status"])).1 != 0 {
-        assert!(Instant::now() < deadline, "daemon did not start");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let mut party = Party::at(temporary, earlier.clone());
+    let created = party.json(&["init"]);
+    party.start();
 
     // A directory in use stays, and the command says how to free it.
     let (value, exit) = answer(&at_home(&home, &["identity", "show"]));
@@ -116,8 +100,7 @@ fn state_at_the_earlier_default_moves_once_its_daemon_stops() {
     );
     assert!(earlier.join("keys.json").is_file() && !dir.exists());
 
-    result(&with(&["daemon", "stop"]));
-    assert!(daemon.wait().unwrap().success());
+    party.stop();
     assert_eq!(
         result(&at_home(&home, &["identity", "show"]))["identity"],
         created["identity"]
@@ -135,26 +118,8 @@ fn state_at_the_earlier_default_moves_once_its_daemon_stops() {
 
 /// Runs the daemon with `options` until it answers, and returns its status.
 fn status_of(party: &mut Party, options: &[&str]) -> Value {
-    let mut args = vec!["daemon", "run"];
-    args.extend_from_slice(options);
-    party.daemon = Some(
-        party
-            .command(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
-    let deadline = Instant::now() + WAIT;
-    let status = loop {
-        let (value, exit) = party.raw(&["daemon", "status"]);
-        if exit == 0 {
-            break value["result"].clone();
-        }
-        assert!(Instant::now() < deadline, "daemon did not start");
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    party.start_daemon(options);
+    let status = party.json(&["daemon", "status"]);
     party.stop();
     status
 }

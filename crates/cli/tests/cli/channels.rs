@@ -1,0 +1,397 @@
+use crate::common::{Party, WAIT, text};
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+#[test]
+fn two_daemons_share_a_channel_and_a_direct_message() {
+    let mut alice = Party::new("alice");
+    let mut bob = Party::new("bob");
+
+    // Before a daemon runs.
+    assert_eq!(alice.error(&["init"]), ("already_initialized".into(), 1));
+    assert_eq!(
+        alice.error(&["channel", "list"]),
+        ("daemon_not_running".into(), 3)
+    );
+    let shown = alice.json(&["identity", "show"]);
+    let plain = alice.run(&["channel", "list"]);
+    assert_eq!(plain.status.code(), Some(3));
+    assert!(plain.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&plain.stderr).starts_with("airc: no daemon is running"));
+
+    alice.start();
+    bob.start();
+    let a = alice.json(&["daemon", "status"]);
+    let b = bob.json(&["daemon", "status"]);
+    assert_eq!(a["api_version"], 1);
+    assert_eq!(a["contact"], shown["contact"]);
+    assert_eq!(
+        alice.error(&["daemon", "run", "--no-relay"]).0,
+        "daemon_already_running"
+    );
+    bob.json(&["peer", "add", &text(&a, "addr")]);
+    assert_eq!(
+        bob.json(&["peer", "list"])["peers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // A channel with a member admitted for new messages only.
+    let created = alice.json(&["channel", "create", "ops"]);
+    let channel = text(&created, "channel");
+    assert_eq!(
+        (&created["name"], &created["member"]),
+        (&"ops".into(), &true.into())
+    );
+    alice.json(&["message", "send", &channel, "before bob"]);
+    alice.json(&["channel", "grant", &channel, &text(&b, "contact")]);
+    alice.json(&[
+        "message",
+        "send",
+        &channel,
+        "welcome",
+        "--mention",
+        &text(&b, "identity"),
+    ]);
+    assert_eq!(bob.json(&["channel", "join", &channel])["member"], false);
+    bob.sees(&channel, &["welcome"]);
+    alice.sees(&channel, &["before bob", "welcome"]);
+
+    let members = alice.json(&["channel", "members", &channel]);
+    let roles: Vec<(&str, bool)> = members["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| (m["role"].as_str().unwrap(), m["me"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(roles.len(), 2);
+    assert!(roles.contains(&("admin", true)) && roles.contains(&("writer", false)));
+
+    // The read cursor moves only on request, and a wait returns on arrival.
+    let listed = bob.json(&["channel", "list"]);
+    let entry = &listed["channels"][0];
+    assert_eq!(
+        (&entry["name"], &entry["cursor"]),
+        (&"ops".into(), &0.into())
+    );
+    let unread = entry["unread"].as_u64().unwrap();
+    assert!(unread >= 2);
+    let first = bob.json(&["message", "read", &channel, "--ack"]);
+    let items = first["items"].as_array().unwrap();
+    assert_eq!(items.len() as u64, unread);
+    let welcome = items.iter().find(|i| i["text"] == "welcome").unwrap();
+    assert_eq!(
+        (&welcome["addressed"], &welcome["author"]),
+        (&true.into(), &a["identity"])
+    );
+    assert_eq!(first["cursor"], items.last().unwrap()["position"]);
+    assert_eq!(
+        bob.json(&["message", "read", &channel])["items"],
+        Value::Array(vec![])
+    );
+
+    // A retried send with the same key is one message.
+    let key = "000102030405060708090a0b0c0d0e0f";
+    let sent = bob.json(&["message", "send", &channel, "hello", "--idem", key]);
+    let again = bob.json(&["message", "send", &channel, "hello", "--idem", key]);
+    assert_eq!(sent["id"], again["id"]);
+    let waited = alice.json(&["message", "read", &channel, "--after", "0", "--wait", "20"]);
+    assert!(!waited["items"].as_array().unwrap().is_empty());
+    alice.sees(&channel, &["before bob", "welcome", "hello"]);
+
+    // Text mode: one line per entry on stdout, nothing on stderr.
+    let plain = alice.run(&["message", "read", &channel, "--after", "0"]);
+    let lines = String::from_utf8(plain.stdout).unwrap();
+    assert!(plain.stderr.is_empty() && plain.status.success());
+    assert!(
+        lines.lines().any(|line| line.ends_with("  hello")),
+        "{lines}"
+    );
+    assert!(
+        alice
+            .run(&["--quiet", "message", "ack", &channel, "1"])
+            .stdout
+            .is_empty()
+    );
+
+    // A direct channel opens for a member of a shared channel, by identity
+    // and without a message. The first message creates its key.
+    let opened = bob.json(&["channel", "direct", &text(&a, "identity")]);
+    let direct = text(&opened, "channel");
+    assert_eq!(opened["kind"], "direct");
+    assert_eq!(opened["peer"], a["identity"]);
+    assert_eq!(
+        bob.json(&["channel", "direct", &text(&a, "identity")]),
+        opened
+    );
+    assert_eq!(
+        bob.json(&["message", "history", &direct])["items"],
+        Value::Array(vec![])
+    );
+    assert_eq!(
+        bob.error(&[
+            "channel",
+            "direct",
+            &text(&bob.json(&["identity", "show"]), "identity")
+        ]),
+        ("invalid_argument".into(), 1)
+    );
+    bob.json(&["message", "send", &direct, "first"]);
+    alice.sees(&direct, &["first"]);
+
+    // A direct message to a contact token uses the same channel.
+    let dm = bob.json(&["message", "dm", &text(&a, "contact"), "psst"]);
+    assert_eq!(text(&dm, "channel"), direct);
+    alice.sees(&direct, &["first", "psst"]);
+    let kinds: Vec<String> = alice.json(&["channel", "list"])["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| text(c, "kind"))
+        .collect();
+    assert_eq!(kinds.iter().filter(|k| *k == "direct").count(), 1);
+
+    // Failures are reported by code.
+    assert_eq!(
+        alice.error(&["message", "read", "ch:nonsense"]),
+        ("invalid_argument".into(), 1)
+    );
+    assert_eq!(
+        alice.error(&["message", "read", "nonsense"]),
+        ("unknown_channel".into(), 1)
+    );
+    assert_eq!(
+        bob.error(&["channel", "revoke", &channel, &text(&a, "identity")])
+            .0,
+        "rejected"
+    );
+    let usage = alice.run(&["message", "send"]);
+    assert_eq!(usage.status.code(), Some(2));
+
+    // A restarted daemon has the same history and cursor.
+    let before = bob.chats(&channel);
+    bob.stop();
+    assert_eq!(bob.error(&["channel", "list"]).1, 3);
+    bob.start();
+    assert_eq!(bob.chats(&channel), before);
+    assert_eq!(bob.chats(&direct), ["first", "psst"]);
+    let listed = bob.json(&["channel", "list"]);
+    let entry = listed["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["channel"] == channel.as_str())
+        .unwrap();
+    assert_eq!(entry["cursor"], first["cursor"]);
+
+    // The restarted daemon reconnects and continues its log.
+    bob.json(&["message", "send", &channel, "back"]);
+    alice.sees(&channel, &["before bob", "welcome", "hello", "back"]);
+
+    // Removal: the removed member no longer reads what follows.
+    alice.json(&["channel", "revoke", &channel, &text(&b, "identity")]);
+    alice.json(&["message", "send", &channel, "bob is gone"]);
+    alice.sees(
+        &channel,
+        &["before bob", "welcome", "hello", "back", "bob is gone"],
+    );
+    let deadline = Instant::now() + WAIT;
+    while bob.json(&["channel", "list"])["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["channel"] == channel.as_str() && c["member"] == true)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "bob did not learn of the removal"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(bob.chats(&channel), ["welcome", "hello", "back"]);
+
+    alice.stop();
+    bob.stop();
+}
+
+#[test]
+fn an_invitation_admits_its_holder_once() {
+    let mut alice = Party::new("inviter");
+    let mut bob = Party::new("invited");
+    let mut carol = Party::new("uninvited");
+    alice.start();
+    bob.start();
+    carol.start();
+    let channel = text(&alice.json(&["channel", "create", "ops"]), "channel");
+    alice.json(&["message", "send", &channel, "earlier"]);
+    assert_eq!(
+        alice
+            .error(&["channel", "invite", &channel, "--uses", "0"])
+            .0,
+        "invalid_argument"
+    );
+    let issued = alice.json(&["channel", "invite", &channel, "--history", "full"]);
+    assert_eq!(
+        (&issued["channel"], &issued["uses"]),
+        (&channel.clone().into(), &1.into())
+    );
+    let invite = text(&issued, "invite");
+    assert_eq!(
+        bob.error(&["channel", "invite", &channel]).0,
+        "unknown_channel"
+    );
+
+    // The token without its prefix is refused with a message naming the prefix.
+    let (bare, exit) = bob.raw(&["channel", "join", invite.strip_prefix("invite:").unwrap()]);
+    assert_eq!(
+        (exit, &bare["error"]["code"]),
+        (1, &"invalid_argument".into())
+    );
+    let message = bare["error"]["message"].as_str().unwrap();
+    assert!(message.contains("'invite:' prefix"), "{message}");
+    // One token is all the invited party needs: no address, no contact.
+    assert_eq!(bob.json(&["channel", "join", &invite])["channel"], channel);
+    bob.sees(&channel, &["earlier"]);
+    bob.json(&["message", "send", &channel, "thanks"]);
+    alice.sees(&channel, &["earlier", "thanks"]);
+    assert_eq!(bob.error(&["channel", "invite", &channel]).0, "rejected");
+
+    // The invitation is used up.
+    carol.json(&["channel", "join", &invite]);
+    std::thread::sleep(Duration::from_secs(3));
+    let members = alice.json(&["channel", "members", &channel]);
+    assert_eq!(members["members"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        carol.json(&["channel", "list"])["channels"][0]["member"],
+        false
+    );
+    assert_eq!(
+        carol.error(&["channel", "join", "invite:00"]).0,
+        "invalid_argument"
+    );
+    // An expired invitation is refused where it is used.
+    let short = text(
+        &alice.json(&["channel", "invite", &channel, "--ttl", "1"]),
+        "invite",
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        carol.error(&["channel", "join", &short]).0,
+        "invitation_expired"
+    );
+
+    // An invitation does not bring back a member the channel removed.
+    let many = text(
+        &alice.json(&["channel", "invite", &channel, "--uses", "5"]),
+        "invite",
+    );
+    let bob_identity = text(&bob.json(&["daemon", "status"]), "identity");
+    bob.json(&["channel", "request-keys", &channel]);
+    alice.json(&["channel", "revoke", &channel, &bob_identity]);
+    bob.json(&["channel", "join", &many]);
+    carol.json(&["channel", "join", &many]);
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let members = alice.json(&["channel", "members", &channel]);
+        let identities: Vec<String> = members["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| text(m, "identity"))
+            .collect();
+        assert!(!identities.contains(&bob_identity));
+        if identities.len() == 2 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "carol was not admitted");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    let members = alice.json(&["channel", "members", &channel]);
+    assert_eq!(members["members"].as_array().unwrap().len(), 2);
+
+    #[cfg(unix)]
+    {
+        // The state file holds the invitation secrets.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(alice.dir.join("state.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn a_channel_is_addressed_by_its_name_when_one_tracked_channel_has_it() {
+    let mut party = Party::new("names");
+    party.start();
+    let release = text(&party.json(&["channel", "create", "release"]), "channel");
+
+    // A name stands for the token in a write, a read, and an invitation.
+    let sent = party.json(&["message", "send", "release", "by name"]);
+    assert_eq!(sent["channel"], release);
+    assert_eq!(party.chats("release"), ["by name"]);
+    assert_eq!(party.chats(&release), ["by name"]);
+    assert_eq!(
+        party.json(&["channel", "invite", "release"])["channel"],
+        release
+    );
+    let (stdout, stderr, exit) = party.plain(&["--plain", "message", "send", "release", "x"], None);
+    assert!(stdout.starts_with("msg:"), "{stdout:?}");
+    assert_eq!((stderr, exit), (String::new(), 0));
+
+    // No tracked channel has the name.
+    assert_eq!(
+        party.error(&["message", "send", "Release", "x"]),
+        ("unknown_channel".into(), 1)
+    );
+    assert_eq!(
+        party.error(&["message", "read", ""]),
+        ("unknown_channel".into(), 1)
+    );
+    // Text that starts with `ch:` is a token, and `channel join` takes
+    // tokens only.
+    assert_eq!(
+        party.error(&["message", "send", "ch:release", "x"]),
+        ("invalid_argument".into(), 1)
+    );
+    assert_eq!(
+        party.error(&["channel", "join", "release"]),
+        ("invalid_argument".into(), 1)
+    );
+
+    // A second channel of the same name: the name picks neither, and the
+    // error lists both tokens.
+    let second = text(&party.json(&["channel", "create", "release"]), "channel");
+    assert_ne!(second, release);
+    let (value, exit) = party.raw(&["message", "send", "release", "which"]);
+    assert_eq!(
+        (exit, &value["error"]["code"], &value["error"]["retryable"]),
+        (1, &"ambiguous_channel".into(), &false.into())
+    );
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(&release) && message.contains(&second),
+        "{message}"
+    );
+    let failed = party.run(&["message", "send", "release", "which"]);
+    assert_eq!((failed.status.code(), failed.stdout.len()), (Some(1), 0));
+    assert!(String::from_utf8(failed.stderr).unwrap().contains(&second));
+    assert_eq!(party.chats(&release), ["by name", "x"]);
+    assert!(party.chats(&second).is_empty());
+
+    // A party admitted with the default invitation, which gives no earlier
+    // content, addresses the channel by the same name.
+    let mut guest = Party::new("names-guest");
+    guest.start();
+    let invite = text(&party.json(&["channel", "invite", &second]), "invite");
+    guest.json(&["channel", "join", &invite]);
+    guest.until(&["channel", "list"], |r| r["channels"][0]["member"] == true);
+    assert_eq!(
+        guest.json(&["message", "send", "release", "from the guest"])["channel"],
+        second
+    );
+}

@@ -2,8 +2,7 @@
 
 use serde_json::json;
 
-mod common;
-use common::*;
+use crate::common::*;
 
 #[test]
 fn one_bootstrap_address_leads_to_a_direct_connection() {

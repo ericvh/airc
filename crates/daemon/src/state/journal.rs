@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn journal_checkpoints_restore_the_node_that_wrote_them() {
         use airc_proto::{Content, IdemKey};
-        let paths = scratch("journal-checkpoints");
+        let (_paths_temp, paths) = scratch("journal-checkpoints");
         fs::create_dir_all(&paths.dir).unwrap();
         let (mut node, me) = seeded_node(b"journal checkpoints");
         let (mut journal, _) = Journal::open(&paths).unwrap();
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn journal_keeps_what_is_appended_and_refuses_what_it_cannot_read() {
-        let paths = scratch("journal");
+        let (_paths_temp, paths) = scratch("journal");
         fs::create_dir_all(&paths.dir).unwrap();
         let (mut journal, records) = Journal::open(&paths).unwrap();
         assert!(records.records.is_empty());

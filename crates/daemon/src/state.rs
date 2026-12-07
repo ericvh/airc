@@ -117,8 +117,11 @@ pub fn replace(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 }
 
 #[cfg(test)]
-fn scratch(name: &str) -> Paths {
-    let dir = std::env::temp_dir().join(format!("airc-state-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    Paths::at(dir)
+fn scratch(name: &str) -> (tempfile::TempDir, Paths) {
+    let temp = tempfile::Builder::new()
+        .prefix(&format!("airc-state-{name}-"))
+        .tempdir()
+        .unwrap();
+    let paths = Paths::at(temp.path().join("state"));
+    (temp, paths)
 }

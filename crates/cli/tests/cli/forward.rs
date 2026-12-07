@@ -2,8 +2,7 @@
 
 use serde_json::Value;
 
-mod common;
-use common::*;
+use crate::common::*;
 
 #[test]
 fn a_forward_names_its_original_without_copying_it() {

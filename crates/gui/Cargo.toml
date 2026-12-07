@@ -18,8 +18,8 @@ native = ["dep:eframe", "dep:rfd", "dep:wgpu"]
 airc-proto.workspace = true
 airc-daemon.workspace = true
 airc-net = { workspace = true, features = ["iroh"] }
-egui = "=0.38.0"
-eframe = { version = "=0.38.0", optional = true, default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "wayland", "x11"] }
+egui = { version = "=0.38.0", features = ["default_fonts"] }
+eframe = { version = "=0.38.0", optional = true, default-features = false, features = ["accesskit", "clipboard", "links", "wayland", "x11"] }
 getrandom = "0.4"
 logicraft-ui = { git = "https://github.com/hugoferreira/logicraft", rev = "0a4eec3c4f20d09d7db25235c0b475bf504f31fe", features = ["neutral-palette"] }
 hex = "0.4"

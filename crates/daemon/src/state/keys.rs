@@ -488,7 +488,7 @@ mod tests {
 
     #[test]
     fn protected_keys_open_only_with_their_passphrase() {
-        let paths = scratch("keys");
+        let (_paths_temp, paths) = scratch("keys");
         let created = Keys::create(&paths, None).unwrap();
         assert!(matches!(
             Keys::create(&paths, None),
@@ -531,7 +531,7 @@ mod tests {
         fs::write(paths.keys(), &text).unwrap();
 
         // The public keys beside the ciphertext cannot be swapped.
-        let other = scratch("keys-other");
+        let (_other_temp, other) = scratch("keys-other");
         Keys::create(&other, None).unwrap();
         let foreign = Keys::public(&other).unwrap();
         let swapped = text.replace(
@@ -553,7 +553,7 @@ mod tests {
 
     #[test]
     fn post_quantum_keys_can_be_protected_and_reopened() {
-        let paths = scratch("pq-keys");
+        let (_paths_temp, paths) = scratch("pq-keys");
         let keys =
             Keys::create_with_suite(&paths, airc_crypto::suites::PostQuantum::ID, None).unwrap();
         let passphrase = SecretString::from("example passphrase");
@@ -602,7 +602,7 @@ mod tests {
             }
         }
 
-        let paths = scratch("credential-keys");
+        let (_paths_temp, paths) = scratch("credential-keys");
         Keys::create(&paths, None).unwrap();
         let expected = Keys::public(&paths).unwrap();
         let mut store = MemoryStore {

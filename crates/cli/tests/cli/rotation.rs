@@ -1,7 +1,6 @@
 //! Identity rotation through the daemon and command line.
 
-mod common;
-use common::*;
+use crate::common::*;
 
 #[test]
 fn an_observer_can_roll_over_its_keys_and_keep_its_history() {

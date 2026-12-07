@@ -2,8 +2,7 @@
 
 use std::fs;
 
-mod common;
-use common::*;
+use crate::common::*;
 
 #[test]
 fn a_multichunk_attachment_survives_sync_and_restart() {

@@ -4,8 +4,7 @@ use std::fs;
 
 use serde_json::{Value, json};
 
-mod common;
-use common::*;
+use crate::common::*;
 
 /// A PNG of `len` bytes: the signature, then zeros. The daemon checks the
 /// signature only.
@@ -280,4 +279,97 @@ fn profile_and_status_arguments_are_checked() {
     );
     // Nothing was written or stored by the refused requests.
     assert_eq!(alice.json(&["profile", "show"])["card"], Value::Null);
+}
+
+#[test]
+fn cards_describe_identities() {
+    let (alice, bob, channel) = pair(("card-a", "card-b"));
+    let me = |party: &Party| text(&party.json(&["daemon", "status"]), "identity");
+    let (alice_id, bob_id) = (me(&alice), me(&bob));
+    assert_eq!(
+        alice.json(&["card", "list", &channel])["cards"],
+        Value::Array(vec![])
+    );
+    assert_eq!(
+        alice.error(&["card", "show", &channel, &bob_id]),
+        ("not_found".into(), 1)
+    );
+
+    alice.json(&[
+        "card",
+        "set",
+        &channel,
+        "--name",
+        "Alice",
+        "--about",
+        "runs the channel",
+    ]);
+    bob.json(&[
+        "card", "set", &channel, "--name", "Counter", "--kind", "agent", "--model", "m-1",
+        "--skill", "count", "--skill", "sum,all",
+    ]);
+    let (out, _, _) = bob.plain(&["--plain", "card", "show", &channel, &bob_id], None);
+    assert_eq!(out.trim_end().split('\t').nth(6), Some("count,sum\\,all"));
+    // A later card replaces the earlier one.
+    bob.json(&[
+        "card",
+        "set",
+        &channel,
+        "--name",
+        "Counter 2",
+        "--kind",
+        "agent",
+        "--skill",
+        "count",
+    ]);
+    let listed = alice.until(&["card", "list", &channel], |r| {
+        r["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["display_name"] == "Counter 2")
+    });
+    assert_eq!(items(&listed, "cards").len(), 2);
+    let shown = alice.json(&["card", "show", &channel, &bob_id]);
+    assert_eq!(
+        (
+            &shown["identity"],
+            &shown["owner"],
+            &shown["kind"],
+            &shown["kind_verified"]
+        ),
+        (
+            &bob_id.clone().into(),
+            &bob_id.clone().into(),
+            &"agent".into(),
+            &false.into()
+        )
+    );
+    assert_eq!(
+        (&shown["model"], &shown["skills"][0], &shown["me"]),
+        (&Value::Null, &"count".into(), &false.into())
+    );
+    let own = alice.json(&["card", "show", &channel, &alice_id]);
+    assert_eq!(
+        (&own["kind"], &own["about"], &own["me"]),
+        (&"human".into(), &"runs the channel".into(), &true.into())
+    );
+
+    let (out, _, _) = alice.plain(&["card", "show", &channel, &bob_id], None);
+    assert!(out.starts_with("Counter 2  agent (own claim)  ") && out.contains("skills: count"));
+    let (out, _, _) = alice.plain(&["--plain", "card", "list", &channel], None);
+    assert!(out.lines().all(|line| line.split('\t').count() == 8) && out.lines().count() == 2);
+
+    // Over the limits, and as an entry in the channel.
+    let long = "x".repeat(65);
+    assert_eq!(
+        bob.error(&["card", "set", &channel, "--name", &long]).0,
+        "invalid_argument"
+    );
+    let read = alice.json(&["message", "read", &channel, "--after", "0"]);
+    assert!(
+        items(&read, "items")
+            .iter()
+            .any(|i| i["kind"] == "card" && i["text"] == "Counter 2")
+    );
 }

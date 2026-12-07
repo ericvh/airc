@@ -2,8 +2,7 @@
 
 use serde_json::json;
 
-mod common;
-use common::*;
+use crate::common::*;
 
 #[test]
 fn vote_and_quorum_lease_commands_show_certified_state() {

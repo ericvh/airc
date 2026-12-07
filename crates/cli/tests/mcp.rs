@@ -1,18 +1,17 @@
 //! `airc mcp`, driven as a process over stdin and stdout.
 
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::process::Stdio;
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
 mod common;
+use common::process::LineProcess;
 use common::*;
 
 /// An MCP client of one party's server.
 struct Mcp {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
+    process: LineProcess,
     next: u64,
     aside: Vec<Value>,
 }
@@ -28,19 +27,10 @@ impl Mcp {
             Some(identity) => vec!["--as", identity, "mcp"],
             None => vec!["mcp"],
         };
-        let mut child = party
-            .command(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut command = party.command(&args);
+        command.stdin(Stdio::piped());
         let mut mcp = Self {
-            child,
-            stdin,
-            stdout,
+            process: LineProcess::spawn(command),
             next: 0,
             aside: Vec::new(),
         };
@@ -67,7 +57,13 @@ impl Mcp {
     }
 
     fn write(&mut self, message: &Value) {
-        writeln!(self.stdin.as_mut().unwrap(), "{message}").unwrap();
+        self.write_bytes(format!("{message}\n").as_bytes());
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        self.process
+            .write_before(bytes, Instant::now() + WAIT)
+            .expect("writing an MCP request");
     }
 
     /// The answer to request `id`. Answers come in the order the calls
@@ -77,13 +73,12 @@ impl Mcp {
         if let Some(at) = self.aside.iter().position(|held| held["id"] == id) {
             return self.aside.remove(at);
         }
+        let deadline = Instant::now() + WAIT;
         loop {
-            let mut line = String::new();
-            assert_ne!(
-                self.stdout.read_line(&mut line).unwrap(),
-                0,
-                "server closed"
-            );
+            let line = self
+                .process
+                .read_before(deadline)
+                .unwrap_or_else(|error| panic!("waiting for MCP response {id}: {error}"));
             let message: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(message["jsonrpc"], "2.0");
             if message["id"] == id {
@@ -144,15 +139,7 @@ impl Mcp {
 
     /// Closes the server's input and returns its exit status.
     fn close(mut self) -> i32 {
-        drop(self.stdin.take());
-        self.child.wait().unwrap().code().unwrap()
-    }
-}
-
-impl Drop for Mcp {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.process.wait().unwrap().code().unwrap()
     }
 }
 
@@ -256,12 +243,8 @@ fn the_server_follows_the_protocol() {
     assert_eq!(unknown["error"]["code"], -32602);
     // Lines that are no requests do not end the server or its stream.
     mcp.write(&json!("not an object"));
-    writeln!(mcp.stdin.as_mut().unwrap(), "{{not json").unwrap();
-    mcp.stdin
-        .as_mut()
-        .unwrap()
-        .write_all(b"\xff\xfe\n")
-        .unwrap();
+    mcp.write_bytes(b"{not json\n");
+    mcp.write_bytes(b"\xff\xfe\n");
     assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
     // No daemon runs yet; an argument of the wrong type; an argument that
     // would name another operation.

@@ -1,0 +1,8 @@
+{
+  "peers": [],
+  "channels": ["ch:legacy"],
+  "cursors": {"ch:legacy": 17},
+  "sub_cursors": {"ch:legacy": {"msg:build": 4}},
+  "invites": [],
+  "joins": []
+}
