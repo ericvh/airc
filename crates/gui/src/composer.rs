@@ -157,6 +157,13 @@ pub(crate) fn show(
         .corner_radius(8)
         .stroke(egui::Stroke::new(1.0_f32, BORDER))
         .inner_margin(egui::Margin::symmetric(10, 7))
+        // The rows of icons start left of the text (`ICON_INSET`), and the
+        // box is drawn around them. The margin keeps its left edge where
+        // the space given to the composer begins.
+        .outer_margin(egui::Margin {
+            left: ICON_INSET as i8 + 1,
+            ..egui::Margin::ZERO
+        })
         .show(ui, |ui| {
             let input_id = ui.make_persistent_id(id.with("message-composer"));
             let formatting = toolbar(ui, id, enabled);

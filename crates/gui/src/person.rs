@@ -400,7 +400,7 @@ pub(crate) enum PaneAction {
     Channel(String),
 }
 
-const AVATAR: f32 = 64.0;
+const AVATAR: f32 = 56.0;
 
 /// Draws the profile pane.
 pub(crate) fn pane(
@@ -410,7 +410,7 @@ pub(crate) fn pane(
 ) -> Option<PaneAction> {
     let mut action = None;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Profile").size(18.0));
+        ui.label(RichText::new("Profile").size(18.0).strong());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if Icon::Close
                 .button(
@@ -426,7 +426,7 @@ pub(crate) fn pane(
             }
         });
     });
-    ui.separator();
+    ui.add_space(8.0);
     if let Some(error) = &view.error {
         ui.label(RichText::new(error).color(WARNING));
     }
@@ -446,20 +446,22 @@ fn body(ui: &mut Ui, profile: &Profile, face: Option<&TextureHandle>) -> Option<
     let mut action = None;
     let name = profile.name();
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
         let (rect, _) = ui.allocate_exact_size(vec2(AVATAR, AVATAR), Sense::hover());
         crate::people::paint(ui, rect, face, &profile.identity, name);
         ui.vertical(|ui| {
-            ui.add_space(4.0);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.add_space(9.0);
             let title = name.map_or_else(
                 || short(&profile.identity).to_owned(),
                 |name| literal(name, false),
             );
-            ui.label(RichText::new(title).strong().size(17.0));
+            ui.label(RichText::new(title).strong().size(18.0));
             if let Some(card) = &profile.card {
                 let verified = if card.kind_verified {
-                    "stated by its owner"
+                    "confirmed by its owner"
                 } else {
-                    "its own claim"
+                    "self-declared"
                 };
                 ui.label(caption(format!("{} · {verified}", kind_label(card.kind))));
             }
@@ -492,8 +494,11 @@ fn body(ui: &mut Ui, profile: &Profile, face: Option<&TextureHandle>) -> Option<
             .iter()
             .any(|shared| shared.member.is_some());
     if !profile.me && reachable {
-        ui.add_space(8.0);
-        if ui.button("Message").clicked() {
+        ui.add_space(12.0);
+        if ui
+            .add_sized([ui.available_width(), 30.0], theme::primary("Message"))
+            .clicked()
+        {
             action = Some(PaneAction::Direct(
                 profile.identity.clone(),
                 name.map(str::to_owned),
@@ -504,20 +509,24 @@ fn body(ui: &mut Ui, profile: &Profile, face: Option<&TextureHandle>) -> Option<
     if let Some(card) = &profile.card {
         if !card.about.trim().is_empty() {
             heading(ui, "About");
-            ui.label(literal(&card.about, true));
+            group(ui, |ui| {
+                ui.label(literal(&card.about, true));
+            });
         }
         if let Some(model) = &card.model {
             heading(ui, "Model");
-            ui.label(RichText::new(literal(model, false)).monospace());
+            group(ui, |ui| {
+                ui.label(RichText::new(literal(model, false)).monospace());
+            });
         }
         if !card.skills.is_empty() {
             heading(ui, "Skills");
-            let skills: Vec<String> = card
-                .skills
-                .iter()
-                .map(|skill| literal(skill, false))
-                .collect();
-            ui.label(skills.join(" · "));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                for skill in &card.skills {
+                    chip(ui, &literal(skill, false));
+                }
+            });
         }
     }
 
@@ -623,8 +632,34 @@ fn status_row(ui: &mut Ui, status: &api::StatusText) {
 }
 
 fn heading(ui: &mut Ui, text: &str) {
-    ui.add_space(10.0);
-    ui.label(RichText::new(text).strong().color(MUTED));
+    ui.add_space(14.0);
+    ui.label(RichText::new(text).size(12.0).strong().color(MUTED));
+    ui.add_space(1.0);
+}
+
+/// A box across the pane for one part of the profile.
+fn group<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(theme::SURFACE)
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(11, 9))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            content(ui)
+        })
+        .inner
+}
+
+/// A short label in a pill.
+fn chip(ui: &mut Ui, text: &str) {
+    egui::Frame::new()
+        .fill(theme::SURFACE)
+        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .corner_radius(11)
+        .inner_margin(egui::Margin::symmetric(9, 3))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(13.0));
+        });
 }
 
 /// A participant's name that opens its profile. True when clicked.
@@ -640,8 +675,14 @@ fn link(ui: &mut Ui, link: &Link) -> bool {
 
 /// A two-line row that takes clicks. True when clicked.
 fn row(ui: &mut Ui, title: &str, summary: &str) -> bool {
-    let response = ui
-        .vertical(|ui| {
+    // The fill is painted under the text once the row's place is known.
+    let fill = ui.painter().add(egui::Shape::Noop);
+    let response = egui::Frame::new()
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(11, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 2.0;
             // Selectable labels would take the click from the row.
             ui.style_mut().interaction.selectable_labels = false;
             ui.label(RichText::new(title).strong());
@@ -651,27 +692,50 @@ fn row(ui: &mut Ui, title: &str, summary: &str) -> bool {
         .interact(Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
-    if response.hovered() {
-        crate::panels::underline(ui, response.rect.with_max_y(response.rect.top() + 18.0));
-    }
+    let color = if response.hovered() {
+        theme::HOVER
+    } else {
+        theme::SURFACE
+    };
+    ui.painter()
+        .set(fill, egui::Shape::rect_filled(response.rect, 8.0, color));
     response.clicked()
 }
 
 fn key(ui: &mut Ui, label: &str, value: &str) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(short(value))
-                .font(FontId::monospace(12.0))
-                .color(MUTED),
-        )
-        .on_hover_text(value);
-        if Icon::Copy
-            .button(ui, egui::Id::unique((label, value)), label, true, false)
-            .clicked()
-        {
-            ui.ctx().copy_text(value.to_owned());
-        }
-    });
+    egui::Frame::new()
+        .fill(theme::BACKGROUND)
+        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .corner_radius(8)
+        .inner_margin(egui::Margin {
+            left: 11,
+            right: 4,
+            top: 3,
+            bottom: 3,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                // The key on one line, cut with an ellipsis, beside the
+                // control that copies all of it.
+                let text = theme::single_line(
+                    ui,
+                    value,
+                    FontId::monospace(12.5),
+                    theme::TEXT,
+                    ui.available_width() - 36.0,
+                );
+                ui.label(text).on_hover_text(value);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if Icon::Copy
+                        .button(ui, egui::Id::unique((label, value)), label, true, false)
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(value.to_owned());
+                    }
+                });
+            });
+        });
 }
 
 #[cfg(test)]
