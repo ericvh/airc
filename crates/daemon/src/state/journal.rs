@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use airc_node::{Node, Stored};
+use airc_node::{Checkpoint, Node, Stored};
 use airc_proto::{decode_strict, encode};
 
 use super::{Error, Paths, io_at};
@@ -149,10 +149,14 @@ impl Journal {
 
     /// Periodically replaces the tail with the node's current replica state.
     pub fn checkpoint_if_due(&mut self, node: &mut Node) -> Result<(), Error> {
-        if self.tail_len >= CHECKPOINT_INTERVAL {
+        if self.checkpoint_due() {
             self.checkpoint(node)?;
         }
         Ok(())
+    }
+
+    fn checkpoint_due(&self) -> bool {
+        self.tail_len >= CHECKPOINT_INTERVAL
     }
 
     /// Writes a checkpoint that subsumes all records in the tail: the
@@ -161,6 +165,10 @@ impl Journal {
         let changes = node
             .checkpoint_changes()
             .map_err(|_| Error::Malformed(self.path.clone()))?;
+        self.write_checkpoint(node, &changes)
+    }
+
+    fn write_checkpoint(&mut self, node: &mut Node, changes: &Checkpoint) -> Result<(), Error> {
         let removed = changes
             .removed
             .iter()
@@ -191,10 +199,12 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::time::{Duration, Instant};
 
     use super::super::scratch;
     use super::*;
     use airc_crypto::{Registry, suites::Classic};
+    use airc_proto::{Content, IdemKey};
 
     /// A signed envelope; the journal does not look inside.
     fn envelope(seed: u8) -> airc_proto::Signed<airc_proto::Envelope> {
@@ -242,20 +252,126 @@ mod tests {
         (node, me)
     }
 
+    fn retry_key(n: u64) -> IdemKey {
+        let mut key = [0u8; 16];
+        key[..8].copy_from_slice(&n.to_le_bytes());
+        IdemKey(key)
+    }
+
+    #[derive(Default)]
+    struct JournalSizes {
+        database: u64,
+        wal: u64,
+        combined: u64,
+    }
+
+    impl JournalSizes {
+        fn read(paths: &Paths) -> Self {
+            let database = fs::metadata(paths.journal()).unwrap().len();
+            let wal = match fs::metadata(paths.dir.join("journal.db-wal")) {
+                Ok(file) => file.len(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+                Err(error) => panic!("journal WAL size: {error}"),
+            };
+            Self {
+                database,
+                wal,
+                combined: database + wal,
+            }
+        }
+
+        fn observe(&mut self, sample: Self) {
+            self.database = self.database.max(sample.database);
+            self.wal = self.wal.max(sample.wal);
+            self.combined = self.combined.max(sample.combined);
+        }
+    }
+
+    #[test]
+    #[ignore = "release benchmark of journal sizes, checkpoint writes, and open time"]
+    fn benchmark_journal_growth() {
+        let messages = std::env::var("AIRC_JOURNAL_MESSAGES")
+            .map(|value| {
+                value
+                    .parse::<u64>()
+                    .expect("positive AIRC_JOURNAL_MESSAGES")
+            })
+            .unwrap_or(5_000);
+        assert!(messages > 0, "AIRC_JOURNAL_MESSAGES must be positive");
+
+        let (_temp, paths) = scratch("journal-benchmark");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let (mut node, me) = seeded_node(b"journal benchmark");
+        let (mut journal, _) = Journal::open(&paths).unwrap();
+        let channel = node
+            .create_channel(&me, "journal", &[], retry_key(0), 1)
+            .unwrap();
+        let mut peak = JournalSizes::default();
+        let mut checkpoint_bytes = 0;
+        let mut checkpoint_time = Duration::ZERO;
+        let mut checkpoints = 0;
+
+        for sent in 1..=messages {
+            node.send(
+                &me,
+                &channel,
+                Content::text(format!("message {sent}")),
+                None,
+                retry_key(sent),
+                1 + sent,
+            )
+            .unwrap();
+            journal.append(&node.take_stored()).unwrap();
+            peak.observe(JournalSizes::read(&paths));
+            if journal.checkpoint_due() {
+                let start = Instant::now();
+                let changes = node.checkpoint_changes().unwrap();
+                journal.write_checkpoint(&mut node, &changes).unwrap();
+                checkpoint_time += start.elapsed();
+                checkpoint_bytes += changes.state.len()
+                    + changes
+                        .rows
+                        .iter()
+                        .map(|(key, value)| key.len() + value.len())
+                        .sum::<usize>();
+                checkpoints += 1;
+                peak.observe(JournalSizes::read(&paths));
+                journal.compact().unwrap();
+                peak.observe(JournalSizes::read(&paths));
+            }
+        }
+
+        let end = JournalSizes::read(&paths);
+        let tail = journal.tail_len;
+        drop(journal);
+        let start = Instant::now();
+        let (_journal, contents) = Journal::open(&paths).unwrap();
+        let open_time = start.elapsed();
+        assert_eq!(contents.records.len(), tail);
+        assert_eq!(contents.checkpoint.is_some(), checkpoints > 0);
+        println!(
+            "messages={messages} checkpoints={checkpoints} tail_records={tail} \
+             database_bytes={} wal_bytes={} peak_database_bytes={} peak_wal_bytes={} \
+             peak_combined_bytes={} checkpoint_bytes={checkpoint_bytes} checkpoint_ms={:.3} \
+             open_ms={:.3}",
+            end.database,
+            end.wal,
+            peak.database,
+            peak.wal,
+            peak.combined,
+            checkpoint_time.as_secs_f64() * 1_000.0,
+            open_time.as_secs_f64() * 1_000.0,
+        );
+    }
+
     #[test]
     fn journal_checkpoints_restore_the_node_that_wrote_them() {
-        use airc_proto::{Content, IdemKey};
         let (_paths_temp, paths) = scratch("journal-checkpoints");
         fs::create_dir_all(&paths.dir).unwrap();
         let (mut node, me) = seeded_node(b"journal checkpoints");
         let (mut journal, _) = Journal::open(&paths).unwrap();
-        let idem = |n: u64| {
-            let mut key = [0u8; 16];
-            key[..8].copy_from_slice(&n.to_le_bytes());
-            IdemKey(key)
-        };
         let channel = node
-            .create_channel(&me, "journal", &[], idem(0), 1)
+            .create_channel(&me, "journal", &[], retry_key(0), 1)
             .unwrap();
         let mut sent = 0u64;
         for _round in 0..3 {
@@ -267,7 +383,7 @@ mod tests {
                     &channel,
                     Content::text(text),
                     None,
-                    idem(sent),
+                    retry_key(sent),
                     1 + sent,
                 )
                 .unwrap();

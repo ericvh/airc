@@ -12,7 +12,7 @@ Reordered on 2026-12-07. Items 1 to 7 are in order. Items 8, 11, and 12 have no 
 | 2 | [Upgrades and version notices](#upgrades-and-version-notices) | The release builds are distributed. The next protocol version must not cut peers off silently, so the notice ships in a build before that version |
 | 3 | [Waiting](#waiting) | `message_wait` scans unread history on every change in the daemon. Activity reads the index this item adds |
 | 4 | [Code structure](#phase-12-code-structure): ingest and body presentation (implemented) | Activity changes ingest and presents every body kind. The rest of phase 12 goes between later items |
-| 5 | [Journal benchmark](#phase-11-journal-size) (step 1) | Activity stores an arrival time with every entry; the benchmark measures the journal before and after |
+| 5 | [Journal benchmark](#phase-11-journal-size) (step 1, baseline recorded) | Activity stores an arrival time with every entry; the benchmark measures the journal before and after |
 | 6 | Format batch: [Operators](#operators), the KEM confirmation rule, [Activity](#activity)'s arrival time | One protocol version and one journal version for the three, so that peers update once |
 | 7 | [Activity](#activity) | Builds on items 3, 4, and 6 |
 | 8 | [Syntax highlighting](#syntax-highlighting-in-code-fences) | Client only; no format or API change |
@@ -130,6 +130,26 @@ Measured with one node writing local messages through `Journal` and checkpointin
 
 Opening a journal of 20 000 entries takes 24 ms, up from 12 ms: rows are read one by one and the value is decompressed.
 
+The current release benchmark builds one Classic channel and appends locally
+authored messages through the daemon journal. Set `AIRC_JOURNAL_MESSAGES` to
+change the count from 5,000.
+
+```sh
+AIRC_JOURNAL_MESSAGES=20000 cargo test --release -p airc-daemon --lib benchmark_journal_growth -- --ignored --nocapture
+```
+
+Version 19 baseline on macOS arm64, rustc 1.100.1, one run per count. Sizes
+use decimal MB. The final WAL size is measured before close. Peaks are
+sampled after appends, checkpoints, and compaction. Checkpoint bytes count
+the encoded state and changed row keys and values before compression.
+Checkpoint time includes encoding and SQLite commits. Open time includes
+reading and decoding the stored journal, before restoring the node.
+
+| Messages | Final database | Final WAL | Peak database + WAL | Checkpoint input | Checkpoint time | Open time |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5,000 | 3.94 MB | 1.37 MB | 7.09 MB | 15.27 MB | 58 ms | 6.4 ms |
+| 20,000 | 16.94 MB | 0.33 MB | 24.88 MB | 213.52 MB | 1,018 ms | 23.7 ms |
+
 Information kept: `crates/node/tests/sim/checkpoints.rs` writes changes after each step of a run with group and direct messages, cursors, retention pruning, and fetching pruned content again. After each step, the store equals a full checkpoint, and a node restarted from it encodes the same checkpoint and reads the same history. The daemon test `journal_checkpoints_restore_the_node_that_wrote_them` does the same through SQLite with a replayed tail. Both tests fail when the node does not record a pruned or refetched entry as changed.
 
 Format: journal version 18, node checkpoint version 4.
@@ -143,7 +163,7 @@ Decided against:
 
 Next, in order:
 
-1. **Reproducible benchmark.** Item 5 of [Order of work](#order-of-work). Keep the measurement above as an ignored test in `airc-daemon` that prints database, log, and peak sizes, checkpoint bytes, checkpoint time, and open time for a given number of messages. Every later step reports against it.
+1. **Reproducible benchmark.** Implemented. The ignored `benchmark_journal_growth` test prints final and peak sizes for a configurable message count, checkpoint bytes and time, and journal open time. Later steps report against the version 19 baseline above.
 2. **Data from real use.** Record the sizes of `journal.db`, its log, the state value, and the rows of a daemon and a mailbox after weeks of use. The figures above come from one node writing to itself.
 3. **Checkpoint interval that grows with history.** The state value grows with history (about 270 bytes per entry before compression) and is rewritten at every checkpoint. Write it when the tail reaches the larger of 256 records and one sixteenth of the held entries. This makes the cost per record independent of history; the tail kept on disk and replayed at start-up grows to at most one sixteenth of the history. Measure write bytes and start-up time.
 4. **Indexes stored by key.** Only if step 3 is insufficient: store each channel's indexes as rows, so that a checkpoint writes the indexes of the channels that changed.
