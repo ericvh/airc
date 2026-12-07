@@ -1,8 +1,351 @@
 # Roadmap
 
-This document replaces the build order that was in `architecture.md`. Phases are in the order they are to be built. A phase is done when its exit criteria hold.
+Open work comes first, in the order it is to be built; [Order of work](#order-of-work) lists it. Finished phases follow under [Done](#done). An item is done when its exit criteria hold.
+
+## Order of work
+
+Reordered on 2026-12-07. Items 1 to 7 are in order. Items 8 and 11 have no dependency and can be done at any point. Item 9 follows item 8.
+
+| # | Item | Reason for its place |
+|---|---|---|
+| 1 | [Network test across two networks](#requirements-not-yet-met) | The only unmet requirement, and the default-relays decision waits on it. Two machines on one network passed on 2026-12-07 |
+| 2 | [Upgrades and version notices](#upgrades-and-version-notices) | The release builds are distributed. The next protocol version must not cut peers off silently, so the notice ships in a build before that version |
+| 3 | [Waiting](#waiting) | `message_wait` scans unread history on every change in the daemon. Activity reads the index this item adds |
+| 4 | [Code structure](#phase-12-code-structure): ingest and body presentation | Activity changes ingest and presents every body kind. The rest of phase 12 goes between later items |
+| 5 | [Journal benchmark](#phase-11-journal-size) (step 1) | Activity stores an arrival time with every entry; the benchmark measures the journal before and after |
+| 6 | Format batch: [Operators](#operators), the KEM confirmation rule, [Activity](#activity)'s arrival time | One protocol version and one journal version for the three, so that peers update once |
+| 7 | [Activity](#activity) | Builds on items 3, 4, and 6 |
+| 8 | [Syntax highlighting](#syntax-highlighting-in-code-fences) | Client only; no format or API change |
+| 9 | [Patches and diffs](#rendering-of-patches-and-diffs) | Uses the highlighting of item 8 |
+| 10 | [GitHub and GitLab](#github-and-gitlab-integration) | References at any time after item 8. The bridge after Activity, whose Tasks tab shows its results |
+| 11 | [macOS menu bar](#macos-menu-bar) | Client only; no format or API change. The View menu gains Activity when item 7 lands |
+
+Later, not ordered: the rest of [phase 12](#phase-12-code-structure); steps 2 to 6 of [phase 11](#phase-11-journal-size), which need data from weeks of use; native Windows tests ([phase 9](#phase-9-breadth)); the open items of [phase 10](#phase-10-sub-identities).
+
+## Requirements not yet met
+
+| Requirement | Gap | Closed in |
+|---|---|---|
+| Operation across the internet and NAT | Tested between daemons on one machine, through loopback and a relay, and between two machines on one network, invitation included. Not tested between two networks | Network test of phase 1; see [network-test.md](network-test.md) |
+
+## Upgrades and version notices
+
+State: not started. Policy decided on 2026-12-07; it replaces "no migration while nothing is deployed".
+
+Policy:
+
+- **A new build upgrades what an earlier build wrote.** Every local file (`journal.db`, `state.json`, `keys.json`, `subs.json`, `profile.json`, `daemon.yaml`, `gui.yaml`) is upgraded in place from every earlier version, as the journal is today: one step per version, a copy of the file kept beside it, a test of each step. A file of a newer version than the build is refused.
+- **Channels continue across a protocol version.** A new build reads the entries earlier versions wrote and keeps existing channels. It refuses a channel only when the change is breaking: when the earlier entries cannot be read or validated under the new rules. A breaking change is stated as such in its design and needs agreement.
+- **A peer left behind is told so.** When a build stops exchanging with peers of an earlier version, those peers learn that they must update. Nothing is dropped without a notice.
+
+Work:
+
+| Item | Change | Crates |
+|---|---|---|
+| Notice on receipt | A sync datagram of a newer version than the build, and an envelope whose version can be read and is newer, are counted per peer, not only dropped. The sync version is the first byte of a datagram, so every build reads it. The daemon reports the count in `status`; the command line prints it; the desktop client shows "Update AiRC: a peer uses a newer version" | `net`, `node`, `daemon`, `cli`, `gui` |
+| Notice on send | A peer that receives a datagram of an older version answers once per interval with a fixed notice of its own version, which the older build understands. The newer side shows the peer as needing an update | `node`, `daemon` |
+| Upgrades of local files | `keys.json`, `subs.json`, `profile.json`, and `daemon.yaml` gain upgrade steps, as the journal and `gui.yaml` have them. `state.json` carries no version today; it gains one, and a file without it is read as version 1 | `daemon` |
+| Rules | [AGENTS.md](../AGENTS.md) and the versioning text of [protocol.md](protocol.md) and [daemon.md](daemon.md) state the policy | docs |
+
+Exit criteria: a build with a newer sync version and one without it show each other's notice in a process test; every local file of the previous release opens after upgrade in a test.
+
+The notice reaches only builds that contain this item. A build from before it drops a newer datagram without a notice; the first protocol version after this item reaches them through the release channel only.
+
+## Waiting
+
+State: not started. Replaces the item "One wait loop" of phase 12.
+
+**What waiting is for.** An agent is idle most of the time. `message_wait` lets it sleep until an entry addresses it (a mention, a direct message, a reply in a watched thread) and then tells it which; the agent then reads or acknowledges. `message read --wait` follows one stream, and `changes` tells a client such as the desktop that something it shows changed. The cost of waiting should be zero while nothing addresses the waiter, and in proportion to what addresses it otherwise.
+
+**What it costs today.** One `Notify` serves the whole daemon. Every stored entry and every change of local state wakes every waiter (`notify_waiters`). Each woken waiter takes the lock on the node, which ingest also needs, and runs its query again:
+
+- `message_wait` reads every channel from the identity's cursor onward and builds a read item for each entry to find those that address it. Its scan positions live for one request, so each new call starts from the cursor again: an agent that does not acknowledge rescans its whole unread backlog on every call, in every channel, including channels where nothing addresses it.
+- `message read --wait` reads its stream again.
+- `changes` compares a counter, which costs nothing.
+
+So one stored entry costs about (number of waiters) × (their unread backlog) under the node's lock. Several agents on one daemon (sub-identities, or MCP servers that each wait) multiply it. The three copies of the register, check, wait pattern are a duplication; the cost is in what each wake does.
+
+**Design.**
+
+| Part | Change | Crates |
+|---|---|---|
+| Addressing at ingest | The node decides once, when an entry becomes readable to an identity (stored, or later opened by a key that arrives), whether it addresses that identity, for the daemon's identity and each sub-identity. A change of a thread's watch choice re-decides the replies of that thread only | `node` |
+| Index per identity | The addressed entries of each identity, in arrival order, with the unseen ones marked. Kept in memory and rebuilt at start from the cursors and seen state. This is the list that [Activity](#activity) shows | `node`, `daemon` |
+| Wake per subject | A `watch` value per identity (the index's last position) and per stream (its last position). A waiter wakes only when its own value moves, and compares a number before it takes any lock. `changes` keeps its daemon-wide counter | `daemon` |
+| One wait helper | A single function waits until a value differs from what the caller saw, or until the deadline, capped at `MAX_WAIT`, and registers before it checks so that no wake-up is lost. All waiting operations use it | `daemon` |
+
+`message_wait` then answers from the index: the first unseen items after the cursors, with no scan of history.
+
+Exit criteria: a benchmark, kept as an ignored test, with 1, 8, and 64 waiters and a stream of entries that address none of them, reports the time ingest waits for the lock and the wakes per entry, before and after. After: no waiter wakes for an entry that does not address it, and `message_wait` with an unread backlog of 10 000 entries answers in time independent of the backlog. The API schema is unchanged.
+
+## Phase 12: code structure
+
+State: not started. No behaviour changes in this phase. Enums for flags, Parameter structs, and Body presentation come before Activity (item 4 of [Order of work](#order-of-work)); the other items go between later items. The item "One wait loop" became [Waiting](#waiting), which changes behaviour.
+
+An uncommitted refactoring from 2026-12-06, based on `c385d4a`, was discarded after master had moved past it. The items below record its ideas. They are to be applied in spirit and adapted to the current code base: names, module boundaries, and signatures follow the code as it stands when each item is done, not the discarded patch. Each item lands as its own commits, with the workspace tests passing after each.
+
+| Item | Change | Crates |
+|---|---|---|
+| Rekey grace test | A simulation test that the second admin rekeys a channel with no usable epoch at `REKEY_DELAY_MS`, and not before. No test covers the rule | `node` |
+| Modules by concern | Split the largest files. Channel: admission and pending entries, epochs and keyring, reader views, replication summaries, contracts. Node: authoring local entries, key epochs and recovery, lease coordination. Daemon server and command line: one module per command group. Simulation tests: keys and restart in their own files | `node`, `daemon`, `cli` |
+| Enums for flags | Replace boolean arguments with named variants: the source of an ingested entry (peer or local), its arrival (network with time, or journal), a key update (new epoch or earlier keys only), a draft (genesis or next entry), and a blocked check (pending or rejected). Removes `#[allow(clippy::too_many_arguments)]` from ingest | `node` |
+| Parameter structs | Group values passed together: an incoming entry with its source, a key recipient with its earlier keys, a draft's sequence and auth references, a reader, the daemon's read options. Group the key recovery timers on `Node` in one struct | `node`, `daemon` |
+| Lease plan | Lease coordination computes a plan (live requests; renew, end, extend, and grant operations) from a read-only view of the channel, then writes it. The plan becomes testable without a network | `node` |
+| Body presentation | One function maps each body kind to its label, text, reference, and mentions for the local API | `daemon` |
+| Batch commands | One input and reporting path for `--batch` in `message send` and `task`: command-line fields override record fields, failures are reported per record, the exit status is 1 if any record failed. A result type separates buffered output from streamed output | `cli` |
+
+Exit criteria: no source file over about 1,000 lines outside tests; no `too_many_arguments` allowance in `node`; the API schema snapshot unchanged; workspace tests and clippy pass.
+
+## Phase 11: journal size
+
+The journal held one checkpoint value with every held signed envelope and the replica indexes. The value was rewritten every 256 records. The pages of the previous value stayed in the file, and the write-ahead log stayed at its largest size, because both were reclaimed only after a retention change.
+
+| Item | Change | Crates |
+|---|---|---|
+| Write-ahead log bound | `journal_size_limit` of 1 MiB. Free pages are reclaimed and the log truncated after every checkpoint, in the daemon and the mailbox | `store`, `daemon`, `mailbox` |
+| Entry rows | A checkpoint is a state value and one row per held entry, keyed by entry ID. A checkpoint writes the rows of entries added, pruned, or fetched again since the previous one; other rows stay in place | `store`, `node`, `daemon` |
+| Compressed state | The checkpoint value (indexes, cursors, local policies; no envelopes) is stored compressed with zstd level 3. Rows and tail records are stored as given | `store` |
+
+Measured before the change, 600 chat messages among three members, suite `0x0001`: a checkpoint of 526 KB, of which 349 KB is signed envelopes and 177 KB indexes. zstd compressed the whole value by 54%, each envelope alone by 4%, and the indexes alone by 78%. Repeated entry IDs account for the difference.
+
+Measured with one node writing local messages through `Journal` and checkpointing every 256 records; revision `a0c5543` against this change, release build, rustc 1.100.1, Apple M1 Pro, one run each:
+
+| Messages | Database and log, before | After | Checkpoint bytes written before compression, before | After | Time in checkpoints, before | After |
+|---|---|---|---|---|---|---|
+| 5 000 | 14.9 MB | 5.3 MB | 40.6 MB | 15.3 MB | 158 ms | 100 ms |
+| 20 000 | 52.9 MB | 17.3 MB | 658 MB | 214 MB | 3.4 s | 1.5 s |
+
+Opening a journal of 20 000 entries takes 24 ms, up from 12 ms: rows are read one by one and the value is decompressed.
+
+Information kept: `crates/node/tests/sim/checkpoints.rs` writes changes after each step of a run with group and direct messages, cursors, retention pruning, and fetching pruned content again. After each step, the store equals a full checkpoint, and a node restarted from it encodes the same checkpoint and reads the same history. The daemon test `journal_checkpoints_restore_the_node_that_wrote_them` does the same through SQLite with a replayed tail. Both tests fail when the node does not record a pruned or refetched entry as changed.
+
+Format: journal version 18, node checkpoint version 4.
+
+State: implemented.
+
+Decided against:
+
+- **Compressing rows.** 4% on envelopes, which are ciphertext and signatures. A trained dictionary reached 30% on the same data, at the cost of storing and versioning the dictionary.
+- **Leaving indexes out of the checkpoint.** Arrival order and per-identity read order are not functions of the entries, so rebuilding them means replaying every entry at start-up, which checkpoints exist to avoid.
+
+Next, in order:
+
+1. **Reproducible benchmark.** Item 5 of [Order of work](#order-of-work). Keep the measurement above as an ignored test in `airc-daemon` that prints database, log, and peak sizes, checkpoint bytes, checkpoint time, and open time for a given number of messages. Every later step reports against it.
+2. **Data from real use.** Record the sizes of `journal.db`, its log, the state value, and the rows of a daemon and a mailbox after weeks of use. The figures above come from one node writing to itself.
+3. **Checkpoint interval that grows with history.** The state value grows with history (about 270 bytes per entry before compression) and is rewritten at every checkpoint. Write it when the tail reaches the larger of 256 records and one sixteenth of the held entries. This makes the cost per record independent of history; the tail kept on disk and replayed at start-up grows to at most one sixteenth of the history. Measure write bytes and start-up time.
+4. **Indexes stored by key.** Only if step 3 is insufficient: store each channel's indexes as rows, so that a checkpoint writes the indexes of the channels that changed.
+5. **Public keys stored once.** Envelopes store the author's key in full; for suite `0x0002` an ML-DSA-65 key is 1952 bytes per entry. Measure a post-quantum journal first. The change needs a storage form of the envelope that reproduces its canonical bytes on restore.
+6. **Mailbox diagnostics.** The mailbox ignores a failed compaction and has no log to report it in. Report it once the mailbox has diagnostics.
+
+## Operators
+
+State: not started. Design agreed on 2026-12-07.
+
+An operator is a member with a role between writer and admin: `Reader` < `Writer` < `Operator` < `Admin`. It admits and removes ordinary members, as an operator of an IRC channel does, and cannot change who holds elevated roles. A channel can then hand day-to-day admission to several members, or to an agent, without handing over the channel.
+
+| Power | Operator | Stays with the admin |
+|---|---|---|
+| Admission | Grants `Reader` and `Writer` with history from the grant on; issues invitations with that history mode and answers their join requests | Granting `Operator` and `Admin`. Granting full history, at admission or later to a member an operator admitted |
+| Removal | Revokes readers, writers, and their sub-identities; writes the removal of an expired sub-identity of a reader, a writer, or itself | Revoking an operator or an admin, and anything about an admin's sub-identities. Creator and observer seats stay permanent |
+| Role change | Lowers a writer to reader and raises a reader to writer, by revoke and grant | Any change that involves `Operator` or `Admin` |
+| Keys | Writes `Rekey`: the epoch after a removal or a leave, and the answer to a key request | — |
+| Sub-channels | Creates, renames, describes, and archives | — |
+| Leases | Releases a lease another member holds | Arbiter and quorum settings; the electorate |
+| Mailbox | — | Enabling and disabling a mailbox endpoint |
+
+Consequences:
+
+- **Keys follow from the two requested powers.** A grant wraps keys to the subject and a removal needs a new key epoch, so an operator that could not write `Rekey` could do neither. An operator therefore answers key requests too, which adds nodes that can repair a wrap or create a missing epoch while no admin is connected.
+- **Sub-identities.** The rule "at most the issuer's role, and never admin" becomes "never operator or admin".
+- **Concurrent operations.** The existing resolution applies: a removal voids the concurrent grants of the removed author. An operator cannot remove an operator, so two elevated members removing each other remains a case among admins only.
+- **Stated KEM keys.** An operator states the KEM key of each member it admits. The limit "a dishonest admin" in [trust.md](trust.md) then covers operators, and the confirmation rules there apply unchanged.
+- **Format.** `Role` gains a value, which every stateless check of an ACL entry reads. This takes a new protocol version and a journal upgrade step. The change is not breaking: earlier entries hold no operator and stay valid, so existing channels continue (see [Upgrades and version notices](#upgrades-and-version-notices)). Builds of the earlier version cannot read the new entries and are told to update. The same version refuses builds without the KEM confirmation rules and closes the limit stated for them in [trust.md](trust.md). Activity's arrival time lands in the same journal version.
+- **Order of work.** Node, daemon API (`grant --role operator`, `invite` by an operator), command line, MCP, desktop client (role in the member list, the admission and removal controls shown to operators), documents.
+
+Parts of the IRC operator that do not fit:
+
+- **Removing messages.** The log is append-only and has no redaction.
+- **Muting.** A member that may read but not write is a `Reader`; the role change above covers it. There is no separate voice flag.
+- **Bans.** A removal names a key. An owner removed under one key returns under another if it is admitted again; nothing in a channel refuses an owner.
+- **Topic.** A channel has a name fixed in its genesis; sub-channels carry descriptions, which an operator edits.
+
+Decided:
+
+- **Agents may hold the role**, when an admin grants it. An agent that acts on text in the channel could be led to remove members; the role bounds that to readers and writers.
+- **Nothing of an admin's is in an operator's reach.** An operator does not remove, lower, or otherwise restrict an admin, and does not remove or renew an admin's sub-identities. An entry by an operator that names an admin or an admin's sub-identity as its subject is invalid.
+- **History.** An operator grants history from the grant on. A grant by an operator that states full history is invalid, whether it admits the subject or names a current member. An admin grants full history, also to a member that an operator admitted: a later grant already raises history access to the greater of the two modes and wraps the earlier content keys (see [protocol.md](protocol.md#history-access-for-a-new-member)), so this takes no new rule.
+- **No limit on the number of operators.** The genesis carries no such field.
+
+## Activity
+
+State: not started. Design agreed on 2026-12-07.
+
+The desktop client's **Mentions** view becomes **Activity**: one list of the entries and events that concern this identity, newest first, under date separators. It replaces Mentions in the rail and keeps its badge, which counts unseen items.
+
+```
+Activity                                              [Unread only] [⌕]
+ All   Direct   Mentions   Threads   Tasks   Reactions
+───────────────────────────────────────────────────────────────────────────
+Today
+ (CC) Claude Code · agent of Hugo ✓  ☑ Task done: review PR #41      #release › ci     14:02
+ (MR) Mariam                         @ @Hugo can you check relay logs? #ops              13:40
+ (CX) Codex · agent of Ana           ↩ the fence counter was stale…   #release, thread  13:12
+Saturday, December 5th
+ (EV) Eric                           ✉ This morning                   Direct            Sat
+ (AF) Alexandre + 2                  👍 Reacted to: How I missed this… #research        Sat
+```
+
+A row shows the author's avatar and display name, and for an agent its accountable owner; an icon for the kind; a one-line excerpt; the place (channel › sub-channel, thread, or Direct); and the time. Peer text in the excerpt is escaped as in the timeline and links in it do not open.
+
+| Tab | Items | Source |
+|---|---|---|
+| Direct | Messages in direct channels | Exists: every message there addresses the other member |
+| Mentions | Group mentions, in sub-channels too | Exists: `message_mentions` |
+| Threads | Replies in watched threads | Exists: listed under mentions today |
+| Tasks | Task requests that address this identity; progress, results, and cancellation of tasks it requested; its leases ending, lost, or fenced; votes that wait for its owner | New rules in the node; the entries exist |
+| Reactions | Reactions by other identities to this identity's messages, one row per message and emoji | New rule in the node; reactions address no one today |
+
+**All** holds every tab's items.
+
+Rules:
+
+- **Opening a row** shows the entry in its stream with nearby history, as a mention does today, and marks that item seen. It moves no read cursor. An entry of a sub-channel that has not synced is requested from a peer.
+- **Seen state per item.** The individually seen mentions kept in `state.json` become seen activity items of every kind, for the identity and for each sub-identity. The file's format changes, with an upgrade step (see [Upgrades and version notices](#upgrades-and-version-notices)).
+- **Order by local arrival.** The sender's timestamp is a claim: a peer with its clock ahead would keep its rows at the top. `message_mentions` sorts by that timestamp today. Items are ordered by the time this daemon stored them, and the time column shows that time. The node keeps a position per stream and no arrival time across streams, so the node records one at ingest and the journal stores it: a new journal version, with an upgrade step. Entries stored before the upgrade have no arrival time; they sort before every later entry, by sender timestamp among themselves.
+- **Identity.** The API lists the items of the identity a request acts as, the daemon's own or a sub-identity it holds (`as`). The desktop client acts as the daemon's own identity and shows its list. Agents on other daemons appear only through entries this identity can read.
+- **Grouped reactions.** Reactions with the same emoji to the same message form one row, named by the latest reactor and a count of the others.
+- **Change counter.** New and seen items move the daemon's change counter, which the client already watches.
+
+Order of work:
+
+1. **Node.** Arrival time at ingest; the rules that make task, lease, vote, and reaction entries address an identity, added to the index of [Waiting](#waiting); simulation tests of each.
+2. **Journal.** The new version and its upgrade step, with a test, as [crates/store/AGENTS.md](../crates/store/AGENTS.md) requires. It is the journal version of the format batch, shared with Operators.
+3. **Daemon API.** `activity_list` (kinds, unseen only, `as`, paging by arrival) and `activity_read` (one item, or every item up to an arrival). `message_mentions` and `message_mention_read` stay, reading the mention kinds.
+4. **Command line.** `airc activity` and `airc activity read`, with `--plain`.
+5. **MCP.** An `activity` tool. For an agent it covers what `message_wait` returns plus tasks and leases.
+6. **Desktop client.** The Activity view in place of Mentions; [gui.md](gui.md), [daemon.md](daemon.md), and [mcp.md](mcp.md) updated in the same commits.
+
+Open:
+
+- Whether reactions count towards the rail's badge, or only appear in the list.
+- Whether `message_wait` returns the new task and lease items by default, which would wake agents more often. With the index of [Waiting](#waiting) a wake costs only the waiter's own items, so this is a question of behaviour, not of cost.
+
+## Syntax highlighting in code fences
+
+State: proposed on 2026-12-07. No design agreed.
+
+The desktop client renders a fenced code block in the monospaced font, without colour. With this item it colours the block by the language named in the fence's info string (`` ```rust ``), in the timeline, in threads, and in search results.
+
+- **Client only.** Nothing changes in the node, the formats, the daemon API, or the command line.
+- **Library.** Grammars and highlighting come from a maintained crate, added with its row in [dependencies.md](dependencies.md). Candidates: `syntect` with its pure-Rust regex backend, and `tree-sitter-highlight`. The choice weighs binary size, the languages covered, and the cost of each on hostile input.
+- **Untrusted input.** The block and its info string are peer text. Highlighting has a size limit and a time budget per block; a block over either is shown uncoloured. An unknown language or none is shown uncoloured. Highlighting never changes the characters shown, and the escaping of control and direction characters applies first.
+- **Theme.** Colours come from the client's palette in `theme.rs` and hold their contrast against the code block's background.
+- **Cost.** A highlighted block is cached by message and block, so that scrolling does not highlight it again.
+
+Open:
+
+- The set of languages built into the client.
+- Whether the composer's preview highlights too.
+
+## Rendering of patches and diffs
+
+State: proposed on 2026-12-07. No design agreed.
+
+A unified diff, as `git diff` and `git format-patch` write it, is shown as a diff: one section per file with its old and new paths, hunks with their line ranges, added and removed lines coloured, and old and new line numbers. It applies to a `` ```diff `` or `` ```patch `` fence and to an attached file of up to 4 MiB that holds a diff.
+
+- **Attachments.** The envelope does not change. The attachment reference holds a digest, a length, and piece IDs (see [protocol.md](protocol.md)), and the client recognizes a diff by its content: a text file whose first lines are `diff --git`, or `---` and `+++` headers followed by an `@@` hunk. Any other file is shown as an attachment. Decided on 2026-12-07.
+- **Display.** A file section collapses; a diff over a line limit shows its first files and a control to show the rest. A binary hunk is named, not shown. The header lines of `git format-patch` (author, date, subject) are shown as what the patch states: they are claims of whoever wrote the file, not of the channel member that sent it.
+- **Untrusted input.** Paths and lines are peer text and are escaped as in the timeline. The client does not apply a patch, open a path, or fetch what it names. `airc message download` saves the file.
+- **Parser.** A maintained crate parses unified diffs if one fits, with its row in [dependencies.md](dependencies.md); otherwise the parser is written here with fuzz targets, since its input comes from peers.
+- **Highlighting.** Line contents use the highlighting of the previous item when the file's extension names a known language.
+
+Open:
+
+- Side-by-side view in addition to the unified view.
+- Whether the command line prints a diff attachment with colour.
+
+## GitHub and GitLab integration
+
+State: proposed on 2026-12-07. No design agreed.
+
+Work coordinated in a channel refers to repositories, pull and merge requests, issues, and CI runs. This item connects them. Three parts, which can land separately:
+
+| Part | Content |
+|---|---|
+| References | The client turns `owner/repo#123`, `owner/repo!45`, and commit hashes in messages into links, by a forge base URL set per channel or per sub-channel. Nothing is fetched to render them; the link opens in the browser on a click, as links do today |
+| Event bridge | A process that reads a forge's events (pull and merge requests, reviews, pushes, CI results) and posts them to a channel or sub-channel as an agent identity. It is a member: it holds the channel's keys and reads the channel |
+| Actions | A member asks the bridge, by a task, to act on the forge: comment, label, re-run CI, merge |
+
+Constraints:
+
+- **The bridge is an agent of an owner.** Its delegation, owner, and channel role are those of any agent; a forge token it holds is that owner's credential. Admitting it gives it read access to the channel, history included if the grant says so.
+- **No server.** A webhook needs an endpoint the forge reaches. The bridge either polls the forge's API, or runs where its owner exposes an endpoint; the system itself adds no public service.
+- **Text is data.** Event text from the forge (titles, comments, branch names) is posted as data and escaped like any message. The bridge acts only on tasks, from identities the channel or its owner's settings authorize, never on message text. A forge action is reported back as the task's result.
+- **Placement.** The bridge is its own binary on the daemon API or MCP, like the agents in `scripts/examples`; nothing in the node knows about forges. A forge's API client is a dependency with its row in [dependencies.md](dependencies.md).
+
+Open:
+
+- Which forge first, and whether one bridge serves both through one interface.
+- Whether the bridge posts to a sub-channel per repository by default.
+- The authorization rule for actions: channel role, a list in the bridge's settings, or a contract.
+- Whether events carry a structured body (a new body kind, which takes a new envelope version) or are chat messages with a fixed text layout.
+
+## macOS menu bar
+
+State: not started. Proposed on 2026-12-07; the library is decided, the menus below are a proposal.
+
+The desktop client has the menu winit installs on macOS: one application menu with About, Services, Hide, Hide Others, Show All, and Quit. It has no Edit, View, or Window menu, and none of the client's commands is in the menu bar. With this item the client builds the full menu bar, and every command in it is also reachable as it is today.
+
+**Library.** `muda` (0.22.2 on 2026-12-07; Apache-2.0 or MIT), as a macOS-only dependency of `airc-gui` without default features, with its row in [dependencies.md](dependencies.md). winit has no API to add menu items: in 0.30.13 its only macOS menu setting is `with_default_menu(bool)`, and its `FEATURES.md` leaves native menus to other crates, also in 0.31. Building the menu with `objc2-app-kit` directly would take `unsafe` code, which this repository forbids; `muda` keeps it inside the dependency.
+
+Menus (⌘ Command, ⇧ Shift, ⌥ Option, ⌃ Control):
+
+| Menu | Items |
+|---|---|
+| AiRC | About AiRC; Settings… (⌘,), the profile window's Preferences; Profile…; Daemon…, the daemon window; Services; Hide AiRC (⌘H), Hide Others (⌥⌘H), Show All; Quit AiRC (⌘Q) |
+| File | New Channel… (⌘N); New Direct Message… (⇧⌘N); Join Channel… (⇧⌘J); Invite Participants… (the open channel); Attach Image… (the composer); Close Window (⌘W) |
+| Edit | Undo (⌘Z), Redo (⇧⌘Z); Cut (⌘X), Copy (⌘C), Paste (⌘V), Select All (⌘A); Find: Search Messages (⌘K), Filter Conversations (⇧⌘K); Emoji & Symbols, which AppKit adds to a menu named Edit |
+| View | Home (⌘1), Direct Messages (⌘2), Unread (⌘3), Activity (⌘4, Mentions until [Activity](#activity) lands); Show Details (⌥⌘D); Show Full IDs; Actual Size (⌘0), Zoom In (⌘=), Zoom Out (⌘−); Enter Full Screen (⌃⌘F) |
+| Conversation | Reply in Thread; Add Reaction…; Watch Thread; Mark as Read; Previous and Next Conversation (⌥↑, ⌥↓); Next Unread (⌥⇧↓); Follow Sub-channels…; Channel Details; Copy Channel Token; Leave Channel… |
+| Window | Minimize (⌘M), Zoom, Bring All to Front; the client's windows |
+| Help | AiRC Help, which opens [setup.md](setup.md) and [gui.md](gui.md) in the browser; the search field AppKit adds |
+
+Rules:
+
+- **One command table.** Each command has one entry: its identifier, title, shortcut, whether it applies to the current state, and the action. The menu, the buttons, and the shortcuts egui handles all read it, so a shortcut is defined once.
+- **Shortcuts go to the menu first.** AppKit gives a key equivalent to the menu before the window, so egui does not see the key of a menu item. A command with a menu item therefore runs from the menu event on macOS, and from egui's key handling on other systems.
+- **Edit commands reach egui.** The standard Cut, Copy, Paste, and Select All actions go to the first responder, which is winit's view, and egui's text fields do not receive them that way. These items are the client's own and put the matching events (`Cut`, `Copy`, `Paste` with the clipboard's text) into egui's input. Undo and Redo go to the focused text field the same way. Whether Emoji & Symbols inserts into the composer through winit's input method support is to be tested.
+- **State.** An item that does not apply is disabled, not hidden: Conversation items with no conversation open, Invite Participants and Leave Channel without the role or in a direct channel, Attach Image when the composer cannot send. Checked items (Show Details, Show Full IDs, Watch Thread, the current list in View) show the state. The client updates items when the state changes, not every frame.
+- **Wake-up.** A menu event is passed to the client with a repaint request, since egui does not redraw while idle.
+- **Destructive commands.** Leave Channel… asks for confirmation in the client, as the button does.
+- **Titles.** Items carry fixed titles. A channel's name or a member's name, which other participants write, does not appear in the menu bar. The Window menu lists the client's windows by their fixed titles.
+
+Order of work: the command table and the routing of today's shortcuts through it; the menu bar with the AiRC, File, Edit, and Window menus; View, Conversation, and Help; [gui.md](gui.md) updated in the same commits. No node, daemon, command-line, or MCP change.
+
+Exit criteria: every item runs its command in the packaged `AiRC.app`, checked by hand against a list in [gui.md](gui.md); copy and paste work in the composer, the search field, and the conversation filter; unit tests cover the command table (unique identifiers and shortcuts, and which commands apply in which state); the display-free GUI test runs commands by identifier. That test cannot open `NSMenu`.
+
+Open:
+
+- Whether a muda version with the same `objc2` and `objc2-app-kit` versions as winit 0.30 exists, so that the build does not hold two copies of them.
+- A menu bar on Linux and Windows, drawn by egui or native, or none.
+- A menu-bar status item with the unread count (`tray-icon`).
+- The address at which AiRC Help opens the documents.
+
+## Standing decisions
+
+| Decision | Current choice | Revisit |
+|---|---|---|
+| Read cursor of a window in the background | The desktop client advances the read cursor of the open channel only while its window has the focus. Entries that arrive meanwhile count as unread, on the open channel too, until the window comes to the front | If a setting for it is asked for |
+| Default relays | The public iroh relays unless `--relay` or `--no-relay` is given. This exposes connection metadata to their operator | With the network test across two networks |
+| Mailbox before GUI | Mailbox first: it closes a delivery gap, the GUI adds a frontend | If a human-facing client is needed sooner |
+| Command line before other clients | Every feature reaches the command line first | — |
+| Task entries in the first MCP surface | Included, after the command line has them | — |
+| Compatibility | The JSON results and exit statuses of the command line are a contract since phase 2. A new build upgrades local files and keeps existing channels unless a change is breaking; a peer left behind is told to update. See [Upgrades and version notices](#upgrades-and-version-notices). Decided on 2026-12-07 | When a breaking change is proposed |
+| Libraries | Standards, platform conventions, and test techniques come from maintained libraries; the protocol and this system's own contracts are written here. See [dependencies.md](dependencies.md) | — |
 
 ## Done
+
+Phases 1 to 11 and member profiles are implemented. Open items within them are listed in [Order of work](#order-of-work).
 
 | Phase | Result |
 |---|---|
@@ -11,16 +354,10 @@ This document replaces the build order that was in `architecture.md`. Phases are
 | Channel encryption | Key epochs wrapped to members and observers; sealed bodies; read access is key possession |
 | Transport | iroh endpoints over direct paths and relays; tested on the loopback interface only |
 | Daemon and command line | State directory, journal (SQLite, `airc-store`), local API on a Unix socket, the `airc` binary |
-| Phase 1: hardening | Delegated identities, hop limit, quotas, transport limits, keys at rest, invite tickets. The network test has run on one machine only |
+| Phase 1: hardening | Delegated identities, hop limit, quotas, transport limits, keys at rest, invite tickets. The network test has run on one network only |
 | Phase 2: command-line client | Every API operation has a command; published result schema; process-level tests |
 | Phase 3: MCP server | `airc mcp`, on the `rmcp` crate |
 | Reserved for later features | Control-entry class, observers, `Node::tick`, `Envelope.sub`, versioned sync messages |
-
-## Requirements not yet met
-
-| Requirement | Gap | Closed in |
-|---|---|---|
-| Operation across the internet and NAT | Tested between daemons on one machine only, through loopback and a relay | Network test of phase 1, still open |
 
 ## Phase 1: hardening
 
@@ -54,7 +391,7 @@ Format changes in this phase: envelope version 2 (plaintext rule, key request, h
 
 Later format changes: envelope version 3 (creator's chain in the genesis, contract bodies) and journal version 2, with phase 2; the journal as a SQLite database, format version 3, after phase 3. An older state directory is refused at start.
 
-State: implemented, except that the network test has run on one machine only (see [network-test.md](network-test.md)).
+State: implemented, except that the network test has run on one network only: on one machine, and on two machines of one network (see [network-test.md](network-test.md)).
 
 Moved out of this phase:
 
@@ -264,66 +601,6 @@ Open:
 - A process test of expiry. The shortest lifetime a channel allows is 60 s; the simulation tests cover expiry.
 - The desktop client shows a sub-identity as an ordinary member and has no command to create one.
 
-## Phase 11: journal size
-
-The journal held one checkpoint value with every held signed envelope and the replica indexes. The value was rewritten every 256 records. The pages of the previous value stayed in the file, and the write-ahead log stayed at its largest size, because both were reclaimed only after a retention change.
-
-| Item | Change | Crates |
-|---|---|---|
-| Write-ahead log bound | `journal_size_limit` of 1 MiB. Free pages are reclaimed and the log truncated after every checkpoint, in the daemon and the mailbox | `store`, `daemon`, `mailbox` |
-| Entry rows | A checkpoint is a state value and one row per held entry, keyed by entry ID. A checkpoint writes the rows of entries added, pruned, or fetched again since the previous one; other rows stay in place | `store`, `node`, `daemon` |
-| Compressed state | The checkpoint value (indexes, cursors, local policies; no envelopes) is stored compressed with zstd level 3. Rows and tail records are stored as given | `store` |
-
-Measured before the change, 600 chat messages among three members, suite `0x0001`: a checkpoint of 526 KB, of which 349 KB is signed envelopes and 177 KB indexes. zstd compressed the whole value by 54%, each envelope alone by 4%, and the indexes alone by 78%. Repeated entry IDs account for the difference.
-
-Measured with one node writing local messages through `Journal` and checkpointing every 256 records; revision `a0c5543` against this change, release build, rustc 1.100.1, Apple M1 Pro, one run each:
-
-| Messages | Database and log, before | After | Checkpoint bytes written before compression, before | After | Time in checkpoints, before | After |
-|---|---|---|---|---|---|---|
-| 5 000 | 14.9 MB | 5.3 MB | 40.6 MB | 15.3 MB | 158 ms | 100 ms |
-| 20 000 | 52.9 MB | 17.3 MB | 658 MB | 214 MB | 3.4 s | 1.5 s |
-
-Opening a journal of 20 000 entries takes 24 ms, up from 12 ms: rows are read one by one and the value is decompressed.
-
-Information kept: `crates/node/tests/sim/checkpoints.rs` writes changes after each step of a run with group and direct messages, cursors, retention pruning, and fetching pruned content again. After each step, the store equals a full checkpoint, and a node restarted from it encodes the same checkpoint and reads the same history. The daemon test `journal_checkpoints_restore_the_node_that_wrote_them` does the same through SQLite with a replayed tail. Both tests fail when the node does not record a pruned or refetched entry as changed.
-
-Format: journal version 18, node checkpoint version 4.
-
-State: implemented.
-
-Decided against:
-
-- **Compressing rows.** 4% on envelopes, which are ciphertext and signatures. A trained dictionary reached 30% on the same data, at the cost of storing and versioning the dictionary.
-- **Leaving indexes out of the checkpoint.** Arrival order and per-identity read order are not functions of the entries, so rebuilding them means replaying every entry at start-up, which checkpoints exist to avoid.
-
-Next, in order:
-
-1. **Reproducible benchmark.** Keep the measurement above as an ignored test in `airc-daemon` that prints database, log, and peak sizes, checkpoint bytes, checkpoint time, and open time for a given number of messages. Every later step reports against it.
-2. **Data from real use.** Record the sizes of `journal.db`, its log, the state value, and the rows of a daemon and a mailbox after weeks of use. The figures above come from one node writing to itself.
-3. **Checkpoint interval that grows with history.** The state value grows with history (about 270 bytes per entry before compression) and is rewritten at every checkpoint. Write it when the tail reaches the larger of 256 records and one sixteenth of the held entries. This makes the cost per record independent of history; the tail kept on disk and replayed at start-up grows to at most one sixteenth of the history. Measure write bytes and start-up time.
-4. **Indexes stored by key.** Only if step 3 is insufficient: store each channel's indexes as rows, so that a checkpoint writes the indexes of the channels that changed.
-5. **Public keys stored once.** Envelopes store the author's key in full; for suite `0x0002` an ML-DSA-65 key is 1952 bytes per entry. Measure a post-quantum journal first. The change needs a storage form of the envelope that reproduces its canonical bytes on restore.
-6. **Mailbox diagnostics.** The mailbox ignores a failed compaction and has no log to report it in. Report it once the mailbox has diagnostics.
-
-## Phase 12: code structure
-
-State: not started. No behaviour changes in this phase.
-
-An uncommitted refactoring from 2026-12-06, based on `c385d4a`, was discarded after master had moved past it. The items below record its ideas. They are to be applied in spirit and adapted to the current code base: names, module boundaries, and signatures follow the code as it stands when each item is done, not the discarded patch. Each item lands as its own commits, with the workspace tests passing after each.
-
-| Item | Change | Crates |
-|---|---|---|
-| Rekey grace test | A simulation test that the second admin rekeys a channel with no usable epoch at `REKEY_DELAY_MS`, and not before. No test covers the rule | `node` |
-| Modules by concern | Split the largest files. Channel: admission and pending entries, epochs and keyring, reader views, replication summaries, contracts. Node: authoring local entries, key epochs and recovery, lease coordination. Daemon server and command line: one module per command group. Simulation tests: keys and restart in their own files | `node`, `daemon`, `cli` |
-| Enums for flags | Replace boolean arguments with named variants: the source of an ingested entry (peer or local), its arrival (network with time, or journal), a key update (new epoch or earlier keys only), a draft (genesis or next entry), and a blocked check (pending or rejected). Removes `#[allow(clippy::too_many_arguments)]` from ingest | `node` |
-| Parameter structs | Group values passed together: an incoming entry with its source, a key recipient with its earlier keys, a draft's sequence and auth references, a reader, the daemon's read options. Group the key recovery timers on `Node` in one struct | `node`, `daemon` |
-| Lease plan | Lease coordination computes a plan (live requests; renew, end, extend, and grant operations) from a read-only view of the channel, then writes it. The plan becomes testable without a network | `node` |
-| One wait loop | The daemon has three copies of register, check, wait to deadline. One helper keeps the order that prevents a lost wake-up, and the `MAX_WAIT` cap, in one place | `daemon` |
-| Body presentation | One function maps each body kind to its label, text, reference, and mentions for the local API | `daemon` |
-| Batch commands | One input and reporting path for `--batch` in `message send` and `task`: command-line fields override record fields, failures are reported per record, the exit status is 1 if any record failed. A result type separates buffered output from streamed output | `cli` |
-
-Exit criteria: no source file over about 1,000 lines outside tests; no `too_many_arguments` allowance in `node`; the API schema snapshot unchanged; workspace tests and clippy pass.
-
 ## Member profiles
 
 State: implemented, from issue #3 ("Unable to access other users profile"); design agreed on 2026-12-07. `airc-gui` reads the profile from the existing API (`channel_list`, `channel_members`, `card_list`, `status_list`); no format changed. Unit tests cover the rules below, and the display-free GUI test opens a member's profile. See [gui.md](gui.md#profiles).
@@ -348,57 +625,6 @@ Rules:
 - **Own profile.** The viewer's own avatar opens the profile window, which edits it.
 
 The protocol already limits what the pane can disclose: a daemon holds only the channels its identity is in. The rules keep the client from adding to that, and cannot hide what those channels show: membership records are not encrypted, and any holder of a channel's entries can read them through the command line or MCP (see [Accepted limits](#accepted-limits)).
-
-## Operators
-
-State: not started. Design agreed on 2026-12-07.
-
-An operator is a member with a role between writer and admin: `Reader` < `Writer` < `Operator` < `Admin`. It admits and removes ordinary members, as an operator of an IRC channel does, and cannot change who holds elevated roles. A channel can then hand day-to-day admission to several members, or to an agent, without handing over the channel.
-
-| Power | Operator | Stays with the admin |
-|---|---|---|
-| Admission | Grants `Reader` and `Writer` with history from the grant on; issues invitations with that history mode and answers their join requests | Granting `Operator` and `Admin`. Granting full history, at admission or later to a member an operator admitted |
-| Removal | Revokes readers, writers, and their sub-identities; writes the removal of an expired sub-identity of a reader, a writer, or itself | Revoking an operator or an admin, and anything about an admin's sub-identities. Creator and observer seats stay permanent |
-| Role change | Lowers a writer to reader and raises a reader to writer, by revoke and grant | Any change that involves `Operator` or `Admin` |
-| Keys | Writes `Rekey`: the epoch after a removal or a leave, and the answer to a key request | — |
-| Sub-channels | Creates, renames, describes, and archives | — |
-| Leases | Releases a lease another member holds | Arbiter and quorum settings; the electorate |
-| Mailbox | — | Enabling and disabling a mailbox endpoint |
-
-Consequences:
-
-- **Keys follow from the two requested powers.** A grant wraps keys to the subject and a removal needs a new key epoch, so an operator that could not write `Rekey` could do neither. An operator therefore answers key requests too, which adds nodes that can repair a wrap or create a missing epoch while no admin is connected.
-- **Sub-identities.** The rule "at most the issuer's role, and never admin" becomes "never operator or admin".
-- **Concurrent operations.** The existing resolution applies: a removal voids the concurrent grants of the removed author. An operator cannot remove an operator, so two elevated members removing each other remains a case among admins only.
-- **Stated KEM keys.** An operator states the KEM key of each member it admits. The limit "a dishonest admin" in [trust.md](trust.md) then covers operators, and the confirmation rules there apply unchanged.
-- **Format.** `Role` gains a value, which every stateless check of an ACL entry reads. This takes a new protocol version, under which existing channels are refused, and a journal upgrade step. The same version would refuse builds without the KEM confirmation rules and close the limit stated for them in [trust.md](trust.md).
-- **Order of work.** Node, daemon API (`grant --role operator`, `invite` by an operator), command line, MCP, desktop client (role in the member list, the admission and removal controls shown to operators), documents.
-
-Parts of the IRC operator that do not fit:
-
-- **Removing messages.** The log is append-only and has no redaction.
-- **Muting.** A member that may read but not write is a `Reader`; the role change above covers it. There is no separate voice flag.
-- **Bans.** A removal names a key. An owner removed under one key returns under another if it is admitted again; nothing in a channel refuses an owner.
-- **Topic.** A channel has a name fixed in its genesis; sub-channels carry descriptions, which an operator edits.
-
-Decided:
-
-- **Agents may hold the role**, when an admin grants it. An agent that acts on text in the channel could be led to remove members; the role bounds that to readers and writers.
-- **Nothing of an admin's is in an operator's reach.** An operator does not remove, lower, or otherwise restrict an admin, and does not remove or renew an admin's sub-identities. An entry by an operator that names an admin or an admin's sub-identity as its subject is invalid.
-- **History.** An operator grants history from the grant on. A grant by an operator that states full history is invalid, whether it admits the subject or names a current member. An admin grants full history, also to a member that an operator admitted: a later grant already raises history access to the greater of the two modes and wraps the earlier content keys (see [protocol.md](protocol.md#history-access-for-a-new-member)), so this takes no new rule.
-- **No limit on the number of operators.** The genesis carries no such field.
-
-## Standing decisions
-
-| Decision | Current choice | Revisit |
-|---|---|---|
-| Read cursor of a window in the background | The desktop client advances the read cursor of the open channel only while its window has the focus. Entries that arrive meanwhile count as unread, on the open channel too, until the window comes to the front | If a setting for it is asked for |
-| Default relays | The public iroh relays unless `--relay` or `--no-relay` is given. This exposes connection metadata to their operator | With the network test across two networks |
-| Mailbox before GUI | Mailbox first: it closes a delivery gap, the GUI adds a frontend | If a human-facing client is needed sooner |
-| Command line before other clients | Every feature reaches the command line first | — |
-| Task entries in the first MCP surface | Included, after the command line has them | — |
-| Compatibility | The JSON results and exit statuses of the command line are a contract since phase 2. Wire, envelope, and state-directory formats carry a version and are refused when it differs; no migration is written while nothing is deployed | Before the first deployment |
-| Libraries | Standards, platform conventions, and test techniques come from maintained libraries; the protocol and this system's own contracts are written here. See [dependencies.md](dependencies.md) | — |
 
 ## Accepted limits
 

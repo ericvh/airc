@@ -36,4 +36,5 @@ The automated test `crates/node/tests/iroh.rs` runs two nodes through an in-proc
 | 2026-12-06 | Local, no relay | Pass |
 | 2026-12-06 | Local, public relays only (`euc1-1.relay.n0.iroh.link`) | Pass |
 | 2026-12-06 | In-process relay (automated) | Pass |
+| 2026-12-07 | Two machines on one network: invitation and messages | Pass |
 | | Two networks | Not run: needs a second machine on another network |
