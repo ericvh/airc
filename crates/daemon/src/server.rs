@@ -31,7 +31,7 @@ mod later;
 mod leases;
 mod mentions;
 mod messages;
-mod owner_contacts;
+pub(crate) mod owner_contacts;
 mod peers;
 mod presentation;
 mod profile;
@@ -183,7 +183,7 @@ impl From<airc_node::Error> for api::Error {
         use airc_node::Error as E;
         let (code, retryable) = match &error {
             E::UnknownChannel => ("unknown_channel", false),
-            E::Rejected(airc_node::Reject::Chain) => ("delegation", false),
+            E::Rejected(airc_node::Reject::Chain) | E::UnavailableSigner => ("delegation", false),
             E::Rejected(_) | E::ArchivedSubchannel => ("rejected", false),
             // Both clear once more of the channel has arrived.
             E::NotSynced => ("not_synced", true),

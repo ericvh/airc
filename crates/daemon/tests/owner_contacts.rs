@@ -369,3 +369,125 @@ async fn refused_configuration_does_not_commit_a_partial_pin() {
             .contains("owner entry 1: invalid peer address token")
     );
 }
+
+#[tokio::test]
+async fn refused_live_adoption_preserves_the_active_chain_and_its_file() {
+    let root = directory();
+    let retired = Paths::at(root.path().join("former"));
+    let active = Paths::at(root.path().join("trust"));
+    let target = Paths::at(root.path().join("agent"));
+    for paths in [&retired, &active, &target] {
+        Keys::create(paths, None).unwrap();
+    }
+    let delegate = |issuer: &Paths| {
+        let keys = Keys::public(&target).unwrap();
+        airc_daemon::identity::delegate(
+            issuer,
+            None,
+            &keys.identity,
+            airc_daemon::identity::Terms {
+                kind: airc_proto::ParticipantKind::Agent,
+                may_delegate: false,
+                channels: Vec::new(),
+                not_after_ms: None,
+            },
+            1,
+        )
+        .unwrap()
+    };
+    let signed = |issuer: &Paths| Request::IdentityAdopt {
+        delegation: text::delegation(&delegate(issuer)),
+    };
+    let (owner, records) = enroll(&retired);
+    configure(&target, &owner, &records, &[], &[]);
+    let daemon = Daemon::start(&target).await;
+    client::call(&target, &signed(&active)).await.unwrap();
+    let original = std::fs::read(target.delegation()).unwrap();
+    let accepted = daemon.status().await;
+    assert_eq!(
+        accepted.owner,
+        text::identity(&Keys::public(&active).unwrap().identity)
+    );
+
+    let error = client::call(&target, &signed(&retired)).await.unwrap_err();
+    assert!(matches!(error, client::Error::Api(ref problem) if problem.code == "delegation"));
+    assert_eq!(std::fs::read(target.delegation()).unwrap(), original);
+    assert_eq!(daemon.status().await.contact, accepted.contact);
+    daemon.stop().await;
+    let restarted = Daemon::start(&target).await;
+    assert_eq!(restarted.status().await.contact, accepted.contact);
+    restarted.stop().await;
+}
+
+#[tokio::test]
+async fn offline_adoption_checks_owner_evidence_in_the_tail_and_checkpoint() {
+    let root = directory();
+    let former = Paths::at(root.path().join("former"));
+    let target = Paths::at(root.path().join("target"));
+    Keys::create(&former, None).unwrap();
+    Keys::create(&target, None).unwrap();
+    let terms = airc_daemon::identity::Terms {
+        kind: airc_proto::ParticipantKind::Agent,
+        may_delegate: false,
+        channels: Vec::new(),
+        not_after_ms: None,
+    };
+    let chain = airc_daemon::identity::delegate(
+        &former,
+        None,
+        &Keys::public(&target).unwrap().identity,
+        terms.clone(),
+        1,
+    )
+    .unwrap();
+    let (owner, records) = enroll(&former);
+    configure(&target, &owner, &records, &[], &[]);
+    configure(&former, &owner, &records, &[], &[]);
+    assert!(matches!(
+        airc_daemon::identity::delegate(
+            &former,
+            None,
+            &Keys::public(&target).unwrap().identity,
+            terms,
+            1,
+        ),
+        Err(airc_daemon::state::Error::Delegation(_))
+    ));
+
+    let refused = || {
+        assert!(matches!(
+            airc_daemon::identity::adopt(&target, &chain, 1),
+            Err(airc_daemon::state::Error::Delegation(_))
+        ));
+        assert!(!target.delegation().exists());
+    };
+    refused();
+    assert!(
+        !target.journal().exists(),
+        "preflight does not create a journal"
+    );
+
+    Daemon::start(&target).await.stop().await;
+    std::fs::remove_file(target.dir.join("owner-contacts.yaml")).unwrap();
+    let original = std::fs::read(target.journal()).unwrap();
+    refused();
+    assert_eq!(std::fs::read(target.journal()).unwrap(), original);
+
+    let (mut journal, contents) = Journal::open(&target).unwrap();
+    let mut node = airc_node::Node::new(
+        Registry::default(),
+        airc_net::PeerId(Vec::new()),
+        airc_proto::TransportKind::InMemory,
+        Box::new(SeededEntropy::new(b"offline owner check")),
+    );
+    assert!(contents.checkpoint.is_none());
+    for stored in contents.records {
+        node.restore(stored).unwrap();
+    }
+    journal.checkpoint(&mut node).unwrap();
+    drop(journal);
+    assert!(history_records(&target, &owner).is_empty());
+    let original = std::fs::read(target.journal()).unwrap();
+    refused();
+    assert_eq!(std::fs::read(target.journal()).unwrap(), original);
+}

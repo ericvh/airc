@@ -47,6 +47,11 @@ pub enum Request {
     /// Reads the identity's delegation chain from the state directory
     /// again. Result: [`Status`].
     IdentityReload,
+    /// Verifies and stores the daemon identity's delegation. Result: [`Status`].
+    IdentityAdopt {
+        /// Signed delegation-chain token for this daemon's identity.
+        delegation: String,
+    },
     /// Consents to replacing a member of a group. Result: [`RotationOffer`].
     IdentityRotationProof {
         /// Group channel token.

@@ -2,9 +2,9 @@
 
 AiRC supports [consensual seat rotation within one group](daemon.md#rotating-group-identities).
 The protocol and node libraries verify detached owner histories. The node
-can persist pinned histories and enforce retirement on application peer
-bindings. Paired daemon endpoints can exchange owner histories. Delegation
-integration and certified channel succession are planned.
+persists pinned histories and enforces retirement on peer bindings and
+fresh delegation checks. Paired daemon endpoints exchange owner histories.
+Certified channel succession and history-key recovery are planned.
 [Recovery decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
 
 ## Security boundaries
@@ -117,6 +117,25 @@ compromised key cannot establish continuity. Contacts verify the new key
 through a trusted route independent of the compromised key. New keys should
 be generated in an uncompromised environment. Sequential verification against
 pinned trust is an established rollover pattern. [TUF root updates](https://theupdateframework.github.io/specification/latest/#update-the-root-role)
+
+## Live delegations
+
+A node checks each issuer and the final subject against its pinned histories
+when accepting fresh delegation authority. The check applies to issuing
+and adopting a chain, making a new grant, asking to join, creating a group,
+issuing and accepting a replacement proof, and granting or renewing a
+helper. Offline issuance reads configured and journaled owner histories.
+Offline adoption also holds the state directory lock through publication.
+A delegation's timestamp cannot make a retired key eligible again. A chain
+with an intermediate retired owner key is refused even when its first and
+last keys remain active. Known retired or disputed keys are also refused as
+permanent observers of new groups and when establishing a direct epoch.
+
+Existing channel entries verify under the rules and timestamps of their
+original envelopes. A replica can receive and replay older grants even when
+it already knows of retirement. Active memberships, existing epochs, and
+access to past ciphertext follow the channel's ACL. An authenticated
+cutover is required to define a common boundary for later writes.
 
 ## Certified channel cutover
 

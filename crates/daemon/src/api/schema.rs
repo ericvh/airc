@@ -41,6 +41,7 @@ operation_results! {
     "changes" => Changes,
     "stop" => "{}",
     "identity_reload" => Status,
+    "identity_adopt" => Status,
     "identity_rotation_proof" => RotationOffer,
     "peer_add" => Peer,
     "peer_list" => "{peers: [Peer]}" [Peer],

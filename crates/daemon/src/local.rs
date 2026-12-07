@@ -5,7 +5,7 @@ use std::io;
 
 use crate::state::{Paths, upgrade::open_lock};
 
-fn claim_daemon(paths: &Paths) -> io::Result<File> {
+pub(crate) fn claim_daemon(paths: &Paths) -> io::Result<File> {
     let lock = open_lock(&paths.dir.join("daemon.lock"))?;
     lock.try_lock().map_err(|error| match error {
         fs::TryLockError::WouldBlock => io::ErrorKind::AddrInUse.into(),

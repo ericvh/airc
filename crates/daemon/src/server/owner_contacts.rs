@@ -48,13 +48,13 @@ struct Owner {
     share: Vec<PeerAddr>,
 }
 
-pub(super) struct Pairings {
+pub(crate) struct Pairings {
     path: PathBuf,
     owners: Vec<Owner>,
 }
 
 impl Pairings {
-    pub(super) fn load(paths: &state::Paths) -> Result<Self, state::Error> {
+    pub(crate) fn load(paths: &state::Paths) -> Result<Self, state::Error> {
         let path = paths.dir.join("owner-contacts.yaml");
         let config: Config = settings::inspect_bounded(&path, VERSION, MAX_FILE_BYTES)?;
         if config.owners.len() > MAX_OWNERS {
@@ -109,12 +109,7 @@ impl Pairings {
         Ok(())
     }
 
-    pub(super) fn install(
-        &self,
-        node: &mut Node,
-        transport: &Transport,
-    ) -> Result<BTreeSet<PeerId>, state::Error> {
-        let mut routes = BTreeMap::<PeerId, PeerAddr>::new();
+    pub(crate) fn restore_pins(&self, node: &mut Node) -> Result<(), state::Error> {
         for (index, owner) in self.owners.iter().enumerate() {
             let invalid = |message: &str| owner_error(&self.path, index, message);
             if !owner.records.is_empty() {
@@ -122,6 +117,16 @@ impl Pairings {
                     .map_err(|error| invalid(&error.to_string()))?;
             }
         }
+        Ok(())
+    }
+
+    pub(super) fn install(
+        &self,
+        node: &mut Node,
+        transport: &Transport,
+    ) -> Result<BTreeSet<PeerId>, state::Error> {
+        let mut routes = BTreeMap::<PeerId, PeerAddr>::new();
+        self.restore_pins(node)?;
         for (index, owner) in self.owners.iter().enumerate() {
             let invalid = |message: &str| owner_error(&self.path, index, message);
             if matches!(node.owner_contact(&owner.id), OwnerResolution::Unknown) {

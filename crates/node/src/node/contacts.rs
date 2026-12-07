@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::limits;
 use airc_proto::owner::{OwnerExchange, OwnerId, OwnerRecord, OwnerRecordId, VerifiedOwnerHistory};
+use airc_proto::{ChannelId, Delegation, Principal, Signed, limits, verify_chain_with};
 
 use super::{Node, Stored};
 use crate::owner::{OwnerConflict, OwnerResolution, resolve_histories};
@@ -169,6 +169,71 @@ impl Contacts {
 }
 
 impl Node {
+    /// Verifies current delegation authority, including retirement and
+    /// disputes in the node's pinned histories.
+    pub fn verify_current_delegation(
+        &self,
+        chain: &[Signed<Delegation>],
+        subject: &PublicKey,
+        channel: Option<&ChannelId>,
+        now_ms: u64,
+    ) -> crate::Result<Principal> {
+        let mut unavailable = false;
+        let principal =
+            verify_chain_with(chain, subject, channel, now_ms, &self.registry, |key| {
+                unavailable |= !self.contacts.accepts_signing_key(key);
+                Ok(())
+            })?;
+        if unavailable {
+            return Err(crate::Error::UnavailableSigner);
+        }
+        Ok(principal)
+    }
+
+    pub(super) fn verify_membership_delegation(
+        &self,
+        chain: &[Signed<Delegation>],
+        subject: &PublicKey,
+        channel: &ChannelId,
+        now_ms: u64,
+    ) -> crate::Result<()> {
+        self.verify_current_delegation(chain, subject, Some(channel), now_ms)
+            .map(drop)
+            .map_err(|error| match error {
+                crate::Error::UnavailableSigner => error,
+                _ => crate::Reject::Chain.into(),
+            })
+    }
+
+    pub(super) fn require_current_signer(&self, key: &PublicKey) -> crate::Result<()> {
+        if !self.contacts.accepts_signing_key(key) {
+            return Err(crate::Error::UnavailableSigner);
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_current_direct_parties(
+        &self,
+        me: &PublicKey,
+        peer: &PublicKey,
+    ) -> crate::Result<()> {
+        self.require_current_signer(me)?;
+        self.require_current_signer(peer)
+    }
+
+    /// Checks whether a local identity's current chain can be used to ask
+    /// for new membership. Previously accepted memberships are independent.
+    pub fn check_join_authority(
+        &self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        now_ms: u64,
+    ) -> crate::Result<()> {
+        let local = self.locals.get(me).ok_or(crate::Error::UnknownIdentity)?;
+        self.verify_current_delegation(&local.chain, me, Some(channel), now_ms)?;
+        Ok(())
+    }
+
     /// Pins an independently authenticated enrollment and verifies the supplied
     /// history. The caller supplies the pin obtained over its trusted route.
     /// Replaying an already known path does not append another journal record.

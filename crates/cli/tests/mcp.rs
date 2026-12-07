@@ -246,7 +246,7 @@ fn the_server_follows_the_protocol() {
     assert!(
         !names
             .iter()
-            .any(|n| ["stop", "peer_add", "identity_reload"].contains(n))
+            .any(|n| ["stop", "peer_add", "identity_reload", "identity_adopt"].contains(n))
     );
 
     // Errors of the protocol, and of a tool.

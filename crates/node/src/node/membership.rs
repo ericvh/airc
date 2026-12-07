@@ -48,6 +48,7 @@ impl Node {
         if let Some(existing) = self.existing(me, channel, Some(idem))? {
             return Ok(existing);
         }
+        self.verify_membership_delegation(chain, subject, channel, now_ms)?;
         let draft = self.draft(me, channel, DraftKind::Next)?;
         let members = self.replica(channel)?.members_at(&draft.auth);
         let may_deliver = members

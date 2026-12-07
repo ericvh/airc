@@ -54,7 +54,7 @@ fn a_delegated_member_can_rotate_only_to_a_key_authorized_by_its_owner() {
 
     let unapproved = world
         .node(&c)
-        .rotation_proof(&successor, &channel, &former)
+        .rotation_proof(&successor, &channel, &former, NOW)
         .unwrap();
     assert_eq!(
         world
@@ -68,7 +68,7 @@ fn a_delegated_member_can_rotate_only_to_a_key_authorized_by_its_owner() {
         .unwrap();
     let proof = world
         .node(&c)
-        .rotation_proof(&successor, &channel, &former)
+        .rotation_proof(&successor, &channel, &former, NOW)
         .unwrap();
     world
         .node(&b)
@@ -119,7 +119,7 @@ fn a_rotation_keeps_the_owner_id_and_waits_for_an_active_vote() {
         .unwrap();
     let proof = world
         .node(&b)
-        .rotation_proof(&successor, &channel, owner)
+        .rotation_proof(&successor, &channel, owner, NOW)
         .unwrap();
     assert!(
         world
@@ -178,7 +178,7 @@ fn a_named_arbiter_keeps_its_seat_for_the_contract() {
         .unwrap();
     let proof = world
         .node(&b)
-        .rotation_proof(&successor, &channel, owner)
+        .rotation_proof(&successor, &channel, owner, NOW)
         .unwrap();
     assert!(
         world
@@ -239,7 +239,7 @@ fn another_members_declarations_alone_do_not_pin_a_signing_identity() {
     assert_eq!(world.node(a).quorums(owner, &channel).unwrap().len(), 1);
     let proof = world
         .node(&c)
-        .rotation_proof(&successor, &channel, owner)
+        .rotation_proof(&successor, &channel, owner, NOW)
         .unwrap();
     world
         .node(a)

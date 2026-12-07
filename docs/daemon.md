@@ -153,9 +153,25 @@ owner$ airc identity delegate contact:… --kind agent [--expires-days DAYS] [--
 agent$ airc identity adopt delegation:…
 ```
 
-- `delegate` runs offline in the owner's state directory and changes nothing there. `adopt` verifies the chain for the local identity, stores it, and a running daemon uses it at once.
-- The chain travels in the identity's contact token, so a grant made from that token records the owner and the kind. `channel members` and `daemon status` show both.
-- A grant whose chain is expired, out of scope for the channel, or signed for another key is refused.
+- `delegate` signs offline in the owner's state directory and changes nothing
+  there. With a running daemon, `adopt` checks its pinned owner histories
+  before storing and activating the chain. A refusal leaves the stored
+  delegation unchanged. Offline adoption holds the state directory lock
+  and checks the chain against the configured and journaled owner histories
+  before replacing the file. Offline issuance signs against the current
+  durable snapshot. A relying daemon checks its own current evidence when
+  it accepts the result.
+- The contact token carries the delegation, so a grant from that token
+  records the owner and kind. `channel members` and `daemon status` show both.
+  Direct messages and the permanent observer list use the signing and
+  encryption keys from the contact token.
+- A CLI talking to a running daemon from before `identity_adopt` asks for
+  a restart with the newer build before adopting the delegation.
+- Grants refuse expired or out-of-scope links, links signed for another
+  subject, and any signing key retired or disputed in a pinned history.
+  The trusted local API exposes `identity_adopt` and `identity_reload` for
+  the daemon's own identity. Both report `delegation` for retired or disputed
+  signing keys. [Owner retirement](identity-recovery.md#live-delegations)
 
 ## Sub-identities
 

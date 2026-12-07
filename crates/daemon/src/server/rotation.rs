@@ -17,7 +17,7 @@ impl Shared {
                 let proof = self
                     .core()
                     .node
-                    .rotation_proof(&self.me, &channel, &former)?;
+                    .rotation_proof(&self.me, &channel, &former, now())?;
                 result(api::RotationOffer {
                     rotation: text::rotation(&proof),
                 })

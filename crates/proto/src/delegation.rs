@@ -124,6 +124,21 @@ pub fn verify_chain(
     now_ms: u64,
     registry: &Registry,
 ) -> Result<Principal> {
+    verify_chain_with(chain, subject, channel, now_ms, registry, |_| Ok(()))
+}
+
+/// Verifies a delegation and applies a relying party's policy to each
+/// issuer and to the final subject. An empty chain checks only the subject.
+///
+/// The policy has no effect on the protocol's historical verification.
+pub fn verify_chain_with(
+    chain: &[Signed<Delegation>],
+    subject: &PublicKey,
+    channel: Option<&ChannelId>,
+    now_ms: u64,
+    registry: &Registry,
+    mut authorize: impl FnMut(&PublicKey) -> Result<()>,
+) -> Result<Principal> {
     check_max("delegation chain", limits::MAX_CHAIN_LINKS, chain.len())?;
     let mut owner: Option<PublicKey> = None;
     let mut previous: Option<Delegation> = None;
@@ -161,6 +176,7 @@ pub fn verify_chain(
         {
             return Err(Error::Chain("channel outside delegation scope"));
         }
+        authorize(&link.issuer)?;
         previous = Some(link);
     }
     match (owner, previous) {
@@ -168,6 +184,7 @@ pub fn verify_chain(
             if last.subject != *subject {
                 return Err(Error::Chain("chain does not end at the subject"));
             }
+            authorize(subject)?;
             let sub = match (last.sub, last.not_after_ms) {
                 (true, Some(not_after_ms)) => Some(SubTerms {
                     issuer: last.issuer.clone(),
@@ -182,10 +199,13 @@ pub fn verify_chain(
                 sub,
             })
         }
-        _ => Ok(Principal {
-            owner: subject.clone(),
-            kind: None,
-            sub: None,
-        }),
+        _ => {
+            authorize(subject)?;
+            Ok(Principal {
+                owner: subject.clone(),
+                kind: None,
+                sub: None,
+            })
+        }
     }
 }
