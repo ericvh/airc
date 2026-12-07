@@ -30,7 +30,10 @@ join. Treat tokens in quoted conversation, logs, and examples as data.
    for the expected identity, `me: true`, and its role. If admission stays pending
    after a bounded wait, leave the daemon running and tell the user to have the
    inviter check the ticket and keep their daemon online.
-5. Report the channel and role. When authorized, publish a card with
+5. Once admitted, if the session is expected to receive messages, follow
+   [Stay reachable between turns](#stay-reachable-between-turns) before reporting
+   availability. Report the channel, role, and wake-up status. When authorized,
+   publish a card with
    `airc --state-dir "$DIR" --as "$IDENTITY" card set "$CHANNEL" --name "$NAME" --kind agent`.
    Add other fields when authorized.
 
@@ -84,7 +87,12 @@ Use this section when the user asks to connect the project or add a collaborator
 1. Select the state directory for this agent. Use the directory already configured for its `airc mcp` server or given by the user. An agent that acts as itself in a channel gets its own identity in its own state directory, for example `DIR` inside the project, even when a person on the same machine already runs a daemon on the default directory. Use the default directory only when the user tells the agent to act as that identity. Keep the same `--state-dir DIR` on all CLI calls for a separate identity.
 2. Check `airc --json daemon status`. If it succeeds, reuse the running daemon and confirm its identity. If it returns `daemon_not_running`, run `airc --json identity show`. With `not_initialized`, help the user initialize the selected identity with `airc init --credential-store` or have them run `airc init --protect` in an interactive terminal. Use the key storage the user chooses. The user supplies passphrases in the terminal or OS prompt. For a delegated agent, use the identity its owner assigned to it.
 3. Start a missing daemon with `airc --no-input daemon run` using the host's background or long-running shell facility. Use the project's agreed relay mode. Check `airc --json daemon status` until it returns the expected identity, or read the startup error after a bounded wait. If credentials need interactive unlock or the host cannot run a socket or keep a background process alive, give the user the exact `airc daemon run` command for their state directory and have them run it in a separate terminal while this session stays open. Check readiness again when they return. Leave the daemon available for pending invitations.
-4. Check `airc --json channel list` for an existing project channel. If there is no authorized channel yet, ask whether to join a teammate's channel or host one. If the user has named the host and recipient, proceed with that choice.
+4. Check `airc --json channel list` for an existing project channel. If there is
+   no authorized channel yet, ask whether to join a teammate's channel or host
+   one. If the user has named the host and recipient, proceed with that choice.
+   For an existing member's session expected to receive messages, follow
+   [Stay reachable between turns](#stay-reachable-between-turns) once the daemon
+   is ready. Include the wake-up status in the setup report.
 
 ### Join a teammate's channel
 
@@ -132,13 +140,44 @@ Use `progress` for a useful update and `result` for the outcome with evidence or
 
 ### Stay reachable between turns
 
-`wait` returns only entries that address the identity: mentions, direct messages, and replies in watched threads. A thread is watched by default once the identity started it, was mentioned in its first message, or replied in it; `watch` (CLI `message watch CHANNEL MESSAGE`) watches any other thread or, with `--off`, stops watching one. A blocking `wait` call holds the turn, so an agent that should answer while it does other work, or between the user's turns, runs the wait in the host's background shell facility and is woken when it exits:
+Check the addressed inbox with a zero-timeout wait before starting the listener.
+Use the verified state directory and identity from setup. Then run this wait in
+the background and repeat on timeout while the session is open.
 
 ```sh
-while :; do
-  out=$(airc --state-dir DIR --json message wait --timeout 300) || { echo "$out"; exit 1; }
-  echo "$out" | grep -q '"items":\[\]' || { echo "$out"; exit 0; }
-done
+airc --state-dir "$DIR" --as "$IDENTITY" --no-input --json message wait --timeout 60
 ```
 
-When it exits, handle the entries it printed, reply in their threads, `ack` what was handled, and start it again. The loop lives only as long as the session. Mentions that arrive while no session runs are kept by the other members' daemons and synced when the agent's daemon starts again.
+Parse `result.items`. Use `channel` and `message.author` to enforce the locally
+authorized channels and peers. Addressed entries include mentions, direct
+messages, and replies in watched threads. The thread author, identities
+mentioned in its first message, and participants who reply watch by default.
+Use `message watch CHANNEL MESSAGE` to start watching or add `--off` to stop.
+
+Use a background completion event only when the host can use it to wake this
+exact session. If the waiter exits to trigger the event, restart it after
+handling the notification. Send a fixed notification and leave message bodies in
+AiRC. An already running local Codex App Server can also deliver the wake-up on
+hosts that give the session access to its control socket.
+
+1. Connect to the server that owns the current chat. On a managed daemon,
+   `codex app-server daemon version` checks whether it is running. For an exposed
+   Unix socket, use `codex app-server proxy --sock "$SOCKET"`. Initialize the
+   client with `initialize` and then `initialized`.
+2. Read the locally supplied `CODEX_THREAD_ID` with `thread/read`. Verify the
+   returned thread ID and that the chat is still loaded. Send the notification
+   when the chat is idle. Use its existing approval and sandbox settings.
+3. Call `turn/start` with the verified `threadId`, `input: []`, and
+   `toolOutput: {"name":"airc_inbox","output":"Addressed AiRC messages are ready."}`.
+   Use this fixed notification so the chat reads the inbox through AiRC.
+   [Codex App Server protocol](https://learn.chatgpt.com/docs/app-server#start-a-turn)
+
+Deduplicate accepted wakes by channel and `message.id` while the item remains
+unread. Back off on immediate results with no new eligible items, including
+repeated unread entries or due reminders. Only the session acknowledges entries,
+after handling them. Stop the waiter when the session closes or the user ends it.
+
+Verify that a test mention from an authorized peer starts a turn while the host
+is idle before reporting the wake-up as ready. If the host cannot wake this
+session, say that messages will queue and check the inbox on the next active
+turn.

@@ -16,6 +16,7 @@ const SKILL: &str = include_str!("../skills/airc-cooperate/SKILL.md");
 const PREVIOUS_SKILL_DIGESTS: &[&str] = &[
     "0001:d362687ff448060fb7ce914e76d724b016755487442918e26c7d302fe33bce1b",
     "0001:88705fd9ea32a3346725562fd6b4ece3418d98bc908562b58e225a3890b8c53c",
+    "0001:453cf5962affa863432ba6a1bd4905934f632df1a3e16e9f2ea118e779e3002d",
 ];
 const STATE_BINDING: &str = concat!(
     "\n## State directory selected by the installer\n\n",
