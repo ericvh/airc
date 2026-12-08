@@ -116,6 +116,24 @@ impl LogWindow {
                 .as_ref()
                 .is_none_or(|(key, at)| (author, seq) <= (key, *at))
     }
+
+    /// The positions of `author`'s log that belong to this page, as one
+    /// inclusive range, or `None` when the page holds none of them.
+    pub fn positions(&self, author: &PublicKey) -> Option<(u64, u64)> {
+        let first = match &self.after {
+            None => 0,
+            Some((key, _)) if key < author => 0,
+            Some((key, at)) if key == author => at.checked_add(1)?,
+            Some(_) => return None,
+        };
+        let last = match &self.through {
+            None => u64::MAX,
+            Some((key, _)) if key > author => u64::MAX,
+            Some((key, at)) if key == author => *at,
+            Some(_) => return None,
+        };
+        (first <= last).then_some((first, last))
+    }
 }
 
 /// What a peer holds of one channel.
@@ -249,6 +267,29 @@ impl Wire {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_names_the_positions_it_contains() {
+        let key = |byte: u8| airc_crypto::PublicKey::new(airc_crypto::SuiteId(1), vec![byte; 32]);
+        let window = LogWindow {
+            after: Some((key(2), 5)),
+            through: Some((key(4), 9)),
+        };
+        for (author, expected) in [
+            (key(1), None),
+            (key(2), Some((6, u64::MAX))),
+            (key(3), Some((0, u64::MAX))),
+            (key(4), Some((0, 9))),
+            (key(5), None),
+        ] {
+            assert_eq!(window.positions(&author), expected);
+            if let Some((first, last)) = expected {
+                assert!(window.contains(&author, first) && window.contains(&author, last));
+                assert!(first == 0 || !window.contains(&author, first - 1));
+            }
+        }
+        assert_eq!(LogWindow::default().positions(&key(1)), Some((0, u64::MAX)));
+    }
 
     #[test]
     fn peer_release_is_bounded_and_outside_the_sync_codec() {

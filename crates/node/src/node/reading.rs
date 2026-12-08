@@ -227,12 +227,14 @@ impl Node {
     /// Unread entries of one stream, as for [`Node::unread`].
     pub fn unread_in(&mut self, me: &PublicKey, channel: &ChannelId, sub: Option<&MsgId>) -> usize {
         let cursor = self.cursor_in(me, channel, sub);
-        self.read_in(me, channel, sub, cursor, usize::MAX)
-            .map_or(0, |items| {
-                items
-                    .iter()
-                    .filter(|item| item.envelope.author != *me)
-                    .count()
+        if let Some(sub) = sub
+            && self.subchannel(me, channel, sub).is_err()
+        {
+            return 0;
+        }
+        self.reading(me, channel)
+            .map_or(0, |(reader, replica, registry)| {
+                replica.count_unread(reader, sub, cursor, registry)
             })
     }
 }

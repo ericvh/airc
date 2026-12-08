@@ -421,29 +421,72 @@ impl Channel {
             else {
                 break;
             };
-            if !self.is_valid(&id) {
-                continue;
-            }
-            if let Some(body) = self.body_for(reader.identity, &id, registry) {
-                if matches!(body, Body::Reaction { .. } | Body::Status(_)) {
-                    continue;
-                }
-                if top_level
-                    && let Body::Chat {
-                        reply_to: Some(parent),
-                        ..
-                    } = &body
-                    && self.visible_parent(&reader, sub, parent, registry)
-                {
-                    continue;
-                }
-                let envelope = self.entries[&id].envelope.clone();
-                let (_, kind) = self.principal_for(envelope.clone(), &id);
-                if let Some(hops) = self.visible_hops(&reader, &envelope, &body, kind, registry) {
-                    out.push((index as u64 + 1, id, body, hops));
-                }
+            if let Some((body, hops)) = self.readable(&reader, sub, &id, registry, top_level) {
+                out.push((index as u64 + 1, id, body, hops));
             }
         }
         out
+    }
+
+    /// The body and hop count of the stream entry `id` as a read returns
+    /// it, or `None` when a read skips it: an invalid entry, one the reader
+    /// cannot open, a reaction or status, a reply shown under a visible
+    /// parent in a top-level read, or one past the reader's hop limit.
+    fn readable(
+        &mut self,
+        reader: &Reader<'_>,
+        sub: Option<&MsgId>,
+        id: &MsgId,
+        registry: &Registry,
+        top_level: bool,
+    ) -> Option<(Body, u8)> {
+        if !self.is_valid(id) {
+            return None;
+        }
+        let body = self.body_for(reader.identity, id, registry)?;
+        if matches!(body, Body::Reaction { .. } | Body::Status(_)) {
+            return None;
+        }
+        if top_level
+            && let Body::Chat {
+                reply_to: Some(parent),
+                ..
+            } = &body
+            && self.visible_parent(reader, sub, parent, registry)
+        {
+            return None;
+        }
+        let envelope = self.entries[id].envelope.clone();
+        let (_, kind) = self.principal_for(envelope.clone(), id);
+        let hops = self.visible_hops(reader, &envelope, &body, kind, registry)?;
+        Some((body, hops))
+    }
+
+    /// How many entries a read of the stream from position `after` returns
+    /// that another identity wrote: the unread count, without building the
+    /// items. The reader's own entries are skipped before they are opened.
+    pub(crate) fn count_unread(
+        &mut self,
+        reader: Reader<'_>,
+        sub: Option<&MsgId>,
+        after: u64,
+        registry: &Registry,
+    ) -> usize {
+        let start = usize::try_from(after).unwrap_or(usize::MAX);
+        let Some(ids) = self
+            .views
+            .get(reader.identity)
+            .map(|view| view.stream(sub).get(start..).unwrap_or_default().to_vec())
+        else {
+            return 0;
+        };
+        ids.iter()
+            .filter(|id| {
+                self.entries
+                    .get(*id)
+                    .is_some_and(|entry| entry.envelope.author != *reader.identity)
+                    && self.readable(&reader, sub, id, registry, false).is_some()
+            })
+            .count()
     }
 }

@@ -57,12 +57,25 @@ fn benchmark_delivery_and_catch_up() {
     let read = world.chats(&late_peer, &late, &channel).len();
     let first_read = start.elapsed();
     assert_eq!(read, count);
+    let start = Instant::now();
+    let unread = world.node(&late_peer).unread(&late, &channel);
+    let unread_count = start.elapsed();
+    let start = Instant::now();
+    let items = world
+        .node(&late_peer)
+        .read_in(&late, &channel, None, 0, usize::MAX)
+        .unwrap()
+        .len();
+    let read_items = start.elapsed();
+    assert!(unread >= count && items >= unread);
 
     println!(
-        "messages={count} live_us_per_message={:.1} catch_up_us_per_message={:.1} first_read_us_per_message={:.1} catch_up_rounds={rounds} datagrams={}",
+        "messages={count} live_us_per_message={:.1} catch_up_us_per_message={:.1} first_read_us_per_message={:.1} catch_up_rounds={rounds} unread_count_us={:.0} read_all_items_us={:.0} datagrams={}",
         live.as_secs_f64() * 1e6 / count as f64,
         catch_up.as_secs_f64() * 1e6 / count as f64,
         first_read.as_secs_f64() * 1e6 / count as f64,
+        unread_count.as_secs_f64() * 1e6,
+        read_items.as_secs_f64() * 1e6,
         world.sent.len(),
     );
 }

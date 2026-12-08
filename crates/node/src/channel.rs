@@ -165,6 +165,11 @@ pub(crate) struct Channel {
     /// node's applied cutovers, which the checkpoint keeps.
     #[serde(skip)]
     boundary: Option<BTreeMap<PublicKey, u64>>,
+    /// The summary of held logs, rebuilt after any change of the held
+    /// slots, their signatures, or forks. Every sync with every peer starts
+    /// from it.
+    #[serde(skip)]
+    summary: std::cell::OnceCell<airc_proto::Summary>,
 }
 
 fn is_acl(envelope: &Envelope) -> bool {
@@ -211,6 +216,7 @@ impl Channel {
             failed: Vec::new(),
             watches: BTreeMap::new(),
             boundary: None,
+            summary: std::cell::OnceCell::new(),
         }
     }
 

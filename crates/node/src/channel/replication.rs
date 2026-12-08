@@ -90,6 +90,41 @@ impl Channel {
 
     /// Log positions held, excluding positions at or after a fork.
     pub fn summary(&self) -> Summary {
+        self.held().clone()
+    }
+
+    fn held(&self) -> &Summary {
+        self.summary.get_or_init(|| self.held_logs())
+    }
+
+    /// Whether this replica holds, inside the page `theirs` covers, a
+    /// position that `theirs` does not report: the only case in which
+    /// [`Channel::missing_for`] can find anything without a disputed head.
+    /// Exact for well-formed summaries; ranges out of order only make it
+    /// answer true.
+    fn holds_more_than(&self, theirs: &Summary) -> bool {
+        self.held().have.iter().any(|log| {
+            let Some((first, last)) = theirs.window.positions(&log.author) else {
+                return false;
+            };
+            let reported = theirs
+                .have
+                .iter()
+                .find(|held| held.author == log.author)
+                .map_or(&[][..], |held| held.ranges.as_slice());
+            log.ranges.iter().any(|&(start, end)| {
+                let (start, end) = (start.max(first), end.min(last));
+                start <= end && !covers(reported, start, end)
+            })
+        })
+    }
+
+    /// Forgets the cached summary after a change of what it describes.
+    pub(super) fn summary_changed(&mut self) {
+        self.summary.take();
+    }
+
+    fn held_logs(&self) -> Summary {
         let mut have: Vec<AuthorLog> = Vec::new();
         for ((author, seq), id) in &self.slots {
             if self.entries[id].signed.is_none()
@@ -217,15 +252,23 @@ impl Channel {
         let have: BTreeMap<&PublicKey, &AuthorLog> =
             theirs.have.iter().map(|log| (&log.author, log)).collect();
         // Offer witnesses first even if the common prefix would fill the batch.
-        let disputed: BTreeMap<&PublicKey, &MsgId> = have
+        let disputed: BTreeMap<&PublicKey, MsgId> = have
             .iter()
             .filter_map(|(&author, log)| {
                 let (_, end) = log.ranges.last()?;
                 let held = self.slots.get(&(author.clone(), *end))?;
-                (*held != log.head).then_some((author, held))
+                (*held != log.head).then(|| (author, held.clone()))
             })
             .collect();
-        let heads: BTreeSet<MsgId> = disputed.values().map(|&id| id.clone()).collect();
+        if disputed.is_empty() && !self.holds_more_than(theirs) {
+            return Vec::new();
+        }
+        let heads: Vec<MsgId> = disputed
+            .values()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         let holds = |author: &PublicKey, seq: u64| {
             !disputed.contains_key(author)
                 && have.get(author).is_some_and(|log| {
@@ -234,31 +277,36 @@ impl Channel {
                         .any(|(start, end)| *start <= seq && seq <= *end)
                 })
         };
-        let candidates: Vec<MsgId> = heads
-            .iter()
-            .chain(self.order.iter().filter(|id| !heads.contains(*id)))
-            .filter(|id| {
-                let envelope = &self.entries[*id].envelope;
-                theirs.window.contains(&envelope.author, envelope.seq)
-                    && !holds(&envelope.author, envelope.seq)
-                    && self.retains_at(envelope, floor)
-                    && match mailbox {
-                        MailboxAccess::Active => true,
-                        MailboxAccess::Revoked => is_acl(envelope),
-                        MailboxAccess::None => envelope
-                            .sub
-                            .as_ref()
-                            .map_or(theirs.main, |sub| theirs.subscribed.contains(sub)),
-                    }
-                    && !self
-                        .forks
-                        .get(&envelope.author)
-                        .is_some_and(|f| envelope.seq >= f.seq)
-            })
-            .cloned()
-            .collect();
+        let wanted = |this: &Self, id: &MsgId| {
+            let envelope = &this.entries[id].envelope;
+            theirs.window.contains(&envelope.author, envelope.seq)
+                && !holds(&envelope.author, envelope.seq)
+                && this.retains_at(envelope, floor)
+                && match mailbox {
+                    MailboxAccess::Active => true,
+                    MailboxAccess::Revoked => is_acl(envelope),
+                    MailboxAccess::None => envelope
+                        .sub
+                        .as_ref()
+                        .map_or(theirs.main, |sub| theirs.subscribed.contains(sub)),
+                }
+                && !this
+                    .forks
+                    .get(&envelope.author)
+                    .is_some_and(|f| envelope.seq >= f.seq)
+        };
+        // The heads, then the log in order, until a batch is full. The log
+        // is walked by position, so a full batch ends the walk early.
         let mut missing = Vec::new();
-        for id in candidates {
+        for position in 0..heads.len() + self.order.len() {
+            let id = match position.checked_sub(heads.len()) {
+                None => heads[position].clone(),
+                Some(index) if heads.contains(&self.order[index]) => continue,
+                Some(index) => self.order[index].clone(),
+            };
+            if !wanted(self, &id) {
+                continue;
+            }
             let allowed = mailbox != MailboxAccess::None
                 || readers.iter().any(|reader| self.sent_to(reader, &id));
             if allowed && let Some(signed) = &self.entries[&id].signed {
@@ -272,10 +320,40 @@ impl Channel {
     }
 }
 
+/// Whether ascending `ranges` cover every position from `start` to `end`.
+fn covers(ranges: &[(u64, u64)], start: u64, end: u64) -> bool {
+    let mut next = start;
+    for &(first, last) in ranges {
+        if first > next {
+            return false;
+        }
+        if last >= next {
+            match last.checked_add(1) {
+                Some(after) => next = after,
+                None => return true,
+            }
+        }
+        if next > end {
+            return true;
+        }
+    }
+    next > end
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::Entry;
     use super::*;
+
+    #[test]
+    fn covered_positions_need_every_gap_filled() {
+        assert!(covers(&[(0, 4), (5, 9)], 2, 8));
+        assert!(!covers(&[(0, 4), (6, 9)], 2, 8));
+        assert!(!covers(&[], 0, 0));
+        assert!(covers(&[(0, u64::MAX)], 7, u64::MAX));
+        // Out of order, a range is not seen: the answer errs towards sending.
+        assert!(!covers(&[(5, 9), (0, 4)], 0, 9));
+    }
     use airc_crypto::{Digest, Registry, SeededEntropy, suites::Classic};
     use airc_proto::ChannelId;
 

@@ -184,6 +184,7 @@ impl Channel {
                 return Outcome::Duplicate;
             }
             entry.signed = Some(signed.clone());
+            self.summary.take();
             entry.envelope = envelope.clone();
             self.unsaved.insert(id.clone());
             return Outcome::Accepted;
@@ -265,6 +266,7 @@ impl Channel {
         let author = &envelope.author;
         self.slots
             .insert((author.clone(), envelope.seq), id.clone());
+        self.summary_changed();
         self.order.push(id.clone());
         for reference in envelope
             .prev
@@ -535,6 +537,7 @@ impl Channel {
         self.subchannel_cache.clear();
         self.invalidate_addressing();
         self.forks.insert(author, Fork { seq, first, second });
+        self.summary_changed();
         if self.retention.since_ms.is_some() {
             self.refresh_retention();
         }
