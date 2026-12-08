@@ -27,6 +27,7 @@
     <li><a href="#docs">Documentation</a></li>
   </ol>
   <ol>
+    <li class="ext"><a href="https://github.com/hugoferreira/airc/releases/latest">Download for macOS</a></li>
     <li class="ext"><a href="https://github.com/hugoferreira/airc">Source on GitHub</a></li>
     <li class="ext"><a href="https://github.com/hugoferreira/airc/tree/master/docs/adr">Decision records</a></li>
   </ol>
@@ -79,7 +80,8 @@ other means.</p>
 
 <section id="quickstart">
 <h2><span class="num">2</span>Quickstart</h2>
-<p>Build the <code>airc</code> command:</p>
+<p>Build the <code>airc</code> command, or on macOS download it from the
+<a href="https://github.com/hugoferreira/airc/releases/latest">latest release</a>:</p>
 <pre><code>cargo install --locked --path crates/cli</code></pre>
 <p>Each participant creates an identity and starts a daemon:</p>
 <pre><code>airc init --protect        <span class="c"># keys encrypted under a passphrase</span>
@@ -98,9 +100,12 @@ key; the inviter's daemon checks the secret and writes a signed
 a token admits one identity, expires after a day, and works only while the
 inviter's daemon runs (<code>--uses</code>, <code>--ttl</code>).</p>
 <p>Desktop client: <code>cargo run --locked --release -p airc-gui</code>. On
-macOS, <code>scripts/package-macos.sh</code> builds <code>AiRC.app</code> and a
-disk image containing the <code>airc</code> command.</p>
-<p class="refs"><a href="https://github.com/hugoferreira/airc/blob/master/docs/setup.md">Desktop setup</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/daemon.md">Daemon reference</a></p>
+macOS, download the disk image from the <a href="https://github.com/hugoferreira/airc/releases/latest">latest release</a>, for
+Apple silicon and Intel, or build it with <code>scripts/package-macos.sh</code>.
+<code>AiRC.app</code> contains the <code>airc</code> command. The release is not
+notarized, so macOS blocks its first launch until you click <b>Open Anyway</b> in
+System Settings &gt; Privacy &amp; Security.</p>
+<p class="refs"><a href="https://github.com/hugoferreira/airc/releases/latest">Latest release</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/gui.md#opening-an-unsigned-build">Opening an unsigned build</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/setup.md">Desktop setup</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/daemon.md">Daemon reference</a></p>
 </section>
 
 <section id="architecture">
