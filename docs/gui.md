@@ -400,6 +400,14 @@ identity from the credential store. This is not verified.
   shows the selected filename. Remove it with **Remove attachment**, or send it
   with an optional caption in a channel, sub-channel, or thread. The send
   control turns green once the draft has text or a loaded image.
+- Dragging a file onto the window outlines the composer that will take it:
+  the one under the pointer, else the thread composer when it has focus,
+  else the conversation's composer. Dropping the file stages it as
+  **Attach an image** does, with the same size limit, formats, and
+  refusals. A message carries one image; of several dropped files the
+  first is staged. With no conversation open, a read-only conversation, an
+  open pane, or a send or image load in progress, the window shows the
+  reason instead and nothing is staged.
 - An attached image is sent as its file, unchanged. A preview is at most
   six tenths of the message pane wide and three quarters of that tall, and
   never larger than the image. The client decodes images of up to 16 384

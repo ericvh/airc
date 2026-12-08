@@ -477,6 +477,12 @@ impl Chat {
                 if join {
                     actions.push(Action::Navigation(NavAction::Join));
                 }
+                if let Some((note, error)) = &self.app.note {
+                    ui.add_space(10.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new(note).color(if *error { WARNING } else { ACCENT }));
+                    });
+                }
             } else {
                 panels::empty(
                     ui,

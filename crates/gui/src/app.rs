@@ -22,6 +22,7 @@ use crate::timeline::Timeline;
 
 mod actions;
 mod connections;
+mod drop;
 mod events;
 mod menu;
 mod view;
@@ -239,6 +240,7 @@ impl Chat {
         self.poll_picker();
         self.desktop_shortcut(ui);
         let actions = self.paint_workspace(ui, ctx);
+        self.drop_files(ctx);
         for action in actions {
             let switches_daemon = matches!(
                 action,

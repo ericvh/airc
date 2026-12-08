@@ -161,7 +161,7 @@ pub(crate) fn show(
         ui.label(caption(reason));
         return None;
     }
-    egui::Frame::new()
+    let shown = egui::Frame::new()
         .fill(SURFACE)
         .corner_radius(8)
         .stroke(egui::Stroke::new(1.0_f32, BORDER))
@@ -449,8 +449,20 @@ pub(crate) fn show(
                 }
             })
             .inner
-        })
-        .inner
+        });
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(id.with("drop-area"), (pass, shown.response.rect));
+    });
+    shown.inner
+}
+
+/// Where the composer `id` was drawn in the current pass, if it was.
+pub(crate) fn drop_area(ctx: &egui::Context, id: Id) -> Option<egui::Rect> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|data| data.get_temp::<(u64, egui::Rect)>(id.with("drop-area")))
+        .filter(|(drawn, _)| *drawn == pass)
+        .map(|(_, rect)| rect)
 }
 
 #[derive(Clone, Copy)]

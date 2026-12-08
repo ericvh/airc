@@ -19,6 +19,7 @@ const CONVERSATION_LEFT: f32 = 300.0;
 mod administration;
 mod commands;
 mod daemon_window;
+mod drop;
 mod fixture;
 use fixture::{Fixture, FixtureApi, Screen};
 

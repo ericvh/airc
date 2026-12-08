@@ -147,13 +147,20 @@ impl Screen {
     }
 
     pub(super) fn paint(&mut self, events: Vec<Event>) {
+        self.paint_input(RawInput {
+            events,
+            ..Default::default()
+        });
+    }
+
+    /// Paints one frame of `input`, with this screen's size and clock.
+    pub(super) fn paint_input(&mut self, input: RawInput) {
         self.frame += 1;
         let mut out = self.ctx.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
                 time: Some(self.frame as f64 / 60.0),
-                events,
-                ..Default::default()
+                ..input
             },
             |ui| self.chat.show(ui),
         );
