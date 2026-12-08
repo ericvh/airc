@@ -616,15 +616,14 @@ fn preferences_section(ui: &mut Ui, current: &Preferences) -> Option<ProfileActi
                 (Clock::Twelve, "12-hour · 2:05 PM", ""),
             ],
         );
-        logicraft_ui::Property::settings("Pictures")
-            .hover("When off, initials are shown and no pictures are downloaded.")
-            .toggle(ui, &mut next.pictures);
+        widgets::toggle(ui, &mut next.pictures, "Pictures")
+            .on_hover_text("When off, initials are shown and no pictures are downloaded.");
     });
     ui.add_space(10.0);
     label(ui, "Notifications");
-    logicraft_ui::Property::settings("Do not disturb")
-        .hover("When on, no desktop notifications are shown. Unread counts and Activity are unchanged.")
-        .toggle(ui, &mut next.do_not_disturb);
+    widgets::toggle(ui, &mut next.do_not_disturb, "Do not disturb").on_hover_text(
+        "When on, no desktop notifications are shown. Unread counts and Activity are unchanged.",
+    );
     ui.label(caption(
         "Direct messages, mentions, and replies in watched threads raise a notification. \
          Mute a conversation from its menu.",

@@ -155,7 +155,8 @@ impl SubscriptionForm {
              is your setting for this channel; other members choose their own.",
         ));
         ui.add_space(6.0);
-        ui.checkbox(
+        widgets::toggle(
+            ui,
             &mut self.all,
             "Follow every sub-channel, including those created later",
         );

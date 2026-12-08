@@ -331,10 +331,12 @@ impl DaemonPane {
         }
         if let Some(direct) = self.overrides.direct {
             let mut shown = direct;
-            ui.add_enabled(false, egui::Checkbox::new(&mut shown, "Use direct paths"));
+            ui.add_enabled_ui(false, |ui| {
+                widgets::toggle(ui, &mut shown, "Use direct paths")
+            });
             locked(ui);
         } else {
-            ui.checkbox(&mut self.network.direct, "Use direct paths")
+            widgets::toggle(ui, &mut self.network.direct, "Use direct paths")
                 .on_hover_text("When off, all traffic passes through relays.");
         }
         if let Some(problem) = problem {
@@ -348,23 +350,22 @@ impl DaemonPane {
         ui.spacing_mut().item_spacing.y = 8.0;
         widgets::heading(ui, "Discovery");
         if self.overrides.discover_lan {
-            ui.add_enabled(
-                false,
-                egui::Checkbox::new(&mut true, "Discover peers on LAN"),
-            );
+            ui.add_enabled_ui(false, |ui| {
+                widgets::toggle(ui, &mut true, "Discover peers on LAN")
+            });
             locked(ui);
         } else {
-            ui.checkbox(&mut self.network.discover_lan, "Discover peers on LAN")
+            widgets::toggle(ui, &mut self.network.discover_lan, "Discover peers on LAN")
                 .on_hover_text("Advertises this daemon's addresses on the local network.");
         }
         if self.overrides.share_known_peers {
-            ui.add_enabled(
-                false,
-                egui::Checkbox::new(&mut true, "Share saved peer addresses"),
-            );
+            ui.add_enabled_ui(false, |ui| {
+                widgets::toggle(ui, &mut true, "Share saved peer addresses")
+            });
             locked(ui);
         } else {
-            ui.checkbox(
+            widgets::toggle(
+                ui,
                 &mut self.network.share_known_peers,
                 "Share saved peer addresses",
             )

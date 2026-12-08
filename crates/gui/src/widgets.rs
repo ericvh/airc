@@ -41,6 +41,69 @@ pub(crate) fn dot(ui: &mut Ui, health: Health) {
         .circle_filled(rect.center(), 4.0, health.color());
 }
 
+/// A switch followed by its label, for a setting or a filter that takes
+/// effect as it changes. Clicking the label also flips it. A choice that
+/// qualifies an action, or one item of a list to pick from, stays a checkbox.
+pub(crate) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response {
+    const TRACK: egui::Vec2 = vec2(30.0, 18.0);
+    const GAP: f32 = 8.0;
+    let galley = egui::WidgetText::from(label).into_galley(
+        ui,
+        None,
+        (ui.available_width() - TRACK.x - GAP).max(0.0),
+        egui::TextStyle::Body,
+    );
+    let size = vec2(
+        TRACK.x + GAP + galley.size().x,
+        TRACK.y.max(galley.size().y),
+    );
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let enabled = response.enabled();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, *on, label));
+    if ui.is_rect_visible(rect) {
+        let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
+        let track = egui::Rect::from_min_size(
+            egui::pos2(rect.left(), rect.center().y - TRACK.y / 2.0),
+            TRACK,
+        );
+        let radius = TRACK.y / 2.0;
+        let off = if response.hovered() { BORDER } else { HOVER };
+        let fade = |color: Color32| {
+            if enabled {
+                color
+            } else {
+                color.gamma_multiply(0.45)
+            }
+        };
+        let painter = ui.painter();
+        painter.rect_filled(track, radius, fade(off.lerp_to_gamma(ACCENT, how_on)));
+        let knob = egui::pos2(
+            egui::lerp((track.left() + radius)..=(track.right() - radius), how_on),
+            track.center().y,
+        );
+        painter.circle_filled(knob, radius - 2.0, fade(Color32::WHITE));
+        if response.has_focus() {
+            painter.rect_stroke(
+                track.expand(2.0),
+                radius + 2.0,
+                Stroke::new(1.5, ACCENT),
+                egui::StrokeKind::Outside,
+            );
+        }
+        let text = egui::pos2(track.right() + GAP, rect.center().y - galley.size().y / 2.0);
+        painter.galley(text, galley, fade(TEXT));
+    }
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
 /// A group of related content on a raised surface.
 pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()

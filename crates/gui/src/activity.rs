@@ -14,6 +14,7 @@ use crate::{
     discovery::location,
     emoji, people,
     theme::{self, ACCENT, ERROR, HOVER, MUTED, SELECTED, TEXT, caption, literal, short},
+    widgets,
 };
 
 const ROW_HEIGHT: f32 = 58.0;
@@ -233,7 +234,7 @@ impl Feed {
                 self.query = self.query_input.trim().to_owned();
             }
             ui.push_id("activity-unread", |ui| {
-                ui.checkbox(&mut self.unread_only, "Unread only");
+                widgets::toggle(ui, &mut self.unread_only, "Unread only");
             });
         });
         if jumping {
