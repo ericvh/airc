@@ -4,15 +4,15 @@ use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use airc_crypto::{PublicKey, Registry, SeededEntropy, suites::Classic};
-use airc_net::PeerId;
+use airc_crypto::PublicKey;
 use airc_node::{Node, Result};
-use airc_proto::{ChannelId, Content, IdemKey, TransportKind};
+use airc_proto::{ChannelId, Content};
 use tokio::sync::{Barrier, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep};
 
 use super::Watches;
+use crate::fixtures::{retry_key, seeded_node};
 
 const BACKLOG: u64 = 10_000;
 const PUBLICATIONS: u64 = 100;
@@ -41,20 +41,9 @@ struct Replica {
 
 impl Replica {
     fn with_backlog(messages: u64) -> Self {
-        let registry = Registry::default();
-        let suite = registry.get(Classic::ID).unwrap();
-        let mut entropy = SeededEntropy::new(b"waiting benchmark");
-        let (signing, _) = suite.sig_keygen(&mut entropy).unwrap();
-        let (encryption, _) = suite.kem_keygen(&mut entropy).unwrap();
-        let mut node = Node::new(
-            registry,
-            PeerId(b"bench".to_vec()),
-            TransportKind::InMemory,
-            Box::new(entropy),
-        );
-        let reader = node.add_identity(signing, encryption, &[], 1).unwrap();
+        let (mut node, reader) = seeded_node(b"waiting benchmark");
         let channel = node
-            .create_channel(&reader, "waiting benchmark", &[], retry(0), 1)
+            .create_channel(&reader, "waiting benchmark", &[], retry_key(0), 1)
             .unwrap();
         let mut replica = Self {
             node,
@@ -74,7 +63,7 @@ impl Replica {
             &self.channel,
             Content::text("unaddressed"),
             None,
-            retry(number),
+            retry_key(number),
             1 + number,
         )?;
         self.node.take_stored();
@@ -108,12 +97,6 @@ impl Replica {
             },
         }
     }
-}
-
-fn retry(number: u64) -> IdemKey {
-    let mut key = [0; 16];
-    key[..8].copy_from_slice(&number.to_le_bytes());
-    IdemKey(key)
 }
 
 async fn publish(replica: Replica, waiters: usize, mode: Mode) {

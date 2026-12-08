@@ -42,12 +42,8 @@ fn private(path: &Path) -> io::Result<()> {
     if !metadata.is_dir() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o077 != 0 {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
+    if !airc_store::files::owner_only(&metadata) {
+        return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
 }

@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::watch;
+use tokio_util::codec::FramedRead;
 
 use super::{Request, Shared, api, local, now, result};
 use api::{Call, Response};
@@ -14,7 +15,9 @@ use api::{Call, Response};
 const STOP_REPLY_WAIT: Duration = Duration::from_secs(1);
 
 struct Connection {
-    stream: BufReader<local::Stream>,
+    /// The buffered reader lets a bound connection watch for input
+    /// without taking a line.
+    stream: FramedRead<BufReader<local::Stream>, local::Lines>,
     bound: bool,
 }
 
@@ -25,16 +28,20 @@ struct Bound {
 }
 
 impl Connection {
-    async fn read(&mut self) -> Option<Result<Call, api::Error>> {
-        let mut line = Vec::new();
-        let bytes = if self.bound {
-            local::read_helper_line(&mut self.stream, &mut line).await
-        } else {
-            self.stream.read_until(b'\n', &mut line).await
-        };
-        if bytes.ok()? == 0 {
-            return None;
+    fn new(stream: local::Stream) -> Self {
+        Self {
+            stream: FramedRead::new(
+                BufReader::new(stream),
+                local::Lines::requests("the request exceeds the local API line limit"),
+            ),
+            bound: false,
         }
+    }
+
+    /// The next request, or `None` at the end of input or after a line
+    /// over [`local::MAX_REQUEST_LINE`], which ends the connection.
+    async fn read(&mut self) -> Option<Result<Call, api::Error>> {
+        let line = local::next_line(&mut self.stream).await.ok()??;
         Some(
             serde_json::from_slice(&line)
                 .map_err(|error| api::Error::new("invalid_request", error.to_string())),
@@ -56,7 +63,14 @@ impl Connection {
         };
         let mut bytes = serde_json::to_vec(&response).expect("response serializes");
         bytes.push(b'\n');
-        self.stream.get_mut().write_all(&bytes).await
+        self.stream.get_mut().get_mut().write_all(&bytes).await
+    }
+
+    /// Completes when the client sends anything or closes the connection.
+    async fn input_arrives(&mut self) {
+        if self.stream.read_buffer().is_empty() {
+            let _ = self.stream.get_mut().fill_buf().await;
+        }
     }
 }
 
@@ -65,7 +79,7 @@ impl Drop for Connection {
     fn drop(&mut self) {
         if self.bound {
             // Disconnect even if the helper is holding unread replies.
-            let local::Stream::NamedPipe(pipe) = self.stream.get_ref();
+            let local::Stream::NamedPipe(pipe) = self.stream.get_ref().get_ref();
             pipe.inner().assume_flushed();
         }
     }
@@ -208,7 +222,7 @@ impl Shared {
                     outcome = self.dispatch(call.request) => outcome,
                     // A bound request and response are sequential. EOF or an
                     // unsolicited request during a wait ends the connection.
-                    _ = connection.stream.fill_buf() => return,
+                    () = connection.input_arrives() => return,
                 },
                 Err(error) => Err(error),
             };
@@ -220,10 +234,7 @@ impl Shared {
     }
 
     pub(super) async fn serve(self: Arc<Self>, stream: local::Stream) {
-        let mut connection = Connection {
-            stream: BufReader::new(stream),
-            bound: false,
-        };
+        let mut connection = Connection::new(stream);
         while let Some(call) = connection.read().await {
             let mut stop = false;
             let outcome = match call {

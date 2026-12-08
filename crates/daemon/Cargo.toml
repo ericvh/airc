@@ -18,6 +18,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "signal"] }
+tokio-util = { version = "0.7.20", default-features = false, features = ["codec"] }
+futures-core = { version = "0.3", default-features = false }
 hex = "0.4"
 etcetera = "0.11"
 tempfile = "3"

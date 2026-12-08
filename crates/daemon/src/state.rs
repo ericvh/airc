@@ -122,13 +122,14 @@ pub(crate) fn io_at(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
 }
 
 /// Replaces the file at `path` with `bytes`: written to a temporary file
-/// beside it that only the user can read, flushed to the device, and
-/// renamed over it. A reader sees the old content or the new.
+/// beside it that only the user can read, flushed to the device, renamed
+/// over it, and the rename flushed with the directory on Unix. A reader
+/// sees the old content or the new.
 pub fn replace(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     stage(path, bytes)?
         .persist(path)
-        .map(drop)
-        .map_err(|e| io_at(path)(e.error))
+        .map_err(|e| io_at(path)(e.error))?;
+    airc_store::files::sync_parent(path).map_err(io_at(path))
 }
 
 fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile, Error> {

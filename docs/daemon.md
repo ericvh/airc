@@ -669,8 +669,12 @@ a manually selected directory. This discovery stays on the current machine;
 
 The local connection uses the same response format as `--json`. A client
 writes one JSON request per line and reads one response line per request. It
-can reuse the connection for further requests. `airc_daemon::api` defines the
-request and result types. `airc_daemon::client` provides a blocking client and
+can reuse the connection for further requests. A request line is limited to
+9 MiB, including the newline; a final line without a newline must fit with
+one. The daemon closes a connection that sends a longer line, without a
+response. The client in `airc_daemon::client` refuses a response line over
+256 MiB; `limit` and `max_bytes` keep a page under it.
+`airc_daemon::api` defines the request and result types. `airc_daemon::client` provides a blocking client and
 asynchronous functions for single requests.
 
 ```
@@ -693,9 +697,8 @@ requests use the bound identity and reject overrides with `invalid_request`.
 Send one request at a time on a bound connection. Keep the write side open
 until the reply arrives. Closing it or disconnecting cancels an outstanding
 wait. The bound stream also closes at removal or expiry. Renewal extends a
-live stream along with the admission. A bound request line is limited to 9 MiB,
-including the newline. `message_read` and `message_wait` accept up to 100
-entries per bound request. `status` reports `api_version`, currently 1.
+live stream along with the admission. `message_read` and `message_wait`
+accept up to 100 entries per bound request. `status` reports `api_version`, currently 1.
 Its optional `release` field identifies the running daemon's build and
 protocol versions.
 When a known endpoint sends an incompatible version, `status` includes

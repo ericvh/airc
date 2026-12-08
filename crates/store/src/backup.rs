@@ -1,7 +1,7 @@
 //! Consistent SQLite copies for migration and rehearsal.
 
+use crate::files::{parent, private_file, sync_parent};
 use crate::sqlite_at;
-use std::fs;
 use std::io;
 use std::path::Path;
 
@@ -16,7 +16,7 @@ pub fn copy(path: &Path, to: &Path) -> Result<(), Error> {
     stage_copy(path, to)?
         .persist(to)
         .map_err(|error| io_at(to)(error.error))?;
-    sync_directory(to).map_err(io_at(to))
+    sync_parent(to).map_err(io_at(to))
 }
 
 fn stage_copy(path: &Path, backup: &Path) -> Result<NamedTempFile, Error> {
@@ -42,41 +42,22 @@ fn stage_copy(path: &Path, backup: &Path) -> Result<NamedTempFile, Error> {
     Ok(file)
 }
 
-fn parent(path: &Path) -> &Path {
-    path.parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-}
-
-fn sync_directory(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    fs::File::open(parent(path))?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
-}
-
 pub(super) fn before_upgrade(source: &Connection, path: &Path, version: u32) -> Result<(), Error> {
     let mut name = path.as_os_str().to_owned();
     name.push(backup_suffix(version));
     let backup = Path::new(&name);
     if !backup.try_exists().map_err(io_at(backup))? {
         match stage_copy(path, backup)?.persist_noclobber(backup) {
-            Ok(_) => return sync_directory(backup).map_err(io_at(backup)),
+            Ok(_) => return sync_parent(backup).map_err(io_at(backup)),
             Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(io_at(backup)(error.error)),
         }
     }
-    let metadata = fs::symlink_metadata(backup).map_err(io_at(backup))?;
-    let private = metadata.is_file();
-    #[cfg(unix)]
-    let private =
-        private && std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o077 == 0;
-    if private
+    if private_file(backup).map_err(io_at(backup))?
         && !same_file::is_same_file(path, backup).map_err(io_at(backup))?
         && verifiable_copy(source, backup, version).unwrap_or(false)
     {
-        return sync_directory(backup).map_err(io_at(backup));
+        return sync_parent(backup).map_err(io_at(backup));
     }
     Err(Error::Upgrade {
         path: path.to_owned(),

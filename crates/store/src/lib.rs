@@ -15,6 +15,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 mod backup;
+pub mod files;
 
 pub use backup::copy;
 

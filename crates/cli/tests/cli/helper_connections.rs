@@ -283,6 +283,51 @@ fn an_oversized_frame_ends_the_relay_before_the_next_request() {
     parent.stop();
 }
 
+/// The local API request line limit, newline included.
+#[cfg(unix)]
+const MAX_REQUEST_LINE: usize = 9 * 1024 * 1024;
+
+/// A `status` request padded with spaces to `length` bytes, newline included.
+#[cfg(unix)]
+fn padded_status(length: usize) -> Vec<u8> {
+    let mut line = br#"{"op":"status"}"#.to_vec();
+    line.resize(length - 1, b' ');
+    line.push(b'\n');
+    line
+}
+
+#[cfg(unix)]
+#[test]
+fn an_owner_connection_accepts_a_line_of_the_limit_and_closes_on_a_longer_one() {
+    use std::io::{BufRead, Read, Write};
+    use std::os::unix::net::UnixStream;
+
+    let mut parent = Party::new("owner-line-limit");
+    parent.start();
+    let socket = airc_daemon::state::Paths::at(&parent.dir).socket();
+    let mut stream = UnixStream::connect(&socket).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    stream.write_all(&padded_status(MAX_REQUEST_LINE)).unwrap();
+    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+    let mut answer = String::new();
+    reader.read_line(&mut answer).unwrap();
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+
+    let mut over = padded_status(MAX_REQUEST_LINE + 1);
+    over.extend_from_slice(b"{\"op\":\"status\"}\n");
+    // The daemon closes the connection without reading the rest.
+    let _ = stream.write_all(&over);
+    let mut rest = Vec::new();
+    match reader.read_to_end(&mut rest) {
+        Ok(_) => assert!(rest.is_empty(), "{}", String::from_utf8_lossy(&rest)),
+        Err(error) => assert_eq!(error.kind(), ErrorKind::ConnectionReset),
+    }
+    // The daemon keeps serving other connections.
+    parent.json(&["daemon", "status"]);
+    parent.stop();
+}
+
 #[test]
 fn a_newer_secret_file_cannot_extend_the_last_durable_admission() {
     let mut parent = Party::new("renewal-recovery");

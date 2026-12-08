@@ -1,8 +1,10 @@
 //! Blocking client of the local API.
 
 use serde::de::DeserializeOwned;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
+use tokio_util::bytes::Bytes;
+use tokio_util::codec::FramedRead;
 
 use crate::api::{self, Request, Response};
 use crate::local::{self, BlockingStream};
@@ -75,8 +77,17 @@ impl Client {
     pub fn call(&mut self, request: &Request) -> Result<serde_json::Value, Error> {
         let line = request_line(request, self.acting.as_deref())?;
         self.stream.get_mut().write_all(&line)?;
-        let mut answer = String::new();
-        self.stream.read_line(&mut answer)?;
+        let mut answer = Vec::new();
+        let limit = local::MAX_RESPONSE_LINE as u64;
+        let read = (&mut self.stream)
+            .take(limit)
+            .read_until(b'\n', &mut answer)?;
+        if read as u64 == limit && !answer.ends_with(b"\n") {
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "the daemon's response exceeds the local API line limit",
+            )));
+        }
         response_value(&answer)
     }
 
@@ -100,7 +111,8 @@ pub async fn call_as(
     request: &Request,
 ) -> Result<serde_json::Value, Error> {
     let mut stream = async_connection(paths).await?;
-    response_value(&exchange(&mut stream, request, identity).await?)
+    let answer = exchange(&mut stream, request, identity).await?;
+    response_value(&answer.ok_or(Error::Protocol)?)
 }
 
 /// Binds a connection to a currently admitted helper and sends one request
@@ -111,50 +123,52 @@ pub async fn call_helper(
     request: &Request,
 ) -> Result<serde_json::Value, Error> {
     let mut stream = bind_helper(paths, identity).await?;
-    bound_response(&exchange(&mut stream, request, None).await?)
+    bound_response(exchange(&mut stream, request, None).await?)
 }
 
-async fn async_connection(paths: &Paths) -> Result<tokio::io::BufReader<local::Stream>, Error> {
+/// An asynchronous connection. The buffered reader lets a relay watch for
+/// input without taking a line.
+type Connection = FramedRead<tokio::io::BufReader<local::Stream>, local::Lines>;
+
+async fn async_connection(paths: &Paths) -> Result<Connection, Error> {
     local::connect(paths)
         .await
-        .map(tokio::io::BufReader::new)
+        .map(|stream| FramedRead::new(tokio::io::BufReader::new(stream), local::Lines::responses()))
         .map_err(|_| Error::NotRunning(paths.dir.clone()))
 }
 
+/// Sends a request and reads its response line, or `None` if the daemon
+/// closed the connection before a complete line.
 async fn exchange(
-    stream: &mut tokio::io::BufReader<local::Stream>,
+    stream: &mut Connection,
     request: &Request,
     acting: Option<&str>,
-) -> Result<String, Error> {
+) -> Result<Option<Bytes>, Error> {
     stream
+        .get_mut()
         .get_mut()
         .write_all(&request_line(request, acting)?)
         .await?;
-    let mut answer = String::new();
-    stream.read_line(&mut answer).await?;
-    Ok(answer)
+    Ok(local::next_line(stream).await?)
 }
 
-fn bound_response(answer: &str) -> Result<serde_json::Value, Error> {
-    if !answer.ends_with('\n') {
+fn bound_response(answer: Option<Bytes>) -> Result<serde_json::Value, Error> {
+    let Some(answer) = answer else {
         return Err(Error::Io(std::io::Error::new(
             std::io::ErrorKind::UnexpectedEof,
             "the daemon closed the connection before replying",
         )));
-    }
-    response_value(answer)
+    };
+    response_value(&answer)
 }
 
-async fn bind_helper(
-    paths: &Paths,
-    identity: &str,
-) -> Result<tokio::io::BufReader<local::Stream>, Error> {
+async fn bind_helper(paths: &Paths, identity: &str) -> Result<Connection, Error> {
     let mut stream = async_connection(paths).await?;
     let bind = Request::SubBind {
         identity: identity.to_owned(),
     };
     let bound: api::Sub =
-        serde_json::from_value(bound_response(&exchange(&mut stream, &bind, None).await?)?)
+        serde_json::from_value(bound_response(exchange(&mut stream, &bind, None).await?)?)
             .map_err(|_| Error::Protocol)?;
     let canonical = crate::text::parse_identity(identity).map(|key| crate::text::identity(&key));
     if canonical.as_deref() != Some(&bound.identity) || !bound.member {
@@ -169,38 +183,36 @@ async fn bind_helper(
 pub async fn relay_helper(
     paths: &Paths,
     identity: &str,
-    mut input: impl AsyncBufRead + Unpin,
+    input: impl AsyncBufRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
 ) -> Result<(), Error> {
     let mut stream = bind_helper(paths, identity).await?;
-    let mut answer = String::new();
-    let mut line = Vec::new();
+    let mut input = FramedRead::new(
+        input,
+        local::Lines::requests("the helper request exceeds the local API line limit"),
+    );
     loop {
-        line.clear();
-        tokio::select! {
+        let mut line = tokio::select! {
             biased;
             ended = relay_end(&mut stream) => return ended,
-            count = local::read_helper_line(&mut input, &mut line) => {
-                if count? == 0 {
-                    return Ok(());
-                }
-            }
-        }
-        if !line.ends_with(b"\n") {
-            line.push(b'\n');
-        }
-        stream.get_mut().write_all(&line).await?;
-        answer.clear();
-        stream.read_line(&mut answer).await?;
-        if !answer.ends_with('\n') {
+            line = local::next_line(&mut input) => match line? {
+                Some(line) => Vec::from(line),
+                None => return Ok(()),
+            },
+        };
+        line.push(b'\n');
+        stream.get_mut().get_mut().write_all(&line).await?;
+        let Some(answer) = local::next_line(&mut stream).await? else {
             // Expiry can interrupt a daemon write. Forward only complete replies.
             return Ok(());
-        }
+        };
+        let mut answer = Vec::from(answer);
+        answer.push(b'\n');
         tokio::select! {
             biased;
             ended = relay_end(&mut stream) => return ended,
             written = async {
-                output.write_all(answer.as_bytes()).await?;
+                output.write_all(&answer).await?;
                 output.flush().await
             } => written?,
         }
@@ -208,8 +220,8 @@ pub async fn relay_helper(
 }
 
 /// A bound daemon sends nothing until the relay forwards a request.
-async fn relay_end(stream: &mut (impl AsyncBufRead + Unpin)) -> Result<(), Error> {
-    if stream.fill_buf().await?.is_empty() {
+async fn relay_end(stream: &mut Connection) -> Result<(), Error> {
+    if stream.read_buffer().is_empty() && stream.get_mut().fill_buf().await?.is_empty() {
         Ok(())
     } else {
         Err(Error::Protocol)
@@ -226,8 +238,8 @@ fn request_line(request: &Request, acting: Option<&str>) -> Result<Vec<u8>, Erro
     Ok(line)
 }
 
-fn response_value(answer: &str) -> Result<serde_json::Value, Error> {
-    let response: Response = serde_json::from_str(answer).map_err(|_| Error::Protocol)?;
+fn response_value(answer: &[u8]) -> Result<serde_json::Value, Error> {
+    let response: Response = serde_json::from_slice(answer).map_err(|_| Error::Protocol)?;
     match (response.ok, response.result, response.error) {
         (true, Some(result), _) => Ok(result),
         (false, _, Some(error)) => Err(error.into()),

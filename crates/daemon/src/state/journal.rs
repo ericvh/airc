@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use airc_node::{Checkpoint, Node, Stored};
@@ -51,11 +53,17 @@ enum Compaction {
 /// an interrupted one leaves no part of itself. A checkpoint stores the
 /// node's replica state and the entry rows that changed since the previous
 /// one.
+///
+/// Appends and checkpoints run on the caller's thread. Compaction started by
+/// [`Journal::compact_if_due`] runs on a thread of its own; the log's lock
+/// orders it with appends and checkpoints.
 pub struct Journal {
     path: PathBuf,
-    log: airc_store::Log,
+    log: Arc<Mutex<airc_store::Log>>,
     tail_len: usize,
     compaction: Compaction,
+    /// The compaction running on its own thread, if any.
+    compacting: Option<JoinHandle<Result<(), Error>>>,
 }
 
 impl Journal {
@@ -130,9 +138,10 @@ impl Journal {
         Ok((
             Self {
                 path,
-                log,
+                log: Arc::new(Mutex::new(log)),
                 tail_len,
                 compaction: Compaction::Idle,
+                compacting: None,
             },
             JournalContents {
                 checkpoint: held.checkpoint.map(|state| airc_node::Checkpoint {
@@ -179,7 +188,7 @@ impl Journal {
             .iter()
             .map(|record| encode(record).map_err(|_| Error::Malformed(self.path.clone())))
             .collect::<Result<Vec<Vec<u8>>, Error>>()?;
-        self.log.append(encoded.iter().map(Vec::as_slice))?;
+        self.log().append(encoded.iter().map(Vec::as_slice))?;
         self.tail_len = self.tail_len.saturating_add(records.len());
         Ok(())
     }
@@ -216,7 +225,7 @@ impl Journal {
             .rows
             .iter()
             .map(|(key, value)| airc_store::Change::Put(key, value));
-        self.log.checkpoint(&changes.state, removed.chain(rows))?;
+        self.log().checkpoint(&changes.state, removed.chain(rows))?;
         node.checkpoint_written();
         self.tail_len = 0;
         if matches!(self.compaction, Compaction::Idle) {
@@ -225,31 +234,88 @@ impl Journal {
         Ok(())
     }
 
+    fn log(&self) -> MutexGuard<'_, airc_store::Log> {
+        self.log.lock().expect("journal log")
+    }
+
     /// Reclaims the pages a checkpoint freed and truncates the write-ahead
     /// log, if a checkpoint was written since the last successful call.
+    /// Waits for a compaction running on its own thread first.
     /// A failure leaves the space in the file; the next call tries again.
     pub fn compact(&mut self) -> Result<(), Error> {
+        self.finish_compacting(true);
         if !matches!(self.compaction, Compaction::Idle) {
-            self.log.compact()?;
+            self.log().compact()?;
             self.compaction = Compaction::Idle;
         }
         Ok(())
     }
 
-    /// Attempts pending compaction unless a recent failure delayed the retry.
+    /// Starts pending compaction on a thread of its own unless one is
+    /// running or a recent failure delayed the retry. Returns at once.
     pub fn compact_if_due(&mut self) {
-        if matches!(self.compaction, Compaction::RetryAfter(at) if Instant::now() < at) {
+        self.finish_compacting(false);
+        if self.compacting.is_some()
+            || matches!(self.compaction, Compaction::Idle)
+            || matches!(self.compaction, Compaction::RetryAfter(at) if Instant::now() < at)
+        {
             return;
         }
-        self.compact_or_warn();
+        let log = Arc::clone(&self.log);
+        let started = std::thread::Builder::new()
+            .name("journal compaction".to_owned())
+            .spawn(move || {
+                let log = log.lock().expect("journal log");
+                log.compact().map_err(Error::from)
+            });
+        match started {
+            // A checkpoint written while this runs makes compaction pending again.
+            Ok(handle) => {
+                self.compaction = Compaction::Idle;
+                self.compacting = Some(handle);
+            }
+            Err(error) => self.compaction_failed(&super::io_at(&self.path)(error)),
+        }
     }
 
     /// Attempts pending compaction immediately, including during shutdown.
     /// A failure produces a warning and delays retries by `compact_if_due`.
     pub fn compact_or_warn(&mut self) {
         if let Err(error) = self.compact() {
-            self.compaction = Compaction::RetryAfter(Instant::now() + COMPACTION_RETRY_DELAY);
-            tracing::warn!(%error, "database compaction failed");
+            self.compaction_failed(&error);
+        }
+    }
+
+    /// Collects the outcome of a compaction on its own thread once it has
+    /// ended, or waits for it to end when `wait` is set.
+    fn finish_compacting(&mut self, wait: bool) {
+        let Some(handle) = self
+            .compacting
+            .take_if(|handle| wait || handle.is_finished())
+        else {
+            return;
+        };
+        let outcome = handle.join().unwrap_or_else(|_| {
+            Err(super::io_at(&self.path)(std::io::Error::other(
+                "the compaction thread panicked",
+            )))
+        });
+        if let Err(error) = outcome {
+            self.compaction_failed(&error);
+        }
+    }
+
+    fn compaction_failed(&mut self, error: &Error) {
+        self.compaction = Compaction::RetryAfter(Instant::now() + COMPACTION_RETRY_DELAY);
+        tracing::warn!(%error, "database compaction failed");
+    }
+}
+
+impl Drop for Journal {
+    /// Closes the database only after a compaction in progress has ended.
+    fn drop(&mut self) {
+        if let Some(handle) = self.compacting.take() {
+            let _ = handle.join();
         }
     }
 }
@@ -261,60 +327,9 @@ mod tests {
 
     use super::super::scratch;
     use super::*;
+    use crate::fixtures::{envelope, retry_key, seeded_node};
     use airc_crypto::{Registry, suites::Classic};
-    use airc_proto::{Content, IdemKey};
-
-    /// A signed envelope; the journal does not look inside.
-    fn envelope(seed: u8) -> airc_proto::Signed<airc_proto::Envelope> {
-        use airc_crypto::SeededEntropy;
-        use airc_proto::{AclOp, Body, Envelope, Genesis, MsgId};
-        let registry = Registry::default();
-        let suite = registry.get(Classic::ID).unwrap();
-        let (secret, public) = suite.sig_keygen(&mut SeededEntropy::new(&[seed])).unwrap();
-        let (_, kem) = suite.kem_keygen(&mut SeededEntropy::new(&[seed])).unwrap();
-        let genesis = Genesis {
-            suite: Classic::ID,
-            creator: public.clone(),
-            creator_kem: kem,
-            creator_chain: Vec::new(),
-            name: "x".to_owned(),
-            nonce: [seed; 16],
-            observers: Vec::new(),
-            max_hops: 8,
-            sub_lifetime_ms: airc_proto::limits::DEFAULT_SUB_LIFETIME_MS,
-            max_subs: airc_proto::limits::DEFAULT_MAX_SUBS,
-        };
-        let channel = genesis.channel_id(&registry).unwrap();
-        Envelope {
-            auth: vec![MsgId(channel.digest().clone())],
-            ..Envelope::new(channel, public, 0, None, Body::Acl(AclOp::Leave))
-        }
-        .seal(&secret, &registry)
-        .unwrap()
-    }
-
-    /// A node holding the identity derived from `seed`.
-    fn seeded_node(seed: &[u8]) -> (Node, airc_crypto::PublicKey) {
-        use airc_crypto::SeededEntropy;
-        let registry = Registry::default();
-        let suite = registry.get(Classic::ID).unwrap();
-        let (secret, _) = suite.sig_keygen(&mut SeededEntropy::new(seed)).unwrap();
-        let (kem, _) = suite.kem_keygen(&mut SeededEntropy::new(seed)).unwrap();
-        let mut node = Node::new(
-            registry,
-            airc_net::PeerId(seed.to_vec()),
-            airc_proto::TransportKind::InMemory,
-            Box::new(SeededEntropy::new(b"node")),
-        );
-        let me = node.add_identity(secret, kem, &[], 1).unwrap();
-        (node, me)
-    }
-
-    fn retry_key(n: u64) -> IdemKey {
-        let mut key = [0u8; 16];
-        key[..8].copy_from_slice(&n.to_le_bytes());
-        IdemKey(key)
-    }
+    use airc_proto::Content;
 
     #[test]
     fn previous_migration_journals_keep_checkpoints_and_tail() {
@@ -584,6 +599,63 @@ mod tests {
         );
     }
 
+    /// Times the journal work of the daemon's flush: append, checkpoint when
+    /// due, and compaction, inline or on its own thread.
+    #[test]
+    #[ignore = "release benchmark of the time journal flushes hold the caller's thread"]
+    fn benchmark_compaction_on_caller_thread() {
+        let messages = std::env::var("AIRC_JOURNAL_MESSAGES")
+            .map(|value| value.parse::<u64>().expect("AIRC_JOURNAL_MESSAGES"))
+            .unwrap_or(20_000);
+        for background in [false, true] {
+            let (_temp, paths) = scratch("compaction-benchmark");
+            fs::create_dir_all(&paths.dir).unwrap();
+            let (mut node, me) = seeded_node(b"compaction benchmark");
+            let (mut journal, _) = Journal::open(&paths).unwrap();
+            let channel = node
+                .create_channel(&me, "journal", &[], retry_key(0), 1)
+                .unwrap();
+            let (mut flush, mut flush_max) = (Duration::ZERO, Duration::ZERO);
+            let (mut compact, mut compact_max) = (Duration::ZERO, Duration::ZERO);
+            for sent in 1..=messages {
+                node.send(
+                    &me,
+                    &channel,
+                    Content::text(format!("message {sent}")),
+                    None,
+                    retry_key(sent),
+                    1 + sent,
+                )
+                .unwrap();
+                let start = Instant::now();
+                journal.append(&node.take_stored()).unwrap();
+                journal.checkpoint_if_due(&mut node).unwrap();
+                let compacting = Instant::now();
+                if background {
+                    journal.compact_if_due();
+                } else {
+                    journal.compact_or_warn();
+                }
+                let end = Instant::now();
+                flush += end - start;
+                flush_max = flush_max.max(end - start);
+                compact += end - compacting;
+                compact_max = compact_max.max(end - compacting);
+            }
+            journal.compact().unwrap();
+            let ms = |duration: Duration| duration.as_secs_f64() * 1_000.0;
+            println!(
+                "compaction={} messages={messages} flush_ms={:.3} flush_max_ms={:.3} \
+                 compact_on_caller_ms={:.3} compact_on_caller_max_ms={:.3}",
+                if background { "thread" } else { "inline" },
+                ms(flush),
+                ms(flush_max),
+                ms(compact),
+                ms(compact_max),
+            );
+        }
+    }
+
     #[test]
     fn journal_checkpoints_restore_the_node_that_wrote_them() {
         let (_paths_temp, paths) = scratch("journal-checkpoints");
@@ -730,7 +802,7 @@ mod tests {
         let old = Checkpoint::upgrade(&original.checkpoint_version_3().unwrap()).unwrap();
         assert_eq!(old.state.first(), Some(&4));
         journal
-            .log
+            .log()
             .checkpoint(
                 &old.state,
                 old.rows
@@ -848,11 +920,14 @@ mod tests {
         journal.append(&stored).unwrap();
         journal.append(&[]).unwrap();
         drop(journal);
-        let (mut journal, held) = Journal::open(&paths).unwrap();
+        let (journal, held) = Journal::open(&paths).unwrap();
         assert_eq!(held.records, stored);
 
         // A record that does not decode is refused, not skipped.
-        journal.log.append([[0xff, 0xff, 0xff].as_slice()]).unwrap();
+        journal
+            .log()
+            .append([[0xff, 0xff, 0xff].as_slice()])
+            .unwrap();
         drop(journal);
         assert!(matches!(Journal::open(&paths), Err(Error::Malformed(_))));
 

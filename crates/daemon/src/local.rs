@@ -3,6 +3,10 @@
 use std::fs::{self, File};
 use std::io;
 
+use futures_core::Stream as _;
+use tokio_util::bytes::{Bytes, BytesMut};
+use tokio_util::codec::{AnyDelimiterCodec, AnyDelimiterCodecError, Decoder, FramedRead};
+
 use crate::state::{Paths, upgrade::open_lock};
 
 pub(crate) fn claim_daemon(paths: &Paths) -> io::Result<File> {
@@ -174,26 +178,153 @@ mod platform {
 
 pub(crate) use platform::*;
 
-// Allows the largest hexadecimal attachment and its JSON metadata.
-const MAX_HELPER_LINE: u64 = (2 * airc_proto::limits::MAX_BLOB_BYTES + 1024 * 1024) as u64;
+/// Longest request line, newline included: the largest hexadecimal
+/// attachment and its JSON metadata.
+pub(crate) const MAX_REQUEST_LINE: usize = 2 * airc_proto::limits::MAX_BLOB_BYTES + 1024 * 1024;
 
-pub(crate) async fn read_helper_line(
-    input: &mut (impl tokio::io::AsyncBufRead + Unpin),
-    line: &mut Vec<u8>,
-) -> std::io::Result<usize> {
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+/// Longest response line a client reads, newline included. A `limit` or
+/// `max_bytes` keeps a large page under it.
+pub(crate) const MAX_RESPONSE_LINE: usize = 256 * 1024 * 1024;
 
-    let bytes = input
-        .take(MAX_HELPER_LINE + 1)
-        .read_until(b'\n', line)
-        .await?;
-    // A final line without a newline must also have room for the delimiter.
-    if bytes as u64 > MAX_HELPER_LINE || (bytes as u64 == MAX_HELPER_LINE && !line.ends_with(b"\n"))
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "the helper request exceeds the local API line limit",
-        ));
+/// Local API lines of at most a set length, newline included. A line over
+/// the length is an error that ends the stream: the reader does not skip
+/// to the next newline.
+pub(crate) struct Lines {
+    codec: AnyDelimiterCodec,
+    /// Whether a final line without a newline is a line. Otherwise it is
+    /// dropped as the remains of an interrupted write.
+    unterminated: bool,
+    refusal: &'static str,
+}
+
+impl Lines {
+    /// Request lines of at most [`MAX_REQUEST_LINE`] bytes. A final line
+    /// without a newline is read if it would fit with one. `refusal`
+    /// describes a line over the length.
+    pub(crate) fn requests(refusal: &'static str) -> Self {
+        Self::new(MAX_REQUEST_LINE, true, refusal)
     }
-    Ok(bytes)
+
+    /// Response lines of at most [`MAX_RESPONSE_LINE`] bytes. A final line
+    /// without a newline is dropped.
+    pub(crate) fn responses() -> Self {
+        Self::new(
+            MAX_RESPONSE_LINE,
+            false,
+            "the daemon's response exceeds the local API line limit",
+        )
+    }
+
+    fn new(max_line: usize, unterminated: bool, refusal: &'static str) -> Self {
+        Self {
+            // The codec's length leaves out the newline.
+            codec: AnyDelimiterCodec::new_with_max_length(b"\n".to_vec(), Vec::new(), max_line - 1),
+            unterminated,
+            refusal,
+        }
+    }
+
+    fn error(&self, error: AnyDelimiterCodecError) -> io::Error {
+        match error {
+            AnyDelimiterCodecError::MaxChunkLengthExceeded => {
+                io::Error::new(io::ErrorKind::InvalidData, self.refusal)
+            }
+            AnyDelimiterCodecError::Io(error) => error,
+        }
+    }
+}
+
+impl Decoder for Lines {
+    type Item = Bytes;
+    type Error = io::Error;
+
+    fn decode(&mut self, buffer: &mut BytesMut) -> io::Result<Option<Bytes>> {
+        let line = self.codec.decode(buffer);
+        line.map_err(|error| self.error(error))
+    }
+
+    fn decode_eof(&mut self, buffer: &mut BytesMut) -> io::Result<Option<Bytes>> {
+        if let Some(line) = self.decode(buffer)? {
+            return Ok(Some(line));
+        }
+        // What remains has no newline and fits the length without one.
+        let rest = self.codec.decode_eof(buffer);
+        let rest = rest.map_err(|error| self.error(error))?;
+        Ok(rest.filter(|_| self.unterminated))
+    }
+}
+
+/// The next line without its newline, or `None` at the end of input.
+/// Cancelling the future loses no input.
+pub(crate) async fn next_line<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut FramedRead<R, Lines>,
+) -> io::Result<Option<Bytes>> {
+    std::future::poll_fn(|context| std::pin::Pin::new(&mut *reader).poll_next(context))
+        .await
+        .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn read_all(input: &[u8], lines: Lines) -> Vec<io::Result<Option<Bytes>>> {
+        let mut reader = FramedRead::new(input, lines);
+        let mut read = Vec::new();
+        loop {
+            let line = next_line(&mut reader).await;
+            let end = !matches!(line, Ok(Some(_)));
+            read.push(line);
+            if end {
+                return read;
+            }
+        }
+    }
+
+    fn line(length: usize) -> Vec<u8> {
+        vec![b' '; length]
+    }
+
+    fn length(read: &io::Result<Option<Bytes>>) -> Option<usize> {
+        read.as_ref().unwrap().as_ref().map(Bytes::len)
+    }
+
+    #[tokio::test]
+    async fn a_request_line_of_the_limit_is_read() {
+        let mut input = line(MAX_REQUEST_LINE - 1);
+        input.push(b'\n');
+        input.extend_from_slice(b"{}");
+        let read = read_all(&input, Lines::requests("over")).await;
+        assert_eq!(read.len(), 3);
+        assert_eq!(length(&read[0]), Some(MAX_REQUEST_LINE - 1));
+        assert_eq!(length(&read[1]), Some(2));
+        assert_eq!(length(&read[2]), None);
+    }
+
+    #[tokio::test]
+    async fn a_request_line_over_the_limit_ends_the_stream() {
+        let mut input = line(MAX_REQUEST_LINE);
+        input.extend_from_slice(b"\n{}\n");
+        let read = read_all(&input, Lines::requests("over")).await;
+        assert_eq!(read.len(), 1);
+        let error = read[0].as_ref().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "over");
+    }
+
+    #[tokio::test]
+    async fn a_final_request_line_without_a_newline_must_fit_with_one() {
+        let read = read_all(&line(MAX_REQUEST_LINE - 1), Lines::requests("over")).await;
+        assert_eq!(length(&read[0]), Some(MAX_REQUEST_LINE - 1));
+        let read = read_all(&line(MAX_REQUEST_LINE), Lines::requests("over")).await;
+        assert!(read[0].is_err());
+    }
+
+    #[tokio::test]
+    async fn a_response_cut_off_by_the_end_of_input_is_dropped() {
+        let read = read_all(b"{\"ok\":true}\n{\"ok\":", Lines::responses()).await;
+        assert_eq!(read.len(), 2);
+        assert_eq!(length(&read[0]), Some(11));
+        assert_eq!(length(&read[1]), None);
+    }
 }

@@ -44,6 +44,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-daemon`, `airc-cli` | Daemon and mailbox diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
 | `tokio` 1 | `airc-net`, `airc-daemon`, `airc-mailbox`, `airc-cli`, `airc-mcp`; `airc-node` and `airc-gui` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, and test subprocess I/O | — |
+| `tokio-util` 0.7 (`codec`), `futures-core` 0.3 | `airc-daemon` | Length-bounded line framing of the local API, read as a stream | A hand-written bounded line reader for helper connections; owner connections had no limit |
 | `interprocess` 2.4, `widestring` 1 | `airc-daemon` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
 | `iroh` 1.6 | `airc-net` | Transport: QUIC, hole punching, relays | — |
 | `noq` 1.6 with Rustls and AWS-LC | `airc-net` | Hybrid TLS provider and negotiated group from peer QUIC handshake data. Shares the version used by iroh | iroh’s ring preset, which offers classical groups |
@@ -105,10 +106,12 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | Key-file encryption | `airc-daemon` `state/keys.rs` | Argon2id and the suite AEAD from `airc-crypto`, with the public keys as associated data. Using `age` or a keystore format would add a second set of primitives outside the suite registry |
 | Canonical encoding, envelopes, delegation chains | `airc-proto` | The protocol |
 | Membership, key epochs, contracts, sync | `airc-node` | The protocol |
+| Journal upgrade steps | `airc-store` | `rusqlite_migration` has no step that rewrites the caller's contents, no verified backup before the step, and no oldest-version window |
 | ACL linearization | `airc-node` `acl.rs` | Kahn's algorithm with a `(rank, id)` tie-break; `petgraph` toposort has no priority tie-break |
 | Held-range arithmetic | `airc-node` `channel/replication.rs` | Ranges arrive from peers unsorted and overlapping and must be tolerated; `rangemap` would convert them on every call |
 | Ordered maps in derived state | `airc-node` | `BTreeMap` iteration order is part of determinism; a faster hash map would change it |
 | Simulator random numbers | `airc_net::sim` | SplitMix64 in seven lines; `rand_chacha` would change every seed's sequence |
+| Path-aware I/O errors | `airc-daemon`, `airc-store` | `fs-err` covers only `std::fs`; most sites wrap `tempfile` and `sync_all`, and the public `Error::Io` shape would change |
 
 ## Not verified
 

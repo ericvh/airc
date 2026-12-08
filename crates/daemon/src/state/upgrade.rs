@@ -62,23 +62,14 @@ pub fn replace_upgraded(
         }
         Err(error) => return Err(io_at(backup)(error.error)),
     }
-    #[cfg(unix)]
-    {
-        let dir = backup.parent().unwrap_or(Path::new("."));
-        File::open(dir)
-            .and_then(|directory| directory.sync_all())
-            .map_err(io_at(dir))?;
-    }
+    airc_store::files::sync_parent(backup).map_err(io_at(backup))?;
     replace(path, updated)
 }
 
 fn check_backup(path: &Path, original: &[u8]) -> Result<(), Error> {
-    let metadata = fs::symlink_metadata(path).map_err(io_at(path))?;
-    let private = metadata.is_file();
-    #[cfg(unix)]
-    let private =
-        private && std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o077 == 0;
-    if private && Zeroizing::new(fs::read(path).map_err(io_at(path))?).as_slice() == original {
+    if airc_store::files::private_file(path).map_err(io_at(path))?
+        && Zeroizing::new(fs::read(path).map_err(io_at(path))?).as_slice() == original
+    {
         return Ok(());
     }
     Err(io_at(path)(io::Error::new(

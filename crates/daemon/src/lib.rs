@@ -9,6 +9,8 @@
 pub mod api;
 pub mod client;
 pub mod discovery;
+#[cfg(test)]
+mod fixtures;
 pub mod identity;
 mod local;
 mod server;

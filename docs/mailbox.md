@@ -79,8 +79,9 @@ A daemon also checkpoints when its retention cutoff changes.
 - A checkpoint contains ciphertext and no secret or decrypted content key.
 
 After each checkpoint the journal attempts compaction: it reclaims free
-SQLite pages and truncates the write-ahead log. A compaction attempt does
-not wait for SQLite locks. A failure leaves the committed checkpoint
+SQLite pages and truncates the write-ahead log. The attempt runs on a thread
+of its own; an append or checkpoint that comes during it waits for it to
+end. A compaction attempt does not wait for SQLite locks. A failure leaves the committed checkpoint
 available, is logged at `warn`, and is retried on a flush at least five
 seconds later. A mailbox makes one final attempt at shutdown, after its
 last checkpoint. `AIRC_LOG` controls the diagnostic level and defaults to
