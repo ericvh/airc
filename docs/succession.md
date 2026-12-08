@@ -198,9 +198,20 @@ Agreed before implementation:
 3. History-key deliveries are successor control entries. The successor
    reveals to its members who delivered to whom.
 4. Conflicting certified cutovers activate no successor and are reported.
-   The source stays closed at the first applied boundary.
 5. The creator seat's node writes the successor genesis and member grants
    without asking.
+
+Changed during implementation:
+
+- The proposal had a successor genesis name the cutover it succeeds. A
+  group channel's ID is the hash of its genesis, so the genesis cannot
+  name a cutover whose proposal names the channel. The roster carries the
+  successor's terms instead, and every replica derives the genesis.
+- Cutover evidence includes the bootstrap evidence of the source's first
+  policy, so a replica without a pinned policy can verify it.
+- Decision 4 said to apply neither of two conflicting cutovers. Both
+  certificates end the source, so it stays closed at the first applied
+  boundary; only the successor is withheld.
 
 ## Limits
 
