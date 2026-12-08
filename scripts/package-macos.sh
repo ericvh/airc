@@ -271,7 +271,9 @@ CLI=$WORK/airc-$VERSION-macos-$ARCH
 mkdir -p "$CLI"
 cp "$WORK/bin/airc" "$ROOT/LICENSE" "$CLI/"
 sign_code "$CLI/airc" "$BUNDLE_ID.cli"
-ditto -c -k --keepParent "$CLI" "$ZIP"
+# Without extended attributes: they would unpack as ._ files outside Finder. The
+# signature is inside the program.
+ditto -c -k --norsrc --noextattr --keepParent "$CLI" "$ZIP"
 if [ "${#NOTARY[@]}" -gt 0 ]; then
     # Gatekeeper finds the ticket of a bare program online.
     say "notarizing $ZIP"
