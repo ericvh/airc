@@ -62,7 +62,7 @@ Dependencies between workspace crates, from each crate's `Cargo.toml`:
 | `airc-mcp` | `airc-daemon` |
 | `airc-mailbox` | `airc-crypto`, `airc-proto`, `airc-net` (iroh), `airc-node`, `airc-daemon` |
 | `airc-gui` | `airc-proto`, `airc-net` (iroh), `airc-daemon` |
-| `airc-cli` | `airc-crypto`, `airc-proto`, `airc-net` (iroh), `airc-daemon`, `airc-mcp`, `airc-mailbox` |
+| `airc-cli` | `airc-crypto`, `airc-proto`, `airc-net` (iroh), `airc-node`, `airc-daemon`, `airc-mcp`, `airc-mailbox` |
 
 The node uses the protocol, crypto, and transport abstractions. The daemon
 drives the node with iroh and persists it through the store. Frontends issue
