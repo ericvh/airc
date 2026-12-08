@@ -189,10 +189,31 @@ impl DigestBytes {
     }
 
     /// The bytes as a slice.
+    #[inline]
     pub fn as_slice(&self) -> &[u8] {
         match &self.0 {
-            Held::Inline { len, bytes } => &bytes[..usize::from(*len)],
+            // The bound is an invariant; stating it spares a panic branch.
+            Held::Inline { len, bytes } => &bytes[..usize::from(*len).min(32)],
             Held::Boxed(bytes) => bytes,
+        }
+    }
+
+    /// Both digests as two big-endian words each, when both are inline
+    /// and 32 bytes long: comparing the words compares the bytes in order.
+    #[inline]
+    fn words(&self, other: &Self) -> Option<([u128; 2], [u128; 2])> {
+        match (&self.0, &other.0) {
+            (Held::Inline { len: 32, bytes: a }, Held::Inline { len: 32, bytes: b }) => {
+                let split = |bytes: &[u8; 32]| {
+                    let (high, low) = bytes.split_at(16);
+                    [
+                        u128::from_be_bytes(high.try_into().expect("16 bytes")),
+                        u128::from_be_bytes(low.try_into().expect("16 bytes")),
+                    ]
+                };
+                Some((split(a), split(b)))
+            }
+            _ => None,
         }
     }
 }
@@ -200,6 +221,7 @@ impl DigestBytes {
 impl core::ops::Deref for DigestBytes {
     type Target = [u8];
 
+    #[inline]
     fn deref(&self) -> &[u8] {
         self.as_slice()
     }
@@ -212,8 +234,12 @@ impl AsRef<[u8]> for DigestBytes {
 }
 
 impl PartialEq for DigestBytes {
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.as_slice() == other.as_slice()
+        match self.words(other) {
+            Some((a, b)) => a == b,
+            None => self.as_slice() == other.as_slice(),
+        }
     }
 }
 
@@ -238,14 +264,19 @@ impl PartialEq<Vec<u8>> for DigestBytes {
 }
 
 impl PartialOrd for DigestBytes {
+    #[inline]
     fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl Ord for DigestBytes {
+    #[inline]
     fn cmp(&self, other: &Self) -> core::cmp::Ordering {
-        self.as_slice().cmp(other.as_slice())
+        match self.words(other) {
+            Some((a, b)) => a.cmp(&b),
+            None => self.as_slice().cmp(other.as_slice()),
+        }
     }
 }
 

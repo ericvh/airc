@@ -180,7 +180,14 @@ On macOS, `samply record --save-only --unstable-presymbolicate` samples a
 test binary or a daemon started under it; `xctrace record --template 'CPU
 Counters'` collects counters per interval. `/usr/bin/time -l` reports
 retired instructions, cycles, and peak resident memory, and `heap PID`
-counts a running daemon's allocations by size. Build with
+counts a running daemon's allocations by size. For counter-overflow
+sampling, `xctrace record --template 'CPU Counters' --recording-options
+FILE` takes the options that `--show-recording-options` prints, with
+`sampleByTime` false, a manual configuration, and an event from the
+processor's database in `/usr/share/kpep`, such as
+`L1D_CACHE_MISS_LD_NONSPEC`. Its samples name the thread and event but
+can lack call stacks and be throttled, so totals come from counting runs.
+Build with
 `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` for symbols without
 changing code generation.
 

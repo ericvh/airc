@@ -1504,4 +1504,27 @@ fn an_inline_digest_encodes_as_its_byte_vector() {
         Digest::new(Classic::ID, vec![1, 2, 0]),
     );
     assert!(short < longer, "ordered as byte vectors");
+    // 32-byte digests compare by words: the order must be the bytes' order.
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for _ in 0..2_000 {
+        let mut a: Vec<u8> = (0..32).map(|_| next() as u8).collect();
+        let mut b = a.clone();
+        let at = (next() % 32) as usize;
+        b[at] = next() as u8;
+        if next() % 2 == 0 {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let (da, db) = (
+            Digest::new(Classic::ID, a.clone()),
+            Digest::new(Classic::ID, b.clone()),
+        );
+        assert_eq!(da.cmp(&db), a.cmp(&b));
+        assert_eq!(da == db, a == b);
+    }
 }
