@@ -163,10 +163,7 @@ impl Shared {
         if self.flush() {
             outcome
         } else {
-            Err(api::Error::new(
-                "internal",
-                "the journal cannot be written; the daemon is stopping",
-            ))
+            Err(super::journal_failed())
         }
     }
 

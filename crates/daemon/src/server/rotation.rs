@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{Request, Shared, api, channel, idem, now, result, text};
+use super::{Request, Shared, api, channel, identity_arg, now, result, text};
 
 impl Shared {
     pub(super) fn handle_rotation(&self, request: Request) -> Result<Value, api::Error> {
@@ -12,8 +12,7 @@ impl Shared {
                 former,
             } => {
                 let channel = channel(&token)?;
-                let former = text::parse_identity(&former)
-                    .ok_or_else(|| api::Error::argument("former identity"))?;
+                let former = identity_arg(&former, "former identity")?;
                 let proof = self
                     .core()
                     .node
@@ -23,22 +22,14 @@ impl Shared {
                 })
             }
             Request::ChannelRotate {
-                channel: token,
+                channel,
                 rotation,
-                idem: key,
-            } => {
-                let channel = channel(&token)?;
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 let proof = text::parse_rotation(&rotation)
                     .ok_or_else(|| api::Error::argument("rotation token"))?;
-                let id = self.core().node.rotate_identity(
-                    &self.me,
-                    &channel,
-                    proof,
-                    idem(key.as_deref())?,
-                    now(),
-                )?;
-                Self::written(&id, &channel)
-            }
+                Ok(node.rotate_identity(me, id, proof, key, at)?)
+            }),
             _ => unreachable!("rotation request"),
         }
     }

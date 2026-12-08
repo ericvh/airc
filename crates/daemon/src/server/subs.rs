@@ -3,12 +3,12 @@
 use std::sync::Arc;
 
 use airc_crypto::{KemSecretKey, OsEntropy, PublicKey, Registry, SecretKey};
-use airc_node::{SubGrant, Subscription};
+use airc_node::SubGrant;
 use airc_proto::{ChannelId, Delegation, ParticipantKind, Signed, verify_chain};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use super::{Core, Held, Shared, channel, idem, message, now, result};
+use super::{Core, Held, Shared, channel, idem, identity_arg, now, result, subscriptions};
 use crate::api::{self, Request};
 use crate::identity::Identity;
 use crate::state::SubRecord;
@@ -313,16 +313,7 @@ impl Shared {
                 let id = channel(&token)?;
                 let key = idem(key.as_deref())?;
                 let retry = text::hex(&key.0);
-                let patterns = subscribe
-                    .into_iter()
-                    .map(|pattern| {
-                        if pattern.starts_with("msg:") {
-                            message(&pattern).map(Subscription::Exact)
-                        } else {
-                            Ok(Subscription::Pattern(pattern))
-                        }
-                    })
-                    .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+                let patterns: std::collections::BTreeSet<_> = subscriptions(subscribe)?;
                 let role = match role {
                     None | Some(api::Role::Writer) => airc_proto::Role::Writer,
                     Some(api::Role::Reader) => airc_proto::Role::Reader,
@@ -332,10 +323,7 @@ impl Shared {
                         ));
                     }
                 };
-                let kind = match kind {
-                    Some(api::Kind::Human) => ParticipantKind::Human,
-                    Some(api::Kind::Agent) | None => ParticipantKind::Agent,
-                };
+                let kind = kind.map_or(ParticipantKind::Agent, ParticipantKind::from);
                 let mut core = self.core();
                 // A retry returns the sub-identity the first call made.
                 let earlier = core
@@ -417,8 +405,7 @@ impl Shared {
                 idem: key,
             } => {
                 let id = channel(&token)?;
-                let subject = text::parse_identity(&identity)
-                    .ok_or_else(|| api::Error::argument("identity"))?;
+                let subject = identity_arg(&identity, "identity")?;
                 let key = idem(key.as_deref())?;
                 let mut core = self.core();
                 let kem = core

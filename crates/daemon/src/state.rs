@@ -28,7 +28,10 @@ pub use keys::{Keys, PublicKeys};
 pub use migration::MigrationAuthority;
 pub use paths::Paths;
 pub use profile::{Profile, Published};
-pub use saved::{IssuedInvite, Later, Reads, Saved, SavedMessage, ThreadWatches};
+pub(crate) use saved::PreparedSaved;
+pub use saved::{
+    IssuedInvite, Later, Reads, ReadsMut, ReadsRef, Saved, SavedMessage, ThreadWatches,
+};
 pub use subs::{SubRecord, SubStore};
 
 /// Creates a state directory. Unix directories are created with mode 0700.

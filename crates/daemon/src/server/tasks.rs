@@ -1,11 +1,11 @@
 //! Task state derived from the readable entries in a channel.
 
 use airc_node::Item;
-use airc_proto::{Body, ChannelId};
+use airc_proto::{Body, ChannelId, MsgId};
 
 use serde_json::{Value, json};
 
-use super::{Core, Request, Shared, api, channel, content, message, message_out, text};
+use super::{Core, Request, Shared, api, channel, content, idem, message, message_out, now, text};
 
 impl Shared {
     pub(super) fn handle_task(&self, request: Request) -> Result<Value, api::Error> {
@@ -66,20 +66,21 @@ impl Shared {
             } => {
                 let id = channel(&token)?;
                 let task = message(&task)?;
-                let mine = {
-                    let mut core = self.core();
-                    self.tasks(&mut core, &id)?
-                        .into_iter()
-                        .find(|held| held.task == text::message(&task))
-                        .is_some_and(|held| held.request.author == text::identity(me))
-                };
+                let mut core = self.core();
+                let mine = self
+                    .find_task(&mut core, &id, &task)?
+                    .is_some_and(|held| held.request.author == text::identity(me));
                 if !mine {
                     return Err(api::Error::new(
                         "not_found",
                         "no task of this identity with that token in the channel",
                     ));
                 }
-                self.author(&id, Body::Cancel { task }, key.as_deref())
+                let key = idem(key.as_deref())?;
+                let written = core
+                    .node
+                    .author(me, &id, Body::Cancel { task }, Some(key), now())?;
+                Self::written(&written, &id)
             }
             Request::TaskList {
                 channel: token,
@@ -93,6 +94,21 @@ impl Shared {
             }
             _ => unreachable!("request belongs to the task dispatcher"),
         }
+    }
+
+    /// The task of the channel whose request is `task`, if this identity
+    /// can read it.
+    pub(super) fn find_task(
+        &self,
+        core: &mut Core,
+        id: &ChannelId,
+        task: &MsgId,
+    ) -> Result<Option<api::Task>, api::Error> {
+        let token = text::message(task);
+        Ok(self
+            .tasks(core, id)?
+            .into_iter()
+            .find(|held| held.task == token))
     }
 
     /// The tasks of a channel, oldest first.

@@ -12,13 +12,9 @@ use crate::identity::Identity;
 /// Ticks between attempts to publish the profile where it is missing.
 pub(super) const PUBLISH_EVERY: u32 = 4;
 
-fn argument(message: impl Into<String>) -> api::Error {
-    api::Error::new("invalid_argument", message)
-}
-
 fn check_label(what: &str, value: &str) -> Result<(), api::Error> {
     if value.is_empty() || value.len() > limits::MAX_NAME_BYTES {
-        return Err(argument(format!(
+        return Err(api::Error::invalid(format!(
             "{what} must have 1 to {} bytes",
             limits::MAX_NAME_BYTES
         )));
@@ -26,35 +22,27 @@ fn check_label(what: &str, value: &str) -> Result<(), api::Error> {
     Ok(())
 }
 
-pub(super) fn format_out(format: AvatarFormat) -> api::AvatarFormat {
-    match format {
-        AvatarFormat::Png => api::AvatarFormat::Png,
-        AvatarFormat::Jpeg => api::AvatarFormat::Jpeg,
-        AvatarFormat::Webp => api::AvatarFormat::Webp,
-    }
-}
-
 pub(super) fn avatar_info(avatar: &Avatar) -> api::AvatarInfo {
     let mut hasher = DefaultHasher::new();
     hasher.write(&avatar.bytes);
     api::AvatarInfo {
-        format: format_out(avatar.format),
+        format: avatar.format.into(),
         bytes: avatar.bytes.len() as u64,
         token: format!("{:016x}", hasher.finish()),
     }
 }
 
 fn avatar_in(hex: &str) -> Result<Avatar, api::Error> {
-    let bytes = text::unhex(hex).ok_or_else(|| argument("avatar is not hexadecimal"))?;
+    let bytes = text::unhex(hex).ok_or_else(|| api::Error::invalid("avatar is not hexadecimal"))?;
     if bytes.len() > limits::MAX_AVATAR_BYTES {
-        return Err(argument(format!(
+        return Err(api::Error::invalid(format!(
             "avatar too large: limit {} bytes, found {}",
             limits::MAX_AVATAR_BYTES,
             bytes.len()
         )));
     }
     let format = AvatarFormat::detect(&bytes)
-        .ok_or_else(|| argument("avatar must be a PNG, JPEG, or WebP image"))?;
+        .ok_or_else(|| api::Error::invalid("avatar must be a PNG, JPEG, or WebP image"))?;
     Ok(Avatar { format, bytes })
 }
 
@@ -66,22 +54,22 @@ fn card_body(identity: &Identity, card: &api::ProfileCard) -> Result<airc_proto:
         check_label("model", model)?;
     }
     if card.skills.len() > limits::MAX_SKILLS {
-        return Err(argument(format!("at most {} skills", limits::MAX_SKILLS)));
+        return Err(api::Error::invalid(format!(
+            "at most {} skills",
+            limits::MAX_SKILLS
+        )));
     }
     for skill in &card.skills {
         check_label("skill", skill)?;
     }
     if card.about.len() > limits::MAX_ABOUT_BYTES {
-        return Err(argument(format!(
+        return Err(api::Error::invalid(format!(
             "description too large: limit {} bytes",
             limits::MAX_ABOUT_BYTES
         )));
     }
     let delegated = identity.kind;
-    let asked = card.kind.map(|kind| match kind {
-        api::Kind::Human => ParticipantKind::Human,
-        api::Kind::Agent => ParticipantKind::Agent,
-    });
+    let asked = card.kind.map(ParticipantKind::from);
     // A card that contradicts the delegation is shown by no node.
     if let (Some(asked), Some(delegated)) = (asked, delegated)
         && asked != delegated
@@ -105,7 +93,7 @@ fn card_body(identity: &Identity, card: &api::ProfileCard) -> Result<airc_proto:
 /// The status entry for `status`, checked against the protocol's limits.
 fn status_body(status: &api::StatusText) -> Result<airc_proto::Status, api::Error> {
     if status.text.len() > limits::MAX_STATUS_BYTES {
-        return Err(argument(format!(
+        return Err(api::Error::invalid(format!(
             "status too large: limit {} bytes",
             limits::MAX_STATUS_BYTES
         )));
@@ -113,10 +101,12 @@ fn status_body(status: &api::StatusText) -> Result<airc_proto::Status, api::Erro
     if let Some(emoji) = &status.emoji
         && !airc_proto::is_reaction_emoji(emoji)
     {
-        return Err(argument("status emoji must be one Unicode emoji"));
+        return Err(api::Error::invalid(
+            "status emoji must be one Unicode emoji",
+        ));
     }
     if status.is_clear() && status.until_ms.is_some() {
-        return Err(argument("a cleared status has no expiry"));
+        return Err(api::Error::invalid("a cleared status has no expiry"));
     }
     Ok(airc_proto::Status {
         emoji: status.emoji.clone(),
@@ -223,10 +213,7 @@ impl Shared {
                         // them, as for the author's other entries.
                         owner: text::identity(&item.owner),
                         display_name: card.display_name.clone(),
-                        kind: match card.kind {
-                            ParticipantKind::Human => api::Kind::Human,
-                            ParticipantKind::Agent => api::Kind::Agent,
-                        },
+                        kind: card.kind.into(),
                         kind_verified: item.kind == Some(card.kind),
                         model: card.model.clone(),
                         skills: card.skills.clone(),
@@ -243,8 +230,7 @@ impl Shared {
 
     pub(super) fn avatar_get(&self, token: &str, identity: &str) -> Result<Value, api::Error> {
         let id = super::channel(token)?;
-        let identity =
-            text::parse_identity(identity).ok_or_else(|| api::Error::argument("identity"))?;
+        let identity = super::identity_arg(identity, "identity")?;
         let mut core = self.core();
         let avatar = core
             .node
@@ -315,6 +301,35 @@ impl Shared {
         result(self.publish_profile(&mut core, true))
     }
 
+    /// Writes one revision of the profile's card or status, `what`, in
+    /// `id`. True once the channel holds it, or when retrying cannot
+    /// succeed and the channel keeps its earlier revision; false when a
+    /// later tick can retry.
+    fn publish_revision(
+        &self,
+        core: &mut Core,
+        id: &ChannelId,
+        body: Result<Body, api::Error>,
+        key: IdemKey,
+        at: u64,
+        what: &str,
+    ) -> bool {
+        let written = body.and_then(|body| {
+            core.node
+                .author(&self.main, id, body, Some(key), at)
+                .map_err(api::Error::from)
+        });
+        match written {
+            Ok(_) => true,
+            Err(error) if !error.retryable => {
+                let channel = text::channel(id);
+                tracing::warn!(%channel, %error.message, "profile {what} not published");
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     /// Counts the member channels that hold the current profile, and with
     /// `write` publishes it in the others. A channel that cannot take an
     /// entry yet is tried again on a later tick.
@@ -346,26 +361,10 @@ impl Shared {
                 && let Some(card) = core.profile.card.clone()
                 && write
             {
-                let written = card_body(&core.identity, &card).and_then(|card| {
-                    core.node
-                        .author(
-                            &self.main,
-                            &id,
-                            Body::Card(card),
-                            Some(revision_key(nonce, b'c', revision)),
-                            at,
-                        )
-                        .map_err(api::Error::from)
-                });
-                match written {
-                    Ok(_) => held.card = revision,
-                    // Retrying cannot succeed; the channel keeps its
-                    // earlier card.
-                    Err(error) if !error.retryable => {
-                        tracing::warn!(channel = %token, %error.message, "profile card not published");
-                        held.card = revision;
-                    }
-                    Err(_) => {}
+                let body = card_body(&core.identity, &card).map(Body::Card);
+                let key = revision_key(nonce, b'c', revision);
+                if self.publish_revision(core, &id, body, key, at, "card") {
+                    held.card = revision;
                 }
             }
 
@@ -381,26 +380,9 @@ impl Shared {
                     held.status = revision;
                 } else if write {
                     let body = status_body(&status.unwrap_or_default()).map(Body::Status);
-                    let written = body.and_then(|body| {
-                        core.node
-                            .author(
-                                &self.main,
-                                &id,
-                                body,
-                                Some(revision_key(nonce, b's', revision)),
-                                at,
-                            )
-                            .map_err(api::Error::from)
-                    });
-                    match written {
-                        Ok(_) => held.status = revision,
-                        // Retrying cannot succeed; the channel keeps its
-                        // earlier status.
-                        Err(error) if !error.retryable => {
-                            tracing::warn!(channel = %token, %error.message, "profile status not published");
-                            held.status = revision;
-                        }
-                        Err(_) => {}
+                    let key = revision_key(nonce, b's', revision);
+                    if self.publish_revision(core, &id, body, key, at, "status") {
+                        held.status = revision;
                     }
                 }
             }

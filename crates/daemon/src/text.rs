@@ -144,15 +144,18 @@ pub fn parse_owner(text: &str) -> Option<OwnerId> {
     parse("owner", text)
 }
 
-/// How to reach an endpoint.
-pub fn peer_addr(addr: &PeerAddr) -> String {
-    let direct: Vec<String> = addr.direct.iter().map(ToString::to_string).collect();
-    token("peer", &(&addr.peer.0, &addr.relays, direct))
+/// A [`PeerAddr`] as tokens encode it: endpoint ID, relay URLs, and
+/// direct socket addresses as text.
+type AddrWire = (Vec<u8>, Vec<String>, Vec<String>);
+
+/// The encoded form of `addr`; it encodes as an [`AddrWire`].
+fn addr_wire(addr: &PeerAddr) -> (&Vec<u8>, &Vec<String>, Vec<String>) {
+    let direct = addr.direct.iter().map(ToString::to_string).collect();
+    (&addr.peer.0, &addr.relays, direct)
 }
 
-/// Parses [`peer_addr`].
-pub fn parse_peer_addr(text: &str) -> Option<PeerAddr> {
-    let (peer, relays, direct): (Vec<u8>, Vec<String>, Vec<String>) = parse("peer", text)?;
+/// Parses the direct addresses of an [`AddrWire`].
+fn addr_from_wire((peer, relays, direct): AddrWire) -> Option<PeerAddr> {
     Some(PeerAddr {
         peer: PeerId(peer),
         relays,
@@ -161,6 +164,16 @@ pub fn parse_peer_addr(text: &str) -> Option<PeerAddr> {
             .map(|s| s.parse().ok())
             .collect::<Option<_>>()?,
     })
+}
+
+/// How to reach an endpoint.
+pub fn peer_addr(addr: &PeerAddr) -> String {
+    token("peer", &addr_wire(addr))
+}
+
+/// Parses [`peer_addr`].
+pub fn parse_peer_addr(text: &str) -> Option<PeerAddr> {
+    addr_from_wire(parse("peer", text)?)
 }
 
 /// What a member hands to someone it invites to a group channel.
@@ -180,13 +193,12 @@ pub struct Invite {
 
 /// An invitation. Whoever holds the token can use it.
 pub fn invite(invite: &Invite) -> String {
-    let direct: Vec<String> = invite.addr.direct.iter().map(ToString::to_string).collect();
     token(
         INVITE,
         &(
             &invite.channel,
             &invite.inviter,
-            (&invite.addr.peer.0, &invite.addr.relays, direct),
+            addr_wire(&invite.addr),
             invite.secret,
             invite.expires_ms,
         ),
@@ -204,26 +216,13 @@ pub fn is_invite(text: &str) -> bool {
 const INVITE: &str = "invite";
 
 /// Parses [`invite`].
-#[allow(clippy::type_complexity)]
 pub fn parse_invite(text: &str) -> Option<Invite> {
-    let (channel, inviter, (peer, relays, direct), secret, expires_ms): (
-        ChannelId,
-        PublicKey,
-        (Vec<u8>, Vec<String>, Vec<String>),
-        [u8; 16],
-        u64,
-    ) = parse(INVITE, text)?;
+    let (channel, inviter, addr, secret, expires_ms): (ChannelId, PublicKey, AddrWire, _, u64) =
+        parse(INVITE, text)?;
     Some(Invite {
         channel,
         inviter,
-        addr: PeerAddr {
-            peer: PeerId(peer),
-            relays,
-            direct: direct
-                .iter()
-                .map(|s| s.parse().ok())
-                .collect::<Option<_>>()?,
-        },
+        addr: addr_from_wire(addr)?,
         secret,
         expires_ms,
     })
@@ -237,4 +236,56 @@ pub fn peer(id: &PeerId) -> String {
 /// Parses a retry key: 32 hexadecimal digits.
 pub fn parse_idem(text: &str) -> Option<IdemKey> {
     Some(IdemKey(unhex(text)?.try_into().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addr() -> PeerAddr {
+        PeerAddr {
+            peer: PeerId(vec![7; 32]),
+            relays: vec!["https://relay.example/".into()],
+            direct: vec![
+                "127.0.0.1:4433".parse().unwrap(),
+                "[::1]:4433".parse().unwrap(),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_peer_address_keeps_its_encoding_and_parses_back() {
+        let addr = addr();
+        let direct: Vec<String> = addr.direct.iter().map(ToString::to_string).collect();
+        let owned: AddrWire = (addr.peer.0.clone(), addr.relays.clone(), direct);
+        let text = peer_addr(&addr);
+        assert_eq!(text, token("peer", &owned));
+        assert_eq!(parse_peer_addr(&text), Some(addr));
+    }
+
+    #[test]
+    fn an_invitation_keeps_its_encoding_and_parses_back() {
+        let invite = Invite {
+            channel: ChannelId::Group(Digest::new(SuiteId(1), vec![3; 32])),
+            inviter: PublicKey::new(SuiteId(1), vec![5; 32]),
+            addr: addr(),
+            secret: [9; 16],
+            expires_ms: 1_700_000_000_000,
+        };
+        let direct: Vec<String> = invite.addr.direct.iter().map(ToString::to_string).collect();
+        let owned = (
+            &invite.channel,
+            &invite.inviter,
+            (
+                invite.addr.peer.0.clone(),
+                invite.addr.relays.clone(),
+                direct,
+            ),
+            invite.secret,
+            invite.expires_ms,
+        );
+        let text = self::invite(&invite);
+        assert_eq!(text, token(INVITE, &owned));
+        assert_eq!(parse_invite(&text), Some(invite));
+    }
 }

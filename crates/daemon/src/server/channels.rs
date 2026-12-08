@@ -5,8 +5,7 @@ use airc_proto::{AclOp, Body, ChannelId, HistoryAccess, Observer};
 use serde_json::{Value, json};
 
 use super::{
-    Core, Request, Shared, api, channel, contact, idem, kind_out, now, result, role_in, role_out,
-    text,
+    Core, Request, Shared, api, channel, contact, idem, identity_arg, kind_out, now, result, text,
 };
 use crate::state::IssuedInvite;
 
@@ -57,13 +56,17 @@ impl Shared {
             } => {
                 let id = channel(&token)?;
                 if !role.is_ordinary() || uses == 0 || ttl_ms == 0 {
-                    return Err(api::Error::argument(
+                    return Err(api::Error::invalid(
                         "an invitation gives the reader or writer role, at least once",
                     ));
                 }
                 let addr = self.transport.addr();
                 let mut core = self.core();
-                let actor = core.node.members(&id)?.get(me).map(|m| role_out(m.role));
+                let actor = core
+                    .node
+                    .members(&id)?
+                    .get(me)
+                    .map(|m| api::Role::from(m.role));
                 if !actor.is_some_and(api::Role::manages_channel) {
                     return Err(api::Error::new(
                         "rejected",
@@ -195,8 +198,8 @@ impl Shared {
                         identity: text::identity(identity),
                         owner: text::identity(&member.owner),
                         kind: kind_out(member.kind),
-                        role: role_out(member.role),
-                        history: history_out(member.history),
+                        role: member.role.into(),
+                        history: member.history.into(),
                         permanent: member.permanent,
                         me: identity == me,
                         issuer: member.issuer.as_ref().map(text::identity),
@@ -206,110 +209,72 @@ impl Shared {
                 Ok(json!({ "members": members }))
             }
             Request::ChannelGrant {
-                channel: token,
+                channel,
                 contact: subject,
                 role,
                 history,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 let subject = contact(&subject)?;
-                let role = role_in(role);
-                let history = match history {
-                    api::History::New => HistoryAccess::FromGrant,
-                    api::History::Full => HistoryAccess::Full,
+                let admission = airc_node::MemberAdmission {
+                    subject: &subject.identity,
+                    kem_key: &subject.kem,
+                    chain: &subject.chain,
+                    role: role.into(),
+                    history: history.into(),
                 };
-                let key = idem(key.as_deref())?;
-                let written = self.core().node.grant(
-                    me,
-                    &id,
-                    airc_node::MemberAdmission {
-                        subject: &subject.identity,
-                        kem_key: &subject.kem,
-                        chain: &subject.chain,
-                        role,
-                        history,
-                    },
-                    key,
-                    now(),
-                )?;
-                Self::written(&written, &id)
-            }
+                Ok(node.grant(me, id, admission, key, at)?)
+            }),
             Request::ChannelChangeMemberRole {
-                channel: token,
+                channel,
                 identity,
                 role,
                 previous,
-                idem: key,
-            } => {
-                let channel = channel(&token)?;
-                let subject = text::parse_identity(&identity)
-                    .ok_or_else(|| api::Error::argument("identity"))?;
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 use airc_node::MemberRoleChange;
+                let subject = identity_arg(&identity, "identity")?;
                 let change = previous.map_or(MemberRoleChange::Promote, |previous| {
                     MemberRoleChange::Demote {
-                        previous: role_in(previous),
+                        previous: previous.into(),
                     }
                 });
-                let written = self.core().node.change_member_role(
-                    me,
-                    &channel,
-                    airc_node::MemberRoleUpdate {
-                        subject: &subject,
-                        role: role_in(role),
-                        change,
-                    },
-                    idem(key.as_deref())?,
-                    now(),
-                )?;
-                Self::written(&written, &channel)
-            }
+                let update = airc_node::MemberRoleUpdate {
+                    subject: &subject,
+                    role: role.into(),
+                    change,
+                };
+                Ok(node.change_member_role(me, id, update, key, at)?)
+            }),
             Request::ChannelRevoke {
-                channel: token,
+                channel,
                 identity,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let subject = text::parse_identity(&identity)
-                    .ok_or_else(|| api::Error::argument("identity"))?;
-                let key = idem(key.as_deref())?;
-                let written = self.core().node.revoke(me, &id, &subject, key, now())?;
-                Self::written(&written, &id)
-            }
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                let subject = identity_arg(&identity, "identity")?;
+                Ok(node.revoke(me, id, &subject, key, at)?)
+            }),
             Request::ChannelRequestKeys { channel: token } => {
                 let id = channel(&token)?;
                 let written = self.core().node.request_keys(me, &id, None, now())?;
                 Self::written(&written, &id)
             }
-            Request::ChannelLeave {
-                channel: token,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let key = idem(key.as_deref())?;
-                let written = self.core().node.leave(me, &id, key, now())?;
-                Self::written(&written, &id)
+            Request::ChannelLeave { channel, idem } => {
+                self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                    Ok(node.leave(me, id, key, at)?)
+                })
             }
             Request::MailboxSet {
-                channel: token,
+                channel,
                 addr,
                 enabled,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 let peer = text::parse_peer_addr(&addr)
                     .ok_or_else(|| api::Error::argument("mailbox address"))?
                     .peer;
-                let written = self.core().node.set_mailbox(
-                    me,
-                    &id,
-                    &peer,
-                    enabled,
-                    idem(key.as_deref())?,
-                    now(),
-                )?;
-                Self::written(&written, &id)
-            }
+                Ok(node.set_mailbox(me, id, &peer, enabled, key, at)?)
+            }),
             Request::ChannelRetention { channel: token } => {
                 let retention = self.core().node.retention(&channel(&token)?)?;
                 retention_out(retention)
@@ -551,13 +516,6 @@ impl Shared {
         if changed {
             core.store_saved_or_warn(&self.paths, "pending joins");
         }
-    }
-}
-
-fn history_out(history: HistoryAccess) -> api::History {
-    match history {
-        HistoryAccess::FromGrant => api::History::New,
-        HistoryAccess::Full => api::History::Full,
     }
 }
 

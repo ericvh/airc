@@ -3,8 +3,9 @@
 use airc_daemon::api::{self, Request};
 use serde_json::{Value, json};
 
+use super::Session;
 use crate::args::{BallotArg, ElectorateArgs, QuorumCommand, ThresholdArg, VoteCommand};
-use crate::output::{Failure, Output, field, label, list, optional, records, utc, written};
+use crate::output::{Failure, Output, field, label, list, optional, utc, written};
 
 impl From<ElectorateArgs> for api::QuorumOptions {
     fn from(args: ElectorateArgs) -> Self {
@@ -21,10 +22,7 @@ impl From<ElectorateArgs> for api::QuorumOptions {
     }
 }
 
-pub(crate) fn vote(
-    command: VoteCommand,
-    call: impl Fn(Request) -> Result<Value, Failure>,
-) -> Result<Output, Failure> {
+pub(super) fn vote(command: VoteCommand, session: &Session) -> Result<Output, Failure> {
     match command {
         VoteCommand::Declare {
             channel,
@@ -34,7 +32,7 @@ pub(crate) fn vote(
             idem,
         } => written(
             "Opened vote",
-            call(Request::VoteDeclare {
+            session.call(Request::VoteDeclare {
                 channel,
                 name,
                 deadline_ms,
@@ -49,24 +47,23 @@ pub(crate) fn vote(
             idem,
         } => written(
             "Cast ballot",
-            call(Request::VoteCast {
+            session.call(Request::VoteCast {
                 channel,
                 contract,
                 approve: matches!(ballot, BallotArg::Approve),
                 idem: idem.idem,
             })?,
         ),
-        VoteCommand::List { channel } => format_list(call(Request::QuorumList { channel })?, true),
+        VoteCommand::List { channel } => {
+            format_list(session.call(Request::QuorumList { channel })?, true)
+        }
     }
 }
 
-pub(crate) fn quorum(
-    command: QuorumCommand,
-    call: impl Fn(Request) -> Result<Value, Failure>,
-) -> Result<Output, Failure> {
+pub(super) fn quorum(command: QuorumCommand, session: &Session) -> Result<Output, Failure> {
     let (verb, request) = match command {
         QuorumCommand::List { channel } => {
-            return format_list(call(Request::QuorumList { channel })?, false);
+            return format_list(session.call(Request::QuorumList { channel })?, false);
         }
         QuorumCommand::Declare {
             channel,
@@ -138,7 +135,7 @@ pub(crate) fn quorum(
             },
         ),
     };
-    written(verb, call(request)?)
+    written(verb, session.call(request)?)
 }
 
 fn outcome(state: &api::Quorum) -> Option<&'static str> {
@@ -152,33 +149,30 @@ fn format_list(value: Value, votes_only: bool) -> Result<Output, Failure> {
     if votes_only {
         states.retain(|state| state.kind == "vote");
     }
-    let plain = records(states.iter().map(|state| {
-        vec![
-            state.id.clone(),
-            state.kind.clone(),
-            state.epoch.clone(),
-            state.parent.clone(),
-            state.author.clone(),
-            state.author_owner.clone(),
-            optional(state.author_kind.as_deref()),
-            state.owners.len().to_string(),
-            state.required.to_string(),
-            optional(outcome(state)),
-            state.leases.len().to_string(),
-            state.equivocations.len().to_string(),
-            field(&state.name),
-        ]
-    }));
-    let text = states
-        .iter()
-        .map(format_state)
-        .collect::<Vec<_>>()
-        .join("\n");
-    Ok(Output {
-        text,
-        plain,
-        value: json!({ "quorums": states }),
-    })
+    let value = json!({ "quorums": states });
+    Ok(Output::listing(
+        value,
+        &states,
+        |state| {
+            vec![
+                state.id.clone(),
+                state.kind.clone(),
+                state.epoch.clone(),
+                state.parent.clone(),
+                state.author.clone(),
+                state.author_owner.clone(),
+                optional(state.author_kind.as_deref()),
+                state.owners.len().to_string(),
+                state.required.to_string(),
+                optional(outcome(state)),
+                state.leases.len().to_string(),
+                state.equivocations.len().to_string(),
+                field(&state.name),
+            ]
+        },
+        format_state,
+        None,
+    ))
 }
 
 fn format_state(state: &api::Quorum) -> String {

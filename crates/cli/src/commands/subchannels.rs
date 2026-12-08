@@ -27,8 +27,10 @@ pub(super) fn execute(command: SubchannelCommand, session: &Session) -> Result<O
         SubchannelCommand::List { channel } => {
             let value = session.call(Request::SubchannelList { channel })?;
             let subchannels: Vec<api::Subchannel> = list(&value, "subchannels")?;
-            Ok(Output {
-                plain: records(subchannels.iter().map(|sub| {
+            Ok(Output::listing(
+                value,
+                &subchannels,
+                |sub| {
                     vec![
                         sub.id.clone(),
                         optional(sub.parent.as_deref()),
@@ -37,26 +39,22 @@ pub(super) fn execute(command: SubchannelCommand, session: &Session) -> Result<O
                         field(&sub.name),
                         field(&sub.description),
                     ]
-                })),
-                text: subchannels
-                    .iter()
-                    .map(|sub| {
-                        format!(
-                            "{}  {}{}{}",
-                            sub.id,
-                            label(sub.path.as_deref().unwrap_or(&sub.name)),
-                            if sub.archived { "  [archived]" } else { "" },
-                            if sub.description.is_empty() {
-                                String::new()
-                            } else {
-                                format!("  {}", label(&sub.description))
-                            }
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                value,
-            })
+                },
+                |sub| {
+                    format!(
+                        "{}  {}{}{}",
+                        sub.id,
+                        label(sub.path.as_deref().unwrap_or(&sub.name)),
+                        if sub.archived { "  [archived]" } else { "" },
+                        if sub.description.is_empty() {
+                            String::new()
+                        } else {
+                            format!("  {}", label(&sub.description))
+                        }
+                    )
+                },
+                None,
+            ))
         }
         SubchannelCommand::Rename { scope, name } => written(
             "Renamed with",

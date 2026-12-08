@@ -6,7 +6,7 @@ use airc_proto::{
     SubChange, SubOp,
 };
 
-use super::{api, attachments, kind_out, role_out, text};
+use super::{api, attachments, kind_out, text};
 
 pub(super) fn message_out(item: &Item) -> api::Message {
     let body = describe(&item.body);
@@ -115,7 +115,7 @@ fn describe(body: &Body) -> Presentation {
                 AclOp::Create(genesis, _) => format!("created channel '{}'", genesis.name),
                 AclOp::Grant(grant) => format!(
                     "granted {:?} with {} history to {}",
-                    role_out(grant.role),
+                    api::Role::from(grant.role),
                     match grant.history {
                         HistoryAccess::Full => "full",
                         HistoryAccess::FromGrant => "new",
@@ -125,7 +125,7 @@ fn describe(body: &Body) -> Presentation {
                 .to_lowercase(),
                 AclOp::Revoke { subject, .. } => format!("removed {subject}"),
                 AclOp::Demote { subject, role, .. } => {
-                    let role = format!("{:?}", role_out(*role)).to_lowercase();
+                    let role = format!("{:?}", api::Role::from(*role)).to_lowercase();
                     format!("lowered role to {role} for {subject}")
                 }
                 AclOp::Leave => "left".to_owned(),

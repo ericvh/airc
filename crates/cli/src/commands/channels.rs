@@ -6,8 +6,7 @@ use serde_json::Value;
 use super::Session;
 use crate::args::ChannelCommand;
 use crate::output::{
-    Failure, Output, channel_line, failure, list, optional, records, short, typed, utc, written,
-    yes,
+    Failure, Output, label, list, optional, records, short, typed, utc, written, yes,
 };
 
 pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Output, Failure> {
@@ -122,9 +121,10 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
         ChannelCommand::List => {
             let value = session.call(Request::ChannelList)?;
             let channels: Vec<api::Channel> = list(&value, "channels")?;
-            let lines: Vec<String> = channels.iter().map(channel_line).collect();
-            Ok(Output {
-                plain: records(channels.iter().map(|c| {
+            Ok(Output::listing(
+                value,
+                &channels,
+                |c| {
                     vec![
                         c.channel.clone(),
                         c.kind.clone(),
@@ -133,14 +133,10 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                         c.cursor.to_string(),
                         optional(c.name.as_deref()),
                     ]
-                })),
-                text: if lines.is_empty() {
-                    "No channels. Create one with 'airc channel create NAME'.".to_owned()
-                } else {
-                    lines.join("\n")
                 },
-                value,
-            })
+                channel_line,
+                Some("No channels. Create one with 'airc channel create NAME'."),
+            ))
         }
         ChannelCommand::Direct { identity } => {
             let value = session.call(Request::ChannelDirect { identity })?;
@@ -281,20 +277,37 @@ fn retention_output(value: Value) -> Result<Output, Failure> {
 /// The hexadecimal encoding of an evidence file, read up to the largest
 /// evidence a cutover carries.
 fn evidence(path: &std::path::Path) -> Result<String, Failure> {
-    use std::io::Read;
-
-    let limit = airc_proto::limits::MAX_MIGRATION_TRANSFER_BYTES;
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|e| {
-            failure(
-                "invalid_argument",
-                format!("cannot read evidence file: {e}"),
-            )
-        })?;
-    if bytes.len() > limit {
-        return Err(failure("invalid_argument", "evidence file exceeds 40 MiB"));
-    }
+    let bytes = crate::files::read_bounded(
+        path,
+        airc_proto::limits::MAX_MIGRATION_TRANSFER_BYTES,
+        "evidence file",
+        "evidence file exceeds 40 MiB",
+    )?;
     Ok(airc_daemon::text::hex(&bytes))
+}
+
+fn channel_line(channel: &api::Channel) -> String {
+    let name = match (&channel.name, channel.kind.as_str()) {
+        (Some(name), _) => label(name),
+        (None, "direct") => "(direct)".to_owned(),
+        (None, _) => "(not synced)".to_owned(),
+    };
+    let member = if channel.member { "" } else { "  not a member" };
+    let mut succession = String::new();
+    if let Some(successor) = &channel.successor {
+        succession.push_str(&format!("  succeeded by {successor}"));
+    }
+    if channel.succession_disputed {
+        succession.push_str("  closed by disputed cutovers");
+    }
+    if let Some(predecessor) = &channel.predecessor {
+        succession.push_str(&format!("  succeeds {predecessor}"));
+    }
+    if let Some(missing) = channel.missing_history {
+        succession.push_str(&format!("  {missing} history epochs to deliver"));
+    }
+    format!(
+        "{name}  {} unread{member}  {}{succession}",
+        channel.unread, channel.channel
+    )
 }

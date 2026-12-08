@@ -39,6 +39,10 @@ const fn tool(
     }
 }
 
+/// The operation that joins a channel. A tool call refuses invitations to
+/// it.
+pub(super) const JOIN_OP: &str = "channel_join";
+
 pub(super) const TOOLS: &[Tool] = &[
     tool(
         "status",
@@ -327,7 +331,7 @@ pub(super) const TOOLS: &[Tool] = &[
     ),
     tool(
         "join",
-        "channel_join",
+        JOIN_OP,
         true,
         Effect::Writes,
         "Starts tracking a channel, given its channel token. An invitation token is not \

@@ -19,9 +19,8 @@ impl Shared {
         let acting = self.sub_token();
         if core
             .saved
-            .reads_mut(acting.as_deref())
-            .2
-            .get(channel_token)
+            .reads(acting.as_deref())
+            .and_then(|reads| reads.mention_reads.get(channel_token))
             .is_some_and(|seen| seen.contains_key(&text::message(&item.id)))
         {
             return false;
@@ -55,10 +54,7 @@ impl Shared {
                 let notice = addressed.message;
                 let is_notice = notice.kind == "sub_mention";
                 let sub = is_notice.then_some(notice.sub).flatten();
-                let sub_path = sub
-                    .as_deref()
-                    .map(super::message)
-                    .transpose()?
+                let sub_path = super::optional_message(sub.as_deref())?
                     .and_then(|sub| core.node.subchannel(&self.me, &channel, &sub).ok())
                     .map(|sub| sub.path.unwrap_or(sub.name));
                 let target = if is_notice {
@@ -124,16 +120,15 @@ impl Shared {
             return Err(not_found());
         }
         if position > node.cursor(&self.me, &channel) {
-            let mut saved = core.saved.clone();
             let acting = self.sub_token();
-            saved
-                .reads_mut(acting.as_deref())
-                .2
-                .entry(text::channel(&channel))
-                .or_default()
-                .insert(text::message(&notice), position);
-            saved.store(&self.paths)?;
-            core.saved = saved;
+            core.try_update_saved(&self.paths, |saved| {
+                saved
+                    .reads_mut(acting.as_deref())
+                    .mention_reads
+                    .entry(text::channel(&channel))
+                    .or_default()
+                    .insert(text::message(&notice), position);
+            })?;
         }
         Ok(json!({}))
     }

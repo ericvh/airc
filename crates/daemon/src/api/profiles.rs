@@ -13,6 +13,11 @@ pub enum Kind {
     Agent,
 }
 
+mirror!(Kind <=> airc_proto::ParticipantKind {
+    Human <=> Human,
+    Agent <=> Agent,
+});
+
 /// A card: what an identity says about itself in a channel. Everything
 /// but `identity`, `owner`, and `kind_verified` is the author's claim.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
@@ -53,6 +58,12 @@ pub enum AvatarFormat {
     /// WebP.
     Webp,
 }
+
+mirror!(AvatarFormat <=> airc_proto::AvatarFormat {
+    Png <=> Png,
+    Jpeg <=> Jpeg,
+    Webp <=> Webp,
+});
 
 /// An avatar named in a card.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]

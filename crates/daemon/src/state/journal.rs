@@ -141,11 +141,13 @@ impl Journal {
     }
 
     /// Restores journaled owner evidence without reading entry rows or
-    /// upgrading the journal. Version 21 first stored owner histories.
+    /// upgrading the journal. Version [`airc_store::STATE_AND_TAIL_SINCE`] first stored owner histories.
     pub(crate) fn restore_owner_evidence(paths: &Paths, node: &mut Node) -> Result<(), Error> {
         Self::refuse_earlier_file(paths)?;
         let path = paths.journal();
-        if !airc_store::inspect(&path)?.is_some_and(|version| version >= 21) {
+        if !airc_store::inspect(&path)?
+            .is_some_and(|version| version >= airc_store::STATE_AND_TAIL_SINCE)
+        {
             return Ok(());
         }
         let malformed = || Error::Malformed(path.clone());

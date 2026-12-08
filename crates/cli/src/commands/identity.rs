@@ -5,11 +5,11 @@ use airc_daemon::client::Client;
 use airc_daemon::state::{Keys, Paths};
 use airc_daemon::{identity, text};
 use airc_proto::ParticipantKind;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{Passphrases, Session};
 use crate::args::{IdentityCommand, KindArg, SuiteArg};
-use crate::output::{Failure, Output, failure, identity_text, identity_value, now_ms, typed};
+use crate::output::{Failure, Output, failure, now_ms, typed};
 
 pub(super) fn init(
     protect: bool,
@@ -188,4 +188,27 @@ pub(super) fn execute(
 
 fn terms_end(expires_days: Option<u64>, now: u64) -> Option<u64> {
     expires_days.map(|days| now + days.saturating_mul(86_400_000))
+}
+
+fn identity_value(paths: &Paths, identity: &identity::Identity) -> Value {
+    json!({
+        "identity": text::identity(&identity.public),
+        "owner": text::identity(&identity.owner),
+        "kind": identity.kind.map(|kind| api::name(&api::Kind::from(kind))),
+        "contact": identity.contact(),
+        "state_dir": paths.dir,
+    })
+}
+
+fn identity_text(value: &Value) -> String {
+    let field = |name: &str| value[name].as_str().unwrap_or_default().to_owned();
+    let owner = match value["kind"].as_str() {
+        Some(kind) => format!("{} ({kind})", field("owner")),
+        None => "itself".to_owned(),
+    };
+    format!(
+        "Identity: {}\nOwner:    {owner}\nContact:  {}",
+        field("identity"),
+        field("contact")
+    )
 }

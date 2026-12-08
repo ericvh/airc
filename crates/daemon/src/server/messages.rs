@@ -6,7 +6,9 @@ use airc_proto::{Body, Content};
 use serde_json::{Value, json};
 
 use super::reading::ReadOptions;
-use super::{Request, Shared, api, channel, contact, content, idem, message, now, result};
+use super::{
+    Request, Shared, api, channel, contact, content, idem, message, now, optional_message, result,
+};
 
 impl Shared {
     pub(super) async fn handle_message(
@@ -16,57 +18,36 @@ impl Shared {
         let me = &self.me;
         match request {
             Request::MessageSend {
-                channel: token,
+                channel,
                 sub,
                 text: body,
                 mentions,
                 reply_to,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let sub = sub.as_deref().map(message).transpose()?;
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                let sub = optional_message(sub.as_deref())?;
                 let content = content(body, &mentions)?;
-                let reply_to = reply_to.as_deref().map(message).transpose()?;
-                let key = idem(key.as_deref())?;
-                let written = self.core().node.author_in(
-                    me,
-                    &id,
-                    sub.as_ref(),
-                    Body::Chat { content, reply_to },
-                    Some(key),
-                    now(),
-                )?;
-                Self::written(&written, &id)
-            }
+                let reply_to = optional_message(reply_to.as_deref())?;
+                let body = Body::Chat { content, reply_to };
+                Ok(node.author_in(me, id, sub.as_ref(), body, Some(key), at)?)
+            }),
             Request::MessageForward {
-                channel: token,
+                channel,
                 sub,
                 from,
                 message: original,
                 text: body,
                 mentions,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let sub = sub.as_deref().map(message).transpose()?;
-                let source = channel(&from)?;
-                let original = message(&original)?;
-                let content = content(body, &mentions)?;
-                let key = idem(key.as_deref())?;
-                let written = self.core().node.forward(
-                    me,
-                    &id,
-                    sub.as_ref(),
-                    airc_node::ForwardMessage {
-                        source: &source,
-                        message: original,
-                        comment: content,
-                    },
-                    key,
-                    now(),
-                )?;
-                Self::written(&written, &id)
-            }
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                let sub = optional_message(sub.as_deref())?;
+                let forward = airc_node::ForwardMessage {
+                    source: &super::channel(&from)?,
+                    message: message(&original)?,
+                    comment: content(body, &mentions)?,
+                };
+                Ok(node.forward(me, id, sub.as_ref(), forward, key, at)?)
+            }),
             Request::MessageDm {
                 contact: to,
                 text: body,
@@ -106,7 +87,7 @@ impl Shared {
                 max_bytes,
             } => {
                 let id = channel(&token)?;
-                let sub = sub.as_deref().map(message).transpose()?;
+                let sub = optional_message(sub.as_deref())?;
                 let options = ReadOptions {
                     after,
                     limit,
@@ -123,7 +104,7 @@ impl Shared {
                 limit,
             } => {
                 let id = channel(&token)?;
-                let sub = sub.as_deref().map(message).transpose()?;
+                let sub = optional_message(sub.as_deref())?;
                 self.message_history(&id, sub.as_ref(), before, limit)
             }
             Request::MessageTimeline {
@@ -133,7 +114,7 @@ impl Shared {
                 after,
                 limit,
             } => {
-                let sub = sub.as_deref().map(message).transpose()?;
+                let sub = optional_message(sub.as_deref())?;
                 self.timeline(&channel(&token)?, sub.as_ref(), before, after, limit)
             }
             Request::MessageThread {
@@ -156,28 +137,19 @@ impl Shared {
             } => self.save_for_later(&channel(&token)?, &message(&target)?, remind_ms, remove),
             Request::MessageLater { limit } => self.later(limit),
             Request::MessageReact {
-                channel: token,
+                channel,
                 message: target,
                 emoji,
                 active,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let target = message(&target)?;
-                let key = idem(key.as_deref())?;
-                let written = self.core().node.react(
-                    me,
-                    &id,
-                    airc_node::ReactionUpdate {
-                        target,
-                        emoji,
-                        active,
-                    },
-                    key,
-                    now(),
-                )?;
-                Self::written(&written, &id)
-            }
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                let update = airc_node::ReactionUpdate {
+                    target: message(&target)?,
+                    emoji,
+                    active,
+                };
+                Ok(node.react(me, id, update, key, at)?)
+            }),
             Request::MessageSearch { query, limit } => self.search_messages(&query, limit).await,
             Request::MessageAt {
                 channel: token,
@@ -185,7 +157,7 @@ impl Shared {
                 at_ms,
             } => {
                 let id = channel(&token)?;
-                let sub = sub.as_deref().map(message).transpose()?;
+                let sub = optional_message(sub.as_deref())?;
                 let anchor = self
                     .core()
                     .node
@@ -211,7 +183,7 @@ impl Shared {
                 position,
             } => {
                 let id = channel(&token)?;
-                let sub = sub.as_deref().map(message).transpose()?;
+                let sub = optional_message(sub.as_deref())?;
                 let mut core = self.core();
                 core.node.members(&id)?;
                 if let Some(sub) = &sub {

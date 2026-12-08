@@ -21,6 +21,14 @@ pub enum ActivityKind {
     Reaction,
 }
 
+mirror!(ActivityKind <=> airc_node::ActivityKind {
+    Direct <=> Direct,
+    Mention <=> Mention,
+    Thread <=> Thread,
+    Task <=> Task,
+    Reaction <=> Reaction,
+});
+
 /// Position of a row in the activity feed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ActivityCursor {

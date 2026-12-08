@@ -18,6 +18,12 @@ pub enum Threshold {
     Unanimous,
 }
 
+mirror!(Threshold <=> airc_proto::Threshold {
+    Majority <=> Majority,
+    TwoThirds <=> TwoThirds,
+    Unanimous <=> Unanimous,
+});
+
 /// Shared parameters for owner-counted decisions.
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct QuorumOptions {

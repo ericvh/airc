@@ -42,6 +42,13 @@ impl Role {
     }
 }
 
+mirror!(Role <=> airc_proto::Role {
+    Reader <=> Reader,
+    Writer <=> Writer,
+    Operator <=> Operator,
+    Admin <=> Admin,
+});
+
 /// What a new member can read of what was written before its grant.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -51,6 +58,11 @@ pub enum History {
     /// Everything.
     Full,
 }
+
+mirror!(History <=> airc_proto::HistoryAccess {
+    New <=> FromGrant,
+    Full <=> Full,
+});
 
 /// A tracked channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]

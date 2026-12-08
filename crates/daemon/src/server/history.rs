@@ -78,7 +78,7 @@ impl Shared {
                 }
             }
             if !self.flush() {
-                return Err(api::Error::new("internal", "journal is unavailable"));
+                return Err(super::journal_failed());
             }
             tokio::time::sleep_until((Instant::now() + Duration::from_millis(400)).min(deadline))
                 .await;

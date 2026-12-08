@@ -5,7 +5,7 @@ use std::sync::Arc;
 use airc_proto::ChannelId;
 use serde_json::{Value, json};
 
-use super::{Core, Request, Shared, api, identity, kind_out, now, result, text};
+use super::{Core, Request, Shared, api, kind_out, result, text};
 
 /// The authority a request needs at the local API boundary. Listing every
 /// operation here requires new requests to choose a scope before dispatch.
@@ -204,7 +204,7 @@ impl Shared {
         self.status_with(&mut self.core())
     }
 
-    fn status_with(&self, core: &mut Core) -> Result<Value, api::Error> {
+    pub(super) fn status_with(&self, core: &mut Core) -> Result<Value, api::Error> {
         let me = &self.me;
         let addr = self.transport.addr();
         let sub = self.sub_out(core, me);
@@ -244,7 +244,6 @@ impl Shared {
         mut request: Request,
     ) -> Result<Value, api::Error> {
         self.authorize_request(&mut request)?;
-        let me = &self.me;
         match request {
             request @ (Request::SubCreate { .. } | Request::SubRenew { .. } | Request::SubList) => {
                 self.handle_sub(request)
@@ -252,41 +251,8 @@ impl Shared {
             request @ (Request::IdentityRotationProof { .. } | Request::ChannelRotate { .. }) => {
                 self.handle_rotation(request)
             }
-            Request::IdentityReload | Request::IdentityAdopt { .. } => {
-                let status = {
-                    let mut core = self.core();
-                    let at = now();
-                    match request {
-                        Request::IdentityReload => {
-                            let identity = identity::load(&self.paths, at)?;
-                            core.node.set_delegation(me, &identity.chain, at)?;
-                            core.identity = identity;
-                        }
-                        Request::IdentityAdopt { delegation } => {
-                            let chain = text::parse_delegation(&delegation)
-                                .ok_or_else(|| api::Error::argument("delegation"))?;
-                            let principal = core
-                                .node
-                                .verify_current_delegation(&chain, me, None, at)
-                                .map_err(|error| {
-                                    api::Error::new("delegation", error.to_string())
-                                })?;
-                            crate::state::replace(
-                                &self.paths.delegation(),
-                                text::delegation(&chain).as_bytes(),
-                            )?;
-                            // This identity and its current histories still apply under the lock.
-                            core.node.set_delegation(me, &chain, at)?;
-                            core.identity.chain = chain;
-                            core.identity.owner = principal.owner;
-                            core.identity.kind = principal.kind;
-                        }
-                        _ => unreachable!("identity update request"),
-                    }
-                    self.status_with(&mut core)?
-                };
-                self.invalidate_streams(|stream| stream.reader == *me);
-                Ok(status)
+            request @ (Request::IdentityReload | Request::IdentityAdopt { .. }) => {
+                self.handle_identity(request)
             }
             Request::Status => self.status(),
             Request::Stop => Ok(json!({})),

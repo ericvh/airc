@@ -5,10 +5,7 @@ use std::process::ExitCode;
 
 use airc_daemon::api;
 use airc_daemon::client;
-use airc_daemon::identity::Identity;
-use airc_daemon::state::{self, Paths};
-use airc_daemon::text;
-use airc_proto::ParticipantKind;
+use airc_daemon::state;
 use serde_json::{Value, json};
 
 /// A failure as reported to the caller.
@@ -129,113 +126,6 @@ pub(crate) fn utc(ms: u64) -> String {
         )
 }
 
-pub(crate) fn message_line(message: &api::Message) -> String {
-    use std::fmt::Write as _;
-    let marker = if message.addressed { " @you" } else { "" };
-    let text = match (message.kind.as_str(), &message.forwarded) {
-        ("chat", _) => printable(&message.text),
-        (_, Some(original)) => format!(
-            "[forward of {} in {}] {}",
-            original.message,
-            original.channel,
-            printable(&message.text)
-        ),
-        (kind, None) => format!("[{kind}] {}", printable(&message.text)),
-    };
-    let mut line = format!(
-        "{:>5}  {}  {}{marker}  {text}",
-        message.position,
-        utc(message.timestamp_ms),
-        short(&message.author),
-    );
-    for attachment in &message.attachments {
-        let name = attachment.name.as_deref().unwrap_or("attachment");
-        let _ = write!(
-            line,
-            "\n       {} ({} bytes)  {}  {}",
-            printable(name),
-            attachment.size,
-            attachment.blob,
-            message.id,
-        );
-    }
-    line
-}
-
-pub(crate) fn contract_text(contract: &api::Contract) -> String {
-    use std::fmt::Write as _;
-    let mut text = format!(
-        "{}  {}\n  declared by {}  owner {}  kind {}\n  arbiter {}  {} slot(s)  {} ms  margin {} ms",
-        contract.id,
-        label(&contract.name),
-        contract.declared_by,
-        contract.declared_owner,
-        contract.declared_kind.as_deref().unwrap_or("-"),
-        contract.arbiter,
-        contract.slots,
-        contract.lease_ms,
-        contract.margin_ms,
-    );
-    if !contract.arbiter_present {
-        text.push_str("  arbiter absent");
-    }
-    if !contract.complete {
-        text.push_str("  incomplete log");
-    }
-    for (name, token) in &contract.tokens {
-        let _ = write!(text, "\n  {}  counter {}", label(name), token.counter);
-        for lease in &token.leases {
-            let _ = write!(
-                text,
-                "\n    {}  held by {} until {}  fence {}",
-                lease.request,
-                lease.holder,
-                utc(lease.deadline_ms),
-                lease.counter
-            );
-            if lease.released.is_some() {
-                text.push_str("  released");
-            } else if lease.renewal.is_some() {
-                text.push_str("  renewal pending");
-            }
-        }
-        for waiting in &token.waiting {
-            let _ = write!(
-                text,
-                "\n    {}  waiting {}",
-                waiting.request, waiting.identity
-            );
-        }
-    }
-    text
-}
-
-pub(crate) fn channel_line(channel: &api::Channel) -> String {
-    let name = match (&channel.name, channel.kind.as_str()) {
-        (Some(name), _) => label(name),
-        (None, "direct") => "(direct)".to_owned(),
-        (None, _) => "(not synced)".to_owned(),
-    };
-    let member = if channel.member { "" } else { "  not a member" };
-    let mut succession = String::new();
-    if let Some(successor) = &channel.successor {
-        succession.push_str(&format!("  succeeded by {successor}"));
-    }
-    if channel.succession_disputed {
-        succession.push_str("  closed by disputed cutovers");
-    }
-    if let Some(predecessor) = &channel.predecessor {
-        succession.push_str(&format!("  succeeds {predecessor}"));
-    }
-    if let Some(missing) = channel.missing_history {
-        succession.push_str(&format!("  {missing} history epochs to deliver"));
-    }
-    format!(
-        "{name}  {} unread{member}  {}{succession}",
-        channel.unread, channel.channel
-    )
-}
-
 pub(crate) fn typed<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T, Failure> {
     serde_json::from_value(value.clone())
         .map_err(|_| failure("connection_failed", "unexpected answer from the daemon"))
@@ -270,36 +160,6 @@ pub(crate) fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-pub(crate) fn kind_name(kind: ParticipantKind) -> &'static str {
-    match kind {
-        ParticipantKind::Agent => "agent",
-        ParticipantKind::Human => "human",
-    }
-}
-
-pub(crate) fn identity_value(paths: &Paths, identity: &Identity) -> Value {
-    json!({
-        "identity": text::identity(&identity.public),
-        "owner": text::identity(&identity.owner),
-        "kind": identity.kind.map(kind_name),
-        "contact": identity.contact(),
-        "state_dir": paths.dir,
-    })
-}
-
-pub(crate) fn identity_text(value: &Value) -> String {
-    let field = |name: &str| value[name].as_str().unwrap_or_default().to_owned();
-    let owner = match value["kind"].as_str() {
-        Some(kind) => format!("{} ({kind})", field("owner")),
-        None => "itself".to_owned(),
-    };
-    format!(
-        "Identity: {}\nOwner:    {owner}\nContact:  {}",
-        field("identity"),
-        field("contact")
-    )
-}
-
 /// The result of a command: JSON for `--json`, text otherwise.
 pub(crate) struct Output {
     pub(crate) value: Value,
@@ -307,6 +167,28 @@ pub(crate) struct Output {
     /// Stable projection for `--plain`: tab-separated records or a bare
     /// value. The text when absent.
     pub(crate) plain: Option<String>,
+}
+
+impl Output {
+    /// A list result: a `--plain` record and a text line for each item.
+    /// The text is `empty`, when given, if there are no items.
+    pub(crate) fn listing<T>(
+        value: Value,
+        items: &[T],
+        record: impl FnMut(&T) -> Vec<String>,
+        line: impl FnMut(&T) -> String,
+        empty: Option<&str>,
+    ) -> Self {
+        let text = match empty {
+            Some(empty) if items.is_empty() => empty.to_owned(),
+            _ => items.iter().map(line).collect::<Vec<_>>().join("\n"),
+        };
+        Self {
+            plain: records(items.iter().map(record)),
+            text,
+            value,
+        }
+    }
 }
 
 /// Presentation chosen by the caller.
@@ -397,24 +279,13 @@ pub(crate) fn optional(value: Option<&str>) -> String {
     value.map_or_else(|| "-".to_owned(), field)
 }
 
-pub(crate) fn yes(value: bool) -> &'static str {
-    if value { "yes" } else { "no" }
+/// A number field, `-` when absent.
+pub(crate) fn optional_num(value: Option<u64>) -> String {
+    value.map_or_else(|| "-".to_owned(), |number| number.to_string())
 }
 
-pub(crate) fn message_fields(m: &api::Message) -> Vec<String> {
-    vec![
-        m.position.to_string(),
-        m.id.clone(),
-        m.author.clone(),
-        m.owner.clone(),
-        optional(m.author_kind.as_deref()),
-        m.timestamp_ms.to_string(),
-        m.kind.clone(),
-        m.hops.to_string(),
-        yes(m.addressed).to_owned(),
-        optional(m.refers_to.as_deref()),
-        field(&m.text),
-    ]
+pub(crate) fn yes(value: bool) -> &'static str {
+    if value { "yes" } else { "no" }
 }
 
 pub(crate) fn records(rows: impl IntoIterator<Item = Vec<String>>) -> Option<String> {

@@ -6,7 +6,9 @@ use airc_node::Subscription;
 use airc_proto::SubChange;
 use serde_json::{Value, json};
 
-use super::{Request, Shared, api, channel, idem, message, now, result, text};
+use super::{
+    Request, Shared, api, channel, idem, message, optional_message, result, subscriptions, text,
+};
 
 fn subscription_out(patterns: BTreeSet<Subscription>) -> api::Subscriptions {
     api::Subscriptions {
@@ -25,27 +27,19 @@ impl Shared {
         let me = &self.me;
         match request {
             Request::SubchannelCreate {
-                channel: token,
+                channel,
                 parent,
                 name,
                 description,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let parent = parent.as_deref().map(message).transpose()?;
-                let written = self.core().node.create_subchannel(
-                    me,
-                    &id,
-                    airc_node::SubchannelDraft {
-                        parent,
-                        name,
-                        description,
-                    },
-                    idem(key.as_deref())?,
-                    now(),
-                )?;
-                Self::written(&written, &id)
-            }
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                let draft = airc_node::SubchannelDraft {
+                    parent: optional_message(parent.as_deref())?,
+                    name,
+                    description,
+                };
+                Ok(node.create_subchannel(me, id, draft, key, at)?)
+            }),
             Request::SubchannelList { channel: token } => {
                 let id = channel(&token)?;
                 let subchannels: Vec<_> = self
@@ -98,16 +92,7 @@ impl Shared {
                 idem: key,
             } => {
                 let id = channel(&token)?;
-                let patterns = patterns
-                    .into_iter()
-                    .map(|pattern| {
-                        if pattern.starts_with("msg:") {
-                            message(&pattern).map(Subscription::Exact)
-                        } else {
-                            Ok(Subscription::Pattern(pattern))
-                        }
-                    })
-                    .collect::<Result<_, _>>()?;
+                let patterns = subscriptions(patterns)?;
                 let accepted =
                     self.core()
                         .node
@@ -131,12 +116,9 @@ impl Shared {
         change: SubChange,
         key: Option<&str>,
     ) -> Result<Value, api::Error> {
-        let id = channel(channel_token)?;
-        let sub = message(sub_token)?;
-        let written =
-            self.core()
-                .node
-                .edit_subchannel(&self.me, &id, &sub, change, idem(key)?, now())?;
-        Self::written(&written, &id)
+        self.write(channel_token, key, |node, me, id, key, at| {
+            let sub = message(sub_token)?;
+            Ok(node.edit_subchannel(me, id, &sub, change, key, at)?)
+        })
     }
 }

@@ -2,11 +2,12 @@
 
 use airc_proto::{
     Consistency, Decision, Electorate, MsgId, QuorumDeclaration, QuorumKind, QuorumProposal,
-    QuorumRequest, Threshold,
+    QuorumRequest,
 };
 use serde_json::{Value, json};
 
-use super::{Request, Shared, api, channel, idem, kind_out, message, now, role_in, text};
+use super::{Request, Shared, api, channel, identity_arg, kind_out, message};
+use crate::text;
 
 fn declaration(
     name: String,
@@ -17,14 +18,12 @@ fn declaration(
         return Err(api::Error::argument("electorate"));
     }
     let electorate = if options.owners.is_empty() {
-        Electorate::Role(role_in(options.role.unwrap_or(api::Role::Writer)))
+        Electorate::Role(options.role.unwrap_or(api::Role::Writer).into())
     } else {
         let mut owners: Vec<_> = options
             .owners
             .iter()
-            .map(|owner| {
-                text::parse_identity(owner).ok_or_else(|| api::Error::argument("owner identity"))
-            })
+            .map(|owner| identity_arg(owner, "owner identity"))
             .collect::<Result<_, _>>()?;
         owners.sort_unstable();
         Electorate::Owners(owners)
@@ -32,11 +31,7 @@ fn declaration(
     Ok(QuorumDeclaration {
         name,
         electorate,
-        threshold: match options.threshold {
-            api::Threshold::Majority => Threshold::Majority,
-            api::Threshold::TwoThirds => Threshold::TwoThirds,
-            api::Threshold::Unanimous => Threshold::Unanimous,
-        },
+        threshold: options.threshold.into(),
         consistency: if options.optimistic {
             Consistency::Optimistic
         } else {
@@ -94,11 +89,7 @@ fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
         epoch: text::message(&state.position.epoch),
         parent: text::message(&state.position.parent),
         owners: state.owners.iter().map(text::identity).collect(),
-        threshold: match state.declaration.threshold {
-            Threshold::Majority => api::Threshold::Majority,
-            Threshold::TwoThirds => api::Threshold::TwoThirds,
-            Threshold::Unanimous => api::Threshold::Unanimous,
-        },
+        threshold: state.declaration.threshold.into(),
         electorates: state
             .electorates
             .iter()
@@ -154,30 +145,16 @@ fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
 
 impl Shared {
     pub(super) fn handle_quorum(&self, request: Request) -> Result<Value, api::Error> {
-        let me = &self.me;
-        let declare = |token: &str, spec, key: Option<&str>| {
-            let id = channel(token)?;
-            let written = self
-                .core()
-                .node
-                .declare_quorum(me, &id, spec, idem(key)?, now())?;
-            Self::written(&written, &id)
-        };
         let request_lease =
             |token: &str, contract: &str, request, auto_renew, key: Option<&str>| {
-                let id = channel(token)?;
-                let written = self.core().node.request_quorum_lease(
-                    me,
-                    &id,
-                    airc_node::QuorumLeaseRequest {
+                self.write(token, key, |node, me, id, key, at| {
+                    let lease = airc_node::QuorumLeaseRequest {
                         contract: &message(contract)?,
                         request,
                         auto_renew,
-                    },
-                    idem(key)?,
-                    now(),
-                )?;
-                Self::written(&written, &id)
+                    };
+                    Ok(node.request_quorum_lease(me, id, lease, key, at)?)
+                })
             };
         match request {
             Request::VoteDeclare {
@@ -188,7 +165,9 @@ impl Shared {
                 idem,
             } => {
                 let spec = declaration(name, options, QuorumKind::Vote { deadline_ms })?;
-                declare(&channel, spec, idem.as_deref())
+                self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                    Ok(node.declare_quorum(me, id, spec, key, at)?)
+                })
             }
             Request::QuorumDeclare {
                 channel,
@@ -208,31 +187,25 @@ impl Shared {
                         margin_ms,
                     },
                 )?;
-                declare(&channel, spec, idem.as_deref())
+                self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                    Ok(node.declare_quorum(me, id, spec, key, at)?)
+                })
             }
             Request::VoteCast {
-                channel: token,
+                channel,
                 contract,
                 approve,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let written = self.core().node.cast_ballot(
-                    me,
-                    &id,
-                    &message(&contract)?,
-                    approve,
-                    idem(key.as_deref())?,
-                    now(),
-                )?;
-                Self::written(&written, &id)
-            }
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                let contract = message(&contract)?;
+                Ok(node.cast_ballot(me, id, &contract, approve, key, at)?)
+            }),
             Request::QuorumList { channel: token } => {
                 let id = channel(&token)?;
                 let quorums: Vec<_> = self
                     .core()
                     .node
-                    .quorums(me, &id)?
+                    .quorums(&self.me, &id)?
                     .into_iter()
                     .map(quorum_out)
                     .collect();
@@ -276,37 +249,21 @@ impl Shared {
                 idem.as_deref(),
             ),
             Request::QuorumPropose {
-                channel: token,
+                channel,
                 contract,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let written = self.core().node.propose_quorum(
-                    me,
-                    &id,
-                    &message(&contract)?,
-                    idem(key.as_deref())?,
-                    now(),
-                )?;
-                Self::written(&written, &id)
-            }
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                Ok(node.propose_quorum(me, id, &message(&contract)?, key, at)?)
+            }),
             Request::QuorumAck {
-                channel: token,
+                channel,
                 contract,
                 candidate,
-                idem: key,
-            } => {
-                let id = channel(&token)?;
-                let written = self.core().node.acknowledge_quorum(
-                    me,
-                    &id,
-                    &message(&contract)?,
-                    &message(&candidate)?,
-                    idem(key.as_deref())?,
-                    now(),
-                )?;
-                Self::written(&written, &id)
-            }
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                let (contract, candidate) = (message(&contract)?, message(&candidate)?);
+                Ok(node.acknowledge_quorum(me, id, &contract, &candidate, key, at)?)
+            }),
             _ => unreachable!("only quorum operations are dispatched here"),
         }
     }

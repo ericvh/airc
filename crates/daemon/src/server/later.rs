@@ -20,44 +20,46 @@ impl Shared {
         remove: bool,
     ) -> Result<Value, api::Error> {
         let mut core = self.core();
-        let identity = text::identity(&self.me);
-        let (channel_token, message_token) = (text::channel(channel), text::message(target));
-        let mut saved = core.saved.clone();
-        let later = saved.later.entry(identity.clone()).or_default();
-        let entry = if remove {
-            if let Some(messages) = later.get_mut(&channel_token) {
-                messages.remove(&message_token);
-                if messages.is_empty() {
-                    later.remove(&channel_token);
-                }
-            }
-            None
-        } else {
-            if core
+        if !remove
+            && core
                 .node
                 .message_position(&self.me, channel, target)?
                 .is_none()
-            {
-                return Err(api::Error::new(
-                    "not_found",
-                    "message is unavailable in local history",
-                ));
-            }
-            let messages = later.entry(channel_token).or_default();
-            let entry = messages
-                .entry(message_token.clone())
-                .or_insert(SavedMessage {
-                    saved_ms: now(),
-                    remind_ms: None,
-                });
-            entry.remind_ms = remind_ms;
-            Some(*entry)
-        };
-        if later.is_empty() {
-            saved.later.remove(&identity);
+        {
+            return Err(api::Error::new(
+                "not_found",
+                "message is unavailable in local history",
+            ));
         }
-        saved.store(&self.paths)?;
-        core.saved = saved;
+        let identity = text::identity(&self.me);
+        let (channel_token, message_token) = (text::channel(channel), text::message(target));
+        let entry = core.try_update_saved(&self.paths, |saved| {
+            let later = saved.later.entry(identity.clone()).or_default();
+            let entry = if remove {
+                if let Some(messages) = later.get_mut(&channel_token) {
+                    messages.remove(&message_token);
+                    if messages.is_empty() {
+                        later.remove(&channel_token);
+                    }
+                }
+                None
+            } else {
+                let entry = later
+                    .entry(channel_token)
+                    .or_default()
+                    .entry(message_token.clone())
+                    .or_insert(SavedMessage {
+                        saved_ms: now(),
+                        remind_ms: None,
+                    });
+                entry.remind_ms = remind_ms;
+                Some(*entry)
+            };
+            if later.is_empty() {
+                saved.later.remove(&identity);
+            }
+            entry
+        })?;
         result(api::LaterState {
             message: message_token,
             saved: entry.is_some(),

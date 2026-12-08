@@ -12,8 +12,6 @@ mod attachments;
 mod commands;
 mod files;
 mod output;
-mod profile;
-mod quorum;
 mod service;
 mod skills;
 

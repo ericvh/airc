@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::args::{AgentCommand, Cli, CodexCommand, Command};
 use crate::output::{CommandOutput, Failure, Mode, Output};
-use crate::{profile, quorum, service, skills};
+use crate::{service, skills};
 
 mod activity;
 mod batch;
@@ -19,6 +19,8 @@ mod mailbox;
 mod message;
 mod passphrases;
 mod peers;
+mod profile;
+mod quorum;
 mod subchannels;
 mod subidentities;
 mod task;
@@ -70,7 +72,6 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         file: cli.passphrase_file,
         no_input: cli.no_input,
     };
-    let call = |request| session.call(request);
     let output = match cli.command {
         Command::Init {
             protect,
@@ -91,12 +92,12 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Task(command) => return task::execute(command, &session, mode),
         Command::Contract(command) => leases::contract(command, &session),
         Command::Lease(command) => leases::lease(command, &session),
-        Command::Vote(command) => quorum::vote(command, call),
-        Command::Quorum(command) => quorum::quorum(command, call),
-        Command::Card(command) => profile::card(command, call),
+        Command::Vote(command) => quorum::vote(command, &session),
+        Command::Quorum(command) => quorum::quorum(command, &session),
+        Command::Card(command) => profile::card(command, &session),
         Command::Sub(command) => return subidentities::execute(command, &session),
-        Command::Status(command) => profile::status(command, call),
-        Command::Profile(command) => profile::profile(command, call),
+        Command::Status(command) => profile::status(command, &session),
+        Command::Profile(command) => profile::profile(command, &session),
         Command::Claude(_)
         | Command::Codex(_)
         | Command::Mcp { .. }

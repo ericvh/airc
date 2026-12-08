@@ -16,6 +16,29 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// Implements `From` in both directions between an API enum and the
+/// protocol or node enum whose unit variants it mirrors, one pair per
+/// variant.
+macro_rules! mirror {
+    ($api:ident <=> $other:ty { $($a:ident <=> $b:ident),+ $(,)? }) => {
+        impl From<$other> for $api {
+            fn from(value: $other) -> Self {
+                match value {
+                    $(<$other>::$b => Self::$a,)+
+                }
+            }
+        }
+
+        impl From<$api> for $other {
+            fn from(value: $api) -> Self {
+                match value {
+                    $($api::$a => Self::$b,)+
+                }
+            }
+        }
+    };
+}
+
 mod activity;
 mod channels;
 mod coordination;
@@ -102,9 +125,14 @@ impl Error {
         Self::new("internal", error.to_string())
     }
 
-    /// A malformed argument.
+    /// A malformed argument, named by `what`: "invalid {what}".
     pub fn argument(what: &str) -> Self {
         Self::new("invalid_argument", format!("invalid {what}"))
+    }
+
+    /// An argument refused for the reason `message` states in full.
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new("invalid_argument", message)
     }
 }
 

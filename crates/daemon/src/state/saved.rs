@@ -160,12 +160,43 @@ pub struct IssuedInvite {
     pub uses: u32,
 }
 
+/// Read positions by channel token.
+type Positions = BTreeMap<String, u64>;
+/// Read positions by channel token and then message token.
+type NestedPositions = BTreeMap<String, BTreeMap<String, u64>>;
+
+/// Cursors, sub-channel cursors, and seen mentions of one identity, to
+/// change.
+pub struct ReadsMut<'a> {
+    /// Read cursor per channel token.
+    pub cursors: &'a mut Positions,
+    /// Cursors of sub-channel streams, by channel and announcement token.
+    pub sub_cursors: &'a mut NestedPositions,
+    /// Individually seen mentions by channel and notice token.
+    pub mention_reads: &'a mut NestedPositions,
+}
+
 /// Cursors, sub-channel cursors, and seen mentions of one identity.
-type ReadsMut<'a> = (
-    &'a mut std::collections::BTreeMap<String, u64>,
-    &'a mut std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>,
-    &'a mut std::collections::BTreeMap<String, std::collections::BTreeMap<String, u64>>,
-);
+#[derive(Clone, Copy)]
+pub struct ReadsRef<'a> {
+    /// Read cursor per channel token.
+    pub cursors: &'a Positions,
+    /// Cursors of sub-channel streams, by channel and announcement token.
+    pub sub_cursors: &'a NestedPositions,
+    /// Individually seen mentions by channel and notice token.
+    pub mention_reads: &'a NestedPositions,
+}
+
+impl Reads {
+    /// These positions, to read.
+    pub fn positions(&self) -> ReadsRef<'_> {
+        ReadsRef {
+            cursors: &self.cursors,
+            sub_cursors: &self.sub_cursors,
+            mention_reads: &self.mention_reads,
+        }
+    }
+}
 
 impl Saved {
     /// Saves the address token of a peer added by address, in place of an
@@ -184,22 +215,37 @@ impl Saved {
     }
 
     /// The read positions of the daemon's own identity, or of the
-    /// sub-identity whose token is given.
+    /// sub-identity whose token is given. A sub-identity without positions
+    /// gets an empty entry.
     pub fn reads_mut(&mut self, sub: Option<&str>) -> ReadsMut<'_> {
         match sub {
-            None => (
-                &mut self.cursors,
-                &mut self.sub_cursors,
-                &mut self.mention_reads,
-            ),
+            None => ReadsMut {
+                cursors: &mut self.cursors,
+                sub_cursors: &mut self.sub_cursors,
+                mention_reads: &mut self.mention_reads,
+            },
             Some(token) => {
                 let reads = self.subs.entry(token.to_owned()).or_default();
-                (
-                    &mut reads.cursors,
-                    &mut reads.sub_cursors,
-                    &mut reads.mention_reads,
-                )
+                ReadsMut {
+                    cursors: &mut reads.cursors,
+                    sub_cursors: &mut reads.sub_cursors,
+                    mention_reads: &mut reads.mention_reads,
+                }
             }
+        }
+    }
+
+    /// The read positions of the daemon's own identity, or of the
+    /// sub-identity whose token is given; none for a sub-identity without
+    /// positions.
+    pub fn reads(&self, sub: Option<&str>) -> Option<ReadsRef<'_>> {
+        match sub {
+            None => Some(ReadsRef {
+                cursors: &self.cursors,
+                sub_cursors: &self.sub_cursors,
+                mention_reads: &self.mention_reads,
+            }),
+            Some(token) => self.subs.get(token).map(Reads::positions),
         }
     }
 
@@ -305,13 +351,15 @@ mod tests {
         assert_eq!(fs::read(paths.saved()).unwrap(), upgraded);
         assert_eq!(fs::read(&backup).unwrap(), fixture);
 
-        let (cursors, sub_cursors, mentions) = saved.reads_mut(Some("helper"));
-        cursors.insert("ch:legacy".into(), 3);
-        sub_cursors
+        let reads = saved.reads_mut(Some("helper"));
+        reads.cursors.insert("ch:legacy".into(), 3);
+        reads
+            .sub_cursors
             .entry("ch:legacy".into())
             .or_default()
             .insert("msg:build".into(), 2);
-        mentions
+        reads
+            .mention_reads
             .entry("ch:legacy".into())
             .or_default()
             .insert("msg:notice".into(), 3);

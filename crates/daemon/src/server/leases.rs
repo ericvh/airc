@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Request, Shared, api, channel, idem, kind_out, message, now, text};
+use super::{Request, Shared, api, channel, identity_arg, kind_out, message, text};
 
 fn contract_out(contract: airc_node::Contract) -> api::Contract {
     let declaration = contract.declaration;
@@ -67,30 +67,23 @@ impl Shared {
     pub(super) fn handle_lease(&self, request: Request) -> Result<Value, api::Error> {
         match request {
             Request::ContractDeclare {
-                channel: token,
+                channel,
                 name,
                 arbiter,
                 slots,
                 lease_ms,
                 margin_ms,
-                idem: key,
-            } => {
-                let channel = channel(&token)?;
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 let declaration = airc_proto::Declaration {
-                    arbiter: text::parse_identity(&arbiter)
-                        .ok_or_else(|| api::Error::argument("arbiter identity"))?,
+                    arbiter: identity_arg(&arbiter, "arbiter identity")?,
                     name,
                     slots,
                     lease_ms,
                     margin_ms,
                 };
-                let key = idem(key.as_deref())?;
-                let id = self
-                    .core()
-                    .node
-                    .declare(&self.me, &channel, declaration, key, now())?;
-                Self::written(&id, &channel)
-            }
+                Ok(node.declare(me, id, declaration, key, at)?)
+            }),
             Request::ContractList { channel: token } => {
                 let contracts = self
                     .core()
@@ -102,66 +95,37 @@ impl Shared {
                 Ok(json!({ "contracts": contracts }))
             }
             Request::LeaseRequest {
-                channel: channel_token,
+                channel,
                 contract,
                 token,
                 auto_renew,
-                idem: key,
-            } => {
-                let channel = channel(&channel_token)?;
-                let contract = message(&contract)?;
-                let key = idem(key.as_deref())?;
-                let id = self.core().node.lease_request(
-                    &self.me,
-                    &channel,
-                    airc_node::LeaseRequest {
-                        contract: &contract,
-                        token: &token,
-                        renew: auto_renew,
-                    },
-                    key,
-                    now(),
-                )?;
-                Self::written(&id, &channel)
-            }
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                let request = airc_node::LeaseRequest {
+                    contract: &message(&contract)?,
+                    token: &token,
+                    renew: auto_renew,
+                };
+                Ok(node.lease_request(me, id, request, key, at)?)
+            }),
             Request::LeaseRenew {
-                channel: token,
+                channel,
                 contract,
                 request,
-                idem: key,
-            } => {
-                let channel = channel(&token)?;
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 let (contract, request) = (message(&contract)?, message(&request)?);
-                let key = idem(key.as_deref())?;
-                let id = self.core().node.lease_renew(
-                    &self.me,
-                    &channel,
-                    &contract,
-                    &request,
-                    key,
-                    now(),
-                )?;
-                Self::written(&id, &channel)
-            }
+                Ok(node.lease_renew(me, id, &contract, &request, key, at)?)
+            }),
             Request::LeaseRelease {
-                channel: token,
+                channel,
                 contract,
                 request,
-                idem: key,
-            } => {
-                let channel = channel(&token)?;
+                idem,
+            } => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
                 let (contract, request) = (message(&contract)?, message(&request)?);
-                let key = idem(key.as_deref())?;
-                let id = self.core().node.lease_release(
-                    &self.me,
-                    &channel,
-                    &contract,
-                    &request,
-                    key,
-                    now(),
-                )?;
-                Self::written(&id, &channel)
-            }
+                Ok(node.lease_release(me, id, &contract, &request, key, at)?)
+            }),
             _ => unreachable!("request belongs to the lease dispatcher"),
         }
     }

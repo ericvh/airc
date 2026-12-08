@@ -126,32 +126,31 @@ impl Shared {
         let Some(before) = core.node.thread_watch(&self.me, channel, target)? else {
             return Err(unavailable());
         };
-        let mut saved = core.saved.clone();
         let identity = text::identity(&self.me);
         let (channel_token, root) = (text::channel(channel), text::message(&before.root));
-        let threads = saved
-            .thread_watches
-            .entry(identity.clone())
-            .or_default()
-            .entry(channel_token.clone())
-            .or_default();
-        match choice {
-            Some(choice) => {
-                threads.insert(root, choice);
+        core.try_update_saved(&self.paths, |saved| {
+            let threads = saved
+                .thread_watches
+                .entry(identity.clone())
+                .or_default()
+                .entry(channel_token.clone())
+                .or_default();
+            match choice {
+                Some(choice) => {
+                    threads.insert(root, choice);
+                }
+                None => {
+                    threads.remove(&root);
+                }
             }
-            None => {
-                threads.remove(&root);
+            if threads.is_empty() {
+                let channels = saved.thread_watches.entry(identity.clone()).or_default();
+                channels.remove(&channel_token);
+                if channels.is_empty() {
+                    saved.thread_watches.remove(&identity);
+                }
             }
-        }
-        if threads.is_empty() {
-            let channels = saved.thread_watches.entry(identity.clone()).or_default();
-            channels.remove(&channel_token);
-            if channels.is_empty() {
-                saved.thread_watches.remove(&identity);
-            }
-        }
-        saved.store(&self.paths)?;
-        core.saved = saved;
+        })?;
         let watch = core
             .node
             .watch_thread(&self.me, channel, target, choice)?

@@ -1,5 +1,7 @@
 //! Activity listing and per-identity seen state at the local API boundary.
 
+use std::collections::BTreeSet;
+
 use airc_node::{ActivityEntry, ActivityOrder};
 use serde_json::Value;
 
@@ -26,7 +28,7 @@ impl Shared {
                     let unseen = self.unread_activity(&core, &entry);
                     unread += usize::from(unseen);
                     if items.len() > limit
-                        || kind.is_some_and(|filter| filter != category(entry.kind))
+                        || kind.is_some_and(|filter| filter != api::ActivityKind::from(entry.kind))
                         || unread_only && !unseen
                         || before
                             .as_ref()
@@ -70,8 +72,13 @@ impl Shared {
                     ));
                 }
                 let identity = text::identity(&self.me);
-                let mut saved = core.saved.clone();
-                let seen = saved.activity_reads.entry(identity).or_default();
+                let seen = core.saved.activity_reads.get(&identity);
+                // Sources seen by this request and not before.
+                let mut fresh = BTreeSet::new();
+                let mut mark = |event: &airc_proto::MsgId| {
+                    let token = text::message(event);
+                    !seen.is_some_and(|seen| seen.contains(&token)) && fresh.insert(token)
+                };
                 let mut marked = 0;
                 for entry in entries {
                     let wrote =
@@ -85,7 +92,7 @@ impl Shared {
                             for source in reaction.events.iter().filter(|source| {
                                 boundary.is_some_and(|boundary| *source <= boundary)
                             }) {
-                                wrote |= seen.insert(text::message(&source.event));
+                                wrote |= mark(&source.event);
                             }
                             wrote
                         } else {
@@ -94,13 +101,18 @@ impl Shared {
                                     .as_ref()
                                     .is_some_and(|position| entry.order <= *position)
                                     && self.unread_activity(&core, &entry);
-                            selected && seen.insert(text::message(&entry.order.event))
+                            selected && mark(&entry.order.event)
                         };
                     marked += usize::from(wrote);
                 }
-                if marked > 0 {
-                    saved.store(&self.paths)?;
-                    core.saved = saved;
+                if !fresh.is_empty() {
+                    core.update_saved(&self.paths, |saved| {
+                        saved
+                            .activity_reads
+                            .entry(identity)
+                            .or_default()
+                            .extend(fresh);
+                    })?;
                 }
                 result(api::ActivityRead { marked })
             }
@@ -127,14 +139,10 @@ impl Shared {
             return false;
         }
         let channel = text::channel(&entry.channel);
-        let seen_mentions = self
-            .sub_token()
-            .as_ref()
-            .and_then(|sub| core.saved.subs.get(sub))
-            .map(|reads| &reads.mention_reads)
-            .or_else(|| (self.me == self.main).then_some(&core.saved.mention_reads));
-        if seen_mentions
-            .and_then(|seen| seen.get(&channel))
+        if core
+            .saved
+            .reads(self.sub_token().as_deref())
+            .and_then(|reads| reads.mention_reads.get(&channel))
             .is_some_and(|seen| seen.contains_key(&source))
         {
             return false;
@@ -175,7 +183,7 @@ impl Shared {
                 timestamp_ms: order.timestamp_ms,
                 event: text::message(&order.event),
             },
-            kind: category(entry.kind),
+            kind: entry.kind.into(),
             target: api::SearchHit {
                 channel: text::channel(&entry.channel),
                 sub: entry.sub.as_ref().map(text::message),
@@ -215,15 +223,4 @@ fn parse_cursor(cursor: api::ActivityCursor) -> Result<ActivityOrder, api::Error
         timestamp_ms: cursor.timestamp_ms,
         event: message(&cursor.event)?,
     })
-}
-
-fn category(kind: airc_node::ActivityKind) -> api::ActivityKind {
-    use airc_node::ActivityKind as NodeKind;
-    match kind {
-        NodeKind::Direct => api::ActivityKind::Direct,
-        NodeKind::Mention => api::ActivityKind::Mention,
-        NodeKind::Thread => api::ActivityKind::Thread,
-        NodeKind::Task => api::ActivityKind::Task,
-        NodeKind::Reaction => api::ActivityKind::Reaction,
-    }
 }

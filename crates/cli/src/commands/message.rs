@@ -11,8 +11,8 @@ use super::batch::{self, BatchCommand};
 use crate::args::{Batch, MessageCommand};
 use crate::attachments;
 use crate::output::{
-    CommandOutput, Failure, Mode, Output, field, label, list, message_fields, message_line,
-    optional, records, text_argument, typed, utc, written, yes,
+    CommandOutput, Failure, Mode, Output, field, label, list, now_ms, optional, optional_num,
+    printable, records, short, text_argument, typed, utc, written, yes,
 };
 
 pub(super) fn execute(
@@ -241,23 +241,20 @@ pub(super) fn execute(
                 limit: Some(limit),
             })?;
             let found: api::SearchResults = typed(&value)?;
-            Ok(Output {
-                plain: records(found.items.iter().map(|hit| {
+            Ok(Output::listing(
+                value,
+                &found.items,
+                |hit| {
                     vec![
                         hit.channel.clone(),
                         hit.sub.clone().unwrap_or_default(),
                         hit.message.clone(),
                         field(&hit.preview),
                     ]
-                })),
-                text: found
-                    .items
-                    .iter()
-                    .map(|hit| format!("{}  {}  {}", hit.channel, hit.message, label(&hit.preview)))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                value,
-            })
+                },
+                |hit| format!("{}  {}  {}", hit.channel, hit.message, label(&hit.preview)),
+                None,
+            ))
         }
         MessageCommand::Context {
             channel,
@@ -332,8 +329,10 @@ pub(super) fn execute(
         MessageCommand::Mentions { limit } => {
             let value = call(Request::MessageMentions { limit: Some(limit) })?;
             let mentions: api::MentionResults = typed(&value)?;
-            Ok(Output {
-                plain: records(mentions.items.iter().map(|item| {
+            Ok(Output::listing(
+                value,
+                &mentions.items,
+                |item| {
                     vec![
                         item.target.channel.clone(),
                         item.target.sub.clone().unwrap_or_default(),
@@ -341,23 +340,18 @@ pub(super) fn execute(
                         item.target.message.clone(),
                         field(&item.target.preview),
                     ]
-                })),
-                text: mentions
-                    .items
-                    .iter()
-                    .map(|item| {
-                        format!(
-                            "{}  {}  {}  {}",
-                            item.target.channel,
-                            item.notice,
-                            item.target.message,
-                            label(&item.target.preview)
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                value,
-            })
+                },
+                |item| {
+                    format!(
+                        "{}  {}  {}  {}",
+                        item.target.channel,
+                        item.notice,
+                        item.target.message,
+                        label(&item.target.preview)
+                    )
+                },
+                None,
+            ))
         }
         MessageCommand::MentionRead { channel, notice } => {
             let value = call(Request::MessageMentionRead { channel, notice })?;
@@ -389,12 +383,8 @@ pub(super) fn execute(
             remind_in,
             remove,
         } => {
-            let remind_ms = remind_in.map(|seconds| {
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |now| now.as_millis() as u64)
-                    .saturating_add(seconds.saturating_mul(1000))
-            });
+            let remind_ms =
+                remind_in.map(|seconds| now_ms().saturating_add(seconds.saturating_mul(1000)));
             let value = call(Request::MessageSave {
                 channel,
                 message,
@@ -413,7 +403,7 @@ pub(super) fn execute(
                 plain: records([vec![
                     state.message.clone(),
                     yes(state.saved).to_owned(),
-                    optional(state.remind_ms.map(|at| at.to_string()).as_deref()),
+                    optional_num(state.remind_ms),
                 ]]),
                 text,
                 value,
@@ -422,27 +412,24 @@ pub(super) fn execute(
         MessageCommand::Later { limit } => {
             let value = call(Request::MessageLater { limit: Some(limit) })?;
             let later: api::LaterList = typed(&value)?;
-            Ok(Output {
-                plain: records(later.items.iter().map(|item| {
+            Ok(Output::listing(
+                value,
+                &later.items,
+                |item| {
                     vec![
                         item.channel.clone(),
                         item.message.clone(),
                         item.saved_ms.to_string(),
-                        optional(item.remind_ms.map(|at| at.to_string()).as_deref()),
+                        optional_num(item.remind_ms),
                         yes(item.due).to_owned(),
                         item.entry
                             .as_ref()
                             .map_or_else(|| "-".to_owned(), |entry| field(&entry.text)),
                     ]
-                })),
-                text: later
-                    .items
-                    .iter()
-                    .map(later_line)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                value,
-            })
+                },
+                later_line,
+                None,
+            ))
         }
         MessageCommand::Unread { channel, message } => {
             let value = call(Request::MessageUnread { channel, message })?;
@@ -461,12 +448,7 @@ pub(super) fn execute(
 }
 
 fn message_page(value: serde_json::Value, messages: &[api::Message]) -> Output {
-    let lines: Vec<String> = messages.iter().map(message_line).collect();
-    Output {
-        plain: records(messages.iter().map(message_fields)),
-        text: lines.join("\n"),
-        value,
-    }
+    Output::listing(value, messages, message_fields, message_line, None)
 }
 
 fn follow(
@@ -521,4 +503,53 @@ fn later_line(item: &api::LaterItem) -> String {
         .as_ref()
         .map_or_else(|| format!("{}  (not held)", item.message), message_line);
     format!("{}  {when}  {entry}", item.channel)
+}
+
+fn message_line(message: &api::Message) -> String {
+    use std::fmt::Write as _;
+    let marker = if message.addressed { " @you" } else { "" };
+    let text = match (message.kind.as_str(), &message.forwarded) {
+        ("chat", _) => printable(&message.text),
+        (_, Some(original)) => format!(
+            "[forward of {} in {}] {}",
+            original.message,
+            original.channel,
+            printable(&message.text)
+        ),
+        (kind, None) => format!("[{kind}] {}", printable(&message.text)),
+    };
+    let mut line = format!(
+        "{:>5}  {}  {}{marker}  {text}",
+        message.position,
+        utc(message.timestamp_ms),
+        short(&message.author),
+    );
+    for attachment in &message.attachments {
+        let name = attachment.name.as_deref().unwrap_or("attachment");
+        let _ = write!(
+            line,
+            "\n       {} ({} bytes)  {}  {}",
+            printable(name),
+            attachment.size,
+            attachment.blob,
+            message.id,
+        );
+    }
+    line
+}
+
+fn message_fields(m: &api::Message) -> Vec<String> {
+    vec![
+        m.position.to_string(),
+        m.id.clone(),
+        m.author.clone(),
+        m.owner.clone(),
+        optional(m.author_kind.as_deref()),
+        m.timestamp_ms.to_string(),
+        m.kind.clone(),
+        m.hops.to_string(),
+        yes(m.addressed).to_owned(),
+        optional(m.refers_to.as_deref()),
+        field(&m.text),
+    ]
 }

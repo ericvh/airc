@@ -11,9 +11,7 @@ use serde_json::Value;
 
 use super::Session;
 use crate::args::SubCommand;
-use crate::output::{
-    CommandOutput, Failure, Output, failure, list, records, typed, utc, written, yes,
-};
+use crate::output::{CommandOutput, Failure, Output, failure, list, typed, utc, written, yes};
 
 pub(super) fn execute(command: SubCommand, session: &Session) -> Result<CommandOutput, Failure> {
     if let SubCommand::Connect { identity } = command {
@@ -111,8 +109,10 @@ fn buffered(command: SubCommand, session: &Session) -> Result<Output, Failure> {
         SubCommand::List => {
             let value = session.call(Request::SubList)?;
             let subs: Vec<api::Sub> = list(&value, "subs")?;
-            Ok(Output {
-                plain: records(subs.iter().map(|sub| {
+            Ok(Output::listing(
+                value,
+                &subs,
+                |sub| {
                     vec![
                         sub.identity.clone(),
                         sub.channel.clone(),
@@ -121,25 +121,18 @@ fn buffered(command: SubCommand, session: &Session) -> Result<Output, Failure> {
                         sub.remaining_ms.to_string(),
                         yes(sub.member).to_owned(),
                     ]
-                })),
-                text: if subs.is_empty() {
-                    "No sub-identities. Create one with 'airc sub create CHANNEL'.".to_owned()
-                } else {
-                    subs.iter()
-                        .map(|sub| {
-                            format!(
-                                "{}  {}  until {}{}",
-                                sub.identity,
-                                sub.channel,
-                                utc(sub.expires_ms),
-                                if sub.member { "" } else { "  (removed)" }
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
                 },
-                value,
-            })
+                |sub| {
+                    format!(
+                        "{}  {}  until {}{}",
+                        sub.identity,
+                        sub.channel,
+                        utc(sub.expires_ms),
+                        if sub.member { "" } else { "  (removed)" }
+                    )
+                },
+                Some("No sub-identities. Create one with 'airc sub create CHANNEL'."),
+            ))
         }
     }
 }

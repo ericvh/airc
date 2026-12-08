@@ -6,7 +6,7 @@ use airc_daemon::api::{self, Request};
 
 use super::Session;
 use crate::args::PeerCommand;
-use crate::output::{Failure, Output, label, list, optional, printable, records, typed, utc, yes};
+use crate::output::{Failure, Output, label, list, optional, printable, typed, utc, yes};
 
 pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output, Failure> {
     match command {
@@ -22,9 +22,18 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
         PeerCommand::List => {
             let value = session.call(Request::PeerList)?;
             let peers: Vec<api::Peer> = list(&value, "peers")?;
-            let lines: Vec<String> = peers
-                .iter()
-                .map(|p| {
+            Ok(Output::listing(
+                value,
+                &peers,
+                |p| {
+                    vec![
+                        p.peer.clone(),
+                        yes(p.connected).to_owned(),
+                        optional(p.addr.as_deref()),
+                        p.state.as_ref().map(api::name).unwrap_or_default(),
+                    ]
+                },
+                |p| {
                     let mut line = format!("{}  {}", p.peer, state_text(p));
                     if let Some(group) = &p.key_exchange {
                         let _ = write!(line, " ({})", label(group));
@@ -50,46 +59,20 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                         );
                     }
                     line
-                })
-                .collect();
-            Ok(Output {
-                plain: records(peers.iter().map(|p| {
-                    vec![
-                        p.peer.clone(),
-                        yes(p.connected).to_owned(),
-                        optional(p.addr.as_deref()),
-                        p.state.as_ref().map(api::name).unwrap_or_default(),
-                    ]
-                })),
-                text: if lines.is_empty() {
-                    "No peers. Add one with 'airc peer add ADDR'.".to_owned()
-                } else {
-                    lines.join("\n")
                 },
-                value,
-            })
+                Some("No peers. Add one with 'airc peer add ADDR'."),
+            ))
         }
         PeerCommand::Discover { addr } => {
             let value = session.call(Request::PeerDiscover { addr })?;
             let peers: Vec<api::PeerHint> = list(&value, "peers")?;
-            let text = if peers.is_empty() {
-                "No direct peer addresses shared.".to_owned()
-            } else {
-                peers
-                    .iter()
-                    .map(|peer| format!("{}  {}", peer.peer, peer.addr))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            Ok(Output {
-                plain: records(
-                    peers
-                        .iter()
-                        .map(|peer| vec![peer.peer.clone(), peer.addr.clone()]),
-                ),
-                text,
+            Ok(Output::listing(
                 value,
-            })
+                &peers,
+                |peer| vec![peer.peer.clone(), peer.addr.clone()],
+                |peer| format!("{}  {}", peer.peer, peer.addr),
+                Some("No direct peer addresses shared."),
+            ))
         }
         PeerCommand::Lookup { endpoint } => {
             let value = session.call(Request::PeerLookup { peer: endpoint })?;

@@ -16,7 +16,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 
 use crate::api::{self, Request};
-use crate::identity::{self, Identity};
+use crate::identity::Identity;
 use crate::local;
 use crate::state::{self, Journal, Keys, Paths, Profile, Saved, SubStore};
 use crate::text;
@@ -27,6 +27,7 @@ mod channels;
 mod connection;
 mod cursors;
 mod history;
+mod identity;
 mod later;
 mod leases;
 mod mentions;
@@ -172,6 +173,22 @@ impl Core {
         Ok(result)
     }
 
+    /// As [`Self::update_saved`], but writes only when `edit` changed the
+    /// saved state.
+    fn try_update_saved<R>(
+        &mut self,
+        paths: &Paths,
+        edit: impl FnOnce(&mut Saved) -> R,
+    ) -> Result<R, state::Error> {
+        let mut saved = self.saved.clone();
+        let result = edit(&mut saved);
+        if saved != self.saved {
+            saved.store(paths)?;
+            self.saved = saved;
+        }
+        Ok(result)
+    }
+
     /// Writes the saved state from a background task, where a failure can
     /// only be logged: the state in memory is already in effect.
     fn store_saved_or_warn(&self, paths: &Paths, what: &str) {
@@ -282,36 +299,13 @@ fn channel(text: &str) -> Result<ChannelId, api::Error> {
     text::parse_channel(text).ok_or_else(|| api::Error::argument("channel"))
 }
 
+/// A participant kind as its API name, `human` or `agent`.
 fn kind_out(kind: Option<ParticipantKind>) -> Option<String> {
-    kind.map(|kind| {
-        match kind {
-            ParticipantKind::Human => "human",
-            ParticipantKind::Agent => "agent",
-        }
-        .to_owned()
-    })
+    kind.map(|kind| api::name(&api::Kind::from(kind)))
 }
 
 fn contact(text: &str) -> Result<text::Contact, api::Error> {
     text::parse_contact(text).ok_or_else(|| api::Error::argument("contact"))
-}
-
-fn role_in(role: api::Role) -> airc_proto::Role {
-    match role {
-        api::Role::Reader => airc_proto::Role::Reader,
-        api::Role::Writer => airc_proto::Role::Writer,
-        api::Role::Operator => airc_proto::Role::Operator,
-        api::Role::Admin => airc_proto::Role::Admin,
-    }
-}
-
-fn role_out(role: airc_proto::Role) -> api::Role {
-    match role {
-        airc_proto::Role::Reader => api::Role::Reader,
-        airc_proto::Role::Writer => api::Role::Writer,
-        airc_proto::Role::Operator => api::Role::Operator,
-        airc_proto::Role::Admin => api::Role::Admin,
-    }
 }
 
 fn result<T: serde::Serialize>(value: T) -> Result<Value, api::Error> {
@@ -334,6 +328,42 @@ fn content(text: String, mentions: &[String]) -> Result<Content, api::Error> {
 
 fn message(text: &str) -> Result<airc_proto::MsgId, api::Error> {
     text::parse_message(text).ok_or_else(|| api::Error::argument("message"))
+}
+
+/// An optional message token, such as a sub-channel or a reply target.
+fn optional_message(text: Option<&str>) -> Result<Option<airc_proto::MsgId>, api::Error> {
+    text.map(message).transpose()
+}
+
+/// An identity token; `what` names the argument in the error.
+fn identity_arg(text: &str, what: &str) -> Result<PublicKey, api::Error> {
+    text::parse_identity(text).ok_or_else(|| api::Error::argument(what))
+}
+
+/// Sub-channel subscription patterns: a `msg:` token names one sub-channel,
+/// anything else is a path pattern.
+fn subscriptions<C>(patterns: impl IntoIterator<Item = String>) -> Result<C, api::Error>
+where
+    C: FromIterator<airc_node::Subscription>,
+{
+    patterns
+        .into_iter()
+        .map(|pattern| {
+            if pattern.starts_with("msg:") {
+                message(&pattern).map(airc_node::Subscription::Exact)
+            } else {
+                Ok(airc_node::Subscription::Pattern(pattern))
+            }
+        })
+        .collect()
+}
+
+/// The failure of a request whose effects could not be journaled.
+fn journal_failed() -> api::Error {
+    api::Error::new(
+        "internal",
+        "the journal cannot be written; the daemon is stopping",
+    )
 }
 
 impl Inner {
@@ -469,22 +499,39 @@ impl Shared {
         })
     }
 
+    /// Runs the node write `op` as the acting identity in the channel
+    /// `token` names, with the request's retry key or a fresh one, and
+    /// answers with the entry written. The channel is checked first, then
+    /// the key, then what `op` parses.
+    fn write(
+        &self,
+        token: &str,
+        key: Option<&str>,
+        op: impl FnOnce(
+            &mut Node,
+            &PublicKey,
+            &ChannelId,
+            IdemKey,
+            u64,
+        ) -> Result<airc_proto::MsgId, api::Error>,
+    ) -> Result<Value, api::Error> {
+        let id = channel(token)?;
+        let key = idem(key)?;
+        let written = op(&mut self.core().node, &self.me, &id, key, now())?;
+        Self::written(&written, &id)
+    }
+
     /// Writes a body that is neither chat nor membership.
     fn author(&self, id: &ChannelId, body: Body, key: Option<&str>) -> Result<Value, api::Error> {
         let key = idem(key)?;
         let mut core = self.core();
-        if let Some(task) = body.task() {
-            let token = text::message(task);
-            if !self
-                .tasks(&mut core, id)?
-                .iter()
-                .any(|held| held.task == token)
-            {
-                return Err(api::Error::new(
-                    "not_found",
-                    "no task with that token in the channel",
-                ));
-            }
+        if let Some(task) = body.task()
+            && self.find_task(&mut core, id, task)?.is_none()
+        {
+            return Err(api::Error::new(
+                "not_found",
+                "no task with that token in the channel",
+            ));
         }
         let written = core.node.author(&self.me, id, body, Some(key), now())?;
         Self::written(&written, id)
@@ -494,6 +541,165 @@ impl Shared {
 /// Checks the owner-contact file's structure and any supplied signed paths.
 pub fn check_owner_contacts(paths: &Paths) -> Result<(), state::Error> {
     owner_contacts::Pairings::load(paths)?.verify_paths(&Registry::default())
+}
+
+/// What `run` reads from the state directory before the node exists.
+struct Loaded {
+    profile: Profile,
+    store: SubStore,
+    identity: Identity,
+    saved: state::PreparedSaved,
+    journal: (Journal, state::JournalContents),
+    pairings: owner_contacts::Pairings,
+}
+
+/// Builds the node from the keys and the journal, restores the
+/// sub-identities still admitted and the saved local state, and finishes
+/// the upgrades of the state files.
+fn prepare_core(
+    paths: &Paths,
+    transport: &Transport,
+    registry: Registry,
+    keys: Keys,
+    loaded: Loaded,
+) -> Result<(PublicKey, Core), Error> {
+    let Loaded {
+        profile,
+        mut store,
+        identity,
+        saved,
+        journal: (mut journal, contents),
+        pairings,
+    } = loaded;
+    let mut node = Node::new(
+        registry,
+        transport.peer_id(),
+        TransportKind::Iroh,
+        Box::new(OsEntropy),
+    );
+    let me = node.add_identity(keys.identity, keys.kem, &identity.chain, now())?;
+    // The sub-identities held: those whose keys open and whose
+    // sub-delegation has not ended. The others are dropped from the file;
+    // the node removes from its channel what it issued and has ended.
+    let mut held = BTreeMap::new();
+    for record in &store.records {
+        let Some((secret, kem)) = store.keys(record) else {
+            continue;
+        };
+        let Some((public, sub)) = subs::held(record, &secret, &kem, now()) else {
+            continue;
+        };
+        if node
+            .add_identity(secret, kem, &sub.identity.chain, now())
+            .is_ok()
+        {
+            held.insert(public, sub);
+        }
+    }
+    for token in &saved.current().channels {
+        if let Some(id) = text::parse_channel(token) {
+            node.join(&id);
+        }
+    }
+    if let Some(checkpoint) = contents.checkpoint {
+        node.restore_checkpoint(&checkpoint)?;
+    }
+    for record in contents.records {
+        node.restore(record)?;
+    }
+    node.restored();
+    held.retain(|identity, helper| {
+        if let Some((generation, end)) = helper.effective_admission(&mut node, identity)
+            && end > now()
+        {
+            helper.generation = Some(generation);
+            helper.admission.send_replace(end);
+            return true;
+        }
+        node.remove_identity(identity);
+        false
+    });
+    let owner_routes = pairings
+        .install(&mut node, transport)
+        .map_err(Error::OwnerContacts)?;
+    let saved = saved.finish()?;
+    Keys::upgrade(paths)?;
+    store.remove(paths, |token| {
+        !text::parse_identity(token).is_some_and(|identity| held.contains_key(&identity))
+    })?;
+    restore_thread_watches(&mut node, &saved.thread_watches);
+    restore_reads(&mut node, &me, &saved.cursors, &saved.sub_cursors);
+    for (identity, reads) in &saved.subs {
+        if let Some(identity) = text::parse_identity(identity).filter(|i| held.contains_key(i)) {
+            restore_reads(&mut node, &identity, &reads.cursors, &reads.sub_cursors);
+        }
+    }
+    for token in &saved.peers {
+        if let Some(addr) = text::parse_peer_addr(token) {
+            let _ = transport.add_peer(&addr);
+        }
+    }
+
+    journal.append(&node.take_stored())?;
+    node.prepare_addressing();
+    Ok((
+        me,
+        Core {
+            node,
+            identity,
+            subs: held,
+            store,
+            saved,
+            owner_routes,
+            profile,
+            journal,
+            journal_failed: false,
+        },
+    ))
+}
+
+/// Restores the thread choices saved by identity, channel, and thread.
+fn restore_thread_watches(node: &mut Node, watches: &BTreeMap<String, state::ThreadWatches>) {
+    for (identity, channels) in watches {
+        let Some(identity) = text::parse_identity(identity) else {
+            continue;
+        };
+        for (token, threads) in channels {
+            let Some(id) = text::parse_channel(token) else {
+                continue;
+            };
+            for (root, choice) in threads {
+                if let Some(root) = text::parse_message(root) {
+                    node.restore_thread_choice(&identity, &id, root, *choice);
+                }
+            }
+        }
+    }
+}
+
+/// Restores the read cursors of `identity`: per channel, and per
+/// sub-channel stream.
+fn restore_reads(
+    node: &mut Node,
+    identity: &PublicKey,
+    cursors: &BTreeMap<String, u64>,
+    sub_cursors: &BTreeMap<String, BTreeMap<String, u64>>,
+) {
+    for (token, position) in cursors {
+        if let Some(id) = text::parse_channel(token) {
+            node.ack(identity, &id, *position);
+        }
+    }
+    for (token, cursors) in sub_cursors {
+        let Some(id) = text::parse_channel(token) else {
+            continue;
+        };
+        for (sub, position) in cursors {
+            if let Some(sub) = text::parse_message(sub) {
+                node.ack_in(identity, &id, Some(&sub), *position);
+            }
+        }
+    }
 }
 
 /// Runs a daemon until it is asked to stop, by `stop` on the API or by
@@ -514,11 +720,14 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             Error::Socket(error)
         }
     })?;
-    let profile = Profile::load(&paths)?;
-    let mut store = SubStore::open(&paths, &keys.identity)?;
-    let identity = identity::load(&paths, now())?;
-    let saved = Saved::prepare(&paths)?;
-    let (mut journal, contents) = Journal::open(&paths)?;
+    let loaded = Loaded {
+        profile: Profile::load(&paths)?,
+        store: SubStore::open(&paths, &keys.identity)?,
+        identity: crate::identity::load(&paths, now())?,
+        saved: Saved::prepare(&paths)?,
+        journal: Journal::open(&paths)?,
+        pairings,
+    };
 
     let transport = Transport::bind(Config {
         secret: Some(keys.endpoint),
@@ -532,136 +741,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         ..Config::default()
     })
     .await?;
-    let prepared = (|| -> Result<_, Error> {
-        let mut node = Node::new(
-            registry,
-            transport.peer_id(),
-            TransportKind::Iroh,
-            Box::new(OsEntropy),
-        );
-        let me = node.add_identity(keys.identity, keys.kem, &identity.chain, now())?;
-        // The sub-identities held: those whose keys open and whose
-        // sub-delegation has not ended. The others are dropped from the file;
-        // the node removes from its channel what it issued and has ended.
-        let mut held = BTreeMap::new();
-        for record in &store.records {
-            let Some((secret, kem)) = store.keys(record) else {
-                continue;
-            };
-            let Some((public, sub)) = subs::held(record, &secret, &kem, now()) else {
-                continue;
-            };
-            if node
-                .add_identity(secret, kem, &sub.identity.chain, now())
-                .is_ok()
-            {
-                held.insert(public, sub);
-            }
-        }
-        for token in &saved.current().channels {
-            if let Some(id) = text::parse_channel(token) {
-                node.join(&id);
-            }
-        }
-        if let Some(checkpoint) = contents.checkpoint {
-            node.restore_checkpoint(&checkpoint)?;
-        }
-        for record in contents.records {
-            node.restore(record)?;
-        }
-        node.restored();
-        held.retain(|identity, helper| {
-            if let Some((generation, end)) = helper.effective_admission(&mut node, identity)
-                && end > now()
-            {
-                helper.generation = Some(generation);
-                helper.admission.send_replace(end);
-                return true;
-            }
-            node.remove_identity(identity);
-            false
-        });
-        let owner_routes = pairings
-            .install(&mut node, &transport)
-            .map_err(Error::OwnerContacts)?;
-        let saved = saved.finish()?;
-        Keys::upgrade(&paths)?;
-        store.remove(&paths, |token| {
-            !text::parse_identity(token).is_some_and(|identity| held.contains_key(&identity))
-        })?;
-        for (identity, channels) in &saved.thread_watches {
-            let Some(identity) = text::parse_identity(identity) else {
-                continue;
-            };
-            for (token, threads) in channels {
-                let Some(id) = text::parse_channel(token) else {
-                    continue;
-                };
-                for (root, choice) in threads {
-                    if let Some(root) = text::parse_message(root) {
-                        node.restore_thread_choice(&identity, &id, root, *choice);
-                    }
-                }
-            }
-        }
-        for (token, position) in &saved.cursors {
-            if let Some(id) = text::parse_channel(token) {
-                node.ack(&me, &id, *position);
-            }
-        }
-        for (token, cursors) in &saved.sub_cursors {
-            if let Some(id) = text::parse_channel(token) {
-                for (sub, position) in cursors {
-                    if let Some(sub) = text::parse_message(sub) {
-                        node.ack_in(&me, &id, Some(&sub), *position);
-                    }
-                }
-            }
-        }
-        for (identity, reads) in &saved.subs {
-            let Some(identity) = text::parse_identity(identity).filter(|i| held.contains_key(i))
-            else {
-                continue;
-            };
-            for (token, position) in &reads.cursors {
-                if let Some(id) = text::parse_channel(token) {
-                    node.ack(&identity, &id, *position);
-                }
-            }
-            for (token, cursors) in &reads.sub_cursors {
-                if let Some(id) = text::parse_channel(token) {
-                    for (sub, position) in cursors {
-                        if let Some(sub) = text::parse_message(sub) {
-                            node.ack_in(&identity, &id, Some(&sub), *position);
-                        }
-                    }
-                }
-            }
-        }
-        for token in &saved.peers {
-            if let Some(addr) = text::parse_peer_addr(token) {
-                let _ = transport.add_peer(&addr);
-            }
-        }
-
-        journal.append(&node.take_stored())?;
-        node.prepare_addressing();
-        Ok((
-            me,
-            Core {
-                node,
-                identity,
-                subs: held,
-                store,
-                saved,
-                owner_routes,
-                profile,
-                journal,
-                journal_failed: false,
-            },
-        ))
-    })();
-    let (me, core) = match prepared {
+    let (me, core) = match prepare_core(&paths, &transport, registry, keys, loaded) {
         Ok(ready) => ready,
         Err(error) => {
             transport.close().await;

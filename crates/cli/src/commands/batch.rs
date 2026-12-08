@@ -4,7 +4,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 
 use airc_daemon::api::{self, Request};
-use airc_daemon::client::{self, Client};
+use airc_daemon::client::Client;
 use serde_json::{Map, Value};
 
 use super::Session;
@@ -95,8 +95,8 @@ fn send_record(
             .map(|(key, value)| (key.clone(), value.clone())),
     );
     let request: Request = serde_json::from_value(Value::Object(fields)).map_err(invalid)?;
-    client.call(&request).map_err(|error| match error {
-        client::Error::Api(error) => error,
-        other => api::Error::new("connection_failed", other.to_string()),
-    })
+    // `call` on a connected client never reports a stopped daemon.
+    client
+        .call(&request)
+        .map_err(|error| Failure::from(error).error)
 }

@@ -1,8 +1,5 @@
 //! Local file I/O for the attachment commands.
 
-use std::fs::File;
-use std::io::Read;
-
 use airc_daemon::api::{self, Request};
 use airc_daemon::text;
 use airc_proto::limits::MAX_BLOB_BYTES;
@@ -10,24 +7,18 @@ use serde_json::{Value, json};
 
 use crate::args::{AttachArgs, DownloadArgs};
 use crate::files;
-use crate::output::{Failure, Output, failure, field, printable, typed, written};
+use crate::output::{Failure, Output, field, printable, typed, written};
 
 pub(crate) fn attach(
     args: AttachArgs,
     call: impl FnOnce(Request) -> Result<Value, Failure>,
 ) -> Result<Output, Failure> {
-    let mut bytes = Vec::new();
-    File::open(&args.file)
-        .and_then(|file| file.take(MAX_BLOB_BYTES as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|e| {
-            failure(
-                "invalid_argument",
-                format!("cannot read attachment file: {e}"),
-            )
-        })?;
-    if bytes.len() > MAX_BLOB_BYTES {
-        return Err(failure("invalid_argument", "attachment exceeds 4 MiB"));
-    }
+    let bytes = files::read_bounded(
+        &args.file,
+        MAX_BLOB_BYTES,
+        "attachment file",
+        "attachment exceeds 4 MiB",
+    )?;
     let name = args
         .file
         .file_name()
@@ -58,15 +49,12 @@ pub(crate) fn download(
         wait_ms: Some(args.wait.saturating_mul(1000)),
     })?;
     let result: api::AttachmentData = typed(&value)?;
-    let bytes = text::unhex(&result.data)
-        .filter(|bytes| bytes.len() as u64 == result.attachment.size)
-        .ok_or_else(|| failure("connection_failed", "unexpected attachment data"))?;
-    files::write_new(&args.file, &bytes).map_err(|error| {
-        failure(
-            "invalid_argument",
-            format!("cannot save attachment: {error}"),
-        )
-    })?;
+    files::save_hex(
+        &args.file,
+        &result.data,
+        result.attachment.size,
+        "attachment",
+    )?;
     let path = args.file.display().to_string();
     Ok(Output {
         text: format!("Saved attachment to {}", printable(&path)),

@@ -4,7 +4,7 @@ use airc_daemon::api::{self, Request};
 
 use super::Session;
 use crate::args::{ContractCommand, LeaseAction, LeaseCommand};
-use crate::output::{Failure, Output, contract_text, field, list, optional, records, written, yes};
+use crate::output::{Failure, Output, field, label, list, optional, utc, written, yes};
 
 pub(super) fn contract(command: ContractCommand, session: &Session) -> Result<Output, Failure> {
     match command {
@@ -31,8 +31,10 @@ pub(super) fn contract(command: ContractCommand, session: &Session) -> Result<Ou
         ContractCommand::List { channel } => {
             let value = session.call(Request::ContractList { channel })?;
             let contracts: Vec<api::Contract> = list(&value, "contracts")?;
-            Ok(Output {
-                plain: records(contracts.iter().map(|contract| {
+            Ok(Output::listing(
+                value,
+                &contracts,
+                |contract| {
                     vec![
                         contract.id.clone(),
                         contract.declared_by.clone(),
@@ -46,14 +48,10 @@ pub(super) fn contract(command: ContractCommand, session: &Session) -> Result<Ou
                         yes(contract.arbiter_present).to_owned(),
                         field(&contract.name),
                     ]
-                })),
-                text: contracts
-                    .iter()
-                    .map(contract_text)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                value,
-            })
+                },
+                contract_text,
+                None,
+            ))
         }
     }
 }
@@ -105,4 +103,52 @@ pub(super) fn lease(command: LeaseCommand, session: &Session) -> Result<Output, 
             })?,
         ),
     }
+}
+
+fn contract_text(contract: &api::Contract) -> String {
+    use std::fmt::Write as _;
+    let mut text = format!(
+        "{}  {}\n  declared by {}  owner {}  kind {}\n  arbiter {}  {} slot(s)  {} ms  margin {} ms",
+        contract.id,
+        label(&contract.name),
+        contract.declared_by,
+        contract.declared_owner,
+        contract.declared_kind.as_deref().unwrap_or("-"),
+        contract.arbiter,
+        contract.slots,
+        contract.lease_ms,
+        contract.margin_ms,
+    );
+    if !contract.arbiter_present {
+        text.push_str("  arbiter absent");
+    }
+    if !contract.complete {
+        text.push_str("  incomplete log");
+    }
+    for (name, token) in &contract.tokens {
+        let _ = write!(text, "\n  {}  counter {}", label(name), token.counter);
+        for lease in &token.leases {
+            let _ = write!(
+                text,
+                "\n    {}  held by {} until {}  fence {}",
+                lease.request,
+                lease.holder,
+                utc(lease.deadline_ms),
+                lease.counter
+            );
+            if lease.released.is_some() {
+                text.push_str("  released");
+            } else if lease.renewal.is_some() {
+                text.push_str("  renewal pending");
+            }
+        }
+        for waiting in &token.waiting {
+            let _ = write!(
+                text,
+                "\n    {}  waiting {}",
+                waiting.request, waiting.identity
+            );
+        }
+    }
+    text
 }
