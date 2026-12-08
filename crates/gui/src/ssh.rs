@@ -32,9 +32,20 @@ impl Profile {
 
     /// The profile with its name, host, and socket checked: what is needed
     /// to reach the daemon before its identity is known.
-    pub(crate) fn target(mut self) -> Result<Self, String> {
+    pub(crate) fn target(self) -> Result<Self, String> {
+        let profile = self.host()?;
+        if !socket_path(&profile.socket) {
+            return Err("Enter the absolute Unix socket path on the remote machine.".into());
+        }
+        Ok(profile)
+    }
+
+    /// The profile with its name and host checked: what is needed to look
+    /// for daemons on the host.
+    pub(crate) fn host(mut self) -> Result<Self, String> {
         self.name = self.name.trim().to_owned();
         self.host = self.host.trim().to_owned();
+        self.socket = self.socket.trim().to_owned();
         if self.name.is_empty()
             || self.host.is_empty()
             || self.host.starts_with('-')
@@ -45,12 +56,170 @@ impl Profile {
         {
             return Err("Enter a connection name and an SSH host alias or user@host.".into());
         }
-        if !self.socket.starts_with('/') || self.socket.chars().any(|c| c.is_control() || c == ':')
-        {
-            return Err("Enter the absolute Unix socket path on the remote machine.".into());
-        }
         Ok(self)
     }
+}
+
+/// Whether `path` can name a remote socket in an OpenSSH forward.
+fn socket_path(path: &str) -> bool {
+    path.starts_with('/') && !path.chars().any(|c| c.is_control() || c == ':')
+}
+
+/// A daemon socket found on a remote host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Found {
+    /// Absolute path of the socket on the host.
+    pub socket: String,
+    /// The identity the host's discovery registry gives for it; none for a
+    /// socket found at a default place.
+    pub identity: Option<String>,
+}
+
+/// The POSIX shell script that lists the daemon sockets of the remote
+/// user: the records of the running daemons' discovery registry, then the
+/// sockets in the default state directories. It reads files and writes
+/// nothing; the remote login shell only starts `sh -s`.
+const DISCOVERY: &str = r#"for base in "$HOME/Library/Application Support/airc" "${XDG_STATE_HOME:-$HOME/.local/state}/airc"; do
+  for record in "$base"/running-v1/daemon-*; do
+    [ -f "$record" ] || continue
+    printf 'record '
+    head -c 16384 "$record"
+    printf '
+'
+  done
+  if [ -S "$base/daemon.sock" ]; then
+    printf 'socket %s
+' "$base/daemon.sock"
+  fi
+done
+exit 0
+"#;
+
+/// The most the discovery script's output is read.
+const DISCOVERY_BYTES: u64 = 256 * 1024;
+
+/// The daemon sockets in the output of [`DISCOVERY`]: those of registry
+/// records first, each once. The output is the remote host's: a line that
+/// does not parse or names no usable socket is left out.
+fn found(output: &str) -> Vec<Found> {
+    let mut found: Vec<Found> = Vec::new();
+    let mut add = |entry: Found| {
+        if !found.iter().any(|known| known.socket == entry.socket) {
+            found.push(entry);
+        }
+    };
+    let mut defaults = Vec::new();
+    for line in output.lines() {
+        if let Some(record) = line.strip_prefix("record ") {
+            let Ok(daemon) = serde_json::from_str::<airc_daemon::discovery::LocalDaemon>(record)
+            else {
+                continue;
+            };
+            let Some(identity) = airc_daemon::text::parse_identity(&daemon.identity) else {
+                continue;
+            };
+            let socket = daemon.directory.join("daemon.sock");
+            let Some(socket) = socket.to_str().filter(|socket| socket_path(socket)) else {
+                continue;
+            };
+            add(Found {
+                socket: socket.to_owned(),
+                identity: Some(identity.to_string()),
+            });
+        } else if let Some(socket) = line.strip_prefix("socket ")
+            && socket_path(socket)
+        {
+            defaults.push(Found {
+                socket: socket.to_owned(),
+                identity: None,
+            });
+        }
+    }
+    for entry in defaults {
+        add(entry);
+    }
+    found
+}
+
+/// The daemon sockets of the remote user on the profile's host.
+#[cfg(not(unix))]
+pub(crate) fn discover(_: &Profile) -> Result<Vec<Found>, String> {
+    Err("SSH daemon connections are available on Unix desktops.".into())
+}
+
+/// The daemon sockets of the remote user on the profile's host.
+#[cfg(unix)]
+pub(crate) fn discover(profile: &Profile) -> Result<Vec<Found>, String> {
+    discover_with(profile, std::path::Path::new("ssh"))
+}
+
+#[cfg(unix)]
+pub(super) fn discover_with(
+    profile: &Profile,
+    program: &std::path::Path,
+) -> Result<Vec<Found>, String> {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut child = Command::new(program)
+        .args([
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "ConnectTimeout=5",
+            "-o",
+            "ControlPath=none",
+            "--",
+        ])
+        .arg(&profile.host)
+        .args(["sh", "-s"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start OpenSSH: {error}"))?;
+    // The script is far smaller than a pipe's buffer.
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(DISCOVERY.as_bytes());
+    }
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(pipe) = pipe {
+                let _ = pipe.take(DISCOVERY_BYTES).read_to_string(&mut text);
+            }
+            text
+        })
+    };
+    let stdout = read(child.stdout.take().map(|pipe| Box::new(pipe) as _));
+    let stderr = read(child.stderr.take().map(|pipe| Box::new(pipe) as _));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("SSH did not answer in time.".into());
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    let output = stdout.join().unwrap_or_default();
+    if !status.success() {
+        let reason = stderr.join().unwrap_or_default();
+        let reason: String = reason.trim().chars().take(2048).collect();
+        return Err(if reason.is_empty() {
+            "SSH could not reach the host.".into()
+        } else {
+            format!("SSH could not reach the host: {reason}")
+        });
+    }
+    Ok(found(&output))
 }
 
 pub(crate) struct Tunnel {
@@ -215,5 +384,109 @@ fn forward(
             return Err("SSH did not open the daemon connection in time.".into());
         }
         std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_records_come_before_default_sockets_and_bad_lines_are_left_out() {
+        let identity = "0001:".to_owned() + &"ab".repeat(32);
+        let record = |directory: &str| {
+            format!(
+                "record {}",
+                serde_json::json!({ "directory": directory, "identity": identity, "pid": 7 })
+            )
+        };
+        let output = [
+            "socket /home/a/.local/state/airc/daemon.sock".to_owned(),
+            record("/home/a/.local/state/airc"),
+            record("/srv/airc-test"),
+            record("relative/airc"),
+            "record {not json".to_owned(),
+            record("/srv/with:colon"),
+            "socket relative.sock".to_owned(),
+            "socket /home/a/Library/Application Support/airc/daemon.sock".to_owned(),
+            "something else".to_owned(),
+        ]
+        .join("\n");
+        let found = found(&output);
+        let identity = airc_daemon::text::parse_identity(&identity).map(|key| key.to_string());
+        assert_eq!(
+            found,
+            [
+                Found {
+                    socket: "/home/a/.local/state/airc/daemon.sock".into(),
+                    identity: identity.clone(),
+                },
+                Found {
+                    socket: "/srv/airc-test/daemon.sock".into(),
+                    identity,
+                },
+                Found {
+                    socket: "/home/a/Library/Application Support/airc/daemon.sock".into(),
+                    identity: None,
+                },
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_discovery_script_reads_the_registry_and_default_sockets_of_the_remote_user() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().unwrap();
+        let state = home.path().join("state/airc");
+        std::fs::create_dir_all(state.join("running-v1")).unwrap();
+        let identity = "0001:".to_owned() + &"cd".repeat(32);
+        let daemon = home.path().join("other");
+        std::fs::write(
+            state.join("running-v1/daemon-1"),
+            serde_json::json!({ "directory": daemon, "identity": identity, "pid": 7 }).to_string(),
+        )
+        .unwrap();
+        let _listener = std::os::unix::net::UnixListener::bind(state.join("daemon.sock")).unwrap();
+        // OpenSSH runs the command on the host; this one runs it here, in
+        // the temporary home.
+        let program = home.path().join("ssh-fixture");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\nHOME='{}' XDG_STATE_HOME='{}' exec /bin/sh -s\n",
+                home.path().display(),
+                home.path().join("state").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let profile = Profile {
+            host: "airc-test".into(),
+            ..Profile::default()
+        };
+        let found = discover_with(&profile, &program).unwrap();
+        assert_eq!(
+            found
+                .iter()
+                .map(|found| found.socket.clone())
+                .collect::<Vec<_>>(),
+            [
+                daemon.join("daemon.sock").display().to_string(),
+                state.join("daemon.sock").display().to_string(),
+            ]
+        );
+        assert!(found[0].identity.is_some() && found[1].identity.is_none());
+
+        std::fs::write(
+            &program,
+            "#!/bin/sh\necho 'Host key verification failed.' >&2\nexit 255\n",
+        )
+        .unwrap();
+        assert_eq!(
+            discover_with(&profile, &program),
+            Err("SSH could not reach the host: Host key verification failed.".into())
+        );
     }
 }

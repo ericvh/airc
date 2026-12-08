@@ -10,6 +10,7 @@ use airc_daemon::discovery::{self, LocalDaemon};
 use egui::{Context, Id, RichText, TextEdit, Ui};
 
 use crate::SshProfile;
+use crate::ssh::Found;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
 
 use super::look::{self, Health, Tone};
@@ -91,12 +92,26 @@ impl Discovery {
     }
 }
 
+/// What reaching an SSH host found.
+enum Probe {
+    /// The daemon at this socket answered with this identity.
+    Identified {
+        socket: String,
+        identity: String,
+    },
+    /// Several daemons run on the host: the person chooses one.
+    Choose(Vec<Found>),
+    Failed(String),
+}
+
 /// The two steps of adding an SSH connection.
 pub(super) struct SshSheet {
     profile: SshProfile,
     /// The identity found at the target, once it was reached.
     found: Option<String>,
-    probing: Option<Receiver<Result<String, String>>>,
+    /// The daemons found on the host, when there are several.
+    choices: Vec<Found>,
+    probing: Option<Receiver<Probe>>,
     error: Option<String>,
 }
 
@@ -105,6 +120,7 @@ impl SshSheet {
         Self {
             profile: SshProfile::default(),
             found: None,
+            choices: Vec::new(),
             probing: None,
             error: None,
         }
@@ -121,20 +137,30 @@ impl SshSheet {
         }
     }
 
+    /// Reaches the host: the daemon at the socket given, or else the one
+    /// running there.
     fn probe(&mut self, ctx: &Context) {
-        match self.profile.clone().target() {
-            Ok(profile) => {
-                let (send, receive) = mpsc::channel();
-                let ctx = ctx.clone();
-                std::thread::spawn(move || {
-                    let _ = send.send(crate::ssh::identify(&profile));
-                    ctx.request_repaint();
-                });
-                self.probing = Some(receive);
-                self.error = None;
+        let checked = if self.profile.socket.trim().is_empty() {
+            self.profile.clone().host()
+        } else {
+            self.profile.clone().target()
+        };
+        let profile = match checked {
+            Ok(profile) => profile,
+            Err(error) => {
+                self.error = Some(error);
+                return;
             }
-            Err(error) => self.error = Some(error),
-        }
+        };
+        self.choices.clear();
+        self.error = None;
+        let (send, receive) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(probe(profile));
+            ctx.request_repaint();
+        });
+        self.probing = Some(receive);
     }
 
     fn collect(&mut self) {
@@ -144,13 +170,55 @@ impl SshSheet {
         let result = match probing.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("The SSH check ended early.".into()),
+            Err(TryRecvError::Disconnected) => Probe::Failed("The SSH check ended early.".into()),
         };
         self.probing = None;
         match result {
-            Ok(identity) => self.found = Some(identity),
-            Err(error) => self.error = Some(error),
+            Probe::Identified { socket, identity } => {
+                self.profile.socket = socket;
+                self.found = Some(identity);
+            }
+            Probe::Choose(choices) => self.choices = choices,
+            Probe::Failed(error) => self.error = Some(error),
         }
+    }
+}
+
+/// Reaches the daemon of a profile and reads its identity. Without a
+/// socket, the host's running daemons are listed first: one is used, and
+/// several are offered.
+fn probe(profile: SshProfile) -> Probe {
+    probe_with(profile, crate::ssh::discover, crate::ssh::identify)
+}
+
+fn probe_with(
+    mut profile: SshProfile,
+    discover: impl FnOnce(&SshProfile) -> Result<Vec<Found>, String>,
+    identify: impl FnOnce(&SshProfile) -> Result<String, String>,
+) -> Probe {
+    if profile.socket.is_empty() {
+        let mut found = match discover(&profile) {
+            Ok(found) => found,
+            Err(error) => return Probe::Failed(error),
+        };
+        match found.len() {
+            0 => {
+                return Probe::Failed(format!(
+                    "No AiRC daemon was found for this user on {}. Start one there, or enter \
+                     its socket under Advanced.",
+                    profile.host
+                ));
+            }
+            1 => profile.socket = found.remove(0).socket,
+            _ => return Probe::Choose(found),
+        }
+    }
+    match identify(&profile) {
+        Ok(identity) => Probe::Identified {
+            socket: profile.socket,
+            identity,
+        },
+        Err(error) => Probe::Failed(error),
     }
 }
 
@@ -411,17 +479,57 @@ impl DaemonPane {
                         Some("Uses your SSH config, its trusted host keys, and your agent."),
                         true,
                     );
-                    field(
-                        ui,
-                        "Remote daemon socket",
-                        &mut form.profile.socket,
-                        Some(
-                            "The absolute path of daemon.sock in the remote state folder, \
-                             such as /home/you/.local/state/airc/daemon.sock.",
-                        ),
-                        true,
-                    );
                 });
+                egui::CollapsingHeader::new(RichText::new("Advanced").small().color(MUTED))
+                    .id_salt("ssh-advanced")
+                    .default_open(!form.profile.socket.is_empty())
+                    .show(ui, |ui| {
+                        ui.add_enabled_ui(!probing, |ui| {
+                            field(
+                                ui,
+                                "Remote daemon socket",
+                                &mut form.profile.socket,
+                                Some(
+                                    "Leave empty to use the daemon AiRC finds on the host. \
+                                     Otherwise the absolute path of daemon.sock in the \
+                                     remote state folder.",
+                                ),
+                                true,
+                            );
+                        });
+                    });
+                if !form.choices.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} daemons run for this user on {}. Choose one.",
+                            form.choices.len(),
+                            literal(&form.profile.host, false)
+                        ))
+                        .color(TEXT),
+                    );
+                    let mut chosen = None;
+                    egui::ScrollArea::vertical()
+                        .id_salt("ssh-choices")
+                        .max_height(160.0)
+                        .show(ui, |ui| {
+                            for (index, found) in form.choices.iter().enumerate() {
+                                let (health, detail) = match &found.identity {
+                                    Some(identity) => (
+                                        Health::Good,
+                                        format!("Running · {}", theme::short(identity)),
+                                    ),
+                                    None => (Health::Off, "Default state folder".to_owned()),
+                                };
+                                if look::menu_row(ui, health, &found.socket, &detail, false) {
+                                    chosen = Some(index);
+                                }
+                            }
+                        });
+                    if let Some(index) = chosen {
+                        form.profile.socket = form.choices[index].socket.clone();
+                        form.probe(ui.ctx());
+                    }
+                }
                 if let Some(error) = &form.error {
                     ui.label(RichText::new(literal(error, true)).color(ERROR));
                 }
@@ -473,6 +581,10 @@ impl DaemonPane {
                         );
                     });
                 });
+                ui.label(caption(format!(
+                    "Socket {}",
+                    literal(&form.profile.socket, false)
+                )));
                 ui.label(caption(
                     "AiRC saves this identity and refuses to connect if the daemon at this \
                      address ever has another one.",
@@ -549,6 +661,42 @@ fn grouped(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_daemon_found_is_used_and_several_are_offered() {
+        let profile = SshProfile {
+            name: "build".into(),
+            host: "build-01".into(),
+            ..SshProfile::default()
+        };
+        let at = |socket: &str| Found {
+            socket: socket.into(),
+            identity: None,
+        };
+        let identify = |profile: &SshProfile| Ok(format!("identity at {}", profile.socket));
+        assert!(matches!(
+            probe_with(profile.clone(), |_| Ok(vec![at("/a.sock")]), identify),
+            Probe::Identified { socket, identity }
+                if socket == "/a.sock" && identity == "identity at /a.sock"
+        ));
+        assert!(matches!(
+            probe_with(profile.clone(), |_| Ok(vec![at("/a.sock"), at("/b.sock")]), identify),
+            Probe::Choose(found) if found.len() == 2
+        ));
+        assert!(matches!(
+            probe_with(profile.clone(), |_| Ok(Vec::new()), identify),
+            Probe::Failed(reason) if reason.starts_with("No AiRC daemon was found")
+        ));
+        // A socket given is reached without looking for others.
+        let given = SshProfile {
+            socket: "/given.sock".into(),
+            ..profile
+        };
+        assert!(matches!(
+            probe_with(given, |_| panic!("no discovery"), identify),
+            Probe::Identified { socket, .. } if socket == "/given.sock"
+        ));
+    }
 
     #[test]
     fn a_key_is_shown_in_groups_of_four() {

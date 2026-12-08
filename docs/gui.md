@@ -463,9 +463,16 @@ across sections. Long lists and settings scroll inside the window.
   this daemon's own address is named under the field, and **Add peer**
   stays off. Adding saves the peer's direct routes and starts syncing.
 - On macOS and Linux, **Add SSH connection…** in the daemon menu takes two
-  steps. The first takes a name, an OpenSSH host alias or `user@host`, and
-  the absolute path of the remote `daemon.sock`. **Continue** reaches the
-  daemon over SSH and reads its identity. The second step shows that
+  steps. The first takes a name and an OpenSSH host alias or `user@host`.
+  **Continue** finds the remote user's daemons over SSH: the records of the
+  host's [local discovery](daemon.md#local-daemon-discovery) registry,
+  then a `daemon.sock` in the default state directories of macOS and of
+  other Unix systems. It runs `sh -s` on the host with a script that only
+  reads files, so `airc` need not be on the remote search path. One daemon
+  found is used; several are listed to choose from. A daemon in another
+  state directory that is not running is not found: enter the absolute
+  path of its `daemon.sock` under **Advanced**, which skips the search.
+  **Continue** then reaches the daemon and reads its identity. The second step shows that
   identity in groups of four characters: compare it with **Identity** on
   the remote daemon's **Status** before **Connect over SSH**. The identity
   is saved with the connection, and a later connection to a daemon with
