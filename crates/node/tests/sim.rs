@@ -32,6 +32,8 @@ mod format;
 mod keys;
 #[path = "sim/mailbox.rs"]
 mod mailbox;
+#[path = "sim/migration.rs"]
+mod migration;
 #[path = "sim/quorum.rs"]
 mod quorum;
 #[path = "sim/restart.rs"]

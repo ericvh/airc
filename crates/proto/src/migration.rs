@@ -12,6 +12,10 @@ use crate::{
     signing_input,
 };
 
+mod history;
+
+pub use history::{MigrationHead, MigrationHistory};
+
 const VERSION: u8 = 1;
 const POLICY_DOMAIN: &str = "airc/channel-migration-policy/v1";
 const VOTE_DOMAIN: &str = "airc/channel-migration-vote/v1";

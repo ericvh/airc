@@ -178,22 +178,51 @@ original pinned electorate. Each voting authority needs one current
 lock store. Restoring an older backup or copying the authority key to
 a separate writer bypasses that store's record of earlier votes.
 
-The offline caller authenticates the history and roster commitments
-before requesting a vote. Replica validation of those commitments and
-activation are planned. An unavailable quorum stalls the cutover.
+A replica can verify a candidate's source history before a caller asks
+the offline authority to vote. It can also verify the history together
+with a signed certificate. The offline authority still relies on a
+trusted caller to validate history and the successor roster. Replica
+roster validation and activation are planned. An unavailable quorum
+stalls the cutover.
 Distinct certified proposals for one source channel stop its advancement. [Quorum finality](coordination.md#finality)
 
 The certificate signs one proposal covering all of the following:
 
 - Source channel ID, the pinned policy ID, the previous cutover if any,
   and the ACL frontier that supplies roster and history evidence.
-- A source-suite commitment to the accepted author-log heads. The node
-  will authenticate their ancestry to determine accepted prefixes.
-  Author-supplied timestamps cannot resolve a dispute.
+- A source-suite commitment to exact author-log heads. Each included
+  author contributes one final sequence number and envelope ID. The
+  certified prefix starts at sequence zero and follows the signed
+  predecessor links. Author-supplied timestamps cannot resolve a dispute.
 - The successor channel's ID and bootstrap envelope version, and a
   successor-suite commitment to the approved roster. The roster will bind
   each owner's active keys, role, observer status, and history policy.
   Successor bootstrap and admission must agree with that roster.
+
+History evidence version 1 encodes the source channel and exact heads in
+canonical postcard order by author. The source suite hashes that versioned
+encoding under the airc/channel-migration-history/v1 domain. The evidence
+is limited to 16 MiB and 4,096 author heads. A direct cut allows at most
+its two participants. The signed certificate carries the commitment.
+[History evidence codec](../crates/proto/src/migration/history.rs)
+
+Every certified prefix must be held contiguously and stop before any
+known fork in that log. Causal parents, ACL references, and key epochs
+used by included envelopes must also be inside the cut. A group cut
+includes genesis. Its ACL frontier consists of the maximal ACL
+operations inside the cut. Later ACL operations fall outside that
+frontier. A direct cut has an empty ACL frontier and still
+includes any rekey it depends on.
+
+Previously verified headers survive local retention and can prove a
+prefix after ciphertext is pruned. A missing log position or dependency
+prevents verification until a replica has the corresponding evidence.
+Ordinary replication can admit a signed envelope before its optional
+causal parents arrive. A cut that includes such an envelope stalls if
+a parent is unavailable, so voters must wait for it or agree on a
+causally closed prefix. The signed proposal selects the cutoff.
+Membership effects within the cut, ciphertext recovery, and successor
+roster verification require separate checks.
 
 The detached certificate uses a version byte and canonical postcard
 encoding. Voters sign the proposal under `airc/channel-migration-vote/v1`.

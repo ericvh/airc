@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, btree_map::Entry};
 
 use airc_crypto::{Registry, SecretKey};
 use airc_proto::migration::{
-    MigrationCertificate, MigrationId, MigrationOwner, MigrationPolicy, MigrationPolicyId,
-    MigrationProposal, MigrationVote,
+    MigrationCertificate, MigrationHistory, MigrationId, MigrationOwner, MigrationPolicy,
+    MigrationPolicyId, MigrationProposal, MigrationVote,
 };
 use airc_proto::{ChannelId, Error as ProtocolError};
 use serde::{Deserialize, Serialize};
@@ -225,6 +225,40 @@ impl Node {
     ) -> crate::Result<MigrationId> {
         let policy = self.migrations.policy(&certificate.proposal().source)?;
         Ok(certificate.verify(&policy.id(&self.registry)?, policy, &self.registry)?)
+    }
+
+    /// Checks the authenticated certificate and its source history against
+    /// this replica. Successor roster validation is required before activation.
+    pub fn verify_migration_source(
+        &self,
+        certificate: &MigrationCertificate,
+        history: &MigrationHistory,
+    ) -> crate::Result<MigrationId> {
+        let id = self.verify_migration_certificate(certificate)?;
+        self.validate_migration_source(certificate.proposal(), history)?;
+        Ok(id)
+    }
+
+    /// Checks the source evidence for a candidate proposal before voting.
+    /// The caller authenticates the electorate and checks the successor roster
+    /// separately. History missing from this replica must be supplied first.
+    pub fn validate_migration_source(
+        &self,
+        proposal: &MigrationProposal,
+        history: &MigrationHistory,
+    ) -> crate::Result<()> {
+        if history.source() != &proposal.source
+            || history.commitment(&self.registry)? != proposal.history
+        {
+            return Err(
+                ProtocolError::Invalid("migration history does not match the proposal").into(),
+            );
+        }
+        let replica = self
+            .channels
+            .get(&proposal.source)
+            .ok_or(crate::Error::UnknownChannel)?;
+        Ok(replica.verify_migration_cut(history.heads(), &proposal.acl)?)
     }
 
     fn migration_vote_context(

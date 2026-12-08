@@ -6,9 +6,9 @@ The detached owner record format, verification, path resolution, journal
 persistence, retirement of peer bindings and fresh delegations, and
 configured daemon pairing are implemented. The protocol library verifies
 detached cutover certificates against a pinned policy. The offline
-authority persists its policy and vote locks. Replica validation of
-the committed cutover evidence, channel succession, and history-key
-recovery are planned.
+authority persists its policy and vote locks. The node checks certified
+source history against held log prefixes and ACL ancestry. Successor
+roster validation, channel succession, and history-key recovery are planned.
 
 ## Context
 

@@ -15,6 +15,7 @@ mod attachments;
 mod checkpoint;
 mod contracts;
 mod epochs;
+mod migration;
 mod quorum;
 mod replication;
 mod retention;

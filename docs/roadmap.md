@@ -41,8 +41,9 @@ of peer bindings and fresh delegations are implemented. Paired daemons
 can exchange signed histories on reconnect. Consensual group seat rotation
 is already available. Detached cutover certificates verify against a pinned
 electorate. The offline signer journals authenticated pins and one vote
-lock per owner and source. Legacy and direct policy bootstrap and replica
-validation of the history and roster still remain in step 3.
+lock per owner and source. Replicas check certified author-log prefixes,
+causal dependencies, and the ACL frontier at the cut. Legacy and direct
+policy bootstrap and successor roster validation remain in step 3.
 The [recovery design](identity-recovery.md) specifies which authority can
 recover an owner, certify a cutover, and deliver history keys.
 [Recovery decision](adr/0028-owner-key-recovery.md)

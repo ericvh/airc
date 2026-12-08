@@ -3,8 +3,8 @@
 use airc_crypto::suites::{Classic, PostQuantum};
 use airc_crypto::{Digest, PublicKey, Registry, SecretKey, SeededEntropy, SuiteId};
 use airc_proto::migration::{
-    MigrationCertificate, MigrationId, MigrationOwner, MigrationPolicy, MigrationProposal,
-    MigrationVote, MigrationVoter,
+    MigrationCertificate, MigrationHead, MigrationHistory, MigrationId, MigrationOwner,
+    MigrationPolicy, MigrationProposal, MigrationVote, MigrationVoter,
 };
 use airc_proto::{ChannelId, MsgId, PROTOCOL_VERSION};
 
@@ -297,4 +297,74 @@ fn decoding_internal_fields_does_not_bypass_portable_vote_order() {
     let fields = encode(&(&f.proposal, &votes)).unwrap();
     let certificate: MigrationCertificate = decode_strict(&fields).unwrap();
     assert!(certificate.to_bytes().is_err());
+}
+
+#[test]
+fn migration_history_commits_to_a_canonical_source_and_exact_heads() {
+    let f = Cutover::group();
+    let source = f.proposal.source.clone();
+    let a = MigrationHead {
+        author: legacy_key(&f.voters[0]).clone(),
+        seq: 1,
+        id: MsgId(digest(&f.registry, Classic::ID, b"first head")),
+    };
+    let b = MigrationHead {
+        author: legacy_key(&f.voters[1]).clone(),
+        seq: 0,
+        id: MsgId(digest(&f.registry, Classic::ID, b"second head")),
+    };
+    let mut heads = vec![a.clone(), b];
+    heads.sort_unstable_by(|a, b| a.author.cmp(&b.author));
+    let history = MigrationHistory::new(source.clone(), heads.clone(), &f.registry).unwrap();
+    let canonical = history.to_bytes().unwrap();
+    let suite = f.registry.get(source.suite()).unwrap();
+    let framed = airc_proto::signing_input("airc/channel-migration-history/v1", &canonical);
+    assert_eq!(
+        history.commitment(&f.registry).unwrap(),
+        suite.hash(&[&framed])
+    );
+    assert_eq!(
+        canonical,
+        airc_proto::encode(&(1u8, &source, &heads)).unwrap()
+    );
+    assert_eq!(
+        MigrationHistory::from_bytes(&canonical, &f.registry).unwrap(),
+        history
+    );
+    heads.reverse();
+    assert_eq!(
+        MigrationHistory::new(source.clone(), heads.clone(), &f.registry).unwrap(),
+        history,
+    );
+    let unsorted = airc_proto::encode(&(1u8, &source, &heads)).unwrap();
+    assert!(MigrationHistory::from_bytes(&unsorted, &f.registry).is_err());
+    assert!(MigrationHistory::new(source.clone(), vec![a.clone(), a], &f.registry).is_err());
+
+    let mut moved = history.heads().to_vec();
+    moved[0].seq += 1;
+    let different_head = MigrationHistory::new(source.clone(), moved, &f.registry).unwrap();
+    let other_source = ChannelId::Group(digest(&f.registry, Classic::ID, b"other source"));
+    let different_source = MigrationHistory::new(other_source, heads, &f.registry).unwrap();
+    assert_ne!(
+        history.commitment(&f.registry).unwrap(),
+        different_head.commitment(&f.registry).unwrap()
+    );
+    assert_ne!(
+        history.commitment(&f.registry).unwrap(),
+        different_source.commitment(&f.registry).unwrap()
+    );
+
+    let oversized_header = airc_proto::encode(&(
+        1u8,
+        source,
+        airc_proto::limits::MAX_MIGRATION_HISTORY_HEADS + 1,
+    ))
+    .unwrap();
+    assert!(matches!(
+        MigrationHistory::from_bytes(&oversized_header, &f.registry),
+        Err(airc_proto::Error::TooLarge { .. })
+    ));
+    let mut trailing = canonical;
+    trailing.push(0);
+    assert!(MigrationHistory::from_bytes(&trailing, &f.registry).is_err());
 }
