@@ -43,6 +43,29 @@ pub struct Member {
 }
 
 impl Member {
+    /// A member admitted by operation `by` with its own keys and no
+    /// earlier identities.
+    fn admitted(by: &MsgId, kem_key: &KemPublicKey, owner: PublicKey, role: Role) -> Self {
+        Self {
+            role,
+            history: HistoryAccess::Full,
+            kem_key: kem_key.clone(),
+            owner,
+            permanent: false,
+            kind: None,
+            issuer: None,
+            expires_ms: None,
+            admitted_by: by.clone(),
+            role_by: by.clone(),
+            prior_identities: BTreeSet::new(),
+        }
+    }
+
+    /// Whether this member is a sub-identity that `issuer` delegated.
+    pub fn issued_by(&self, issuer: &PublicKey) -> bool {
+        self.issuer.as_ref() == Some(issuer)
+    }
+
     pub(crate) fn reads_epoch(
         &self,
         identity: &PublicKey,
@@ -145,6 +168,19 @@ pub(crate) struct Resolution {
 }
 
 impl Resolution {
+    /// Removes `subject` by operation `by`, keeping its role as former
+    /// member, and cuts its log after `through`.
+    fn remove(&mut self, subject: &PublicKey, by: &MsgId, through: Option<u64>) {
+        if let Some(member) = self.members.remove(subject) {
+            self.former
+                .insert(subject.clone(), (by.clone(), member.role));
+        }
+        self.cutoffs
+            .entry(subject.clone())
+            .or_default()
+            .push((by.clone(), through));
+    }
+
     pub(crate) fn role_limit(
         &self,
         author: &PublicKey,
@@ -232,7 +268,7 @@ impl Resolution {
         role: Role,
     ) -> impl Iterator<Item = &'a PublicKey> {
         self.members.iter().filter_map(move |(identity, member)| {
-            (member.issuer.as_ref() == Some(subject) && member.role > role).then_some(identity)
+            (member.issued_by(subject) && member.role > role).then_some(identity)
         })
     }
 
@@ -255,12 +291,12 @@ impl Resolution {
             return false;
         }
         if let Some(held) = self.members.get(subject) {
-            return held.issuer.as_ref() == Some(author);
+            return held.issued_by(author);
         }
         let live = self
             .members
             .values()
-            .filter(|member| member.issuer.as_ref() == Some(author))
+            .filter(|member| member.issued_by(author))
             .count();
         live < usize::from(self.max_subs)
     }
@@ -510,6 +546,27 @@ impl AclGraph {
         order
     }
 
+    /// Operations among `applied` written past the cutoff that `cutoff`
+    /// gives their author: `Some(None)` cuts every operation of the author,
+    /// `Some(Some(seq))` those after `seq`. They were placed earlier only by
+    /// tie-break.
+    fn past_cutoffs(
+        &self,
+        applied: &[&MsgId],
+        historical: bool,
+        cutoff: impl Fn(&PublicKey) -> Option<Option<u64>>,
+    ) -> Vec<MsgId> {
+        applied
+            .iter()
+            .filter(|earlier| {
+                let other = self.operation(earlier, historical);
+                cutoff(&other.author)
+                    .is_some_and(|through| through.is_none_or(|seq| other.seq > seq))
+            })
+            .map(|earlier| (*earlier).clone())
+            .collect()
+    }
+
     fn resolve(&self, set: &BTreeSet<MsgId>, historical: bool) -> Resolution {
         let order = self.linearize(set, historical);
         let mut banned: BTreeSet<MsgId> = BTreeSet::new();
@@ -568,34 +625,17 @@ impl AclGraph {
                         state.members.insert(
                             entry.author.clone(),
                             Member {
-                                role: Role::Admin,
-                                history: HistoryAccess::Full,
-                                kem_key: creator_kem.clone(),
-                                owner: owner.clone(),
                                 permanent: true,
                                 kind: *kind,
-                                issuer: None,
-                                expires_ms: None,
-                                admitted_by: id.clone(),
-                                role_by: id.clone(),
-                                prior_identities: BTreeSet::new(),
+                                ..Member::admitted(id, creator_kem, owner.clone(), Role::Admin)
                             },
                         );
                         for (observer, kem_key) in observers {
                             state.members.insert(
                                 observer.clone(),
                                 Member {
-                                    role: Role::Reader,
-                                    history: HistoryAccess::Full,
-                                    kem_key: kem_key.clone(),
-                                    owner: observer.clone(),
                                     permanent: true,
-                                    kind: None,
-                                    issuer: None,
-                                    expires_ms: None,
-                                    admitted_by: id.clone(),
-                                    role_by: id.clone(),
-                                    prior_identities: BTreeSet::new(),
+                                    ..Member::admitted(id, kem_key, observer.clone(), Role::Reader)
                                 },
                             );
                         }
@@ -669,17 +709,11 @@ impl AclGraph {
                                 state.members.insert(
                                     subject.clone(),
                                     Member {
-                                        role: *granted,
                                         history: *history,
-                                        kem_key: kem_key.clone(),
-                                        owner,
-                                        permanent: false,
                                         kind: *kind,
                                         issuer: sub.as_ref().map(|(issuer, _)| issuer.clone()),
                                         expires_ms: sub.as_ref().map(|(_, end)| *end),
-                                        admitted_by: id.clone(),
-                                        role_by: id.clone(),
-                                        prior_identities: BTreeSet::new(),
+                                        ..Member::admitted(id, kem_key, owner, *granted)
                                     },
                                 );
                             }
@@ -716,16 +750,9 @@ impl AclGraph {
                                 (helper.clone(), through)
                             }))
                             .collect();
-                        let late: Vec<_> = applied
-                            .iter()
-                            .filter(|earlier| {
-                                let other = self.operation(earlier, historical);
-                                cutoffs.get(&other.author).is_some_and(|through| {
-                                    through.is_none_or(|seq| other.seq > seq)
-                                })
-                            })
-                            .map(|earlier| (*earlier).clone())
-                            .collect();
+                        let late = self.past_cutoffs(&applied, historical, |author| {
+                            cutoffs.get(author).copied()
+                        });
                         if !late.is_empty() {
                             banned.extend(late);
                             continue 'pass;
@@ -830,29 +857,15 @@ impl AclGraph {
                 if let Some((subject, through)) = removal {
                     // Operations the subject wrote past the cutoff were placed
                     // earlier only by tie-break. Void them and start over.
-                    let late: Vec<MsgId> = applied
-                        .iter()
-                        .filter(|earlier| {
-                            let other = self.operation(earlier, historical);
-                            other.author == *subject && through.is_none_or(|t| other.seq > t)
-                        })
-                        .map(|earlier| (*earlier).clone())
-                        .collect();
+                    let late = self.past_cutoffs(&applied, historical, |author| {
+                        (author == subject).then_some(through)
+                    });
                     if !late.is_empty() {
                         banned.extend(late);
                         continue 'pass;
                     }
                     state.changes.insert(id.clone());
-                    if let Some(member) = state.members.remove(subject) {
-                        state
-                            .former
-                            .insert(subject.clone(), (id.clone(), member.role));
-                    }
-                    state
-                        .cutoffs
-                        .entry(subject.clone())
-                        .or_default()
-                        .push((id.clone(), through));
+                    state.remove(subject, id, through);
                     // The sub-identities of a removed member go with it. One
                     // the removal does not list keeps no entry that does not
                     // acknowledge the removal.
@@ -863,7 +876,7 @@ impl AclGraph {
                     let subs: Vec<PublicKey> = state
                         .members
                         .iter()
-                        .filter(|(_, member)| member.issuer.as_ref() == Some(subject))
+                        .filter(|(_, member)| member.issued_by(subject))
                         .map(|(identity, _)| identity.clone())
                         .collect();
                     for sub in subs {
@@ -871,14 +884,7 @@ impl AclGraph {
                             .iter()
                             .find(|(identity, _)| *identity == sub)
                             .and_then(|(_, through)| *through);
-                        if let Some(member) = state.members.remove(&sub) {
-                            state.former.insert(sub.clone(), (id.clone(), member.role));
-                        }
-                        state
-                            .cutoffs
-                            .entry(sub)
-                            .or_default()
-                            .push((id.clone(), through));
+                        state.remove(&sub, id, through);
                     }
                 }
                 state.valid.insert(id.clone());

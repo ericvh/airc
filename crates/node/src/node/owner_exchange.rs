@@ -2,16 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use airc_net::{Datagram, PeerId};
+use airc_net::PeerId;
 use airc_proto::limits;
 use airc_proto::owner::{OwnerExchange, OwnerId, OwnerRecordId};
 
 use super::Node;
+use super::exchange::{PULL_TIMEOUT_MS, RateWindow};
 use crate::OwnerResolution;
 
 const RESPONSES_PER_SYNC: u8 = 8;
-const SHARE_WINDOW_MS: u64 = 1_000;
-const PULL_TIMEOUT_MS: u64 = 60_000;
 const MAX_BUFFERED_BYTES: usize = 2 * limits::MAX_OWNER_TRANSFER_BYTES;
 
 #[derive(Default)]
@@ -61,8 +60,7 @@ impl Watch {
 #[derive(Default)]
 struct Share {
     owners: BTreeSet<OwnerId>,
-    window_ms: u64,
-    responses: u8,
+    answers: RateWindow,
 }
 
 impl Exchanges {
@@ -86,15 +84,7 @@ impl Exchanges {
         else {
             return false;
         };
-        if now_ms.saturating_sub(share.window_ms) >= SHARE_WINDOW_MS {
-            share.window_ms = now_ms;
-            share.responses = 0;
-        }
-        if share.responses >= RESPONSES_PER_SYNC {
-            return false;
-        }
-        share.responses += 1;
-        true
+        share.answers.allow(now_ms, RESPONSES_PER_SYNC)
     }
 
     fn buffered_bytes(&self) -> usize {
@@ -188,6 +178,7 @@ impl Node {
         };
         let owners: Vec<_> = watches.owners.keys().cloned().collect();
         let count = owners.len().min(usize::from(RESPONSES_PER_SYNC));
+        let mut frames = Vec::with_capacity(count);
         for owner in owners.iter().cycle().skip(watches.next).take(count) {
             let watch = watches.owners.get_mut(owner).expect("watch is registered");
             let bytes = watch
@@ -197,23 +188,18 @@ impl Node {
                 watch.last_progress_ms = now_ms;
             }
             watch.remaining = RESPONSES_PER_SYNC;
-            self.outbox.push(Datagram {
-                from: self.peer.clone(),
-                to: peer.clone(),
-                bytes,
-            });
+            frames.push(bytes);
         }
         watches.next = (watches.next + count) % owners.len();
+        for bytes in frames {
+            self.send_bytes(peer, bytes);
+        }
         Ok(())
     }
 
     fn send_owner_frame(&mut self, peer: &PeerId, frame: OwnerExchange) {
         if let Ok(bytes) = frame.to_bytes() {
-            self.outbox.push(Datagram {
-                from: self.peer.clone(),
-                to: peer.clone(),
-                bytes,
-            });
+            self.send_bytes(peer, bytes);
         }
     }
 

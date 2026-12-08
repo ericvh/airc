@@ -64,8 +64,8 @@ impl Channel {
     /// This avoids transferring ciphertext a peer cannot open. It is not
     /// access control; the keys are.
     pub fn sent_to(&mut self, identity: &PublicKey, id: &MsgId) -> bool {
-        if let Some((a, b)) = &self.direct {
-            return identity == a || identity == b;
+        if let Some(party) = self.direct_party(identity) {
+            return party;
         }
         let current = self.acl.current();
         let Some(entry) = self.entries.get(id) else {

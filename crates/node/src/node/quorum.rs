@@ -6,6 +6,7 @@ use airc_proto::{
     QuorumOp, QuorumRequest, QuorumStatement, Role, Signed,
 };
 
+use super::authoring::derived_idem;
 use super::{Error, Node};
 use crate::QuorumState;
 use crate::channel::Reject;
@@ -442,18 +443,16 @@ impl Node {
             {
                 continue;
             }
-            let mut bytes = [0; 16];
             let Ok(encoded) = airc_proto::encode(&(&lease.grant, lease.deadline_ms)) else {
                 continue;
             };
-            let Ok(suite) = registry.get(channel.suite()) else {
+            let Ok(idem) = derived_idem(
+                &registry,
+                channel.suite(),
+                &[b"airc/quorum-auto-renew/v1".as_slice(), &encoded],
+            ) else {
                 continue;
             };
-            let hash = suite.hash(&[b"airc/quorum-auto-renew/v1", &encoded]);
-            let Some(prefix) = hash.bytes.get(..16) else {
-                continue;
-            };
-            bytes.copy_from_slice(prefix);
             let _ = self.request_quorum_lease(
                 me,
                 channel,
@@ -462,7 +461,7 @@ impl Node {
                     request: QuorumRequest::Renew(lease.grant.clone()),
                     auto_renew: false,
                 },
-                IdemKey(bytes),
+                idem,
                 now_ms,
             );
         }

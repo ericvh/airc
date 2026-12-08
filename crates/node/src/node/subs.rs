@@ -163,7 +163,7 @@ impl Node {
         }
         let live = members
             .values()
-            .filter(|member| member.issuer.as_ref() == Some(me))
+            .filter(|member| member.issued_by(me))
             .count();
         if live >= limit {
             return Err(Error::SubLimit(
@@ -219,7 +219,7 @@ impl Node {
         let members = self.members(channel)?;
         let member = members
             .get(subject)
-            .filter(|member| member.issuer.as_ref() == Some(me))
+            .filter(|member| member.issued_by(me))
             .ok_or(Error::SubLimit("not a sub-identity of this member"))?;
         let kind = member.kind.unwrap_or(ParticipantKind::Agent);
         let (role, kem_key) = (member.role, member.kem_key.clone());
@@ -274,7 +274,7 @@ impl Node {
         let members = replica.members_at(auth);
         Ok(members
             .iter()
-            .filter(|(_, member)| member.issuer.as_ref() == Some(subject))
+            .filter(|(_, member)| member.issued_by(subject))
             .map(|(identity, _)| Dependent {
                 identity: identity.clone(),
                 through_seq: replica.last_seq(identity).map(|(seq, _)| seq),
@@ -300,7 +300,7 @@ impl Node {
         let subs: Vec<PublicKey> = self
             .members(channel)?
             .into_iter()
-            .filter(|(_, member)| member.issuer.as_ref() == Some(me))
+            .filter(|(_, member)| member.issued_by(me))
             .map(|(identity, _)| identity)
             .collect();
         for sub in subs {

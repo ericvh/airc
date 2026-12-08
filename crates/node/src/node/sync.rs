@@ -27,6 +27,18 @@ pub(super) fn live_signers(
         .filter_map(move |(key, expires)| (now_ms < *expires).then_some(key))
 }
 
+/// The identities `peer` holds live bindings for at `now_ms`.
+pub(super) fn peer_signers<'a>(
+    peers: &'a BTreeMap<PeerId, BTreeMap<PublicKey, u64>>,
+    peer: &PeerId,
+    now_ms: u64,
+) -> impl Iterator<Item = &'a PublicKey> {
+    peers
+        .get(peer)
+        .into_iter()
+        .flat_map(move |bindings| live_signers(bindings, now_ms))
+}
+
 fn envelope_batches(envelopes: Vec<Signed<Envelope>>) -> Vec<Wire> {
     let mut frames = Vec::new();
     let mut batch = Vec::new();
@@ -195,13 +207,7 @@ impl Node {
                     .or_insert(binding.not_after_ms);
             }
         }
-        let identities: BTreeSet<_> = self
-            .peers
-            .get(from)
-            .into_iter()
-            .flat_map(|bindings| live_signers(bindings, now_ms))
-            .cloned()
-            .collect();
+        let identities: BTreeSet<_> = peer_signers(&self.peers, from, now_ms).cloned().collect();
         let mut out = Vec::new();
         // A peer that has not yet opened a direct channel cannot summarize it.
         let mut unopened: Vec<Summary> = Vec::new();
@@ -441,7 +447,7 @@ impl Node {
             }
             bindings.extend(local.binding.as_ref().map(|(_, signed)| signed.clone()));
         }
-        let identities = self.peers.get(peer);
+        let peers = &self.peers;
         let mailbox_scope = self.mailbox_scope.as_ref();
         let pages: Vec<_> = self
             .channels
@@ -449,11 +455,7 @@ impl Node {
             .filter(|(channel, _)| mailbox_scope.is_none_or(|scope| scope.contains(*channel)))
             .filter_map(|(channel, replica)| {
                 ((replica.awaiting_genesis() && (!self.mailbox || !reply))
-                    || replica.shared_with(
-                        identities
-                            .into_iter()
-                            .flat_map(|bindings| live_signers(bindings, now_ms)),
-                    )
+                    || replica.shared_with(peer_signers(peers, peer, now_ms))
                     || replica.mailbox_access(self.transport, &peer.0) != MailboxAccess::None)
                     .then(|| {
                         let subscriptions = self
@@ -515,11 +517,16 @@ impl Node {
     }
 
     pub(super) fn emit(&mut self, to: &PeerId, wire: &Wire) -> crate::Result<()> {
+        self.send_bytes(to, wire.to_bytes()?);
+        Ok(())
+    }
+
+    /// Queues a datagram from this endpoint to `to`.
+    pub(super) fn send_bytes(&mut self, to: &PeerId, bytes: Vec<u8>) {
         self.outbox.push(Datagram {
             from: self.peer.clone(),
             to: to.clone(),
-            bytes: wire.to_bytes()?,
+            bytes,
         });
-        Ok(())
     }
 }

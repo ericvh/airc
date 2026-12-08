@@ -115,16 +115,11 @@ impl Node {
         if let Some(sub) = sub {
             self.subchannel(me, channel, sub)?;
         }
-        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let reader = local.reader(me);
-        let replica = self
-            .channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?;
+        let (reader, replica, registry) = self.reading(me, channel)?;
         let mut out = Vec::new();
         for id in messages {
-            if replica.visible_parent(&reader, sub, id, &self.registry) {
-                out.push(replica.activity(&reader, sub, id, &self.registry));
+            if replica.visible_parent(&reader, sub, id, registry) {
+                out.push(replica.activity(&reader, sub, id, registry));
             }
         }
         Ok(out)
@@ -137,31 +132,18 @@ impl Node {
         channel: &ChannelId,
         author: &PublicKey,
     ) -> crate::Result<Option<Card>> {
-        let reader = self
-            .locals
-            .get(me)
-            .ok_or(Error::UnknownIdentity)?
-            .reader(me);
-        let replica = self
-            .channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?;
-        Ok(replica.latest_card(reader, author, &self.registry))
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        Ok(replica.latest_card(reader, author, registry))
     }
 
     /// The latest status entry of each author in a channel, by the author's
     /// log. Status entries are left out of ordinary reads.
     pub fn statuses(&mut self, me: &PublicKey, channel: &ChannelId) -> crate::Result<Vec<Item>> {
-        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let replica = self
-            .channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?;
-        let reader = local.reader(me);
+        let (reader, replica, registry) = self.reading(me, channel)?;
         Ok(replica
-            .statuses(me, &self.registry)
+            .statuses(me, registry)
             .into_iter()
-            .map(|entry| Self::read_item(replica, &reader, &self.registry, entry))
+            .map(|entry| Self::read_item(replica, &reader, registry, entry))
             .collect())
     }
 
@@ -181,14 +163,9 @@ impl Node {
         let Some((sub, _)) = self.message_position(me, channel, message)? else {
             return Ok(None);
         };
-        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let reader = local.reader(me);
-        let replica = self
-            .channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?;
-        let root = replica.root(&reader, sub.as_ref(), message, &self.registry);
-        let watched = replica.watching(&reader, sub.as_ref(), &root, None, &self.registry);
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        let root = replica.root(&reader, sub.as_ref(), message, registry);
+        let watched = replica.watching(&reader, sub.as_ref(), &root, None, registry);
         Ok(Some(ThreadWatch {
             choice: replica.watch_choice(me, &root),
             root,
@@ -264,17 +241,12 @@ impl Node {
         let Some((sub, position)) = self.message_position(me, channel, message)? else {
             return Ok(None);
         };
-        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let reader = local.reader(me);
-        let replica = self
-            .channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?;
-        let root = replica.root(&reader, sub.as_ref(), message, &self.registry);
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        let root = replica.root(&reader, sub.as_ref(), message, registry);
         let Some((_, root_position)) = replica.stream_position(me, &root) else {
             return Ok(None);
         };
-        let positions = replica.reply_positions(&reader, sub.as_ref(), &root, &self.registry);
+        let positions = replica.reply_positions(&reader, sub.as_ref(), &root, registry);
         let (start, end) = if let Some(after) = after {
             let from = positions.partition_point(|(index, _)| (*index as u64 + 1) <= after);
             (from, from.saturating_add(limit).min(positions.len()))
@@ -291,10 +263,10 @@ impl Node {
         };
         let indexes = std::iter::once(root_position as usize - 1)
             .chain(positions[start..end].iter().map(|(index, _)| *index));
-        let entries = replica.positioned_thread(reader, sub.as_ref(), indexes, &self.registry);
+        let entries = replica.positioned_thread(reader, sub.as_ref(), indexes, registry);
         let mut entries = entries
             .into_iter()
-            .map(|entry| Self::read_item(replica, &reader, &self.registry, entry));
+            .map(|entry| Self::read_item(replica, &reader, registry, entry));
         let Some(root) = entries.next().filter(|item| item.id == root) else {
             return Ok(None);
         };

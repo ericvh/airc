@@ -70,9 +70,7 @@ impl Node {
             }
             let dependents = members
                 .iter()
-                .filter(|(_, helper)| {
-                    helper.issuer.as_ref() == Some(update.subject) && helper.role > update.role
-                })
+                .filter(|(_, helper)| helper.issued_by(update.subject) && helper.role > update.role)
                 .map(|(identity, _)| Dependent {
                     identity: identity.clone(),
                     through_seq: replica.last_seq(identity).map(|(seq, _)| seq),

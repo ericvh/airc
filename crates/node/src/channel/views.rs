@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{Body, Envelope, MsgId, ParticipantKind, Role, Slot, Verified, verify_chain};
+use airc_proto::{Body, Envelope, MsgId, ParticipantKind, Role, Verified, verify_chain};
 
 use super::{Channel, Locals, View};
 
@@ -182,11 +182,7 @@ impl Channel {
         if let Some(body) = self.opened.get(id) {
             return Some(body.clone());
         }
-        let slot = Slot {
-            channel: &self.id,
-            author: &envelope.author,
-            seq: envelope.seq,
-        };
+        let slot = envelope.slot();
         let body = sealed.open(slot, keys, registry).ok()?;
         if !self.valid_decrypted(envelope, &body, registry) {
             return None;
@@ -296,11 +292,7 @@ impl Channel {
         let body = match &envelope.body {
             Body::Sealed(sealed) => {
                 let keys = self.keyring.get(reader.identity)?.get(&sealed.epoch)?;
-                let slot = Slot {
-                    channel: &self.id,
-                    author: &envelope.author,
-                    seq: envelope.seq,
-                };
+                let slot = envelope.slot();
                 sealed.open(slot, keys, registry).ok()?
             }
             _ => self.body_for(reader.identity, &id, registry)?,

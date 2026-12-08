@@ -11,14 +11,17 @@
 //! key only once it opens a held source envelope of that epoch, so that a
 //! wrong key cannot take the place of the right one.
 
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
 use airc_proto::migration::{MigrationId, MigrationOwner};
-use airc_proto::{Body, Chain, ChannelId, EpochKeys, IdemKey, KeyBundle, MsgId, Slot, Wrap};
+use airc_proto::{Body, Chain, ChannelId, EpochKeys, IdemKey, KeyBundle, MsgId, Wrap};
 
 use super::Node;
 use super::authoring::DraftKind;
+use super::authoring::derived_idem;
+use super::succession::CutoverParts;
 
 /// Most epochs one delivery carries.
 const MAX_EPOCHS_PER_DELIVERY: usize = 64;
@@ -58,20 +61,15 @@ impl Node {
         recipient: &PublicKey,
         now_ms: u64,
     ) -> crate::Result<Vec<MsgId>> {
-        let (migration, roster, frontier) = self
-            .cutovers
-            .parts(source)
-            .ok_or_else(|| self.closed_channel(source))?;
-        let (migration, successor) = (migration.clone(), roster.successor().clone());
-        let seat = roster
-            .seats()
-            .iter()
-            .find(|seat| seat.identity == *recipient)
-            .cloned()
-            .ok_or(airc_proto::Error::Invalid(
-                "the recipient holds no seat of the successor",
-            ))?;
-        let frontier = frontier.to_vec();
+        let CutoverParts {
+            id: migration,
+            roster,
+            frontier,
+        } = self.cutover_parts(source)?;
+        let successor = roster.successor().clone();
+        let seat = roster.seated(recipient).ok_or(airc_proto::Error::Invalid(
+            "the recipient holds no seat of the successor",
+        ))?;
         let entitlement = self.entitlement(source, &frontier, &seat.owner)?;
         let held = self
             .channels
@@ -121,19 +119,11 @@ impl Node {
         me: &PublicKey,
         source: &ChannelId,
     ) -> crate::Result<Vec<MsgId>> {
-        let (_, roster, frontier) = self
-            .cutovers
-            .parts(source)
-            .ok_or_else(|| self.closed_channel(source))?;
-        let Some(owner) = roster
-            .seats()
-            .iter()
-            .find(|seat| seat.identity == *me)
-            .map(|seat| seat.owner.clone())
-        else {
+        let parts = self.cutover_parts(source)?;
+        let Some(owner) = parts.roster.seated(me).map(|seat| seat.owner.clone()) else {
             return Ok(Vec::new());
         };
-        let frontier = frontier.to_vec();
+        let frontier = parts.frontier;
         let entitlement = self.entitlement(source, &frontier, &owner)?;
         let replica = self
             .channels
@@ -161,8 +151,8 @@ impl Node {
     /// deliveries they may be, or in its source, whose envelopes can
     /// check keys delivered before.
     pub(super) fn absorb_history_around(&mut self, channel: &ChannelId) {
-        let successor = match self.cutovers.parts(channel) {
-            Some((_, roster, _)) => roster.successor().clone(),
+        let successor = match self.cutovers.undisputed(channel) {
+            Some(parts) => parts.roster.successor().clone(),
             None => channel.clone(),
         };
         self.absorb_history(&successor);
@@ -175,10 +165,14 @@ impl Node {
         let Some(source) = self.cutovers.predecessor(successor).cloned() else {
             return;
         };
-        let Some((migration, roster, frontier)) = self.cutovers.parts(&source) else {
+        let Some(CutoverParts {
+            id: migration,
+            roster,
+            frontier,
+        }) = self.cutovers.undisputed(&source).cloned()
+        else {
             return;
         };
-        let (migration, roster, frontier) = (migration.clone(), roster.clone(), frontier.to_vec());
         let locals: Vec<PublicKey> = self.locals.keys().cloned().collect();
         let registry = self.registry.clone();
         let Some(replica) = self.channels.get_mut(successor) else {
@@ -208,30 +202,26 @@ impl Node {
                 }
             }
         }
+        let mut entitlements: BTreeMap<MigrationOwner, Entitlement> = BTreeMap::new();
         for (id, local, envelope, wrap) in deliveries {
             let Some(secret) = self.kem_secrets.get(&local) else {
                 continue;
             };
-            let slot = Slot {
-                channel: successor,
-                author: &envelope.author,
-                seq: envelope.seq,
-            };
+            let slot = envelope.slot();
             let Ok(bundle) = wrap.open(slot, secret, &self.registry) else {
                 self.history_absorbed.insert(id);
                 continue;
             };
-            let Some(owner) = roster
-                .seats()
-                .iter()
-                .find(|seat| seat.identity == local)
-                .map(|seat| seat.owner.clone())
-            else {
+            let Some(owner) = roster.seated(&local).map(|seat| seat.owner.clone()) else {
                 self.history_absorbed.insert(id);
                 continue;
             };
-            let Ok(entitlement) = self.entitlement(&source, &frontier, &owner) else {
-                continue;
+            let entitlement = match entitlements.entry(owner) {
+                Entry::Occupied(held) => held.into_mut(),
+                Entry::Vacant(slot) => match self.entitlement(&source, &frontier, slot.key()) {
+                    Ok(entitlement) => slot.insert(entitlement),
+                    Err(_) => continue,
+                },
             };
             let Some(replica) = self.channels.get_mut(&source) else {
                 continue;
@@ -256,6 +246,15 @@ impl Node {
                 self.history_absorbed.insert(id);
             }
         }
+    }
+
+    /// The parts of `source`'s undisputed applied cutover, or the refusal
+    /// of a write to it.
+    fn cutover_parts(&self, source: &ChannelId) -> crate::Result<CutoverParts> {
+        self.cutovers
+            .undisputed(source)
+            .cloned()
+            .ok_or_else(|| self.closed_channel(source))
     }
 
     fn entitlement(
@@ -305,7 +304,6 @@ impl Node {
         recipient: &PublicKey,
         chunk: &[(MsgId, EpochKeys)],
     ) -> crate::Result<IdemKey> {
-        let suite = self.registry.get(migration.0.suite)?;
         let mut parts: Vec<&[u8]> = vec![
             b"airc/history-delivery/v1",
             &migration.0.bytes,
@@ -315,10 +313,7 @@ impl Node {
             parts.push(&epoch.0.bytes);
             parts.push(if keys.content.is_some() { b"c" } else { b"-" });
         }
-        let digest = suite.hash(&parts);
-        let mut key = [0u8; 16];
-        key.copy_from_slice(&digest.bytes[..16]);
-        Ok(IdemKey(key))
+        derived_idem(&self.registry, migration.0.suite, &parts)
     }
 }
 

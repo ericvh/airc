@@ -44,6 +44,22 @@ impl Recipient {
 }
 
 /// Every member as a recipient of a new epoch only.
+/// The local operator or admin that answers for `members`, and whether it
+/// is the first by key order, which acts without waiting.
+fn local_responder<T>(
+    members: &BTreeMap<PublicKey, Member>,
+    locals: &BTreeMap<PublicKey, T>,
+) -> Option<(PublicKey, bool)> {
+    let mut responders = members
+        .iter()
+        .filter(|(_, member)| member.role >= Role::Operator)
+        .map(|(identity, _)| identity)
+        .peekable();
+    let first = responders.peek().copied().cloned();
+    let me = responders.find(|responder| locals.contains_key(*responder))?;
+    Some((me.clone(), first.as_ref() == Some(me)))
+}
+
 pub(super) fn recipients_of(members: &BTreeMap<PublicKey, Member>) -> Vec<Recipient> {
     members
         .iter()
@@ -86,20 +102,13 @@ impl Node {
             Some(key) => key.clone(),
             None => self.kem_of(to).ok_or(Error::UnconfirmedKey)?,
         };
-        let draft = self.draft(me, channel, DraftKind::Next)?;
         let recipients = vec![
             Recipient::new(me.clone(), self.kem_key(me)?),
             Recipient::new(to.clone(), to_kem),
         ];
-        let keys = self.key_update(draft.slot(me, channel), KeyUpdateKind::NewEpoch, recipients)?;
-        self.commit(
-            me,
-            channel,
-            draft,
-            Body::Acl(AclOp::Rekey(keys)),
-            None,
-            now_ms,
-        )?;
+        self.write_rekey(me, channel, KeyUpdateKind::NewEpoch, now_ms, |_, _| {
+            Ok(recipients)
+        })?;
         Ok(())
     }
 
@@ -115,18 +124,13 @@ impl Node {
         now_ms: u64,
     ) -> crate::Result<()> {
         for chunk in keys.chunks(KEYS_PER_ENTRY) {
-            let draft = self.draft(me, channel, DraftKind::Next)?;
             let recipient = Recipient {
                 earlier: chunk.to_vec(),
                 ..Recipient::new(to.clone(), kem_key.clone())
             };
-            let update = self.key_update(
-                draft.slot(me, channel),
-                KeyUpdateKind::EarlierOnly,
-                vec![recipient],
-            )?;
-            let body = Body::Acl(AclOp::Rekey(update));
-            self.commit(me, channel, draft, body, None, now_ms)?;
+            self.write_rekey(me, channel, KeyUpdateKind::EarlierOnly, now_ms, |_, _| {
+                Ok(vec![recipient])
+            })?;
         }
         Ok(())
     }
@@ -214,17 +218,7 @@ impl Node {
                 continue;
             }
             let members = replica.members();
-            let mut responders = members
-                .iter()
-                .filter(|(_, m)| m.role >= Role::Operator)
-                .map(|(identity, _)| identity);
-            let first = responders.next().cloned();
-            let Some(me) = first
-                .iter()
-                .chain(responders)
-                .find(|responder| self.locals.contains_key(*responder))
-                .cloned()
-            else {
+            let Some((me, first)) = local_responder(&members, &self.locals) else {
                 continue;
             };
             let since = *self
@@ -232,7 +226,7 @@ impl Node {
                 .keyless_since
                 .entry(channel.clone())
                 .or_insert(now_ms);
-            if first.as_ref() != Some(&me) && now_ms.saturating_sub(since) < REKEY_DELAY_MS {
+            if !first && now_ms.saturating_sub(since) < REKEY_DELAY_MS {
                 continue;
             }
             // A failure leaves the channel keyless until the next call.
@@ -288,17 +282,7 @@ impl Node {
             return;
         }
         let members = replica.members();
-        let mut responders = members
-            .iter()
-            .filter(|(_, m)| m.role >= Role::Operator)
-            .map(|(identity, _)| identity);
-        let first = responders.next().cloned();
-        let Some(me) = first
-            .iter()
-            .chain(responders)
-            .find(|responder| self.locals.contains_key(*responder))
-            .cloned()
-        else {
+        let Some((me, first)) = local_responder(&members, &self.locals) else {
             return;
         };
         for (id, requester) in open {
@@ -311,7 +295,7 @@ impl Node {
                 self.close(channel, &id);
                 continue;
             };
-            if first.as_ref() != Some(&me) && now_ms.saturating_sub(since) < REKEY_DELAY_MS {
+            if !first && now_ms.saturating_sub(since) < REKEY_DELAY_MS {
                 continue;
             }
             self.close(channel, &id);
@@ -343,13 +327,28 @@ impl Node {
     }
 
     fn rekey(&mut self, me: &PublicKey, channel: &ChannelId, now_ms: u64) -> crate::Result<MsgId> {
-        let draft = self.draft(me, channel, DraftKind::Next)?;
-        let members = self.replica(channel)?.members_at(&draft.auth);
-        let keys = self.key_update(
-            draft.slot(me, channel),
+        self.write_rekey(
+            me,
+            channel,
             KeyUpdateKind::NewEpoch,
-            recipients_of(&members),
-        )?;
+            now_ms,
+            |node, auth| Ok(recipients_of(&node.replica(channel)?.members_at(auth))),
+        )
+    }
+
+    /// Writes a `Rekey` at the next position of `me`'s log, wrapped to the
+    /// recipients `recipients` names for the draft's ACL predecessors.
+    fn write_rekey(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        kind: KeyUpdateKind,
+        now_ms: u64,
+        recipients: impl FnOnce(&mut Self, &[MsgId]) -> crate::Result<Vec<Recipient>>,
+    ) -> crate::Result<MsgId> {
+        let draft = self.draft(me, channel, DraftKind::Next)?;
+        let recipients = recipients(self, &draft.auth)?;
+        let keys = self.key_update(draft.slot(me, channel), kind, recipients)?;
         self.commit(
             me,
             channel,

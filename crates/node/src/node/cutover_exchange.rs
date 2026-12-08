@@ -9,21 +9,19 @@
 
 use std::collections::BTreeMap;
 
-use airc_net::{Datagram, PeerId};
+use airc_net::PeerId;
 use airc_proto::migration::{MigrationBootstrap, MigrationExchange, MigrationId};
 use airc_proto::{ChannelId, decode_strict, encode, limits};
 
 use super::Node;
+use super::exchange::{PULL_TIMEOUT_MS, RateWindow};
 use super::succession::CutoverEvidence;
-use super::sync::live_signers;
+use super::sync::peer_signers;
 
-/// A pull with no new page for this long is dropped.
-const PULL_TIMEOUT_MS: u64 = 60_000;
 /// Evidence transfers in flight at once, across every peer.
 const MAX_PULLS: usize = 2;
 /// Pages one peer is answered in each window.
 const PAGES_PER_WINDOW: u8 = 8;
-const WINDOW_MS: u64 = 1_000;
 
 struct Pull {
     source: ChannelId,
@@ -35,16 +33,15 @@ struct Pull {
 #[derive(Default)]
 pub(super) struct EvidencePulls {
     pulls: BTreeMap<(PeerId, MigrationId), Pull>,
-    /// Pages sent to each peer in its current window, and the window start.
-    answered: BTreeMap<PeerId, (u64, u8)>,
+    /// Pages sent to each peer in its current window.
+    answered: BTreeMap<PeerId, RateWindow>,
 }
 
 impl EvidencePulls {
     pub(super) fn expire(&mut self, now_ms: u64) {
         self.pulls
             .retain(|_, pull| now_ms.saturating_sub(pull.last_progress_ms) < PULL_TIMEOUT_MS);
-        self.answered
-            .retain(|_, (start, _)| now_ms.saturating_sub(*start) < WINDOW_MS);
+        self.answered.retain(|_, window| !window.ended(now_ms));
     }
 
     fn pulling(&self, cutover: &MigrationId) -> bool {
@@ -53,16 +50,10 @@ impl EvidencePulls {
 
     /// Counts one page to `peer`; false once its window is used up.
     fn may_answer(&mut self, peer: &PeerId, now_ms: u64) -> bool {
-        let (start, sent) = self.answered.entry(peer.clone()).or_insert((now_ms, 0));
-        if now_ms.saturating_sub(*start) >= WINDOW_MS {
-            *start = now_ms;
-            *sent = 0;
-        }
-        if *sent >= PAGES_PER_WINDOW {
-            return false;
-        }
-        *sent += 1;
-        true
+        self.answered
+            .entry(peer.clone())
+            .or_default()
+            .allow(now_ms, PAGES_PER_WINDOW)
     }
 }
 
@@ -231,13 +222,7 @@ impl Node {
     /// Whether the endpoint holds a live binding of an identity that
     /// shares `source` with this node.
     fn shares_source(&mut self, from: &PeerId, source: &ChannelId, now_ms: u64) -> bool {
-        let identities: Vec<_> = self
-            .peers
-            .get(from)
-            .into_iter()
-            .flat_map(|bindings| live_signers(bindings, now_ms))
-            .cloned()
-            .collect();
+        let identities: Vec<_> = peer_signers(&self.peers, from, now_ms).cloned().collect();
         !identities.is_empty()
             && self
                 .channels
@@ -247,11 +232,7 @@ impl Node {
 
     fn emit_migration(&mut self, to: &PeerId, frame: &MigrationExchange) {
         if let Ok(bytes) = frame.to_bytes() {
-            self.outbox.push(Datagram {
-                from: self.peer.clone(),
-                to: to.clone(),
-                bytes,
-            });
+            self.send_bytes(to, bytes);
         }
     }
 }

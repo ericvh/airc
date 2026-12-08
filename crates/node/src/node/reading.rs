@@ -18,19 +18,11 @@ impl Node {
         if self.addressing_pending.remove(channel) {
             self.refresh_addressing_in(channel);
         }
-        let reader = self
-            .locals
-            .get(me)
-            .ok_or(Error::UnknownIdentity)?
-            .reader(me);
-        let replica = self
-            .channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?;
+        let (reader, replica, registry) = self.reading(me, channel)?;
         Ok(replica
-            .addressed(reader, after, limit, &self.registry)
+            .addressed(reader, after, limit, registry)
             .into_iter()
-            .map(|entry| Self::read_item(replica, &reader, &self.registry, entry))
+            .map(|entry| Self::read_item(replica, &reader, registry, entry))
             .collect())
     }
 
@@ -90,18 +82,10 @@ impl Node {
         if let Some(sub) = sub {
             self.subchannel(me, channel, sub)?;
         }
-        let reader = self
-            .locals
-            .get(me)
-            .ok_or(Error::UnknownIdentity)?
-            .reader(me);
-        let replica = self
-            .channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?;
+        let (reader, replica, registry) = self.reading(me, channel)?;
         Ok(replica
-            .anchor_at(reader, sub, at_ms, &self.registry)
-            .map(|entry| Self::read_item(replica, &reader, &self.registry, entry)))
+            .anchor_at(reader, sub, at_ms, registry)
+            .map(|entry| Self::read_item(replica, &reader, registry, entry)))
     }
 
     /// Finds a currently readable message in its original stream.
@@ -143,16 +127,11 @@ impl Node {
         if let Some(sub) = sub {
             self.subchannel(me, channel, sub)?;
         }
-        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let reader = local.reader(me);
-        let replica = self
-            .channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?;
+        let (reader, replica, registry) = self.reading(me, channel)?;
         let items = replica
-            .read(reader, sub, order, limit, &self.registry)
+            .read(reader, sub, order, limit, registry)
             .into_iter()
-            .map(|entry| Self::read_item(replica, &reader, &self.registry, entry))
+            .map(|entry| Self::read_item(replica, &reader, registry, entry))
             .collect();
         Ok(items)
     }

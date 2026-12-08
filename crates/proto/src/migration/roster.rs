@@ -146,6 +146,12 @@ impl MigrationRoster {
             .map(|index| &self.seats[index])
     }
 
+    /// The seat whose successor identity is `identity`. No two seats share
+    /// a signing key.
+    pub fn seated(&self, identity: &PublicKey) -> Option<&MigrationSeat> {
+        self.seats.iter().find(|seat| seat.identity == *identity)
+    }
+
     /// Encodes the bounded, canonical evidence, including its version byte.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         CODEC.encode(self)

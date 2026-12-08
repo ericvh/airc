@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{AclOp, Body, Chain, Envelope, EpochKeys, KeyUpdate, MsgId, Slot};
+use airc_proto::{AclOp, Body, Chain, Envelope, EpochKeys, KeyUpdate, MsgId};
 
 use super::{Channel, Locals, Reject};
 
@@ -66,9 +66,7 @@ impl Channel {
                 if !state.members.get(subject).is_some_and(|m| m.permanent) {
                     expected.remove(subject);
                     // Its sub-identities are removed with it.
-                    expected.retain(|identity| {
-                        state.members[*identity].issuer.as_ref() != Some(subject)
-                    });
+                    expected.retain(|identity| !state.members[*identity].issued_by(subject));
                 }
                 true
             }
@@ -97,11 +95,7 @@ impl Channel {
             self.epochs
                 .insert(id.clone(), keys.recipients().cloned().collect());
         }
-        let slot = Slot {
-            channel: &self.id,
-            author: &envelope.author,
-            seq: envelope.seq,
-        };
+        let slot = envelope.slot();
         for wrap in &keys.wraps {
             let Some(secret) = locals.get(&wrap.recipient) else {
                 continue;
@@ -216,11 +210,7 @@ impl Channel {
                     }
                     _ => None,
                 })?;
-        let slot = Slot {
-            channel: &self.id,
-            author: &envelope.author,
-            seq: envelope.seq,
-        };
+        let slot = envelope.slot();
         Some(sealed.open(slot, keys, registry).is_ok())
     }
 

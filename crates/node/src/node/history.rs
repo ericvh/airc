@@ -113,10 +113,8 @@ impl Node {
         if self.mailbox && !replica.allows_mailbox(self.transport, &self.peer.0) {
             return Ok(());
         }
-        let allowed = self.peers.get(from).is_some_and(|readers| {
-            super::sync::live_signers(readers, now_ms)
-                .any(|reader| replica.sent_to(reader, message))
-        });
+        let allowed = super::sync::peer_signers(&self.peers, from, now_ms)
+            .any(|reader| replica.sent_to(reader, message));
         if allowed
             && replica.is_valid(message)
             && let Some(signed) = replica.entry(message).and_then(|e| e.signed.clone())

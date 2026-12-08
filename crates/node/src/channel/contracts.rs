@@ -170,8 +170,8 @@ impl Channel {
             // The arbiter is a member under the membership the
             // declaration cites.
             let auth = self.entries[&declared.id].envelope.auth.clone();
-            let named = match &self.direct {
-                Some((a, b)) => declaration.arbiter == *a || declaration.arbiter == *b,
+            let named = match self.direct_party(&declaration.arbiter) {
+                Some(party) => party,
                 None => self.members_at(&auth).contains_key(&declaration.arbiter),
             };
             if !named {

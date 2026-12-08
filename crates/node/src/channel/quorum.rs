@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{Body, Chain, Decision, Electorate, Envelope, MsgId, QuorumOp, Role, Slot};
+use airc_proto::{Body, Chain, Decision, Electorate, Envelope, MsgId, QuorumOp, Role};
 
 use super::{Channel, Member};
 use crate::quorum::{self, Evaluation, Move, Voters};
@@ -81,11 +81,7 @@ impl Channel {
                 if sealed.chain != Chain::Control {
                     continue;
                 }
-                let slot = Slot {
-                    channel: &self.id,
-                    author: &envelope.author,
-                    seq: envelope.seq,
-                };
+                let slot = envelope.slot();
                 let Ok(Body::Quorum(op @ QuorumOp::Declare { .. })) = sealed
                     .open(slot, keys, registry)
                     .and_then(|body| envelope.opened(&body).map(|()| body))

@@ -383,6 +383,15 @@ impl Node {
         certificate: &MigrationCertificate,
     ) -> crate::Result<MigrationId> {
         let policy = self.migrations.policy(&certificate.proposal().source)?;
+        self.verify_certificate_under(certificate, policy)
+    }
+
+    /// Checks a certificate against `policy`, the source's electorate.
+    pub(super) fn verify_certificate_under(
+        &self,
+        certificate: &MigrationCertificate,
+        policy: &MigrationPolicy,
+    ) -> crate::Result<MigrationId> {
         Ok(certificate.verify(&policy.id(&self.registry)?, policy, &self.registry)?)
     }
 

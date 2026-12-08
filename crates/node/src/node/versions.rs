@@ -119,11 +119,7 @@ impl Observations {
 impl Node {
     /// Queues this daemon's release advertisement for an already connected peer.
     pub fn announce_release(&mut self, peer: &PeerId) {
-        self.outbox.push(Datagram {
-            from: self.peer.clone(),
-            to: peer.clone(),
-            bytes: PeerRelease::current_frame(),
-        });
+        self.send_bytes(peer, PeerRelease::current_frame());
     }
 
     /// A release recently reported by an authenticated transport endpoint.
@@ -174,11 +170,10 @@ impl Node {
         if addressed {
             return true;
         }
-        let identities = self.peers.get(peer);
+        let peers = &self.peers;
         self.channels.values_mut().any(|replica| {
-            identities.is_some_and(|identities| {
-                replica.shared_with(super::sync::live_signers(identities, now_ms))
-            }) || replica.allows_mailbox(self.transport, &peer.0)
+            replica.shared_with(super::sync::peer_signers(peers, peer, now_ms))
+                || replica.allows_mailbox(self.transport, &peer.0)
         })
     }
 
@@ -217,11 +212,7 @@ impl Node {
             && answer
             && self.versions.allow_reply(from, now_ms)
         {
-            self.outbox.push(Datagram {
-                from: self.peer.clone(),
-                to: from.clone(),
-                bytes: VersionNotice::CURRENT.to_bytes().into(),
-            });
+            self.send_bytes(from, VersionNotice::CURRENT.to_bytes().into());
         }
     }
 

@@ -15,6 +15,7 @@ use airc_proto::migration::{
 use airc_proto::{ChannelId, IdemKey};
 use serde::{Deserialize, Serialize};
 
+use super::authoring::derived_idem;
 use super::{ChannelTerms, MemberAdmission, Node, Stored};
 
 /// The evidence of one certified cutover, each part in its detached format.
@@ -75,12 +76,18 @@ pub struct Succession {
 }
 
 struct Applied {
-    id: MigrationId,
     successor: ChannelId,
-    /// The certified ACL frontier of the source.
-    frontier: Vec<airc_proto::MsgId>,
-    roster: MigrationRoster,
+    parts: CutoverParts,
     evidence: CutoverEvidence,
+}
+
+/// What a node needs of an undisputed applied cutover to act on it.
+#[derive(Clone)]
+pub(super) struct CutoverParts {
+    pub(super) id: MigrationId,
+    pub(super) roster: MigrationRoster,
+    /// The certified ACL frontier of the source.
+    pub(super) frontier: Vec<airc_proto::MsgId>,
 }
 
 /// The cutovers a node applied, by source channel.
@@ -111,20 +118,24 @@ impl Cutovers {
         self.applied.is_empty() && self.disputed.is_empty()
     }
 
-    /// The IDs of the cutovers held for `source`, applied first.
-    pub(super) fn ids(&self, source: &ChannelId) -> Vec<MigrationId> {
+    /// The cutovers held for `source` with their evidence, applied first.
+    fn held(&self, source: &ChannelId) -> impl Iterator<Item = (&MigrationId, &CutoverEvidence)> {
         self.applied
             .get(source)
-            .map(|applied| applied.id.clone())
+            .map(|applied| (&applied.parts.id, &applied.evidence))
             .into_iter()
             .chain(
                 self.disputed
                     .get(source)
                     .into_iter()
                     .flatten()
-                    .map(|(id, _)| id.clone()),
+                    .map(|(id, evidence)| (id, evidence)),
             )
-            .collect()
+    }
+
+    /// The IDs of the cutovers held for `source`, applied first.
+    pub(super) fn ids(&self, source: &ChannelId) -> Vec<MigrationId> {
+        self.held(source).map(|(id, _)| id.clone()).collect()
     }
 
     /// The evidence of one held cutover of `source`.
@@ -133,33 +144,19 @@ impl Cutovers {
         source: &ChannelId,
         id: &MigrationId,
     ) -> Option<&CutoverEvidence> {
-        self.applied
-            .get(source)
-            .filter(|applied| applied.id == *id)
-            .map(|applied| &applied.evidence)
-            .or_else(|| {
-                self.disputed
-                    .get(source)?
-                    .iter()
-                    .find(|(held, _)| held == id)
-                    .map(|(_, evidence)| evidence)
-            })
+        self.held(source)
+            .find(|(held, _)| *held == id)
+            .map(|(_, evidence)| evidence)
     }
 
     pub(super) fn knows(&self, source: &ChannelId, id: &MigrationId) -> bool {
-        self.applied
-            .get(source)
-            .is_some_and(|applied| applied.id == *id)
-            || self
-                .disputed
-                .get(source)
-                .is_some_and(|known| known.iter().any(|(known, _)| known == id))
+        self.held(source).any(|(held, _)| held == id)
     }
 
     pub(super) fn succession(&self, source: &ChannelId) -> Option<Succession> {
         let applied = self.applied.get(source)?;
         Some(Succession {
-            migration: applied.id.clone(),
+            migration: applied.parts.id.clone(),
             successor: applied.successor.clone(),
             disputed: self.disputed.contains_key(source),
         })
@@ -174,20 +171,12 @@ impl Cutovers {
             .map(|(source, _)| source)
     }
 
-    pub(super) fn roster(&self, source: &ChannelId) -> Option<(&MigrationId, &MigrationRoster)> {
-        self.parts(source).map(|(id, roster, _)| (id, roster))
-    }
-
-    /// The ID, roster, and certified ACL frontier of an undisputed
-    /// applied cutover of `source`.
-    pub(super) fn parts(
-        &self,
-        source: &ChannelId,
-    ) -> Option<(&MigrationId, &MigrationRoster, &[airc_proto::MsgId])> {
+    /// The parts of an undisputed applied cutover of `source`.
+    pub(super) fn undisputed(&self, source: &ChannelId) -> Option<&CutoverParts> {
         self.applied
             .get(source)
             .filter(|_| !self.disputed.contains_key(source))
-            .map(|applied| (&applied.id, &applied.roster, applied.frontier.as_slice()))
+            .map(|applied| &applied.parts)
     }
 }
 
@@ -221,7 +210,7 @@ impl Node {
                 bootstrap.policy().clone()
             }
         };
-        let id = certificate.verify(&policy.id(&self.registry)?, &policy, &self.registry)?;
+        let id = self.verify_certificate_under(certificate, &policy)?;
         self.validate_migration_source(proposal, history)?;
         self.check_roster(proposal, roster)?;
         if !self.cutovers.knows(&proposal.source, &id) {
@@ -265,10 +254,12 @@ impl Node {
         self.cutovers.applied.insert(
             source,
             Applied {
-                id,
                 successor: proposal.successor.clone(),
-                frontier: proposal.acl.clone(),
-                roster,
+                parts: CutoverParts {
+                    id,
+                    roster,
+                    frontier: proposal.acl.clone(),
+                },
                 evidence,
             },
         );
@@ -287,13 +278,17 @@ impl Node {
         source: &ChannelId,
         now_ms: u64,
     ) -> crate::Result<Option<ChannelId>> {
-        let Some((migration, roster)) = self.cutovers.roster(source) else {
+        let Some(CutoverParts {
+            id: migration,
+            roster,
+            ..
+        }) = self.cutovers.undisputed(source).cloned()
+        else {
             return match self.cutovers.succession(source) {
                 Some(_) => Err(crate::Error::SuccessionDisputed),
                 None => Ok(None),
             };
         };
-        let (migration, roster) = (migration.clone(), roster.clone());
         let Some(genesis) = roster.genesis().filter(|genesis| genesis.creator == *me) else {
             return Ok(None);
         };
@@ -343,15 +338,15 @@ impl Node {
         migration: &MigrationId,
         identity: &PublicKey,
     ) -> crate::Result<IdemKey> {
-        let suite = self.registry.get(migration.0.suite)?;
-        let digest = suite.hash(&[
-            b"airc/successor-grant/v1",
-            &migration.0.bytes,
-            &identity.bytes,
-        ]);
-        let mut key = [0u8; 16];
-        key.copy_from_slice(&digest.bytes[..16]);
-        Ok(IdemKey(key))
+        derived_idem(
+            &self.registry,
+            migration.0.suite,
+            &[
+                b"airc/successor-grant/v1",
+                &migration.0.bytes,
+                &identity.bytes,
+            ],
+        )
     }
 
     /// Every source channel with an applied cutover, and its succession.
@@ -367,9 +362,10 @@ impl Node {
     /// cutover of `source`.
     pub fn successor_seats(&self, source: &ChannelId) -> Vec<PublicKey> {
         self.cutovers
-            .parts(source)
-            .map(|(_, roster, _)| {
-                roster
+            .undisputed(source)
+            .map(|parts| {
+                parts
+                    .roster
                     .seats()
                     .iter()
                     .map(|seat| seat.identity.clone())
@@ -387,20 +383,6 @@ impl Node {
     /// the successor of.
     pub fn predecessor(&self, successor: &ChannelId) -> Option<&ChannelId> {
         self.cutovers.predecessor(successor)
-    }
-
-    /// The evidence of the cutovers this node applied or holds disputed,
-    /// for peers that share the source channel.
-    pub fn cutover_evidence(&self, source: &ChannelId) -> Vec<CutoverEvidence> {
-        self.cutovers
-            .snapshot()
-            .into_iter()
-            .filter(|evidence| {
-                MigrationCertificate::from_bytes(&evidence.certificate)
-                    .is_ok_and(|certificate| certificate.proposal().source == *source)
-            })
-            .cloned()
-            .collect()
     }
 
     /// The refusal of a local write to a channel an applied cutover closed.

@@ -3,6 +3,7 @@
 use airc_crypto::{Digest, PublicKey, Suite};
 use airc_proto::{BlobChunk, BlobRef, Body, Chain, ChannelId, Content, IdemKey, MsgId, limits};
 
+use super::authoring::derived_idem;
 use super::{Error, Node};
 
 /// The decrypted contents of a referenced attachment.
@@ -33,7 +34,7 @@ pub struct AttachmentUpload<'a> {
 }
 
 pub(crate) fn attachment_digest(suite: &dyn Suite, bytes: &[u8]) -> Digest {
-    suite.hash(&[b"airc/attachment/v1", bytes])
+    suite.hash(&[b"airc/attachment/v1".as_slice(), bytes])
 }
 
 impl Node {
@@ -78,13 +79,11 @@ impl Node {
         for (index, bytes) in upload.bytes.chunks(limits::BLOB_CHUNK_BYTES).enumerate() {
             let index = u16::try_from(index).expect("bounded attachment size");
             let input = airc_proto::encode(&(&epoch, upload.sub, upload.idem, &hash, index))?;
-            let chunk_id = suite.hash(&[b"airc/attachment-piece-retry/v1", &input]);
-            let retry = chunk_id
-                .bytes
-                .first_chunk::<16>()
-                .ok_or(airc_proto::Error::Invalid(
-                    "suite hash is too short for attachment retry keys",
-                ))?;
+            let retry = derived_idem(
+                &self.registry,
+                channel.suite(),
+                &[b"airc/attachment-piece-retry/v1".as_slice(), &input],
+            )?;
             let piece = self.author_in(
                 me,
                 channel,
@@ -95,7 +94,7 @@ impl Node {
                     index,
                     bytes: bytes.to_vec(),
                 }),
-                Some(IdemKey(*retry)),
+                Some(retry),
                 now_ms,
             )?;
             reference.pieces.push(piece);
@@ -123,11 +122,7 @@ impl Node {
         message: &MsgId,
         hash: &Digest,
     ) -> crate::Result<Attachment> {
-        let local = self.locals.get(me).ok_or(Error::UnknownIdentity)?;
-        let reader = local.reader(me);
-        self.channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?
-            .attachment(reader, message, hash, &self.registry)
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        replica.attachment(reader, message, hash, registry)
     }
 }

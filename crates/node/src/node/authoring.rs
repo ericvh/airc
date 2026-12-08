@@ -23,6 +23,20 @@ pub(super) struct Draft {
 }
 
 impl Draft {
+    /// The draft of the entry written right after this one in the same
+    /// log, outside any sub-channel.
+    fn follow_up(&self) -> Self {
+        Self {
+            seq: self.seq.saturating_add(1),
+            sub: None,
+            prev: None,
+            hops: self.hops,
+            control_prev: self.control_prev.clone(),
+            parents: self.parents.clone(),
+            auth: self.auth.clone(),
+        }
+    }
+
     pub(super) fn slot<'a>(&self, author: &'a PublicKey, channel: &'a ChannelId) -> Slot<'a> {
         Slot {
             channel,
@@ -65,29 +79,7 @@ impl Node {
             return Ok(existing);
         }
         if let Body::Acl(operation) = &body {
-            match operation {
-                AclOp::Create(genesis, _) => {
-                    self.authorize_new_genesis(genesis, channel, now_ms)?
-                }
-                AclOp::Grant(grant) => {
-                    self.verify_membership_delegation(
-                        &grant.chain,
-                        &grant.subject,
-                        channel,
-                        now_ms,
-                    )?;
-                }
-                AclOp::Rotate { consent, .. } => {
-                    let rotation = consent.open(&self.registry)?.value;
-                    self.verify_current_delegation(
-                        &rotation.replacement_chain,
-                        &rotation.replacement,
-                        Some(channel),
-                        now_ms,
-                    )?;
-                }
-                _ => {}
-            }
+            self.authorize_acl_op(operation, channel, now_ms)?;
         }
         // Named before the keys are looked for: a wrong key recorded for
         // `me` is also why none may open.
@@ -132,24 +124,10 @@ impl Node {
                 .map(|m| m.target.clone())
                 .collect::<Vec<_>>()
         });
-        let notice =
-            sub.zip(targets.filter(|targets| !targets.is_empty()))
-                .map(|(sub, targets)| {
-                    let next = Draft {
-                        seq: draft.seq.saturating_add(1),
-                        sub: None,
-                        prev: None,
-                        hops: draft.hops,
-                        control_prev: draft.control_prev.clone(),
-                        parents: draft.parents.clone(),
-                        auth: draft.auth.clone(),
-                    };
-                    (sub, targets, next)
-                });
-        let version = body.version();
-        let body = self.seal_body(me, channel, draft.seq, body)?;
-        self.own_key(me, channel, &draft.auth)?;
-        let first = self.sign_entry(me, channel, draft, (version, body), idem, now_ms)?;
+        let notice = sub
+            .zip(targets.filter(|targets| !targets.is_empty()))
+            .map(|(sub, targets)| (sub, targets, draft.follow_up()));
+        let first = self.seal_and_sign(me, channel, draft, body, idem, now_ms)?;
         let second = if let Some((sub, targets, mut draft)) = notice {
             let source = first.verified().id.clone();
             draft.prev = Some(source.clone());
@@ -158,9 +136,7 @@ impl Node {
                 source,
                 targets,
             };
-            let version = body.version();
-            let body = self.seal_body(me, channel, draft.seq, body)?;
-            Some(self.sign_entry(me, channel, draft, (version, body), None, now_ms)?)
+            Some(self.seal_and_sign(me, channel, draft, body, None, now_ms)?)
         } else {
             None
         };
@@ -276,11 +252,52 @@ impl Node {
         idem: IdemKey,
         now_ms: u64,
     ) -> crate::Result<MsgId> {
+        let signed = self.seal_and_sign(me, channel, draft, body, Some(idem), now_ms)?;
+        self.accept_local(channel, signed)
+    }
+
+    /// Seals `body` under the current epoch of its chain and signs the
+    /// drafted entry, without storing it.
+    fn seal_and_sign(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        draft: Draft,
+        body: Body,
+        idem: Option<IdemKey>,
+        now_ms: u64,
+    ) -> crate::Result<Incoming> {
         let version = body.version();
         let body = self.seal_body(me, channel, draft.seq, body)?;
         self.own_key(me, channel, &draft.auth)?;
-        let signed = self.sign_entry(me, channel, draft, (version, body), Some(idem), now_ms)?;
-        self.accept_local(channel, signed)
+        self.sign_entry(me, channel, draft, (version, body), idem, now_ms)
+    }
+
+    /// Checks the delegation chains a local ACL operation carries before it
+    /// is written.
+    fn authorize_acl_op(
+        &mut self,
+        operation: &AclOp,
+        channel: &ChannelId,
+        now_ms: u64,
+    ) -> crate::Result<()> {
+        match operation {
+            AclOp::Create(genesis, _) => self.authorize_new_genesis(genesis, channel, now_ms)?,
+            AclOp::Grant(grant) => {
+                self.verify_membership_delegation(&grant.chain, &grant.subject, channel, now_ms)?;
+            }
+            AclOp::Rotate { consent, .. } => {
+                let rotation = consent.open(&self.registry)?.value;
+                self.verify_current_delegation(
+                    &rotation.replacement_chain,
+                    &rotation.replacement,
+                    Some(channel),
+                    now_ms,
+                )?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// Signs and stores the drafted entry and forwards it.
@@ -354,4 +371,21 @@ impl Node {
         self.push(channel, &ingested.accepted, None, Some(now_ms));
         Ok(id)
     }
+}
+
+/// The retry key a node derives for a write it may repeat: the first 16
+/// bytes of the `suite` hash of `parts`, the first of which is the domain.
+pub(super) fn derived_idem(
+    registry: &airc_crypto::Registry,
+    suite: airc_crypto::SuiteId,
+    parts: &[&[u8]],
+) -> crate::Result<IdemKey> {
+    let digest = registry.get(suite)?.hash(parts);
+    let key = digest
+        .bytes
+        .first_chunk::<16>()
+        .ok_or(airc_proto::Error::Invalid(
+            "suite hash is too short for retry keys",
+        ))?;
+    Ok(IdemKey(*key))
 }

@@ -261,8 +261,8 @@ impl Channel {
     /// is or was a member, or an entry of its log is held. Proofs for
     /// other keys cost nothing to make and are not kept.
     pub fn concerns(&mut self, author: &PublicKey) -> bool {
-        if let Some((a, b)) = &self.direct {
-            return author == a || author == b;
+        if let Some(party) = self.direct_party(author) {
+            return party;
         }
         let current = self.acl.current();
         current.members.contains_key(author)
@@ -525,8 +525,8 @@ impl Channel {
         {
             return false;
         }
-        if let Some((a, b)) = &self.direct {
-            return envelope.author == *a || envelope.author == *b;
+        if let Some(party) = self.direct_party(&envelope.author) {
+            return party;
         }
         let current = self.acl.current();
         if is_acl(envelope) {
@@ -595,6 +595,13 @@ impl Channel {
         self.direct.is_some()
     }
 
+    /// Whether `identity` is a party of a direct channel; None for a group.
+    pub(crate) fn direct_party(&self, identity: &PublicKey) -> Option<bool> {
+        self.direct
+            .as_ref()
+            .map(|(a, b)| identity == a || identity == b)
+    }
+
     /// The other member of a direct channel that `me` is a member of.
     pub fn direct_peer(&self, me: &PublicKey) -> Option<&PublicKey> {
         match &self.direct {
@@ -606,8 +613,8 @@ impl Channel {
 
     /// Whether the identity belongs to this channel.
     pub fn has_member(&mut self, identity: &PublicKey) -> bool {
-        match &self.direct {
-            Some((a, b)) => identity == a || identity == b,
+        match self.direct_party(identity) {
+            Some(party) => party,
             None => self.acl.current().members.contains_key(identity),
         }
     }
@@ -621,7 +628,7 @@ impl Channel {
             .current()
             .members
             .get(identity)
-            .filter(|member| member.issuer.as_ref() == Some(issuer))
+            .filter(|member| member.issued_by(issuer))
             .and_then(|member| Some((member.admitted_by.clone(), member.expires_ms?)))
     }
 

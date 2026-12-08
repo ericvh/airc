@@ -3,6 +3,7 @@
 use airc_crypto::PublicKey;
 use airc_proto::{AclOp, Body, ChannelId, IdemKey, MsgId, QuorumKind, Rotation, Signed};
 
+use super::authoring::derived_idem;
 use super::epochs::KEYS_PER_ENTRY;
 use super::{DraftKind, Error, KeyUpdateKind, Node, Recipient, Reject, recipients_of};
 
@@ -107,8 +108,6 @@ impl Node {
         }
         let mut deliveries = held.chunks(KEYS_PER_ENTRY);
         let final_history = deliveries.next_back().unwrap_or_default();
-        let registry = self.registry.clone();
-        let suite = registry.get(channel.suite())?;
         let recipient = |history: &[_]| Recipient {
             earlier: history.to_vec(),
             ..Recipient::new(
@@ -120,14 +119,11 @@ impl Node {
             let draft = self.draft(me, channel, DraftKind::Next)?;
             let covered: Vec<_> = history.iter().map(|(id, _)| id).collect();
             let material = airc_proto::encode(&(&rotation.replacement, idem, covered))?;
-            let digest = suite.hash(&[b"airc/rotation-history-retry/v1", &material]);
-            let retry = digest
-                .bytes
-                .first_chunk::<16>()
-                .ok_or(airc_proto::Error::Invalid(
-                    "suite hash is too short for rotation retry keys",
-                ))?;
-            let retry = IdemKey(*retry);
+            let retry = derived_idem(
+                &self.registry,
+                channel.suite(),
+                &[b"airc/rotation-history-retry/v1".as_slice(), &material],
+            )?;
             if self.existing(me, channel, Some(retry))?.is_some() {
                 continue;
             }

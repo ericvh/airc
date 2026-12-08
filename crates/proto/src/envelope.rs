@@ -184,6 +184,15 @@ impl Signable for Envelope {
 }
 
 impl Envelope {
+    /// The log position this entry binds into its wraps and sealed body.
+    pub fn slot(&self) -> crate::Slot<'_> {
+        crate::Slot {
+            channel: &self.channel,
+            author: &self.author,
+            seq: self.seq,
+        }
+    }
+
     /// Whether this build can read an envelope of this version.
     pub const fn supports_version(version: u8) -> bool {
         matches!(

@@ -26,6 +26,7 @@ mod authoring;
 mod checkpoint;
 mod contacts;
 mod cutover_exchange;
+mod exchange;
 
 pub use checkpoint::Checkpoint;
 pub use quota::Quota;
@@ -220,7 +221,10 @@ impl Local {
 /// `prepare_*` method reserves the value and returns the record, and the
 /// node acts on it only once the driver has written it and replayed it with
 /// [`Node::restore`]. A signature is therefore never released for a lock
-/// that storage did not confirm.
+/// that storage did not confirm. A cutover is journaled first when the
+/// driver applies it, and applied first when the node learns its evidence
+/// from a peer, as a learned owner history is: either way it releases no
+/// signature.
 ///
 /// The serde layout is persisted: append variants, never reorder them.
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -1027,13 +1031,28 @@ impl Node {
         self.channels.get_mut(channel).ok_or(Error::UnknownChannel)
     }
 
-    /// Current members of a group channel.
-    pub fn members(&mut self, channel: &ChannelId) -> crate::Result<BTreeMap<PublicKey, Member>> {
-        Ok(self
+    /// The reader of local identity `me`, its replica of `channel`, and the
+    /// suite registry, borrowed together.
+    fn reading<'a>(
+        &'a mut self,
+        me: &'a PublicKey,
+        channel: &ChannelId,
+    ) -> crate::Result<(Reader<'a>, &'a mut Channel, &'a Registry)> {
+        let reader = self
+            .locals
+            .get(me)
+            .ok_or(Error::UnknownIdentity)?
+            .reader(me);
+        let replica = self
             .channels
             .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?
-            .members())
+            .ok_or(Error::UnknownChannel)?;
+        Ok((reader, replica, &self.registry))
+    }
+
+    /// Current members of a group channel.
+    pub fn members(&mut self, channel: &ChannelId) -> crate::Result<BTreeMap<PublicKey, Member>> {
+        Ok(self.replica(channel)?.members())
     }
 
     /// Whether this replica currently admits `identity` in `channel`.
@@ -1057,11 +1076,7 @@ impl Node {
 
     /// IDs of every valid entry held for `channel`, regardless of reader.
     pub fn valid_ids(&mut self, channel: &ChannelId) -> crate::Result<BTreeSet<MsgId>> {
-        Ok(self
-            .channels
-            .get_mut(channel)
-            .ok_or(Error::UnknownChannel)?
-            .valid_ids())
+        Ok(self.replica(channel)?.valid_ids())
     }
 
     /// A held entry as signed, sealed body included.

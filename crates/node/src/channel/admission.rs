@@ -3,10 +3,21 @@
 use std::collections::BTreeSet;
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{AclOp, Body, Envelope, MsgId, Role, Signed, Verified, verify_chain};
+use airc_proto::{
+    AclOp, Body, Delegation, Dependent, Envelope, MsgId, Principal, Role, Signed, Verified,
+    verify_chain,
+};
 
 use super::{Channel, Entry, Fork, Locals, Reject};
 use crate::acl::{AclEntry, Op};
+
+/// The cutoffs a removal or demotion names for sub-identities.
+fn dependent_cutoffs(dependents: &[Dependent]) -> Vec<(PublicKey, Option<u64>)> {
+    dependents
+        .iter()
+        .map(|dependent| (dependent.identity.clone(), dependent.through_seq))
+        .collect()
+}
 
 /// Envelopes held back until their references arrive.
 const MAX_PENDING: usize = 1024;
@@ -193,149 +204,18 @@ impl Channel {
             Err(blocked) => return blocked.into(),
         };
 
-        let mut acl_entry = None;
-        if self.direct.is_none()
-            && let Some(op) = op
-        {
-            let resolved = match op {
-                AclOp::Create(genesis, _) => {
-                    let Ok(principal) = verify_chain(
-                        &genesis.creator_chain,
-                        &genesis.creator,
-                        Some(&self.id),
-                        envelope.timestamp_ms,
-                        registry,
-                    ) else {
-                        return Outcome::Rejected(Reject::Chain);
-                    };
-                    if principal.sub.is_some() {
-                        // A sub-identity creates no channel.
-                        return Outcome::Rejected(Reject::Chain);
-                    }
-                    self.max_hops = genesis.max_hops;
-                    self.sub_lifetime_ms = genesis.sub_lifetime_ms;
-                    Op::Create {
-                        max_subs: genesis.max_subs,
-                        owner: principal.owner,
-                        kind: principal.kind,
-                        creator_kem: genesis.creator_kem.clone(),
-                        observers: genesis
-                            .observers
-                            .iter()
-                            .map(|o| (o.identity.clone(), o.kem_key.clone()))
-                            .collect(),
-                    }
-                }
-                AclOp::Grant(grant) => {
-                    // Evaluated at the grant's own timestamp so that every
-                    // peer reaches the same verdict.
-                    let Ok(principal) = verify_chain(
-                        &grant.chain,
-                        &grant.subject,
-                        Some(&self.id),
-                        envelope.timestamp_ms,
-                        registry,
-                    ) else {
-                        return Outcome::Rejected(Reject::Chain);
-                    };
-                    // The window of a sub-delegation is bounded by the
-                    // channel, whatever clock its issuer used.
-                    if principal.sub.as_ref().is_some_and(|terms| {
-                        terms.not_after_ms.saturating_sub(terms.not_before_ms)
-                            > self.sub_lifetime_ms
-                    }) {
-                        return Outcome::Rejected(Reject::Chain);
-                    }
-                    Op::Grant {
-                        subject: grant.subject.clone(),
-                        owner: principal.owner,
-                        kind: principal.kind,
-                        role: grant.role,
-                        history: grant.history,
-                        kem_key: grant.kem_key.clone(),
-                        sub: principal
-                            .sub
-                            .map(|terms| (terms.issuer, terms.not_after_ms)),
-                    }
-                }
-                AclOp::Revoke {
-                    subject,
-                    through_seq,
-                    dependents,
-                    ..
-                } => Op::Revoke {
-                    subject: subject.clone(),
-                    through: *through_seq,
-                    dependents: dependents
-                        .iter()
-                        .map(|d| (d.identity.clone(), d.through_seq))
-                        .collect(),
-                },
-                AclOp::Demote {
-                    subject,
-                    admission,
-                    role,
-                    through_seq,
-                    dependents,
-                } => Op::Demote {
-                    subject: subject.clone(),
-                    admission: admission.clone(),
-                    role: *role,
-                    through: *through_seq,
-                    dependents: dependents
-                        .iter()
-                        .map(|d| (d.identity.clone(), d.through_seq))
-                        .collect(),
-                },
-                AclOp::Leave => Op::Leave,
-                AclOp::Mailbox {
-                    transport,
-                    endpoint,
-                    enabled,
-                } => Op::Mailbox {
-                    transport: *transport,
-                    endpoint: endpoint.clone(),
-                    enabled: *enabled,
-                },
-                AclOp::Rekey(_) => Op::Rekey,
-                AclOp::Rotate { consent, keys } => {
-                    let Ok(opened) = consent.open(registry) else {
-                        return Outcome::Rejected(Reject::Chain);
-                    };
-                    let Ok(principal) = verify_chain(
-                        &opened.value.replacement_chain,
-                        &opened.value.replacement,
-                        Some(&self.id),
-                        envelope.timestamp_ms,
-                        registry,
-                    ) else {
-                        return Outcome::Rejected(Reject::Chain);
-                    };
-                    let state = self.acl.state_at(&envelope.auth);
-                    if !state.can_rotate_to(
-                        author,
-                        &opened.value.replacement,
-                        &principal.owner,
-                        principal.kind,
-                    ) {
-                        return Outcome::Rejected(Reject::Chain);
-                    }
-                    Op::Rotate {
-                        successor: opened.value.replacement,
-                        kem_key: opened.value.replacement_kem,
-                        owner: principal.owner,
-                        kind: principal.kind,
-                        fresh: keys.fresh,
-                    }
-                }
-            };
-            acl_entry = Some(AclEntry {
-                author: author.clone(),
-                seq: envelope.seq,
-                auth: envelope.auth.clone(),
-                op: resolved,
-            });
-        }
+        let acl_entry = match op.filter(|_| self.direct.is_none()) {
+            Some(op) => match self.acl_op(op, envelope, registry) {
+                Ok(resolved) => Some(AclEntry {
+                    author: author.clone(),
+                    seq: envelope.seq,
+                    auth: envelope.auth.clone(),
+                    op: resolved,
+                }),
+                Err(reject) => return Outcome::Rejected(reject),
+            },
+            None => None,
+        };
         let sub_issuer = match acl_entry.as_ref().map(|entry| &entry.op) {
             Some(Op::Grant {
                 sub: Some((issuer, _)),
@@ -356,6 +236,23 @@ impl Channel {
             return Outcome::Rejected(reject);
         }
 
+        self.store_admitted(incoming, acl_entry, op, arrived_ms, locals, registry);
+        Outcome::Accepted
+    }
+
+    /// Stores an admitted entry and applies what it changes: tips, retry
+    /// keys, membership, keys, and key requests.
+    fn store_admitted(
+        &mut self,
+        incoming: &Incoming,
+        acl_entry: Option<AclEntry>,
+        op: Option<&AclOp>,
+        arrived_ms: Option<u64>,
+        locals: &Locals,
+        registry: &Registry,
+    ) {
+        let (id, envelope) = (&incoming.verified.id, &incoming.verified.envelope);
+        let author = &envelope.author;
         self.slots
             .insert((author.clone(), envelope.seq), id.clone());
         self.order.push(id.clone());
@@ -408,7 +305,7 @@ impl Channel {
         self.entries.insert(
             id.clone(),
             Entry {
-                signed: Some(signed.clone()),
+                signed: Some(incoming.signed.clone()),
                 envelope: envelope.clone(),
                 arrived_ms,
             },
@@ -417,7 +314,149 @@ impl Channel {
         if op.is_some() && self.retention.since_ms.is_some() {
             self.refresh_retention();
         }
-        Outcome::Accepted
+    }
+
+    /// Translates an ACL operation into the form the ACL graph resolves,
+    /// verifying the delegation chains it carries at the entry's own
+    /// timestamp, so that every peer reaches the same verdict.
+    fn acl_op(
+        &mut self,
+        op: &AclOp,
+        envelope: &Envelope,
+        registry: &Registry,
+    ) -> Result<Op, Reject> {
+        let author = &envelope.author;
+        Ok(match op {
+            AclOp::Create(genesis, _) => {
+                let principal = self.chain_principal(
+                    &genesis.creator_chain,
+                    &genesis.creator,
+                    envelope,
+                    registry,
+                )?;
+                if principal.sub.is_some() {
+                    // A sub-identity creates no channel.
+                    return Err(Reject::Chain);
+                }
+                self.max_hops = genesis.max_hops;
+                self.sub_lifetime_ms = genesis.sub_lifetime_ms;
+                Op::Create {
+                    max_subs: genesis.max_subs,
+                    owner: principal.owner,
+                    kind: principal.kind,
+                    creator_kem: genesis.creator_kem.clone(),
+                    observers: genesis
+                        .observers
+                        .iter()
+                        .map(|o| (o.identity.clone(), o.kem_key.clone()))
+                        .collect(),
+                }
+            }
+            AclOp::Grant(grant) => {
+                // Evaluated at the grant's own timestamp so that every
+                // peer reaches the same verdict.
+                let principal =
+                    self.chain_principal(&grant.chain, &grant.subject, envelope, registry)?;
+                // The window of a sub-delegation is bounded by the
+                // channel, whatever clock its issuer used.
+                if principal.sub.as_ref().is_some_and(|terms| {
+                    terms.not_after_ms.saturating_sub(terms.not_before_ms) > self.sub_lifetime_ms
+                }) {
+                    return Err(Reject::Chain);
+                }
+                Op::Grant {
+                    subject: grant.subject.clone(),
+                    owner: principal.owner,
+                    kind: principal.kind,
+                    role: grant.role,
+                    history: grant.history,
+                    kem_key: grant.kem_key.clone(),
+                    sub: principal
+                        .sub
+                        .map(|terms| (terms.issuer, terms.not_after_ms)),
+                }
+            }
+            AclOp::Revoke {
+                subject,
+                through_seq,
+                dependents,
+                ..
+            } => Op::Revoke {
+                subject: subject.clone(),
+                through: *through_seq,
+                dependents: dependent_cutoffs(dependents),
+            },
+            AclOp::Demote {
+                subject,
+                admission,
+                role,
+                through_seq,
+                dependents,
+            } => Op::Demote {
+                subject: subject.clone(),
+                admission: admission.clone(),
+                role: *role,
+                through: *through_seq,
+                dependents: dependent_cutoffs(dependents),
+            },
+            AclOp::Leave => Op::Leave,
+            AclOp::Mailbox {
+                transport,
+                endpoint,
+                enabled,
+            } => Op::Mailbox {
+                transport: *transport,
+                endpoint: endpoint.clone(),
+                enabled: *enabled,
+            },
+            AclOp::Rekey(_) => Op::Rekey,
+            AclOp::Rotate { consent, keys } => {
+                let Ok(opened) = consent.open(registry) else {
+                    return Err(Reject::Chain);
+                };
+                let principal = self.chain_principal(
+                    &opened.value.replacement_chain,
+                    &opened.value.replacement,
+                    envelope,
+                    registry,
+                )?;
+                let state = self.acl.state_at(&envelope.auth);
+                if !state.can_rotate_to(
+                    author,
+                    &opened.value.replacement,
+                    &principal.owner,
+                    principal.kind,
+                ) {
+                    return Err(Reject::Chain);
+                }
+                Op::Rotate {
+                    successor: opened.value.replacement,
+                    kem_key: opened.value.replacement_kem,
+                    owner: principal.owner,
+                    kind: principal.kind,
+                    fresh: keys.fresh,
+                }
+            }
+        })
+    }
+
+    /// The principal of a delegation chain for `subject` in this channel, at
+    /// the entry's timestamp.
+    fn chain_principal(
+        &self,
+        chain: &[Signed<Delegation>],
+        subject: &PublicKey,
+        envelope: &Envelope,
+        registry: &Registry,
+    ) -> Result<Principal, Reject> {
+        verify_chain(
+            chain,
+            subject,
+            Some(&self.id),
+            envelope.timestamp_ms,
+            registry,
+        )
+        .map_err(|_| Reject::Chain)
     }
 
     /// Checks the envelope's body form and the references needed to admit it.
@@ -501,8 +540,8 @@ impl Channel {
         envelope: &Envelope,
         sub_issuer: Option<&PublicKey>,
     ) -> Result<(), Reject> {
-        if let Some((a, b)) = &self.direct {
-            return if envelope.author == *a || envelope.author == *b {
+        if let Some(party) = self.direct_party(&envelope.author) {
+            return if party {
                 Ok(())
             } else {
                 Err(Reject::NotMember)
@@ -570,8 +609,7 @@ impl Channel {
             Body::Acl(AclOp::Revoke { subject, .. })
                 if state.members.get(subject).is_some_and(|m| {
                     m.issuer.is_some()
-                        && (m.issuer.as_ref() == Some(&envelope.author)
-                            || m.owner == envelope.author)
+                        && (m.issued_by(&envelope.author) || m.owner == envelope.author)
                 }) =>
             {
                 Role::Reader
