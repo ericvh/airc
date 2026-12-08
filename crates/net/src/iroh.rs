@@ -288,6 +288,55 @@ pub struct Contact {
     pub failure: Option<String>,
 }
 
+impl Contact {
+    fn clear_failure(&mut self) {
+        self.failing_since_ms = None;
+        self.failure = None;
+    }
+}
+
+/// Paces reads from one connection with a byte allowance that refills
+/// over time. Not reading is what slows a sender: its streams stay open
+/// and it runs out of them.
+struct ReadPacer {
+    limits: Limits,
+    allowance: u64,
+    refilled: Instant,
+}
+
+impl ReadPacer {
+    fn new(limits: Limits, now: Instant) -> Self {
+        Self {
+            limits,
+            allowance: limits.burst_bytes,
+            refilled: now,
+        }
+    }
+
+    /// Counts `size` bytes read at `now`; the pause owed before the next
+    /// read, if the allowance does not cover them.
+    fn after(&mut self, size: u64, now: Instant) -> Option<Duration> {
+        let elapsed = now.saturating_duration_since(self.refilled);
+        self.refilled = now;
+        let regained = elapsed.as_millis() as u64 * self.limits.bytes_per_second / 1000;
+        self.allowance = self
+            .limits
+            .burst_bytes
+            .min(self.allowance.saturating_add(regained));
+        if self.allowance < size && self.limits.bytes_per_second > 0 {
+            let missing = size - self.allowance;
+            let wait =
+                Duration::from_millis(missing.saturating_mul(1000) / self.limits.bytes_per_second);
+            self.refilled = now + wait;
+            self.allowance = 0;
+            Some(wait)
+        } else {
+            self.allowance = self.allowance.saturating_sub(size);
+            None
+        }
+    }
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -299,8 +348,7 @@ impl Shared {
         let mut contacts = self.contacts.lock().expect("lock");
         let contact = contacts.entry(remote).or_default();
         contact.connected_ms = Some(now_ms());
-        contact.failing_since_ms = None;
-        contact.failure = None;
+        contact.clear_failure();
     }
 
     fn closed(&self, remote: EndpointId) {
@@ -389,10 +437,7 @@ impl Shared {
         tokio::spawn(async move {
             let from = peer_id(&remote);
             let to = peer_id(&shared.endpoint.id());
-            let limits = shared.limits;
-            // Allowance in bytes, refilled with time.
-            let mut allowance = limits.burst_bytes;
-            let mut refilled = Instant::now();
+            let mut pacer = ReadPacer::new(shared.limits, Instant::now());
             while let Ok(mut stream) = connection.accept_uni().await {
                 // An oversized, stalled, or interrupted stream is dropped.
                 let read = stream.read_to_end(MAX_DATAGRAM_BYTES);
@@ -408,20 +453,8 @@ impl Shared {
                 if shared.inbox.send(datagram).await.is_err() {
                     break;
                 }
-                let elapsed = refilled.elapsed();
-                refilled += elapsed;
-                let regained = elapsed.as_millis() as u64 * limits.bytes_per_second / 1000;
-                allowance = limits.burst_bytes.min(allowance.saturating_add(regained));
-                if allowance < size && limits.bytes_per_second > 0 {
-                    // Not reading is what slows the sender: its streams
-                    // stay open and it runs out of them.
-                    let missing = size - allowance;
-                    let wait = missing.saturating_mul(1000) / limits.bytes_per_second;
-                    tokio::time::sleep(Duration::from_millis(wait)).await;
-                    refilled = Instant::now();
-                    allowance = 0;
-                } else {
-                    allowance = allowance.saturating_sub(size);
+                if let Some(wait) = pacer.after(size, Instant::now()) {
+                    tokio::time::sleep(wait).await;
                 }
             }
             shared.release(remote, &connection, unnamed);
@@ -583,8 +616,7 @@ impl Transport {
     pub fn add_peer(&self, addr: &PeerAddr) -> Result<(), Error> {
         let addr = addr.to_iroh()?;
         if let Some(contact) = self.shared.contacts.lock().expect("lock").get_mut(&addr.id) {
-            contact.failing_since_ms = None;
-            contact.failure = None;
+            contact.clear_failure();
         }
         self.shared
             .addresses
@@ -714,5 +746,28 @@ pub mod testing {
                 _server: Box::new(server),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod pacing {
+    use super::*;
+
+    #[test]
+    fn reads_beyond_the_burst_wait_for_the_refill() {
+        let limits = Limits {
+            burst_bytes: 1_000,
+            bytes_per_second: 1_000,
+            ..Limits::default()
+        };
+        let start = Instant::now();
+        let mut pacer = ReadPacer::new(limits, start);
+        assert_eq!(pacer.after(600, start), None);
+        // 400 bytes left: 200 more are owed, a fifth of a second.
+        assert_eq!(pacer.after(600, start), Some(Duration::from_millis(200)));
+        // Half a second after the pause, 500 bytes have come back.
+        let later = start + Duration::from_millis(700);
+        assert_eq!(pacer.after(500, later), None);
+        assert_eq!(pacer.after(1, later), Some(Duration::from_millis(1)));
     }
 }
