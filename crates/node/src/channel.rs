@@ -566,8 +566,12 @@ impl Channel {
 
     /// IDs of every valid entry.
     pub fn valid_ids(&mut self) -> BTreeSet<MsgId> {
-        let ids: Vec<MsgId> = self.order.clone();
-        ids.into_iter().filter(|id| self.is_valid(id)).collect()
+        (0..self.order.len())
+            .filter_map(|index| {
+                let id = self.order[index].clone();
+                self.is_valid(&id).then_some(id)
+            })
+            .collect()
     }
 
     /// Whether the replica has no genesis yet.

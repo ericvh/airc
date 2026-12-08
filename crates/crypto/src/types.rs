@@ -1,6 +1,6 @@
 use core::fmt;
 use std::any::Any;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -33,20 +33,23 @@ fn write_hex(f: &mut fmt::Formatter<'_>, bytes: &[u8]) -> fmt::Result {
 
 macro_rules! public_bytes {
     ($(#[$meta:meta])* $name:ident) => {
+        public_bytes!($(#[$meta])* $name, Vec<u8>, "crate::bytes");
+    };
+    ($(#[$meta:meta])* $name:ident, $held:ty, $with:literal) => {
         $(#[$meta])*
         #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         pub struct $name {
             /// Suite this value belongs to.
             pub suite: SuiteId,
             /// Suite-defined encoding.
-            #[serde(with = "crate::bytes")]
-            pub bytes: Vec<u8>,
+            #[serde(with = $with)]
+            pub bytes: $held,
         }
 
         impl $name {
             /// Tags `bytes` with `suite`. Performs no validation.
             pub fn new(suite: SuiteId, bytes: Vec<u8>) -> Self {
-                Self { suite, bytes }
+                Self { suite, bytes: bytes.into() }
             }
         }
 
@@ -144,8 +147,35 @@ impl Prepared {
 
 public_bytes!(
     /// Signature verification key. Identifies an owner, agent, or device.
-    PublicKey
+    ///
+    /// The bytes are shared between clones: a key is cloned into many
+    /// indexes, and a post-quantum key is about 2 KB.
+    PublicKey,
+    Arc<[u8]>,
+    "shared_bytes"
 );
+
+/// A shared byte string, encoded as [`crate::bytes`] encodes a vector.
+mod shared_bytes {
+    use std::sync::Arc;
+
+    use serde::{Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        bytes: &Arc<[u8]>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        crate::bytes::serialize(bytes, serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<[u8]>, D::Error> {
+        crate::bytes::deserialize_with(deserializer, "a byte string", |bytes| {
+            Some(Arc::from(bytes))
+        })
+    }
+}
 public_bytes!(
     /// Signature over a domain-separated message.
     Signature

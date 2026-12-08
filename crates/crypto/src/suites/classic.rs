@@ -250,7 +250,7 @@ mod tests {
         let suite = Classic;
         let (secret, public) = suite.sig_keygen(&mut SeededEntropy::new(b"a")).unwrap();
         let signature = suite.sign(&secret, b"m").unwrap();
-        let foreign = PublicKey::new(SuiteId(2), public.bytes.clone());
+        let foreign = PublicKey::new(SuiteId(2), public.bytes.to_vec());
         assert!(matches!(
             suite.verify(&foreign, b"m", &signature),
             Err(Error::SuiteMismatch { .. })

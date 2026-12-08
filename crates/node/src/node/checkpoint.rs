@@ -17,13 +17,17 @@ use super::{
     subchannels::ChannelSubscriptions,
     succession::CutoverEvidence,
 };
+use crate::acl::inline_ancestry;
 use crate::channel::{Channel, Retention, decode_row, row_key, version_3};
 
 const VERSION_WITH_ROWS: u8 = 4;
 const VERSION_WITH_OWNERS: u8 = 5;
 const VERSION_WITH_MIGRATION_VOTES: u8 = 6;
 const VERSION_WITH_BOOTSTRAP_LOCKS: u8 = 7;
-const VERSION: u8 = 8;
+const VERSION_WITH_CUTOVERS: u8 = 8;
+/// Version 9 leaves the ACL ancestry out of the state; decoding derives it.
+/// Versions 3 to 8 hold it: see [`inline_ancestry`].
+const VERSION: u8 = 9;
 
 /// Saved replica state of a node, from [`Node::checkpoint`] or
 /// [`Node::checkpoint_changes`].
@@ -43,14 +47,14 @@ impl Checkpoint {
         if value.first() != Some(&3) {
             return Err(airc_proto::Error::Invalid("not a version 3 replica checkpoint").into());
         }
-        let mut snapshot: Snapshot = version_3(|| decode_strict(value))?;
+        let mut snapshot: Snapshot = inline_ancestry(|| version_3(|| decode_strict(value)))?;
         snapshot.version = VERSION_WITH_ROWS;
         let mut rows = BTreeMap::new();
         for replica in snapshot.channels.values() {
             rows.extend(replica.rows(true)?);
         }
         Ok(Self {
-            state: encode(&snapshot)?,
+            state: inline_ancestry(|| encode(&snapshot))?,
             rows,
             removed: BTreeSet::new(),
         })
@@ -87,6 +91,13 @@ struct Decoded {
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
+    match state.first().copied() {
+        Some(VERSION) => decode_state(state),
+        _ => inline_ancestry(|| decode_state(state)),
+    }
+}
+
+fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
     let decoded = |snapshot, owners, migrations, bootstraps, cutovers| Decoded {
         snapshot,
         owners,
@@ -132,7 +143,7 @@ fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
                 Vec::new(),
             ))
         }
-        Some(VERSION) => {
+        Some(VERSION_WITH_CUTOVERS | VERSION) => {
             let (snapshot, owners, migrations, bootstraps, cutovers) = decode_strict(state)?;
             Ok(decoded(snapshot, owners, migrations, bootstraps, cutovers))
         }
@@ -168,15 +179,17 @@ impl Node {
     #[doc(hidden)]
     pub fn checkpoint_version_3(&self) -> crate::Result<Vec<u8>> {
         self.ensure_migration_restore_at_startup()?;
-        Ok(version_3(|| {
-            encode(&State {
-                version: 3,
-                mailbox: self.mailbox,
-                channels: &self.channels,
-                cursors: &self.cursors,
-                renewing: &self.renewing,
-                subscriptions: &self.subscriptions,
-                retention_retries: &self.retention_retries,
+        Ok(inline_ancestry(|| {
+            version_3(|| {
+                encode(&State {
+                    version: 3,
+                    mailbox: self.mailbox,
+                    channels: &self.channels,
+                    cursors: &self.cursors,
+                    renewing: &self.renewing,
+                    subscriptions: &self.subscriptions,
+                    retention_retries: &self.retention_retries,
+                })
             })
         })?)
     }
@@ -186,6 +199,12 @@ impl Node {
     pub fn checkpoint_version_5(&self) -> crate::Result<Checkpoint> {
         self.ensure_migration_restore_at_startup()?;
         self.encode_checkpoint(true, VERSION_WITH_OWNERS)
+    }
+
+    /// Encodes the version 8 layout for a journal upgrade fixture.
+    #[doc(hidden)]
+    pub fn checkpoint_version_8(&self) -> crate::Result<Checkpoint> {
+        self.encode_checkpoint(true, VERSION_WITH_CUTOVERS)
     }
 
     /// Encodes the version 7 layout for a journal upgrade fixture.
@@ -225,24 +244,27 @@ impl Node {
             retention_retries: &self.retention_retries,
         };
         let owners = self.contacts.snapshot();
-        let state = match version {
-            VERSION_WITH_OWNERS => encode(&(snapshot, owners))?,
-            VERSION_WITH_MIGRATION_VOTES => {
-                encode(&(snapshot, owners, self.migrations.snapshot()))?
-            }
+        let encode_state = || match version {
+            VERSION_WITH_OWNERS => encode(&(snapshot, owners)),
+            VERSION_WITH_MIGRATION_VOTES => encode(&(snapshot, owners, self.migrations.snapshot())),
             VERSION_WITH_BOOTSTRAP_LOCKS => encode(&(
                 snapshot,
                 owners,
                 self.migrations.snapshot(),
                 self.migrations.bootstrap_snapshot(),
-            ))?,
+            )),
             _ => encode(&(
                 snapshot,
                 owners,
                 self.migrations.snapshot(),
                 self.migrations.bootstrap_snapshot(),
                 self.cutovers.snapshot(),
-            ))?,
+            )),
+        };
+        let state = if version == VERSION {
+            encode_state()?
+        } else {
+            inline_ancestry(encode_state)?
         };
         let mut rows = BTreeMap::new();
         for replica in self.channels.values() {

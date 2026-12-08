@@ -4,9 +4,13 @@
 //! is a deterministic function of a set of operations, so peers holding the
 //! same set agree. See `docs/protocol.md`, "Membership".
 
+use std::cell::Cell;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
+
+use hashlink::LruCache;
+use roaring::RoaringBitmap;
 
 use airc_crypto::{KemPublicKey, PublicKey};
 use airc_proto::{HistoryAccess, MsgId, ParticipantKind, Role, TransportKind};
@@ -339,18 +343,219 @@ fn permanent(state: &Resolution, identity: &PublicKey) -> bool {
     state.members.get(identity).is_some_and(|m| m.permanent)
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+/// Resolutions kept for sets of heads, least recently used dropped first.
+/// Each holds one membership. An entry citing heads outside the kept sets
+/// resolves its membership again.
+const MEMO_CAPACITY: usize = 64;
+
+thread_local! {
+    /// Whether [`AclGraph`] encodes and decodes its ancestry as checkpoint
+    /// versions 3 to 8 did.
+    static INLINE_ANCESTRY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `encoding` with ACL graphs encoded and decoded as checkpoint
+/// versions 3 to 8 did: with the ancestors of every operation in the
+/// state. Decoding discards them and derives them again.
+pub(crate) fn inline_ancestry<T>(encoding: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            INLINE_ANCESTRY.set(self.0);
+        }
+    }
+    let _reset = Reset(INLINE_ANCESTRY.replace(true));
+    encoding()
+}
+
+/// Strict ancestors of each operation ever inserted, as sets of local
+/// indexes. An ID receives an index when an operation or a reference first
+/// names it. Indexes are not saved and are converted back to IDs before
+/// resolution, so their assignment does not affect derived state.
+#[derive(Default)]
+struct Ancestry {
+    index: HashMap<MsgId, u32>,
+    ids: Vec<MsgId>,
+    /// By index; none for an ID named only as a reference.
+    of: Vec<Option<RoaringBitmap>>,
+}
+
+impl Ancestry {
+    fn intern(&mut self, id: &MsgId) -> u32 {
+        if let Some(index) = self.index.get(id) {
+            return *index;
+        }
+        let index = u32::try_from(self.ids.len()).expect("fewer than 2^32 ACL operations");
+        self.index.insert(id.clone(), index);
+        self.ids.push(id.clone());
+        self.of.push(None);
+        index
+    }
+
+    fn insert(&mut self, id: &MsgId, parents: &[MsgId]) {
+        let mut set = RoaringBitmap::new();
+        for parent in parents {
+            let index = self.intern(parent);
+            if let Some(above) = &self.of[index as usize] {
+                set |= above;
+            }
+            set.insert(index);
+        }
+        // Ancestors are mostly runs of indexes assigned in arrival order.
+        set.optimize();
+        let index = self.intern(id);
+        self.of[index as usize] = Some(set);
+    }
+
+    fn get(&self, id: &MsgId) -> Option<Ancestors<'_>> {
+        let index = *self.index.get(id)?;
+        let set = self.of[index as usize].as_ref()?;
+        Some(Ancestors {
+            ancestry: self,
+            set,
+        })
+    }
+
+    fn ids<'a>(&'a self, set: &'a RoaringBitmap) -> impl Iterator<Item = &'a MsgId> {
+        set.iter().map(|index| &self.ids[index as usize])
+    }
+
+    /// The ancestry of `ops` and `archive`, inserted in a topological
+    /// order: the same sets of ancestors as inserting them as they arrived.
+    fn derive(ops: &BTreeMap<MsgId, AclEntry>, archive: &BTreeMap<MsgId, AclEntry>) -> Self {
+        let held = |id: &MsgId| ops.get(id).or_else(|| archive.get(id));
+        let mut ancestry = Self::default();
+        let mut entered: HashSet<&MsgId> = HashSet::new();
+        let mut placed: HashSet<&MsgId> = HashSet::new();
+        for root in ops.keys().chain(archive.keys()) {
+            // Depth first: an operation is inserted after its held parents.
+            let mut stack: Vec<(&MsgId, bool)> = vec![(root, false)];
+            while let Some((id, expanded)) = stack.pop() {
+                let Some(entry) = held(id) else { continue };
+                if expanded {
+                    placed.insert(id);
+                    ancestry.insert(id, &entry.auth);
+                    continue;
+                }
+                // An ID entered and not placed is on the stack below: a
+                // cycle, which content-addressed IDs cannot form.
+                if !entered.insert(id) {
+                    continue;
+                }
+                stack.push((id, true));
+                stack.extend(
+                    entry
+                        .auth
+                        .iter()
+                        .filter(|parent| !placed.contains(parent))
+                        .map(|parent| (parent, false)),
+                );
+            }
+        }
+        ancestry
+    }
+}
+
+impl serde::Serialize for Ancestry {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if !INLINE_ANCESTRY.get() {
+            return serializer.serialize_unit();
+        }
+        let inline: BTreeMap<&MsgId, BTreeSet<&MsgId>> = self
+            .ids
+            .iter()
+            .zip(&self.of)
+            .filter_map(|(id, set)| Some((id, self.ids(set.as_ref()?).collect())))
+            .collect();
+        serde::Serialize::serialize(&inline, serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Ancestry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if INLINE_ANCESTRY.get() {
+            <BTreeMap<MsgId, BTreeSet<MsgId>>>::deserialize(deserializer)?;
+        } else {
+            <()>::deserialize(deserializer)?;
+        }
+        Ok(Self::default())
+    }
+}
+
+/// The strict ancestors of one operation.
+#[derive(Clone, Copy)]
+struct Ancestors<'a> {
+    ancestry: &'a Ancestry,
+    set: &'a RoaringBitmap,
+}
+
+impl Ancestors<'_> {
+    fn contains(&self, id: &MsgId) -> bool {
+        self.ancestry
+            .index
+            .get(id)
+            .is_some_and(|index| self.set.contains(*index))
+    }
+}
+
+/// The ACL operations of a channel and the memberships they resolve to.
+///
+/// The ancestry is not saved. Since checkpoint version 9 its field encodes
+/// to nothing (a unit takes no byte in the canonical encoding), and
+/// decoding derives it from the operations held and archived.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(from = "SavedGraph")]
 pub(crate) struct AclGraph {
     ops: BTreeMap<MsgId, AclEntry>,
     /// Operations accepted before their author's fork was proven. A quorum
     /// can still authenticate an electorate that was certified under them.
     archive: BTreeMap<MsgId, AclEntry>,
-    /// Strict ancestors of each operation ever inserted.
-    ancestors: BTreeMap<MsgId, BTreeSet<MsgId>>,
+    ancestry: Ancestry,
     heads: BTreeSet<MsgId>,
     has_genesis: bool,
     #[serde(skip)]
-    memo: BTreeMap<Vec<MsgId>, Arc<Resolution>>,
+    memo: LruCache<Vec<MsgId>, Arc<Resolution>>,
+    /// The resolution at `heads`, until they change.
+    #[serde(skip)]
+    current: Option<Arc<Resolution>>,
+}
+
+/// The encoded fields of an [`AclGraph`].
+#[derive(serde::Deserialize)]
+struct SavedGraph {
+    ops: BTreeMap<MsgId, AclEntry>,
+    archive: BTreeMap<MsgId, AclEntry>,
+    #[serde(rename = "ancestry")]
+    _ancestry: Ancestry,
+    heads: BTreeSet<MsgId>,
+    has_genesis: bool,
+}
+
+impl From<SavedGraph> for AclGraph {
+    fn from(saved: SavedGraph) -> Self {
+        Self {
+            ancestry: Ancestry::derive(&saved.ops, &saved.archive),
+            ops: saved.ops,
+            archive: saved.archive,
+            heads: saved.heads,
+            has_genesis: saved.has_genesis,
+            ..Self::default()
+        }
+    }
+}
+
+impl Default for AclGraph {
+    fn default() -> Self {
+        Self {
+            ops: BTreeMap::new(),
+            archive: BTreeMap::new(),
+            ancestry: Ancestry::default(),
+            heads: BTreeSet::new(),
+            has_genesis: false,
+            memo: LruCache::new(MEMO_CAPACITY),
+            current: None,
+        }
+    }
 }
 
 impl AclGraph {
@@ -387,17 +592,13 @@ impl AclGraph {
 
     /// Adds an operation. Every `auth` reference must already be present.
     pub fn insert(&mut self, id: MsgId, entry: AclEntry) {
-        let mut ancestors = BTreeSet::new();
+        self.ancestry.insert(&id, &entry.auth);
         for parent in &entry.auth {
-            if let Some(above) = self.ancestors.get(parent) {
-                ancestors.extend(above.iter().cloned());
-            }
-            ancestors.insert(parent.clone());
             self.heads.remove(parent);
         }
         self.has_genesis |= matches!(entry.op, Op::Create { .. });
-        self.ancestors.insert(id.clone(), ancestors);
         self.heads.insert(id.clone());
+        self.current = None;
         self.ops.insert(id, entry);
     }
 
@@ -427,13 +628,14 @@ impl AclGraph {
             .collect();
         self.has_genesis = self.ops.values().any(|e| matches!(e.op, Op::Create { .. }));
         self.memo.clear();
+        self.current = None;
     }
 
     /// Whether `id` is one of `heads` or an ancestor of one.
     pub fn covers(&self, heads: &[MsgId], id: &MsgId) -> bool {
         heads
             .iter()
-            .any(|head| head == id || self.ancestors.get(head).is_some_and(|a| a.contains(id)))
+            .any(|head| head == id || self.ancestry.get(head).is_some_and(|a| a.contains(id)))
     }
 
     /// Membership as of the operations reachable from `heads`.
@@ -441,11 +643,19 @@ impl AclGraph {
         if let Some(found) = self.memo.get(heads) {
             return found.clone();
         }
-        let mut set = BTreeSet::new();
+        let mut reachable = RoaringBitmap::new();
         for head in heads {
-            if let Some(above) = self.ancestors.get(head) {
-                set.extend(above.iter().filter(|id| self.ops.contains_key(id)).cloned());
+            if let Some(above) = self.ancestry.get(head) {
+                reachable |= above.set;
             }
+        }
+        let mut set: BTreeSet<MsgId> = self
+            .ancestry
+            .ids(&reachable)
+            .filter(|id| self.ops.contains_key(*id))
+            .cloned()
+            .collect();
+        for head in heads {
             if self.ops.contains_key(head) {
                 set.insert(head.clone());
             }
@@ -457,8 +667,13 @@ impl AclGraph {
 
     /// Membership as of every operation held.
     pub fn current(&mut self) -> Arc<Resolution> {
+        if let Some(current) = &self.current {
+            return current.clone();
+        }
         let heads = self.heads();
-        self.state_at(&heads)
+        let current = self.state_at(&heads);
+        self.current = Some(current.clone());
+        current
     }
 
     /// Role an entry can use, including reductions it has yet to acknowledge.
@@ -489,7 +704,8 @@ impl AclGraph {
     pub fn historical(&self, heads: &[MsgId]) -> Option<Resolution> {
         let mut set = BTreeSet::new();
         for head in heads {
-            set.extend(self.ancestors.get(head)?.iter().cloned());
+            let above = self.ancestry.get(head)?;
+            set.extend(self.ancestry.ids(above.set).cloned());
             set.insert(head.clone());
         }
         set.iter()
@@ -581,7 +797,10 @@ impl AclGraph {
                     continue;
                 }
                 let entry = self.operation(id, historical);
-                let ancestors = &self.ancestors[id];
+                let ancestors = self
+                    .ancestry
+                    .get(id)
+                    .expect("every inserted operation has an ancestry");
                 if is_cut(state.cutoffs.get(&entry.author), entry.seq, |r| {
                     ancestors.contains(r)
                 }) || state
@@ -597,7 +816,7 @@ impl AclGraph {
                     .and_then(|changes| {
                         changes
                             .iter()
-                            .find(|(change, _)| !ancestors.contains(*change))
+                            .find(|(change, _)| !ancestors.contains(change))
                     })
                     .map(|(_, role)| *role)
                     .or_else(|| state.members.get(&entry.author).map(|m| m.role))

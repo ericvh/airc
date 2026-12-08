@@ -1533,3 +1533,20 @@ fn an_inline_digest_encodes_as_its_byte_vector() {
         assert_eq!(da == db, a == b);
     }
 }
+
+#[test]
+fn a_shared_public_key_encodes_as_its_byte_vector() {
+    use airc_crypto::{PublicKey, SuiteId};
+    let key = PublicKey::new(SuiteId(0x0102), vec![1, 2, 3]);
+    let encoded = encode(&key).unwrap();
+    // Suite 0x0102 as a varint, then the length and the bytes.
+    assert_eq!(encoded, [0x82, 0x02, 0x03, 0x01, 0x02, 0x03]);
+    assert_eq!(decode_strict::<PublicKey>(&encoded).unwrap(), key);
+    for len in [0, 1, 32, 1952] {
+        let bytes: Vec<u8> = (0..len).map(|i| i as u8).collect();
+        let key = PublicKey::new(Classic::ID, bytes.clone());
+        let encoded = encode(&key).unwrap();
+        assert_eq!(encoded, encode(&(Classic::ID, bytes.clone())).unwrap());
+        assert_eq!(decode_strict::<PublicKey>(&encoded).unwrap(), key);
+    }
+}

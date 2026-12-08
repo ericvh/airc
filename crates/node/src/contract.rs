@@ -289,15 +289,7 @@ pub(crate) fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airc_crypto::{Digest, SuiteId};
-
-    fn id(n: u8) -> MsgId {
-        MsgId(Digest::new(SuiteId(1), vec![n]))
-    }
-
-    fn key(n: u8) -> PublicKey {
-        PublicKey::new(SuiteId(1), vec![n])
-    }
+    use crate::testing::{id, key};
 
     const ARBITER: u8 = 100;
 

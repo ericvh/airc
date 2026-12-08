@@ -70,6 +70,8 @@ A daemon also checkpoints when its retention cutoff changes.
   and local policies. The indexes and policies are one value, compressed
   with zstd. Each envelope is a row keyed by its entry ID, written when the
   entry is added and again when retention prunes it or it is fetched again.
+  The ancestry of ACL operations is not stored: restoring the checkpoint
+  derives it from the operations.
 - SQLite replaces the value, writes the changed rows, and clears the
   journal tail in one transaction.
 - At startup the node unwraps local keys from the checkpoint's ACL

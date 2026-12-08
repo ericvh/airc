@@ -33,14 +33,13 @@ impl PostQuantum {
 
     fn verifying_key_bytes(public: &PublicKey) -> Result<EncodedVerifyingKey<MlDsa65>> {
         check_suite(Self::ID, public.suite)?;
-        EncodedVerifyingKey::<MlDsa65>::try_from(public.bytes.as_slice())
-            .map_err(|_| Error::InvalidKey)
+        EncodedVerifyingKey::<MlDsa65>::try_from(&public.bytes[..]).map_err(|_| Error::InvalidKey)
     }
 
     fn encapsulation_key(public: &KemPublicKey) -> Result<EncapsulationKey> {
         check_suite(Self::ID, public.suite)?;
-        let encoded = Key::<EncapsulationKey>::try_from(public.bytes.as_slice())
-            .map_err(|_| Error::InvalidKey)?;
+        let encoded =
+            Key::<EncapsulationKey>::try_from(&public.bytes[..]).map_err(|_| Error::InvalidKey)?;
         EncapsulationKey::new(&encoded).map_err(|_| Error::InvalidKey)
     }
 }

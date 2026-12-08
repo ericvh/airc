@@ -22,7 +22,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, and endpoint keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 25 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies, migration vote locks, bootstrap approval locks, and applied cutovers. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 26 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies, migration vote locks, bootstrap approval locks, and applied cutovers. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
 | `state.json` | Format version 4. Peer addresses and when each peer was added and last connected, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
@@ -44,10 +44,13 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 - Journal 21 added verified contact histories and replica checkpoint 5.
   Journal 23 added migration pins and vote locks in checkpoint version 6.
   Journal 24 added locks for first-policy approvals in checkpoint version 7.
-  Journal 25 adds applied cutovers, each with its certificate, history,
-  roster, and any bootstrap evidence. New replica checkpoints use version
-  8. Older checkpoints restore with an empty approval-lock map and no
-  cutovers. Offline authority checks can read owner history from journals 21
+  Journal 25 added applied cutovers, each with its certificate, history,
+  roster, and any bootstrap evidence, in checkpoint version 8. Journal 26
+  leaves the ancestry of ACL operations out of the replica state: a node
+  derives it from the operations when it restores a checkpoint. New
+  replica checkpoints use version 9. Older checkpoints restore with an
+  empty approval-lock map and no cutovers, and their stored ancestry is
+  discarded. Offline authority checks can read owner history from journals 21
   through 23 before startup upgrades them.
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
 - An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.

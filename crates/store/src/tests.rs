@@ -143,7 +143,7 @@ fn version_with_rows(
 #[test]
 fn databases_with_rows_are_read_as_they_were() {
     let dir = tempfile::tempdir().unwrap();
-    for version in [18, 20, 21, 22, 23, 24] {
+    for version in [18, 20, 21, 22, 23, 24, 25] {
         let path = dir.path().join(format!("from-{version}.db"));
         version_with_rows(
             &path,

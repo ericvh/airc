@@ -1,5 +1,6 @@
 //! Replication summaries, missing entries, and delivery eligibility.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
@@ -107,15 +108,16 @@ impl Channel {
     /// Exact for well-formed summaries; ranges out of order only make it
     /// answer true.
     fn holds_more_than(&self, theirs: &Summary) -> bool {
+        // The first log `theirs` reports for each author.
+        let mut logs: BTreeMap<&PublicKey, &[(u64, u64)]> = BTreeMap::new();
+        for log in &theirs.have {
+            logs.entry(&log.author).or_insert(&log.ranges);
+        }
         self.held().have.iter().any(|log| {
             let Some((first, last)) = theirs.window.positions(&log.author) else {
                 return false;
             };
-            let reported = theirs
-                .have
-                .iter()
-                .find(|held| held.author == log.author)
-                .map_or(&[][..], |held| held.ranges.as_slice());
+            let reported = logs.get(&log.author).copied().unwrap_or_default();
             log.ranges.iter().any(|&(start, end)| {
                 let (start, end) = (start.max(first), end.min(last));
                 start <= end && !covers(reported, start, end)
@@ -345,13 +347,15 @@ impl Channel {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        let reported: BTreeMap<&PublicKey, Cow<'_, [(u64, u64)]>> = have
+            .iter()
+            .filter(|(author, _)| !disputed.contains_key(*author))
+            .map(|(&author, log)| (author, normalized(&log.ranges)))
+            .collect();
         let holds = |author: &PublicKey, seq: u64| {
-            !disputed.contains_key(author)
-                && have.get(author).is_some_and(|log| {
-                    log.ranges
-                        .iter()
-                        .any(|(start, end)| *start <= seq && seq <= *end)
-                })
+            reported
+                .get(author)
+                .is_some_and(|ranges| contains_position(ranges, seq))
         };
         let wanted = |this: &Self, id: &MsgId| {
             let envelope = &this.entries[id].envelope;
@@ -420,6 +424,39 @@ impl Channel {
         }
         missing
     }
+}
+
+/// The positions `ranges` names, as ascending, disjoint ranges: borrowed
+/// when they already are. A peer's summary may list ranges in any order,
+/// overlapping, or with a start past the end, which names no position.
+fn normalized(ranges: &[(u64, u64)]) -> Cow<'_, [(u64, u64)]> {
+    if ranges.iter().all(|(start, end)| start <= end)
+        && ranges.windows(2).all(|pair| pair[0].1 < pair[1].0)
+    {
+        return Cow::Borrowed(ranges);
+    }
+    let mut sorted: Vec<(u64, u64)> = ranges
+        .iter()
+        .copied()
+        .filter(|(start, end)| start <= end)
+        .collect();
+    sorted.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(sorted.len());
+    for (start, end) in sorted {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    Cow::Owned(merged)
+}
+
+/// Whether ascending, disjoint `ranges` contain `position`.
+fn contains_position(ranges: &[(u64, u64)], position: u64) -> bool {
+    let index = ranges.partition_point(|&(_, end)| end < position);
+    ranges
+        .get(index)
+        .is_some_and(|&(start, _)| start <= position)
 }
 
 /// Adds `position` to ascending, disjoint, non-adjacent `ranges`, merging
@@ -592,6 +629,47 @@ mod tests {
             replica.summary_changed();
             // The comparison leaves a rebuilt summary for the next step.
             assert_eq!(kept, replica.summary(), "after step {step}");
+        }
+    }
+
+    #[test]
+    fn normalized_ranges_contain_the_positions_the_reported_ones_do() {
+        let cases: [&[(u64, u64)]; 7] = [
+            &[],
+            &[(0, 4), (6, 9)],
+            &[(6, 9), (0, 4)],
+            &[(0, 5), (3, 9), (2, 2)],
+            &[(5, 3), (7, 7)],
+            &[(8, 9), (4, 8), (0, 0), (0, 1)],
+            &[(u64::MAX, u64::MAX), (0, u64::MAX - 1)],
+        ];
+        for ranges in cases {
+            let normal = normalized(ranges);
+            assert!(normal.windows(2).all(|pair| pair[0].1 < pair[1].0));
+            for position in (0..12).chain([u64::MAX - 1, u64::MAX]) {
+                let reported = ranges
+                    .iter()
+                    .any(|&(start, end)| start <= position && position <= end);
+                assert_eq!(
+                    contains_position(&normal, position),
+                    reported,
+                    "{position} in {ranges:?}"
+                );
+            }
+        }
+        assert!(matches!(normalized(&[(0, 4), (6, 9)]), Cow::Borrowed(_)));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn normalized_ranges_hold_any_reported_position(
+            ranges in proptest::collection::vec((0u64..40, 0u64..40), 0..12),
+            position in 0u64..42,
+        ) {
+            let reported = ranges
+                .iter()
+                .any(|&(start, end)| start <= position && position <= end);
+            proptest::prop_assert_eq!(contains_position(&normalized(&ranges), position), reported);
         }
     }
 

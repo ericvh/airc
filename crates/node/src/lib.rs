@@ -15,6 +15,8 @@ mod node;
 mod owner;
 mod quorum;
 mod subchannel;
+#[cfg(test)]
+mod testing;
 
 pub use acl::Member;
 pub use channel::{Reject, Retention};

@@ -159,9 +159,12 @@ impl Detached {
     }
 
     /// Checks that `value`, decoded from `bytes` with `rest` left over, is
-    /// exactly what `bytes` encodes.
+    /// exactly what `bytes` encodes. The value is re-encoded against
+    /// `bytes`, without a copy.
     pub(crate) fn finish<T: Serialize>(&self, value: &T, rest: &[u8], bytes: &[u8]) -> Result<()> {
-        if !rest.is_empty() || encode(&(self.version, value))? != bytes {
+        if !rest.is_empty()
+            || postcard::serialize_with_flavor(&(self.version, value), Matches(bytes)) != Ok(true)
+        {
             return Err(Error::NonCanonical);
         }
         Ok(())

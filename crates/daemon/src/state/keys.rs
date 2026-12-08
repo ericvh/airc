@@ -794,7 +794,7 @@ mod tests {
     }
 
     fn protected_identity_bytes(paths: &Paths) -> Vec<u8> {
-        Keys::public(paths).unwrap().identity.bytes
+        Keys::public(paths).unwrap().identity.bytes.to_vec()
     }
 
     #[test]

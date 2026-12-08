@@ -320,8 +320,9 @@ fn median<'a>(
     if times.len() < required || required == 0 {
         return None;
     }
-    times.sort_unstable();
-    Some(times[(times.len() - 1) / 2])
+    // The lower median: the element a sort would place at this index.
+    let middle = (times.len() - 1) / 2;
+    Some(*times.select_nth_unstable(middle).1)
 }
 
 struct Rule<'a, F> {

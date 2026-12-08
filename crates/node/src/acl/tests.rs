@@ -1,16 +1,9 @@
 use super::*;
-use airc_crypto::{Digest, SuiteId};
-
-fn key(n: u8) -> PublicKey {
-    PublicKey::new(SuiteId(1), vec![n])
-}
+use crate::testing::{id, key};
+use airc_crypto::SuiteId;
 
 fn kem(n: u8) -> KemPublicKey {
     KemPublicKey::new(SuiteId(1), vec![n])
-}
-
-fn id(n: u8) -> MsgId {
-    MsgId(Digest::new(SuiteId(1), vec![n]))
 }
 
 fn grant(subject: u8, role: Role) -> Op {
@@ -449,4 +442,117 @@ fn removing_an_issuer_removes_its_sub_identities_in_any_arrival_order() {
     assert_eq!(state.cutoffs[&key(S)], vec![(id(13), Some(4))]);
     assert!(!state.cutoffs.contains_key(&key(21)));
     assert!(!state.valid.contains(&id(14)) && !state.valid.contains(&id(15)));
+}
+
+mod ancestry {
+    use super::*;
+    use airc_proto::{decode_strict, encode};
+    use proptest::prelude::*;
+
+    /// Operation `n` of a random graph: the genesis, then grants by the
+    /// creator that cite the earlier operations `parents` selects.
+    fn operation(n: u8, parents: u32) -> (u8, AclEntry) {
+        let auth: Vec<MsgId> = (0..n)
+            .filter(|parent| parents & (1 << parent) != 0 || *parent + 1 == n)
+            .map(id)
+            .collect();
+        let op = if n == 0 {
+            create()
+        } else {
+            grant(20 + n, Role::Writer)
+        };
+        let entry = AclEntry {
+            author: key(A),
+            seq: u64::from(n),
+            auth,
+            op,
+        };
+        (n, entry)
+    }
+
+    /// Inserts `ops` in a topological order that `picks` chooses.
+    fn arrive(ops: &[(u8, AclEntry)], picks: &[usize]) -> AclGraph {
+        let mut graph = AclGraph::default();
+        let mut waiting: Vec<&(u8, AclEntry)> = ops.iter().collect();
+        let mut picks = picks.iter().cycle();
+        while !waiting.is_empty() {
+            let ready: Vec<usize> = (0..waiting.len())
+                .filter(|i| {
+                    waiting[*i]
+                        .1
+                        .auth
+                        .iter()
+                        .all(|parent| graph.contains(parent))
+                })
+                .collect();
+            let chosen = ready[picks.next().unwrap_or(&0) % ready.len()];
+            let (n, entry) = waiting.remove(chosen);
+            graph.insert(id(*n), entry.clone());
+        }
+        graph
+    }
+
+    /// Strict ancestors by walking the references.
+    fn reference(ops: &[(u8, AclEntry)], of: u8) -> BTreeSet<MsgId> {
+        let mut found = BTreeSet::new();
+        let mut stack = ops[usize::from(of)].1.auth.clone();
+        while let Some(next) = stack.pop() {
+            if found.insert(next.clone()) {
+                let n = ops.iter().find(|(n, _)| id(*n) == next).unwrap();
+                stack.extend(n.1.auth.iter().cloned());
+            }
+        }
+        found
+    }
+
+    fn assert_same(ops: &[(u8, AclEntry)], left: &mut AclGraph, right: &mut AclGraph) {
+        let ids: Vec<MsgId> = ops.iter().map(|(n, _)| id(*n)).collect();
+        assert_eq!(left.heads(), right.heads());
+        for (n, head) in ids.iter().enumerate() {
+            let above = reference(ops, n as u8);
+            for other in &ids {
+                let covered = head == other || above.contains(other);
+                assert_eq!(left.covers(std::slice::from_ref(head), other), covered);
+                assert_eq!(right.covers(std::slice::from_ref(head), other), covered);
+            }
+            let heads = [head.clone()];
+            assert_eq!(left.state_at(&heads), right.state_at(&heads));
+            assert_eq!(left.historical(&heads), right.historical(&heads));
+        }
+        assert_eq!(left.current(), right.current());
+    }
+
+    proptest! {
+        /// The ancestry derived when a graph is decoded answers as the one
+        /// built while operations arrived, whatever their order, before
+        /// and after a removal moves operations to the archive.
+        #[test]
+        fn derived_ancestry_matches_arrival(
+            parents in prop::collection::vec(any::<u32>(), 1..20),
+            first in prop::collection::vec(0usize..20, 1..20),
+            second in prop::collection::vec(0usize..20, 1..20),
+            cut in 1u64..24,
+        ) {
+            let ops: Vec<(u8, AclEntry)> = parents
+                .iter()
+                .enumerate()
+                .map(|(n, mask)| operation(n as u8, *mask))
+                .collect();
+            let mut graph = arrive(&ops, &first);
+            let mut other = arrive(&ops, &second);
+            assert_same(&ops, &mut graph, &mut other);
+            let bytes = encode(&graph).unwrap();
+            let mut decoded: AclGraph = decode_strict(&bytes).unwrap();
+            assert_same(&ops, &mut graph, &mut decoded);
+            let inline = inline_ancestry(|| encode(&graph)).unwrap();
+            prop_assert!(inline.len() >= bytes.len());
+            let mut earlier: AclGraph = inline_ancestry(|| decode_strict(&inline)).unwrap();
+            assert_same(&ops, &mut graph, &mut earlier);
+            prop_assert_eq!(encode(&earlier).unwrap(), bytes);
+
+            graph.remove_where(|_, seq| seq >= cut);
+            let mut decoded: AclGraph = decode_strict(&encode(&graph).unwrap()).unwrap();
+            assert_same(&ops, &mut graph, &mut decoded);
+        }
+    }
 }

@@ -31,5 +31,8 @@ p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"], op
 sha2 = { version = "0.11", default-features = false, optional = true }
 x-wing = { version = "=0.1.1", features = ["hazmat", "zeroize"], optional = true }
 
+[dev-dependencies]
+smallvec = "1.16"
+
 [lints]
 workspace = true

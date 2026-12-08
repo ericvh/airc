@@ -19,6 +19,8 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `pulldown-cmark` 0.13 | `airc-gui` | Parse CommonMark and Markdown extensions for the chat UI | Hand-written Markdown parser |
 | `syntect` 5.3 (MIT, bundled grammars and pure-Rust regex) | `airc-gui` | Colour fenced code on a background worker | Monochrome code fences |
 | `url` 2.5 | `airc-gui` | Validate and construct desktop forge links | String-built destinations |
+| `roaring` 0.12 | `airc-node` | Ancestor sets of ACL operations by local index, rebuilt on load | `BTreeMap<MsgId, BTreeSet<MsgId>>` stored in the checkpoint |
+| `hashlink` 0.12 | `airc-node` | Least-recently-used cache of ACL resolutions | An unbounded resolution map |
 | `muda` 0.22.2 (Apache-2.0 or MIT, without GTK features) | `airc-gui` on macOS | Build the native menu bar | winit's default application menu |
 | `winit` 0.30 and `arboard` 3.7 | `airc-gui` on macOS | Disable winit's default menu and route native Paste to egui. The direct dependencies share versions with eframe | eframe's transitive access only |
 | Lato 2.015 (font files, OFL 1.1) | `airc-gui` | Proportional text of the desktop client | The system Arial Bold and egui's Ubuntu Light |
@@ -75,6 +77,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `predicates` 3 | `airc-cli` tests | Output assertions | Substring checks |
 | `tempfile` 3 | `airc-cli`, `airc-store`, `airc-gui` tests | Temporary state directories and CLI subprocess I/O | Hand-written scratch directories |
 | `insta` 1 | `airc-cli` tests | Snapshot of the API schema, `docs/api-schema.snap` | A comparison against `docs/api-schema.json` with a hand-written update switch |
+| `smallvec` 1 | `airc-crypto` benchmark | Comparison in the `DigestBytes` benchmark | Nothing; `DigestBytes` was kept: `SmallVec` was 25–67% slower on insert, lookup, and sort |
 | `proptest` 1 | `airc-node`, `airc-cli` | Properties of the lease resolver (slot limit, independence of arrival order) and of output escaping (inert and reversible) | Nothing; new tests |
 | `cargo-fuzz`, `libfuzzer-sys` 0.4 | `fuzz/` | Decoders of peer input, pasted tokens, diffs, and migration evidence. [Targets](../fuzz/AGENTS.md) | Nothing; new tests |
 | Python 3 and Docker | `scripts/helper-isolation-test.py` | Optional process-isolation rehearsal for two shell-enabled workers | Nothing; new verification |
@@ -102,6 +105,10 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | Key-file encryption | `airc-daemon` `state/keys.rs` | Argon2id and the suite AEAD from `airc-crypto`, with the public keys as associated data. Using `age` or a keystore format would add a second set of primitives outside the suite registry |
 | Canonical encoding, envelopes, delegation chains | `airc-proto` | The protocol |
 | Membership, key epochs, contracts, sync | `airc-node` | The protocol |
+| ACL linearization | `airc-node` `acl.rs` | Kahn's algorithm with a `(rank, id)` tie-break; `petgraph` toposort has no priority tie-break |
+| Held-range arithmetic | `airc-node` `channel/replication.rs` | Ranges arrive from peers unsorted and overlapping and must be tolerated; `rangemap` would convert them on every call |
+| Ordered maps in derived state | `airc-node` | `BTreeMap` iteration order is part of determinism; a faster hash map would change it |
+| Simulator random numbers | `airc_net::sim` | SplitMix64 in seven lines; `rand_chacha` would change every seed's sequence |
 
 ## Not verified
 

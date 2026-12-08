@@ -203,11 +203,7 @@ fn matches_pattern(pattern: &str, sub: &Subchannel) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airc_crypto::{Digest, SuiteId};
-
-    fn id(n: u8) -> MsgId {
-        MsgId(Digest::new(SuiteId(1), vec![n]))
-    }
+    use crate::testing::id;
 
     #[test]
     fn paths_and_field_revisions_converge_in_different_arrival_orders() {

@@ -1,14 +1,6 @@
 use super::*;
 use crate::contract::{Token, Waiting};
-use airc_crypto::{Digest, SuiteId};
-
-fn key(n: u8) -> PublicKey {
-    PublicKey::new(SuiteId(1), vec![n])
-}
-
-fn id(n: u8) -> MsgId {
-    MsgId(Digest::new(SuiteId(1), vec![n]))
-}
+use crate::testing::{id, key};
 
 fn reference(n: u8, author: &PublicKey) -> EntryRef {
     EntryRef {

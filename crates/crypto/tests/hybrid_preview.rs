@@ -125,8 +125,9 @@ fn composite_matches_the_rfc10073_verification_vector() {
         Err(Error::InvalidSignature)
     );
 
-    let mut invalid_point = key;
-    invalid_point.bytes[1953..].fill(0);
+    let mut zeroed = key.bytes.to_vec();
+    zeroed[1953..].fill(0);
+    let invalid_point = PublicKey::new(key.suite, zeroed);
     assert_eq!(
         HybridPreview.validate_signing_key(&invalid_point),
         Err(Error::InvalidKey)

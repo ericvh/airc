@@ -99,12 +99,16 @@ impl Channel {
         readable: &mut BTreeSet<(PublicKey, Option<MsgId>)>,
     ) {
         for local in locals.keys() {
-            let candidates = if self.dirty.remove(local) {
-                self.order.clone()
-            } else {
-                vec![accepted.clone()]
-            };
-            for id in candidates {
+            // Every held entry, or only the accepted one. Reading a body
+            // leaves the arrival order unchanged.
+            let all = self.dirty.remove(local);
+            let count = if all { self.order.len() } else { 1 };
+            for index in 0..count {
+                let id = if all {
+                    self.order[index].clone()
+                } else {
+                    accepted.clone()
+                };
                 let seen = self.views.get(local).is_some_and(|v| v.seen.contains(&id));
                 if seen && &id != accepted {
                     continue;

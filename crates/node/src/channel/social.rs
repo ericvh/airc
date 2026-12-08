@@ -404,13 +404,11 @@ impl Channel {
         reader: &PublicKey,
         registry: &Registry,
     ) -> Vec<(u64, MsgId, Body, u8)> {
-        let order = self
-            .views
-            .get(reader)
-            .map(|view| view.order.clone())
-            .unwrap_or_default();
+        let count = self.views.get(reader).map_or(0, |view| view.order.len());
         let mut latest: BTreeMap<PublicKey, (u64, Positioned)> = BTreeMap::new();
-        for (index, id) in order.into_iter().enumerate() {
+        for index in 0..count {
+            // Validity and bodies leave the reader's view unchanged.
+            let id = self.views[reader].order[index].clone();
             if !self.is_valid(&id) {
                 continue;
             }

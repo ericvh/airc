@@ -175,6 +175,7 @@ Their measurements are recorded with the change that motivated them.
 | Live delivery, catch-up sync, unread counts | `AIRC_SYNC_MESSAGES=8000 cargo test --release -p airc-node --test sim benchmark_delivery -- --ignored --nocapture` | Commit history of `crates/node/tests/sim/benchmark.rs` |
 | Timeline rendering | `cargo test --release -p airc-gui --no-default-features profile_timeline -- --ignored --nocapture` | [Rendering](gui.md#rendering) |
 | Image previews | `cargo test --release -p airc-gui profile_image_previews -- --ignored --nocapture` | [Rendering](gui.md#rendering) |
+| Digest map keys against `SmallVec<[u8; 32]>` | `cargo test --release -p airc-crypto --test digest_bytes -- --ignored --nocapture` | Commit history of `crates/crypto/tests/digest_bytes.rs` |
 
 Peak memory at revision `aa365a5` unless a row names another (release
 build, Apple M1 Pro, macOS 27; `/usr/bin/time -l` for peak resident
