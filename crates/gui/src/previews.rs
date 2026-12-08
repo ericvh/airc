@@ -15,10 +15,10 @@ use egui::{
     Align2, Color32, ColorImage, Context, CursorIcon, FontId, Galley, Id, Pos2, Rect, Role, Sense,
     Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, WidgetInfo, pos2, vec2,
 };
+use hashlink::LinkedHashMap;
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
 use crate::{icons::Icon, identifiers, theme};
-use lru::Lru;
 
 /// Share of the message pane's width an image preview may take.
 const IMAGE_SHARE: f32 = 0.6;
@@ -96,12 +96,13 @@ impl Cached {
 
 #[derive(Default)]
 pub(crate) struct Cache {
-    /// Textures, bounded by `CACHE_ENTRIES` and `CACHE_BYTES`.
-    items: Lru<Key, Cached>,
+    /// Textures, least recently used first, bounded by `CACHE_ENTRIES`
+    /// and `CACHE_BYTES`.
+    items: LinkedHashMap<Key, Cached>,
     bytes: usize,
     /// Layout survives texture eviction and retries. The oldest measured
     /// leaves first, past `MEASURED_ENTRIES`.
-    measured: Lru<Image, Extent>,
+    measured: LinkedHashMap<Image, Extent>,
     outstanding: HashSet<Key>,
     queued: Vec<Key>,
     revision: u64,
@@ -161,7 +162,7 @@ impl Cache {
             *old = extent;
         } else {
             if self.measured.len() == MEASURED_ENTRIES {
-                self.measured.pop_oldest(|_| true);
+                self.measured.pop_front();
             }
             self.measured.insert(key.image.clone(), extent);
         }
@@ -177,9 +178,15 @@ impl Cache {
         // Both textures of the image in the viewer stay.
         let viewed = self.viewed.as_ref().map(|viewed| &viewed.image);
         while self.items.len() >= CACHE_ENTRIES || self.bytes + bytes > CACHE_BYTES {
-            let Some((_, old)) = self.items.pop_oldest(|old| viewed != Some(&old.image)) else {
+            let Some(oldest) = self
+                .items
+                .keys()
+                .find(|old| viewed != Some(&old.image))
+                .cloned()
+            else {
                 return;
             };
+            let old = self.items.remove(&oldest).expect("listed key");
             self.bytes -= old.bytes();
         }
         self.bytes += bytes;
@@ -193,7 +200,7 @@ impl Cache {
     }
 
     fn touch(&mut self, key: &Key) {
-        self.items.touch(key);
+        self.items.to_back(key);
     }
 
     fn request(&mut self, ctx: &Context, key: Key) {
@@ -865,7 +872,6 @@ fn is_image(attachment: &AttachmentRef) -> bool {
                 }))
 }
 
-mod lru;
 #[cfg(test)]
 mod profile;
 

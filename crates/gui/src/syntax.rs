@@ -1,6 +1,6 @@
 //! Bounded, cached highlighting. Grammar work never runs in a frame.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::{
     Arc, Mutex, OnceLock,
@@ -9,6 +9,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Context};
+use hashlink::LinkedHashMap;
 use syntect::{
     easy::HighlightLines,
     highlighting::{Color, StyleModifier, Theme, ThemeItem},
@@ -60,11 +61,9 @@ impl Plan {
     }
 }
 
-#[derive(Default)]
-struct Cache {
-    entries: HashMap<Arc<Key>, Ticket>,
-    order: VecDeque<Arc<Key>>,
-}
+/// Tickets by key, least recently requested first. Past `CACHE_ENTRIES`,
+/// the least recently requested finished ticket leaves; pending tickets stay.
+type Cache = LinkedHashMap<Arc<Key>, Ticket>;
 
 type Job = (Arc<Key>, Context, Ticket);
 
@@ -94,14 +93,14 @@ impl Worker {
         }
         let key = Arc::new((language_token(language), text.to_owned()));
         let mut cache = self.cache.lock().expect("syntax cache");
-        if let Some(ticket) = cache.entries.get(&key) {
+        if let Some(ticket) = cache.to_back(&key) {
             return Some(ticket.clone());
         }
         let ticket = Ticket(Arc::new(OnceLock::new()));
         self.queue
             .try_send((Arc::clone(&key), ctx.clone(), ticket.clone()))
             .ok()?;
-        cache.entries.insert(key, ticket.clone());
+        cache.insert(key, ticket.clone());
         Some(ticket)
     }
 
@@ -169,16 +168,22 @@ fn work(jobs: Receiver<Job>, cache: &Mutex<Cache>, first_use_budget: Duration) {
                 colorize(&syntaxes, &palette, syntax, &key.1, budget)
             })
             .map(Arc::from);
-        let mut cache = cache.lock().expect("syntax cache");
-        if cache.order.len() == CACHE_ENTRIES
-            && let Some(old) = cache.order.pop_front()
-        {
-            cache.entries.remove(&old);
-        }
-        cache.order.push_back(key);
-        drop(cache);
         let _ = ticket.0.set(result);
+        evict(&mut cache.lock().expect("syntax cache"));
         ctx.request_repaint();
+    }
+}
+
+fn evict(cache: &mut Cache) {
+    while cache.len() > CACHE_ENTRIES {
+        let Some(oldest) = cache
+            .iter()
+            .find(|(_, ticket)| ticket.result().is_some())
+            .map(|(key, _)| Arc::clone(key))
+        else {
+            return;
+        };
+        cache.remove(&oldest);
     }
 }
 
@@ -321,6 +326,30 @@ mod tests {
             let different = worker.request(&ctx, language, "new contents\n").unwrap();
             assert!(!Arc::ptr_eq(&ticket.0, &different.0));
         }
+    }
+
+    #[test]
+    fn the_least_recently_requested_finished_ticket_leaves_first() {
+        let ticket = |finished: bool| {
+            let ticket = Ticket(Arc::new(OnceLock::new()));
+            if finished {
+                let _ = ticket.0.set(None);
+            }
+            ticket
+        };
+        let key = |index: usize| ("rust".to_owned(), index.to_string());
+        let pending = ("rust".to_owned(), "pending".to_owned());
+        let mut cache = Cache::default();
+        cache.insert(Arc::new(pending.clone()), ticket(false));
+        for index in 0..CACHE_ENTRIES {
+            cache.insert(Arc::new(key(index)), ticket(true));
+        }
+        cache.to_back(&key(0));
+        evict(&mut cache);
+        assert_eq!(cache.len(), CACHE_ENTRIES);
+        assert!(cache.contains_key(&pending));
+        assert!(cache.contains_key(&key(0)));
+        assert!(!cache.contains_key(&key(1)));
     }
 
     #[test]

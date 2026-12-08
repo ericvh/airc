@@ -298,7 +298,8 @@ identity from the credential store. This is not verified.
   grammars while idle and primes matching rules for Rust, Python, JavaScript,
   and JSON. It gives queued messages priority between grammars. The first
   block of each language gets extra time for grammar setup. Completed
-  highlighting is cached in memory by language and code text.
+  highlighting is cached in memory by language and code text. Past 128
+  blocks, the least recently laid out completed block leaves the cache.
   Unrecognized languages and blocks that exceed its limits keep plain
   monospaced text. Search previews remain single-line excerpts.
 - A unified diff in a `diff` or `patch` fence has a compact preview in its
@@ -380,7 +381,9 @@ identity from the credential store. This is not verified.
   is a reply.
 - **Message details** shows the entry above its identifiers. Use the copy
   controls for full values or select **Show full IDs** to read them in place.
-- **Add emoji reaction** opens the emoji browser. Browse by category, search by
+- **Add emoji reaction** opens the emoji browser. It lists the fully
+  qualified emoji of Unicode 17.0 and earlier, with their skin tones, in
+  Unicode CLDR order and groups. Browse by category, search by
   name, or paste one emoji into the search field. Enter selects the first search
   result. The browser keeps recent picks for the current desktop session. Select
   a reaction beneath a message to add or remove your reaction. Hover over it
@@ -423,7 +426,11 @@ identity from the credential store. This is not verified.
   presented as text, and Markdown image URLs do not load remote images.
 - A link in a message of the timeline or of a thread opens in the system's
   browser when its label is clicked. Only `http` and `https` destinations
-  open; any other scheme stays text, and hovering says so. Nothing is
+  open; any other scheme stays text, and hovering says so. An `http://` or
+  `https://` address written bare at the start of a word is a link up to
+  white space or an angle bracket; punctuation after it, and a closing
+  bracket or quote it does not open, are not part of it. Its host must be a
+  valid domain name, internationalized or not, or an IP address. Nothing is
   fetched or opened before the click. The destination is written beside the
   label whenever the two differ, and hovering the label shows it. Links in
   the message details panel do not open.

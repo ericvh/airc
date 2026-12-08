@@ -19,12 +19,15 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `pulldown-cmark` 0.13 | `airc-gui` | Parse CommonMark and Markdown extensions for the chat UI | Hand-written Markdown parser |
 | `syntect` 5.3 (MIT, bundled grammars and pure-Rust regex) | `airc-gui` | Colour fenced code on a background worker | Monochrome code fences |
 | `url` 2.5 | `airc-gui` | Validate and construct desktop forge links | String-built destinations |
+| `linkify` 0.12 | `airc-gui` | Find bare `http` and `https` addresses in message text | Hand-written address scanner |
+| `emojis` 0.9 ((MIT or Apache-2.0) and Unicode-3.0; Unicode 18.0 data) | `airc-gui` | Emoji picker catalog, groups, order, and name lookup. The picker offers emoji up to Unicode 17.0 | Bundled Unicode 17.0 `catalog.txt` and its licence |
 | `roaring` 0.12 | `airc-node` | Ancestor sets of ACL operations by local index, rebuilt on load | `BTreeMap<MsgId, BTreeSet<MsgId>>` stored in the checkpoint |
-| `hashlink` 0.12 | `airc-node` | Least-recently-used cache of ACL resolutions | An unbounded resolution map |
+| `hashlink` 0.12 | `airc-gui`, `airc-node` | Least-recently-used caches: image previews, highlighted code, emoji textures, ACL resolutions | A hand-written LRU map; two caches that evicted the oldest entry; an unbounded resolution map |
 | `muda` 0.22.2 (Apache-2.0 or MIT, without GTK features) | `airc-gui` on macOS | Build the native menu bar | winit's default application menu |
 | `winit` 0.30 and `arboard` 3.7 | `airc-gui` on macOS | Disable winit's default menu and route native Paste to egui. The direct dependencies share versions with eframe | eframe's transitive access only |
 | Lato 2.015 (font files, OFL 1.1) | `airc-gui` | Proportional text of the desktop client | The system Arial Bold and egui's Ubuntu Light |
 | `rfd` 0.18 | `airc-gui` | Native image and folder choosers, opened without blocking the event loop | Nothing; new attachment workflow |
+| `pollster` 1.0 | `airc-gui` with `native` | Wait for the chooser's future on the chooser thread | A hand-written `block_on` |
 | `plist` 1.10 | `airc-cli` on macOS, `airc-gui` | Write and read the launchd job definition; compare definitions by value | Hand-written XML and an escape that omitted quotes and accepted control characters |
 | `clap` 4 (derive) | `airc-cli` | Argument parsing, help | — (used from the start) |
 | `rpassword` 7 | `airc-cli` | Read a passphrase from the terminal without echo | — |
@@ -96,6 +99,8 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `rusqlite` | The journal is `journal.db`. A state directory with the earlier `journal` file is refused; there is no migration |
 | `insta` | The schema file is `docs/api-schema.snap`, with insta's header before the JSON |
 | `keyring` | A protected identity looks in the credential store before prompting |
+| `linkify` | A host that is not a domain name or IP address is not a link. A trailing `_` in a path stays in the link. Bracketed IPv6 hosts are links |
+| `emojis` | Picker order follows CLDR: multi-person skin-tone variants moved within People & Body. Three flag names are the longer CLDR names |
 | `plist` | A label, argument, log path, or `AIRC_LOG` value with a control character is refused before the definition is written. Definitions are compared by value, not by bytes |
 
 ## Written here
@@ -115,6 +120,10 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | Held-range arithmetic | `airc-node` `channel/replication.rs` | Ranges arrive from peers unsorted and overlapping and must be tolerated; `rangemap` would convert them on every call |
 | Ordered maps in derived state | `airc-node` | `BTreeMap` iteration order is part of determinism; a faster hash map would change it |
 | Simulator random numbers | `airc_net::sim` | SplitMix64 in seven lines; `rand_chacha` would change every seed's sequence |
+| Diff parser | `airc-gui` `patch/parse.rs` | No maintained pure-Rust parser of multi-file git diffs; this one is bounded and fuzzed |
+| Timeline, tables, Markdown rendering | `airc-gui` | Rows are measured before layout; `egui_commonmark`, `egui_extras` tables, and virtual-list crates lay out first |
+| Icons | `airc-gui` `icons.rs` | Painter calls without a font; icon-font crates lag the pinned egui and add 0.3–1 MB |
+| SSH | `airc-gui` `ssh.rs` | Running `ssh` keeps `~/.ssh/config`, the agent, and `ProxyJump` |
 | Path-aware I/O errors | `airc-daemon`, `airc-store` | `fs-err` covers only `std::fs`; most sites wrap `tempfile` and `sync_all`, and the public `Error::Io` shape would change |
 
 ## Not verified

@@ -153,8 +153,6 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, emoji: &str, text_color: egui::Color32)
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::collections::{HashMap, VecDeque};
-
     use core_foundation::{
         attributed_string::CFMutableAttributedString,
         base::{CFRange, TCFType},
@@ -166,37 +164,25 @@ mod macos {
         context::CGContext,
     };
     use core_text::{font, line::CTLine};
-    use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions};
+    use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions, util::IdTypeMap};
+    use hashlink::LruCache;
 
-    #[derive(Clone, Default)]
-    struct EmojiCache {
-        entries: HashMap<String, Option<TextureHandle>>,
-        order: VecDeque<String>,
-    }
+    /// Rasterized emoji by text; the least recently drawn leaves first.
+    type EmojiCache = LruCache<String, Option<TextureHandle>>;
 
     pub(super) fn texture(ctx: &Context, value: &str, large: bool) -> Option<TextureHandle> {
         let id = Id::unique(("color-emoji-cache", large));
-        if let Some(cached) = ctx.data_mut(|data| {
-            data.get_temp_mut_or_default::<EmojiCache>(id)
-                .entries
-                .get(value)
-                .cloned()
-        }) {
+        let (resolution, cache_limit) = if large { (128, 32) } else { (48, 128) };
+        fn cache(data: &mut IdTypeMap, id: Id, limit: usize) -> &mut EmojiCache {
+            data.get_temp_mut_or_insert_with(id, || EmojiCache::new(limit))
+        }
+        if let Some(cached) = ctx.data_mut(|data| cache(data, id, cache_limit).get(value).cloned())
+        {
             return cached;
         }
-        let (resolution, cache_limit) = if large { (128, 32) } else { (48, 128) };
         let texture = rasterize(value, resolution)
             .map(|image| ctx.load_texture("color emoji", image, TextureOptions::LINEAR));
-        ctx.data_mut(|data| {
-            let cache = data.get_temp_mut_or_default::<EmojiCache>(id);
-            if cache.entries.len() == cache_limit
-                && let Some(evict) = cache.order.pop_front()
-            {
-                cache.entries.remove(&evict);
-            }
-            cache.order.push_back(value.to_owned());
-            cache.entries.insert(value.to_owned(), texture.clone());
-        });
+        ctx.data_mut(|data| cache(data, id, cache_limit).insert(value.to_owned(), texture.clone()));
         texture
     }
 

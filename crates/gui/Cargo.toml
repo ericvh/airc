@@ -12,7 +12,7 @@ workspace = true
 
 [features]
 default = ["native"]
-native = ["dep:eframe", "dep:rfd", "dep:wgpu", "dep:muda", "dep:winit", "dep:arboard"]
+native = ["dep:eframe", "dep:pollster", "dep:rfd", "dep:wgpu", "dep:muda", "dep:winit", "dep:arboard"]
 
 [dependencies]
 airc-proto.workspace = true
@@ -20,12 +20,16 @@ airc-daemon.workspace = true
 airc-net = { workspace = true, features = ["iroh"] }
 egui = { version = "=0.38.0", features = ["default_fonts"] }
 eframe = { version = "=0.38.0", optional = true, default-features = false, features = ["accesskit", "clipboard", "links", "wayland", "x11"] }
+emojis = "0.9"
 getrandom = "0.4"
+hashlink = "0.12"
 logicraft-ui = { git = "https://github.com/hugoferreira/logicraft", rev = "0a4eec3c4f20d09d7db25235c0b475bf504f31fe", features = ["neutral-palette"] }
 hex = "0.4"
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 jiff = "1"
+linkify = "0.12"
 plist = "1.10"
+pollster = { version = "1.0", optional = true }
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 rfd = { version = "=0.18.0", optional = true, default-features = false, features = ["xdg-portal"] }
 serde.workspace = true

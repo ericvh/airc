@@ -167,58 +167,28 @@ fn render<'a>(
     view
 }
 
-/// The first web address written bare in `text`: `http://` or `https://`
-/// at the start of a word, up to white space or an angle bracket. Closing
-/// punctuation after the address is not part of it, and neither is a
-/// closing bracket the address does not open.
+/// The first web address written bare in `text`, as `linkify` finds it:
+/// `http://` or `https://` at the start of a word, then a host. White space,
+/// an angle bracket, punctuation after the address, and a closing bracket or
+/// quote the address does not open end it.
 fn address(text: &str) -> Option<std::ops::Range<usize>> {
-    let lower = text.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(found) = lower[from..].find("http") {
-        let start = from + found;
-        from = start + 4;
-        let scheme = ["https://", "http://"]
-            .into_iter()
-            .find(|scheme| lower[start..].starts_with(scheme));
-        let word = text[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|before| !before.is_alphanumeric());
-        let Some(scheme) = scheme.filter(|_| word) else {
-            continue;
-        };
-        let rest = &text[start..];
-        let mut end = rest
-            .find(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>'))
-            .unwrap_or(rest.len());
-        loop {
-            let url = &rest[..end];
-            let Some(last) = url.chars().next_back() else {
-                break;
-            };
-            let open = match last {
-                ')' => Some('('),
-                ']' => Some('['),
-                '}' => Some('{'),
-                _ => None,
-            };
-            let trailing = match open {
-                Some(open) => url.matches(open).count() < url.matches(last).count(),
-                None => matches!(
-                    last,
-                    '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | '*' | '_'
-                ),
-            };
-            if !trailing {
-                break;
-            }
-            end -= last.len_utf8();
-        }
-        if end > scheme.len() {
-            return Some(start..start + end);
-        }
-    }
-    None
+    let mut finder = linkify::LinkFinder::new();
+    finder.kinds(&[linkify::LinkKind::Url]);
+    finder
+        .links(text)
+        .find(|link| {
+            let url = link.as_str();
+            let web = ["http://", "https://"].iter().any(|scheme| {
+                url.get(..scheme.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+            });
+            let word = text[..link.start()]
+                .chars()
+                .next_back()
+                .is_none_or(|before| !before.is_alphanumeric());
+            web && word
+        })
+        .map(|link| link.start()..link.end())
 }
 
 #[derive(Default)]
@@ -837,6 +807,25 @@ mod tests {
         assert_eq!(section.format.color, ACCENT);
         assert_eq!(address("see http://a.test."), Some(4..17));
         assert_eq!(address("http://"), None);
+        let found = |text: &'static str| address(text).map(|range| &text[range]);
+        assert_eq!(
+            found("éhttps://a.test or http://b.test"),
+            Some("http://b.test")
+        );
+        assert_eq!(
+            found("\"https://a.test/it's\""),
+            Some("https://a.test/it's")
+        );
+        assert_eq!(found("https://a.test/[x]] and"), Some("https://a.test/[x]"));
+        assert_eq!(found("x<https://a.test>y"), Some("https://a.test"));
+        assert_eq!(
+            found("https://bücher.test/x."),
+            Some("https://bücher.test/x")
+        );
+        assert_eq!(found("https://[::1]:8080/x"), Some("https://[::1]:8080/x"));
+        assert_eq!(found("https://a.test/!/"), Some("https://a.test/!/"));
+        // A host that is not one is no address.
+        assert_eq!(found("https://a..test"), None);
     }
 
     #[test]

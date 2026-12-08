@@ -42,25 +42,25 @@ impl Pending {
 #[cfg(feature = "native")]
 mod native {
     use std::future::Future;
-    use std::pin::pin;
-    use std::sync::Arc;
     use std::sync::mpsc;
-    use std::task::{Context as TaskContext, Poll, Wake, Waker};
-    use std::thread::{self, Thread};
+    use std::thread;
 
     use egui::Context;
+    use image::ImageFormat;
     use rfd::{AsyncFileDialog, FileHandle};
 
     use super::Pending;
 
-    const IMAGES: &[&str] = &[
-        "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff",
-    ];
-
     pub(super) fn image(ctx: &Context) -> Option<Pending> {
+        // The extensions of the formats this build decodes.
+        let extensions: Vec<&str> = ImageFormat::all()
+            .filter(ImageFormat::reading_enabled)
+            .flat_map(ImageFormat::extensions_str)
+            .copied()
+            .collect();
         let dialog = AsyncFileDialog::new()
             .set_title("Choose an image")
-            .add_filter("Images", IMAGES)
+            .add_filter("Images", &extensions)
             .pick_file();
         Some(wait(ctx, dialog))
     }
@@ -78,31 +78,11 @@ mod native {
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let choice = block_on(dialog).map(|handle| handle.path().to_owned());
+            let choice = pollster::block_on(dialog).map(|handle| handle.path().to_owned());
             let _ = sender.send(choice);
             ctx.request_repaint();
         });
         Pending(receiver)
-    }
-
-    struct Unpark(Thread);
-
-    impl Wake for Unpark {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-
-    fn block_on<F: Future>(future: F) -> F::Output {
-        let mut future = pin!(future);
-        let waker = Waker::from(Arc::new(Unpark(thread::current())));
-        let mut cx = TaskContext::from_waker(&waker);
-        loop {
-            if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
-                return output;
-            }
-            thread::park();
-        }
     }
 }
 

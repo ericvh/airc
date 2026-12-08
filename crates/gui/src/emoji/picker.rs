@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use egui::{
@@ -9,6 +10,9 @@ use egui::{
 use crate::icons::{Control, Icon};
 use crate::theme::{ACCENT, BACKGROUND, BORDER, HOVER, MUTED, SELECTED, TEXT, caption};
 
+/// The newest emoji version offered. Later emoji may lack a glyph in the
+/// system emoji font.
+const NEWEST: emojis::UnicodeVersion = emojis::UnicodeVersion::new(17, 0);
 const GROUPS: [(&str, &str); 9] = [
     ("Smileys & Emotion", "😀"),
     ("People & Body", "👋"),
@@ -48,19 +52,46 @@ impl Emoji<'_> {
     }
 }
 
+/// Fully qualified emoji in Unicode CLDR order, each followed by its skin
+/// tones, by group. Names are lowercase for search.
 static CATALOG: LazyLock<[Vec<Emoji<'static>>; GROUPS.len()]> = LazyLock::new(|| {
     let mut groups = std::array::from_fn(|_| Vec::new());
-    let mut group = None;
-    for line in include_str!("data/catalog.txt").lines() {
-        if let Some(heading) = line.strip_prefix("## ") {
-            group = GROUPS.iter().position(|(name, _)| *name == heading);
-        } else if let (Some(index), Some((value, name))) = (group, line.split_once('\t'))
-            && airc_proto::is_reaction_emoji(value)
-        {
-            groups[index].push(Emoji { value, name });
+    for base in emojis::iter() {
+        let index = match base.group() {
+            emojis::Group::SmileysAndEmotion => 0,
+            emojis::Group::PeopleAndBody => 1,
+            emojis::Group::AnimalsAndNature => 2,
+            emojis::Group::FoodAndDrink => 3,
+            emojis::Group::TravelAndPlaces => 4,
+            emojis::Group::Activities => 5,
+            emojis::Group::Objects => 6,
+            emojis::Group::Symbols => 7,
+            emojis::Group::Flags => 8,
+        };
+        let tones = base.skin_tones();
+        let variants = tones.is_none().then_some(base).into_iter();
+        for emoji in variants.chain(tones.into_iter().flatten()) {
+            let value = emoji.as_str();
+            if emoji.unicode_version() <= NEWEST && airc_proto::is_reaction_emoji(value) {
+                let name = emoji.name();
+                // The catalog lives as long as the process.
+                let name = if name.chars().any(char::is_uppercase) {
+                    &*name.to_lowercase().leak()
+                } else {
+                    name
+                };
+                groups[index].push(Emoji { value, name });
+            }
         }
     }
     groups
+});
+
+/// Names by fully qualified emoji.
+static NAMES: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
+    catalog_emoji()
+        .map(|emoji| (emoji.value, emoji.name))
+        .collect()
 });
 
 static POPULAR: LazyLock<Vec<Emoji<'static>>> = LazyLock::new(|| {
@@ -77,17 +108,9 @@ fn catalog_emoji() -> impl Iterator<Item = Emoji<'static>> {
     CATALOG.iter().flatten().copied()
 }
 
+/// The name of `value`, qualified or not, if the catalog offers it.
 pub(super) fn name(value: &str) -> Option<&'static str> {
-    let normalized = || value.chars().filter(|&ch| ch != '\u{fe0f}');
-    catalog_emoji()
-        .find(|emoji| {
-            emoji
-                .value
-                .chars()
-                .filter(|&ch| ch != '\u{fe0f}')
-                .eq(normalized())
-        })
-        .map(|emoji| emoji.name)
+    NAMES.get(emojis::get(value)?.as_str()).copied()
 }
 
 fn search(query: &str) -> Vec<Emoji<'_>> {
@@ -436,6 +459,12 @@ mod tests {
         assert_eq!(search(":fire_engine:")[0].value, "🚒");
         assert_eq!(search("ROCKET")[0].value, "🚀");
         assert_eq!(search("👩🏽‍💻")[0].value, "👩🏽‍💻");
+        // Unqualified and fully qualified forms share a name.
+        assert_eq!(name("❤"), Some("red heart"));
+        assert_eq!(name("❤️"), Some("red heart"));
+        assert_eq!(name("👍🏽"), Some("thumbs up: medium skin tone"));
+        assert_eq!(name("🇵🇹"), Some("flag: portugal"));
+        assert_eq!(name("a"), None);
     }
 
     #[test]
