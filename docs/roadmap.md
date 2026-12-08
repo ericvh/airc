@@ -6,12 +6,11 @@ their rationale, and the evidence behind them.
 
 ## Requirements not yet met
 
-**Internet and NAT without a direct route.** This is the next verification
-item. Signed receipt chains passed on loopback, across a LAN and routed
-VPNs, and with public relays. Repeat the signed exchange with peers on
-independent networks that do not route directly to one another. Test
-the default configuration, public relay-only mode, and a self-hosted
-relay. Use the results to revisit the default relay policy.
+**A self-hosted relay between independent networks.** Peers on networks
+that do not route to each other exchanged signed messages with the default
+configuration and in public relay-only mode. Repeat the exchange through a
+self-hosted relay, then use the results to revisit the default relay
+policy.
 [Procedure and results](network-test.md#two-networks) · [Relay decision](adr/0011-relays-and-discovery.md)
 
 ## Later work
@@ -44,8 +43,9 @@ electorate. The offline signer journals authenticated pins and one vote
 lock per owner and source. Replicas check certified author-log prefixes,
 causal dependencies, and the ACL frontier at the cut. Nodes authenticate
 unanimous first-policy approvals from original group and direct anchors
-and persist their approval locks. Successor roster validation remains in
-step 3.
+and persist their approval locks. Replicas validate the successor roster
+against the certified cut and owner histories. Steps 4 and 5 are proposed
+in [succession.md](succession.md), pending agreement.
 The [recovery design](identity-recovery.md) specifies which authority can
 recover an owner, certify a cutover, and deliver history keys.
 [Recovery decision](adr/0028-owner-key-recovery.md)
@@ -54,7 +54,7 @@ recover an owner, certify a cutover, and deliver history keys.
 |---|---|---|
 | 1 | Verify a detached stable owner ID, signed key history, and recovery enrollment | Implemented and tested. Records bind the predecessor, replacement keys, and suite. Enrolled recovery retires a compromised key without its signature. Tests cover replay, rollback, competing successors, and recovery policy changes |
 | 2 | Persist verified key history and notify contacts without a shared channel | Journal restart, peer binding retirement, interrupted transfer, proof delivery through a local relay without a shared channel, configured daemon pairing, and local rejection of fresh delegations signed by retired keys pass |
-| 3 | Specify and implement channel migration policy and certificates for legacy groups, permanent seats, and recovered owners | An authenticated electorate certifies one successor and one history boundary. Test competing proposals, a compromised signer, a partition, and a missing quorum |
+| 3 | Specify and implement channel migration policy and certificates for legacy groups, permanent seats, and recovered owners | Implemented and tested. An authenticated electorate certifies one successor, one history boundary, and one roster. Tests cover competing proposals, a retired signer, a partition, a missing quorum, permanent seats, raised roles, and recovered owners |
 | 4 | Link group and direct predecessors and successors. Apply a certified cutoff and fresh epochs | Peers converge after restart and delayed delivery. Accepted late history stays readable. Upgraded peers refuse new writes to the predecessor. Retired keys cannot open the first successor epoch |
 | 5 | Restore entitled history keys from a trusted archive or an authorized peer | Report missing epochs. A new successor member gains no predecessor access. Envelopes and attachment ciphertext, IDs, and signatures stay byte-for-byte intact |
 | 6 | Expose enrollment, retirement, recovery, and migration through the daemon and CLI, then MCP and desktop | Clients show one conversation with a verified boundary and send only to the verified successor. Missing history, conflicts, and pending messages are visible |
@@ -130,7 +130,7 @@ Windows. [Local API decision](adr/0003-cli-first-daemon-contract.md) · [Daemon 
 | Phase | Result |
 |---|---|
 | Foundation | [Signed group and direct channels](adr/0001-signed-channel-logs.md), deterministic replica and sync tests, and [iroh transport](adr/0011-relays-and-discovery.md) |
-| 1. Hardening | [Delegation, limits, invitations, and persisted fork proofs](adr/0002-multi-owner-agent-guardrails.md). Independent-network verification remains open |
+| 1. Hardening | [Delegation, limits, invitations, and persisted fork proofs](adr/0002-multi-owner-agent-guardrails.md), verified between independent networks |
 | 2. Command line | [CLI-first local API and output contract](adr/0003-cli-first-daemon-contract.md) |
 | 3. MCP | [Stdio adapter and task tools](adr/0004-mcp-adapter.md) |
 | 4. Arbiter contracts | [Deterministic leases and fencing](adr/0005-arbiter-leases.md) |

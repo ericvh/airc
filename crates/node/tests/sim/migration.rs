@@ -3,7 +3,7 @@
 use airc_proto::PROTOCOL_VERSION;
 use airc_proto::migration::{
     MigrationCertificate, MigrationHead, MigrationHistory, MigrationOwner, MigrationPolicy,
-    MigrationProposal, MigrationVoter,
+    MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding, MigrationVoter,
 };
 
 use super::*;
@@ -473,4 +473,188 @@ fn direct_bootstrap_chooses_both_original_contacts() {
                 .is_none()
         );
     }
+}
+
+fn legacy_seat(world: &World, key: &PublicKey, standing: MigrationStanding) -> MigrationSeat {
+    MigrationSeat {
+        owner: MigrationOwner::Legacy(key.clone()),
+        identity: key.clone(),
+        kem_key: world.kems[key].clone(),
+        standing,
+    }
+}
+
+#[test]
+fn a_successor_roster_keeps_permanent_seats_and_raises_no_one() {
+    let mut world = World::new(21);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let (o, supervisor) = world.add("supervisor");
+    let (_, carol) = world.add("carol");
+    let observer = Observer {
+        identity: supervisor.clone(),
+        kem_key: world.kems[&supervisor].clone(),
+    };
+    let source = world
+        .node(&a)
+        .create_channel(&alice, "source", &[observer], idem(1), NOW)
+        .unwrap();
+    let grant = world.grant(
+        &a,
+        &alice,
+        &source,
+        &bob,
+        Role::Writer,
+        HistoryAccess::FromGrant,
+    );
+    world.node(&b).join(&source);
+    world.node(&o).join(&source);
+    world.settle();
+    let history = MigrationHistory::new(
+        source.clone(),
+        vec![held_head(&world, &a, &source, &grant)],
+        &world.registry,
+    )
+    .unwrap();
+    let policy = electorate(&world, &source, &[&alice, &supervisor]);
+    let template = proposal(&world, &policy, &history, vec![grant.clone()]);
+    let successor = template.successor.clone();
+    let writer = MigrationStanding::Member {
+        role: Role::Writer,
+        history: HistoryAccess::FromGrant,
+    };
+    let seats = vec![
+        legacy_seat(&world, &alice, MigrationStanding::Creator),
+        legacy_seat(&world, &supervisor, MigrationStanding::Observer),
+        legacy_seat(&world, &bob, writer),
+    ];
+    let check = |world: &mut World, seats: Vec<MigrationSeat>| -> Result<(), String> {
+        let roster = MigrationRoster::new(successor.clone(), seats, &world.registry)
+            .map_err(|error| error.to_string())?;
+        let proposal = MigrationProposal {
+            roster: roster.commitment(&world.registry).unwrap(),
+            ..template.clone()
+        };
+        world
+            .node(&a)
+            .validate_migration_roster(&alice, &proposal, &roster)
+            .map_err(|error| error.to_string())
+    };
+    assert_eq!(check(&mut world, seats.clone()), Ok(()));
+
+    // An ordinary member may be left out.
+    assert_eq!(check(&mut world, seats[..2].to_vec()), Ok(()));
+    // A permanent seat may not.
+    assert!(check(&mut world, vec![seats[0].clone(), seats[2].clone()]).is_err());
+    // Nor may it change hands or standing.
+    let mut swapped = seats.clone();
+    swapped[0].standing = MigrationStanding::Observer;
+    swapped[1].standing = MigrationStanding::Creator;
+    assert!(check(&mut world, swapped).is_err());
+    let mut demoted = seats.clone();
+    demoted[1].standing = writer;
+    assert!(check(&mut world, demoted).is_err());
+    // An ordinary member keeps at most its role and history access.
+    for raised in [
+        MigrationStanding::Member {
+            role: Role::Admin,
+            history: HistoryAccess::FromGrant,
+        },
+        MigrationStanding::Member {
+            role: Role::Writer,
+            history: HistoryAccess::Full,
+        },
+        MigrationStanding::Observer,
+    ] {
+        let mut promoted = seats.clone();
+        promoted[2].standing = raised;
+        assert!(check(&mut world, promoted).is_err(), "{raised:?}");
+    }
+    let lowered = MigrationStanding::Member {
+        role: Role::Reader,
+        history: HistoryAccess::FromGrant,
+    };
+    let mut reader = seats.clone();
+    reader[2].standing = lowered;
+    assert_eq!(check(&mut world, reader), Ok(()));
+    // Strangers to the source get no seat.
+    let mut stranger = seats.clone();
+    stranger.push(legacy_seat(&world, &carol, lowered));
+    assert!(check(&mut world, stranger).is_err());
+    // A legacy owner keeps its signing key and the KEM key the source holds.
+    let mut other_kem = seats.clone();
+    other_kem[2].kem_key = world.kems[&carol].clone();
+    assert!(check(&mut world, other_kem).is_err());
+    let mut other_key = seats.clone();
+    other_key[2].identity = carol.clone();
+    assert!(check(&mut world, other_key).is_err());
+
+    // The roster must be the one the proposal commits to.
+    let roster = MigrationRoster::new(successor.clone(), seats.clone(), &world.registry).unwrap();
+    assert!(
+        world
+            .node(&a)
+            .validate_migration_roster(&alice, &template, &roster)
+            .is_err()
+    );
+
+    // With every check, the certificate verifies; a contract with a waiting
+    // request or a lease then stops the cutover.
+    pin(&mut world, &a, &policy);
+    let proposal = MigrationProposal {
+        roster: roster.commitment(&world.registry).unwrap(),
+        ..template.clone()
+    };
+    let votes = [("alice", &alice), ("supervisor", &supervisor)]
+        .map(|(name, _)| {
+            proposal
+                .endorse(&proposal.policy, &policy, &key(name).0, &world.registry)
+                .unwrap()
+        })
+        .to_vec();
+    let certificate = MigrationCertificate::new(proposal.clone(), votes).unwrap();
+    assert_eq!(
+        world
+            .node(&a)
+            .verify_migration(&alice, &certificate, &history, &roster)
+            .unwrap(),
+        proposal.id(&world.registry).unwrap()
+    );
+    let contract = world
+        .node(&a)
+        .declare(
+            &alice,
+            &source,
+            Declaration {
+                name: "build".into(),
+                arbiter: alice.clone(),
+                slots: 1,
+                lease_ms: 60_000,
+                margin_ms: 100,
+            },
+            idem(2),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    world
+        .node(&b)
+        .lease_request(
+            &bob,
+            &source,
+            LeaseRequest {
+                contract: &contract,
+                token: "worker",
+                renew: false,
+            },
+            idem(3),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    let refused = world
+        .node(&a)
+        .validate_migration_roster(&alice, &proposal, &roster)
+        .unwrap_err();
+    assert!(refused.to_string().contains("contract"), "{refused}");
 }

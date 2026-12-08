@@ -2,14 +2,62 @@
 
 use std::collections::BTreeSet;
 
-use airc_crypto::{PublicKey, Registry};
+use airc_crypto::{KemPublicKey, PublicKey, Registry};
 
-use airc_proto::migration::{MigrationHead, MigrationHistory};
+use airc_proto::migration::{MigrationHead, MigrationHistory, MigrationStanding};
 use airc_proto::{AclOp, Body, ChannelId, Envelope, Error, MsgId, Result};
 
 use super::{Channel, is_acl};
 
+/// A seat of the source channel at a cut, as the roster check reads it.
+pub(crate) struct SourceSeat {
+    /// The key accountable for the seat: its owner, or a direct party.
+    pub owner: PublicKey,
+    /// The member's own key.
+    pub identity: PublicKey,
+    /// The seat's place in the source, in the terms of a successor roster.
+    pub standing: MigrationStanding,
+    /// The key the source wraps channel keys to, where the replica holds it.
+    pub kem_key: Option<KemPublicKey>,
+}
+
 impl Channel {
+    /// The seats of a group as of the ACL operations under `frontier`, or
+    /// the two parties of a direct channel. Direct channels hold no KEM key.
+    pub(crate) fn migration_seats(&mut self, frontier: &[MsgId]) -> Vec<SourceSeat> {
+        if let Some((a, b)) = &self.direct {
+            return [a, b]
+                .into_iter()
+                .map(|party| SourceSeat {
+                    owner: party.clone(),
+                    identity: party.clone(),
+                    standing: MigrationStanding::Party,
+                    kem_key: None,
+                })
+                .collect();
+        }
+        let state = self.acl.state_at(frontier);
+        state
+            .members
+            .iter()
+            .map(|(identity, member)| SourceSeat {
+                owner: member.owner.clone(),
+                identity: identity.clone(),
+                standing: if state.creator.as_ref() == Some(identity) {
+                    MigrationStanding::Creator
+                } else if member.permanent {
+                    MigrationStanding::Observer
+                } else {
+                    MigrationStanding::Member {
+                        role: member.role,
+                        history: member.history,
+                    }
+                },
+                kem_key: Some(member.kem_key.clone()),
+            })
+            .collect()
+    }
+
     /// Keys that originally anchored this group or direct channel.
     pub(crate) fn migration_anchors(&self, registry: &Registry) -> Result<BTreeSet<&PublicKey>> {
         if let Some((a, b)) = &self.direct {

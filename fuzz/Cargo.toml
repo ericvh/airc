@@ -9,6 +9,7 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+airc-crypto = { path = "../crates/crypto" }
 airc-daemon = { path = "../crates/daemon" }
 airc-proto = { path = "../crates/proto" }
 libfuzzer-sys = "0.4"
@@ -40,6 +41,13 @@ bench = false
 [[bin]]
 name = "patch"
 path = "fuzz_targets/patch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "migration"
+path = "fuzz_targets/migration.rs"
 test = false
 doc = false
 bench = false

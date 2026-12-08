@@ -2,15 +2,17 @@
 
 use std::collections::{BTreeMap, btree_map::Entry};
 
-use airc_crypto::{Registry, SecretKey};
+use airc_crypto::{KemPublicKey, PublicKey, Registry, SecretKey};
 use airc_proto::migration::{
     MigrationCertificate, MigrationHistory, MigrationId, MigrationOwner, MigrationPolicy,
-    MigrationPolicyId, MigrationProposal, MigrationVote,
+    MigrationPolicyId, MigrationProposal, MigrationRoster, MigrationStanding, MigrationVote,
 };
-use airc_proto::{ChannelId, Error as ProtocolError};
+use airc_proto::{ChannelId, Error as ProtocolError, HistoryAccess, Role};
 use serde::{Deserialize, Serialize};
 
 use super::{Node, Stored};
+use crate::OwnerResolution;
+use crate::channel::SourceSeat;
 
 type VoteSlot = (ChannelId, MigrationOwner);
 pub(super) type BootstrapLocks = BTreeMap<ChannelId, MigrationPolicyId>;
@@ -230,6 +232,17 @@ fn reserve<K: Clone + Ord, V: Clone + Eq>(
     Ok(true)
 }
 
+/// What one owner holds in the source at a cut.
+#[derive(Default)]
+struct HeldSeat {
+    /// The creator, observer, or direct-party standing, if the owner has one.
+    permanent: Option<MigrationStanding>,
+    /// The highest role and history access among its ordinary members.
+    member: Option<(Role, HistoryAccess)>,
+    /// The KEM key of the member whose identity is the owner key itself.
+    legacy_kem: Option<KemPublicKey>,
+}
+
 impl Node {
     /// Reserves a policy whose pin the trusted caller authenticated separately
     /// from any migration proposal. Append the returned record, then replay it
@@ -265,8 +278,10 @@ impl Node {
     }
 
     /// Reserves one cutover proposal per source channel and stable voter.
-    /// The caller checks history ancestry and successor roster evidence before
-    /// reserving. Append the returned record and replay it after durable commit.
+    /// The caller checks the source history and successor roster, as with
+    /// [`Node::validate_migration_source`] and
+    /// [`Node::validate_migration_roster`], before reserving. Append the
+    /// returned record and replay it after durable commit.
     pub fn prepare_migration_vote(
         &mut self,
         proposal: &MigrationProposal,
@@ -313,7 +328,7 @@ impl Node {
     }
 
     /// Checks the authenticated certificate and its source history against
-    /// this replica. Successor roster validation is required before activation.
+    /// this replica. [`Node::verify_migration`] also checks the roster.
     pub fn verify_migration_source(
         &self,
         certificate: &MigrationCertificate,
@@ -324,9 +339,168 @@ impl Node {
         Ok(id)
     }
 
+    /// Checks a certificate, its source history, and its successor roster
+    /// against this replica, as `me` reads the source. A cutover is applied
+    /// only after all three hold.
+    pub fn verify_migration(
+        &mut self,
+        me: &PublicKey,
+        certificate: &MigrationCertificate,
+        history: &MigrationHistory,
+        roster: &MigrationRoster,
+    ) -> crate::Result<MigrationId> {
+        let id = self.verify_migration_source(certificate, history)?;
+        self.validate_migration_roster(me, certificate.proposal(), roster)?;
+        Ok(id)
+    }
+
+    /// Checks the successor roster of a candidate proposal before voting,
+    /// as `me` reads the source. The source must have no contract with a
+    /// lease or a waiting request, or whose state `me` cannot complete.
+    /// Each permanent seat at the cut must keep its standing under the same
+    /// owner, and each other seat must belong to an owner with a seat at the
+    /// cut, at no higher role or history access. Every seat is bound to its
+    /// owner's active keys: those of an enrolled owner's history, or a
+    /// legacy owner's own key and the KEM key the source holds for it.
+    pub fn validate_migration_roster(
+        &mut self,
+        me: &PublicKey,
+        proposal: &MigrationProposal,
+        roster: &MigrationRoster,
+    ) -> crate::Result<()> {
+        if roster.successor() != &proposal.successor
+            || roster.commitment(&self.registry)? != proposal.roster
+        {
+            return Err(
+                ProtocolError::Invalid("migration roster does not match the proposal").into(),
+            );
+        }
+        if !self.locals.contains_key(me) {
+            return Err(crate::Error::UnknownIdentity);
+        }
+        let registry = self.registry.clone();
+        let replica = self
+            .channels
+            .get_mut(&proposal.source)
+            .ok_or(crate::Error::UnknownChannel)?;
+        let unsettled = replica.contracts(me, &registry).iter().any(|contract| {
+            !contract.complete
+                || contract
+                    .tokens
+                    .values()
+                    .any(|token| !token.leases.is_empty() || !token.waiting.is_empty())
+        });
+        if unsettled {
+            return Err(ProtocolError::Invalid(
+                "migration source has a contract with a lease or a waiting request",
+            )
+            .into());
+        }
+        let seats = replica.migration_seats(&proposal.acl);
+        let held = self.source_owners(seats)?;
+        for (owner, seat) in &held {
+            if let Some(standing) = seat.permanent
+                && roster.seat(owner).map(|seat| seat.standing) != Some(standing)
+            {
+                return Err(ProtocolError::Invalid(
+                    "migration roster does not keep a permanent seat",
+                )
+                .into());
+            }
+        }
+        for seat in roster.seats() {
+            let source = held.get(&seat.owner).ok_or(ProtocolError::Invalid(
+                "migration roster seats an owner without a source seat",
+            ))?;
+            match seat.standing {
+                MigrationStanding::Member { role, history } => {
+                    let within = source.member.is_some_and(|(held_role, held_history)| {
+                        role <= held_role && history <= held_history
+                    });
+                    if source.permanent.is_some() || !within {
+                        return Err(ProtocolError::Invalid(
+                            "migration roster raises an owner's role or history access",
+                        )
+                        .into());
+                    }
+                }
+                standing if source.permanent != Some(standing) => {
+                    return Err(ProtocolError::Invalid(
+                        "migration roster gives a permanent seat to another owner",
+                    )
+                    .into());
+                }
+                _ => {}
+            }
+            let active = match &seat.owner {
+                MigrationOwner::Enrolled(owner) => match self.owner_contact(owner) {
+                    OwnerResolution::Active(history) => {
+                        seat.identity == history.keys().signing
+                            && seat.kem_key == history.keys().encapsulation
+                    }
+                    _ => return Err(crate::Error::UnavailableSigner),
+                },
+                // A legacy owner has no history to name new keys: it keeps
+                // the key it signs with and the KEM key the source holds.
+                MigrationOwner::Legacy(key) => {
+                    seat.identity == *key && source.legacy_kem.as_ref() == Some(&seat.kem_key)
+                }
+            };
+            if !active {
+                return Err(ProtocolError::Invalid(
+                    "migration roster keys are not the owner's active keys",
+                )
+                .into());
+            }
+            self.require_current_signer(&seat.identity)?;
+        }
+        Ok(())
+    }
+
+    /// The owners of the source seats. A seat whose owner key is retired,
+    /// disputed, or on a losing path is left out, unless it is permanent.
+    fn source_owners(
+        &self,
+        seats: Vec<SourceSeat>,
+    ) -> crate::Result<BTreeMap<MigrationOwner, HeldSeat>> {
+        let mut held: BTreeMap<MigrationOwner, HeldSeat> = BTreeMap::new();
+        for seat in seats {
+            let permanent = !matches!(seat.standing, MigrationStanding::Member { .. });
+            let owner = match self.contacts.migration_owner(&seat.owner) {
+                Ok((owner, _)) => owner,
+                Err(error) if permanent => return Err(error),
+                Err(_) => continue,
+            };
+            let entry = held.entry(owner).or_default();
+            match seat.standing {
+                MigrationStanding::Member { role, history } => {
+                    entry.member = Some(match entry.member {
+                        Some((held_role, held_history)) => {
+                            (role.max(held_role), history.max(held_history))
+                        }
+                        None => (role, history),
+                    });
+                }
+                // The creator's standing takes precedence over an observer
+                // seat of the same owner.
+                standing => {
+                    if entry.permanent != Some(MigrationStanding::Creator) {
+                        entry.permanent = Some(standing);
+                    }
+                }
+            }
+            if seat.identity == seat.owner
+                && let Some(kem_key) = seat.kem_key
+            {
+                entry.legacy_kem = Some(kem_key);
+            }
+        }
+        Ok(held)
+    }
     /// Checks the source evidence for a candidate proposal before voting.
-    /// The caller authenticates the electorate and checks the successor roster
-    /// separately. History missing from this replica must be supplied first.
+    /// The caller authenticates the electorate; [`Node::verify_migration`]
+    /// also checks the successor roster. History missing from this replica
+    /// must be supplied first.
     pub fn validate_migration_source(
         &self,
         proposal: &MigrationProposal,

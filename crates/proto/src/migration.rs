@@ -14,10 +14,12 @@ use crate::{
 
 mod bootstrap;
 mod history;
+mod roster;
 
 pub use bootstrap::{MigrationApproval, MigrationBootstrap};
 
 pub use history::{MigrationHead, MigrationHistory};
+pub use roster::{MigrationRoster, MigrationSeat, MigrationStanding};
 
 const VERSION: u8 = 1;
 const POLICY_DOMAIN: &str = "airc/channel-migration-policy/v1";

@@ -1525,3 +1525,94 @@ fn bootstrap_stalls_when_two_trusted_enrollments_claim_the_same_anchor() {
         );
     }
 }
+
+#[test]
+fn a_successor_roster_binds_a_recovered_owner_to_its_active_keys() {
+    use airc_proto::migration::{
+        MigrationOwner, MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding,
+    };
+    use airc_proto::{ChannelId, Observer};
+
+    let f = Enrollment::new();
+    let creator = f.classic(70);
+    let observer = f.classic(71);
+    let next = f.classic(72);
+    let mut node = contact_replica();
+    let creator_key = node
+        .add_identity(
+            creator.secret.clone(),
+            creator.kem.clone(),
+            &[f.delegated(&f.owner, &creator)],
+            1,
+        )
+        .unwrap();
+    let source = node
+        .create_channel(
+            &creator_key,
+            "source",
+            &[Observer {
+                identity: observer.keys.signing.clone(),
+                kem_key: observer.keys.encapsulation.clone(),
+            }],
+            IdemKey([91; 16]),
+            1,
+        )
+        .unwrap();
+    node.pin_owner(f.pin.clone(), std::slice::from_ref(&f.root))
+        .unwrap();
+    node.pin_owner(f.pin.clone(), &f.recovered(&next)).unwrap();
+    let genesis = node.valid_ids(&source).unwrap().into_iter().next().unwrap();
+
+    let suite = f.registry.get(suites::Classic::ID).unwrap();
+    let successor = ChannelId::Group(suite.hash(&[b"successor"]));
+    let observer_seat = MigrationSeat {
+        owner: MigrationOwner::Legacy(observer.keys.signing.clone()),
+        identity: observer.keys.signing.clone(),
+        kem_key: observer.keys.encapsulation.clone(),
+        standing: MigrationStanding::Observer,
+    };
+    let creator_seat = |keys: &OwnerKeys| MigrationSeat {
+        owner: MigrationOwner::Enrolled(f.pin.clone()),
+        identity: keys.signing.clone(),
+        kem_key: keys.encapsulation.clone(),
+        standing: MigrationStanding::Creator,
+    };
+    let mut check = |seats: Vec<MigrationSeat>| -> Result<(), String> {
+        let roster = MigrationRoster::new(successor.clone(), seats, &f.registry)
+            .map_err(|error| error.to_string())?;
+        let proposal = MigrationProposal {
+            source: source.clone(),
+            policy: airc_proto::migration::MigrationPolicyId(suite.hash(&[b"policy"])),
+            previous: None,
+            acl: vec![genesis.clone()],
+            history: suite.hash(&[b"history"]),
+            successor: successor.clone(),
+            successor_version: airc_proto::PROTOCOL_VERSION,
+            roster: roster.commitment(&f.registry).unwrap(),
+        };
+        node.validate_migration_roster(&creator_key, &proposal, &roster)
+            .map_err(|error| error.to_string())
+    };
+
+    // The creator's seat belongs to its enrolled owner, at the keys the
+    // owner recovered to.
+    assert_eq!(
+        check(vec![creator_seat(&next.keys), observer_seat.clone()]),
+        Ok(())
+    );
+    // The retired keys and an unrelated pair are refused.
+    assert!(check(vec![creator_seat(&f.owner.keys), observer_seat.clone()]).is_err());
+    assert!(
+        check(vec![
+            creator_seat(&f.classic(73).keys),
+            observer_seat.clone()
+        ])
+        .is_err()
+    );
+    // The owner key cannot claim the seat as a legacy owner.
+    let legacy = MigrationSeat {
+        owner: MigrationOwner::Legacy(next.keys.signing.clone()),
+        ..creator_seat(&next.keys)
+    };
+    assert!(check(vec![legacy, observer_seat]).is_err());
+}

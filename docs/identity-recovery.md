@@ -5,8 +5,10 @@ The protocol and node libraries verify detached owner histories. The node
 persists pinned histories and enforces retirement on peer bindings and
 fresh delegation checks. Paired daemon endpoints exchange owner histories.
 Nodes verify detached cutover certificates against a durably pinned
-migration policy. The offline signer records one proposal per voter and
-source channel. Channel succession and history-key recovery are planned.
+migration policy, and check the certified source history and successor
+roster against their replica. The offline signer records one proposal per
+voter and source channel. Successor activation and history-key recovery
+are planned; [succession.md](succession.md) proposes their design.
 [Recovery decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
 
 ## Security boundaries
@@ -206,12 +208,11 @@ original pinned electorate. Each voting authority needs one current
 lock store. Restoring an older backup or copying the authority key to
 a separate writer bypasses that store's earlier approvals and votes.
 
-A replica can verify a candidate's source history before a caller asks
-the offline authority to vote. It can also verify the history together
-with a signed certificate. The offline authority still relies on a
-trusted caller to validate history and the successor roster. Replica
-roster validation and activation are planned. An unavailable quorum
-stalls the cutover.
+A replica can verify a candidate's source history and successor roster
+before a caller asks the offline authority to vote, and can verify both
+together with a signed certificate. The offline authority holds no
+channel replica: it relies on a trusted caller to run those checks.
+Activation is planned. An unavailable quorum stalls the cutover.
 Distinct certified proposals for one source channel stop its advancement. [Quorum finality](coordination.md#finality)
 
 The certificate signs one proposal covering all of the following:
@@ -223,9 +224,8 @@ The certificate signs one proposal covering all of the following:
   certified prefix starts at sequence zero and follows the signed
   predecessor links. Author-supplied timestamps cannot resolve a dispute.
 - The successor channel's ID and bootstrap envelope version, and a
-  successor-suite commitment to the approved roster. The roster will bind
-  each owner's active keys, role, observer status, and history policy.
-  Successor bootstrap and admission must agree with that roster.
+  successor-suite commitment to the approved roster. Successor bootstrap
+  and admission must agree with that roster.
 
 History evidence version 1 encodes the source channel and exact heads in
 canonical postcard order by author. The source suite hashes that versioned
@@ -285,6 +285,47 @@ misses the notice may still send under an old epoch until it learns the
 cutover. Legacy clients need an upgrade notice. Consent to a migration cannot
 retrofit cutover enforcement into older software.
 
+### Successor roster
+
+Roster evidence version 1 encodes the successor channel and one seat per
+owner, in canonical postcard order by owner. A seat binds the owner, the
+owner's signing and KEM keys in the successor suite, and a standing:
+creator, observer, member with a role and history access, or direct
+party. The successor suite hashes the versioned encoding under the
+airc/channel-migration-roster/v1 domain. The evidence is limited to
+16 MiB and 4,096 seats. A group roster has exactly one creator and no
+direct parties. A direct roster has two parties, and the successor's
+direct ID must be the one derived from their keys. No two seats share a
+signing key. [Roster evidence codec](../crates/proto/src/migration/roster.rs)
+
+A replica checks the roster against the source as of the certified ACL
+frontier, and against the owner histories it holds:
+
+- Each source seat belongs to an owner: the enrolled owner whose active
+  history contains the seat's owner key, or else that key as a legacy
+  owner. A seat whose owner key is retired, disputed, or found only on a
+  losing path is left out; such a permanent seat stops the cutover.
+- Every permanent source seat keeps its standing under the same owner:
+  the creator stays creator, an observer stays observer, and both direct
+  parties stay parties.
+- Any other seat belongs to an owner with an ordinary member seat at the
+  cut, with at most the highest role and history access of that owner's
+  members. An owner may be left out. Agents and sub-identities get no
+  seat: the successor admits fresh delegations under its roster.
+- An enrolled owner's seat uses the signing and KEM keys of its single
+  active history. A legacy owner has no history that could name new
+  keys: its seat keeps the owner key, with the KEM key the source holds
+  for the member whose identity is that key. A legacy owner of a direct
+  channel, which holds no KEM keys, enrolls before it can move.
+- No seat key may be retired or disputed in a pinned history.
+- The source has no contract with a lease or a waiting request, or whose
+  state the checking identity cannot complete. Contracts end before
+  cutover: they are not transferred.
+
+The permanent-seat and contract rules are the conservative choices
+recorded in [Open protocol decisions](#open-protocol-decisions); a later
+design can relax them.
+
 ## History access without re-encryption
 
 Leave existing message envelopes and attachment ciphertext byte-for-byte
@@ -339,10 +380,13 @@ upgrade notice before it can use the successor.
   verification evidence the daemon retains, and the sync limits for
   portable histories.
 - Specify how approvals and votes survive loss of the current lock
-  store, and how replicas validate permanent-seat continuity and the
-  successor roster. Define
-  how active contracts are closed or transferred before successor activation.
-  Choose how peers obtain evidence after retention or while the source is offline.
+  store. Choose how peers obtain evidence after retention or while the
+  source is offline.
+- Decided for roster version 1, open to revision: permanent seats move
+  only to the same owner with the same standing, and a source with an
+  active contract cannot be cut over. Whether a certified cutover may
+  retire a permanent seat, or transfer a contract to the successor,
+  needs a new roster version.
 - Specify how historical entitlement and recovered key material survive
   restart, how peers resume interrupted deliveries, and the wire and journal
   versions needed for the compatibility policy.

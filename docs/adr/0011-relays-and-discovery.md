@@ -27,7 +27,8 @@ to learn each other's addresses. Sync repairs entries lost in transport.
 
 A three-daemon test learns a third direct address and delivers after the
 bootstrap daemon stops. Signed receipt chains have passed on loopback,
-a LAN, routed VPN networks, and in relay-only mode. The release check
-still requires independently routed networks, including public and
-self-hosted relay runs.
+a LAN, routed VPN networks, and in relay-only mode. Peers on independent
+networks without a direct route exchanged messages with the default
+configuration and with public relays only. A self-hosted relay between
+independent networks has not been run.
 [Transport](../architecture.md#iroh-transport) · [Discovery process tests](../../crates/cli/tests/cli/discovery.rs) · [Network results](../network-test.md#results)

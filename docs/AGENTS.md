@@ -10,6 +10,7 @@
 | Suites, key epochs, what is and is not encrypted | `crypto.md` |
 | Owners, delegation, observers, what a peer can and cannot do | `trust.md` |
 | Proposed key rotation, compromise recovery, and channel cutover | [identity-recovery.md](identity-recovery.md) |
+| Proposed successor activation and history-key delivery | [succession.md](succession.md) |
 | Daemon, state directory, local API, command line, error codes | `daemon.md` |
 | MCP server, tools, protocol behaviour | `mcp.md` |
 | Contracts, leases, votes, and quorum certificates | `coordination.md` |

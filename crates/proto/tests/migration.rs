@@ -4,9 +4,10 @@ use airc_crypto::suites::{Classic, PostQuantum};
 use airc_crypto::{Digest, PublicKey, Registry, SecretKey, SeededEntropy, SuiteId};
 use airc_proto::migration::{
     MigrationCertificate, MigrationHead, MigrationHistory, MigrationId, MigrationOwner,
-    MigrationPolicy, MigrationProposal, MigrationVote, MigrationVoter,
+    MigrationPolicy, MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding,
+    MigrationVote, MigrationVoter,
 };
-use airc_proto::{ChannelId, MsgId, PROTOCOL_VERSION};
+use airc_proto::{ChannelId, HistoryAccess, MsgId, PROTOCOL_VERSION, Role};
 
 struct Cutover {
     registry: Registry,
@@ -532,4 +533,167 @@ fn bootstrap_decode_rejects_noncanonical_electorates() {
     voters[1].owner = fixture.policy.voters()[1].owner.clone();
     voters[1].authority = voters[0].authority.clone();
     assert!(MigrationBootstrap::from_bytes(&wire(&voters)).is_err());
+}
+
+fn seat(
+    registry: &Registry,
+    entropy: &mut SeededEntropy,
+    suite: SuiteId,
+    standing: MigrationStanding,
+) -> MigrationSeat {
+    let suite = registry.get(suite).unwrap();
+    let (_, identity) = suite.sig_keygen(entropy).unwrap();
+    let (_, kem_key) = suite.kem_keygen(entropy).unwrap();
+    MigrationSeat {
+        owner: MigrationOwner::Legacy(identity.clone()),
+        identity,
+        kem_key,
+        standing,
+    }
+}
+
+#[test]
+fn migration_roster_commits_to_a_canonical_successor_and_seats() {
+    let registry = Registry::default();
+    let mut entropy = SeededEntropy::new(b"migration roster");
+    let successor = ChannelId::Group(digest(&registry, PostQuantum::ID, b"successor"));
+    let member = MigrationStanding::Member {
+        role: Role::Writer,
+        history: HistoryAccess::FromGrant,
+    };
+    let mut seats = vec![
+        seat(
+            &registry,
+            &mut entropy,
+            PostQuantum::ID,
+            MigrationStanding::Creator,
+        ),
+        seat(
+            &registry,
+            &mut entropy,
+            PostQuantum::ID,
+            MigrationStanding::Observer,
+        ),
+        seat(&registry, &mut entropy, PostQuantum::ID, member),
+    ];
+    let roster = MigrationRoster::new(successor.clone(), seats.clone(), &registry).unwrap();
+    assert!(roster.seats().is_sorted_by(|a, b| a.owner < b.owner));
+    assert_eq!(roster.seat(&seats[2].owner), Some(&seats[2]));
+    let canonical = roster.to_bytes().unwrap();
+    assert_eq!(canonical[0], 1);
+    assert_eq!(
+        MigrationRoster::from_bytes(&canonical, &registry).unwrap(),
+        roster
+    );
+    let suite = registry.get(PostQuantum::ID).unwrap();
+    let framed = airc_proto::signing_input("airc/channel-migration-roster/v1", &canonical);
+    assert_eq!(
+        roster.commitment(&registry).unwrap(),
+        suite.hash(&[&framed])
+    );
+    seats.reverse();
+    assert_eq!(
+        MigrationRoster::new(successor.clone(), seats.clone(), &registry).unwrap(),
+        roster
+    );
+    let mut descending = roster.seats().to_vec();
+    descending.reverse();
+    let unsorted = airc_proto::encode(&(1u8, (&successor, &descending))).unwrap();
+    assert!(MigrationRoster::from_bytes(&unsorted, &registry).is_err());
+    let mut newer = canonical.clone();
+    newer[0] = 2;
+    assert!(MigrationRoster::from_bytes(&newer, &registry).is_err());
+
+    // A change of role is a different commitment.
+    let mut promoted = roster.seats().to_vec();
+    for seat in &mut promoted {
+        if let MigrationStanding::Member { role, .. } = &mut seat.standing {
+            *role = Role::Admin;
+        }
+    }
+    let promoted = MigrationRoster::new(successor.clone(), promoted, &registry).unwrap();
+    assert_ne!(
+        roster.commitment(&registry).unwrap(),
+        promoted.commitment(&registry).unwrap()
+    );
+
+    // A group needs one creator; seats use the successor suite and
+    // distinct owners and identities.
+    let two_creators = vec![
+        seat(
+            &registry,
+            &mut entropy,
+            PostQuantum::ID,
+            MigrationStanding::Creator,
+        ),
+        seat(
+            &registry,
+            &mut entropy,
+            PostQuantum::ID,
+            MigrationStanding::Creator,
+        ),
+    ];
+    assert!(MigrationRoster::new(successor.clone(), two_creators, &registry).is_err());
+    assert!(MigrationRoster::new(successor.clone(), Vec::new(), &registry).is_err());
+    let classic = vec![seat(
+        &registry,
+        &mut entropy,
+        Classic::ID,
+        MigrationStanding::Creator,
+    )];
+    assert!(MigrationRoster::new(successor.clone(), classic, &registry).is_err());
+    let mut repeated = roster.seats()[0].clone();
+    repeated.owner = MigrationOwner::Legacy(roster.seats()[1].identity.clone());
+    let repeated = vec![roster.seats()[0].clone(), repeated];
+    assert!(MigrationRoster::new(successor.clone(), repeated, &registry).is_err());
+    let party = vec![
+        seat(
+            &registry,
+            &mut entropy,
+            PostQuantum::ID,
+            MigrationStanding::Creator,
+        ),
+        seat(
+            &registry,
+            &mut entropy,
+            PostQuantum::ID,
+            MigrationStanding::Party,
+        ),
+    ];
+    assert!(MigrationRoster::new(successor, party, &registry).is_err());
+}
+
+#[test]
+fn a_direct_successor_roster_seats_the_two_parties_its_id_names() {
+    let registry = Registry::default();
+    let mut entropy = SeededEntropy::new(b"direct roster");
+    let a = seat(
+        &registry,
+        &mut entropy,
+        Classic::ID,
+        MigrationStanding::Party,
+    );
+    let b = seat(
+        &registry,
+        &mut entropy,
+        Classic::ID,
+        MigrationStanding::Party,
+    );
+    let successor = ChannelId::direct(&a.identity, &b.identity, &registry).unwrap();
+    let roster =
+        MigrationRoster::new(successor.clone(), vec![a.clone(), b.clone()], &registry).unwrap();
+    assert_eq!(roster.successor(), &successor);
+    let c = seat(
+        &registry,
+        &mut entropy,
+        Classic::ID,
+        MigrationStanding::Party,
+    );
+    assert!(MigrationRoster::new(successor.clone(), vec![a.clone(), c], &registry).is_err());
+    assert!(MigrationRoster::new(successor.clone(), vec![a.clone()], &registry).is_err());
+    let member = MigrationSeat {
+        standing: MigrationStanding::Creator,
+        ..b
+    };
+    assert!(MigrationRoster::new(successor, vec![a, member], &registry).is_err());
 }

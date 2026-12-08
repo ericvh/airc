@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Implemented. The [independent-network rehearsal](../roadmap.md#requirements-not-yet-met) remains open.
+Accepted. Implemented. Verified between independent networks with the default configuration and with public relays only. [Network results](../network-test.md#results)
 
 ## Context
 

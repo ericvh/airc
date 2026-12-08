@@ -70,4 +70,6 @@ The automated test `crates/node/tests/iroh.rs` runs two nodes through an in-proc
 | 2026-12-07 | Two Debian peers with `--loopback` on both ends and default relays | Both ends passed through the public relay while the direct listeners were confined to their own hosts |
 | 2026-12-07 | macOS and remote Debian across the VPN with default daemon settings | Both peers passed the signed receipt-chain test |
 | 2026-12-07 | One macOS host, public relay only, `--require-hybrid` on both daemons | The signed receipt chain passed via `euc1-1.relay.n0.iroh.link`. Both daemons reported `X25519MLKEM768` |
-| | Two networks without a direct route between peers | Pending rehearsal without inter-site routing |
+| 2026-12-08 | Two networks without a direct route between peers, default daemon settings | Pass, run manually by two participants |
+| 2026-12-08 | Two networks without a direct route between peers, `--relay-only` on both sides | Pass, run manually by two participants through the public relays |
+| | Two networks without a direct route between peers, self-hosted relay (`--relay URL`) | Not run |
