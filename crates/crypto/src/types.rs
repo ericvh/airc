@@ -103,10 +103,179 @@ public_bytes!(
     /// Signature over a domain-separated message.
     Signature
 );
-public_bytes!(
-    /// Hash output.
-    Digest
-);
+/// Hash output.
+///
+/// The bytes are held inline: a digest is compared, hashed, and copied far
+/// more often than it is made, and every message ID is one.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Digest {
+    /// Suite this value belongs to.
+    pub suite: SuiteId,
+    /// Suite-defined encoding.
+    pub bytes: DigestBytes,
+}
+
+impl Digest {
+    /// Tags `bytes` with `suite`. Performs no validation.
+    ///
+    /// # Panics
+    ///
+    /// If `bytes` is longer than [`DigestBytes::MAX`]: no suite makes such
+    /// a digest.
+    pub fn new(suite: SuiteId, bytes: Vec<u8>) -> Self {
+        Self::from_slice(suite, &bytes)
+    }
+
+    /// [`Digest::new`] without an owned vector.
+    ///
+    /// # Panics
+    ///
+    /// As [`Digest::new`].
+    pub fn from_slice(suite: SuiteId, bytes: &[u8]) -> Self {
+        Self {
+            suite,
+            bytes: DigestBytes::new(bytes).expect("a suite digest fits DigestBytes::MAX"),
+        }
+    }
+}
+
+/// Formats as `<suite>:<hex>`.
+impl fmt::Display for Digest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:04x}:", self.suite.0)?;
+        write_hex(f, &self.bytes)
+    }
+}
+
+impl fmt::Debug for Digest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Digest({self})")
+    }
+}
+
+/// The bytes of a [`Digest`]. Digests of up to 32 bytes, which every
+/// registered suite makes, are held inline; longer ones, up to
+/// [`DigestBytes::MAX`], on the heap. They encode, compare, and hash
+/// exactly as a `Vec<u8>` of the same bytes does.
+#[derive(Clone)]
+pub struct DigestBytes(Held);
+
+#[derive(Clone)]
+enum Held {
+    Inline { len: u8, bytes: [u8; 32] },
+    Boxed(Box<[u8]>),
+}
+
+impl DigestBytes {
+    /// The longest digest held.
+    pub const MAX: usize = 64;
+
+    /// The bytes, or `None` when they are longer than [`DigestBytes::MAX`].
+    pub fn new(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > Self::MAX {
+            return None;
+        }
+        let mut inline = [0; 32];
+        Some(Self(match inline.get_mut(..bytes.len()) {
+            Some(prefix) => {
+                prefix.copy_from_slice(bytes);
+                Held::Inline {
+                    len: u8::try_from(bytes.len()).ok()?,
+                    bytes: inline,
+                }
+            }
+            None => Held::Boxed(bytes.into()),
+        }))
+    }
+
+    /// The bytes as a slice.
+    pub fn as_slice(&self) -> &[u8] {
+        match &self.0 {
+            Held::Inline { len, bytes } => &bytes[..usize::from(*len)],
+            Held::Boxed(bytes) => bytes,
+        }
+    }
+}
+
+impl core::ops::Deref for DigestBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[u8]> for DigestBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl PartialEq for DigestBytes {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for DigestBytes {}
+
+impl PartialEq<[u8]> for DigestBytes {
+    fn eq(&self, other: &[u8]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl PartialEq<DigestBytes> for &[u8] {
+    fn eq(&self, other: &DigestBytes) -> bool {
+        *self == other.as_slice()
+    }
+}
+
+impl PartialEq<Vec<u8>> for DigestBytes {
+    fn eq(&self, other: &Vec<u8>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl PartialOrd for DigestBytes {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for DigestBytes {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.as_slice().cmp(other.as_slice())
+    }
+}
+
+impl core::hash::Hash for DigestBytes {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+impl Serialize for DigestBytes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // As a Vec<u8>: a sequence of bytes.
+        serializer.collect_seq(self.as_slice())
+    }
+}
+
+impl<'de> Deserialize<'de> for DigestBytes {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let bytes = Vec::<u8>::deserialize(deserializer)?;
+        Self::new(&bytes).ok_or_else(|| {
+            serde::de::Error::invalid_length(bytes.len(), &"a digest of at most 64 bytes")
+        })
+    }
+}
+
+impl fmt::Debug for DigestBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_hex(f, self.as_slice())
+    }
+}
 public_bytes!(
     /// KEM encapsulation key.
     KemPublicKey

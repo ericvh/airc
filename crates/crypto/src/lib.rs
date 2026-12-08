@@ -19,8 +19,8 @@ pub use error::Error;
 pub use registry::Registry;
 pub use suite::Suite;
 pub use types::{
-    Digest, KemCiphertext, KemPublicKey, KemSecretKey, PublicKey, SecretKey, Signature, SuiteId,
-    SymmetricKey,
+    Digest, DigestBytes, KemCiphertext, KemPublicKey, KemSecretKey, PublicKey, SecretKey,
+    Signature, SuiteId, SymmetricKey,
 };
 
 /// Result alias for this crate.

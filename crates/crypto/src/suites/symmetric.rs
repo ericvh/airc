@@ -57,7 +57,7 @@ pub(super) fn hash(suite: SuiteId, parts: &[&[u8]]) -> Digest {
     for part in parts {
         hasher.update(part);
     }
-    Digest::new(suite, hasher.finalize().as_bytes().to_vec())
+    Digest::from_slice(suite, hasher.finalize().as_bytes())
 }
 
 pub(super) fn derive_key(suite: SuiteId, context: &str, ikm: &[u8], len: usize) -> SymmetricKey {

@@ -1485,3 +1485,23 @@ fn legacy_forwards_and_chat_keep_their_versions() {
         "forwarded message is not of its channel's suite"
     );
 }
+
+#[test]
+fn an_inline_digest_encodes_as_its_byte_vector() {
+    use airc_crypto::Digest;
+    for len in [0, 1, 32, 64] {
+        let bytes: Vec<u8> = (0..len).map(|i| i as u8).collect();
+        let digest = Digest::new(Classic::ID, bytes.clone());
+        let encoded = encode(&digest).unwrap();
+        assert_eq!(encoded, encode(&(Classic::ID, bytes.clone())).unwrap());
+        assert_eq!(decode_strict::<Digest>(&encoded).unwrap(), digest);
+        assert_eq!(digest.bytes.as_slice(), bytes.as_slice());
+    }
+    let long = encode(&(Classic::ID, vec![7u8; 65])).unwrap();
+    assert!(decode_strict::<Digest>(&long).is_err());
+    let (short, longer) = (
+        Digest::new(Classic::ID, vec![1, 2]),
+        Digest::new(Classic::ID, vec![1, 2, 0]),
+    );
+    assert!(short < longer, "ordered as byte vectors");
+}
