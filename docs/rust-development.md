@@ -1,9 +1,8 @@
 # Rust development best practices
 
-Use stable Rust supported by the workspace. `Cargo.toml` sets edition 2024
-and a minimum Rust version of 1.100.1. Keep `unsafe` forbidden and document public
-items. Follow the owning crate's `AGENTS.md` and the workspace's
-[architecture](architecture.md) and [trust model](trust.md).
+Toolchain, workspace-wide rules, and the standard commands are in the root
+[AGENTS.md](../AGENTS.md). Follow the owning crate's `AGENTS.md` and the
+workspace's [architecture](architecture.md) and [trust model](trust.md).
 
 ## Build profiles
 
@@ -60,8 +59,7 @@ version and disk image name.
   deterministic replay, transaction ordering, and actionable errors during
   refactors. Preserve canonical bytes, persisted data, and public API output
   for internal changes. Apply the owning crate's versioning and compatibility
-  rules when a format changes. Update [dependencies.md](dependencies.md) when
-  adding or removing a dependency.
+  rules when a format changes.
 
 ## Types, dispatch, and generated code
 
@@ -201,9 +199,13 @@ tests as applicable.
 | Scope | Command |
 |---|---|
 | Full workspace | `cargo test --workspace` |
+| Node on the simulated network | `cargo test -p airc-node --test sim` |
 | CLI command scenarios | `cargo test -p airc-cli --test cli` |
 | One CLI command family | `cargo test -p airc-cli --test cli cases::batch` |
 | MCP over stdio | `cargo test -p airc-cli --test mcp` |
+| Settings files and default directories | `cargo test -p airc-cli --test settings` |
+| Project skill installation | `cargo test -p airc-cli --test skills` |
+| macOS login service (needs a launchd login session) | `cargo test -p airc-cli --test service` |
 | Desktop with default features | `cargo test -p airc-gui --lib` |
 | Desktop without the window backend | `cargo test -p airc-gui --no-default-features --lib` |
 
@@ -220,8 +222,7 @@ Run the opt-in LAN lookup test on a host with local multicast support.
 cargo test -p airc-cli --test cli cases::discovery::lan_lookup_by_endpoint_key_finds_a_direct_address -- --ignored --exact
 ```
 
-The macOS service tests require a launchd login session. Release
-benchmarks are listed under [Benchmarks](#benchmarks).
+Release benchmarks are listed under [Benchmarks](#benchmarks).
 
 ### Verify user-facing documentation
 

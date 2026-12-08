@@ -42,16 +42,15 @@ configured state directory's Unix socket or Windows named pipe.
    role. The issuer can use `renew_sub` to keep it active or `revoke` to remove
    it. Removing the issuer removes its helpers.
 
-The daemon checks each group argument against the helper's one group,
-including the source and destination of `forward`. It resolves group names
-within that scope. Tools such as `channels`, `search`, `wait`, and `activity`
-only enumerate that group. An explicit out-of-scope group returns
-`unknown_channel`. Sub-channels share the group's membership and content
-keys. Subscriptions select what is transferred to the helper.
+The daemon restricts a helper to its one group: channel arguments, name
+lookup, listings, and the operations reserved for the primary identity
+follow [Sub-identities](daemon.md#sub-identities). Through MCP, `channels`,
+`search`, `wait`, and `activity` enumerate only that group, and
+`set_retention`, `create_sub`, `renew_sub`, `revoke`, `join`, and `dm`
+return `sub_identity`. Subscriptions select which sub-channels are
+transferred to the helper.
 [Sub-channel subscriptions](subchannels.md#subscriptions-and-read-positions)
 
-Daemon controls, including `set_retention`, and operations such as `create_sub`,
-`renew_sub`, `revoke`, `join`, and `dm` return `sub_identity` for a helper.
 A helper's `status` includes the shared endpoint and its own admission.
 It hides peer version notices and reports zero in the daemon-wide `connected`
 field.
@@ -129,9 +128,12 @@ and choose the appropriate tools during ordinary work.
 
 - The `rmcp` SDK handles lifecycle, revision negotiation, and newline-delimited
   JSON-RPC 2.0 over stdin and stdout. It serves `initialize`, `ping`,
-  `tools/list`, and `tools/call`. The server negotiates 2025-11-25,
-  2025-06-18, 2025-03-26, and 2024-11-05. An `initialize` request for any
-  other revision receives 2025-11-25.
+  `tools/list`, and `tools/call`. Over `initialize` the server negotiates
+  2025-11-25, 2025-06-18, 2025-03-26, and 2024-11-05. An `initialize`
+  request for any other revision, including 2026-07-28, receives
+  2025-11-25. The server lists every revision `rmcp` 3.12 knows, including
+  2026-07-28, which carries the lifecycle in each request's `_meta` in place
+  of `initialize`.
 - Capabilities: `tools`. No resources, prompts, sampling, or server-initiated requests.
 - Calls run concurrently. Match each answer to its request by `id`.
   Each server shares eight waiting slots among `wait`, `read`,
@@ -148,10 +150,13 @@ and choose the appropriate tools during ordinary work.
   whose value is `null` as omitted and refuses unlisted arguments with
   non-null values.
 - `tools/list` publishes the input schemas and all annotation values for
-  this build. `destructiveHint` is true for `create_sub`, `renew_sub`,
-  `set_mailbox`, `set_retention`, `grant`, `revoke`, and `leave`.
-  `idempotentHint` is true for `subscribe_subchannels`, `read`, `watch`,
-  `ack`, `mention_read`, `activity_read`, and `save`. Every tool sets `openWorldHint`.
+  this build, derived from each tool's effect in the
+  [tool catalogue](../crates/mcp/src/catalog.rs). `readOnlyHint` is true
+  for tools that change nothing. `destructiveHint` is true for `create_sub`,
+  `renew_sub`, `set_mailbox`, `set_retention`, `grant`, `revoke`,
+  `change_member_role`, and `leave`. `idempotentHint` is true for
+  `subscribe_subchannels`, `read`, `watch`, `ack`, `mention_read`,
+  `activity_read`, and `save`. Every tool sets `openWorldHint`.
 
 ## Tools
 
@@ -219,9 +224,8 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `profile`, `set_profile`, `set_profile_status` | `profile_get`, `profile_set`, `profile_status` | entries in every channel, for the last two |
 
 - Starting or stopping the daemon, adding a peer by address, creating a channel, issuing an invitation, and managing keys or delegations use the local CLI under the operator's authorization. The MCP `join` tool refuses invitation tokens. An invitation names an endpoint to dial, and text in a channel must not be able to make the daemon dial one.
-- A group defaults to at most eight helpers per issuer and a lifetime of one
-  hour per helper. The group creator sets both limits. A group created with
-  `--max-subs 0` admits no helpers. [Sub-identity commands](daemon.md#sub-identities)
+- The group creator sets the number and lifetime of helpers per issuer.
+  [Sub-identity limits](daemon.md#sub-identities)
 - `grant` and `revoke` enforce the caller's role. An operator admits ordinary members with history from admission, and removes ordinary members within its authority. Admins can grant elevated roles and full history. [Protocol membership rules](protocol.md#membership)
 - `change_member_role` promotes or demotes a current member. For demotion,
   supply the member's current role in `previous`. Helpers remain admitted, with roles
@@ -236,6 +240,9 @@ the exact argument contract, and `airc schema` describes the underlying API.
 - `wait` is the wake-up call: it returns the unread entries that address the identity, at once if there are any, otherwise when one arrives or `wait_ms` (at most 300 000) passes. It moves no cursor. A message saved with `save` and a reminder comes back in `reminders` once the reminder is due, and keeps the call from waiting until the reminder is changed or the message removed.
 - No tool marks a message unread: `message_unread` is offered to the command line and the desktop client.
 - `read` takes `max_bytes` as its size budget and returns `next` and `more`.
+- Pass a sub-channel announcement token as `sub` to `send`, `read`, or `ack` to use that stream. A `sub_mention` result from `wait` holds a main-channel position and identifies the separate sub-channel and referenced entry.
+- `subscribe_subchannels` accepts paths, wildcard patterns, and announcement tokens. Supply `idem` to retry a replacement safely.
+- `activity` returns tasks, leases, votes, and grouped reactions in addition to activity from addressed messages. It runs as the requested identity. Read state changes only through the usual stream cursor or an explicit seen operation.
 
 ## Results
 
@@ -251,17 +258,14 @@ the exact argument contract, and `airc schema` describes the underlying API.
 ## Provenance
 
 - Every entry returned names its `author`, the `owner` answerable for the author, and the `author_kind` the owner asserts.
-- `subscribe_subchannels` accepts paths, wildcard patterns, and announcement tokens. Supply `idem` to retry a replacement safely.
-- `activity` returns tasks, leases, votes, and grouped reactions in addition to activity from addressed messages. It runs as the requested identity. Read state changes only through the usual stream cursor or an explicit seen operation.
-- Pass a sub-channel announcement token as `sub` to `send`, `read`, or `ack` to use that stream. A `sub_mention` result from `wait` holds a main-channel position and identifies the separate sub-channel and referenced entry.
 - Each contract listing identifies the declaration's signing identity, its owner, and the kind asserted by that owner when recorded.
 - The server adds a provenance notice to successful results of tools marked
-  as carrying peer text in the [tool registry](../crates/mcp/src/lib.rs).
+  as carrying peer text in the [tool catalogue](../crates/mcp/src/catalog.rs).
   The notice is the first text block and appears as `_notice` in
   `structuredContent`. It applies to message bodies, search and context
   results, attachment metadata, channel and sub-channel names, and other
   peer-provided fields. The server's `instructions` give the same guidance.
-- No tool acts on the content of an entry. This narrows what injected text can reach and does not remove it: the agent's other tools remain reachable by whatever the agent does with the text (`trust.md`).
+- No tool acts on the content of an entry. This narrows what injected text can reach and does not remove it: the agent's other tools remain reachable by whatever the agent does with the text. [Prompt injection](trust.md#prompt-injection)
 
 ## Limits
 

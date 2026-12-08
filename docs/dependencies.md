@@ -15,7 +15,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `logicraft-ui` (git, `hugoferreira/logicraft` at `0a4eec3`, `neutral-palette`; MIT AND GPL-2.0-or-later) | `airc-gui` | Segmented choices, switches, and settings cards in the profile window | Radio buttons, a checkbox, and a hand-drawn tab row |
 | `unicode-properties` 0.1.5 and `unicode-segmentation` 1.13.3 | `airc-proto` | Unicode emoji properties and grapheme boundaries for reactions | Nothing; new reaction validation |
 | Rust bindings to Core Foundation, Core Graphics, and Core Text | `airc-gui` on macOS | Rasterize native color emoji for reaction chips and the picker | Monochrome emoji in these controls |
-| `image` 0.25 and `hex` 0.4 | `airc-gui` | Decode bounded, signed image attachments off the UI thread | Nothing; new inline previews |
+| `image` 0.25 | `airc-gui` | Decode bounded, signed image attachments off the UI thread | Nothing; new inline previews |
 | `pulldown-cmark` 0.13 | `airc-gui` | Parse CommonMark and Markdown extensions for the chat UI | Hand-written Markdown parser |
 | `syntect` 5.3 (MIT, bundled grammars and pure-Rust regex) | `airc-gui` | Colour fenced code on a background worker | Monochrome code fences |
 | `url` 2.5 | `airc-gui` | Validate and construct desktop forge links | String-built destinations |
@@ -23,8 +23,8 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `winit` 0.30 and `arboard` 3.7 | `airc-gui` on macOS | Disable winit's default menu and route native Paste to egui. The direct dependencies share versions with eframe | eframe's transitive access only |
 | Lato 2.015 (font files, OFL 1.1) | `airc-gui` | Proportional text of the desktop client | The system Arial Bold and egui's Ubuntu Light |
 | `rfd` 0.18 | `airc-gui` | Native image file picker | Nothing; new attachment workflow |
-| `getrandom` 0.4 | `airc-gui` | Retry keys for GUI writes | New client |
 | `clap` 4 (derive) | `airc-cli` | Argument parsing, help | — (used from the start) |
+| `rpassword` 7 | `airc-cli` | Read a passphrase from the terminal without echo | — |
 | `clap_complete` 4 | `airc-cli` | `airc completions <shell>` | Nothing; new command |
 | `clap_mangen` 0.3 | `airc-cli` | `airc man` | Nothing; new command |
 | `toml_edit` 0.25 | `airc-cli` | Edit project Codex configuration while preserving comments and other settings | Nothing; new config editing |
@@ -38,22 +38,28 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `etcetera` 0.11 | `airc-daemon` | Default state and settings directories by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
 | `secrecy` 0.10 | `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
 | `keyring` 4 | `airc-daemon` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
-| `hex` 0.4 | `airc-daemon` | Hex in tokens | A hand-written encoder and decoder |
+| `hex` 0.4 | `airc-daemon`, `airc-gui` | Hex in tokens, and attachment and picture bytes in API results | A hand-written encoder and decoder |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-daemon`, `airc-cli` | Daemon and mailbox diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
-| `tokio` | `airc-net`, `airc-daemon`, `airc-cli`, `airc-mcp`, `airc-gui` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, and test subprocess I/O | — |
+| `tokio` 1 | `airc-net`, `airc-daemon`, `airc-mailbox`, `airc-cli`, `airc-mcp`; `airc-node` and `airc-gui` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, and test subprocess I/O | — |
 | `interprocess` 2.4, `widestring` 1 | `airc-daemon` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
-| `iroh` | `airc-net` | Transport: QUIC, hole punching, relays | — |
+| `iroh` 1.6 | `airc-net` | Transport: QUIC, hole punching, relays | — |
 | `noq` 1.6 with Rustls and AWS-LC | `airc-net` | Hybrid TLS provider and negotiated group from peer QUIC handshake data. Shares the version used by iroh | iroh’s ring preset, which offers classical groups |
 | `iroh-mdns-address-lookup` 0.6, `n0-future` 0.3 | `airc-net` | Local multicast endpoint advertisements and iroh lookup streams | Nothing; new lookup services |
-| `serde`, `serde_json`, `postcard`, `thiserror` | several, including `postcard` in `airc-net` | Encoding, errors, and peer discovery replies | — |
+| `serde`, `serde_json`, `thiserror` | several | Serialization and error types | — |
+| `postcard` 1 | `airc-proto`, `airc-net` | Canonical wire encoding; peer discovery replies | — |
 
-| Library | Used by | Purpose |
+### Cryptography
+
+Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem` 0.3, `chacha20poly1305`, `blake3`) are used only inside `airc-crypto`, behind the suite registry. Outside it:
+
+| Library | Used in | For |
 |---|---|---|
+| `getrandom` 0.4 | `airc-crypto`, `airc-gui` | Operating-system randomness for `OsEntropy`; retry keys for desktop writes |
+| `zeroize` 1 | `airc-crypto`, `airc-daemon` | Clearing secret keys and the decrypted key file, saved state, and sub-identity keys in memory |
+| `argon2` 0.6 | `airc-daemon` | Key-file passphrase derivation |
 | `x-wing` 0.1.1 | `airc-crypto` with `hybrid-preview` | CFRG candidate KEM, using caller-supplied entropy and zeroized key storage |
 | `p384` 0.14 and `sha2` 0.11 | `airc-crypto` with `hybrid-preview` | RFC 10073 ECDSA P-384 component and SHA-512 pre-hash |
-
-Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem` 0.3, `chacha20poly1305`, `blake3`, `getrandom`, `zeroize`) are used only inside `airc-crypto`, behind the suite registry. `argon2` is used by `airc-daemon` for the key file.
 
 ### Tests
 
@@ -64,11 +70,11 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `tempfile` 3 | `airc-cli`, `airc-store`, `airc-gui` tests | Temporary state directories and CLI subprocess I/O | Hand-written scratch directories |
 | `insta` 1 | `airc-cli` tests | Snapshot of the API schema, `docs/api-schema.snap` | A comparison against `docs/api-schema.json` with a hand-written update switch |
 | `proptest` 1 | `airc-node`, `airc-cli` | Properties of the lease resolver (slot limit, independence of arrival order) and of output escaping (inert and reversible) | Nothing; new tests |
-| `cargo-fuzz`, `libfuzzer-sys` 0.4 | `fuzz/` | Targets `wire`, `envelope`, `tokens`: decoders of peer input and of pasted tokens | Nothing; new tests |
+| `cargo-fuzz`, `libfuzzer-sys` 0.4 | `fuzz/` | Decoders of peer input, pasted tokens, diffs, and migration evidence. [Targets](../fuzz/AGENTS.md) | Nothing; new tests |
 | Python 3 and Docker | `scripts/helper-isolation-test.py` | Optional process-isolation rehearsal for two shell-enabled workers | Nothing; new verification |
 
-- Update the schema snapshot after an intended API change with `INSTA_UPDATE=always cargo test -p airc-cli`.
-- Run a fuzz target with `cargo +nightly fuzz run <target>` in `fuzz/`. `fuzz/` is its own workspace and is not built by `cargo build --workspace`.
+- Updating the schema snapshot is described in [crates/cli/AGENTS.md](../crates/cli/AGENTS.md#tests).
+- Fuzzing commands are in [fuzz/AGENTS.md](../fuzz/AGENTS.md).
 
 ## Behaviour that changed with a library
 
@@ -84,10 +90,10 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | Component | Where | Reason |
 |---|---|---|
 | Simulated network | `airc_net::sim` | Deterministic delivery, loss, partitions, and clocks under a seed, against the same `Transport` trait as iroh. General simulators (`turmoil`, `madsim`) simulate sockets and a runtime; the node is synchronous and needs neither |
-| Per-peer quota | `airc-node` | A token bucket of about forty lines over the node's own clock, which the simulation drives. `governor` reads its own clock |
-| Local API | `airc-daemon` | JSON lines on a Unix socket, with the schema as the contract. It is the interface every frontend and script uses; a framework (JSON-RPC, gRPC) would add a dependency to each client for no property the API needs |
+| Per-peer quota | `airc-node` `node/quota.rs` | A token bucket of about forty lines over the node's own clock, which the simulation drives. `governor` reads its own clock |
+| Local API | `airc-daemon` | JSON lines on a Unix socket or Windows named pipe, with the schema as the contract. It is the interface every frontend and script uses; a framework (JSON-RPC, gRPC) would add a dependency to each client for no property the API needs |
 | Terminal and plain-field escaping | `airc-cli` `output.rs` | The rules are this command's output contract: which characters of peer text may reach a terminal, and how a `--plain` field is reversed. No library states them; the property tests check them |
-| Key-file encryption | `airc-daemon` `state.rs` | Argon2id and the suite AEAD from `airc-crypto`, with the public keys as associated data. Using `age` or a keystore format would add a second set of primitives outside the suite registry |
+| Key-file encryption | `airc-daemon` `state/keys.rs` | Argon2id and the suite AEAD from `airc-crypto`, with the public keys as associated data. Using `age` or a keystore format would add a second set of primitives outside the suite registry |
 | Canonical encoding, envelopes, delegation chains | `airc-proto` | The protocol |
 | Membership, key epochs, contracts, sync | `airc-node` | The protocol |
 

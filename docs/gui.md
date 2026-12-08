@@ -15,17 +15,18 @@ On macOS the window has no title bar: its controls sit at the toolbar's left
 edge, and dragging or double-clicking the empty toolbar moves or zooms the
 window.
 
+## Settings
+
 The client keeps its settings in `gui.yaml` in the
 [settings directory](daemon.md#settings). It writes the file when the window
 closes with another size than the file holds. The size of a maximized or
 full-screen window is not recorded. A file it cannot read stops the client
 with a message on stderr; a file of another version is handled as
-[Versions of `gui.yaml`](#versions-of-guiyaml) describes.
-
-It also writes the file when **Preferences** change.
+[Versions of `gui.yaml`](#versions-of-guiyaml) describes. It also writes
+the file when **Preferences** change.
 
 ```yaml
-version: 4
+version: 6
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -42,34 +43,14 @@ typography:
   paragraph_gap: 0.5  # space between paragraphs, in lines, 0 to 2
   message_gap: 8.0    # points between messages of one author, 0 to 32
   group_gap: 14.0     # points above an author's first message, 0 to 48
+daemon_directories:   # recently selected local state directories; omitted when empty
+  - /Users/me/agents/one
+ssh_connections:      # saved SSH daemons; omitted when empty
+  - name: build host
+    host: me@build.example.org   # OpenSSH host alias or user@host
+    socket: /home/me/.local/state/airc/daemon.sock
+    identity: "0001:PUBLIC_KEY"  # pinned primary identity of the remote daemon
 ```
-
-### macOS application and disk image
-
-```sh
-cargo install cargo-packager --locked   # once
-scripts/package-macos.sh
-```
-
-- The script builds the release client and writes `AiRC.app` and
-  `AiRC_VERSION_ARCH.dmg` to `target/packager`. The bundle holds the client
-  and, beside it in `Contents/MacOS`, the `airc` command, which the
-  [daemon window](#daemon-window) installs at `~/.local/bin/airc`.
-- It signs with the first "Developer ID Application" identity of the
-  keychain, else the first identity valid for code signing, else ad hoc.
-  `AIRC_SIGNING_IDENTITY` names another. The identity is read at each run
-  and is written only under `target/`.
-- An image opens on other machines without a warning only when it is signed
-  with a "Developer ID Application" identity and notarized. cargo-packager
-  notarizes when `APPLE_KEYCHAIN_PROFILE`, or `APPLE_ID`, `APPLE_PASSWORD`,
-  and `APPLE_TEAM_ID`, or `APPLE_API_KEY`, `APPLE_API_ISSUER`, and
-  `APPLE_API_KEY_PATH` are set.
-- Finder lays out the image's window and needs the Automation permission
-  for the terminal. Without it the image has Finder's default layout.
-- The icon is `crates/gui/assets/icon/airc.icns` in the bundle and
-  `airc-512.png` on the window and the Dock. `scripts/render-icon.py`
-  draws both; the shapes and colours are constants at its top. It needs
-  `rsvg-convert`, `iconutil`, Pillow, and NumPy.
 
 ### Typography
 
@@ -106,6 +87,35 @@ The client checks `gui.yaml` before opening its window.
 - A version that renames or removes a key adds a step to
   `Settings::UPGRADES` in `crates/gui/src/settings.rs`; a version that only
   adds a key with a default adds an empty step.
+
+## macOS application and disk image
+
+```sh
+cargo install cargo-packager --locked   # once
+scripts/package-macos.sh
+```
+
+- The script builds the release client and writes `AiRC.app` and
+  `AiRC_VERSION_ARCH.dmg` to `target/packager`. The bundle holds the client
+  and, beside it in `Contents/MacOS`, the `airc` command, which the
+  [daemon window](#daemon-window) installs at `~/.local/bin/airc`.
+- It signs with the first "Developer ID Application" identity of the
+  keychain, else the first identity valid for code signing, else ad hoc.
+  `AIRC_SIGNING_IDENTITY` names another. The identity is read at each run
+  and is written only under `target/`.
+- An image opens on other machines without a warning only when it is signed
+  with a "Developer ID Application" identity and notarized. cargo-packager
+  notarizes when `APPLE_KEYCHAIN_PROFILE`, or `APPLE_ID`, `APPLE_PASSWORD`,
+  and `APPLE_TEAM_ID`, or `APPLE_API_KEY`, `APPLE_API_ISSUER`, and
+  `APPLE_API_KEY_PATH` are set.
+- Finder lays out the image's window and needs the Automation permission
+  for the terminal. Without it the image has Finder's default layout.
+- The icon is `crates/gui/assets/icon/airc.icns` in the bundle and
+  `airc-512.png` on the window and the Dock. `scripts/render-icon.py`
+  draws both; the shapes and colours are constants at its top. It needs
+  `rsvg-convert`, `iconutil`, Pillow, and NumPy.
+
+## Workspace
 
 - The navigation rail switches the conversation list between **Home**, **DMs**,
   and **Unread**. Switching lists keeps the open conversation in view.
@@ -571,10 +581,7 @@ drives wheel scrolling.
 
 The desktop tests run without a display. The headless build uses the same
 egui fonts and exercises panels and message controls against local daemons.
-
-```sh
-cargo test -p airc-gui --no-default-features --lib
-```
+[Test commands](rust-development.md#test-suites)
 
 With `AIRC_GUI_FRAMES` set in its environment, the client prints to stderr,
 every ten seconds, the number of frames it drew and the source locations

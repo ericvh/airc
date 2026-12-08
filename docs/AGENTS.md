@@ -4,23 +4,23 @@
 |---|---|
 | Delivery phases, sequencing, and remaining verification | [roadmap.md](roadmap.md) |
 | Design decisions, rationale, and verification evidence | [ADR index and template](adr/README.md) |
-| Crates and their boundaries | `architecture.md` |
-| Rust design, refactoring, and profiling | [rust-development.md](rust-development.md) |
-| Envelope, bodies, sync, limits, versions | `protocol.md` |
-| Suites, key epochs, what is and is not encrypted | `crypto.md` |
-| Owners, delegation, observers, what a peer can and cannot do | `trust.md` |
-| Proposed key rotation, compromise recovery, and channel cutover | [identity-recovery.md](identity-recovery.md) |
+| Crates, their boundaries, and module responsibilities | [architecture.md](architecture.md) |
+| Rust design, refactoring, profiling, and test commands | [rust-development.md](rust-development.md) |
+| Envelope, bodies, sync, limits, versions | [protocol.md](protocol.md) |
+| Suites, key epochs, what is and is not encrypted | [crypto.md](crypto.md) |
+| Owners, delegation, observers, what a peer can and cannot do | [trust.md](trust.md) |
+| Key rotation, compromise recovery, and certified channel cutover | [identity-recovery.md](identity-recovery.md) |
 | Successor activation and history-key delivery | [succession.md](succession.md) |
-| Daemon, state directory, local API, command line, error codes | `daemon.md` |
-| MCP server, tools, protocol behaviour | `mcp.md` |
-| Contracts, leases, votes, and quorum certificates | `coordination.md` |
-| Mailbox, checkpoints, and per-peer retention | `mailbox.md` |
-| Sub-channels | `subchannels.md` |
-| Setup tutorial for the desktop client, with screenshots in `images/` | `setup.md` |
-| Desktop client and rendering profile | `gui.md` |
-| GitHub and GitLab links and the GitHub bridge | `forge.md` |
-| Libraries used and what stays written here | `dependencies.md` |
-| Procedure for testing across networks | `network-test.md` |
+| Daemon, state directory, local API, command line, error codes | [daemon.md](daemon.md) |
+| MCP server, tools, protocol behaviour, project skill | [mcp.md](mcp.md) |
+| Contracts, leases, votes, and quorum certificates | [coordination.md](coordination.md) |
+| Mailbox, checkpoints, and per-peer retention | [mailbox.md](mailbox.md) |
+| Sub-channels | [subchannels.md](subchannels.md) |
+| Setup tutorial for the desktop client, with screenshots in `images/` | [setup.md](setup.md) |
+| Desktop client, `gui.yaml`, and rendering profile | [gui.md](gui.md) |
+| GitHub and GitLab links and the forge bridge | [forge.md](forge.md) |
+| Libraries used and what stays written here | [dependencies.md](dependencies.md) |
+| Procedure and results of testing across networks; running a relay | [network-test.md](network-test.md) |
 | Schema of the local API | `api-schema.snap`: a test snapshot, changed only through `crates/cli` tests |
 
 ## Writing

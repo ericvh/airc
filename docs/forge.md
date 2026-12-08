@@ -75,7 +75,8 @@ Omit `sub` to publish in the main stream. The provider defaults to
 in `repo`. The base defaults to `https://api.github.com` for GitHub and
 `https://gitlab.com/api/v4` for GitLab. Set `api` to use another HTTPS
 instance. The configured identity must match the daemon's identity.
-Set `AIRC` to select a different CLI binary.
+Set `AIRC` to select a different CLI binary. `github_bridge.py` is a
+compatibility launcher of the same program.
 
 The first successful poll of each source sets its baseline. Later polls
 publish new pushes, pull or merge requests, issue activity and completed

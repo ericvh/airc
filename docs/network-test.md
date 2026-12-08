@@ -33,9 +33,8 @@ position on each response and waits for the exact chat message.
    stopping. The guest verifies the receipt, sends the confirmation, and
    stays online briefly after the connection closes so a reconnect can
    deliver the confirmation. The two results together verify the exchange.
-   Each peer report
-   prints each abbreviated endpoint ID, its connection flag, and the
-   negotiated TLS group when available, for example
+   The peer report lists each abbreviated endpoint ID, its connection
+   flag, and the negotiated TLS group when available, for example
    `[('abcd1234', True, 'X25519MLKEM768')]`.
 5. Repeat with `--relay-only` on both sides to force the relay path, and with `--relay URL` to use a relay of your own.
 
@@ -48,7 +47,14 @@ paths disabled to check end-to-end peer QUIC over a relay.
 
 ## Running a relay
 
-`cargo install iroh-relay --features server`, then `iroh-relay --dev` for a plain-HTTP relay on port 3340, or a configuration file with a certificate for a public one. Pass its URL with `--relay`.
+The `iroh-relay` crate ships the server. Any relay of the same protocol version works; this project adds nothing to it. A relay admits every endpoint unless its own access configuration restricts it.
+
+```sh
+cargo install iroh-relay --features server
+iroh-relay --dev    # plain HTTP on port 3340
+```
+
+A public relay takes a configuration file with a certificate. Pass the relay's URL to the daemon with `--relay`.
 
 The automated test `crates/node/tests/iroh.rs` runs two nodes through an in-process relay with direct paths disabled.
 

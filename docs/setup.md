@@ -27,8 +27,8 @@ cargo install --locked --path crates/cli
 cargo run --locked --release -p airc-gui
 ```
 
-The client finds `airc` beside its own executable, in `~/.local/bin`, on
-`PATH`, or in `~/.cargo/bin`.
+The client looks for `airc` beside its own executable, in `~/.local/bin`,
+and on `PATH`. [Full search order](gui.md#daemon-window)
 
 ## 2. Create an identity
 
