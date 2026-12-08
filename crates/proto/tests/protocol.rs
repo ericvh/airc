@@ -393,7 +393,12 @@ fn a_locally_sealed_envelope_is_what_opening_it_gives() {
         );
         let peeked = signed.peek(&registry).unwrap();
         assert_eq!(
-            (MsgId(peeked.id), peeked.value),
+            (MsgId(peeked.id().clone()), peeked.value()),
+            (opened.id.clone(), &opened.envelope)
+        );
+        let reopened = peeked.open(&registry).unwrap();
+        assert_eq!(
+            (MsgId(reopened.id), reopened.value),
             (opened.id, opened.envelope)
         );
     }

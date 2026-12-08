@@ -374,11 +374,15 @@ byte comes first, followed by the canonical encoding.
 - A received envelope whose ID the replica already holds, with its
   signature, is dropped before its signature is checked: the ID hashes
   the domain and the whole payload, so it is the same entry, verified when
-  stored. An entry the node signs itself is admitted without verifying the
+  stored. Any other is verified from the same decoding and ID. An entry the node signs itself is admitted without verifying the
   signature it has just made. Every other envelope is verified.
-- A response carries at most 256 envelopes. A replica that holds nothing
-  in the requested page beyond what the summary reports, and no
-  conflicting head, answers without walking its log.
+- A response carries at most 256 envelopes, in arrival order after any
+  conflicting heads. A replica that holds nothing in the requested page
+  beyond what the summary reports, and no conflicting head, answers
+  without walking its log. When the positions the summary lacks number at
+  most 256, it looks them up by position and orders them from the end of
+  its log; otherwise it walks the log from the start until the response
+  is full.
 
 ### Owner history control frames
 

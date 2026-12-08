@@ -1,7 +1,7 @@
 //! Envelope ingest from the network and journal replay.
 
 use airc_net::PeerId;
-use airc_proto::{AclOp, Body, ChannelId, Envelope, MsgId, Signed};
+use airc_proto::{AclOp, Body, ChannelId, Envelope, MsgId, Peeked, Signed};
 
 use super::Node;
 use super::quota::QuotaAction;
@@ -20,12 +20,16 @@ impl Node {
         };
         // A copy of an entry held with its signature changes nothing: it is
         // recognised by its ID before the costly signature check.
-        if network.is_some() && self.holds_signed(&signed) {
-            return;
-        }
-        let Ok(incoming) = Incoming::open(signed, source, &self.registry) else {
+        let Ok(peeked) = signed.peek(&self.registry) else {
             return;
         };
+        if network.is_some() && self.holds_signed(&peeked) {
+            return;
+        }
+        let Ok(verified) = Envelope::open_peeked(peeked, &self.registry) else {
+            return;
+        };
+        let incoming = Incoming::opened(signed, verified, source);
         let verified = incoming.verified();
         if matches!(source, EntrySource::Journal(_)) {
             self.prepare_replay(&verified.envelope);
@@ -114,16 +118,13 @@ impl Node {
         }
     }
 
-    /// Whether a replica holds the entry `signed` carries, with a signature.
+    /// Whether a replica holds the entry `peeked` names, with a signature.
     /// The ID covers the domain and the whole payload, so an equal ID is
     /// the same entry, which was verified when it was stored.
-    fn holds_signed(&self, signed: &Signed<Envelope>) -> bool {
-        let Ok(peeked) = signed.peek(&self.registry) else {
-            return false;
-        };
+    fn holds_signed(&self, peeked: &Peeked<'_, Envelope>) -> bool {
         self.channels
-            .get(&peeked.value.channel)
-            .and_then(|replica| replica.entry(&MsgId(peeked.id)))
+            .get(&peeked.value().channel)
+            .and_then(|replica| replica.entry(&MsgId(peeked.id().clone())))
             .is_some_and(|entry| entry.signed.is_some())
     }
 

@@ -5,7 +5,7 @@ use airc_crypto::{Digest, PublicKey, Registry, SecretKey, Signature};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{check_max, decode_strict, encode, framed};
+use crate::encoding::{check_max, decode_strict, domain_hash, encode, framed};
 use crate::{Error, Result, limits};
 
 /// A type that is transmitted with a signature by one of its own fields.
@@ -36,6 +36,7 @@ pub fn signing_input(domain: &str, payload: &[u8]) -> Vec<u8> {
 #[derive(Serialize, Deserialize)]
 #[serde(bound = "")]
 pub struct Signed<T> {
+    #[serde(with = "airc_crypto::bytes")]
     payload: Vec<u8>,
     signature: Signature,
     #[serde(skip)]
@@ -106,29 +107,56 @@ impl<T: Signable> Signed<T> {
         Ok((Self::from_parts(payload, signature), suite.hash(&[&input])))
     }
 
-    /// The value and ID that [`Signed::open`] would return, decoded without
-    /// validating the value or verifying the signature. Nothing it returns
-    /// is authenticated: use it only to recognise a payload already held,
-    /// whose ID it names exactly.
-    pub fn peek(&self, registry: &Registry) -> Result<Opened<T>> {
+    /// Decodes the payload strictly and computes its ID, without validating
+    /// the value or verifying the signature. Nothing [`Peeked`] holds is
+    /// authenticated until [`Peeked::open`]: before that, use it only to
+    /// recognise a payload already held, whose ID it names exactly.
+    pub fn peek(&self, registry: &Registry) -> Result<Peeked<'_, T>> {
         check_max("payload", T::MAX_PAYLOAD_BYTES, self.payload.len())?;
         let value: T = decode_strict(&self.payload)?;
-        let suite = registry.get(value.signer().suite)?;
-        let id = suite.hash(&[&signing_input(T::DOMAIN, &self.payload)]);
-        Ok(Opened { value, id })
+        let id = domain_hash(registry, value.signer().suite, T::DOMAIN, &self.payload)?;
+        Ok(Peeked {
+            signed: self,
+            value,
+            id,
+        })
     }
 
     /// Decodes strictly, validates, and verifies the signature.
     pub fn open(&self, registry: &Registry) -> Result<Opened<T>> {
-        check_max("payload", T::MAX_PAYLOAD_BYTES, self.payload.len())?;
-        let value: T = decode_strict(&self.payload)?;
-        let suite = registry.get(value.signer().suite)?;
-        let input = signing_input(T::DOMAIN, &self.payload);
-        suite.verify(value.signer(), &input, &self.signature)?;
-        value.validate(registry)?;
+        self.peek(registry)?.open(registry)
+    }
+}
+
+/// A [`Signed`] payload decoded and identified by [`Signed::peek`], not yet
+/// authenticated.
+pub struct Peeked<'a, T> {
+    signed: &'a Signed<T>,
+    value: T,
+    id: Digest,
+}
+
+impl<T: Signable> Peeked<'_, T> {
+    /// The decoded value. Not authenticated.
+    pub fn value(&self) -> &T {
+        &self.value
+    }
+
+    /// The ID of the payload: the suite hash of its signing input.
+    pub fn id(&self) -> &Digest {
+        &self.id
+    }
+
+    /// Verifies the signature and validates the value: what
+    /// [`Signed::open`] returns, without decoding and hashing again.
+    pub fn open(self, registry: &Registry) -> Result<Opened<T>> {
+        let suite = registry.get(self.value.signer().suite)?;
+        let input = signing_input(T::DOMAIN, &self.signed.payload);
+        suite.verify(self.value.signer(), &input, &self.signed.signature)?;
+        self.value.validate(registry)?;
         Ok(Opened {
-            value,
-            id: suite.hash(&[&input]),
+            value: self.value,
+            id: self.id,
         })
     }
 }

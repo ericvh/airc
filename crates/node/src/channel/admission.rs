@@ -46,27 +46,24 @@ pub(crate) struct Incoming {
 }
 
 impl Incoming {
-    pub(crate) fn open(
+    /// An entry `verified` was opened from: by [`Envelope::open`] or
+    /// [`Envelope::open_peeked`] for `signed`.
+    pub(crate) fn opened(
         signed: Signed<Envelope>,
+        verified: Verified,
         source: EntrySource,
-        registry: &Registry,
-    ) -> Result<Self, airc_proto::Error> {
-        let verified = Envelope::open(&signed, registry)?;
-        Ok(Self {
+    ) -> Self {
+        Self {
             signed,
             verified,
             source,
-        })
+        }
     }
 
     /// An entry this node signed: [`Envelope::seal_verified`] already
     /// produced what verification would.
     pub(crate) fn signed_here(signed: Signed<Envelope>, verified: Verified, now_ms: u64) -> Self {
-        Self {
-            signed,
-            verified,
-            source: EntrySource::Local(now_ms),
-        }
+        Self::opened(signed, verified, EntrySource::Local(now_ms))
     }
 
     pub(crate) fn verified(&self) -> &Verified {
@@ -266,7 +263,6 @@ impl Channel {
         let author = &envelope.author;
         self.slots
             .insert((author.clone(), envelope.seq), id.clone());
-        self.summary_changed();
         self.order.push(id.clone());
         for reference in envelope
             .prev
@@ -323,6 +319,7 @@ impl Channel {
             },
         );
         self.unsaved.insert(id.clone());
+        self.summary_stored(author, envelope.seq, id);
         if op.is_some() && self.retention.since_ms.is_some() {
             self.refresh_retention();
         }

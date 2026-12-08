@@ -7,6 +7,7 @@
 //! Suites are never negotiated. A channel pins one suite at creation and every
 //! object in that channel must carry the same ID.
 
+pub mod bytes;
 mod entropy;
 mod error;
 mod registry;

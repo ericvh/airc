@@ -8,6 +8,7 @@ A suite is one fixed combination of signature scheme, KEM, AEAD, hash, and KDF, 
 - A suite rejects any input tagged with another suite.
 - An object tagged with an unregistered suite is rejected. Removing a suite from the registry disables it for the node.
 - IDs `0xFF00..=0xFFFF` are reserved for private and test suites.
+- A suite signs only as the public key derived from the secret, and may keep that derivation with the secret key (`SecretKey::prepared`): suite `0x0001` keeps the Ed25519 key pair, which zeroizes on drop. A clone of the key derives its own.
 
 ## Channel suite selection
 

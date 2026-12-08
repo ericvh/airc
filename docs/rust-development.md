@@ -194,13 +194,20 @@ On macOS, `samply record --save-only --unstable-presymbolicate` samples a
 test binary or a daemon started under it; `xctrace record --template 'CPU
 Counters'` collects counters per interval. `/usr/bin/time -l` reports
 retired instructions, cycles, and peak resident memory, and `heap PID`
-counts a running daemon's allocations by size. For counter-overflow
-sampling, `xctrace record --template 'CPU Counters' --recording-options
-FILE` takes the options that `--show-recording-options` prints, with
-`sampleByTime` false, a manual configuration, and an event from the
-processor's database in `/usr/share/kpep`, such as
-`L1D_CACHE_MISS_LD_NONSPEC`. Its samples name the thread and event but
-can lack call stacks and be throttled, so totals come from counting runs.
+counts a running daemon's allocations by size. `xctrace record --template
+'CPU Profiler'` samples on overflow of the cycle counter, with call stacks
+once developer mode is enabled (`DevToolsSecurity -enable`); its
+`cpu-profile` table, weighted by cycles, attributes time to code. For
+overflow sampling on another event, `xctrace record --template 'CPU
+Counters' --recording-options FILE` takes the options that
+`--show-recording-options` prints, with `sampleByTime` false, a manual
+configuration, and an event from the processor's database in
+`/usr/share/kpep`, such as `L1D_CACHE_MISS_LD_NONSPEC`. On the M1 Pro its
+samples name the thread and event but carry no call stacks, even in
+developer mode, and are throttled below a threshold of about 50,000 events,
+so totals come from counting runs. A Time Machine backup or other system
+activity shares the cores during a run: repeat each measurement and compare
+runs made in the same conditions.
 Build with
 `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` for symbols without
 changing code generation.

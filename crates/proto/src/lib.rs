@@ -47,7 +47,7 @@ pub use quorum::{
     QuorumOp, QuorumPosition, QuorumProposal, QuorumRequest, QuorumStatement, Threshold,
 };
 pub use rotation::Rotation;
-pub use signed::{Opened, Signable, Signed, signing_input};
+pub use signed::{Opened, Peeked, Signable, Signed, signing_input};
 pub use subchannel::{SubChange, SubOp, validate_sub_name};
 pub use sync::{
     AuthorLog, JoinRequest, LogWindow, PeerRelease, Summary, VersionNotice, WIRE_VERSION, Wire,

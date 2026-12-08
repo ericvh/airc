@@ -83,6 +83,7 @@ pub struct BlobChunk {
     /// Zero-based piece number.
     pub index: u16,
     /// Bytes of this piece.
+    #[serde(with = "airc_crypto::bytes")]
     pub bytes: Vec<u8>,
 }
 
@@ -331,6 +332,7 @@ pub enum AclOp {
         /// Network to which the endpoint belongs.
         transport: TransportKind,
         /// Identifier authenticated by the transport.
+        #[serde(with = "airc_crypto::bytes")]
         endpoint: Vec<u8>,
         /// Whether this endpoint may receive the channel's envelopes.
         enabled: bool,
@@ -424,6 +426,7 @@ pub struct Avatar {
     /// Encoding of `bytes`. The bytes begin with its signature.
     pub format: AvatarFormat,
     /// Encoded image, at most [`limits::MAX_AVATAR_BYTES`].
+    #[serde(with = "airc_crypto::bytes")]
     pub bytes: Vec<u8>,
 }
 

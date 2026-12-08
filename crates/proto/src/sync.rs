@@ -2,7 +2,7 @@ use airc_crypto::{KemPublicKey, PublicKey, Registry};
 use serde::{Deserialize, Serialize};
 
 use crate::encoding::check_max;
-use crate::encoding::{decode_strict, encode};
+use crate::encoding::decode_strict;
 use crate::{
     ChannelId, Delegation, Envelope, Error, MsgId, Result, Signable, Signed, TransportBinding,
     limits,
@@ -243,9 +243,7 @@ impl Wire {
     /// Encodes the message as a datagram: the version byte, then the
     /// canonical encoding.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        let mut bytes = vec![WIRE_VERSION];
-        bytes.extend(encode(self)?);
-        Ok(bytes)
+        crate::encoding::encode_after(vec![WIRE_VERSION], self)
     }
 
     /// Decodes a datagram. A datagram of another version is refused, so a

@@ -1,4 +1,6 @@
 use core::fmt;
+use std::any::Any;
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -37,6 +39,7 @@ macro_rules! public_bytes {
             /// Suite this value belongs to.
             pub suite: SuiteId,
             /// Suite-defined encoding.
+            #[serde(with = "crate::bytes")]
             pub bytes: Vec<u8>,
         }
 
@@ -73,17 +76,33 @@ macro_rules! secret_bytes {
             /// Suite this value belongs to.
             pub suite: SuiteId,
             bytes: Zeroizing<Vec<u8>>,
+            prepared: Prepared,
         }
 
         impl $name {
             /// Tags `bytes` with `suite`. Performs no validation.
             pub fn new(suite: SuiteId, bytes: Vec<u8>) -> Self {
-                Self { suite, bytes: Zeroizing::new(bytes) }
+                Self { suite, bytes: Zeroizing::new(bytes), prepared: Prepared::default() }
             }
 
             /// Secret bytes, for use by suite implementations and key storage.
             pub fn expose(&self) -> &[u8] {
                 &self.bytes
+            }
+
+            /// The suite's working form of the key, such as an expanded
+            /// signing key with its public key, derived from the bytes on
+            /// first use and kept with them. The working form must zeroize
+            /// its secret parts on drop. A clone derives its own.
+            ///
+            /// Fails with [`Error::InvalidKey`](crate::Error::InvalidKey)
+            /// when `derive` fails, or when a working form of another type
+            /// is already kept.
+            pub fn prepared<T: Any + Send + Sync>(
+                &self,
+                derive: impl FnOnce(&[u8]) -> crate::Result<T>,
+            ) -> crate::Result<&T> {
+                self.prepared.get(|| derive(&self.bytes))
             }
         }
 
@@ -93,6 +112,34 @@ macro_rules! secret_bytes {
             }
         }
     };
+}
+
+/// A secret's working form, derived once. Not carried by clones.
+#[derive(Default)]
+struct Prepared(OnceLock<Box<dyn Any + Send + Sync>>);
+
+impl Clone for Prepared {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Prepared {
+    fn get<T: Any + Send + Sync>(
+        &self,
+        derive: impl FnOnce() -> crate::Result<T>,
+    ) -> crate::Result<&T> {
+        let held = match self.0.get() {
+            Some(held) => held,
+            None => {
+                let value: Box<dyn Any + Send + Sync> = Box::new(derive()?);
+                // A concurrent first use may have stored one already.
+                let _ = self.0.set(value);
+                self.0.get().expect("set above")
+            }
+        };
+        held.downcast_ref().ok_or(crate::Error::InvalidKey)
+    }
 }
 
 public_bytes!(
@@ -288,17 +335,13 @@ impl core::hash::Hash for DigestBytes {
 
 impl Serialize for DigestBytes {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // As a Vec<u8>: a sequence of bytes.
-        serializer.collect_seq(self.as_slice())
+        crate::bytes::serialize(self.as_slice(), serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for DigestBytes {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let bytes = Vec::<u8>::deserialize(deserializer)?;
-        Self::new(&bytes).ok_or_else(|| {
-            serde::de::Error::invalid_length(bytes.len(), &"a digest of at most 64 bytes")
-        })
+        crate::bytes::deserialize_with(deserializer, "a digest of at most 64 bytes", Self::new)
     }
 }
 

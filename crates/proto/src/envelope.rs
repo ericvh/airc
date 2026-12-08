@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::encoding::check_max;
 use crate::{
-    AclOp, Body, Chain, ChannelId, Electorate, Error, IdemKey, MentionTarget, MsgId, QuorumOp,
-    Result, Role, Signable, Signed, limits,
+    AclOp, Body, Chain, ChannelId, Electorate, Error, IdemKey, MentionTarget, MsgId, Peeked,
+    QuorumOp, Result, Role, Signable, Signed, limits,
 };
 
 /// Latest envelope version written by this build.
@@ -291,7 +291,13 @@ impl Envelope {
 
     /// Verifies a received envelope and computes its ID.
     pub fn open(signed: &Signed<Envelope>, registry: &Registry) -> Result<Verified> {
-        let opened = signed.open(registry)?;
+        Self::open_peeked(signed.peek(registry)?, registry)
+    }
+
+    /// Verifies an envelope [`Signed::peek`] has decoded and identified, as
+    /// [`Envelope::open`] does, without decoding and hashing it again.
+    pub fn open_peeked(peeked: Peeked<'_, Envelope>, registry: &Registry) -> Result<Verified> {
+        let opened = peeked.open(registry)?;
         Ok(Verified {
             id: MsgId(opened.id),
             envelope: opened.value,

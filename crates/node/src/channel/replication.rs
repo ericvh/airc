@@ -90,7 +90,11 @@ impl Channel {
 
     /// Log positions held, excluding positions at or after a fork.
     pub fn summary(&self) -> Summary {
-        self.held().clone()
+        Summary {
+            retain_since_ms: self.retention.since_ms,
+            retain_from_ms: self.retention.epoch_ms,
+            ..self.held().clone()
+        }
     }
 
     fn held(&self) -> &Summary {
@@ -124,6 +128,77 @@ impl Channel {
         self.summary.take();
     }
 
+    /// Updates the cached summary in place for an entry newly stored at
+    /// `author`'s `seq`, or forgets it when the author has a fork.
+    pub(super) fn summary_stored(&mut self, author: &PublicKey, seq: u64, id: &MsgId) {
+        let forked = self.forks.contains_key(author);
+        let updated = !forked
+            && self.summary.get_mut().is_some_and(|summary| {
+                match summary.have.binary_search_by(|log| log.author.cmp(author)) {
+                    Ok(index) => {
+                        let log = &mut summary.have[index];
+                        let newest = log.ranges.last().is_some_and(|&(_, end)| end < seq);
+                        if !insert_position(&mut log.ranges, seq) {
+                            return false;
+                        }
+                        if newest {
+                            log.head = id.clone();
+                        }
+                    }
+                    Err(index) => summary.have.insert(
+                        index,
+                        AuthorLog {
+                            author: author.clone(),
+                            ranges: vec![(seq, seq)],
+                            head: id.clone(),
+                        },
+                    ),
+                }
+                true
+            });
+        if !updated {
+            self.summary_changed();
+        }
+    }
+
+    /// The IDs held at the positions inside `theirs`'s page that it does
+    /// not report, or at every position of a `disputed` author, or `None`
+    /// when there are more than `limit` or a reported log is not ascending.
+    fn lacking(
+        &self,
+        theirs: &Summary,
+        have: &BTreeMap<&PublicKey, &AuthorLog>,
+        disputed: &BTreeMap<&PublicKey, MsgId>,
+        limit: usize,
+    ) -> Option<BTreeSet<MsgId>> {
+        let mut ids = BTreeSet::new();
+        for log in &self.held().have {
+            let Some((first, last)) = theirs.window.positions(&log.author) else {
+                continue;
+            };
+            let reported = match have.get(&log.author) {
+                Some(theirs) if !disputed.contains_key(&log.author) => theirs.ranges.as_slice(),
+                _ => &[],
+            };
+            if !reported.is_sorted_by(|(_, end), (start, _)| end < start) {
+                return None;
+            }
+            for &(start, end) in &log.ranges {
+                let (start, end) = (start.max(first), end.min(last));
+                for (from, to) in gaps(reported, start, end) {
+                    let positions = (log.author.clone(), from)..=(log.author.clone(), to);
+                    for id in self.slots.range(positions).map(|(_, id)| id) {
+                        ids.insert(id.clone());
+                        if ids.len() > limit {
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+        Some(ids)
+    }
+
     fn held_logs(&self) -> Summary {
         let mut have: Vec<AuthorLog> = Vec::new();
         for ((author, seq), id) in &self.slots {
@@ -155,8 +230,9 @@ impl Channel {
                 .iter()
                 .map(|(author, fork)| (author.clone(), fork.seq))
                 .collect(),
-            retain_since_ms: self.retention.since_ms,
-            retain_from_ms: self.retention.epoch_ms,
+            // Retention changes apart from the log: summary() adds it.
+            retain_since_ms: None,
+            retain_from_ms: None,
             subscribed: BTreeSet::new(),
             window: LogWindow::default(),
             main: true,
@@ -295,14 +371,40 @@ impl Channel {
                     .get(&envelope.author)
                     .is_some_and(|f| envelope.seq >= f.seq)
         };
-        // The heads, then the log in order, until a batch is full. The log
-        // is walked by position, so a full batch ends the walk early.
+        // The heads, then the log in arrival order, until a batch is full.
+        // When the lacking positions fit in a batch, as they do between
+        // peers that keep up, they are found from the end of the log;
+        // otherwise the log is walked from its start, and a full batch ends
+        // the walk early.
+        let recent = self
+            .lacking(theirs, &have, &disputed, BATCH)
+            .map(|lacking| {
+                let mut found: Vec<MsgId> = Vec::with_capacity(lacking.len());
+                for id in self.order.iter().rev() {
+                    if found.len() == lacking.len() {
+                        break;
+                    }
+                    if lacking.contains(id) {
+                        found.push(id.clone());
+                    }
+                }
+                found.reverse();
+                found
+            });
+        let log_len = recent.as_ref().map_or(self.order.len(), Vec::len);
         let mut missing = Vec::new();
-        for position in 0..heads.len() + self.order.len() {
+        for position in 0..heads.len() + log_len {
             let id = match position.checked_sub(heads.len()) {
                 None => heads[position].clone(),
-                Some(index) if heads.contains(&self.order[index]) => continue,
-                Some(index) => self.order[index].clone(),
+                Some(index) => {
+                    let id = recent
+                        .as_ref()
+                        .map_or(&self.order[index], |ids| &ids[index]);
+                    if heads.contains(id) {
+                        continue;
+                    }
+                    id.clone()
+                }
             };
             if !wanted(self, &id) {
                 continue;
@@ -311,13 +413,72 @@ impl Channel {
                 || readers.iter().any(|reader| self.sent_to(reader, &id));
             if allowed && let Some(signed) = &self.entries[&id].signed {
                 missing.push(signed.clone());
-                if missing.len() >= 256 {
+                if missing.len() >= BATCH {
                     break;
                 }
             }
         }
         missing
     }
+}
+
+/// Adds `position` to ascending, disjoint, non-adjacent `ranges`, merging
+/// it with its neighbours. False, with `ranges` unchanged, when they already
+/// cover it.
+fn insert_position(ranges: &mut Vec<(u64, u64)>, position: u64) -> bool {
+    let index = ranges.partition_point(|&(_, end)| end < position);
+    if ranges
+        .get(index)
+        .is_some_and(|&(start, _)| start <= position)
+    {
+        return false;
+    }
+    let joins_left = index > 0 && ranges[index - 1].1.checked_add(1) == Some(position);
+    let joins_right = ranges
+        .get(index)
+        .is_some_and(|&(start, _)| position.checked_add(1) == Some(start));
+    match (joins_left, joins_right) {
+        (true, true) => {
+            ranges[index - 1].1 = ranges[index].1;
+            ranges.remove(index);
+        }
+        (true, false) => ranges[index - 1].1 = position,
+        (false, true) => ranges[index].0 = position,
+        (false, false) => ranges.insert(index, (position, position)),
+    }
+    true
+}
+
+/// Most entries [`Channel::missing_for`] returns at once.
+const BATCH: usize = 256;
+
+/// The positions from `start` to `end` that ascending, disjoint `ranges` do
+/// not cover, as inclusive ranges in order.
+fn gaps(ranges: &[(u64, u64)], start: u64, end: u64) -> Vec<(u64, u64)> {
+    let mut gaps = Vec::new();
+    let mut next = start;
+    for &(first, last) in ranges {
+        if next > end {
+            return gaps;
+        }
+        if last < next {
+            continue;
+        }
+        if first > end {
+            break;
+        }
+        if first > next {
+            gaps.push((next, first - 1));
+        }
+        match last.checked_add(1) {
+            Some(after) => next = after,
+            None => return gaps,
+        }
+    }
+    if next <= end {
+        gaps.push((next, end));
+    }
+    gaps
 }
 
 /// Whether ascending `ranges` cover every position from `start` to `end`.
@@ -344,6 +505,95 @@ fn covers(ranges: &[(u64, u64)], start: u64, end: u64) -> bool {
 mod tests {
     use super::super::Entry;
     use super::*;
+
+    #[test]
+    fn an_inserted_position_merges_with_its_neighbours() {
+        let mut ranges = vec![(2, 3), (6, 6), (9, 9)];
+        for (position, inserted, after) in [
+            (0, true, vec![(0, 0), (2, 3), (6, 6), (9, 9)]),
+            (1, true, vec![(0, 3), (6, 6), (9, 9)]),
+            (3, false, vec![(0, 3), (6, 6), (9, 9)]),
+            (5, true, vec![(0, 3), (5, 6), (9, 9)]),
+            (4, true, vec![(0, 6), (9, 9)]),
+            (8, true, vec![(0, 6), (8, 9)]),
+            (11, true, vec![(0, 6), (8, 9), (11, 11)]),
+            (
+                u64::MAX,
+                true,
+                vec![(0, 6), (8, 9), (11, 11), (u64::MAX, u64::MAX)],
+            ),
+        ] {
+            assert_eq!(insert_position(&mut ranges, position), inserted);
+            assert_eq!(ranges, after, "after {position}");
+        }
+    }
+
+    #[test]
+    fn gaps_are_the_uncovered_positions_in_order() {
+        assert_eq!(gaps(&[], 3, 7), vec![(3, 7)]);
+        assert_eq!(gaps(&[(0, 4), (6, 9)], 2, 8), vec![(5, 5)]);
+        assert_eq!(gaps(&[(4, 5)], 0, 9), vec![(0, 3), (6, 9)]);
+        assert_eq!(gaps(&[(0, 9)], 2, 8), vec![]);
+        assert_eq!(gaps(&[(10, 12)], 0, 5), vec![(0, 5)]);
+        assert_eq!(gaps(&[(0, u64::MAX)], 7, u64::MAX), vec![]);
+        assert_eq!(gaps(&[(0, 1)], 3, u64::MAX), vec![(3, u64::MAX)]);
+    }
+
+    #[test]
+    fn a_stored_entry_updates_the_summary_as_a_rebuild_would() {
+        use airc_crypto::{Digest, Registry, SeededEntropy, suites::Classic};
+        use airc_proto::ChannelId;
+
+        let registry = Registry::default();
+        let suite = registry.get(Classic::ID).unwrap();
+        let keys: Vec<_> = [b"one", b"two"]
+            .iter()
+            .map(|seed| suite.sig_keygen(&mut SeededEntropy::new(*seed)).unwrap())
+            .collect();
+        let digest = |n: u64| MsgId(Digest::new(Classic::ID, n.to_le_bytes().to_vec()));
+        let channel = ChannelId::Group(digest(0).0);
+        let mut replica = Channel::group(channel.clone());
+        // In order, after a gap, a new author first and second, into a gap,
+        // after the head, closing a gap, below every held position.
+        let steps = [
+            (1, 0),
+            (1, 1),
+            (1, 4),
+            (0, 2),
+            (0, 3),
+            (1, 2),
+            (1, 5),
+            (1, 3),
+            (0, 0),
+        ];
+        for (step, &(who, seq)) in steps.iter().enumerate() {
+            let (secret, author) = &keys[who];
+            let id = digest(100 + step as u64);
+            let mut envelope = Envelope::new(
+                channel.clone(),
+                author.clone(),
+                seq,
+                seq.checked_sub(1).map(digest),
+                Body::KeyRequest { delivery: None },
+            );
+            envelope.auth.push(digest(0));
+            let signed = envelope.seal(secret, &registry).unwrap();
+            replica.slots.insert((author.clone(), seq), id.clone());
+            replica.entries.insert(
+                id.clone(),
+                Entry {
+                    signed: Some(signed),
+                    envelope,
+                    arrived_ms: None,
+                },
+            );
+            replica.summary_stored(author, seq, &id);
+            let kept = replica.summary();
+            replica.summary_changed();
+            // The comparison leaves a rebuilt summary for the next step.
+            assert_eq!(kept, replica.summary(), "after step {step}");
+        }
+    }
 
     #[test]
     fn covered_positions_need_every_gap_filled() {

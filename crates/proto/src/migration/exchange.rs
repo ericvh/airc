@@ -48,6 +48,7 @@ pub enum MigrationExchange {
         total: u32,
         /// At most [`limits::MIGRATION_PAGE_BYTES`] bytes. An empty page
         /// says the evidence is unavailable.
+        #[serde(with = "airc_crypto::bytes")]
         bytes: Vec<u8>,
     },
 }

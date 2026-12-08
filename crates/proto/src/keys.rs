@@ -31,9 +31,11 @@ pub enum Chain {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EpochKeys {
     /// Control-chain key.
+    #[serde(with = "airc_crypto::bytes")]
     pub control: Vec<u8>,
     /// Content-chain key. Absent for an identity without access to the
     /// epoch's content.
+    #[serde(with = "airc_crypto::bytes::option")]
     pub content: Option<Vec<u8>>,
 }
 
@@ -95,6 +97,7 @@ pub struct Wrap {
     /// KEM encapsulation for the recipient.
     pub encapsulation: KemCiphertext,
     /// The encrypted bundle.
+    #[serde(with = "airc_crypto::bytes")]
     pub ciphertext: Vec<u8>,
 }
 
@@ -198,6 +201,7 @@ pub struct Sealed {
     /// created it.
     pub epoch: MsgId,
     /// AEAD ciphertext of the encoded body.
+    #[serde(with = "airc_crypto::bytes")]
     pub ciphertext: Vec<u8>,
 }
 

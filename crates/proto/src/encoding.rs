@@ -5,21 +5,75 @@ use crate::{Error, Result};
 
 /// Encodes `value` in the canonical wire encoding (postcard).
 pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
-    postcard::to_allocvec(value).map_err(|e| Error::Encode(e.to_string()))
+    encode_after(Vec::new(), value)
+}
+
+/// Appends the canonical encoding of `value` to `prefix`.
+pub(crate) fn encode_after<T: Serialize>(prefix: Vec<u8>, value: &T) -> Result<Vec<u8>> {
+    postcard::serialize_with_flavor(value, Append(prefix)).map_err(|e| Error::Encode(e.to_string()))
 }
 
 /// Decodes `bytes` and rejects any input that is not exactly the canonical
 /// encoding of the decoded value.
 ///
 /// Trailing bytes and overlong integers are rejected, so one value has one
-/// byte string and therefore one content hash.
+/// byte string and therefore one content hash. The value is re-encoded
+/// against the input, without a copy, and the check stops at the first
+/// differing byte.
 pub fn decode_strict<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     let (value, rest) =
         postcard::take_from_bytes::<T>(bytes).map_err(|e| Error::Decode(e.to_string()))?;
-    if !rest.is_empty() || encode(&value)? != bytes {
+    if !rest.is_empty() || postcard::serialize_with_flavor(&value, Matches(bytes)) != Ok(true) {
         return Err(Error::NonCanonical);
     }
     Ok(value)
+}
+
+/// Postcard output appended to a vector, written a slice at a time.
+struct Append(Vec<u8>);
+
+impl postcard::ser_flavors::Flavor for Append {
+    type Output = Vec<u8>;
+
+    fn try_push(&mut self, byte: u8) -> postcard::Result<()> {
+        self.0.push(byte);
+        Ok(())
+    }
+
+    fn try_extend(&mut self, bytes: &[u8]) -> postcard::Result<()> {
+        self.0.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn finalize(self) -> postcard::Result<Vec<u8>> {
+        Ok(self.0)
+    }
+}
+
+/// Postcard output compared with the bytes still expected: true at the end
+/// when the output was exactly those bytes.
+struct Matches<'a>(&'a [u8]);
+
+impl postcard::ser_flavors::Flavor for Matches<'_> {
+    type Output = bool;
+
+    fn try_push(&mut self, byte: u8) -> postcard::Result<()> {
+        self.try_extend(&[byte])
+    }
+
+    fn try_extend(&mut self, bytes: &[u8]) -> postcard::Result<()> {
+        match self.0.strip_prefix(bytes) {
+            Some(rest) => {
+                self.0 = rest;
+                Ok(())
+            }
+            None => Err(postcard::Error::SerializeBufferFull),
+        }
+    }
+
+    fn finalize(self) -> postcard::Result<bool> {
+        Ok(self.0.is_empty())
+    }
 }
 
 /// Prefixes `payload` with a length-delimited domain string.
@@ -182,4 +236,79 @@ pub(crate) fn take_seq<T: DeserializeOwned>(
         bytes = rest;
     }
     Ok((entries, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::{Deserialize, Serialize};
+
+    use super::*;
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Derived {
+        bytes: Vec<u8>,
+        maybe: Option<Vec<u8>>,
+        digest: Vec<u8>,
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct ByteStrings {
+        #[serde(with = "airc_crypto::bytes")]
+        bytes: Vec<u8>,
+        #[serde(with = "airc_crypto::bytes::option")]
+        maybe: Option<Vec<u8>>,
+        digest: airc_crypto::DigestBytes,
+    }
+
+    #[test]
+    fn byte_strings_keep_the_derived_encoding() {
+        for len in [0, 1, 32, 127, 128, 300, 20_000] {
+            let bytes: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+            let digest: Vec<u8> = bytes.iter().copied().take(64).collect();
+            for maybe in [None, Some(bytes.clone())] {
+                let derived = Derived {
+                    bytes: bytes.clone(),
+                    maybe: maybe.clone(),
+                    digest: digest.clone(),
+                };
+                let strings = ByteStrings {
+                    bytes: bytes.clone(),
+                    maybe,
+                    digest: airc_crypto::DigestBytes::new(&digest).unwrap(),
+                };
+                let encoded = encode(&derived).unwrap();
+                assert_eq!(encode(&strings).unwrap(), encoded);
+                assert_eq!(decode_strict::<ByteStrings>(&encoded).unwrap(), strings);
+                assert_eq!(decode_strict::<Derived>(&encoded).unwrap(), derived);
+            }
+        }
+        let long = Derived {
+            bytes: Vec::new(),
+            maybe: None,
+            digest: vec![0; 65],
+        };
+        assert!(decode_strict::<ByteStrings>(&encode(&long).unwrap()).is_err());
+    }
+
+    #[test]
+    fn strict_decoding_rejects_other_encodings_of_a_value() {
+        let canonical = encode(&(300u32, vec![1u8, 2])).unwrap();
+        assert_eq!(
+            decode_strict::<(u32, Vec<u8>)>(&canonical).unwrap(),
+            (300, vec![1, 2])
+        );
+        let mut trailing = canonical.clone();
+        trailing.push(0);
+        assert!(decode_strict::<(u32, Vec<u8>)>(&trailing).is_err());
+        // 0 as a two-byte varint.
+        assert!(matches!(
+            decode_strict::<u32>(&[0x80, 0x00]),
+            Err(Error::NonCanonical)
+        ));
+        assert_eq!(
+            encode_after(vec![9], &5u8).unwrap(),
+            vec![9, 5],
+            "the encoding follows the prefix"
+        );
+    }
 }

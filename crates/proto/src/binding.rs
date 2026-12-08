@@ -26,6 +26,7 @@ pub struct TransportBinding {
     /// Transport the node ID belongs to.
     pub transport: TransportKind,
     /// Transport-level endpoint identifier.
+    #[serde(with = "airc_crypto::bytes")]
     pub node_id: Vec<u8>,
     /// End of validity, Unix milliseconds, exclusive.
     pub not_after_ms: u64,

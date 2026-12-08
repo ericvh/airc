@@ -87,8 +87,7 @@ impl Suite for Classic {
 
     fn sign(&self, secret: &SecretKey, message: &[u8]) -> Result<Signature> {
         check_suite(Self::ID, secret.suite)?;
-        let seed: Zeroizing<[u8; 32]> = Zeroizing::new(fixed("signing key", secret.expose())?);
-        let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let key = signing_key(secret)?;
         Ok(Signature::new(
             Self::ID,
             key.sign(message).to_bytes().to_vec(),
@@ -102,9 +101,7 @@ impl Suite for Classic {
         message: &[u8],
     ) -> Result<Option<Signature>> {
         check_suite(Self::ID, secret.suite)?;
-        let seed: Zeroizing<[u8; 32]> = Zeroizing::new(fixed("signing key", secret.expose())?);
-        // The key pair is derived once, for the comparison and the signature.
-        let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let key = signing_key(secret)?;
         if signer.suite != Self::ID || key.verifying_key().as_bytes()[..] != signer.bytes[..] {
             return Ok(None);
         }
@@ -196,6 +193,16 @@ impl Suite for Classic {
     symmetric::symmetric_methods!();
 }
 
+/// The key pair of `secret`, derived on the key's first use and kept with it:
+/// the public key, which the signature and the signer comparison need, costs
+/// a base-point multiplication.
+fn signing_key(secret: &SecretKey) -> Result<&ed25519_dalek::SigningKey> {
+    secret.prepared(|bytes| {
+        let seed: Zeroizing<[u8; 32]> = Zeroizing::new(fixed("signing key", bytes)?);
+        Ok(ed25519_dalek::SigningKey::from_bytes(&seed))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +223,26 @@ mod tests {
             suite.verify(&other, b"message", &signature),
             Err(Error::InvalidSignature)
         );
+    }
+
+    #[test]
+    fn a_kept_key_pair_signs_as_the_derived_one() {
+        let suite = Classic;
+        let (secret, public) = suite.sig_keygen(&mut SeededEntropy::new(b"a")).unwrap();
+        let fresh = SecretKey::new(secret.suite, secret.expose().to_vec());
+        let first = suite.sign_as(&secret, &public, b"m").unwrap().unwrap();
+        assert_eq!(
+            suite.sign_as(&secret, &public, b"m").unwrap(),
+            Some(first.clone())
+        );
+        assert_eq!(suite.sign(&secret.clone(), b"m").unwrap(), first);
+        assert_eq!(suite.sign(&fresh, b"m").unwrap(), first);
+        let (_, other) = suite.sig_keygen(&mut SeededEntropy::new(b"b")).unwrap();
+        assert_eq!(suite.sign_as(&secret, &other, b"m").unwrap(), None);
+        assert!(matches!(
+            secret.prepared(|_| Ok(0u8)),
+            Err(Error::InvalidKey)
+        ));
     }
 
     #[test]
