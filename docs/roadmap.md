@@ -116,6 +116,37 @@ Remaining:
    operations (N2).
 3. Build the named-pipe changes for Windows (D1).
 
+### Responsibility review
+
+A review on 2026-12-08 read every crate for code whose responsibility does
+not match its crate or module, and for code written more than once. It
+found five defects (R1 to R5): the mailbox drops datagrams past 64 sends
+in flight, the CLI escapes fewer invisible characters in peer text than
+the desktop, only the desktop checks the API version, only MCP refuses
+`ack` with `wait_ms`, and the mailbox's node loop has drifted from the
+daemon's. It proposes three crates split from `airc-daemon`, whose client
+contract every frontend now links with the node, store, iroh, argon2, and
+keyring: `airc-api` (API types, client, local transport, discovery, tokens,
+SSH endpoint), `airc-keys` (the key file), and `airc-runtime` (journal and
+node driver, shared with the mailbox). Further moves put
+transport-independent types out of `airc_net::iroh`, protocol bounds and
+wire commitments into `airc-proto`, and presentation text out of
+`airc-node`. None is decided. The document compares every item of the
+library review with these findings: the library review adds one
+prerequisite (`airc_store::files`), withdraws two findings, narrows two,
+and changes the same files, so it is finished first.
+[Findings, evidence, proposals, and overlap](responsibility-review.md)
+
+1. Finish the library review (above).
+2. Fix R1 to R5.
+3. Move the transport-independent types out of `airc_net::iroh`.
+4. Split `state::Error`; move `open_lock` and `owner_contacts`; replace
+   the `ActivityKind` mirror; break the `state` → `api` and `state` →
+   `text` cycles; decide the home of `airc_store::files`.
+5. Extract `airc-api`, then `airc-keys`.
+6. Extract `airc-runtime` and move the mailbox onto it.
+7. The remaining moves into existing crates, then the `airc-gui` splits.
+
 ### Open design questions
 
 - Decide whether the desktop should add controls to create sub-identities.
