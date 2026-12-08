@@ -137,6 +137,38 @@ fn files_dropped_on_a_composer_stage_as_its_attachment() {
     );
     screen.paint(Vec::new());
     assert!(screen.ctx.read_response(main_id).unwrap().enabled());
+
+    // The staged image shows a thumbnail, and hovering shows it larger.
+    let preview = screen
+        .chat
+        .app
+        .drafts
+        .get_mut(&main)
+        .and_then(|draft| draft.image.as_mut())
+        .and_then(|staged| {
+            staged
+                .preview(&screen.ctx)
+                .map(|texture| texture.resolution())
+        })
+        .expect("the staged image has a preview");
+    assert_eq!(preview, [64, 40]);
+    let name = screen
+        .labels
+        .iter()
+        .find(|(label, _)| label == "drop-report.png")
+        .map(|(_, position)| *position)
+        .unwrap();
+    // A tooltip opens once the pointer has rested.
+    screen.paint(vec![Event::PointerMoved(name)]);
+    screen.wait_for("the preview tooltip", |screen| {
+        (screen
+            .labels
+            .iter()
+            .filter(|(label, _)| label == "drop-report.png")
+            .count()
+            >= 2)
+            .then_some(())
+    });
     assert!(!screen.labels.iter().any(|(label, _)| label == DROP_HERE));
     screen.click_control(main_id.with("remove-image"));
     assert!(screen.chat.app.drafts[&main].image.is_none());

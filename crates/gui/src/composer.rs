@@ -361,8 +361,11 @@ pub(crate) fn show(
                 }
             }
             ui.data_mut(|data| data.insert_temp(memory, suggesting));
-            if let Some(staged) = &draft.image {
+            if let Some(staged) = &mut draft.image {
                 let name = literal(&staged.image.name, false);
+                let preview = staged
+                    .preview(ui.ctx())
+                    .map(|texture| (texture.id(), texture.resolution_vec2()));
                 ui.add_space(4.0);
                 let remove = egui::Frame::new()
                     .fill(BACKGROUND)
@@ -389,8 +392,29 @@ pub(crate) fn show(
                                 })
                                 .inner
                                 .clicked();
-                            ui.add(egui::Label::new(caption(&name)).truncate())
-                                .on_hover_text(name);
+                            let mut shown = Vec::new();
+                            if let Some((texture, size)) = preview {
+                                // The thumbnail is as tall as the row's icons.
+                                let thumbnail = size * (20.0 / size.y).min(36.0 / size.x);
+                                ui.add_space(2.0);
+                                shown.push(
+                                    ui.add(
+                                        egui::Image::new((texture, thumbnail))
+                                            .corner_radius(3)
+                                            .sense(Sense::hover()),
+                                    ),
+                                );
+                                ui.add_space(4.0);
+                            }
+                            shown.push(ui.add(egui::Label::new(caption(&name)).truncate()));
+                            for response in shown {
+                                response.on_hover_ui(|ui| {
+                                    if let Some((texture, size)) = preview {
+                                        ui.add(egui::Image::new((texture, size)).corner_radius(4));
+                                    }
+                                    ui.label(caption(&name));
+                                });
+                            }
                             remove
                         })
                         .inner

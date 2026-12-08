@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use airc_daemon::api::Request;
 use airc_proto::limits::{MAX_BLOB_BYTES, MAX_LABEL_BYTES};
+use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
 use crate::daemon::Stream;
 use crate::dialog::Retry;
@@ -26,6 +27,23 @@ pub(crate) struct Image {
 pub(crate) struct Staged {
     pub image: Arc<Image>,
     pub retry: Retry<String>,
+    /// Pixels of the preview, until its texture is made.
+    pixels: Option<ColorImage>,
+    texture: Option<TextureHandle>,
+}
+
+/// Longest side of a staged image's preview, in pixels.
+pub(crate) const PREVIEW_SIDE: u32 = 320;
+
+impl Staged {
+    /// The preview's texture, made on first use.
+    pub fn preview(&mut self, ctx: &Context) -> Option<&TextureHandle> {
+        if let Some(pixels) = self.pixels.take() {
+            self.texture =
+                Some(ctx.load_texture("staged image attachment", pixels, TextureOptions::LINEAR));
+        }
+        self.texture.as_ref()
+    }
 }
 
 pub(crate) struct Upload {
@@ -71,9 +89,9 @@ pub(crate) fn read(path: &Path) -> Result<Staged, String> {
         .ok()
         .filter(image::ImageFormat::reading_enabled)
         .ok_or("Choose a PNG, JPEG, GIF, WebP, BMP, ICO, or TIFF image.")?;
-    if crate::previews::decode_full(&bytes).is_none() {
+    let Some(decoded) = crate::previews::decode_full(&bytes) else {
         return Err(crate::previews::refusal(&bytes));
-    }
+    };
     let name = path.file_name().map_or_else(
         || "Image".to_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -88,5 +106,10 @@ pub(crate) fn read(path: &Path) -> Result<Staged, String> {
             media_type: format.to_mime_type(),
         }),
         retry: Retry::default(),
+        pixels: Some(crate::previews::preview_pixels(
+            decoded,
+            (PREVIEW_SIDE, PREVIEW_SIDE),
+        )),
+        texture: None,
     })
 }

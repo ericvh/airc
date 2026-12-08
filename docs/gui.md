@@ -397,7 +397,9 @@ identity from the credential store. This is not verified.
 - The composer toolbar inserts minimal Markdown for emphasis, headings,
   lists, quotes, links, and code. A rendered link shows its destination
   as literal text beside its label. Use **Attach an image** to choose one image up to 4 MiB. The composer
-  shows the selected filename. Remove it with **Remove attachment**, or send it
+  shows a thumbnail and the filename of the selected image; hovering over
+  either shows the image at up to 320 pixels a side. Remove it with
+  **Remove attachment**, or send it
   with an optional caption in a channel, sub-channel, or thread. The send
   control turns green once the draft has text or a loaded image.
 - Dragging a file onto the window outlines the composer that will take it:
