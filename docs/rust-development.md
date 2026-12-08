@@ -190,35 +190,35 @@ harness. Repeated runs of each benchmark differ by less than 5%:
 | Timeline profile | 30 MB |
 | Image preview profile (images up to 7979 × 2298) | 133 MB |
 
-On macOS, `samply record --save-only --unstable-presymbolicate` samples a
-test binary or a daemon started under it; `xctrace record --template 'CPU
-Counters'` collects counters per interval. `/usr/bin/time -l` reports
-retired instructions, cycles, and peak resident memory, and `heap PID`
-counts a running daemon's allocations by size. `xctrace record --template
-'CPU Profiler'` samples on overflow of the cycle counter, with call stacks
-once developer mode is enabled (`DevToolsSecurity -enable`); its
-`cpu-profile` table, weighted by cycles, attributes time to code. For
-overflow sampling on another event, `xctrace record --template 'CPU
-Counters' --recording-options FILE` takes the options that
-`--show-recording-options` prints, with `sampleByTime` false, a manual
-configuration, and an event from the processor's database in
-`/usr/share/kpep`, such as `L1D_CACHE_MISS_LD_NONSPEC`. On the M1 Pro its
-samples name the thread and event but carry no call stacks, even in
-developer mode, and are throttled below a threshold of about 50,000 events.
-Recorded with `--instrument 'Time Profiler'`, they are attributed to code by
-[`scripts/attribute-pmi.py`](../scripts/attribute-pmi.py), which gives each
+Profiling tools on macOS. Build with
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` for symbols without
+changing code generation.
+
+| Question | Tool |
+|---|---|
+| Instructions, cycles, peak resident memory of a run | `/usr/bin/time -l` |
+| Allocations of a running daemon by size | `heap PID` |
+| Where time goes, with call stacks | `xctrace record --template 'CPU Profiler'` (samples on cycle-counter overflow; needs developer mode, `DevToolsSecurity -enable`), or `samply record --save-only --unstable-presymbolicate` |
+| Counter totals and ratios per interval | `xctrace record --template 'CPU Counters'` |
+| Where another hardware event occurs | CPU Counters overflow sampling, attributed by [`scripts/attribute-pmi.py`](../scripts/attribute-pmi.py) |
+
+For overflow sampling on an event such as `L1D_CACHE_MISS_LD_NONSPEC`,
+pass `--recording-options FILE` with the options that
+`--show-recording-options` prints, `sampleByTime` false, a manual
+configuration, and the event's name from the processor's database in
+`/usr/share/kpep`. On the M1 Pro these samples carry no call stacks, even
+in developer mode, and are throttled below a threshold of about 50,000
+events. Recorded with `--instrument 'Time Profiler'`, the script gives each
 one the stack of the nearest time sample on its thread and reports each
 frame's share of the events against its share of the time.
 
 At revision `fc4e97d`, L1D load misses on the delivery and catch-up
 benchmark follow time: verification and ingest have 0.86–0.93 times their
 share of the time. Signing has 1.4–1.7 times, from the Ed25519 base-point
-table, and reading 2.3–3.5 times, at under 1% of the time. A Time Machine backup or other system
-activity shares the cores during a run: repeat each measurement and compare
-runs made in the same conditions.
-Build with
-`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` for symbols without
-changing code generation.
+table, and reading 2.3–3.5 times, at under 1% of the time.
+
+A Time Machine backup or other system activity shares the cores during a
+run. Repeat each measurement and compare runs made in the same conditions.
 
 ## Verification
 
