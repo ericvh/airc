@@ -91,30 +91,83 @@ The client checks `gui.yaml` before opening its window.
 ## macOS application and disk image
 
 ```sh
-cargo install cargo-packager --locked   # once
-scripts/package-macos.sh
+scripts/package-macos.sh                     # ad hoc signatures
+scripts/package-macos.sh --sign              # Developer ID, notarized when credentials are set
+scripts/package-macos.sh --arch universal    # arm64 and x86_64
 ```
 
-- The script builds the release client and writes `AiRC.app` and
-  `AiRC_VERSION_ARCH.dmg` to `target/packager`. The bundle holds the client
-  and, beside it in `Contents/MacOS`, the `airc` command, which the
-  [daemon window](#daemon-window) installs at `~/.local/bin/airc`.
-- It signs with the first "Developer ID Application" identity of the
-  keychain, else the first identity valid for code signing, else ad hoc.
-  `AIRC_SIGNING_IDENTITY` names another. The identity is read at each run
-  and is written only under `target/`.
-- An image opens on other machines without a warning only when it is signed
-  with a "Developer ID Application" identity and notarized. cargo-packager
-  notarizes when `APPLE_KEYCHAIN_PROFILE`, or `APPLE_ID`, `APPLE_PASSWORD`,
-  and `APPLE_TEAM_ID`, or `APPLE_API_KEY`, `APPLE_API_ISSUER`, and
-  `APPLE_API_KEY_PATH` are set.
-- Finder lays out the image's window and needs the Automation permission
-  for the terminal. Without it the image has Finder's default layout.
+- The script builds the release client and command and writes to
+  `target/macos`: `AiRC.app`, `AiRC-VERSION-macos-ARCH.dmg`, and
+  `airc-VERSION-macos-ARCH.zip`, which holds the command alone. It needs
+  Xcode's command line tools and Python 3; nothing is installed with Cargo.
+- The bundle is assembled from `scripts/macos/Info.plist.in`. It holds the
+  client as `Contents/MacOS/airc-gui` and, beside it, the `airc` command,
+  which the [daemon window](#daemon-window) installs at `~/.local/bin/airc`.
+  The client is not named `AiRC`: on a case-insensitive volume that is the
+  same file as `airc`.
+- `--arch` defaults to the host's architecture. `universal` joins both with
+  `lipo` and needs the Rust targets `aarch64-apple-darwin` and
+  `x86_64-apple-darwin`. The deployment target and `LSMinimumSystemVersion`
+  are macOS 11.0.
+- Without `--sign`, every program has an ad hoc signature, and other machines
+  block the first launch of a downloaded copy; see
+  [Opening an unsigned build](#opening-an-unsigned-build). `--sign` signs the command, the bundle, and
+  the image with the hardened runtime and a secure timestamp, using
+  `AIRC_SIGNING_IDENTITY` or else the keychain's first "Developer ID
+  Application" identity. The programs need no entitlements.
+- With `--sign`, `notarytool` notarizes when `APPLE_KEYCHAIN_PROFILE`, or
+  `APPLE_API_KEY`, `APPLE_API_ISSUER`, and `APPLE_API_KEY_PATH`, or
+  `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID` are set. The app is
+  notarized and stapled before the image is made, so a copy dragged to
+  `/Applications` opens offline; then the image is notarized and stapled,
+  and the zip is notarized. A rejection prints Apple's log. Stapling and
+  its validation are retried. `spctl` assesses the image and the app on it.
+- The image's window shows `README.txt` under the icons, with the install
+  steps and the steps below.
+- `dmgbuild`, pinned by hash in `scripts/macos/dmg-requirements.txt` and
+  installed into `target/dmg-venv`, writes the image's window layout from
+  `scripts/macos/dmg/settings.py`. No Finder session or Automation
+  permission is needed.
+- Before signing the image, the script mounts it and checks the
+  `Applications` link, the window layout, `Info.plist`, the icon, each
+  architecture, the bundle's signature, and that each program answers
+  `--version` with its own name.
 - The icon is `crates/gui/assets/icon/airc.icns` in the bundle and
   `airc-512.png` on the window and the Dock. `scripts/render-icon.py`
   draws both; the shapes and colours are constants at its top. It needs
   `rsvg-convert`, `iconutil`, Pillow, and NumPy.
 
+
+### Opening an unsigned build
+
+Gatekeeper checks an application that carries the `com.apple.quarantine`
+attribute, which browsers, Mail, and AirDrop add to the files they
+download. It blocks such an application at its first launch unless it has
+a Developer ID signature and is notarized. A copy built with
+`scripts/package-macos.sh`, or fetched with `curl`, has no such attribute
+and opens directly.
+
+To open a blocked copy on macOS 15 and later:
+
+1. Open AiRC from `/Applications`. When macOS says it was not opened, click
+   **Done**.
+2. In **System Settings > Privacy & Security**, under **Security**, click
+   **Open Anyway** next to the message about AiRC, and authenticate.
+3. Click **Open** in the next dialog. Later launches open directly.
+
+Or remove the attribute:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/AiRC.app
+```
+
+On macOS 14 and earlier, Control-clicking AiRC and choosing **Open** also
+works. A replaced copy of an unsigned build is blocked again.
+
+An ad hoc signature identifies a program by the hash of its bytes, so each
+build is a different program to the keychain. After an update replaces the
+installed `airc`, macOS can ask again before the daemon reads a protected
+identity from the credential store. This is not verified.
 ## Workspace
 
 - The navigation rail switches the conversation list between **Home**, **DMs**,

@@ -9,14 +9,16 @@ The screenshots are of the macOS client.
 **macOS application.** From the checkout:
 
 ```sh
-cargo install cargo-packager --locked   # once
 scripts/package-macos.sh
 ```
 
-The script writes `AiRC.app` and a disk image to `target/packager`. Copy
+The script writes `AiRC.app` and a disk image to `target/macos`. Copy
 `AiRC.app` to `/Applications`. The bundle includes the `airc` command; the
 client installs it at `~/.local/bin/airc` before it first starts the
 daemon. `~/.local/bin` is not added to the shell's search path.
+A copy built this way opens directly. A disk image downloaded from someone
+else is blocked at first launch unless it is notarized:
+[Opening an unsigned build](gui.md#opening-an-unsigned-build) ·
 [Packaging details](gui.md#macos-application-and-disk-image)
 
 **From the checkout.** Install the command, then run the

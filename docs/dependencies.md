@@ -61,6 +61,12 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `x-wing` 0.1.1 | `airc-crypto` with `hybrid-preview` | CFRG candidate KEM, using caller-supplied entropy and zeroized key storage |
 | `p384` 0.14 and `sha2` 0.11 | `airc-crypto` with `hybrid-preview` | RFC 10073 ECDSA P-384 component and SHA-512 pre-hash |
 
+### Packaging
+
+| Library | Used in | For | Replaced |
+|---|---|---|---|
+| `dmgbuild` 1.6.7, `ds_store` 1.3.3, `mac_alias` 2.2.3 (MIT; Python, pinned by hash in `scripts/macos/dmg-requirements.txt`) | `scripts/package-macos.sh` | Write the disk image's window layout without a Finder session | `cargo-packager`, whose image layout needed Finder and the Automation permission, and which chose the bundle's layout and signing steps itself |
+
 ### Tests
 
 | Library | Used in | For | Replaced |

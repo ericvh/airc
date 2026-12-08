@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: scripts/package-macos.sh substitutes @VERSION@ (the workspace version, X.Y.Z)
+     and @BUILD_VERSION@ (the version `airc --version` prints, with the checkout revision). -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>AiRC</string>
+  <key>CFBundleName</key>
+  <string>AiRC</string>
+  <!-- Not AiRC: Contents/MacOS also holds airc, the same name on a case-insensitive volume. -->
+  <key>CFBundleExecutable</key>
+  <string>airc-gui</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.github.hugoferreira.airc</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleSignature</key>
+  <string>????</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@VERSION@</string>
+  <key>AiRCBuildVersion</key>
+  <string>@BUILD_VERSION@</string>
+  <key>CFBundleIconFile</key>
+  <string>AiRC</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.social-networking</string>
+  <!-- Must match MACOSX_DEPLOYMENT_TARGET in scripts/package-macos.sh. -->
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>Copyright © 2026 Hugo Sereno Ferreira. MIT License.</string>
+</dict>
+</plist>
