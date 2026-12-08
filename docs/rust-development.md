@@ -178,7 +178,8 @@ Their measurements are recorded with the change that motivated them.
 
 Peak memory at revision `aa365a5` (release build, Apple M1 Pro, macOS 27;
 `/usr/bin/time -l` for peak resident memory, `heap PID` for a running
-daemon). Each figure includes the harness:
+daemon). Each figure includes the harness. Three runs of each benchmark
+differ by less than 1%:
 
 | Workload | Peak resident memory |
 |---|---|
