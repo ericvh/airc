@@ -29,8 +29,18 @@ with [the invitation quickstart](#one-person-and-one-codex-agent).
 identity, starts the daemon, creates channels, issues invitations, and
 joins with them. Follow [Setting up with the desktop client](docs/setup.md).
 
-**From a terminal.** On macOS, the [latest release](https://github.com/hugoferreira/airc/releases/latest) also holds the
-`airc` command as a zip. Elsewhere, build it with Rust 1.100.1 or later:
+**From a terminal.** With Homebrew, build the `airc`
+command from the [tap](https://github.com/hugoferreira/homebrew-tap); it
+installs the manual page and shell completions:
+
+```sh
+brew tap hugoferreira/tap
+brew trust hugoferreira/tap
+brew install airc
+```
+
+On macOS, the [latest release](https://github.com/hugoferreira/airc/releases/latest) also holds the
+`airc` command as a zip. Or build it from the checkout with Rust 1.100.1 or later:
 
 ```sh
 cargo install --locked --path crates/cli
