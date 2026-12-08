@@ -142,8 +142,9 @@ scripts/package-macos.sh --arch universal    # arm64 and x86_64
 
 Gatekeeper checks an application that carries the `com.apple.quarantine`
 attribute, which browsers, Mail, and AirDrop add to the files they
-download. It blocks such an application at its first launch unless it has
-a Developer ID signature and is notarized. A copy built with
+download, and Homebrew adds to the applications its casks install. It
+blocks such an application at its first launch unless it has a Developer ID
+signature and is notarized. A copy built with
 `scripts/package-macos.sh`, or fetched with `curl`, has no such attribute
 and opens directly.
 

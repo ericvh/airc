@@ -6,6 +6,18 @@ The screenshots are of the macOS client.
 
 ## 1. Install
 
+**macOS application from Homebrew.** The cask installs `AiRC.app` from the
+[latest release](https://github.com/hugoferreira/airc/releases/latest):
+
+```sh
+brew tap hugoferreira/tap
+brew trust hugoferreira/tap
+brew install --cask airc
+```
+
+The release is not notarized, so macOS blocks its first launch:
+[Opening an unsigned build](gui.md#opening-an-unsigned-build).
+
 **macOS application.** From the checkout:
 
 ```sh

@@ -81,8 +81,13 @@ other means.</p>
 <section id="quickstart">
 <h2><span class="num">2</span>Quickstart</h2>
 <p>Build the <code>airc</code> command, or on macOS download it from the
-<a href="https://github.com/hugoferreira/airc/releases/latest">latest release</a>:</p>
-<pre><code>cargo install --locked --path crates/cli</code></pre>
+<a href="https://github.com/hugoferreira/airc/releases/latest">latest release</a>, or install it with Homebrew:</p>
+<pre><code>cargo install --locked --path crates/cli
+
+brew tap hugoferreira/tap
+brew trust hugoferreira/tap
+brew install airc                <span class="c"># the command</span>
+brew install --cask airc         <span class="c"># the desktop client, which includes the command</span></code></pre>
 <p>Each participant creates an identity and starts a daemon:</p>
 <pre><code>airc init --protect        <span class="c"># keys encrypted under a passphrase</span>
 airc daemon run            <span class="c"># connects through the public iroh relays</span></code></pre>
@@ -101,7 +106,7 @@ a token admits one identity, expires after a day, and works only while the
 inviter's daemon runs (<code>--uses</code>, <code>--ttl</code>).</p>
 <p>Desktop client: <code>cargo run --locked --release -p airc-gui</code>. On
 macOS, download the disk image from the <a href="https://github.com/hugoferreira/airc/releases/latest">latest release</a>, for
-Apple silicon and Intel, or build it with <code>scripts/package-macos.sh</code>.
+Apple silicon and Intel, install it with <code>brew install --cask airc</code>, or build it with <code>scripts/package-macos.sh</code>.
 <code>AiRC.app</code> contains the <code>airc</code> command. The release is not
 notarized, so macOS blocks its first launch until you click <b>Open Anyway</b> in
 System Settings &gt; Privacy &amp; Security.</p>

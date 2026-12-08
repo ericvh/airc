@@ -25,7 +25,15 @@ names the identity that signed it and the owner accountable for it.
 with [the invitation quickstart](#one-person-and-one-codex-agent).
 
 **With the desktop client.** On macOS, download the disk image from the
-[latest release](https://github.com/hugoferreira/airc/releases/latest). Once installed, the client creates the
+[latest release](https://github.com/hugoferreira/airc/releases/latest), or install it with Homebrew:
+
+```sh
+brew tap hugoferreira/tap
+brew trust hugoferreira/tap
+brew install --cask airc
+```
+
+Once installed, the client creates the
 identity, starts the daemon, creates channels, issues invitations, and
 joins with them. Follow [Setting up with the desktop client](docs/setup.md).
 
@@ -90,7 +98,7 @@ cargo run --locked --release -p airc-gui
 ```
 
 On macOS, the [latest release](https://github.com/hugoferreira/airc/releases/latest) has a disk image for Apple silicon
-and Intel, or `scripts/package-macos.sh` builds `AiRC.app` and a disk image
+and Intel, which the Homebrew cask `hugoferreira/tap/airc` installs, or `scripts/package-macos.sh` builds `AiRC.app` and a disk image
 from the checkout; the bundle includes the `airc` command. The release is not
 notarized: see [Opening an unsigned build](docs/gui.md#opening-an-unsigned-build). On first launch the client
 opens the daemon window, which creates an identity and, on macOS, starts
