@@ -121,6 +121,67 @@ pub struct Peer {
     /// Recent incompatible versions observed from this endpoint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub version_notices: Vec<PeerVersion>,
+    /// How the peer stands, from what this daemon saw. Absent from daemons
+    /// that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<PeerState>,
+    /// When the peer was added by address, Unix milliseconds by the
+    /// daemon's clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_ms: Option<u64>,
+    /// When a connection with the peer was last seen open, Unix
+    /// milliseconds by the daemon's clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected_ms: Option<u64>,
+    /// When the daemon's attempts to connect to the peer began failing,
+    /// Unix milliseconds by the daemon's clock. Cleared by a connection or
+    /// a new address, and not kept across restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failing_since_ms: Option<u64>,
+    /// Why the last attempt to connect failed, in the transport's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+}
+
+/// How a peer stands, from what a daemon saw of it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerState {
+    /// A connection is open.
+    Connected,
+    /// No connection was ever seen, and attempts have not failed for five
+    /// minutes.
+    Waiting,
+    /// Attempts to connect have failed for at least five minutes.
+    Unreachable,
+    /// A connection was seen before and none is open now.
+    Offline,
+}
+
+impl PeerState {
+    /// How long attempts must fail before a peer is unreachable: five
+    /// minutes.
+    pub const UNREACHABLE_MS: u64 = 5 * 60 * 1000;
+
+    /// The state of a peer at `now_ms`.
+    pub fn of(
+        connected: bool,
+        connected_ms: Option<u64>,
+        failing_since_ms: Option<u64>,
+        now_ms: u64,
+    ) -> Self {
+        if connected {
+            Self::Connected
+        } else if failing_since_ms
+            .is_some_and(|since| now_ms.saturating_sub(since) >= Self::UNREACHABLE_MS)
+        {
+            Self::Unreachable
+        } else if connected_ms.is_none() {
+            Self::Waiting
+        } else {
+            Self::Offline
+        }
+    }
 }
 
 /// Release and protocol versions reported by a peer daemon.
@@ -178,4 +239,37 @@ pub struct RotationOffer {
 pub struct Changes {
     /// The counter.
     pub generation: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PeerState;
+
+    #[test]
+    fn a_peer_is_unreachable_only_after_failing_for_the_threshold() {
+        let now = 1_000_000_000;
+        let limit = PeerState::UNREACHABLE_MS;
+        assert_eq!(
+            PeerState::of(true, None, Some(0), now),
+            PeerState::Connected
+        );
+        assert_eq!(PeerState::of(false, None, None, now), PeerState::Waiting);
+        assert_eq!(
+            PeerState::of(false, None, Some(now - limit + 1), now),
+            PeerState::Waiting
+        );
+        assert_eq!(
+            PeerState::of(false, None, Some(now - limit), now),
+            PeerState::Unreachable
+        );
+        assert_eq!(
+            PeerState::of(false, Some(5), Some(now - limit), now),
+            PeerState::Unreachable
+        );
+        assert_eq!(PeerState::of(false, Some(5), None, now), PeerState::Offline);
+        assert_eq!(
+            PeerState::of(false, Some(5), Some(now - 1), now),
+            PeerState::Offline
+        );
+    }
 }

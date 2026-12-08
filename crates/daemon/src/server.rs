@@ -52,6 +52,8 @@ use presentation::message_out;
 const TICK: Duration = Duration::from_millis(500);
 /// Ticks between sync rounds with every known peer.
 const SYNC_EVERY: u32 = 4;
+/// Ticks between writes of when peers were last connected: a minute.
+const RECORD_CONTACTS_EVERY: u32 = 120;
 /// Longest time one datagram may take to send.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longest wait of one `message_read`.
@@ -696,6 +698,11 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                 if ticks.is_multiple_of(profile::PUBLISH_EVERY) {
                     shared.publish_profile(&mut core, true);
                 }
+                if ticks.is_multiple_of(RECORD_CONTACTS_EVERY) && shared.record_contacts(&mut core)
+                    && let Err(error) = core.saved.store(&shared.paths)
+                {
+                    tracing::warn!(%error, "peer history not saved");
+                }
             }
             connection = listener.accept() => {
                 if let Ok(stream) = connection {
@@ -712,6 +719,14 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         }
     }
     connections.shutdown().await;
+    {
+        let mut core = shared.core();
+        if shared.record_contacts(&mut core)
+            && let Err(error) = core.saved.store(&shared.paths)
+        {
+            tracing::warn!(%error, "peer history not saved");
+        }
+    }
     shared.flush();
     shared.transport.close().await;
     drop(shared);

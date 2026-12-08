@@ -218,7 +218,7 @@ fn startup_upgrades_legacy_keys_and_saved_state_with_history_intact() {
         (
             &saved_path,
             "state.json.v1",
-            3,
+            4,
             serde_json::to_vec_pretty(&legacy_saved).unwrap(),
         ),
     ];

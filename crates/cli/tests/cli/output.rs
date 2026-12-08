@@ -209,7 +209,7 @@ fn reading_within_a_budget_bulk_input_and_plain_output() {
     let (out, _, _) = bob.plain(&["--plain", "channel", "members", &channel], None);
     assert!(out.lines().count() == 2 && out.lines().all(|l| l.split('\t').count() == 9));
     let (out, _, _) = bob.plain(&["--plain", "peer", "list"], None);
-    assert!(out.lines().count() == 1 && out.split('\t').count() == 3);
+    assert!(out.lines().count() == 1 && out.split('\t').count() == 4);
     let (out, _, _) = bob.plain(&["--plain", "message", "wait"], None);
     assert!(out.lines().count() == 1 && out.split('\t').count() == 13);
     // Usage errors: exit status 2, nothing on stdout, a hint on stderr.

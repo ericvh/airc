@@ -374,3 +374,39 @@ async fn required_hybrid_refuses_classical_dials_and_accepts_before_delivery() {
     strict.close().await;
     legacy.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_endpoint_records_when_a_peer_connected_and_when_attempts_began_failing() {
+    let a = endpoint(Relays::Disabled, true).await;
+    let b = endpoint(Relays::Disabled, true).await;
+    assert_eq!(a.contact(&b.peer_id()), Default::default());
+
+    a.add_peer(&local(&b)).unwrap();
+    a.send(&b.peer_id(), b"ping").await.unwrap();
+    assert_eq!(next(&b).await, (a.peer_id(), b"ping".to_vec()));
+    let contact = a.contact(&b.peer_id());
+    assert!(contact.connected_ms.is_some());
+    assert_eq!((contact.failing_since_ms, contact.failure), (None, None));
+
+    // An endpoint with no route fails at once, and the failures run on
+    // from the first one until a new address is given.
+    let lost = endpoint(Relays::Disabled, true).await;
+    let unreachable = PeerAddr {
+        peer: lost.peer_id(),
+        relays: Vec::new(),
+        direct: Vec::new(),
+    };
+    lost.close().await;
+    a.add_peer(&unreachable).unwrap();
+    assert!(a.send(&unreachable.peer, b"lost").await.is_err());
+    let first = a.contact(&unreachable.peer);
+    assert!(first.failing_since_ms.is_some() && first.failure.is_some());
+    assert_eq!(first.connected_ms, None);
+    assert!(a.send(&unreachable.peer, b"lost").await.is_err());
+    assert_eq!(
+        a.contact(&unreachable.peer).failing_since_ms,
+        first.failing_since_ms
+    );
+    a.add_peer(&unreachable).unwrap();
+    assert_eq!(a.contact(&unreachable.peer).failing_since_ms, None);
+}

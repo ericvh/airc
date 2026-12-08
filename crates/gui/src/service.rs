@@ -120,6 +120,8 @@ pub(crate) enum PaneAction {
     ConnectSsh(crate::SshProfile),
     /// Save a direct peer address through the selected daemon's local API.
     AddDirectPeer(String),
+    /// Add a saved peer's address again, so that the daemon tries it anew.
+    RetryPeer(String),
 }
 
 /// An action that leaves the daemon's settings: closing the window or

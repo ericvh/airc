@@ -6030,6 +6030,31 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "PeerState": {
+          "description": "How a peer stands, from what a daemon saw of it.",
+          "oneOf": [
+            {
+              "const": "connected",
+              "description": "A connection is open.",
+              "type": "string"
+            },
+            {
+              "const": "waiting",
+              "description": "No connection was ever seen, and attempts have not failed for five\nminutes.",
+              "type": "string"
+            },
+            {
+              "const": "unreachable",
+              "description": "Attempts to connect have failed for at least five minutes.",
+              "type": "string"
+            },
+            {
+              "const": "offline",
+              "description": "A connection was seen before and none is open now.",
+              "type": "string"
+            }
+          ]
+        },
         "PeerVersion": {
           "description": "A recent incompatible version observed from a known endpoint.",
           "properties": {
@@ -6090,6 +6115,15 @@ source: crates/cli/tests/cli/output.rs
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A known peer.",
       "properties": {
+        "added_ms": {
+          "description": "When the peer was added by address, Unix milliseconds by the\ndaemon's clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "addr": {
           "description": "Address token, for peers that were added by address.",
           "type": [
@@ -6100,6 +6134,31 @@ source: crates/cli/tests/cli/output.rs
         "connected": {
           "description": "Whether a connection is open.",
           "type": "boolean"
+        },
+        "connected_ms": {
+          "description": "When a connection with the peer was last seen open, Unix\nmilliseconds by the daemon's clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "failing_since_ms": {
+          "description": "When the daemon's attempts to connect to the peer began failing,\nUnix milliseconds by the daemon's clock. Cleared by a connection or\na new address, and not kept across restarts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "failure": {
+          "description": "Why the last attempt to connect failed, in the transport's words.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "key_exchange": {
           "description": "TLS group negotiated on peer QUIC, when connected and reported.",
@@ -6132,6 +6191,17 @@ source: crates/cli/tests/cli/output.rs
             }
           ],
           "description": "The versions recently advertised by this endpoint, when available."
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeerState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the peer stands, from what this daemon saw. Absent from daemons\nthat predate it."
         },
         "version_notices": {
           "description": "Recent incompatible versions observed from this endpoint.",

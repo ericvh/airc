@@ -29,6 +29,13 @@ impl Shared {
                     text::parse_peer_addr(held).is_none_or(|a| a.peer != parsed.peer)
                 });
                 core.saved.peers.push(addr.clone());
+                // Adding the same peer again keeps when it was first added.
+                core.saved
+                    .peer_history
+                    .entry(text::peer(&parsed.peer))
+                    .or_default()
+                    .added_ms
+                    .get_or_insert_with(now);
                 core.saved.store(&self.paths)?;
                 core.node.sync(&parsed.peer, now())?;
                 result(self.peer(&core, &parsed.peer, Some(addr), Vec::new()))
@@ -77,15 +84,75 @@ impl Shared {
         version_notices: Vec<api::PeerVersion>,
     ) -> api::Peer {
         let connection = self.transport.peer_connection(peer);
+        let contact = self.transport.contact(peer);
+        let history = core
+            .saved
+            .peer_history
+            .get(&text::peer(peer))
+            .copied()
+            .unwrap_or_default();
+        let connected = connection.is_some();
+        let now = now();
+        let connected_ms = if connected {
+            Some(now)
+        } else {
+            contact.connected_ms.max(history.connected_ms)
+        };
         api::Peer {
             peer: text::peer(peer),
             addr,
-            connected: connection.is_some(),
+            connected,
             key_exchange: connection.and_then(|connection| connection.key_exchange),
             release: core.node.peer_release(peer).map(Into::into),
             observed_sync: core.node.peer_sync_version(peer),
             version_notices,
+            state: Some(api::PeerState::of(
+                connected,
+                connected_ms,
+                contact.failing_since_ms,
+                now,
+            )),
+            added_ms: history.added_ms,
+            connected_ms,
+            failing_since_ms: contact.failing_since_ms,
+            failure: contact.failure,
         }
+    }
+
+    /// Writes when each peer added by address was last connected, and
+    /// forgets peers no longer added. True when the history changed.
+    pub(super) fn record_contacts(&self, core: &mut Core) -> bool {
+        let now = now();
+        let saved: BTreeSet<PeerId> = core
+            .saved
+            .peers
+            .iter()
+            .filter_map(|token| text::parse_peer_addr(token))
+            .map(|addr| addr.peer)
+            .collect();
+        let mut changed = false;
+        let before = core.saved.peer_history.len();
+        let keep: BTreeSet<String> = saved.iter().map(text::peer).collect();
+        core.saved
+            .peer_history
+            .retain(|peer, _| keep.contains(peer));
+        changed |= core.saved.peer_history.len() != before;
+        for peer in &saved {
+            let seen = if self.transport.peer_connection(peer).is_some() {
+                Some(now)
+            } else {
+                self.transport.contact(peer).connected_ms
+            };
+            let Some(seen) = seen else {
+                continue;
+            };
+            let history = core.saved.peer_history.entry(text::peer(peer)).or_default();
+            if history.connected_ms.is_none_or(|known| known < seen) {
+                history.connected_ms = Some(seen);
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub(super) fn owner_only(&self, core: &Core, peer: &PeerId) -> bool {

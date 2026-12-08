@@ -169,7 +169,10 @@ impl Chat {
                 Some(PaneAction::Switch(path)) => actions.push(Action::SwitchDaemon(path)),
                 Some(PaneAction::ConnectSsh(profile)) => actions.push(Action::ConnectSsh(profile)),
                 Some(PaneAction::AddDirectPeer(address)) => {
-                    actions.push(Action::AddDirectPeer(address))
+                    actions.push(Action::AddDirectPeer(address, false))
+                }
+                Some(PaneAction::RetryPeer(address)) => {
+                    actions.push(Action::AddDirectPeer(address, true))
                 }
                 None => {}
             }

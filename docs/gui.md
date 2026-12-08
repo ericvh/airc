@@ -453,8 +453,15 @@ across sections. Long lists and settings scroll inside the window.
   identity and whether its daemon runs before **Attach**. **Refresh list**
   checks local daemons again. [Local discovery](daemon.md#local-daemon-discovery)
 - **Peers** shows the daemon's saved peers, how many are connected, and
-  each peer's daemon ID, saved direct address, and advertised build and
-  protocol versions. For peers without a release advertisement, it shows
+  each peer's daemon ID, state, and advertised build and protocol
+  versions. The states are those of
+  [`airc peer list`](daemon.md#running): **Connected**, with the saved
+  direct address; **Waiting**, with how long ago the peer was added;
+  **Unreachable**, with how long no route has answered, the reason under
+  the pointer, and **Retry**, which adds the saved address again;
+  **Offline**, with when the peer was last connected. Unreachable peers
+  come first, then waiting ones. A daemon that reports no state shows
+  Connected or Offline. For peers without a release advertisement, it shows
   the sync version observed in traffic when available. Recent update
   warnings appear first, including warnings from peers that disconnected.
 - **Add peer…** opens the pairing form. Use **Copy address** on either

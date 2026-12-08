@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ::iroh::endpoint::{Connection, presets};
 use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey};
@@ -271,9 +271,50 @@ struct Shared {
     limits: Limits,
     share_known_peers: bool,
     live: Mutex<Live>,
+    /// What this endpoint saw of each peer since it was bound.
+    contacts: Mutex<HashMap<EndpointId, Contact>>,
+}
+
+/// What an endpoint saw of a peer since it was bound.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contact {
+    /// When a connection with the peer was last open, Unix milliseconds:
+    /// when one opened or closed.
+    pub connected_ms: Option<u64>,
+    /// When the attempts to connect to the peer began failing, Unix
+    /// milliseconds; none once a connection opens.
+    pub failing_since_ms: Option<u64>,
+    /// Why the last attempt to connect failed.
+    pub failure: Option<String>,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 impl Shared {
+    fn opened(&self, remote: EndpointId) {
+        let mut contacts = self.contacts.lock().expect("lock");
+        let contact = contacts.entry(remote).or_default();
+        contact.connected_ms = Some(now_ms());
+        contact.failing_since_ms = None;
+        contact.failure = None;
+    }
+
+    fn closed(&self, remote: EndpointId) {
+        let mut contacts = self.contacts.lock().expect("lock");
+        contacts.entry(remote).or_default().connected_ms = Some(now_ms());
+    }
+
+    fn failed(&self, remote: EndpointId, error: &Error) {
+        let mut contacts = self.contacts.lock().expect("lock");
+        let contact = contacts.entry(remote).or_default();
+        contact.failing_since_ms.get_or_insert_with(now_ms);
+        contact.failure = Some(error.to_string());
+    }
+
     /// Counts a new connection with `remote`. `None` if a limit is
     /// reached; else whether it counts against the bound on connections
     /// with endpoints the application did not name.
@@ -331,6 +372,7 @@ impl Shared {
             return Err(Error::Connect("too many connections".to_owned()));
         };
         connection.set_max_concurrent_uni_streams(MAX_STREAMS.into());
+        self.opened(remote);
         self.serve_discovery(connection.clone());
         self.connections
             .lock()
@@ -377,6 +419,7 @@ impl Shared {
                 }
             }
             shared.release(remote, &connection, unnamed);
+            shared.closed(remote);
         });
         Ok(())
     }
@@ -396,13 +439,14 @@ impl Shared {
         if let Some(connection) = self.connections.lock().expect("lock").get(&remote) {
             return Ok(connection.clone());
         }
-        let connection = self
-            .endpoint
-            .connect(addr, ALPN)
-            .await
-            .map_err(|e| Error::Connect(e.to_string()))?;
-        self.adopt(connection.clone(), true)?;
-        Ok(connection)
+        let connected = match self.endpoint.connect(addr, ALPN).await {
+            Ok(connection) => self.adopt(connection.clone(), true).map(|()| connection),
+            Err(error) => Err(Error::Connect(error.to_string())),
+        };
+        if let Err(error) = &connected {
+            self.failed(remote, error);
+        }
+        connected
     }
 
     async fn send_on(connection: &Connection, bytes: &[u8]) -> Result<(), Error> {
@@ -486,6 +530,7 @@ impl Transport {
             limits: config.limits,
             share_known_peers: config.share_known_peers,
             live: Mutex::default(),
+            contacts: Mutex::default(),
         });
         tokio::spawn({
             let shared = Arc::clone(&shared);
@@ -527,9 +572,14 @@ impl Transport {
         PeerAddr::from_iroh(&self.shared.endpoint.addr())
     }
 
-    /// Records how to reach a peer. Replaces an earlier address for it.
+    /// Records how to reach a peer. Replaces an earlier address for it,
+    /// and forgets earlier failures to connect: the next attempt uses it.
     pub fn add_peer(&self, addr: &PeerAddr) -> Result<(), Error> {
         let addr = addr.to_iroh()?;
+        if let Some(contact) = self.shared.contacts.lock().expect("lock").get_mut(&addr.id) {
+            contact.failing_since_ms = None;
+            contact.failure = None;
+        }
         self.shared
             .addresses
             .lock()
@@ -579,6 +629,14 @@ impl Transport {
     pub fn connected(&self) -> Vec<PeerId> {
         let connections = self.shared.connections.lock().expect("lock");
         connections.keys().map(peer_id).collect()
+    }
+
+    /// What this endpoint saw of a peer since it was bound.
+    pub fn contact(&self, peer: &PeerId) -> Contact {
+        endpoint_id(peer)
+            .ok()
+            .and_then(|id| self.shared.contacts.lock().expect("lock").get(&id).cloned())
+            .unwrap_or_default()
     }
 
     /// The live connection used for sending to this peer.

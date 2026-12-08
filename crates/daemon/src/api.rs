@@ -45,8 +45,8 @@ pub use profiles::{
 };
 pub use request::{Call, Request};
 pub use runtime::{
-    API_VERSION, Changes, Peer, PeerHint, PeerRelease, PeerVersion, RotationOffer, Status, Sub,
-    VersionLayer,
+    API_VERSION, Changes, Peer, PeerHint, PeerRelease, PeerState, PeerVersion, RotationOffer,
+    Status, Sub, VersionLayer,
 };
 pub use schema::{RESULTS, schema};
 

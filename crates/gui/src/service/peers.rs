@@ -122,17 +122,23 @@ impl DaemonPane {
                 });
             });
         });
-        self.peer_inventory(ui, status);
+        let retry = self.peer_inventory(ui, status, editable);
         ui.label(caption(
             "Peers stay saved while offline. Sync resumes when both daemons are reachable.",
         ));
-        None
+        retry
     }
 
-    fn peer_inventory(&self, ui: &mut Ui, status: Option<&api::Status>) {
+    /// The list of peers. Returns a peer to try again.
+    fn peer_inventory(
+        &self,
+        ui: &mut Ui,
+        status: Option<&api::Status>,
+        editable: bool,
+    ) -> Option<PaneAction> {
         let Some(status) = status else {
             ui.label(caption("Start or reach the daemon to see its peers."));
-            return;
+            return None;
         };
         let Some(Ok(rows)) = &self.peers.result else {
             if let Some(Err(error)) = &self.peers.result {
@@ -141,7 +147,7 @@ impl DaemonPane {
             } else {
                 ui.label(caption("Loading peers…"));
             }
-            return;
+            return None;
         };
         // Older daemons publish update warnings only in status.
         let mut peers = rows.peers.clone();
@@ -165,6 +171,11 @@ impl DaemonPane {
                     observed_sync: (notice.layer == api::VersionLayer::Sync)
                         .then_some(notice.version),
                     version_notices: vec![notice.clone()],
+                    state: None,
+                    added_ms: None,
+                    connected_ms: None,
+                    failing_since_ms: None,
+                    failure: None,
                 }),
             }
         }
@@ -174,24 +185,30 @@ impl DaemonPane {
                     "No peers yet. Add the pairing address of another daemon to start syncing.",
                 ));
             });
-            return;
+            return None;
         }
+        // Update warnings first, then what needs attention, then the rest.
         peers.sort_by(|left, right| {
             left.version_notices
                 .is_empty()
                 .cmp(&right.version_notices.is_empty())
-                .then_with(|| right.connected.cmp(&left.connected))
+                .then_with(|| order(left).cmp(&order(right)))
                 .then_with(|| left.peer.cmp(&right.peer))
         });
+        let now = now_ms();
         look::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
+            let mut retry = None;
             for (index, peer) in peers.iter().enumerate() {
                 if index > 0 {
                     ui.separator();
                 }
-                peer_row(ui, peer);
+                if let Some(addr) = peer_row(ui, peer, now, editable) {
+                    retry = Some(PaneAction::RetryPeer(addr));
+                }
             }
-        });
+            retry
+        })
     }
 
     fn pairing(&mut self, ui: &mut Ui, status: Option<&api::Status>) {
@@ -336,6 +353,21 @@ impl DaemonPane {
         .inner
     }
 
+    /// Shows whether the daemon took a saved peer's address again.
+    pub(crate) fn peer_retried(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => {
+                self.peers.next = None;
+                self.error = None;
+                self.notice = Some("Trying the peer again.".into());
+            }
+            Err(error) => {
+                self.notice = None;
+                self.error = Some(Failure::new("Could not retry the peer", &error));
+            }
+        }
+    }
+
     /// Shows whether the connected daemon saved the peer address.
     pub(crate) fn peer_added(&mut self, result: Result<(), String>) {
         match result {
@@ -352,12 +384,102 @@ impl DaemonPane {
     }
 }
 
-fn peer_row(ui: &mut Ui, peer: &api::Peer) {
+/// How a peer stands, as the list shows it: the state a daemon reports,
+/// or for one that reports none, whether it is connected.
+fn state(peer: &api::Peer) -> api::PeerState {
+    peer.state.unwrap_or(if peer.connected {
+        api::PeerState::Connected
+    } else {
+        api::PeerState::Offline
+    })
+}
+
+/// The place of a peer's state in the list: what needs attention first.
+fn order(peer: &api::Peer) -> u8 {
+    match state(peer) {
+        api::PeerState::Unreachable => 0,
+        api::PeerState::Waiting => 1,
+        api::PeerState::Connected => 2,
+        api::PeerState::Offline => 3,
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+/// How long ago `ms` was, in the largest whole unit.
+fn ago(ms: u64, now: u64) -> String {
+    let minutes = now.saturating_sub(ms) / 60_000;
+    let (count, unit) = match minutes {
+        0 => return "just now".to_owned(),
+        1..60 => (minutes, "min"),
+        60..1440 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    let plural = if count == 1 || unit == "min" { "" } else { "s" };
+    format!("{count} {unit}{plural} ago")
+}
+
+/// How long attempts have failed, in whole minutes.
+fn failing_for(since: u64, now: u64) -> String {
+    let minutes = (now.saturating_sub(since) / 60_000).max(1);
+    if minutes < 60 {
+        format!("{minutes} min")
+    } else if minutes < 1440 {
+        let hours = minutes / 60;
+        format!("{hours} hour{}", if hours == 1 { "" } else { "s" })
+    } else {
+        let days = minutes / 1440;
+        format!("{days} day{}", if days == 1 { "" } else { "s" })
+    }
+}
+
+/// What the row says under a peer's ID about its state.
+fn state_line(peer: &api::Peer, now: u64) -> String {
+    match state(peer) {
+        api::PeerState::Connected => match peer
+            .addr
+            .as_deref()
+            .and_then(text::parse_peer_addr)
+            .and_then(|addr| addr.direct.first().copied())
+        {
+            Some(route) => format!("Connected · saved direct address {route}"),
+            None => "Connected".to_owned(),
+        },
+        api::PeerState::Waiting => match peer.added_ms {
+            Some(added) => format!(
+                "Added {} · waiting for the first connection",
+                ago(added, now)
+            ),
+            None => "Waiting for the first connection".to_owned(),
+        },
+        api::PeerState::Unreachable => match peer.failing_since_ms {
+            Some(since) => format!(
+                "No relay or direct route answered for {}",
+                failing_for(since, now)
+            ),
+            None => "No relay or direct route answers".to_owned(),
+        },
+        api::PeerState::Offline => match peer.connected_ms {
+            Some(seen) => format!("Last connected {}", ago(seen, now)),
+            None => "Not connected".to_owned(),
+        },
+    }
+}
+
+/// A peer of the list. Returns its address when Retry was clicked.
+fn peer_row(ui: &mut Ui, peer: &api::Peer, now: u64, editable: bool) -> Option<String> {
+    let state = state(peer);
+    let mut retry = None;
     ui.horizontal(|ui| {
-        let health = if peer.connected {
-            Health::Good
-        } else {
-            Health::Off
+        let (health, word) = match state {
+            api::PeerState::Connected => (Health::Good, "Connected"),
+            api::PeerState::Waiting => (Health::Waiting, "Waiting"),
+            api::PeerState::Unreachable => (Health::Failed, "Unreachable"),
+            api::PeerState::Offline => (Health::Off, "Offline"),
         };
         look::dot(ui, health);
         ui.add_space(4.0);
@@ -380,18 +502,28 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer) {
             ui.ctx().copy_text(peer.peer.clone());
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if peer.connected {
-                look::tag(ui, "Connected", Health::Good);
-            } else {
-                look::tag(ui, "Offline", Health::Off);
-            }
-            if let Some(addr) = peer.addr.as_deref().and_then(text::parse_peer_addr)
-                && let Some(route) = addr.direct.first()
+            look::tag(ui, word, health);
+            if state == api::PeerState::Unreachable
+                && let Some(addr) = &peer.addr
+                && ui
+                    .add_enabled(editable, egui::Button::new("Retry"))
+                    .on_hover_text("Try this peer's saved address again now.")
+                    .clicked()
             {
-                ui.label(caption(route.to_string()))
-                    .on_hover_text("Saved direct address");
+                retry = Some(addr.clone());
             }
         });
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(17.0);
+        let line = ui.label(caption(state_line(peer, now)));
+        if let Some(failure) = peer
+            .failure
+            .as_deref()
+            .filter(|_| state != api::PeerState::Connected)
+        {
+            line.on_hover_text(literal(failure, true));
+        }
     });
     let version = match &peer.release {
         Some(release) => format!(
@@ -427,5 +559,64 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer) {
                 notice.version, notice.supported
             )));
         });
+    }
+    retry
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer(state: api::PeerState) -> api::Peer {
+        api::Peer {
+            peer: "ab".into(),
+            addr: None,
+            connected: state == api::PeerState::Connected,
+            key_exchange: None,
+            release: None,
+            observed_sync: None,
+            version_notices: Vec::new(),
+            state: Some(state),
+            added_ms: None,
+            connected_ms: None,
+            failing_since_ms: None,
+            failure: None,
+        }
+    }
+
+    #[test]
+    fn each_state_says_since_when_in_words() {
+        let now = 10 * 86_400_000;
+        let waiting = api::Peer {
+            added_ms: Some(now - 2 * 60_000),
+            ..peer(api::PeerState::Waiting)
+        };
+        assert_eq!(
+            state_line(&waiting, now),
+            "Added 2 min ago · waiting for the first connection"
+        );
+        let unreachable = api::Peer {
+            failing_since_ms: Some(now - 6 * 60_000),
+            ..peer(api::PeerState::Unreachable)
+        };
+        assert_eq!(
+            state_line(&unreachable, now),
+            "No relay or direct route answered for 6 min"
+        );
+        let offline = api::Peer {
+            connected_ms: Some(now - 3 * 86_400_000),
+            ..peer(api::PeerState::Offline)
+        };
+        assert_eq!(state_line(&offline, now), "Last connected 3 days ago");
+        assert_eq!(ago(now - 3_600_000, now), "1 hour ago");
+        assert_eq!(ago(now, now), "just now");
+
+        // A daemon that reports no state is read by its connection alone.
+        let older = api::Peer {
+            state: None,
+            ..peer(api::PeerState::Offline)
+        };
+        assert_eq!(state(&older), api::PeerState::Offline);
+        assert!(order(&unreachable) < order(&waiting) && order(&waiting) < order(&offline));
     }
 }

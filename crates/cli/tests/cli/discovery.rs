@@ -88,7 +88,7 @@ fn one_bootstrap_address_leads_to_a_direct_connection() {
     assert!(
         stdout
             .lines()
-            .any(|line| line == format!("{id}\tyes\t{hint}"))
+            .any(|line| line == format!("{id}\tyes\t{hint}\tconnected"))
     );
 }
 
@@ -112,4 +112,56 @@ fn lan_lookup_by_endpoint_key_finds_a_direct_address() {
         "found on the local network",
     ]);
     target.sees(&text(&message, "channel"), &["found on the local network"]);
+}
+
+#[test]
+fn a_peer_that_never_connected_is_waiting_and_one_seen_before_stays_known() {
+    let mut first = Party::new("history-first");
+    let mut second = Party::new("history-second");
+    first.start();
+    second.start();
+    let second_status = second.json(&["daemon", "status"]);
+    let id = text(&second_status, "endpoint");
+    let addr = text(&second_status, "addr");
+    second.stop();
+
+    first.json(&["peer", "add", &addr]);
+    let listed = first.json(&["peer", "list"]);
+    let peer = listed["peers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|peer| peer["peer"] == id)
+        .expect("the added peer is listed");
+    assert_eq!(peer["state"], "waiting");
+    assert!(peer["added_ms"].as_u64().is_some());
+    assert!(peer.get("connected_ms").is_none());
+    first
+        .assert(&["peer", "list"], None)
+        .success()
+        .stdout(predicates::str::contains(format!(
+            "{id}  waiting for a first connection, added "
+        )))
+        .stderr("");
+    let (stdout, stderr, code) = first.plain(&["--plain", "peer", "list"], None);
+    assert_eq!((stderr.as_str(), code), ("", 0));
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line == format!("{id}\tno\t{addr}\twaiting"))
+    );
+
+    // When it was added survives a restart of the daemon.
+    let added = peer["added_ms"].clone();
+    first.stop();
+    first.start();
+    let listed = first.json(&["peer", "list"]);
+    let peer = listed["peers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|peer| peer["peer"] == id)
+        .expect("the added peer is listed after a restart");
+    assert_eq!(peer["added_ms"], added);
+    assert_eq!(peer["state"], "waiting");
 }

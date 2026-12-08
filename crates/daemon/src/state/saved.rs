@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 use super::upgrade::replace_upgraded;
 use super::{Error, Paths, io_at, replace};
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 fn legacy_version() -> u32 {
     1
@@ -92,6 +92,21 @@ pub struct Saved {
     /// Seen activity source tokens by acting identity token.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub activity_reads: BTreeMap<String, BTreeSet<String>>,
+    /// What the daemon saw of each peer added by address, by endpoint ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub peer_history: BTreeMap<String, PeerHistory>,
+}
+
+/// What the daemon saw of a peer added by address. Times are Unix
+/// milliseconds by the local clock.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct PeerHistory {
+    /// When it was first added; none for a peer added before version 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_ms: Option<u64>,
+    /// When a connection with it was last seen open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected_ms: Option<u64>,
 }
 
 /// The messages one identity saved for later, by channel token and message
@@ -197,7 +212,7 @@ impl Saved {
         let header: SavedFile<serde::de::IgnoredAny> =
             serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.to_owned()))?;
         match header.version {
-            1 | 2 | VERSION => {}
+            1..=3 | VERSION => {}
             found if found > VERSION => {
                 return Err(Error::NewerVersion {
                     path,
@@ -400,14 +415,14 @@ mod tests {
             assert_eq!(fs::read_to_string(paths.saved()).unwrap(), wrong);
             assert!(!paths.dir.join("state.json.v1").exists());
         }
-        let newer = r#"{"version": 4, "cursors": ["changed representation"]}"#;
+        let newer = r#"{"version": 5, "cursors": ["changed representation"]}"#;
         fs::write(paths.saved(), newer).unwrap();
         for result in [Saved::load(&paths), upgrade(&paths)] {
             assert!(matches!(
                 result,
                 Err(Error::NewerVersion {
                     path,
-                    found: 4,
+                    found: 5,
                     supported: VERSION,
                 }) if path == paths.saved()
             ));
@@ -429,5 +444,33 @@ mod tests {
         assert!(saved.activity_reads.is_empty());
         assert_eq!(fs::read(paths.dir.join("state.json.v2")).unwrap(), original);
         assert_eq!(Saved::load(&paths).unwrap(), saved);
+    }
+
+    #[test]
+    fn v3_peers_survive_the_peer_history_upgrade_and_history_round_trips() {
+        let (_temp, paths) = scratch("saved-v3-peers");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let original = br#"{"version":3,"peers":["peer:ab"],"activity_reads":{"id:me":["src:1"]}}"#;
+        fs::write(paths.saved(), original).unwrap();
+        let mut saved = upgrade(&paths).unwrap();
+        assert_eq!(saved.peers, ["peer:ab"]);
+        assert_eq!(saved.activity_reads["id:me"].len(), 1);
+        assert!(saved.peer_history.is_empty());
+        assert_eq!(fs::read(paths.dir.join("state.json.v3")).unwrap(), original);
+        assert_eq!(Saved::load(&paths).unwrap(), saved);
+
+        saved.peer_history.insert(
+            "ab".into(),
+            PeerHistory {
+                added_ms: Some(1_000),
+                connected_ms: Some(2_000),
+            },
+        );
+        saved.store(&paths).unwrap();
+        assert_eq!(Saved::load(&paths).unwrap(), saved);
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(paths.saved()).unwrap()).unwrap();
+        assert_eq!(json["version"], 4);
+        assert_eq!(json["peer_history"]["ab"]["connected_ms"], 2_000);
     }
 }

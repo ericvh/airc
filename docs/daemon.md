@@ -24,7 +24,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `delegation` | The delegation chain the identity adopted, if any |
 | `journal.db` | SQLite database (`airc-store`, format version 24 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies, migration vote locks, and bootstrap approval locks. A checkpoint replaces an earlier portion of the journal: the replica state, compressed with zstd, and one row per held entry, of which a checkpoint writes only the rows that changed. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
-| `state.json` | Format version 3. Peer addresses, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
+| `state.json` | Format version 4. Peer addresses and when each peer was added and last connected, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
 | `owner-contacts.yaml` | Optional owner pins and endpoint pairings, format version 1 |
@@ -50,7 +50,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
 - An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction. If a step fails, the daemon stops and the journal stays at the version it had before that step. Before the first step the daemon writes `journal.db.vN` with mode 0600 on Unix, where N is the original version. A retry checks that an existing copy is private and matches the journal's contents. A conflicting file blocks startup. Move it aside to let the daemon create a new copy. Delete the copy after verifying the upgraded journal if you no longer need it. A journal older than 17 or newer than this build's version is refused. Version 20 keeps the earlier records and records the local time at which a new entry becomes admissible. Entries written before the upgrade have no local arrival time. An older build needs the copy.
-- Startup upgrades unversioned `keys.json` to version 2 and unversioned or versions 1–2 `state.json` to version 3. It keeps the original bytes as `keys.json.v1` and `state.json.v1` or `state.json.v2`, respectively. `subs.json`, `profile.json`, and `daemon.yaml` have only had version 1. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
+- Startup upgrades unversioned `keys.json` to version 2 and unversioned or versions 1–3 `state.json` to version 4. It keeps the original bytes as `keys.json.v1` and `state.json.v1`, `state.json.v2`, or `state.json.v3`, respectively. Version 4 adds the peer history; peers saved by an earlier version have none until the daemon sees them connect. `subs.json`, `profile.json`, and `daemon.yaml` have only had version 1. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
 - Upgrade copies are private on Unix (mode 0600). `keys.json.v1` holds the original plaintext keys even if `keys.json` is protected later. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
 - `airc daemon check` reads the public keys, saved state, sub-identity records, local profile, daemon settings, and journal version without upgrading the originals. A journal that needs an upgrade is copied to a private temporary directory. The copy is upgraded, read, and removed. The check needs no passphrase and can run while the daemon serves the directory. The JSON result has `journal_version` (null without a journal), `reads_version`, `upgrade`, and `backup` (the name of the journal copy the next start keeps, or null). `--plain` prints `upgrade` when the journal needs an upgrade and `ok` otherwise. Failures use `not_initialized`, `invalid_settings`, or `state_directory`.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
@@ -272,6 +272,19 @@ classical group. Use `--require-hybrid` with `daemon run`, `service start`,
 `service run`, or `mailbox run` to accept only the hybrid group on peer
 connections. `airc peer list` shows the negotiated group for a live
 connection. JSON includes `key_exchange` when the handshake reports it.
+
+`airc peer list` also gives each peer a `state`:
+
+| State | Meaning |
+|---|---|
+| `connected` | A connection is open |
+| `waiting` | No connection was ever seen, and attempts have not failed for 5 minutes |
+| `unreachable` | Attempts to connect have failed for at least 5 minutes |
+| `offline` | A connection was seen before and none is open now |
+
+- For a peer added by address, the daemon keeps in `state.json` when it was first added (`added_ms`) and when a connection was last seen open (`connected_ms`). It writes `connected_ms` at most once a minute and at shutdown. Adding the same address again keeps `added_ms`.
+- `failing_since_ms` and `failure` (the transport's reason) describe the current run of failed attempts. They are kept in memory only, so a restart begins a new run, and a connection or adding the address again clears them. Adding the address again is how a client retries an unreachable peer.
+- A daemon of an earlier version reports no `state`; a client then has only `connected`.
 Set `AIRC_LOG=debug` at startup to see the peer and negotiated group when
 required mode rejects a connection.
 [Transport keys](crypto.md#transport-keys)
@@ -572,7 +585,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 |---|---|
 | `claude init`, `codex init` | Absolute path to the installed skill |
 | `service info` | label, registered, loaded, running, PID, last exit status, definition path, log path |
-| `peer list` | peer, connected, address |
+| `peer list` | peer, connected, address, state (`connected`, `waiting`, `unreachable`, `offline`, or empty from an earlier daemon) |
 | `peer discover` | peer, address |
 | `peer lookup` | address |
 | `channel list` | channel, kind, member, unread, cursor, name |

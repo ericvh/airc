@@ -44,7 +44,8 @@ pub(super) enum Action {
     PeerVersions,
     SwitchDaemon(std::path::PathBuf),
     ConnectSsh(crate::SshProfile),
-    AddDirectPeer(String),
+    /// A peer address to add; true when it retries a saved peer.
+    AddDirectPeer(String, bool),
     CloseDaemon,
 }
 
@@ -61,7 +62,8 @@ pub(super) enum PendingWrite {
     RequestKeys,
     Subchannel(String),
     Direct(String),
-    DirectPeer,
+    /// A peer address added; true when it retries a saved peer.
+    DirectPeer(bool),
     Profile,
 }
 
@@ -503,8 +505,8 @@ impl Chat {
                     pane.connection_error(&error);
                 }
             }
-            Action::AddDirectPeer(addr) => {
-                self.begin_write(Request::PeerAdd { addr }, PendingWrite::DirectPeer);
+            Action::AddDirectPeer(addr, retry) => {
+                self.begin_write(Request::PeerAdd { addr }, PendingWrite::DirectPeer(retry));
             }
             Action::CloseDaemon => {
                 self.app.daemon = None;
@@ -547,10 +549,15 @@ impl Chat {
             }
             return;
         }
-        if matches!(target, PendingWrite::DirectPeer) {
+        if let PendingWrite::DirectPeer(retry) = target {
             self.workspace_poll.invalidate();
             if let Some(pane) = &mut self.app.daemon {
-                pane.peer_added(result.map(|_| ()).map_err(|error| error_text(&error)));
+                let result = result.map(|_| ()).map_err(|error| error_text(&error));
+                if retry {
+                    pane.peer_retried(result);
+                } else {
+                    pane.peer_added(result);
+                }
             } else if let Err(error) = result {
                 self.app.note = Some((error_text(&error), true));
             }
