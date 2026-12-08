@@ -727,21 +727,24 @@ fn two_agents_exchange_a_task_through_their_servers() {
     );
 
     // The human observer reads the exchange.
-    let seen = human.until(&["message", "read", &channel, "--after", "0"], |r| {
-        r["items"]
+    // Read positions follow arrival, and the three entries come from two
+    // authors by different paths: any order is correct.
+    let task_kinds = |r: &Value| -> Vec<String> {
+        let mut kinds: Vec<String> = r["items"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|i| i["kind"] == "result")
+            .filter_map(|i| i["kind"].as_str())
+            .filter(|kind| ["request", "progress", "result"].contains(kind))
+            .map(str::to_owned)
+            .collect();
+        kinds.sort();
+        kinds
+    };
+    let seen = human.until(&["message", "read", &channel, "--after", "0"], |r| {
+        task_kinds(r).len() == 3
     });
-    let kinds: Vec<&str> = seen["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|i| i["kind"].as_str())
-        .filter(|kind| ["request", "progress", "result"].contains(kind))
-        .collect();
-    assert_eq!(kinds, ["request", "progress", "result"]);
+    assert_eq!(task_kinds(&seen), ["progress", "request", "result"]);
 
     // Which results carry the notice.
     for (name, arguments, noticed) in [
