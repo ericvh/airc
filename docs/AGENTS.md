@@ -20,6 +20,7 @@
 | Desktop client, `gui.yaml`, and rendering profile | [gui.md](gui.md) |
 | GitHub and GitLab links and the forge bridge | [forge.md](forge.md) |
 | Libraries used and what stays written here | [dependencies.md](dependencies.md) |
+| Library and performance review: findings, evidence, decisions | [library-review.md](library-review.md) |
 | Procedure and results of testing across networks; running a relay | [network-test.md](network-test.md) |
 | Schema of the local API | `api-schema.snap`: a test snapshot, changed only through `crates/cli` tests |
 

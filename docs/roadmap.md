@@ -98,6 +98,24 @@ Windows. [Local API decision](adr/0003-cli-first-daemon-contract.md) · [Daemon 
 | macOS menus | Complete the remaining packaged `AiRC.app` menu checks, including Emoji & Symbols insertion. A packaged run verified clipboard operations in the composer, search, and filter, plus workspace and conversation commands. [Native menu verification](adr/0024-native-macos-commands.md#verification) |
 | Forge bridge | Verify authenticated polling and configured actions on both providers. Anonymous live polling and local publication passed for GitHub and GitLab. [Bridge verification](adr/0023-forge-bridge.md#verification) |
 
+### Library and performance review
+
+A review on 2026-12-08 compared hand-written code in every crate with
+maintained libraries and recorded the defects found on the way: read
+pacing that loses time, quadratic ACL ancestor sets, an unbounded ACL
+cache, unbounded owner API lines, state files that can roll back after
+power loss, and compaction on the daemon's event loop.
+[Findings, evidence, decisions, and state](library-review.md)
+
+All findings are implemented and pass the workspace checks on macOS.
+Remaining:
+
+1. Measure datagram receive and tick latency in a running daemon with
+   compaction on its own thread (D3).
+2. Measure memory and speed of the ACL graph with `roaring` at 10,000
+   operations (N2).
+3. Build the named-pipe changes for Windows (D1).
+
 ### Open design questions
 
 - Decide whether the desktop should add controls to create sub-identities.
