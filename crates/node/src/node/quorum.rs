@@ -3,7 +3,7 @@
 use airc_crypto::PublicKey;
 use airc_proto::{
     Body, ChannelId, EVIDENCE_BATCH, IdemKey, MsgId, QuorumClaim, QuorumDeclaration, QuorumKind,
-    QuorumOp, QuorumRequest, QuorumStatement, Role, Signed,
+    QuorumOp, QuorumPosition, QuorumRequest, QuorumStatement, Role, Signed,
 };
 
 use super::authoring::derived_idem;
@@ -111,21 +111,17 @@ impl Node {
         if now_ms >= deadline_ms || evaluation.state.outcome.is_some() {
             return Err(airc_proto::Error::Invalid("the ballot is closed").into());
         }
-        if evaluation.owner_claims.get(owner).is_some_and(|claims| {
-            claims
-                .iter()
-                .any(|claim| matches!(claim, QuorumClaim::Ballot(_)))
+        if has_claimed(evaluation.owner_claims.get(owner), |claim| {
+            matches!(claim, QuorumClaim::Ballot(_))
         }) {
             return Err(airc_proto::Error::Invalid("this owner has cast a ballot").into());
         }
         self.attest(
-            QuorumStatement {
-                channel: channel.clone(),
-                signer: me.clone(),
-                position: evaluation.state.position,
-                timestamp_ms: now_ms,
-                claim: QuorumClaim::Ballot(approve),
-            },
+            me,
+            channel,
+            &evaluation.state.position,
+            now_ms,
+            QuorumClaim::Ballot(approve),
             Some(idem),
         )
     }
@@ -234,13 +230,11 @@ impl Node {
             );
         }
         self.attest(
-            QuorumStatement {
-                channel: channel.clone(),
-                signer: me.clone(),
-                position: evaluation.state.position,
-                timestamp_ms: now_ms,
-                claim: QuorumClaim::Acknowledge(candidate.clone()),
-            },
+            me,
+            channel,
+            &evaluation.state.position,
+            now_ms,
+            QuorumClaim::Acknowledge(candidate.clone()),
             Some(idem),
         )
     }
@@ -256,24 +250,26 @@ impl Node {
         self.author(me, channel, Body::Quorum(op), idem, now_ms)
     }
 
+    /// Signs a claim of `me` at `position` and writes it.
     fn attest(
         &mut self,
-        statement: QuorumStatement,
+        me: &PublicKey,
+        channel: &ChannelId,
+        position: &QuorumPosition,
+        now_ms: u64,
+        claim: QuorumClaim,
         idem: Option<IdemKey>,
     ) -> crate::Result<MsgId> {
-        let secret = &self
-            .locals
-            .get(&statement.signer)
-            .ok_or(Error::UnknownIdentity)?
-            .secret;
+        let statement = QuorumStatement {
+            channel: channel.clone(),
+            signer: me.clone(),
+            position: position.clone(),
+            timestamp_ms: now_ms,
+            claim,
+        };
+        let secret = &self.locals.get(me).ok_or(Error::UnknownIdentity)?.secret;
         let signed = Signed::seal(&statement, secret, &self.registry)?;
-        self.write_quorum(
-            &statement.signer,
-            &statement.channel,
-            QuorumOp::Attest(signed),
-            idem,
-            statement.timestamp_ms,
-        )
+        self.write_quorum(me, channel, QuorumOp::Attest(signed), idem, now_ms)
     }
 
     pub(super) fn coordinate_quorums(&mut self, now_ms: u64) {
@@ -372,13 +368,11 @@ impl Node {
         if !has_acknowledged(evaluation.owner_claims.get(owner)) {
             if let Some((candidate, _)) = state.pending.first_key_value() {
                 let _ = self.attest(
-                    QuorumStatement {
-                        channel: channel.clone(),
-                        signer: me.clone(),
-                        position: state.position.clone(),
-                        timestamp_ms: now_ms,
-                        claim: QuorumClaim::Acknowledge(candidate.clone()),
-                    },
+                    me,
+                    channel,
+                    &state.position,
+                    now_ms,
+                    QuorumClaim::Acknowledge(candidate.clone()),
                     None,
                 );
             } else if let Some(candidate) = &evaluation.suggested
@@ -404,13 +398,11 @@ impl Node {
                 .is_none_or(|last| now_ms.saturating_sub(*last) >= CLOCK_SAMPLE_MS)
         {
             let _ = self.attest(
-                QuorumStatement {
-                    channel: channel.clone(),
-                    signer: me.clone(),
-                    position: state.position.clone(),
-                    timestamp_ms: now_ms,
-                    claim: QuorumClaim::Time(now_ms),
-                },
+                me,
+                channel,
+                &state.position,
+                now_ms,
+                QuorumClaim::Time(now_ms),
                 None,
             );
         }
@@ -473,10 +465,11 @@ fn automatic_proposer(state: &QuorumState) -> Option<&PublicKey> {
     state.owners.iter().nth(discriminator % state.owners.len())
 }
 
+/// Whether an owner's claims include one that `kind` accepts.
+fn has_claimed(claims: Option<&Vec<QuorumClaim>>, kind: fn(&QuorumClaim) -> bool) -> bool {
+    claims.is_some_and(|claims| claims.iter().any(kind))
+}
+
 fn has_acknowledged(claims: Option<&Vec<QuorumClaim>>) -> bool {
-    claims.is_some_and(|claims| {
-        claims
-            .iter()
-            .any(|claim| matches!(claim, QuorumClaim::Acknowledge(_)))
-    })
+    has_claimed(claims, |claim| matches!(claim, QuorumClaim::Acknowledge(_)))
 }
