@@ -83,6 +83,9 @@ The daemon's [state module](../crates/daemon/src/state.rs) owns file paths and a
 | Per-identity read positions and social views | [channel/views.rs](../crates/node/src/channel/views.rs) and [channel/social.rs](../crates/node/src/channel/social.rs) |
 | Replica checkpoint encoding and restoration | [node/checkpoint.rs](../crates/node/src/node/checkpoint.rs) and [channel/checkpoint.rs](../crates/node/src/channel/checkpoint.rs) |
 | Pinned owner histories and retirement of peer bindings | [node/contacts.rs](../crates/node/src/node/contacts.rs) |
+| Detached evidence exchange: owner histories and cutovers, with shared pacing | [node/owner_exchange.rs](../crates/node/src/node/owner_exchange.rs), [node/cutover_exchange.rs](../crates/node/src/node/cutover_exchange.rs), and [node/exchange.rs](../crates/node/src/node/exchange.rs) |
+| Migration policy, votes, and certificate checks | [node/migration.rs](../crates/node/src/node/migration.rs) and [node/migration_bootstrap.rs](../crates/node/src/node/migration_bootstrap.rs) |
+| Applied cutovers, successor activation, and history-key delivery | [node/succession.rs](../crates/node/src/node/succession.rs) and [node/history_keys.rs](../crates/node/src/node/history_keys.rs) |
 
 ## Network
 

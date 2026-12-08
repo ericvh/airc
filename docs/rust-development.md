@@ -165,6 +165,27 @@ zeroization for secrets. [Signing implementation](../crates/proto/src/signed.rs)
    guarantees, backpressure, and durability. Record the measurements and their
    limits with the change so a later reader can reproduce them.
 
+### Benchmarks
+
+Release benchmarks are ignored tests. Each prints one line of results.
+Their measurements are recorded with the change that motivated them.
+
+| Workload | Command | Record |
+|---|---|---|
+| Journal growth, checkpoints, open time | `AIRC_JOURNAL_MESSAGES=20000 cargo test --release -p airc-daemon --lib benchmark_journal_growth -- --ignored --nocapture` | [ADR 0015](adr/0015-incremental-checkpoints.md) |
+| Addressed waits | `cargo test --release -p airc-daemon --lib benchmark_addressed_waits -- --ignored --nocapture` | [ADR 0020](adr/0020-addressed-waits.md) |
+| Live delivery, catch-up sync, unread counts | `AIRC_SYNC_MESSAGES=8000 cargo test --release -p airc-node --test sim benchmark_delivery -- --ignored --nocapture` | Commit history of `crates/node/tests/sim/benchmark.rs` |
+| Timeline rendering | `cargo test --release -p airc-gui --no-default-features profile_timeline -- --ignored --nocapture` | [Rendering](gui.md#rendering) |
+| Image previews | `cargo test --release -p airc-gui profile_image_previews -- --ignored --nocapture` | [Rendering](gui.md#rendering) |
+
+On macOS, `samply record --save-only --unstable-presymbolicate` samples a
+test binary or a daemon started under it; `xctrace record --template 'CPU
+Counters'` collects counters per interval. `/usr/bin/time -l` reports
+retired instructions, cycles, and peak resident memory, and `heap PID`
+counts a running daemon's allocations by size. Build with
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` for symbols without
+changing code generation.
+
 ## Verification
 
 Run the workspace build, tests, format check, and warning-free Clippy from
@@ -199,8 +220,8 @@ Run the opt-in LAN lookup test on a host with local multicast support.
 cargo test -p airc-cli --test cli cases::discovery::lan_lookup_by_endpoint_key_finds_a_direct_address -- --ignored --exact
 ```
 
-The [release timeline profile](gui.md#rendering) also runs on demand. The
-macOS service tests require a launchd login session.
+The macOS service tests require a launchd login session. Release
+benchmarks are listed under [Benchmarks](#benchmarks).
 
 ### Verify user-facing documentation
 

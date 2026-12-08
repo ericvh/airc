@@ -363,6 +363,14 @@ byte comes first, followed by the canonical encoding.
 - A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node. This reveals interest in the channel ID.
 - A direct channel is offered to the other member without being summarized by it, since that member cannot know of the channel before the first envelope.
 - Entries that fail verification or authorization are dropped.
+- A received envelope whose ID the replica already holds, with its
+  signature, is dropped before its signature is checked: the ID hashes
+  the domain and the whole payload, so it is the same entry, verified when
+  stored. An entry the node signs itself is admitted without verifying the
+  signature it has just made. Every other envelope is verified.
+- A response carries at most 256 envelopes. A replica that holds nothing
+  in the requested page beyond what the summary reports, and no
+  conflicting head, answers without walking its log.
 
 ### Owner history control frames
 
