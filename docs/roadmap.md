@@ -147,6 +147,15 @@ and changes the same files, so it is finished first.
 6. Extract `airc-runtime` and move the mailbox onto it.
 7. The remaining moves into existing crates, then the `airc-gui` splits.
 
+### Updates
+
+Proposed: a service daemon restarts itself through launchd when its program
+file is replaced by a newer build that reads its state directory, so a
+`brew upgrade` or a new client takes effect without a manual restart. Then
+`airc update check` and an opt-in notice in the desktop client report a new
+release and the command that installs it. Self-installation is deferred.
+[Daemon restart](adr/0032-daemon-follows-installed-program.md) · [Update check](adr/0033-update-check-and-package-managers.md)
+
 ### Open design questions
 
 - Decide whether the desktop should add controls to create sub-identities.

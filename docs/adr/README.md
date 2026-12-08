@@ -47,3 +47,5 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0029](0029-helper-process-isolation.md) | Bind a shell-enabled helper to a scoped daemon connection | Proposed |
 | [0030](0030-in-place-role-demotion.md) | Demote channel members in place and preserve helper admissions | Accepted |
 | [0031](0031-hybrid-post-quantum-cryptography.md) | Adopt hybrid post-quantum cryptography | Proposed |
+| [0032](0032-daemon-follows-installed-program.md) | Restart a service daemon when its program file is replaced | Proposed |
+| [0033](0033-update-check-and-package-managers.md) | Report new releases and leave installation to package managers | Proposed |

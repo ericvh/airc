@@ -1,0 +1,117 @@
+# ADR 0032: Restart a service daemon when its program file is replaced
+
+## Status
+
+Proposed. Not implemented.
+
+## Context
+
+A package manager, the desktop client, or `cargo install` replaces the
+`airc` file. A running daemon keeps executing the file it started from
+until something restarts it.
+
+- The launchd service names the path that `current_exe()` returned when
+  `airc service start` ran. That path is the one the command was invoked
+  by, without symbolic links resolved. A test on Darwin 27.2 showed this for
+  a program run through a symbolic link on `PATH`. A service started from
+  Homebrew's `/opt/homebrew/bin/airc` therefore names the link, which
+  `brew upgrade airc` points at the new version.
+- A service started by the desktop client names `~/.local/bin/airc`. The
+  client replaces that file with its bundled command, by one rename, only
+  before it starts or restarts the daemon. A running daemon is left alone.
+  [Daemon window](../gui.md#daemon-window)
+- launchd starts the daemon again when it exits with a failure status, at
+  most once in 10 s. A service daemon cannot prompt: protected keys need a
+  passphrase file or the credential store, so a restart needs no user.
+  [Running as a service](../daemon.md)
+- A new daemon upgrades the journal at its first start and keeps the
+  original as `journal.db.vN`. An earlier build refuses the newer journal.
+  [ADR 0017](0017-versioned-upgrades.md)
+- Every command except `daemon status` and `daemon stop` refuses a daemon
+  that speaks another local API version (`api_version`). After an upgrade
+  that changes the API, new commands fail until the daemon restarts.
+
+## Decision
+
+The daemon checks the file it was started from and replaces itself through
+launchd when a usable newer program is there. The daemon owns the check.
+The desktop client's part is to install its bundled command.
+
+- **Check.** Every 10 s, the daemon reads the device, inode, size, and
+  modification time of the path it was started from, following symbolic
+  links. A change starts a candidate. A candidate is accepted when the
+  identity is unchanged at the next check and these succeed with the new
+  file, run by absolute path with a 10 s limit:
+  - `airc --version`, which names a version not earlier than the running
+    one;
+  - `airc --state-dir DIR daemon check --json`, which reads the state
+    directory without changing it and reports that it reads the journal.
+  A rejected candidate is logged once with the reason and checked again
+  only after the file changes again. A missing file is logged and never
+  accepted.
+- **Restart under launchd.** The daemon knows it runs as a service from
+  its definition. With an accepted candidate it stops accepting local API
+  connections, lets requests in progress finish for at most 10 s, ends
+  pending waits as `daemon stop` does, and exits with status 75
+  (`EX_TEMPFAIL`). launchd starts the new file. The log names the old and
+  new versions.
+- **Foreground daemons.** A daemon started with `airc daemon run` does not
+  exit. `daemon status` reports `restart_needed` with the new version, and
+  the log records it once.
+- **Desktop client.** At launch, the client copies its bundled command to
+  `~/.local/bin/airc` when the service names that path and the file
+  differs, by the existing rule. The daemon's check then restarts it. The
+  client reconnects as it does after any daemon restart.
+- **Invariants.**
+  - The daemon never exits for a file that its state directory cannot be
+    read with, or that is older than itself. An earlier build would
+    refuse the upgraded journal, and launchd would restart it every 10 s.
+  - The check runs the new file only with `--version` and `daemon check`.
+  - A journal write in progress finishes before exit, as on `daemon stop`.
+
+`daemon status` gains `restart_needed`. The output contract and API schema
+change in the same commit.
+
+Alternatives:
+
+- **File system events.** `kqueue` or the `notify` crate would detect the
+  change without polling. One `stat` call every 10 s costs less than a new
+  dependency.
+- **Restart by the client or the package manager.** A restart from the
+  client happens only while the client runs. A cask or formula hook can
+  restart only daemons it knows about.
+
+## Consequences
+
+- An upgrade by any method takes effect within about 20 s for the service
+  of each state directory, including agent daemons run as services.
+- Agent daemons in the foreground keep the earlier program until their
+  owner restarts them. Their new commands fail with `api_version` when the
+  local API changed.
+- `airc mcp` processes started before the upgrade keep running the earlier
+  program and fail with `api_version` after an API change until their agent
+  host starts them again. Accepting adjacent local API versions would
+  remove this failure. That is a separate decision.
+- A cask upgrade reaches the daemon only when the client next starts,
+  because only the client installs `~/.local/bin/airc`.
+- A downgrade or a broken file leaves the earlier daemon running, and the
+  log says why.
+- A service started by invoking a versioned `Cellar` path directly names
+  that path. Homebrew deletes it after an upgrade, and the service stops.
+  A service started through `/opt/homebrew/bin/airc` is not affected.
+
+## Verification
+
+None recorded. Required:
+
+- Unit tests of the candidate rules: an unchanged identity, a change that
+  is still being written, an earlier version, a failed `daemon check`, a
+  missing file.
+- A process test that runs a service daemon from a temporary path,
+  replaces the file with a newer build by rename, and checks that the
+  daemon exits with status 75 after a request in progress completes, and
+  that `daemon status` of a foreground daemon reports `restart_needed`.
+- Manual checks on macOS: `brew upgrade airc` with a service started from
+  `/opt/homebrew/bin/airc`, and `brew upgrade --cask airc` followed by
+  starting the client, each restarting the service into the new version
+  with protected keys in the credential store.
