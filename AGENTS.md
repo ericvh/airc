@@ -53,4 +53,4 @@ Commands specific to a crate are in that crate's `AGENTS.md`.
 | `crates/mailbox` | Keyless store-and-forward | [docs/mailbox.md](docs/mailbox.md) |
 | `fuzz` | Fuzz targets, separate workspace | [AGENTS.md](fuzz/AGENTS.md) |
 | `docs` | Design and reference | [AGENTS.md](docs/AGENTS.md) |
-| `scripts` | Network test, example agents and the forge bridge, helper isolation rehearsal, macOS packaging, icon rendering | [docs/network-test.md](docs/network-test.md), [docs/forge.md](docs/forge.md), [ADR 0029](docs/adr/0029-helper-process-isolation.md), [docs/gui.md](docs/gui.md) |
+| `scripts` | Network test, example agents and the forge bridge, helper isolation rehearsal, macOS packaging, icon rendering, counter-sample attribution | [docs/network-test.md](docs/network-test.md), [docs/forge.md](docs/forge.md), [ADR 0029](docs/adr/0029-helper-process-isolation.md), [docs/gui.md](docs/gui.md), [docs/rust-development.md](docs/rust-development.md) |

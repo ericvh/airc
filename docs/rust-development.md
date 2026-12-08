@@ -204,8 +204,16 @@ Counters' --recording-options FILE` takes the options that
 configuration, and an event from the processor's database in
 `/usr/share/kpep`, such as `L1D_CACHE_MISS_LD_NONSPEC`. On the M1 Pro its
 samples name the thread and event but carry no call stacks, even in
-developer mode, and are throttled below a threshold of about 50,000 events,
-so totals come from counting runs. A Time Machine backup or other system
+developer mode, and are throttled below a threshold of about 50,000 events.
+Recorded with `--instrument 'Time Profiler'`, they are attributed to code by
+[`scripts/attribute-pmi.py`](../scripts/attribute-pmi.py), which gives each
+one the stack of the nearest time sample on its thread and reports each
+frame's share of the events against its share of the time.
+
+At revision `fc4e97d`, L1D load misses on the delivery and catch-up
+benchmark follow time: verification and ingest have 0.86–0.93 times their
+share of the time. Signing has 1.4–1.7 times, from the Ed25519 base-point
+table, and reading 2.3–3.5 times, at under 1% of the time. A Time Machine backup or other system
 activity shares the cores during a run: repeat each measurement and compare
 runs made in the same conditions.
 Build with
