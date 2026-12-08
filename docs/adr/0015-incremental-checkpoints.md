@@ -84,7 +84,8 @@ history: at 20,000 messages, compressing and writing the state took 68%
 of the benchmark's cycles. A checkpoint is now due once the tail holds the
 larger of 256 records and one sixteenth of the entries held. The rewrite
 then costs about the same per record however long the history, and the
-tail stays below one sixteenth of the history plus 256 records.
+tail stays shorter than the larger of 256 records and one sixteenth of
+the entries held.
 
 Release build, Apple M1 Pro, two runs per figure at revision `c5a6910`
 with the change applied; startup is split into restoring the checkpoint

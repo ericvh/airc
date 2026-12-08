@@ -170,20 +170,20 @@ Their measurements are recorded with the change that motivated them.
 
 | Workload | Command | Record |
 |---|---|---|
-| Journal growth, checkpoints, open time | `AIRC_JOURNAL_MESSAGES=20000 cargo test --release -p airc-daemon --lib benchmark_journal_growth -- --ignored --nocapture` | [ADR 0015](adr/0015-incremental-checkpoints.md) |
+| Journal growth, checkpoints, open time, restore and replay | `AIRC_JOURNAL_MESSAGES=20000 cargo test --release -p airc-daemon --lib benchmark_journal_growth -- --ignored --nocapture` | [ADR 0015](adr/0015-incremental-checkpoints.md) |
 | Addressed waits | `cargo test --release -p airc-daemon --lib benchmark_addressed_waits -- --ignored --nocapture` | [ADR 0020](adr/0020-addressed-waits.md) |
 | Live delivery, catch-up sync, unread counts | `AIRC_SYNC_MESSAGES=8000 cargo test --release -p airc-node --test sim benchmark_delivery -- --ignored --nocapture` | Commit history of `crates/node/tests/sim/benchmark.rs` |
 | Timeline rendering | `cargo test --release -p airc-gui --no-default-features profile_timeline -- --ignored --nocapture` | [Rendering](gui.md#rendering) |
 | Image previews | `cargo test --release -p airc-gui profile_image_previews -- --ignored --nocapture` | [Rendering](gui.md#rendering) |
 
-Peak memory at revision `aa365a5` (release build, Apple M1 Pro, macOS 27;
-`/usr/bin/time -l` for peak resident memory, `heap PID` for a running
-daemon). Each figure includes the harness. Three runs of each benchmark
-differ by less than 1%:
+Peak memory at revision `aa365a5` unless a row names another (release
+build, Apple M1 Pro, macOS 27; `/usr/bin/time -l` for peak resident
+memory, `heap PID` for a running daemon). Each figure includes the
+harness. Repeated runs of each benchmark differ by less than 5%:
 
 | Workload | Peak resident memory |
 |---|---|
-| Journal benchmark, 5,000 messages | 40 MB |
+| Journal benchmark, 5,000 / 20,000 messages, then a restore (`2e6434d`) | 57 / 210 MB |
 | Delivery and catch-up, four replicas, 2,000 / 8,000 messages (the harness keeps every datagram) | 64 / 217 MB |
 | Daemon holding 5,000 messages | 22 MB of heap in 46,000 allocations; 34 MB physical footprint |
 | Idle daemon, empty / 5,000 messages | 18 / 45 MB resident; under 0.3% of a core |

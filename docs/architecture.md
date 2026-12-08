@@ -40,7 +40,7 @@ airc-daemon ┼── airc-gui   (egui)
 
 | Crate | Contents | State |
 |---|---|---|
-| `airc-crypto` | Suite trait, registry, entropy, classic suite `0x0001`, post-quantum suite `0x0002`, and the private hybrid test suite `0xFF01` behind `hybrid-preview` | Implemented |
+| `airc-crypto` | Suite trait, registry, entropy, key and digest types with their byte-string encoding, classic suite `0x0001`, post-quantum suite `0x0002`, and the private hybrid test suite `0xFF01` behind `hybrid-preview` | Implemented |
 | `airc-proto` | Envelope, bodies, delegations, key wraps and sealed bodies, canonical encoding, stateless validation | Implemented |
 | `airc-net` | Endpoint and datagram types, deterministic in-memory network, iroh transport, local and DNS address lookup | Implemented |
 | `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, arbiter and quorum contracts, votes, sub-channels, owner histories, cutovers, hooks to save and restore state | Implemented in memory; the daemon persists it |

@@ -36,9 +36,11 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 
 - On start the daemon restores the latest checkpoint and replays its tail
   into the node. Replaying in the stored order reproduces the replicas, the
-  known forks, and the read positions. Replay takes about 90 µs per record
-  on a 2024 laptop (20 000 records in 1.8 s). When checkpoints are written
-  and compacted is described in [Checkpoints](mailbox.md#checkpoints).
+  known forks, and the read positions. Replay takes about 49 µs per record
+  on an Apple M1 Pro, and the tail stays shorter than the larger of
+  256 records and one sixteenth of the entries held. When checkpoints are written and compacted is
+  described in [Checkpoints](mailbox.md#checkpoints).
+  [Measurements](adr/0015-incremental-checkpoints.md#checkpoint-interval)
 - Journal 21 added verified contact histories and replica checkpoint 5.
   Journal 23 added migration pins and vote locks in checkpoint version 6.
   Journal 24 added locks for first-policy approvals in checkpoint version 7.
