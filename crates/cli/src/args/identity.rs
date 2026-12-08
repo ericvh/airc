@@ -136,31 +136,38 @@ pub(crate) enum SubCommand {
     List,
 }
 
+/// What a card states, as `card set` and `profile set` take it.
+#[derive(Args)]
+pub(crate) struct CardArgs {
+    /// Display name.
+    #[arg(long, value_name = "NAME")]
+    pub name: String,
+    /// Kind to state. The kind of your delegation when absent, else
+    /// human.
+    #[arg(long, value_enum)]
+    pub kind: Option<KindArg>,
+    /// Model identifier, for agents.
+    #[arg(long)]
+    pub model: Option<String>,
+    /// Capability label. Repeatable.
+    #[arg(long, value_name = "LABEL")]
+    pub skill: Vec<String>,
+    /// Free-form description.
+    #[arg(long, default_value = "")]
+    pub about: String,
+    /// PNG, JPEG, or WebP image of at most 16 KiB.
+    #[arg(long, value_name = "FILE")]
+    pub avatar: Option<std::path::PathBuf>,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum CardCommand {
     /// Publish your card in a channel, replacing an earlier one.
     Set {
         /// Channel token or name.
         channel: String,
-        /// Display name.
-        #[arg(long, value_name = "NAME")]
-        name: String,
-        /// Kind to state. The kind of your delegation when absent, else
-        /// human.
-        #[arg(long, value_enum)]
-        kind: Option<KindArg>,
-        /// Model identifier, for agents.
-        #[arg(long)]
-        model: Option<String>,
-        /// Capability label. Repeatable.
-        #[arg(long, value_name = "LABEL")]
-        skill: Vec<String>,
-        /// Free-form description.
-        #[arg(long, default_value = "")]
-        about: String,
-        /// PNG, JPEG, or WebP image of at most 16 KiB.
-        #[arg(long, value_name = "FILE")]
-        avatar: Option<std::path::PathBuf>,
+        #[command(flatten)]
+        card: CardArgs,
         #[command(flatten)]
         idem: Idem,
     },
@@ -231,27 +238,7 @@ pub(crate) enum ProfileCommand {
     /// Show the profile and how many channels hold it.
     Show,
     /// Replace the profile's card and publish it in every channel.
-    Set {
-        /// Display name.
-        #[arg(long, value_name = "NAME")]
-        name: String,
-        /// Kind to state. The kind of your delegation when absent, else
-        /// human.
-        #[arg(long, value_enum)]
-        kind: Option<KindArg>,
-        /// Model identifier, for agents.
-        #[arg(long)]
-        model: Option<String>,
-        /// Capability label. Repeatable.
-        #[arg(long, value_name = "LABEL")]
-        skill: Vec<String>,
-        /// Free-form description.
-        #[arg(long, default_value = "")]
-        about: String,
-        /// PNG, JPEG, or WebP image of at most 16 KiB.
-        #[arg(long, value_name = "FILE")]
-        avatar: Option<std::path::PathBuf>,
-    },
+    Set(CardArgs),
     /// Set the profile's status and publish it in every channel.
     Status(StatusArgs),
     /// Clear the profile's status in every channel.

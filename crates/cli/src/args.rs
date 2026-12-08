@@ -22,8 +22,8 @@ pub(crate) use coordination::{
     ThresholdArg, VoteCommand,
 };
 pub(crate) use identity::{
-    CardCommand, IdentityCommand, KindArg, ProfileCommand, StatusArgs, StatusCommand, SubCommand,
-    SuiteArg,
+    CardArgs, CardCommand, IdentityCommand, KindArg, ProfileCommand, StatusArgs, StatusCommand,
+    SubCommand, SuiteArg,
 };
 pub(crate) use runtime::{
     DaemonCommand, DaemonRunArgs, MailboxCommand, PeerCommand, RunArgs, ServiceCommand,

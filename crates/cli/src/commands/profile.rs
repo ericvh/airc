@@ -9,7 +9,7 @@ use airc_proto::limits::MAX_AVATAR_BYTES;
 use serde_json::{Value, json};
 
 use super::Session;
-use crate::args::{CardCommand, ProfileCommand, StatusArgs, StatusCommand};
+use crate::args::{CardArgs, CardCommand, ProfileCommand, StatusArgs, StatusCommand};
 use crate::files;
 use crate::output::{
     Failure, Output, failure, field, label, list, list_field, now_ms, optional, optional_num,
@@ -229,22 +229,8 @@ fn profile_output(value: Value) -> Result<Output, Failure> {
 pub(super) fn profile(command: ProfileCommand, session: &Session) -> Result<Output, Failure> {
     let request = match command {
         ProfileCommand::Show => Request::ProfileGet,
-        ProfileCommand::Set {
-            name,
-            kind,
-            model,
-            skill,
-            about,
-            avatar,
-        } => Request::ProfileSet {
-            card: api::ProfileCard {
-                display_name: name,
-                kind: kind.map(Into::into),
-                model,
-                skills: skill,
-                about,
-                avatar: avatar.as_deref().map(read_avatar).transpose()?,
-            },
+        ProfileCommand::Set(card) => Request::ProfileSet {
+            card: profile_card(card)?,
         },
         ProfileCommand::Status(status) => {
             let status = status_in(status);
@@ -302,26 +288,31 @@ pub(super) fn card(command: CardCommand, session: &Session) -> Result<Output, Fa
     match command {
         CardCommand::Set {
             channel,
-            name,
-            kind,
-            model,
-            skill,
-            about,
-            avatar,
+            card,
             idem,
-        } => written(
-            "Published the card with",
-            session.call(Request::CardSet {
-                channel,
-                display_name: name,
-                kind: kind.map(Into::into),
+        } => {
+            let api::ProfileCard {
+                display_name,
+                kind,
                 model,
-                skills: skill,
+                skills,
                 about,
-                avatar: avatar.as_deref().map(read_avatar).transpose()?,
-                idem: idem.idem,
-            })?,
-        ),
+                avatar,
+            } = profile_card(card)?;
+            written(
+                "Published the card with",
+                session.call(Request::CardSet {
+                    channel,
+                    display_name,
+                    kind,
+                    model,
+                    skills,
+                    about,
+                    avatar,
+                    idem: idem.idem,
+                })?,
+            )
+        }
         CardCommand::Avatar {
             channel,
             identity,
@@ -346,4 +337,16 @@ pub(super) fn card(command: CardCommand, session: &Session) -> Result<Output, Fa
             })
         }
     }
+}
+
+/// The card `card` states, its avatar read from its file.
+fn profile_card(card: CardArgs) -> Result<api::ProfileCard, Failure> {
+    Ok(api::ProfileCard {
+        display_name: card.name,
+        kind: card.kind.map(Into::into),
+        model: card.model,
+        skills: card.skill,
+        about: card.about,
+        avatar: card.avatar.as_deref().map(read_avatar).transpose()?,
+    })
 }
