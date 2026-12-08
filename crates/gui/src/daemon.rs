@@ -109,6 +109,9 @@ pub(crate) enum Watch {
     Thread(ThreadKey),
     Detail(String, Detail),
     Activity(Filter),
+    /// The unread Activity that notifications are raised from. Read while
+    /// the window is hidden too.
+    Alerts,
     /// The messages saved for later.
     Later,
     /// The profile of a participant.
@@ -124,6 +127,7 @@ pub(crate) enum Slot {
     Thread,
     Detail,
     Activity,
+    Alerts,
     Later,
     Person,
 }
@@ -192,6 +196,8 @@ pub(crate) enum Event {
     Date(u64, Stream, Result<Option<String>, Error>),
     Patch(u64, Result<std::sync::Arc<crate::patch::Diff>, String>),
     Activity(Filter, Result<api::ActivityPage, Error>),
+    /// The answer of [`Watch::Alerts`].
+    Alerts(Result<api::ActivityPage, Error>),
     Later(Result<api::LaterList, Error>),
     Person(String, Result<Box<person::Profile>, Error>),
     ActivityRead(String, Result<api::ActivityRead, Error>),
@@ -409,6 +415,7 @@ enum Answer {
     Thread(Box<api::ThreadPage>),
     Detail(Details),
     Activity(api::ActivityPage),
+    Alerts(api::ActivityPage),
     Later(api::LaterList),
     Person(Box<person::Profile>),
 }
@@ -431,6 +438,13 @@ impl Watch {
                 }
                 Self::Detail(channel, detail) => Answer::Detail(details(client, channel, *detail)?),
                 Self::Activity(filter) => Answer::Activity(client.call_as(&filter.request())?),
+                Self::Alerts => Answer::Alerts(client.call_as(&Request::ActivityList {
+                    kind: None,
+                    unread_only: true,
+                    query: None,
+                    before: None,
+                    limit: Some(crate::notify::PAGE),
+                })?),
                 Self::Later => {
                     Answer::Later(client.call_as(&Request::MessageLater { limit: Some(100) })?)
                 }
@@ -456,6 +470,7 @@ impl Watch {
             Self::Thread(key) => Event::Thread(key.clone(), take!(Thread)),
             Self::Detail(channel, detail) => Event::Detail(channel.clone(), *detail, take!(Detail)),
             Self::Activity(filter) => Event::Activity(filter.clone(), take!(Activity)),
+            Self::Alerts => Event::Alerts(take!(Alerts)),
             Self::Later => Event::Later(take!(Later)),
             Self::Person(identity) => Event::Person(identity.clone(), take!(Person)),
         }
@@ -473,6 +488,14 @@ struct Watched {
     delivered: bool,
 }
 
+impl Watched {
+    /// Whether the watch is read now: notifications are raised from a
+    /// hidden window too, the views it shows are not.
+    fn read_while(&self, visible: bool) -> bool {
+        visible || self.watch == Watch::Alerts
+    }
+}
+
 /// Makes every watch due now.
 fn mark_due(watches: &mut BTreeMap<Slot, Watched>) {
     let now = Instant::now();
@@ -488,11 +511,12 @@ fn read_due(
     watches: &mut BTreeMap<Slot, Watched>,
     connection: &mut Connection,
     results: &Sender<Event>,
+    visible: bool,
 ) -> bool {
     let now = Instant::now();
     let due: Vec<Slot> = watches
         .iter()
-        .filter(|(_, watched)| watched.due <= now)
+        .filter(|(_, watched)| watched.due <= now && watched.read_while(visible))
         .map(|(slot, _)| *slot)
         .collect();
     let mut changed = false;
@@ -505,7 +529,10 @@ fn read_due(
     }
     if changed {
         for (slot, watched) in watches.iter_mut() {
-            if !due.contains(slot) && read_one(watched, connection, results).is_none() {
+            if !due.contains(slot)
+                && watched.read_while(visible)
+                && read_one(watched, connection, results).is_none()
+            {
                 return false;
             }
         }
@@ -547,9 +574,9 @@ fn serve(
     loop {
         let next = watches
             .values()
+            .filter(|watched| watched.read_while(visible))
             .map(|watched| watched.due)
-            .min()
-            .filter(|_| visible);
+            .min();
         let received = match next {
             Some(due) => jobs.recv_timeout(due.saturating_duration_since(Instant::now())),
             None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -610,7 +637,7 @@ fn serve(
             }
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if visible && !read_due(&mut watches, &mut connection, results) {
+        if !read_due(&mut watches, &mut connection, results, visible) {
             return;
         }
         if watches.values().any(|watched| watched.delivered) {

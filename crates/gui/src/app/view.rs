@@ -812,6 +812,26 @@ impl Chat {
                                             }
                                             ui.separator();
                                         }
+                                        let muted = self.muted(stream);
+                                        if muted && !self.app.muted.lists(stream) {
+                                            ui.add_enabled(
+                                                false,
+                                                egui::Button::new("Muted with its channel"),
+                                            );
+                                        } else if ui
+                                            .button(if muted {
+                                                "Unmute notifications"
+                                            } else {
+                                                "Mute notifications"
+                                            })
+                                            .clicked()
+                                        {
+                                            actions.push(Action::Navigation(NavAction::Mute(
+                                                stream.clone(),
+                                                !muted,
+                                            )));
+                                            ui.close();
+                                        }
                                         if ui.button("Request channel keys…").clicked() {
                                             actions.push(Action::Dialog(Content::RequestKeys {
                                                 channel: stream.channel.clone(),

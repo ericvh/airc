@@ -1,11 +1,13 @@
 //! `gui.yaml`: what the desktop client keeps between runs.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use airc_daemon::settings::{self, Upgrade};
 use airc_daemon::state::{Error, Paths};
 use serde::{Deserialize, Serialize};
 
+use crate::daemon::Stream;
 use crate::preferences::Preferences;
 use crate::typography::Typography;
 
@@ -27,6 +29,63 @@ pub struct Settings {
     /// Named SSH endpoints and their pinned AiRC identities.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ssh_connections: Vec<crate::SshProfile>,
+    /// Conversations that raise no desktop notification.
+    #[serde(skip_serializing_if = "Muted::is_empty")]
+    pub muted: Muted,
+}
+
+/// Conversations that raise no notification, kept in `gui.yaml`. A muted
+/// channel mutes its sub-channels too. Unread counts are unchanged.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Muted(BTreeSet<MutedStream>);
+
+/// One muted channel, or one muted sub-channel of a channel.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MutedStream {
+    /// Channel token.
+    pub channel: String,
+    /// Sub-channel announcement token; absent for the channel itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+}
+
+impl Muted {
+    /// Whether nothing is muted.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether `stream` is muted itself, or through its channel.
+    pub(crate) fn mutes(&self, stream: &Stream) -> bool {
+        self.lists(stream)
+            || (stream.sub.is_some() && self.lists(&Stream::main(stream.channel.clone())))
+    }
+
+    /// Whether `stream` itself is on the list. A sub-channel of a muted
+    /// channel is muted without being listed.
+    pub(crate) fn lists(&self, stream: &Stream) -> bool {
+        self.0.contains(&MutedStream::of(stream))
+    }
+
+    /// Adds `stream` to the list, or takes it off.
+    pub(crate) fn set(&mut self, stream: &Stream, muted: bool) {
+        if muted {
+            self.0.insert(MutedStream::of(stream));
+        } else {
+            self.0.remove(&MutedStream::of(stream));
+        }
+    }
+}
+
+impl MutedStream {
+    fn of(stream: &Stream) -> Self {
+        Self {
+            channel: stream.channel.clone(),
+            sub: stream.sub.clone(),
+        }
+    }
 }
 
 /// The version a file states. [`Settings::VERSION`] by default.
@@ -93,10 +152,10 @@ impl Window {
 
 impl Settings {
     /// Version of `gui.yaml`.
-    pub const VERSION: u32 = 6;
+    pub const VERSION: u32 = 7;
 
     /// One step per earlier version, from 1 on. Each addition has a default.
-    const UPGRADES: &[Upgrade] = &[|_| {}, |_| {}, |_| {}, |_| {}, |_| {}];
+    const UPGRADES: &[Upgrade] = &[|_| {}, |_| {}, |_| {}, |_| {}, |_| {}, |_| {}];
 
     /// Reads `gui.yaml` without changing it. An absent file gives the defaults.
     pub fn load(paths: &Paths) -> Result<Self, Error> {
@@ -153,9 +212,42 @@ mod tests {
         settings.save(&paths).unwrap();
         assert_eq!(
             std::fs::read_to_string(paths.gui_settings()).unwrap(),
-            "version: 6\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n"
+            "version: 7\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n"
         );
         assert_eq!(Settings::load(&paths).unwrap(), settings);
+    }
+
+    #[test]
+    fn mutes_and_do_not_disturb_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let mut settings = Settings::default();
+        settings.preferences.do_not_disturb = true;
+        settings.muted.set(&Stream::main("ch:a".to_owned()), true);
+        settings.muted.set(
+            &Stream {
+                channel: "ch:b".to_owned(),
+                sub: Some("sub:x".to_owned()),
+            },
+            true,
+        );
+        settings.save(&paths).unwrap();
+        let text = std::fs::read_to_string(paths.gui_settings()).unwrap();
+        assert!(text.contains("  do_not_disturb: true\n"), "{text}");
+        assert!(
+            text.ends_with("muted:\n- channel: ch:a\n- channel: ch:b\n  sub: sub:x\n"),
+            "{text}"
+        );
+        assert_eq!(Settings::load(&paths).unwrap(), settings);
+        std::fs::write(
+            paths.gui_settings(),
+            "version: 7\nmuted:\n- channel: ch:a\n  mode: all\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            Settings::load(&paths),
+            Err(Error::Settings { .. })
+        ));
     }
 
     #[test]
@@ -181,12 +273,14 @@ mod tests {
         let third = "version: 3\nwindow:\n  width: 900\n  height: 700\npreferences:\n  clock: 12-hour\n  send: enter\n  pictures: false\ntypography:\n  size: 19.0\n";
         let fourth = third.replacen("version: 3", "version: 4", 1);
         let fifth = third.replacen("version: 3", "version: 5", 1);
+        let sixth = third.replacen("version: 3", "version: 6", 1);
         for (version, text, pictures) in [
             (1, first, true),
             (2, second, false),
             (3, third, false),
             (4, fourth.as_str(), false),
             (5, fifth.as_str(), false),
+            (6, sixth.as_str(), false),
         ] {
             std::fs::write(paths.gui_settings(), text).unwrap();
             let backup = paths.dir.join(format!("gui.yaml.v{version}"));
@@ -195,6 +289,8 @@ mod tests {
             assert_eq!(settings.window, Window::of([900.0, 700.0]));
             assert!(settings.daemon_directories.is_empty());
             assert!(settings.ssh_connections.is_empty());
+            assert!(settings.muted.is_empty());
+            assert!(!settings.preferences.do_not_disturb);
             assert_eq!(settings.preferences.pictures, pictures);
             assert_eq!(
                 settings.preferences.clock,
@@ -224,7 +320,7 @@ mod tests {
             assert_eq!(Settings::open(&paths).unwrap(), settings);
             assert_eq!(std::fs::read(&backup).unwrap(), text.as_bytes());
             let saved = std::fs::read_to_string(paths.gui_settings()).unwrap();
-            assert!(saved.starts_with("version: 6\n"), "{saved}");
+            assert!(saved.starts_with("version: 7\n"), "{saved}");
             assert_eq!(Settings::open(&paths).unwrap(), settings);
             assert_eq!(
                 std::fs::read_to_string(paths.gui_settings()).unwrap(),
@@ -239,7 +335,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
         let before = Settings::load(&paths).unwrap();
-        let text = "version: 7\nwindow:\n  width: 900\nlayout: wide\n";
+        let text = "version: 8\nwindow:\n  width: 900\nlayout: wide\n";
         std::fs::write(paths.gui_settings(), text).unwrap();
         for error in [
             Settings::load(&paths).unwrap_err(),
@@ -251,8 +347,8 @@ mod tests {
                 error,
                 Error::NewerVersion {
                     path,
-                    found: 7,
-                    supported: 6,
+                    found: 8,
+                    supported: 7,
                 } if path == paths.gui_settings()
             ));
         }
@@ -266,7 +362,7 @@ mod tests {
     fn a_field_update_uses_the_latest_file_and_skips_unchanged_settings() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
-        let current = "# keep this comment\r\nversion: 6\r\nwindow:\r\n  width: 900\r\ntypography:\r\n  size: .nan\r\n";
+        let current = "# keep this comment\r\nversion: 7\r\nwindow:\r\n  width: 900\r\ntypography:\r\n  size: .nan\r\n";
         std::fs::write(paths.gui_settings(), current).unwrap();
         assert_eq!(Settings::open(&paths).unwrap().window.width, 900);
         Settings::update(&paths, |settings| settings.window.width = 900).unwrap();

@@ -88,6 +88,12 @@ impl Chat {
             online.then(|| Watch::Activity(self.app.activity.watch())),
             ACTIVITY_REFRESH,
         );
+        self.alerts_poll.watch(
+            &worker.lookups,
+            Slot::Alerts,
+            online.then_some(Watch::Alerts),
+            ACTIVITY_REFRESH,
+        );
         self.later_poll.watch(
             &worker.lookups,
             Slot::Later,
@@ -482,6 +488,12 @@ impl Chat {
                         .map_or(&[][..], |workspace| workspace.channels.as_slice()),
                     &self.app.dm_labels,
                 );
+            }
+            Event::Alerts(result) => {
+                self.alerts_poll.busy = false;
+                if let Ok(page) = result {
+                    self.notify(&page);
+                }
             }
             Event::Activity(filter, result) => {
                 if filter != self.app.activity.watch() {

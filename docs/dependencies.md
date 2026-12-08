@@ -27,6 +27,9 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `winit` 0.30 and `arboard` 3.7 | `airc-gui` on macOS | Disable winit's default menu and route native Paste to egui. The direct dependencies share versions with eframe | eframe's transitive access only |
 | Lato 2.015 (font files, OFL 1.1) | `airc-gui` | Proportional text of the desktop client | The system Arial Bold and egui's Ubuntu Light |
 | `rfd` 0.18 | `airc-gui` | Native image and folder choosers, opened without blocking the event loop | Nothing; new attachment workflow |
+| `mac-usernotifications` 0.3.1 (MIT or Apache-2.0, without `blocking-wrappers`) | `airc-gui` on macOS with `native` | Desktop notifications through `UNUserNotificationCenter`, and clicks on them, without a nested run loop. See [ADR 0034](adr/0034-desktop-notifications.md) | Nothing; new notifications |
+| `futures-lite` 2 and `futures-channel` 0.3 | `airc-gui` on macOS with `native` | Drive the notifications' futures on one thread and wake it for new requests | — |
+| `notify-rust` 4.18.2 (MIT or Apache-2.0; pinned below 4.19, which needs `zbus` 6) | `airc-gui` on Linux and Windows with `native` | Freedesktop notifications over D-Bus and Windows toasts, and their default action | Nothing; new notifications |
 | `pollster` 1.0 | `airc-gui` with `native` | Wait for the chooser's future on the chooser thread | A hand-written `block_on` |
 | `plist` 1.10 | `airc-cli` on macOS, `airc-gui` | Write and read the launchd job definition; compare definitions by value | Hand-written XML and an escape that omitted quotes and accepted control characters |
 | `clap` 4 (derive) | `airc-cli` | Argument parsing, help | — (used from the start) |

@@ -149,6 +149,7 @@ impl Chat {
                 }
                 self.select(stream);
             }
+            Action::Navigation(NavAction::Mute(stream, muted)) => self.set_muted(&stream, muted),
             Action::Navigation(NavAction::Create) => self.app.open(Content::Create {
                 name: String::new(),
                 observers: String::new(),

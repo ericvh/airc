@@ -21,6 +21,7 @@ mod commands;
 mod daemon_window;
 mod drop;
 mod fixture;
+mod notify;
 use fixture::{Fixture, FixtureApi, Screen};
 
 fn wait_api(client: &FixtureApi<'_>, request: Request, field: &str) {

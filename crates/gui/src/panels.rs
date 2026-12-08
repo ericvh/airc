@@ -338,6 +338,10 @@ enum NavRow {
         depth: usize,
         direct: bool,
         archived: bool,
+        /// Raises no notification, itself or through its channel.
+        muted: bool,
+        /// Muted itself, not only through its channel.
+        listed: bool,
     },
 }
 
@@ -347,6 +351,8 @@ pub(crate) enum NavAction {
     Direct,
     Filter,
     Select(Stream),
+    /// Mutes or unmutes the notifications of a conversation.
+    Mute(Stream, bool),
 }
 
 pub(crate) fn title(channel: &api::Channel) -> String {
@@ -423,6 +429,8 @@ impl Sidebar {
                     depth: 0,
                     direct,
                     archived: false,
+                    muted: false,
+                    listed: false,
                 });
                 let mut children: HashMap<Option<&str>, Vec<&Subchannel>> = HashMap::new();
                 for sub in subs {
@@ -451,6 +459,22 @@ impl Sidebar {
                 }
             };
             self.rows.push(NavRow::Label(hint));
+        }
+    }
+
+    /// Marks the rows of muted conversations.
+    pub fn mark_muted(&mut self, muted: &crate::settings::Muted) {
+        for row in &mut self.rows {
+            if let NavRow::Stream {
+                target,
+                muted: mutes,
+                listed,
+                ..
+            } = row
+            {
+                *mutes = muted.mutes(target);
+                *listed = muted.lists(target);
+            }
         }
     }
 
@@ -527,6 +551,8 @@ impl Sidebar {
                     depth: if query.is_empty() { depth } else { 1 },
                     direct: false,
                     archived: sub.archived,
+                    muted: false,
+                    listed: false,
                 });
             }
             self.add_children(channel, children, Some(&sub.id), depth + 1, query);
@@ -585,6 +611,8 @@ impl Sidebar {
                             depth,
                             direct,
                             archived,
+                            muted,
+                            listed,
                         } => {
                             let active = selected == Some(target);
                             let count = *unread;
@@ -594,6 +622,11 @@ impl Sidebar {
                             let id = ui.make_persistent_id(("conversation", target));
                             let response = ui.interact(rect, id, Sense::click());
                             response.widget_info(|| {
+                                let title = if *muted {
+                                    format!("{title} (muted)")
+                                } else {
+                                    title.clone()
+                                };
                                 WidgetInfo::selected(Role::Button, true, active, title)
                             });
                             if active || response.hovered() || response.has_focus() {
@@ -603,7 +636,11 @@ impl Sidebar {
                                     if active { SELECTED } else { HOVER },
                                 );
                             }
-                            let color = if active || unread { TEXT } else { MUTED };
+                            let color = if active || (unread && !*muted) {
+                                TEXT
+                            } else {
+                                MUTED
+                            };
                             let x = rect.left() + 10.0 + *depth as f32 * 12.0;
                             let icon = if *archived {
                                 Icon::Lock
@@ -656,6 +693,24 @@ impl Sidebar {
                             if response.clicked() {
                                 action = Some(NavAction::Select(target.clone()));
                             }
+                            response.context_menu(|ui| {
+                                if *muted && !*listed {
+                                    ui.add_enabled(
+                                        false,
+                                        egui::Button::new("Muted with its channel"),
+                                    );
+                                } else if ui
+                                    .button(if *muted {
+                                        "Unmute notifications"
+                                    } else {
+                                        "Mute notifications"
+                                    })
+                                    .clicked()
+                                {
+                                    action = Some(NavAction::Mute(target.clone(), !*muted));
+                                    ui.close();
+                                }
+                            });
                         }
                     }
                 }

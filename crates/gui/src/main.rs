@@ -176,6 +176,7 @@ impl eframe::App for Native {
             viewport.minimized != Some(true) && viewport.occluded != Some(true)
         });
         self.chat.set_visible(visible);
+        self.chat.logic();
     }
 
     #[cfg(target_os = "macos")]

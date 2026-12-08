@@ -1,0 +1,270 @@
+//! Desktop notifications of activity that addresses this identity.
+//!
+//! The daemon decides what addresses an identity: a direct message, an
+//! explicit mention, or a reply in a watched thread (see `message wait`).
+//! The client reads the unread Activity of those kinds and decides only
+//! whether to show each new item: not under Do Not Disturb, not in a muted
+//! conversation, and not in the conversation open in a focused window.
+
+use std::collections::{HashMap, VecDeque};
+
+use airc_daemon::api::{ActivityCursor, ActivityItem, ActivityKind, ActivityPage, Channel};
+
+use crate::daemon::{Stream, Target};
+use crate::discovery::location;
+use crate::settings::Muted;
+use crate::theme::{display_name, literal};
+
+mod backend;
+
+#[cfg(test)]
+pub(crate) use backend::Recording;
+pub(crate) use backend::{Notifier, platform};
+
+/// Longest title, in characters, before it is cut with an ellipsis.
+const TITLE_CHARS: usize = 80;
+/// Longest body, in characters, before it is cut with an ellipsis.
+const BODY_CHARS: usize = 240;
+/// Most notifications shown for one answer; the rest are summed up in one.
+const BURST: usize = 3;
+/// Most shown notifications whose click can still open their target.
+const REMEMBERED: usize = 64;
+/// Unread Activity rows read for each answer, newest first.
+pub(crate) const PAGE: usize = 20;
+
+/// One notification as the system shows it: plain text, never markup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Notice {
+    /// Names the notification in a click.
+    pub id: String,
+    /// The author and where the item was written.
+    pub title: String,
+    /// The start of the item's text.
+    pub body: String,
+}
+
+/// What the window shows when an answer arrives.
+pub(crate) struct Scene<'a> {
+    /// The Do Not Disturb preference.
+    pub do_not_disturb: bool,
+    /// Muted conversations.
+    pub muted: &'a Muted,
+    /// The conversation open in the window, when the window has keyboard
+    /// focus and can be seen.
+    pub watching: Option<&'a Stream>,
+    /// Channels of the workspace, for their names.
+    pub channels: &'a [Channel],
+    /// Names of direct channels, by channel.
+    pub dms: &'a HashMap<String, String>,
+    /// Display names, by identity.
+    pub names: &'a HashMap<String, String>,
+}
+
+/// Why an item raises no notification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Quiet {
+    /// The daemon does not count it as addressing this identity.
+    Kind,
+    /// It was seen already.
+    Read,
+    /// Do Not Disturb is on.
+    DoNotDisturb,
+    /// Its conversation is muted.
+    Muted,
+    /// Its conversation is open in a focused window.
+    Watching,
+}
+
+/// Whether `item` raises a notification in `scene`.
+pub(crate) fn decide(item: &ActivityItem, scene: &Scene<'_>) -> Result<(), Quiet> {
+    if !matches!(
+        item.kind,
+        ActivityKind::Direct | ActivityKind::Mention | ActivityKind::Thread
+    ) {
+        return Err(Quiet::Kind);
+    }
+    if !item.unread {
+        return Err(Quiet::Read);
+    }
+    if scene.do_not_disturb {
+        return Err(Quiet::DoNotDisturb);
+    }
+    let stream = stream(item);
+    if scene.muted.mutes(&stream) {
+        return Err(Quiet::Muted);
+    }
+    if scene.watching == Some(&stream) {
+        return Err(Quiet::Watching);
+    }
+    Ok(())
+}
+
+fn stream(item: &ActivityItem) -> Stream {
+    Stream {
+        channel: item.target.channel.clone(),
+        sub: item.target.sub.clone(),
+    }
+}
+
+/// Order of Activity rows: earlier entries without a local arrival time
+/// come first, then local arrival, then the event token.
+fn key(cursor: &ActivityCursor) -> (bool, u64, &str) {
+    (cursor.local, cursor.timestamp_ms, &cursor.event)
+}
+
+/// The notifications of one workspace: which Activity was seen, and what
+/// each shown notification opens.
+pub(crate) struct Alerts {
+    notifier: Box<dyn Notifier>,
+    /// The newest row of the answers read so far; `None` until the first
+    /// answer, whose rows were there before the window and raise nothing.
+    newest: Option<Option<ActivityCursor>>,
+    /// Shown notifications and what a click on them opens, oldest first.
+    targets: VecDeque<(String, Target)>,
+}
+
+impl Alerts {
+    /// Alerts shown through `notifier`.
+    pub(crate) fn new(notifier: Box<dyn Notifier>) -> Self {
+        Self {
+            notifier,
+            newest: None,
+            targets: VecDeque::new(),
+        }
+    }
+
+    /// Shows the rows of `page` that arrived since the previous answer and
+    /// that `scene` lets through. The first answer only marks where new
+    /// rows start.
+    pub(crate) fn receive(&mut self, page: &ActivityPage, scene: &Scene<'_>) {
+        let newest = page
+            .items
+            .iter()
+            .map(|item| &item.cursor)
+            .max_by(|a, b| key(a).cmp(&key(b)));
+        let Some(seen) = self.newest.replace(newest.cloned()) else {
+            return;
+        };
+        if newest.is_none() {
+            // Every row was read: the next new row is newer than the last.
+            self.newest = Some(seen);
+            return;
+        }
+        if let (Some(seen), Some(newest)) = (&seen, newest)
+            && key(newest) < key(seen)
+        {
+            self.newest = Some(Some(seen.clone()));
+        }
+        let mut fresh: Vec<&ActivityItem> = page
+            .items
+            .iter()
+            .filter(|item| {
+                seen.as_ref()
+                    .is_none_or(|seen| key(&item.cursor) > key(seen))
+            })
+            .filter(|item| decide(item, scene).is_ok())
+            .collect();
+        fresh.sort_by(|a, b| key(&a.cursor).cmp(&key(&b.cursor)));
+        let more = fresh.len().saturating_sub(BURST);
+        for item in fresh.into_iter().skip(more) {
+            let notice = notice(item, scene);
+            self.remember(
+                notice.id.clone(),
+                Target {
+                    channel: item.target.channel.clone(),
+                    message: item.target.message.clone(),
+                    fetch: true,
+                    activity: Some(item.cursor.event.clone()),
+                },
+            );
+            self.notifier.show(notice);
+        }
+        if more > 0 {
+            self.notifier.show(Notice {
+                id: format!("more:{}", newest.map_or("", |at| at.event.as_str())),
+                title: "AiRC".to_owned(),
+                body: format!(
+                    "{more} more {} in Activity",
+                    if more == 1 { "item" } else { "items" }
+                ),
+            });
+        }
+    }
+
+    fn remember(&mut self, id: String, target: Target) {
+        self.targets.retain(|(known, _)| *known != id);
+        if self.targets.len() == REMEMBERED {
+            self.targets.pop_front();
+        }
+        self.targets.push_back((id, target));
+    }
+
+    /// What the notifications clicked since the last call open, oldest
+    /// click first. A click on a summary opens nothing but the window.
+    pub(crate) fn clicked(&mut self) -> (bool, Vec<Target>) {
+        let clicks = self.notifier.clicked();
+        let targets = clicks
+            .iter()
+            .filter_map(|id| {
+                self.targets
+                    .iter()
+                    .find(|(known, _)| known == id)
+                    .map(|(_, target)| target.clone())
+            })
+            .collect();
+        (!clicks.is_empty(), targets)
+    }
+
+    /// The event of the newest Activity row read so far.
+    #[cfg(test)]
+    pub(crate) fn newest(&self) -> Option<&str> {
+        self.newest.as_ref()?.as_ref().map(|at| at.event.as_str())
+    }
+
+    /// Asks the system, without waiting, for leave to show notifications.
+    pub(crate) fn authorize(&mut self) {
+        self.notifier.authorize();
+    }
+}
+
+/// The notification of `item`: who wrote it and where, and its text. Text
+/// of other participants is escaped and cut short.
+fn notice(item: &ActivityItem, scene: &Scene<'_>) -> Notice {
+    let author = item
+        .author_name
+        .as_deref()
+        .or_else(|| scene.names.get(&item.target.author).map(String::as_str));
+    let author = display_name(author, &item.target.author);
+    let sub = item
+        .target
+        .sub_path
+        .as_deref()
+        .or(item.target.sub.as_deref());
+    let place = location(scene.channels, scene.dms, &item.target.channel, sub);
+    let title = match item.kind {
+        ActivityKind::Direct => author,
+        ActivityKind::Thread => format!("{author} replied in {place}"),
+        _ => format!("{author} in {place}"),
+    };
+    Notice {
+        id: item.cursor.event.clone(),
+        title: cut(&literal(&title, false), TITLE_CHARS),
+        body: cut(&literal(&item.target.preview, false), BODY_CHARS),
+    }
+}
+
+/// `text` with runs of white space made one space, and cut to `limit`
+/// characters with an ellipsis.
+fn cut(text: &str, limit: usize) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.chars().count() <= limit {
+        return words;
+    }
+    let mut cut: String = words.chars().take(limit - 1).collect();
+    cut.truncate(cut.trim_end().len());
+    cut.push('…');
+    cut
+}
+
+#[cfg(test)]
+mod tests;

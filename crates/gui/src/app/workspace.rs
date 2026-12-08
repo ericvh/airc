@@ -449,6 +449,7 @@ impl App {
             &self.dm_labels,
             self.scope,
         );
+        self.sidebar.mark_muted(&self.muted);
     }
 
     pub(super) fn refresh_inspector(&mut self) {

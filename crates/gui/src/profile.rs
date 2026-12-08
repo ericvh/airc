@@ -621,6 +621,15 @@ fn preferences_section(ui: &mut Ui, current: &Preferences) -> Option<ProfileActi
             .toggle(ui, &mut next.pictures);
     });
     ui.add_space(10.0);
+    label(ui, "Notifications");
+    logicraft_ui::Property::settings("Do not disturb")
+        .hover("When on, no desktop notifications are shown. Unread counts and Activity are unchanged.")
+        .toggle(ui, &mut next.do_not_disturb);
+    ui.label(caption(
+        "Direct messages, mentions, and replies in watched threads raise a notification. \
+         Mute a conversation from its menu.",
+    ));
+    ui.add_space(10.0);
     // The fonts of the client hold no glyph for the Command key.
     let command = if cfg!(target_os = "macos") {
         "Cmd"

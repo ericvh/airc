@@ -25,6 +25,7 @@ mod connections;
 mod drop;
 mod events;
 mod menu;
+mod notify;
 mod view;
 mod workspace;
 
@@ -42,6 +43,11 @@ pub struct Chat {
     preferences: Preferences,
     /// Whether the window could be seen when last asked.
     visible: bool,
+    /// Whether the window had keyboard focus in its last frame.
+    focused: bool,
+    /// Desktop notifications of this workspace.
+    alerts: crate::notify::Alerts,
+    alerts_poll: Poll,
     worker: Option<Worker>,
     now: Instant,
     workspace_poll: Poll,
@@ -135,6 +141,8 @@ struct App {
     face_requests: HashMap<crate::daemon::AvatarRequest, Option<Instant>>,
     /// The profile's own avatar, by its hexadecimal bytes.
     own_face: Option<(String, egui::TextureHandle)>,
+    /// Conversations that raise no notification.
+    muted: crate::settings::Muted,
 }
 
 #[derive(Default)]
@@ -179,8 +187,11 @@ impl Chat {
         } else if let Err(error) = crate::forge::Links::install(ctx, &paths.dir) {
             app.note = Some((literal(&error, false), true));
         }
+        app.muted = settings.muted.clone();
         let preferences = settings.preferences.clone();
         preferences.clone().store(ctx);
+        let mut alerts = crate::notify::Alerts::new(crate::notify::platform(ctx));
+        alerts.authorize();
         // A state directory without an identity is set up first.
         if !cfg!(test) && remote.is_none() && !paths.keys().is_file() {
             app.daemon = Some(DaemonPane::new(ctx, &paths, &paths.dir, None));
@@ -200,6 +211,9 @@ impl Chat {
             remote,
             preferences,
             visible: true,
+            focused: true,
+            alerts,
+            alerts_poll: Poll::default(),
             worker,
             now: Instant::now(),
             workspace_poll: Poll::default(),
@@ -229,13 +243,22 @@ impl Chat {
         }
     }
 
-    /// Draws the workspace and applies completed daemon requests.
-    pub fn show(&mut self, ui: &mut Ui) {
-        let ctx = &ui.ctx().clone();
+    /// Applies completed daemon requests and clicks on notifications.
+    /// Runs before each frame and, while the window is hidden, in place of
+    /// it, so that a hidden window still raises notifications.
+    pub fn logic(&mut self) {
         self.now = Instant::now();
         while let Some(event) = self.worker.as_ref().and_then(|w| w.events.try_recv().ok()) {
             self.handle(event);
         }
+        self.notification_clicks();
+    }
+
+    /// Draws the workspace and applies completed daemon requests.
+    pub fn show(&mut self, ui: &mut Ui) {
+        let ctx = &ui.ctx().clone();
+        self.focused = ui.input(|input| input.focused);
+        self.logic();
         self.poll_ssh_connection();
         self.poll_picker();
         self.desktop_shortcut(ui);

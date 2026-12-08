@@ -1,0 +1,282 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use airc_daemon::api::{ActivityCursor, ActivityItem, ActivityKind, ActivityPage, SearchHit};
+
+use super::backend::escape_markup;
+use super::{Alerts, Notice, Notifier, Quiet, Scene, cut, decide};
+use crate::daemon::Stream;
+use crate::settings::Muted;
+
+#[derive(Clone, Default)]
+struct Shown(Arc<Mutex<(Vec<Notice>, Vec<String>)>>);
+
+impl Notifier for Shown {
+    fn show(&mut self, notice: Notice) {
+        self.0.lock().unwrap().0.push(notice);
+    }
+
+    fn clicked(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().unwrap().1)
+    }
+}
+
+impl Shown {
+    fn take(&self) -> Vec<Notice> {
+        std::mem::take(&mut self.0.lock().unwrap().0)
+    }
+}
+
+fn item(at: u64, kind: ActivityKind, channel: &str, sub: Option<&str>) -> ActivityItem {
+    ActivityItem {
+        cursor: ActivityCursor {
+            local: true,
+            timestamp_ms: at,
+            event: format!("msg:event{at}"),
+        },
+        kind,
+        target: SearchHit {
+            channel: channel.to_owned(),
+            sub: sub.map(str::to_owned),
+            sub_path: None,
+            message: format!("msg:message{at}"),
+            author: "0001:author".to_owned(),
+            timestamp_ms: at,
+            preview: format!("text {at}"),
+        },
+        owner: "0001:author".to_owned(),
+        author_name: Some("Ada".to_owned()),
+        owner_name: None,
+        avatar: None,
+        participant_kind: None,
+        unread: true,
+        reaction: None,
+    }
+}
+
+fn page(items: Vec<ActivityItem>) -> ActivityPage {
+    ActivityPage {
+        unread: items.len(),
+        items,
+        next: None,
+    }
+}
+
+struct World {
+    muted: Muted,
+    dms: HashMap<String, String>,
+    names: HashMap<String, String>,
+}
+
+impl World {
+    fn new() -> Self {
+        Self {
+            muted: Muted::default(),
+            dms: HashMap::new(),
+            names: HashMap::new(),
+        }
+    }
+
+    fn scene<'a>(&'a self, watching: Option<&'a Stream>, do_not_disturb: bool) -> Scene<'a> {
+        Scene {
+            do_not_disturb,
+            muted: &self.muted,
+            watching,
+            channels: &[],
+            dms: &self.dms,
+            names: &self.names,
+        }
+    }
+}
+
+fn stream(channel: &str, sub: Option<&str>) -> Stream {
+    Stream {
+        channel: channel.to_owned(),
+        sub: sub.map(str::to_owned),
+    }
+}
+
+#[test]
+fn only_what_addresses_this_identity_notifies() {
+    let world = World::new();
+    let scene = world.scene(None, false);
+    for kind in [
+        ActivityKind::Direct,
+        ActivityKind::Mention,
+        ActivityKind::Thread,
+    ] {
+        assert_eq!(decide(&item(1, kind, "ch:a", None), &scene), Ok(()));
+    }
+    for kind in [ActivityKind::Task, ActivityKind::Reaction] {
+        assert_eq!(
+            decide(&item(1, kind, "ch:a", None), &scene),
+            Err(Quiet::Kind)
+        );
+    }
+    let mut read = item(1, ActivityKind::Mention, "ch:a", None);
+    read.unread = false;
+    assert_eq!(decide(&read, &scene), Err(Quiet::Read));
+}
+
+#[test]
+fn do_not_disturb_mutes_and_the_watched_conversation_hold_notifications_back() {
+    let mut world = World::new();
+    let mention = |channel, sub| item(1, ActivityKind::Mention, channel, sub);
+    assert_eq!(
+        decide(&mention("ch:a", None), &world.scene(None, true)),
+        Err(Quiet::DoNotDisturb)
+    );
+
+    // A muted channel mutes its sub-channels; a muted sub-channel only
+    // itself.
+    world.muted.set(&stream("ch:a", None), true);
+    world.muted.set(&stream("ch:b", Some("sub:x")), true);
+    let scene = world.scene(None, false);
+    assert_eq!(decide(&mention("ch:a", None), &scene), Err(Quiet::Muted));
+    assert_eq!(
+        decide(&mention("ch:a", Some("sub:y")), &scene),
+        Err(Quiet::Muted)
+    );
+    assert_eq!(
+        decide(&mention("ch:b", Some("sub:x")), &scene),
+        Err(Quiet::Muted)
+    );
+    assert_eq!(decide(&mention("ch:b", None), &scene), Ok(()));
+    assert_eq!(decide(&mention("ch:b", Some("sub:z")), &scene), Ok(()));
+    assert!(world.muted.lists(&stream("ch:a", None)));
+    assert!(!world.muted.lists(&stream("ch:a", Some("sub:y"))));
+
+    // The open conversation of a focused window: its own stream only.
+    let open = stream("ch:c", None);
+    let scene = world.scene(Some(&open), false);
+    assert_eq!(decide(&mention("ch:c", None), &scene), Err(Quiet::Watching));
+    assert_eq!(decide(&mention("ch:c", Some("sub:q")), &scene), Ok(()));
+
+    world.muted.set(&stream("ch:a", None), false);
+    assert_eq!(
+        decide(&mention("ch:a", None), &world.scene(None, false)),
+        Ok(())
+    );
+}
+
+#[test]
+fn rows_present_at_the_first_answer_raise_nothing_and_each_row_raises_once() {
+    let world = World::new();
+    let shown = Shown::default();
+    let mut alerts = Alerts::new(Box::new(shown.clone()));
+    let scene = world.scene(None, false);
+
+    alerts.receive(
+        &page(vec![item(5, ActivityKind::Mention, "ch:a", None)]),
+        &scene,
+    );
+    assert!(shown.take().is_empty());
+
+    let newer = item(7, ActivityKind::Direct, "ch:d", None);
+    let older = item(5, ActivityKind::Mention, "ch:a", None);
+    alerts.receive(&page(vec![newer.clone(), older.clone()]), &scene);
+    let notices = shown.take();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].id, newer.cursor.event);
+    assert_eq!(notices[0].title, "Ada");
+    assert_eq!(notices[0].body, "text 7");
+
+    // The same rows again, and then none: nothing new.
+    alerts.receive(&page(vec![newer.clone(), older]), &scene);
+    alerts.receive(&page(Vec::new()), &scene);
+    assert!(shown.take().is_empty());
+
+    // A row newer than any seen, after every row was read.
+    alerts.receive(
+        &page(vec![item(9, ActivityKind::Thread, "ch:a", None)]),
+        &scene,
+    );
+    let notices = shown.take();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].title, "Ada replied in ch:a");
+}
+
+#[test]
+fn an_empty_first_answer_lets_every_later_row_through() {
+    let world = World::new();
+    let shown = Shown::default();
+    let mut alerts = Alerts::new(Box::new(shown.clone()));
+    let scene = world.scene(None, false);
+    alerts.receive(&page(Vec::new()), &scene);
+    alerts.receive(
+        &page(vec![item(1, ActivityKind::Mention, "ch:a", None)]),
+        &scene,
+    );
+    assert_eq!(shown.take().len(), 1);
+}
+
+#[test]
+fn a_burst_shows_the_newest_rows_and_sums_up_the_rest() {
+    let world = World::new();
+    let shown = Shown::default();
+    let mut alerts = Alerts::new(Box::new(shown.clone()));
+    let scene = world.scene(None, false);
+    alerts.receive(&page(Vec::new()), &scene);
+    let rows = (1..=6)
+        .rev()
+        .map(|at| item(at, ActivityKind::Mention, "ch:a", None))
+        .collect();
+    alerts.receive(&page(rows), &scene);
+    let notices = shown.take();
+    let bodies: Vec<&str> = notices.iter().map(|notice| notice.body.as_str()).collect();
+    assert_eq!(
+        bodies,
+        ["text 4", "text 5", "text 6", "3 more items in Activity"]
+    );
+}
+
+#[test]
+fn a_click_opens_the_row_of_its_notification() {
+    let world = World::new();
+    let shown = Shown::default();
+    let mut alerts = Alerts::new(Box::new(shown.clone()));
+    let scene = world.scene(None, false);
+    alerts.receive(&page(Vec::new()), &scene);
+    let row = item(3, ActivityKind::Thread, "ch:a", Some("sub:x"));
+    alerts.receive(&page(vec![row.clone()]), &scene);
+    assert!(!alerts.clicked().0);
+
+    shown.0.lock().unwrap().1 = vec!["unknown".to_owned(), row.cursor.event.clone()];
+    let (clicked, targets) = alerts.clicked();
+    assert!(clicked);
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].channel, "ch:a");
+    assert_eq!(targets[0].message, row.target.message);
+    assert_eq!(
+        targets[0].activity.as_deref(),
+        Some(row.cursor.event.as_str())
+    );
+}
+
+#[test]
+fn peer_text_is_escaped_flattened_and_cut() {
+    let world = World::new();
+    let shown = Shown::default();
+    let mut alerts = Alerts::new(Box::new(shown.clone()));
+    let scene = world.scene(None, false);
+    alerts.receive(&page(Vec::new()), &scene);
+    let mut row = item(1, ActivityKind::Direct, "ch:d", None);
+    row.author_name = Some("Eve\u{202e}gnp.exe\nX".to_owned());
+    row.target.preview = format!("<b>bold</b> &\n\n{}", "word ".repeat(100));
+    alerts.receive(&page(vec![row]), &scene);
+    let notice = shown.take().remove(0);
+    assert_eq!(notice.title, "Eve\u{fffd}gnp.exe X");
+    assert!(notice.body.starts_with("<b>bold</b> & word word"));
+    assert!(notice.body.ends_with('…'));
+    assert!(notice.body.chars().count() <= 240);
+    assert_eq!(
+        escape_markup("<a href=\"x\">&amp;</a>"),
+        if cfg!(windows) {
+            "<a href=\"x\">&amp;</a>".to_owned()
+        } else {
+            "&lt;a href=\"x\"&gt;&amp;amp;&lt;/a&gt;".to_owned()
+        }
+    );
+    assert_eq!(cut("a  b\tc", 10), "a b c");
+    assert_eq!(cut("abcdef", 4), "abc…");
+}

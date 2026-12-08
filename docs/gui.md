@@ -26,7 +26,7 @@ with a message on stderr; a file of another version is handled as
 the file when **Preferences** change.
 
 ```yaml
-version: 6
+version: 7
 window:
   width: 1180     # points; at least 650
   height: 780     # points; at least 480
@@ -35,6 +35,7 @@ preferences:
   send: enter     # or command-enter: Command/Ctrl+Enter sends
   pictures: true  # false shows initials and downloads no pictures
   quick_reactions: ["👀", "👍"]  # up to three distinct emoji, in toolbar order
+  do_not_disturb: false          # true shows no desktop notifications
 typography:
   font: lato          # or ubuntu, egui's own face
   size: 15.0          # message text in points, 10 to 28
@@ -50,6 +51,10 @@ ssh_connections:      # saved SSH daemons; omitted when empty
     host: me@build.example.org   # OpenSSH host alias or user@host
     socket: /home/me/.local/state/airc/daemon.sock
     identity: "0001:PUBLIC_KEY"  # pinned primary identity of the remote daemon
+muted:                # conversations that raise no notification; omitted when empty
+  - channel: ch:CHANNEL          # a channel and its sub-channels
+  - channel: ch:CHANNEL
+    sub: SUBCHANNEL              # one sub-channel, by announcement token
 ```
 
 ### Typography
@@ -80,6 +85,7 @@ The client checks `gui.yaml` before opening its window.
 | A newer version | Stops with a message naming the file and version. A running client also refuses to replace a newer file when saving. |
 | No version, or a version that is not an integer | Stops with a message on stderr. |
 
+- Version 7 added `preferences.do_not_disturb` and `muted`.
 - Version 6 added `ssh_connections`, named targets with a remote socket and pinned identity.
 - Version 5 added `daemon_directories`, the recently selected local state directories.
 - Version 4 added `preferences.quick_reactions`.
@@ -237,8 +243,9 @@ identity from the credential store. This is not verified.
     is connected.
   - **Preferences** chooses a 24- or 12-hour clock, whether Enter or
     Command/Ctrl+Enter sends, whether pictures other members publish are
-    downloaded, and up to three quick reactions (👀 and 👍 by default).
-    They are kept in `gui.yaml` and are not published.
+    downloaded, up to three quick reactions (👀 and 👍 by default), and
+    **Do not disturb** (see [Notifications](#notifications)). They are kept
+    in `gui.yaml` and are not published.
   - **Identity** copies the contact token another participant needs to
     designate an observer or open a direct message, and the identity and
     owner keys.
@@ -459,6 +466,45 @@ cursor. Older history is paged independently of the cursor. Peer text is
 shown literally and directional controls are escaped. Names and participant
 kinds are claims. The member and message detail views show the accountable
 owner and identity keys.
+
+## Notifications
+
+The client shows a desktop notification for each new unread Activity row
+that addresses this identity: a direct message, a mention, or a reply in a
+watched thread. These are what `message wait` returns; task updates and
+reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
+
+- Rows unread when the client connects raise nothing. A row raises one
+  notification, when it is first read. Of more than three new rows read at
+  once, the newest three are shown and one more notification counts the
+  rest.
+- Nothing is shown while **Do not disturb** is on in **Preferences**, for a
+  muted conversation, or for the conversation open in a window that has
+  keyboard focus. A hidden or unfocused window notifies for every
+  conversation.
+- **Mute notifications** in a conversation's menu in the sidebar (secondary
+  click), or in **Channel actions**, mutes it; **Unmute notifications**
+  takes it back. Muting a channel mutes its sub-channels, which then offer
+  no choice of their own. A muted conversation is listed in grey and still
+  counts as unread. Mutes are kept in `gui.yaml` and are not published or
+  shared with other clients of the identity.
+- The title names the author and the conversation, the body holds the start
+  of the text. Both are plain text: peer text is escaped, white space is
+  flattened, and the title is cut at 80 characters and the body at 240.
+  Nothing in them is a link. On Linux `&`, `<`, and `>` are sent as
+  entities, since a notification server may read the body as markup.
+- A click on a notification brings the window forward and opens its message
+  as a click on the Activity row does, in its thread for a reply, and marks
+  the row seen. A click on a notification left from an earlier run opens
+  the window only.
+- On macOS notifications come from `AiRC.app` through the User Notifications
+  framework, which needs the bundle's identifier; the client run outside the
+  bundle shows none. The first launch asks for leave to notify, without
+  holding up the window, and **System Settings > Notifications > AiRC**
+  changes the choice. On Linux they go to the freedesktop notification
+  service over D-Bus; on Windows they are toasts, attributed to PowerShell
+  because the client registers no application ID. Delivery on Linux and
+  Windows is not verified.
 
 ## Profiles
 
@@ -681,7 +727,8 @@ the window shows, each over one kept connection, and wake the window only
 when an answer differs from the one before. Without a change they re-read
 the workspace every 15 s and the other views every 30 s, for what changes
 with time alone. The client suspends view watches when the windowing system
-reports the window as minimised or occluded. It refreshes the views when
+reports the window as minimised or occluded, except the read of unread
+Activity that [notifications](#notifications) come from. It refreshes the views when
 the window becomes visible again.
 
 A view at the end of a stream stays at the end when entries arrive. Before it

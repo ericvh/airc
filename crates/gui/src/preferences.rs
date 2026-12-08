@@ -108,6 +108,9 @@ pub struct Preferences {
     pub pictures: bool,
     /// The reactions the toolbar of a message offers in one click.
     pub quick_reactions: QuickReactions,
+    /// Whether desktop notifications are held back. Unread counts and
+    /// Activity are unchanged.
+    pub do_not_disturb: bool,
 }
 
 impl Default for Preferences {
@@ -117,6 +120,7 @@ impl Default for Preferences {
             send: SendKey::default(),
             pictures: true,
             quick_reactions: QuickReactions::default(),
+            do_not_disturb: false,
         }
     }
 }

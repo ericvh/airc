@@ -18,6 +18,7 @@ mod identifiers;
 mod later;
 mod markdown;
 mod message;
+mod notify;
 mod panels;
 mod patch;
 mod people;
