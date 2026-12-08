@@ -8,6 +8,50 @@ use crate::{Digest, Error, Result, SuiteId, SymmetricKey};
 pub(super) const KEY_BYTES: usize = 32;
 pub(super) const NONCE_BYTES: usize = 12;
 
+/// The [`Suite`](crate::Suite) methods every suite takes from this module:
+/// BLAKE3 hashing and key derivation, and ChaCha20-Poly1305 sealing, under
+/// the implementing suite's `ID`.
+macro_rules! symmetric_methods {
+    () => {
+        fn hash(&self, parts: &[&[u8]]) -> Digest {
+            symmetric::hash(Self::ID, parts)
+        }
+
+        fn aead_key_len(&self) -> usize {
+            symmetric::KEY_BYTES
+        }
+
+        fn aead_nonce_len(&self) -> usize {
+            symmetric::NONCE_BYTES
+        }
+
+        fn seal(
+            &self,
+            key: &SymmetricKey,
+            nonce: &[u8],
+            aad: &[u8],
+            plaintext: &[u8],
+        ) -> Result<Vec<u8>> {
+            symmetric::seal(Self::ID, key, nonce, aad, plaintext)
+        }
+
+        fn open(
+            &self,
+            key: &SymmetricKey,
+            nonce: &[u8],
+            aad: &[u8],
+            ciphertext: &[u8],
+        ) -> Result<Vec<u8>> {
+            symmetric::open(Self::ID, key, nonce, aad, ciphertext)
+        }
+
+        fn derive_key(&self, context: &str, ikm: &[u8], len: usize) -> SymmetricKey {
+            symmetric::derive_key(Self::ID, context, ikm, len)
+        }
+    };
+}
+pub(super) use symmetric_methods;
+
 pub(super) fn hash(suite: SuiteId, parts: &[&[u8]]) -> Digest {
     let mut hasher = blake3::Hasher::new();
     for part in parts {

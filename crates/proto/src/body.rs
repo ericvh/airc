@@ -1,7 +1,7 @@
 use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry, SuiteId};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{check_max, encode, framed};
+use crate::encoding::{check_max, domain_hash, encode};
 use crate::{
     ChannelId, Delegation, Error, KeyUpdate, MsgId, ParticipantKind, QuorumOp, Result, Sealed,
     Signed, SubOp, TransportKind, limits,
@@ -258,10 +258,12 @@ pub struct Genesis {
 impl Genesis {
     /// Channel ID determined by this genesis.
     pub fn channel_id(&self, registry: &Registry) -> Result<ChannelId> {
-        let suite = registry.get(self.suite)?;
-        Ok(ChannelId::Group(
-            suite.hash(&[&framed(GENESIS_DOMAIN, &encode(self)?)]),
-        ))
+        Ok(ChannelId::Group(domain_hash(
+            registry,
+            self.suite,
+            GENESIS_DOMAIN,
+            &encode(self)?,
+        )?))
     }
 }
 
@@ -724,12 +726,11 @@ impl Body {
 }
 
 fn check_ref(id: &MsgId, suite: SuiteId) -> Result<()> {
-    if id.0.suite == suite {
-        Ok(())
-    } else {
-        Err(Error::Invalid("message reference uses another suite"))
-    }
+    crate::ids::check_refs([id], suite, MESSAGE_REFERENCE)
 }
+
+/// The refusal of a message reference in another suite.
+pub(crate) const MESSAGE_REFERENCE: &str = "message reference uses another suite";
 
 impl Body {
     /// Text content of the body, if it has any.

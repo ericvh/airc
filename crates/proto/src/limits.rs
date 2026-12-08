@@ -40,8 +40,9 @@ pub const MAX_SCOPE_CHANNELS: usize = 64;
 pub const MAX_MIGRATION_VOTERS: usize = 256;
 /// Maximum number of heads in a complete cutover ACL frontier.
 pub const MAX_MIGRATION_ACL_HEADS: usize = 256;
-/// Maximum digest length of a cutover link to a channel in another suite.
-pub const MAX_MIGRATION_DIGEST_BYTES: usize = 64;
+/// Maximum length of a digest that names a record or channel in another
+/// suite: a cutover, an owner record, or a successor link.
+pub const MAX_DIGEST_BYTES: usize = 64;
 /// Maximum byte length of a detached cutover certificate.
 pub const MAX_MIGRATION_CERTIFICATE_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum byte length of detached evidence for a first migration policy.
@@ -89,6 +90,15 @@ pub const MAX_SUBS: u8 = 32;
 pub const MAX_NAME_BYTES: usize = 64;
 /// Maximum concurrent holders of one token of a contract.
 pub const MAX_SLOTS: u16 = 256;
+
+/// Whether `slots`, `lease_ms`, and `margin_ms` are a valid lease: at
+/// least one slot and at most [`MAX_SLOTS`], a lease of
+/// [`MIN_LEASE_MS`] to [`MAX_LEASE_MS`], and a margin shorter than it.
+pub fn lease_in_range(slots: u16, lease_ms: u64, margin_ms: u64) -> bool {
+    (1..=MAX_SLOTS).contains(&slots)
+        && (MIN_LEASE_MS..=MAX_LEASE_MS).contains(&lease_ms)
+        && margin_ms < lease_ms
+}
 /// Shortest lease a contract may declare, in milliseconds.
 pub const MIN_LEASE_MS: u64 = 1_000;
 /// Longest lease a contract may declare, in milliseconds.

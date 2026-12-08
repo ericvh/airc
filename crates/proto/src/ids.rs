@@ -1,7 +1,7 @@
 use airc_crypto::{Digest, PublicKey, Registry, SuiteId};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{encode, framed};
+use crate::encoding::{domain_hash, encode};
 use crate::{Error, Result};
 
 const DM_DOMAIN: &str = "airc/dm/v1";
@@ -38,10 +38,12 @@ impl ChannelId {
             return Err(Error::Invalid("direct channel needs two distinct members"));
         }
         let pair = if a < b { (a, b) } else { (b, a) };
-        let suite = registry.get(a.suite)?;
-        Ok(Self::Direct(
-            suite.hash(&[&framed(DM_DOMAIN, &encode(&pair)?)]),
-        ))
+        Ok(Self::Direct(domain_hash(
+            registry,
+            a.suite,
+            DM_DOMAIN,
+            &encode(&pair)?,
+        )?))
     }
 
     /// Suite pinned by this channel.
@@ -68,3 +70,16 @@ impl ChannelId {
 /// same logical operation. See `docs/protocol.md`, "Idempotency".
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 pub struct IdemKey(pub [u8; 16]);
+
+/// Checks that every message reference in `ids` is in `suite`, the
+/// channel's suite; `error` names the reference in the refusal.
+pub(crate) fn check_refs<'a>(
+    ids: impl IntoIterator<Item = &'a MsgId>,
+    suite: airc_crypto::SuiteId,
+    error: &'static str,
+) -> crate::Result<()> {
+    if ids.into_iter().any(|id| id.0.suite != suite) {
+        return Err(crate::Error::Invalid(error));
+    }
+    Ok(())
+}

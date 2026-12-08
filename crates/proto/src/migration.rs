@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use airc_crypto::{Digest, PublicKey, Registry, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{Detached, check_max, take, take_seq};
+use crate::encoding::{Detached, check_max, domain_hash, take, take_seq};
 use crate::owner::{OwnerId, OwnerRecordId};
 use crate::{
     ChannelId, Envelope, Error, FORWARD_VERSION, MsgId, Result, encode, limits, signing_input,
@@ -127,9 +127,12 @@ impl MigrationPolicy {
     /// Returns the ID to authenticate independently of the proposed cutover.
     pub fn id(&self, registry: &Registry) -> Result<MigrationPolicyId> {
         self.validate(registry)?;
-        let input = signing_input(POLICY_DOMAIN, &encode(self)?);
-        let suite = registry.get(self.source.suite())?;
-        Ok(MigrationPolicyId(suite.hash(&[&input])))
+        Ok(MigrationPolicyId(domain_hash(
+            registry,
+            self.source.suite(),
+            POLICY_DOMAIN,
+            &encode(self)?,
+        )?))
     }
 
     fn check_shape(&self) -> Result<()> {
@@ -473,7 +476,7 @@ fn validate_digest(digest: &Digest, registry: &Registry) -> Result<()> {
 
 fn validate_linked_commitment(digest: &Digest, registry: &Registry) -> Result<()> {
     let len = digest.bytes.len();
-    if len == 0 || len > limits::MAX_MIGRATION_DIGEST_BYTES {
+    if len == 0 || len > limits::MAX_DIGEST_BYTES {
         return Err(Error::Invalid("invalid cutover link commitment length"));
     }
     if registry.get(digest.suite).is_ok() {

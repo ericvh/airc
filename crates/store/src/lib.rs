@@ -26,6 +26,9 @@ pub const VERSION: u32 = 25;
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
 /// every database written since this version stays readable.
 pub const OLDEST: u32 = 17;
+/// The first version whose checkpoint state and tail
+/// [`read_state_and_tail`] reads: journals that store owner histories.
+pub const STATE_AND_TAIL_SINCE: u32 = 21;
 
 /// Bytes of write-ahead log kept on disk after SQLite resets it.
 const WAL_LIMIT: u64 = 1 << 20;
@@ -129,21 +132,59 @@ pub fn inspect(path: &Path) -> Result<Option<u32>, Error> {
     if !path.exists() {
         return Ok(None);
     }
-    let connection = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(sqlite)?;
+    let connection = connect(path, false).map_err(sqlite)?;
     let Some(found) = format_version(&connection).map_err(sqlite)? else {
         return Ok(None);
     };
-    if !(OLDEST..=VERSION).contains(&found) {
+    check_version(path, found, OLDEST..=VERSION)?;
+    Ok(Some(found))
+}
+
+/// Opens the database at `path` for one thread, for writing or reading only.
+fn connect(path: &Path, writable: bool) -> rusqlite::Result<Connection> {
+    let access = if writable {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    };
+    Connection::open_with_flags(path, access | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+}
+
+/// Refuses a database that SQLite's quick check finds damaged.
+fn quick_check(connection: &Connection, path: &Path) -> Result<(), Error> {
+    let detail: String = connection
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(sqlite_at(path))?;
+    if detail != "ok" {
+        return Err(Error::Damaged {
+            path: path.to_owned(),
+            detail,
+        });
+    }
+    Ok(())
+}
+
+/// Refuses a format version outside `supported`.
+fn check_version(
+    path: &Path,
+    found: u32,
+    supported: std::ops::RangeInclusive<u32>,
+) -> Result<(), Error> {
+    if !supported.contains(&found) {
         return Err(Error::Version {
             path: path.to_owned(),
             found,
         });
     }
-    Ok(Some(found))
+    Ok(())
+}
+
+/// Maps an I/O failure to [`Error::Io`] at `path`.
+fn io_at(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
+    move |source| Error::Io {
+        path: path.to_owned(),
+        source,
+    }
 }
 
 fn format_version(connection: &Connection) -> rusqlite::Result<Option<u32>> {
@@ -265,21 +306,12 @@ pub struct StateAndTail {
 /// The per-entry checkpoint rows are not loaded.
 pub fn read_state_and_tail(path: &Path) -> Result<StateAndTail, Error> {
     let sqlite = sqlite_at(path);
-    let mut connection = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(sqlite)?;
+    let mut connection = connect(path, false).map_err(sqlite)?;
     let transaction = connection.transaction().map_err(sqlite)?;
     let found = format_version(&transaction)
         .map_err(sqlite)?
         .unwrap_or_default();
-    if !(21..=VERSION).contains(&found) {
-        return Err(Error::Version {
-            path: path.to_owned(),
-            found,
-        });
-    }
+    check_version(path, found, STATE_AND_TAIL_SINCE..=VERSION)?;
     let head = read_head(&transaction, path)?;
     transaction.commit().map_err(sqlite)?;
     Ok(head)
@@ -329,20 +361,8 @@ impl Log {
     pub fn open_upgrading(path: &Path, upgrade: Upgrade<'_>) -> Result<(Self, Contents), Error> {
         let sqlite = sqlite_at(path);
         if let Some(found) = inspect(path)?.filter(|found| *found < VERSION) {
-            let mut connection = Connection::open_with_flags(
-                path,
-                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            )
-            .map_err(sqlite)?;
-            let detail: String = connection
-                .query_row("PRAGMA quick_check", [], |row| row.get(0))
-                .map_err(sqlite)?;
-            if detail != "ok" {
-                return Err(Error::Damaged {
-                    path: path.to_owned(),
-                    detail,
-                });
-            }
+            let mut connection = connect(path, true).map_err(sqlite)?;
+            quick_check(&connection, path)?;
             backup::before_upgrade(&connection, path, found)?;
             for from in found..VERSION {
                 let failed = |detail| Error::Upgrade {
@@ -372,24 +392,12 @@ impl Log {
             options.write(true).create_new(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            options.open(path).map_err(|source| Error::Io {
-                path: path.to_owned(),
-                source,
-            })?;
+            options.open(path).map_err(io_at(path))?;
         }
-        let mut connection = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(sqlite)?;
+        let mut connection = connect(path, true).map_err(sqlite)?;
         // A file that is no database fails here.
-        if let Some(found) = format_version(&connection).map_err(sqlite)?
-            && found != VERSION
-        {
-            return Err(Error::Version {
-                path: path.to_owned(),
-                found,
-            });
+        if let Some(found) = format_version(&connection).map_err(sqlite)? {
+            check_version(path, found, VERSION..=VERSION)?;
         }
         // A commit returns once the record is on the device.
         connection
@@ -413,15 +421,7 @@ impl Log {
                  PRAGMA user_version = {VERSION};"
             ))
             .map_err(sqlite)?;
-        let detail: String = connection
-            .query_row("PRAGMA quick_check", [], |row| row.get(0))
-            .map_err(sqlite)?;
-        if detail != "ok" {
-            return Err(Error::Damaged {
-                path: path.to_owned(),
-                detail,
-            });
-        }
+        quick_check(&connection, path)?;
         let transaction = connection.transaction().map_err(sqlite)?;
         let StateAndTail {
             checkpoint,
@@ -479,10 +479,7 @@ impl Log {
     ) -> Result<(), Error> {
         let path = self.path.clone();
         let sqlite = sqlite_at(&path);
-        let compressed = zstd::bulk::compress(bytes, LEVEL).map_err(|source| Error::Io {
-            path: path.clone(),
-            source,
-        })?;
+        let compressed = zstd::bulk::compress(bytes, LEVEL).map_err(io_at(&path))?;
         let transaction = self.connection.transaction().map_err(&sqlite)?;
         transaction
             .execute(

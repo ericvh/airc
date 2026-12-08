@@ -3,7 +3,7 @@
 use airc_crypto::{PublicKey, Registry, SuiteId};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{check_max, encode, framed};
+use crate::encoding::{check_max, check_name, domain_hash, encode};
 use crate::{ChannelId, Envelope, Error, MsgId, Result, Role, Signable, Signed, limits};
 
 /// Minimum acknowledgements required for a decision.
@@ -154,11 +154,12 @@ pub struct QuorumProposal {
 impl QuorumProposal {
     /// Identifier of a candidate, independent of its carrying envelope.
     pub fn id(&self, registry: &Registry) -> Result<MsgId> {
-        let suite = registry.get(self.position.contract.0.suite)?;
-        Ok(MsgId(suite.hash(&[&framed(
+        Ok(MsgId(domain_hash(
+            registry,
+            self.position.contract.0.suite,
             "airc/quorum-proposal/v1",
             &encode(self)?,
-        )])))
+        )?))
     }
 }
 
@@ -253,10 +254,7 @@ impl QuorumPosition {
 }
 
 fn references_match<'a>(ids: impl IntoIterator<Item = &'a MsgId>, suite: SuiteId) -> Result<()> {
-    if ids.into_iter().any(|id| id.0.suite != suite) {
-        return Err(Error::Invalid("quorum reference uses another suite"));
-    }
-    Ok(())
+    crate::ids::check_refs(ids, suite, "quorum reference uses another suite")
 }
 
 /// Number of detached signatures in one evidence entry.
@@ -271,14 +269,7 @@ impl QuorumOp {
                 roster,
             } => {
                 references_match([roster], suite)?;
-                if declaration.name.is_empty() {
-                    return Err(Error::Invalid("empty quorum name"));
-                }
-                check_max(
-                    "quorum name",
-                    limits::MAX_NAME_BYTES,
-                    declaration.name.len(),
-                )?;
+                check_name("quorum name", "empty quorum name", &declaration.name)?;
                 if let Electorate::Owners(owners) = &declaration.electorate {
                     check_max("electorate owners", limits::MAX_WRAPS, owners.len())?;
                     if owners.is_empty()
@@ -293,10 +284,7 @@ impl QuorumOp {
                     lease_ms,
                     margin_ms,
                 } = declaration.kind
-                    && (slots == 0
-                        || slots > limits::MAX_SLOTS
-                        || !(limits::MIN_LEASE_MS..=limits::MAX_LEASE_MS).contains(&lease_ms)
-                        || margin_ms >= lease_ms)
+                    && !limits::lease_in_range(slots, lease_ms, margin_ms)
                 {
                     return Err(Error::Invalid("invalid quorum lease parameters"));
                 }
@@ -380,8 +368,5 @@ impl QuorumOp {
 }
 
 fn validate_token(name: &str) -> Result<()> {
-    if name.is_empty() {
-        return Err(Error::Invalid("empty quorum token"));
-    }
-    check_max("quorum token", limits::MAX_NAME_BYTES, name.len())
+    check_name("quorum token", "empty quorum token", name)
 }

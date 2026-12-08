@@ -144,9 +144,7 @@ impl Signable for Envelope {
                 if self.channel.is_direct() {
                     return Err(Error::Invalid("key request in a direct channel"));
                 }
-                if delivery.as_ref().is_some_and(|id| id.0.suite != suite) {
-                    return Err(Error::Invalid("message reference uses another suite"));
-                }
+                crate::ids::check_refs(delivery, suite, crate::body::MESSAGE_REFERENCE)?;
             }
             _ => return Err(Error::Invalid("body is not sealed")),
         }
@@ -160,17 +158,16 @@ impl Signable for Envelope {
         if self.sub.is_some() && (self.channel.is_direct() || self.body.is_control()) {
             return Err(Error::Invalid("sub-channel tag outside group content"));
         }
-        if self
-            .prev
-            .iter()
-            .chain(&self.control_prev)
-            .chain(&self.parents)
-            .chain(&self.auth)
-            .chain(&self.sub)
-            .any(|id| id.0.suite != suite)
-        {
-            return Err(Error::Invalid("message reference uses another suite"));
-        }
+        crate::ids::check_refs(
+            self.prev
+                .iter()
+                .chain(&self.control_prev)
+                .chain(&self.parents)
+                .chain(&self.auth)
+                .chain(&self.sub),
+            suite,
+            crate::body::MESSAGE_REFERENCE,
+        )?;
         if self
             .prev
             .as_ref()

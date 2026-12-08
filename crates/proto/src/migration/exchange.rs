@@ -4,12 +4,16 @@
 use serde::{Deserialize, Serialize};
 
 use super::MigrationId;
-use crate::encoding::check_max;
-use crate::{ChannelId, Error, Result, decode_strict, encode, limits};
+use crate::encoding::{Family, check_max};
+use crate::{ChannelId, Error, Result, limits};
 
-const FAMILY: &[u8] = b"\0AIRC\x04";
-const VERSION: u8 = 1;
-const MAX_FRAME_BYTES: usize = limits::MIGRATION_PAGE_BYTES + 4096;
+const FRAMES: Family = Family {
+    prefix: b"\0AIRC\x04",
+    version: 1,
+    max: limits::MIGRATION_PAGE_BYTES + 4096,
+    what: "migration exchange frame",
+    unsupported: "unsupported migration exchange frame",
+};
 
 /// Offers, requests, and pages of the evidence of certified cutovers. The
 /// evidence authenticates itself against the receiver's pinned policy and
@@ -51,27 +55,18 @@ pub enum MigrationExchange {
 impl MigrationExchange {
     /// True for this frame family, including versions this build cannot open.
     pub fn recognizes(bytes: &[u8]) -> bool {
-        bytes.starts_with(FAMILY)
+        FRAMES.recognizes(bytes)
     }
 
     /// Encodes one canonical bounded frame.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         self.validate()?;
-        let mut bytes = FAMILY.to_vec();
-        bytes.push(VERSION);
-        bytes.extend(encode(self)?);
-        check_max("migration exchange frame", MAX_FRAME_BYTES, bytes.len())?;
-        Ok(bytes)
+        FRAMES.encode(self)
     }
 
     /// Opens one complete frame under the supported version and bounds.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        check_max("migration exchange frame", MAX_FRAME_BYTES, bytes.len())?;
-        let Some((&VERSION, body)) = bytes.strip_prefix(FAMILY).and_then(<[u8]>::split_first)
-        else {
-            return Err(Error::Invalid("unsupported migration exchange frame"));
-        };
-        let frame: Self = decode_strict(body)?;
+        let frame: Self = FRAMES.decode(bytes)?;
         frame.validate()?;
         Ok(frame)
     }
@@ -89,7 +84,7 @@ impl MigrationExchange {
         let digest = |id: &MigrationId| {
             check_max(
                 "migration ID digest",
-                limits::MAX_MIGRATION_DIGEST_BYTES,
+                limits::MAX_DIGEST_BYTES,
                 id.0.bytes.len(),
             )
         };
@@ -172,7 +167,7 @@ mod tests {
         ] {
             assert!(wrong.to_bytes().is_err());
             let mut raw = b"\0AIRC\x04\x01".to_vec();
-            raw.extend(encode(&wrong).unwrap());
+            raw.extend(crate::encode(&wrong).unwrap());
             assert!(MigrationExchange::from_bytes(&raw).is_err());
         }
     }

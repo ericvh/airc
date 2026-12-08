@@ -3,13 +3,16 @@
 use serde::{Deserialize, Serialize};
 
 use super::{OwnerId, OwnerRecordId};
-use crate::encoding::check_max;
-use crate::{Error, Result, decode_strict, encode, limits};
+use crate::encoding::{Family, check_max};
+use crate::{Error, Result, limits};
 
-const FAMILY: &[u8] = b"\0AIRC\x02";
-const VERSION: u8 = 1;
-const MAX_FRAME_BYTES: usize = 1024 * 1024;
-const MAX_DIGEST_BYTES: usize = 64;
+const FRAMES: Family = Family {
+    prefix: b"\0AIRC\x02",
+    version: 1,
+    max: 1024 * 1024,
+    what: "owner exchange frame",
+    unsupported: "unsupported owner exchange frame",
+};
 
 /// Request and response frames for a contact's detached owner history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,27 +64,18 @@ pub enum OwnerExchange {
 impl OwnerExchange {
     /// True for this frame family, including versions this build cannot open.
     pub fn recognizes(bytes: &[u8]) -> bool {
-        bytes.starts_with(FAMILY)
+        FRAMES.recognizes(bytes)
     }
 
     /// Encodes one canonical bounded frame.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         self.validate()?;
-        let mut bytes = FAMILY.to_vec();
-        bytes.push(VERSION);
-        bytes.extend(encode(self)?);
-        check_max("owner exchange frame", MAX_FRAME_BYTES, bytes.len())?;
-        Ok(bytes)
+        FRAMES.encode(self)
     }
 
     /// Opens one complete frame under the supported version and page limits.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        check_max("owner exchange frame", MAX_FRAME_BYTES, bytes.len())?;
-        let Some((&VERSION, body)) = bytes.strip_prefix(FAMILY).and_then(<[u8]>::split_first)
-        else {
-            return Err(Error::Invalid("unsupported owner exchange frame"));
-        };
-        let frame: Self = decode_strict(body)?;
+        let frame: Self = FRAMES.decode(bytes)?;
         frame.validate()?;
         Ok(frame)
     }
@@ -91,7 +85,11 @@ impl OwnerExchange {
             Self::List { owner, after, have } => {
                 check_max("owner prefixes", limits::MAX_OWNER_PREFIXES, have.len())?;
                 for id in have {
-                    check_max("owner ID digest", MAX_DIGEST_BYTES, id.0.bytes.len())?;
+                    check_max(
+                        "owner ID digest",
+                        limits::MAX_DIGEST_BYTES,
+                        id.0.bytes.len(),
+                    )?;
                 }
                 (owner, after.as_ref(), None, None)
             }
@@ -106,7 +104,11 @@ impl OwnerExchange {
             }
         };
         for id in [Some(&owner.0), cursor, tip, prefix].into_iter().flatten() {
-            check_max("owner ID digest", MAX_DIGEST_BYTES, id.0.bytes.len())?;
+            check_max(
+                "owner ID digest",
+                limits::MAX_DIGEST_BYTES,
+                id.0.bytes.len(),
+            )?;
         }
         if let Self::Page { last, records, .. } = self {
             check_max(
@@ -167,7 +169,7 @@ mod tests {
             };
             assert!(page.to_bytes().is_err());
             let mut raw = b"\0AIRC\x02\x01".to_vec();
-            raw.extend(encode(&page).unwrap());
+            raw.extend(crate::encode(&page).unwrap());
             assert!(OwnerExchange::from_bytes(&raw).is_err());
         }
     }

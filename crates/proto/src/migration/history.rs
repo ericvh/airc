@@ -4,8 +4,9 @@ use airc_crypto::{Digest, PublicKey, Registry};
 use serde::{Deserialize, Serialize};
 
 use super::validate_digest;
+use crate::encoding::domain_hash;
 use crate::encoding::{Detached, check_max, take, take_seq};
-use crate::{ChannelId, Error, MsgId, Result, limits, signing_input};
+use crate::{ChannelId, Error, MsgId, Result, limits};
 
 const CODEC: Detached = Detached {
     what: "migration history bytes",
@@ -85,9 +86,7 @@ impl MigrationHistory {
 
     /// Returns the source-suite digest for the proposal's history field.
     pub fn commitment(&self, registry: &Registry) -> Result<Digest> {
-        let suite = registry.get(self.source.suite())?;
-        let domain = signing_input(DOMAIN, &[]);
-        Ok(suite.hash(&[&domain, &self.to_bytes()?]))
+        domain_hash(registry, self.source.suite(), DOMAIN, &self.to_bytes()?)
     }
 
     fn validate_heads(&self, registry: &Registry) -> Result<()> {

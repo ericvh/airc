@@ -4,10 +4,8 @@ use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry};
 use serde::{Deserialize, Serialize};
 
 use super::{MigrationOwner, validate_digest};
-use crate::encoding::{Detached, check_max, take, take_seq};
-use crate::{
-    ChannelId, Error, Genesis, HistoryAccess, Observer, Result, Role, limits, signing_input,
-};
+use crate::encoding::{Detached, check_max, domain_hash, take, take_seq};
+use crate::{ChannelId, Error, Genesis, HistoryAccess, Observer, Result, Role, limits};
 
 const CODEC: Detached = Detached {
     what: "migration roster bytes",
@@ -177,9 +175,7 @@ impl MigrationRoster {
 
     /// Returns the successor-suite digest for the proposal's roster field.
     pub fn commitment(&self, registry: &Registry) -> Result<Digest> {
-        let suite = registry.get(self.successor.suite())?;
-        let domain = signing_input(DOMAIN, &[]);
-        Ok(suite.hash(&[&domain, &self.to_bytes()?]))
+        domain_hash(registry, self.successor.suite(), DOMAIN, &self.to_bytes()?)
     }
 
     fn validate(&self, registry: &Registry) -> Result<()> {

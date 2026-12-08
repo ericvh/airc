@@ -32,6 +32,30 @@ pub(crate) fn framed(domain: &str, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The `suite` hash of `payload` under `domain`: of the length-prefixed
+/// domain followed by the payload, the bytes [`framed`] builds, without
+/// copying them.
+pub(crate) fn domain_hash(
+    registry: &airc_crypto::Registry,
+    suite: airc_crypto::SuiteId,
+    domain: &str,
+    payload: &[u8],
+) -> Result<airc_crypto::Digest> {
+    let len = u8::try_from(domain.len()).expect("domain strings are shorter than 256 bytes");
+    Ok(registry
+        .get(suite)?
+        .hash(&[&[len], domain.as_bytes(), payload]))
+}
+
+/// Checks a name that must not be empty and fits [`limits::MAX_NAME_BYTES`]:
+/// `empty` is the error for an empty one.
+pub(crate) fn check_name(what: &'static str, empty: &'static str, name: &str) -> Result<()> {
+    if name.is_empty() {
+        return Err(Error::Invalid(empty));
+    }
+    check_max(what, crate::limits::MAX_NAME_BYTES, name.len())
+}
+
 /// Returns an error if `found` exceeds `max`.
 pub(crate) fn check_max(what: &'static str, max: usize, found: usize) -> Result<()> {
     if found > max {
@@ -92,6 +116,50 @@ impl Detached {
     /// Decodes a whole value: [`Detached::payload`] and [`decode_strict`].
     pub(crate) fn decode<T: Serialize + DeserializeOwned>(&self, bytes: &[u8]) -> Result<T> {
         decode_strict(self.payload(bytes)?)
+    }
+}
+
+/// A control frame family of the peer transport: a fixed prefix that the
+/// sync format cannot start with, a version byte, and the canonical
+/// encoding of one frame, bounded in size.
+pub(crate) struct Family {
+    /// The bytes every frame of the family starts with.
+    pub prefix: &'static [u8],
+    /// The version byte this build writes and reads.
+    pub version: u8,
+    /// The largest frame, prefix included.
+    pub max: usize,
+    /// What a frame is, as an oversized one names it.
+    pub what: &'static str,
+    /// The error for a frame of another family or version.
+    pub unsupported: &'static str,
+}
+
+impl Family {
+    /// True for the family, including versions this build cannot open.
+    pub(crate) fn recognizes(&self, bytes: &[u8]) -> bool {
+        bytes.starts_with(self.prefix)
+    }
+
+    /// Encodes one frame behind the prefix and version.
+    pub(crate) fn encode<T: Serialize>(&self, frame: &T) -> Result<Vec<u8>> {
+        let mut bytes = self.prefix.to_vec();
+        bytes.push(self.version);
+        bytes.extend(encode(frame)?);
+        check_max(self.what, self.max, bytes.len())?;
+        Ok(bytes)
+    }
+
+    /// Decodes one complete frame of the supported version.
+    pub(crate) fn decode<T: Serialize + DeserializeOwned>(&self, bytes: &[u8]) -> Result<T> {
+        check_max(self.what, self.max, bytes.len())?;
+        match bytes
+            .strip_prefix(self.prefix)
+            .and_then(<[u8]>::split_first)
+        {
+            Some((&version, body)) if version == self.version => decode_strict(body),
+            _ => Err(Error::Invalid(self.unsupported)),
+        }
     }
 }
 

@@ -93,10 +93,6 @@ impl Suite for PostQuantum {
         }
     }
 
-    fn hash(&self, parts: &[&[u8]]) -> Digest {
-        symmetric::hash(Self::ID, parts)
-    }
-
     fn kem_keygen(&self, entropy: &mut dyn Entropy) -> Result<(KemSecretKey, KemPublicKey)> {
         let mut seed = Zeroizing::new([0u8; 64]);
         entropy.fill(&mut *seed)?;
@@ -147,35 +143,5 @@ impl Suite for PostQuantum {
         Ok(SymmetricKey::new(Self::ID, shared.to_vec()))
     }
 
-    fn aead_key_len(&self) -> usize {
-        symmetric::KEY_BYTES
-    }
-
-    fn aead_nonce_len(&self) -> usize {
-        symmetric::NONCE_BYTES
-    }
-
-    fn seal(
-        &self,
-        key: &SymmetricKey,
-        nonce: &[u8],
-        aad: &[u8],
-        plaintext: &[u8],
-    ) -> Result<Vec<u8>> {
-        symmetric::seal(Self::ID, key, nonce, aad, plaintext)
-    }
-
-    fn open(
-        &self,
-        key: &SymmetricKey,
-        nonce: &[u8],
-        aad: &[u8],
-        ciphertext: &[u8],
-    ) -> Result<Vec<u8>> {
-        symmetric::open(Self::ID, key, nonce, aad, ciphertext)
-    }
-
-    fn derive_key(&self, context: &str, ikm: &[u8], len: usize) -> SymmetricKey {
-        symmetric::derive_key(Self::ID, context, ikm, len)
-    }
+    symmetric::symmetric_methods!();
 }

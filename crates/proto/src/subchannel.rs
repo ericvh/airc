@@ -85,13 +85,10 @@ impl SubOp {
                 [Some(sub), Some(previous)]
             }
         };
-        if references
-            .into_iter()
-            .flatten()
-            .any(|id| id.0.suite != suite)
-        {
-            return Err(Error::Invalid("sub-channel reference uses another suite"));
-        }
-        Ok(())
+        crate::ids::check_refs(
+            references.into_iter().flatten(),
+            suite,
+            "sub-channel reference uses another suite",
+        )
     }
 }

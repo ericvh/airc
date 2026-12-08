@@ -32,10 +32,7 @@ fn check_acl_subject(
 }
 
 fn check_name(what: &'static str, name: &str) -> Result<()> {
-    if name.is_empty() {
-        return Err(Error::Invalid("empty name"));
-    }
-    check_max(what, limits::MAX_NAME_BYTES, name.len())
+    crate::encoding::check_name(what, "empty name", name)
 }
 
 impl Body {
@@ -102,7 +99,7 @@ impl Body {
                 }
                 check_max(
                     "migration ID digest",
-                    limits::MAX_MIGRATION_DIGEST_BYTES,
+                    limits::MAX_DIGEST_BYTES,
                     cutover.0.bytes.len(),
                 )?;
             }
@@ -259,13 +256,14 @@ impl Body {
                         if declaration.arbiter.suite != suite {
                             return Err(Error::Invalid("arbiter uses another suite"));
                         }
-                        if declaration.slots == 0 || declaration.slots > limits::MAX_SLOTS {
+                        if !(1..=limits::MAX_SLOTS).contains(&declaration.slots) {
                             return Err(Error::Invalid("slots out of range"));
                         }
-                        if !(limits::MIN_LEASE_MS..=limits::MAX_LEASE_MS)
-                            .contains(&declaration.lease_ms)
-                            || declaration.margin_ms >= declaration.lease_ms
-                        {
+                        if !limits::lease_in_range(
+                            declaration.slots,
+                            declaration.lease_ms,
+                            declaration.margin_ms,
+                        ) {
                             return Err(Error::Invalid("lease duration or margin out of range"));
                         }
                     }

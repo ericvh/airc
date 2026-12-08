@@ -5,10 +5,10 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use tempfile::NamedTempFile;
 
-use super::{Error, backup_suffix, format_version};
+use super::{Error, backup_suffix, connect, format_version, io_at};
 
 /// Writes a consistent copy of `path` to `to`, readable by the user only.
 /// The source may be open for writing. Replaces `to` in one rename.
@@ -17,13 +17,6 @@ pub fn copy(path: &Path, to: &Path) -> Result<(), Error> {
         .persist(to)
         .map_err(|error| io_at(to)(error.error))?;
     sync_directory(to).map_err(io_at(to))
-}
-
-fn io_at(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
-    move |source| Error::Io {
-        path: path.to_owned(),
-        source,
-    }
 }
 
 fn stage_copy(path: &Path, backup: &Path) -> Result<NamedTempFile, Error> {
@@ -136,8 +129,5 @@ fn same_rows(left: &Connection, right: &Connection, sql: &str) -> rusqlite::Resu
 }
 
 fn read_only(path: &Path) -> rusqlite::Result<Connection> {
-    Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
+    connect(path, false)
 }
