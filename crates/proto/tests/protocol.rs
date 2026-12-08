@@ -387,7 +387,15 @@ fn a_locally_sealed_envelope_is_what_opening_it_gives() {
         let (signed, verified) = envelope.clone().seal_verified(&secret, &registry).unwrap();
         assert_eq!(signed, envelope.seal(&secret, &registry).unwrap());
         let opened = Envelope::open(&signed, &registry).unwrap();
-        assert_eq!((verified.id, verified.envelope), (opened.id, opened.envelope));
+        assert_eq!(
+            (&verified.id, &verified.envelope),
+            (&opened.id, &opened.envelope)
+        );
+        let peeked = signed.peek(&registry).unwrap();
+        assert_eq!(
+            (MsgId(peeked.id), peeked.value),
+            (opened.id, opened.envelope)
+        );
     }
     let (mallory, _) = key(Classic::ID, "mallory");
     let (_, author) = key(Classic::ID, "alice");

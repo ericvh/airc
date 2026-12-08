@@ -22,6 +22,8 @@ use airc_proto::{
 
 #[path = "sim/attachments.rs"]
 mod attachments;
+#[path = "sim/benchmark.rs"]
+mod benchmark;
 #[path = "sim/checkpoints.rs"]
 mod checkpoints;
 #[path = "sim/contracts.rs"]

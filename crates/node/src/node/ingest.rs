@@ -1,7 +1,7 @@
 //! Envelope ingest from the network and journal replay.
 
 use airc_net::PeerId;
-use airc_proto::{AclOp, Body, ChannelId, Envelope, Signed};
+use airc_proto::{AclOp, Body, ChannelId, Envelope, MsgId, Signed};
 
 use super::Node;
 use super::quota::QuotaAction;
@@ -18,6 +18,11 @@ impl Node {
             Arrival::Network { from, now_ms } => (EntrySource::Peer(now_ms), Some((from, now_ms))),
             Arrival::Journal(arrived_ms) => (EntrySource::Journal(arrived_ms), None),
         };
+        // A copy of an entry held with its signature changes nothing: it is
+        // recognised by its ID before the costly signature check.
+        if network.is_some() && self.holds_signed(&signed) {
+            return;
+        }
         let Ok(incoming) = Incoming::open(signed, source, &self.registry) else {
             return;
         };
@@ -107,6 +112,19 @@ impl Node {
         if network.is_some() && !ingested.accepted.is_empty() {
             self.absorb_history_around(&channel);
         }
+    }
+
+    /// Whether a replica holds the entry `signed` carries, with a signature.
+    /// The ID covers the domain and the whole payload, so an equal ID is
+    /// the same entry, which was verified when it was stored.
+    fn holds_signed(&self, signed: &Signed<Envelope>) -> bool {
+        let Ok(peeked) = signed.peek(&self.registry) else {
+            return false;
+        };
+        self.channels
+            .get(&peeked.value.channel)
+            .and_then(|replica| replica.entry(&MsgId(peeked.id)))
+            .is_some_and(|entry| entry.signed.is_some())
     }
 
     fn prepare_replay(&mut self, envelope: &Envelope) {

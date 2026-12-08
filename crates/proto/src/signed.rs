@@ -106,6 +106,18 @@ impl<T: Signable> Signed<T> {
         Ok((Self::from_parts(payload, signature), suite.hash(&[&input])))
     }
 
+    /// The value and ID that [`Signed::open`] would return, decoded without
+    /// validating the value or verifying the signature. Nothing it returns
+    /// is authenticated: use it only to recognise a payload already held,
+    /// whose ID it names exactly.
+    pub fn peek(&self, registry: &Registry) -> Result<Opened<T>> {
+        check_max("payload", T::MAX_PAYLOAD_BYTES, self.payload.len())?;
+        let value: T = decode_strict(&self.payload)?;
+        let suite = registry.get(value.signer().suite)?;
+        let id = suite.hash(&[&signing_input(T::DOMAIN, &self.payload)]);
+        Ok(Opened { value, id })
+    }
+
     /// Decodes strictly, validates, and verifies the signature.
     pub fn open(&self, registry: &Registry) -> Result<Opened<T>> {
         check_max("payload", T::MAX_PAYLOAD_BYTES, self.payload.len())?;
