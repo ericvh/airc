@@ -204,6 +204,11 @@ identity from the credential store. This is not verified.
   [trust.md](trust.md)), and **New direct message** with its contact
   token reaches it. A click on one's
   own name does nothing.
+- **Direct messages** lists each channel under the other member's display
+  name. When the channel list arrives, the window reads the card of each
+  member not yet named, from the direct channel or else from a group
+  channel both are in. A member with no card anywhere is shown by its
+  short key, and is looked up again when a direct channel is added.
 - A click on a member's avatar, above a message or in the member list, or
   **Show profile** in the member row's menu, opens the member's profile in
   the right-hand pane, in place of the thread or the channel details. One's

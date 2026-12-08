@@ -154,6 +154,38 @@ impl Chat {
             .is_some_and(|worker| worker.lookups.send(query).is_ok())
     }
 
+    /// Asks for the names of direct-channel members that no card read so
+    /// far has named, so the sidebar shows names before a channel is
+    /// opened.
+    fn ask_direct_names(&mut self) {
+        let Some(workspace) = &self.app.workspace else {
+            return;
+        };
+        let direct: Vec<_> = workspace
+            .channels
+            .iter()
+            .filter(|channel| channel.kind == "direct")
+            .filter_map(|channel| Some((channel.channel.clone(), channel.peer.clone()?)))
+            .collect();
+        let held: Vec<String> = direct.iter().map(|(channel, _)| channel.clone()).collect();
+        let (asked, asked_with) = &mut self.app.names_asked;
+        if *asked_with != held {
+            asked.clear();
+            *asked_with = held;
+        }
+        let wanted: Vec<_> = direct
+            .into_iter()
+            .filter(|(_, peer)| !self.app.known.contains_key(peer) && !asked.contains(peer))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let peers: Vec<String> = wanted.iter().map(|(_, peer)| peer.clone()).collect();
+        if self.lookup(Query::DirectNames(wanted)) {
+            self.app.names_asked.0.extend(peers);
+        }
+    }
+
     pub(super) fn handle(&mut self, event: Event) {
         match event {
             Event::Preview(key, result) => self.app.previews.complete(key, result),
@@ -189,6 +221,7 @@ impl Chat {
                             self.activity_poll.invalidate();
                         }
                         self.app.workspace = Some(workspace);
+                        self.ask_direct_names();
                         self.refresh_own_face();
                         if self.app.stream.is_none()
                             && let Some(channel) = self.app.workspace.as_ref().and_then(|w| {
@@ -372,6 +405,28 @@ impl Chat {
                 }
             }
             Event::Write(result) => self.finish_write(result),
+            Event::DirectNames(peers, result) => match result {
+                Ok(cards) => {
+                    let mut added = false;
+                    for card in cards {
+                        if let std::collections::hash_map::Entry::Vacant(entry) =
+                            self.app.known.entry(card.identity)
+                        {
+                            entry.insert(literal(&card.display_name, false));
+                            added = true;
+                        }
+                    }
+                    if added {
+                        self.app.rebuild_sidebar();
+                    }
+                }
+                // Asked again with the next channel list.
+                Err(_) => {
+                    for peer in &peers {
+                        self.app.names_asked.0.remove(peer);
+                    }
+                }
+            },
             Event::Avatar(request, face) => {
                 if let Some(face) = face {
                     self.app.face_requests.remove(&request);

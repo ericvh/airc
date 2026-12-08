@@ -984,3 +984,108 @@ fn closing_search_and_activity_cancels_only_its_own_jump() {
     screen.chat.act(Action::Finder(FinderAction::Close));
     assert!(screen.chat.app.pending_jump.is_none());
 }
+
+#[test]
+fn direct_messages_are_named_before_they_are_opened() {
+    use crate::daemon::{Query, Slot};
+
+    let fixture = Fixture::new(2);
+    let owner = fixture.state("owner");
+    let friend = fixture.state("friend");
+    let owner_api = fixture.start(&owner);
+    let friend_api = fixture.start(&friend);
+    let friend_key = Keys::public(&friend).unwrap().identity.to_string();
+    let create = |name: &str| {
+        owner_api
+            .call_as::<api::Channel>(&Request::ChannelCreate {
+                name: name.into(),
+                observers: Vec::new(),
+                max_hops: None,
+                sub_ttl_ms: None,
+                max_subs: None,
+                idem: None,
+            })
+            .unwrap()
+            .channel
+    };
+    // The friend's card reaches the owner only through this group channel.
+    let shared = create("Shared");
+    let invite: Invite = owner_api
+        .call_as(&Request::ChannelInvite {
+            channel: shared.clone(),
+            role: api::Role::Writer,
+            history: api::History::Full,
+            ttl_ms: 60_000,
+            uses: 1,
+        })
+        .unwrap();
+    friend_api
+        .call(&Request::ChannelJoin {
+            channel: loopback_ticket(&invite),
+        })
+        .unwrap();
+    friend_api
+        .call(&Request::ProfileSet {
+            card: api::ProfileCard {
+                display_name: "Eric".into(),
+                kind: None,
+                model: None,
+                skills: Vec::new(),
+                about: String::new(),
+                avatar: None,
+            },
+        })
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !owner_api
+        .call(&Request::CardList {
+            channel: shared.clone(),
+        })
+        .is_ok_and(|value| {
+            value["cards"]
+                .as_array()
+                .is_some_and(|cards| cards.iter().any(|card| card["display_name"] == "Eric"))
+        })
+    {
+        assert!(Instant::now() < deadline, "the friend's card did not sync");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let direct = owner_api
+        .call_as::<api::Channel>(&Request::ChannelDirect {
+            identity: friend_key.clone(),
+        })
+        .unwrap()
+        .channel;
+    let quiet = create("Quiet");
+
+    let mut screen = Screen::new(&owner);
+    screen.until("Connected");
+    // Forget what opening a channel taught the window, and stay in a
+    // channel that holds no card of the friend.
+    screen.chat.select(Stream::main(quiet));
+    screen.paint(Vec::new());
+    screen.chat.app.known.clear();
+    screen.chat.app.names_asked = Default::default();
+    screen.chat.app.dm_labels.clear();
+    screen.chat.app.rebuild_sidebar();
+    screen
+        .chat
+        .worker
+        .as_ref()
+        .unwrap()
+        .commands
+        .send(Query::Refresh(Slot::Workspace))
+        .unwrap();
+    screen.until("Eric");
+    assert_eq!(
+        screen.chat.app.dm_labels.get(&direct).map(String::as_str),
+        Some("Eric")
+    );
+    assert_ne!(
+        screen.chat.app.stream.as_ref().map(|s| s.channel.as_str()),
+        Some(direct.as_str())
+    );
+    for api in [&owner_api, &friend_api] {
+        api.call(&Request::Stop).unwrap();
+    }
+}

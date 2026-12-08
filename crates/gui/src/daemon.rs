@@ -162,6 +162,10 @@ pub(crate) enum Query {
     Original(crate::forward::Key),
     /// Fetches the avatar with this token from an identity's card.
     Avatar(AvatarRequest),
+    /// Reads the cards of the other members of these direct channels, by
+    /// channel and member, so the sidebar can name them before they are
+    /// opened.
+    DirectNames(Vec<(String, String)>),
     /// Reads and shrinks a picture chosen for the profile.
     PrepareAvatar(PathBuf),
 }
@@ -192,6 +196,8 @@ pub(crate) enum Event {
     Person(String, Result<Box<person::Profile>, Error>),
     ActivityRead(String, Result<api::ActivityRead, Error>),
     Original(crate::forward::Key, Result<api::Message, Error>),
+    /// The cards found for the members a [`Query::DirectNames`] named.
+    DirectNames(Vec<String>, Result<Vec<api::Card>, Error>),
     Preview(
         previews::Key,
         Result<previews::Preview, previews::ErrorKind>,
@@ -681,6 +687,10 @@ fn answer(ctx: &egui::Context, connection: &mut Connection, query: Query) -> Eve
             Event::Avatar(request, face)
         }
         Query::PrepareAvatar(path) => Event::AvatarPrepared(people::prepare(&path)),
+        Query::DirectNames(wanted) => {
+            let result = connection.call(|client| direct_cards(client, &wanted));
+            Event::DirectNames(wanted.into_iter().map(|(_, peer)| peer).collect(), result)
+        }
         Query::Patch(serial, channel, message, attachment) => {
             let result = connection.call(|client| {
                 Ok(previews::attachment_bytes(
@@ -833,6 +843,46 @@ fn workspace(client: &mut Client) -> Result<Workspace, Error> {
         channels,
         profile,
     })
+}
+
+/// The named cards of the other members of direct channels, given as
+/// channel and member. A member without a card in the direct channel is
+/// looked up in the group channels, each read at most once.
+fn direct_cards(client: &mut Client, wanted: &[(String, String)]) -> Result<Vec<api::Card>, Error> {
+    let named = |card: &api::Card| !card.display_name.trim().is_empty();
+    let mut found = Vec::new();
+    let mut missing = std::collections::BTreeSet::new();
+    for (channel, peer) in wanted {
+        match lists::cards(client, channel)?
+            .into_iter()
+            .find(|card| &card.identity == peer && named(card))
+        {
+            Some(card) => found.push(card),
+            None => {
+                missing.insert(peer.as_str());
+            }
+        }
+    }
+    if missing.is_empty() {
+        return Ok(found);
+    }
+    for held in lists::channels(client)?
+        .iter()
+        .filter(|held| held.kind == "group")
+    {
+        let Ok(cards) = lists::cards(client, &held.channel) else {
+            continue;
+        };
+        for card in cards {
+            if named(&card) && missing.remove(card.identity.as_str()) {
+                found.push(card);
+            }
+        }
+        if missing.is_empty() {
+            break;
+        }
+    }
+    Ok(found)
 }
 
 fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {

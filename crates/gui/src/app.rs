@@ -91,6 +91,10 @@ struct App {
     /// started, by identity. A direct channel publishes no names of its
     /// own: its members are shown by the names read elsewhere.
     known: HashMap<String, String>,
+    /// Members of direct channels whose names were asked for, and the
+    /// direct channels held when they were asked. A new direct channel
+    /// asks again for the members still unnamed.
+    names_asked: (std::collections::HashSet<String>, Vec<String>),
     dm_labels: HashMap<String, String>,
     group_error: Option<String>,
     details: Option<Details>,
