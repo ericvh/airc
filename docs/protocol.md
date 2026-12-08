@@ -478,7 +478,7 @@ Repeating any operation has the effect of performing it once.
 | Direct channels | The ID is derived from the member keys. Opening one is a pure computation. | stateless |
 | Membership | Membership is a function of the set of operations. Grants only raise, so applying one again changes nothing. | node |
 | Cursors | `ack` sets the cursor to the later of the current and requested positions. | node |
-| Leases | Requesting a token already held by the same author, renewing twice, and releasing twice each have the effect of doing it once. | planned, see [coordination.md](coordination.md) |
+| Leases | A grant to an identity that already holds the token is void, and a second release changes nothing. A renewal is a new request: renewing twice can extend twice, except a retry under the same `IdemKey`. | node, see [coordination.md](coordination.md) |
 
 Details:
 

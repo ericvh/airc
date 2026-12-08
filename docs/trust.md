@@ -33,7 +33,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **Metadata is not confidential.** Headers and ACL operations are unencrypted: who is a member, who writes when, and how much.
 - **No forward secrecy within an epoch**, and a wrap's correctness is known only to its recipient. See [Cryptographic limits](crypto.md#limits).
 - **KEM keys asserted by a group operator or admin require confirmation.** A node rejects local group writes when the admission records a KEM key other than its own (`wrong_key`). To open a direct channel using a group record, the node requires an entry of envelope version 17 or later signed by the member under that admission. A creator's signature on its own key also qualifies. Older signed entries stay readable. They supply no confirmation for a key asserted by another member.
-- **Sync version 8 enforces that boundary between builds.** Before confirmation, a sender can use the member's contact token to open a direct channel. Already tracked direct channels keep their keys. A modified recipient can disclose messages addressed to its own identity.
+- **Builds without confirmation cannot take part.** Confirmation came with sync version 8, and a node refuses every other sync version ([Encoding](protocol.md#encoding)). Before confirmation, a sender can use the member's contact token to open a direct channel. Already tracked direct channels keep their keys. A modified recipient can disclose messages addressed to its own identity.
 - **A reader can disclose.** Any identity that holds a key can forward what it decrypts.
 - **Observer seats are permanent.** Only the current observer can move its
   seat to a consenting successor. Ending observation takes a new channel.

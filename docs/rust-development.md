@@ -176,6 +176,19 @@ Their measurements are recorded with the change that motivated them.
 | Timeline rendering | `cargo test --release -p airc-gui --no-default-features profile_timeline -- --ignored --nocapture` | [Rendering](gui.md#rendering) |
 | Image previews | `cargo test --release -p airc-gui profile_image_previews -- --ignored --nocapture` | [Rendering](gui.md#rendering) |
 
+Peak memory at revision `aa365a5` (release build, Apple M1 Pro, macOS 27;
+`/usr/bin/time -l` for peak resident memory, `heap PID` for a running
+daemon). Each figure includes the harness:
+
+| Workload | Peak resident memory |
+|---|---|
+| Journal benchmark, 5,000 messages | 40 MB |
+| Delivery and catch-up, four replicas, 2,000 / 8,000 messages (the harness keeps every datagram) | 64 / 217 MB |
+| Daemon holding 5,000 messages | 22 MB of heap in 46,000 allocations; 34 MB physical footprint |
+| Idle daemon, empty / 5,000 messages | 18 / 45 MB resident; under 0.3% of a core |
+| Timeline profile | 30 MB |
+| Image preview profile (images up to 7979 × 2298) | 133 MB |
+
 On macOS, `samply record --save-only --unstable-presymbolicate` samples a
 test binary or a daemon started under it; `xctrace record --template 'CPU
 Counters'` collects counters per interval. `/usr/bin/time -l` reports
