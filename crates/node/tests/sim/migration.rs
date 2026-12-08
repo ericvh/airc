@@ -414,3 +414,63 @@ fn migration_group_cuts_require_every_concurrent_acl_head() {
         );
     }
 }
+
+#[test]
+fn direct_bootstrap_chooses_both_original_contacts() {
+    use airc_proto::migration::{MigrationApproval, MigrationBootstrap};
+
+    let mut world = World::new(23);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let (_, other) = world.add("unrelated author");
+    let bob_kem = world.kems[&bob].clone();
+    let (source, _) = world
+        .node(&a)
+        .dm(
+            &alice,
+            &bob,
+            Some(&bob_kem),
+            Content::text("first"),
+            idem(1),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    let policy = electorate(&world, &source, &[&alice, &bob]);
+    let wrong = electorate(&world, &source, &[&alice, &other]);
+    let wrong_id = wrong.id(&world.registry).unwrap();
+    let approvals = [(&alice, "alice"), (&bob, "bob")].map(|(anchor, name)| {
+        MigrationApproval::endorse(&source, &wrong_id, anchor, &key(name).0, &world.registry)
+            .unwrap()
+    });
+    let wrong = MigrationBootstrap::new(wrong, approvals.into()).unwrap();
+    assert!(world.node(&a).prepare_migration_bootstrap(&wrong).is_err());
+
+    let approvals = [(&a, &alice, "alice"), (&b, &bob, "bob")].map(|(peer, anchor, name)| {
+        let secret = key(name).0;
+        let replica = world.node(peer);
+        let lock = replica
+            .prepare_migration_approval(&policy, anchor, &secret)
+            .unwrap()
+            .unwrap();
+        replica.restore(lock).unwrap();
+        replica
+            .endorse_migration_bootstrap(&policy, anchor, &secret)
+            .unwrap()
+    });
+    let complete = MigrationBootstrap::new(policy, approvals.into()).unwrap();
+    for peer in [&a, &b] {
+        let replica = world.node(peer);
+        let pin = replica
+            .prepare_migration_bootstrap(&complete)
+            .unwrap()
+            .unwrap();
+        replica.restore(pin).unwrap();
+        assert!(
+            replica
+                .prepare_migration_bootstrap(&complete)
+                .unwrap()
+                .is_none()
+        );
+    }
+}

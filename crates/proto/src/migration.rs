@@ -12,7 +12,10 @@ use crate::{
     signing_input,
 };
 
+mod bootstrap;
 mod history;
+
+pub use bootstrap::{MigrationApproval, MigrationBootstrap};
 
 pub use history::{MigrationHead, MigrationHistory};
 
@@ -41,6 +44,16 @@ pub struct MigrationVoter {
 /// Commitment to a cutover electorate and fault assumption for a source channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct MigrationPolicyId(pub Digest);
+
+impl MigrationPolicyId {
+    /// Checks that a policy ID has the source suite and digest size.
+    pub fn validate_source(&self, source: &ChannelId, registry: &Registry) -> Result<()> {
+        if self.0.suite != source.suite() {
+            return Err(Error::Invalid("migration policy ID uses the wrong suite"));
+        }
+        validate_digest(&self.0, registry)
+    }
+}
 
 /// A fixed electorate. Authenticate its owner bindings and pin its ID before
 /// using it to authorize any cutover.
@@ -76,6 +89,11 @@ impl MigrationPolicy {
     /// Source channel whose electorate is fixed by this policy.
     pub fn source(&self) -> &ChannelId {
         &self.source
+    }
+
+    /// The fixed electorate in canonical owner order.
+    pub fn voters(&self) -> &[MigrationVoter] {
+        &self.voters
     }
 
     /// Whether the policy includes the given stable owner.

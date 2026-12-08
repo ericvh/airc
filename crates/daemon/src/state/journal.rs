@@ -308,7 +308,13 @@ mod tests {
     }
 
     #[test]
-    fn version_22_journal_keeps_version_5_checkpoint_and_tail() {
+    fn previous_migration_journals_keep_checkpoints_and_tail() {
+        for (version, checkpoint_version) in [(22, 5), (23, 6)] {
+            check_migration_journal_upgrade(version, checkpoint_version);
+        }
+    }
+
+    fn check_migration_journal_upgrade(version: u32, checkpoint_version: u8) {
         let (_directory, paths) = scratch("migration-journal-upgrade");
         fs::create_dir_all(&paths.dir).unwrap();
         let (mut node, me) = seeded_node(b"migration journal upgrade");
@@ -317,8 +323,12 @@ mod tests {
             .create_channel(&me, "prior channel", &[], retry_key(1), 1)
             .unwrap();
         journal.append(&node.take_stored()).unwrap();
-        let old_checkpoint = node.checkpoint_version_5().unwrap();
-        assert_eq!(old_checkpoint.state.first(), Some(&5));
+        let old_checkpoint = if checkpoint_version == 5 {
+            node.checkpoint_version_5().unwrap()
+        } else {
+            node.checkpoint_version_6().unwrap()
+        };
+        assert_eq!(old_checkpoint.state.first(), Some(&checkpoint_version));
         journal
             .write_checkpoint(&mut node, &old_checkpoint)
             .unwrap();
@@ -336,17 +346,18 @@ mod tests {
         journal.compact().unwrap();
         drop(journal);
 
-        // The v22 fixture has the same SQL layout, a genuine v5 checkpoint,
-        // and one tail record whose format is available to the v22 reader.
+        // Both old versions share the SQL layout with the current build.
+        // The checkpoint uses the selected legacy layout and the tail uses
+        // an envelope record both readers support.
         let path = paths.journal();
         let mut database = fs::read(&path).unwrap();
         assert_eq!(&database[..16], b"SQLite format 3\0");
-        database[60..64].copy_from_slice(&22u32.to_be_bytes());
+        database[60..64].copy_from_slice(&version.to_be_bytes());
         fs::write(&path, database).unwrap();
 
         let (mut restored, me) = seeded_node(b"migration journal upgrade");
         Journal::restore_owner_evidence(&paths, &mut restored).unwrap();
-        assert_eq!(airc_store::inspect(&path).unwrap(), Some(22));
+        assert_eq!(airc_store::inspect(&path).unwrap(), Some(version));
         let (mut upgraded, contents) = Journal::open(&paths).unwrap();
         let checkpoint = contents.checkpoint.unwrap();
         assert_eq!(checkpoint.state, old_checkpoint.state);
@@ -362,12 +373,15 @@ mod tests {
         upgraded.checkpoint(&mut restored).unwrap();
         drop(upgraded);
         let (_, contents) = Journal::open(&paths).unwrap();
-        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&6));
+        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&7));
         assert!(contents.records.is_empty());
-        assert_eq!(airc_store::inspect(&path).unwrap(), Some(23));
         assert_eq!(
-            airc_store::inspect(&paths.dir.join("journal.db.v22")).unwrap(),
-            Some(22)
+            airc_store::inspect(&path).unwrap(),
+            Some(airc_store::VERSION)
+        );
+        assert_eq!(
+            airc_store::inspect(&paths.dir.join(format!("journal.db.v{version}"))).unwrap(),
+            Some(version)
         );
     }
 
@@ -706,7 +720,7 @@ mod tests {
         let (_, contents) = Journal::open(&paths).unwrap();
         assert_eq!(
             contents.checkpoint.as_ref().unwrap().state.first(),
-            Some(&6)
+            Some(&7)
         );
         let restarted = load(contents);
         assert!(

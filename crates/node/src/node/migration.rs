@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{Node, Stored};
 
 type VoteSlot = (ChannelId, MigrationOwner);
+pub(super) type BootstrapLocks = BTreeMap<ChannelId, MigrationPolicyId>;
 
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct SavedMigrations {
@@ -24,10 +25,16 @@ pub(super) struct SavedMigrations {
 pub(super) struct Migrations {
     saved: SavedMigrations,
     pending: SavedMigrations,
+    bootstraps: BootstrapLocks,
+    pending_bootstraps: BootstrapLocks,
 }
 
 impl Migrations {
-    pub(super) fn from_saved(saved: SavedMigrations, registry: &Registry) -> crate::Result<Self> {
+    pub(super) fn from_saved(
+        saved: SavedMigrations,
+        bootstraps: BootstrapLocks,
+        registry: &Registry,
+    ) -> crate::Result<Self> {
         for (source, policy) in &saved.policies {
             if source != policy.source() {
                 return Err(
@@ -36,10 +43,13 @@ impl Migrations {
             }
             policy.id(registry)?;
         }
-        let migrations = Self {
+        let mut migrations = Self {
             saved,
-            pending: SavedMigrations::default(),
+            ..Self::default()
         };
+        for (source, policy) in bootstraps {
+            migrations.restore_bootstrap(source, policy, registry)?;
+        }
         for (slot, proposal) in &migrations.saved.locks {
             migrations.validate_lock(slot, proposal, registry)?;
         }
@@ -50,12 +60,18 @@ impl Migrations {
         &self.saved
     }
 
+    pub(super) fn bootstrap_snapshot(&self) -> &BootstrapLocks {
+        &self.bootstraps
+    }
+
     pub(super) fn is_empty(&self) -> bool {
-        self.saved.policies.is_empty() && self.pending.policies.is_empty()
+        self.saved.policies.is_empty() && self.bootstraps.is_empty() && !self.has_pending()
     }
 
     pub(super) fn has_pending(&self) -> bool {
-        !self.pending.policies.is_empty() || !self.pending.locks.is_empty()
+        !self.pending.policies.is_empty()
+            || !self.pending.locks.is_empty()
+            || !self.pending_bootstraps.is_empty()
     }
 
     fn policy(&self, source: &ChannelId) -> crate::Result<&MigrationPolicy> {
@@ -64,7 +80,22 @@ impl Migrations {
         })
     }
 
-    fn reserve_policy(&mut self, policy: &MigrationPolicy) -> crate::Result<bool> {
+    fn reserve_policy(
+        &mut self,
+        policy: &MigrationPolicy,
+        id: &MigrationPolicyId,
+    ) -> crate::Result<bool> {
+        if self
+            .bootstraps
+            .get(policy.source())
+            .or_else(|| self.pending_bootstraps.get(policy.source()))
+            .is_some_and(|locked| locked != id)
+        {
+            return Err(ProtocolError::Invalid(
+                "migration policy conflicts with the bootstrap lock",
+            )
+            .into());
+        }
         reserve(
             &self.saved.policies,
             &mut self.pending.policies,
@@ -79,11 +110,51 @@ impl Migrations {
         policy: MigrationPolicy,
         registry: &Registry,
     ) -> crate::Result<()> {
-        policy.id(registry)?;
-        if self.reserve_policy(&policy)? {
+        let id = policy.id(registry)?;
+        if self.reserve_policy(&policy, &id)? {
             let source = policy.source().clone();
             self.pending.policies.remove(&source);
             self.saved.policies.insert(source, policy);
+        }
+        Ok(())
+    }
+
+    pub(super) fn reserve_bootstrap(
+        &mut self,
+        source: &ChannelId,
+        id: &MigrationPolicyId,
+        registry: &Registry,
+    ) -> crate::Result<bool> {
+        id.validate_source(source, registry)?;
+        if let Some(policy) = self
+            .saved
+            .policies
+            .get(source)
+            .or_else(|| self.pending.policies.get(source))
+            && policy.id(registry)? != *id
+        {
+            return Err(
+                ProtocolError::Invalid("bootstrap conflicts with the migration policy").into(),
+            );
+        }
+        reserve(
+            &self.bootstraps,
+            &mut self.pending_bootstraps,
+            source,
+            id,
+            "source already locked a different migration bootstrap",
+        )
+    }
+
+    pub(super) fn restore_bootstrap(
+        &mut self,
+        source: ChannelId,
+        id: MigrationPolicyId,
+        registry: &Registry,
+    ) -> crate::Result<()> {
+        if self.reserve_bootstrap(&source, &id, registry)? {
+            self.pending_bootstraps.remove(&source);
+            self.bootstraps.insert(source, id);
         }
         Ok(())
     }
@@ -173,7 +244,7 @@ impl Node {
         }
         Ok(self
             .migrations
-            .reserve_policy(policy)?
+            .reserve_policy(policy, expected)?
             .then(|| Stored::MigrationPolicy {
                 policy: policy.clone(),
             }))

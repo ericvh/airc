@@ -27,9 +27,10 @@ peer uses an incompatible wire format.
 
 ## Consequences
 
-Journal 23 migrates SQLite versions 17–22 and adds durable channel
-migration decisions in replica checkpoint version 6. Older pre-release
-journals predate the supported migration baseline and are refused.
+Journal 24 migrates SQLite versions 17–23 and adds first-policy approval
+locks in replica checkpoint version 7. Readers preserve the migration
+pins and vote locks in version 6. Older pre-release journals predate the
+supported migration baseline and are refused.
 Keys upgrade to version 2, state to 3, and desktop settings through 6.
 Sub-identity, profile, and daemon settings files still use their initial
 formats. Envelope 18 adds [in-place demotion](0030-in-place-role-demotion.md).

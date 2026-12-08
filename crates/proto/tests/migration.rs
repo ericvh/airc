@@ -436,3 +436,54 @@ fn direct_migration_history_allows_an_empty_cut_and_limits_the_author_count() {
         Err(airc_proto::Error::TooLarge { .. })
     ));
 }
+
+#[test]
+fn bootstrap_approvals_bind_the_source_policy_and_each_original_anchor() {
+    use airc_proto::migration::{MigrationApproval, MigrationBootstrap};
+    use std::collections::BTreeMap;
+
+    let fixture = Cutover::with_voter_suites([Classic::ID; 4]);
+    let registry = &fixture.registry;
+    let policy = &fixture.policy;
+    let source = policy.source();
+    let pin = policy.id(registry).unwrap();
+    let expected: BTreeMap<_, _> = fixture
+        .voters
+        .iter()
+        .map(|voter| (legacy_key(voter), &voter.authority))
+        .collect();
+    let approvals: Vec<_> = fixture
+        .voters
+        .iter()
+        .zip(&fixture.secrets)
+        .rev()
+        .map(|(voter, secret)| {
+            MigrationApproval::endorse(source, &pin, legacy_key(voter), secret, registry).unwrap()
+        })
+        .collect();
+    let full = MigrationBootstrap::new(policy.clone(), approvals.clone()).unwrap();
+    let bytes = full.to_bytes().unwrap();
+    let decoded = MigrationBootstrap::from_bytes(&bytes).unwrap();
+    assert_eq!(decoded, full);
+    assert_eq!(decoded.verify(&expected, registry).unwrap(), pin);
+
+    let subset = MigrationBootstrap::new(policy.clone(), approvals[..3].to_vec()).unwrap();
+    assert!(subset.verify(&expected, registry).is_err());
+    assert!(MigrationBootstrap::new(policy.clone(), vec![approvals[0].clone(); 2]).is_err());
+
+    let other_source = ChannelId::Group(digest(registry, Classic::ID, b"other source"));
+    for replacement in [
+        MigrationPolicy::new(other_source, 3, 1, fixture.voters.clone(), registry).unwrap(),
+        MigrationPolicy::new(source.clone(), 4, 1, fixture.voters.clone(), registry).unwrap(),
+    ] {
+        let substituted = MigrationBootstrap::new(replacement, approvals.clone()).unwrap();
+        assert!(substituted.verify(&expected, registry).is_err());
+    }
+    let exchanged: BTreeMap<_, _> = fixture
+        .voters
+        .iter()
+        .zip(fixture.voters.iter().rev())
+        .map(|(voter, other)| (legacy_key(voter), &other.authority))
+        .collect();
+    assert!(full.verify(&exchanged, registry).is_err());
+}

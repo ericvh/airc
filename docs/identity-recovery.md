@@ -155,11 +155,35 @@ proposal's ACL frontier supplies evidence about history and roster changes.
 Electorate membership comes from an independently authenticated policy
 pin. The offline authority takes an expected policy ID authenticated by a
 trusted caller and persists the matching policy. It refuses replacement
-of an existing pin. Planned legacy bootstrap will require unanimous
-approval from permanent owner anchors authenticated from genesis.
-Planned direct bootstrap will bind both original contacts. A contact
-that cannot authenticate a compromised owner's replacement through a
-prior enrollment or an independent route stalls.
+of an existing pin.
+
+Legacy bootstrap evidence carries one policy and unanimous approvals
+from the source's original anchors. A group derives them from the
+verified genesis creator-chain root and original observer keys. A
+direct channel checks both original contact keys against its channel
+ID and requires two distinct owners. The proposed electorate must
+contain exactly the distinct owners represented by those anchors. The
+unanimous approvals can designate separate voting keys. A replica
+rejects a policy naming a voting key it knows is retired or disputed.
+
+An original key can speak for itself until known retirement or dispute.
+With a locally pinned enrollment, an original anchor must appear on
+the single active owner history. Its current signing key approves the
+policy for that original anchor. Conflicting owner pins, unresolved
+recovery, or a key found only on a losing path stall bootstrap. Peers
+exchange owner evidence separately from the bootstrap proof.
+
+Before signing, each authority store commits the source's policy ID
+to its bootstrap lock. The same store can retry the matching policy
+through a change of active signing key. The lock covers all local
+approvals for that source. A replica pins the electorate only after
+checking every original approval. Bootstrap evidence version 1 binds
+the source, policy ID, and original anchor under the
+airc/channel-migration-bootstrap/v1 signing domain. The portable proof
+is limited to 2 MiB with at most nine group approvals or two direct
+approvals. The node library verifies the proof and supplies records
+for durable storage. Bootstrap exchange and client commands are planned.
+[Bootstrap evidence codec](../crates/proto/src/migration/bootstrap.rs)
 
 A policy counts distinct owners and distinct voting keys. For `n` owners
 and a bound of `f` dishonest or compromised voting authorities, the threshold
@@ -310,10 +334,9 @@ upgrade notice before it can use the successor.
 - Specify how existing contacts enroll a recovery policy safely, which
   verification evidence the daemon retains, and the sync limits for
   portable histories.
-- Specify how legacy and direct peers authenticate the initial policy pin,
-  how independent vote locks survive loss of the current lock store, and
-  how replicas validate permanent-seat continuity and the roster and
-  history commitments. Define
+- Specify how approvals and votes survive loss of the current lock
+  store, and how replicas validate permanent-seat continuity and the
+  successor roster. Define
   how active contracts are closed or transferred before successor activation.
   Choose how peers obtain evidence after retention or while the source is offline.
 - Specify how historical entitlement and recovered key material survive

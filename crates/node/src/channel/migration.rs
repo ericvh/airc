@@ -2,12 +2,29 @@
 
 use std::collections::BTreeSet;
 
+use airc_crypto::{PublicKey, Registry};
+
 use airc_proto::migration::{MigrationHead, MigrationHistory};
-use airc_proto::{AclOp, Body, Envelope, Error, MsgId, Result};
+use airc_proto::{AclOp, Body, ChannelId, Envelope, Error, MsgId, Result};
 
 use super::{Channel, is_acl};
 
 impl Channel {
+    /// Keys that originally anchored this group or direct channel.
+    pub(crate) fn migration_anchors(&self, registry: &Registry) -> Result<BTreeSet<&PublicKey>> {
+        if let Some((a, b)) = &self.direct {
+            if ChannelId::direct(a, b, registry)? != self.id {
+                return Err(Error::Invalid(
+                    "migration bootstrap direct keys do not match the source",
+                ));
+            }
+            return Ok(BTreeSet::from([a, b]));
+        }
+        self.acl.migration_anchors().ok_or(Error::Invalid(
+            "migration bootstrap needs the source genesis",
+        ))
+    }
+
     /// Checks the author prefixes, their causal and epoch dependencies, and
     /// a group cut's ACL frontier. Relies on this replica's trusted entries,
     /// including headers of entries whose ciphertext it pruned.

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{Entropy, KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey};
 use airc_net::{Datagram, PeerId};
-use airc_proto::migration::{MigrationId, MigrationOwner, MigrationPolicy};
+use airc_proto::migration::{MigrationId, MigrationOwner, MigrationPolicy, MigrationPolicyId};
 use airc_proto::owner::OwnerId;
 use airc_proto::{
     AclOp, Body, ChannelId, Content, Delegation, Envelope, Genesis, IdemKey, JoinRequest, MsgId,
@@ -34,6 +34,7 @@ mod ingest;
 mod leases;
 mod membership;
 mod migration;
+mod migration_bootstrap;
 mod owner_exchange;
 mod quorum;
 mod quota;
@@ -263,6 +264,13 @@ pub enum Stored {
         owner: MigrationOwner,
         /// The only cutover statement this owner may sign for this source.
         proposal: MigrationId,
+    },
+    /// Durable decision to approve one first policy in this authority store.
+    MigrationBootstrapLock {
+        /// Original channel whose first policy this store may approve.
+        source: ChannelId,
+        /// The exact policy this store may approve for the source.
+        policy: MigrationPolicyId,
     },
 }
 
@@ -768,6 +776,16 @@ impl Node {
             } => {
                 self.migrations
                     .restore_vote(source, owner, proposal, &self.registry)?;
+            }
+            Stored::MigrationBootstrapLock { source, policy } => {
+                if self.mailbox {
+                    return Err(airc_proto::Error::Invalid(
+                        "mailbox cannot approve a migration policy",
+                    )
+                    .into());
+                }
+                self.migrations
+                    .restore_bootstrap(source, policy, &self.registry)?;
             }
         }
         self.outbox.truncate(outbox);

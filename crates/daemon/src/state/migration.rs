@@ -45,6 +45,7 @@ impl MigrationAuthority {
                 Stored::OwnerHistory { .. }
                     | Stored::MigrationPolicy { .. }
                     | Stored::MigrationVoteLock { .. }
+                    | Stored::MigrationBootstrapLock { .. }
             ) {
                 node.restore(record)?;
             }

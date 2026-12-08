@@ -1278,3 +1278,172 @@ fn a_retired_voter_cannot_sign_again_but_its_certificate_remains_verifiable() {
         proposal.id(&f.registry).unwrap(),
     );
 }
+
+#[test]
+fn group_bootstrap_uses_the_genesis_owner_and_observer_across_recovery() {
+    use airc_proto::Observer;
+    use airc_proto::migration::{
+        MigrationApproval, MigrationBootstrap, MigrationOwner, MigrationPolicy, MigrationVoter,
+    };
+
+    let f = Enrollment::new();
+    let creator = f.classic(63);
+    let observer = f.classic(64);
+    let recovered = Identity::from_seed(&f.registry, suites::PostQuantum::ID, 65);
+    let mut node = contact_replica();
+    let creator_key = node
+        .add_identity(
+            creator.secret.clone(),
+            creator.kem.clone(),
+            &[f.delegated(&f.owner, &creator)],
+            1,
+        )
+        .unwrap();
+    let source = node
+        .create_channel(
+            &creator_key,
+            "source",
+            &[Observer {
+                identity: observer.keys.signing.clone(),
+                kem_key: observer.keys.encapsulation.clone(),
+            }],
+            IdemKey([90; 16]),
+            1,
+        )
+        .unwrap();
+    node.pin_owner(f.pin.clone(), std::slice::from_ref(&f.root))
+        .unwrap();
+
+    let anchor = &f.owner.keys.signing;
+    let observer_key = &observer.keys.signing;
+    let voters = vec![
+        MigrationVoter {
+            owner: MigrationOwner::Enrolled(f.pin.clone()),
+            authority: recovered.keys.signing.clone(),
+        },
+        MigrationVoter {
+            owner: MigrationOwner::Legacy(observer_key.clone()),
+            authority: observer_key.clone(),
+        },
+    ];
+    let policy = MigrationPolicy::new(source.clone(), 2, 0, voters.clone(), &f.registry).unwrap();
+    let mut substituted = voters;
+    substituted[0].owner = MigrationOwner::Legacy(creator_key.clone());
+    let outsider_policy =
+        MigrationPolicy::new(source.clone(), 2, 0, substituted, &f.registry).unwrap();
+    assert!(
+        node.prepare_migration_approval(&outsider_policy, &creator_key, &creator.secret)
+            .is_err()
+    );
+    assert!(
+        node.prepare_migration_approval(&policy, anchor, &creator.secret)
+            .is_err()
+    );
+
+    let lock = node
+        .prepare_migration_approval(&policy, anchor, &f.owner.secret)
+        .unwrap()
+        .unwrap();
+    assert!(node.checkpoint().is_err());
+    assert!(
+        node.endorse_migration_bootstrap(&policy, anchor, &f.owner.secret)
+            .is_err()
+    );
+    node.restore(lock).unwrap();
+    let former = node
+        .endorse_migration_bootstrap(&policy, anchor, &f.owner.secret)
+        .unwrap();
+    assert!(
+        node.prepare_migration_approval(&policy, observer_key, &observer.secret)
+            .unwrap()
+            .is_none()
+    );
+    let observation = node
+        .endorse_migration_bootstrap(&policy, observer_key, &observer.secret)
+        .unwrap();
+
+    node.pin_owner(f.pin.clone(), &f.recovered(&recovered))
+        .unwrap();
+    let checkpoint = node.checkpoint().unwrap();
+    let mut restarted = contact_replica();
+    restarted.restore_checkpoint(&checkpoint).unwrap();
+    assert!(
+        restarted
+            .endorse_migration_bootstrap(&policy, anchor, &f.owner.secret)
+            .is_err()
+    );
+    let stale = MigrationBootstrap::new(policy.clone(), vec![former, observation.clone()]).unwrap();
+    assert!(restarted.prepare_migration_bootstrap(&stale).is_err());
+
+    let mut other_voters = policy.voters().to_vec();
+    other_voters
+        .iter_mut()
+        .find(|voter| voter.owner == MigrationOwner::Enrolled(f.pin.clone()))
+        .unwrap()
+        .authority = f.classic(66).keys.signing;
+    let other_policy = MigrationPolicy::new(source, 2, 0, other_voters, &f.registry).unwrap();
+    assert!(
+        restarted
+            .prepare_migration_approval(&other_policy, anchor, &recovered.secret)
+            .is_err()
+    );
+    assert!(
+        restarted
+            .prepare_migration_policy(&other_policy.id(&f.registry).unwrap(), &other_policy)
+            .is_err()
+    );
+
+    let mut retired_voters = policy.voters().to_vec();
+    retired_voters
+        .iter_mut()
+        .find(|voter| voter.owner == MigrationOwner::Enrolled(f.pin.clone()))
+        .unwrap()
+        .authority = anchor.clone();
+    let retired_policy =
+        MigrationPolicy::new(policy.source().clone(), 2, 0, retired_voters, &f.registry).unwrap();
+    let retired_id = retired_policy.id(&f.registry).unwrap();
+    let retired_approvals = [
+        (anchor, &recovered.secret),
+        (observer_key, &observer.secret),
+    ]
+    .map(|(anchor, secret)| {
+        MigrationApproval::endorse(
+            retired_policy.source(),
+            &retired_id,
+            anchor,
+            secret,
+            &f.registry,
+        )
+        .unwrap()
+    });
+    let retired = MigrationBootstrap::new(retired_policy, retired_approvals.into()).unwrap();
+    assert_eq!(
+        restarted.prepare_migration_bootstrap(&retired),
+        Err(airc_node::Error::UnavailableSigner)
+    );
+
+    let approval = restarted
+        .endorse_migration_bootstrap(&policy, anchor, &recovered.secret)
+        .unwrap();
+    let partial = MigrationBootstrap::new(policy.clone(), vec![approval.clone()]).unwrap();
+    assert!(restarted.prepare_migration_bootstrap(&partial).is_err());
+    let full = MigrationBootstrap::new(policy.clone(), vec![approval, observation]).unwrap();
+    let pin = restarted
+        .prepare_migration_bootstrap(&full)
+        .unwrap()
+        .unwrap();
+    restarted.restore(pin).unwrap();
+    assert!(
+        restarted
+            .prepare_migration_bootstrap(&full)
+            .unwrap()
+            .is_none()
+    );
+
+    let pin = policy.id(&f.registry).unwrap();
+    let impostor =
+        MigrationApproval::endorse(policy.source(), &pin, anchor, &creator.secret, &f.registry)
+            .unwrap();
+    let substituted = MigrationBootstrap::new(policy, vec![impostor]).unwrap();
+    assert!(restarted.prepare_migration_bootstrap(&substituted).is_err());
+}

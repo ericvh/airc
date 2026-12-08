@@ -213,3 +213,77 @@ fn a_trusted_migration_policy_cannot_be_replaced() {
         .is_err()
     );
 }
+
+#[test]
+fn migration_bootstrap_lock_survives_journal_replay_and_compaction() {
+    let (_directory, paths) = initialized("migration-bootstrap");
+    let f = Fixture::new();
+    let suite = f.registry.get(Classic::ID).unwrap();
+    let mut entropy = SeededEntropy::new(b"original group owner");
+    let (secret, owner) = suite.sig_keygen(&mut entropy).unwrap();
+    let (kem, _) = suite.kem_keygen(&mut entropy).unwrap();
+    let make_node = || {
+        let mut node = f.node();
+        node.add_identity(secret.clone(), kem.clone(), &[], 1)
+            .unwrap();
+        node
+    };
+    let mut node = make_node();
+    let source = node
+        .create_channel(&owner, "group", &[], airc_proto::IdemKey([1; 16]), 1)
+        .unwrap();
+    let policy = |authority| {
+        MigrationPolicy::new(
+            source.clone(),
+            1,
+            0,
+            vec![MigrationVoter {
+                owner: MigrationOwner::Legacy(owner.clone()),
+                authority,
+            }],
+            &f.registry,
+        )
+        .unwrap()
+    };
+    let (_, alternate) = suite.sig_keygen(&mut entropy).unwrap();
+    let first = policy(owner.clone());
+    let second = policy(alternate);
+    let (mut journal, _) = Journal::open(&paths).unwrap();
+    journal.append(&node.take_stored()).unwrap();
+    let lock = node
+        .prepare_migration_approval(&first, &owner, &secret)
+        .unwrap()
+        .unwrap();
+    journal.append(&[lock]).unwrap();
+    // Replay confirms the commit even if the original node did not observe it.
+    drop(journal);
+    drop(node);
+
+    let (mut journal, contents) = Journal::open(&paths).unwrap();
+    let mut restarted = make_node();
+    for record in contents.records {
+        restarted.restore(record).unwrap();
+    }
+    restarted
+        .endorse_migration_bootstrap(&first, &owner, &secret)
+        .unwrap();
+    assert!(
+        restarted
+            .prepare_migration_approval(&second, &owner, &secret)
+            .is_err()
+    );
+    assert!(restarted.checkpoint_version_6().is_err());
+    journal.checkpoint(&mut restarted).unwrap();
+    journal.compact().unwrap();
+    drop(journal);
+
+    let mut offline = MigrationAuthority::open(&paths, f.registry.clone()).unwrap();
+    assert!(
+        offline
+            .pin_policy(&second.id(&f.registry).unwrap(), &second)
+            .is_err()
+    );
+    offline
+        .pin_policy(&first.id(&f.registry).unwrap(), &first)
+        .unwrap();
+}

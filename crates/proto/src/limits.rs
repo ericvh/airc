@@ -44,6 +44,8 @@ pub const MAX_MIGRATION_ACL_HEADS: usize = 256;
 pub const MAX_MIGRATION_DIGEST_BYTES: usize = 64;
 /// Maximum byte length of a detached cutover certificate.
 pub const MAX_MIGRATION_CERTIFICATE_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum byte length of detached evidence for a first migration policy.
+pub const MAX_MIGRATION_BOOTSTRAP_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum number of author logs committed to by one group cutover.
 pub const MAX_MIGRATION_HISTORY_HEADS: usize = 4096;
 /// Maximum byte length of detached cutover history evidence.

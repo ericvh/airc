@@ -326,6 +326,20 @@ impl AclGraph {
         self.has_genesis
     }
 
+    /// Original owner keys of the permanent group seats, from live genesis.
+    pub(crate) fn migration_anchors(&self) -> Option<BTreeSet<&PublicKey>> {
+        self.ops.values().find_map(|entry| match &entry.op {
+            Op::Create {
+                owner, observers, ..
+            } => Some(
+                std::iter::once(owner)
+                    .chain(observers.iter().map(|(key, _)| key))
+                    .collect(),
+            ),
+            _ => None,
+        })
+    }
+
     /// Current heads, ascending.
     pub fn heads(&self) -> Vec<MsgId> {
         self.heads.iter().cloned().collect()
