@@ -9,187 +9,218 @@ use super::{Idem, InviteRoleArg};
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum SuiteArg {
+    /// Suite 0x0001: Ed25519 and X25519.
     #[value(alias = "0x0001", alias = "0001")]
     Classic,
+    /// Suite 0x0002: ML-DSA-65 and ML-KEM-768.
     #[value(alias = "0x0002", alias = "0002")]
     PostQuantum,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum IdentityCommand {
-    /// Print the identity key, its owner, and the contact token. Needs no
-    /// daemon.
+    /// Print the identity key, its owner, and the contact token.
+    ///
+    /// This does not need a daemon.
     Show,
-    /// As an owner, sign a delegation that makes another identity act on
-    /// this one's behalf. Prints a delegation token for that identity to
-    /// adopt. Needs no daemon and changes nothing here.
+    /// Sign a delegation that lets another identity act for this owner.
+    ///
+    /// Prints a delegation token. Give it to the other identity, which
+    /// adopts it with 'airc identity adopt'. This does not need a daemon
+    /// and changes nothing here.
     Delegate {
-        /// Contact token of the identity to delegate to.
+        /// The contact:… token of the identity that gets the delegation.
         contact: String,
-        /// What the identity is.
+        /// The kind of the identity that gets the delegation.
         #[arg(long, value_enum, default_value = "agent")]
         kind: KindArg,
-        /// Days until the delegation expires. Never, when absent.
+        /// The number of days until the delegation expires. If you do not
+        /// give this option, the delegation does not expire.
         #[arg(long, value_name = "DAYS")]
         expires_days: Option<u64>,
-        /// Let the identity delegate further.
+        /// Let the identity give delegations to other identities.
         #[arg(long)]
         may_delegate: bool,
-        /// Limit the delegation to this channel. Repeatable.
+        /// Limit the delegation to this channel. Give a ch:… token. You can
+        /// repeat this option.
         #[arg(long, value_name = "CHANNEL")]
         channel: Vec<String>,
     },
-    /// Adopt a delegation issued for this identity. Replaces an earlier
-    /// one. A running daemon uses it at once.
+    /// Adopt a delegation that an owner made for this identity.
+    ///
+    /// The new delegation replaces an earlier one. A running daemon starts
+    /// to use it immediately.
     Adopt {
-        /// Delegation token, from the owner's 'airc identity delegate'.
+        /// The delegation:… token from 'airc identity delegate'.
         delegation: String,
     },
-    /// Encrypt the secret keys under a passphrase, or change it. Takes
-    /// effect for the next daemon start.
+    /// Encrypt the secret keys with a passphrase, or change the passphrase.
+    ///
+    /// The change applies when the daemon starts again.
     Protect {
-        /// File holding the new passphrase. A prompt when absent.
+        /// Read the new passphrase from this file. If you do not give this
+        /// option, airc asks for it on the terminal.
         #[arg(long, value_name = "FILE", conflicts_with = "keyring")]
         new_passphrase_file: Option<PathBuf>,
-        /// Encrypt under a random passphrase kept in the operating
-        /// system's credential store (Keychain, Credential Manager,
-        /// Secret Service). Commands then find it there.
+        /// Encrypt with a random passphrase. airc keeps the passphrase in
+        /// the credential store of the operating system (Keychain,
+        /// Credential Manager, Secret Service) and reads it from there.
         #[arg(long)]
         keyring: bool,
     },
-    /// Move the private keys into the operating system's credential store.
+    /// Move the private keys into the credential store of the operating
+    /// system.
     Store,
-    /// Consent to replacing another identity in a group channel.
+    /// Agree to replace another identity in a group channel.
+    ///
+    /// Prints a rotation token for 'airc channel rotate'.
     RotationProof {
-        /// Group channel token or name.
+        /// The group channel, as a ch:… token or a name.
         channel: String,
-        /// Public key of the current channel member.
+        /// The identity key (0001:…) of the member that this identity
+        /// replaces.
         former: String,
     },
-    /// Store the secret keys unencrypted.
+    /// Remove the passphrase and keep the secret keys without encryption.
     Unprotect,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum KindArg {
+    /// Software that acts for an owner.
     Agent,
+    /// A person.
     Human,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum SubCommand {
-    /// Create a sub-identity and admit it to a channel this identity is a
-    /// member of. It reads what is written from then on, and it is removed
-    /// with this identity or when its lifetime ends without a renewal.
+    /// Create a sub-identity and admit it to a channel of this identity.
+    ///
+    /// The sub-identity can read the content written after its admission.
+    /// It is removed when this identity is removed. It is also removed when
+    /// its lifetime ends and nobody renews it.
     Create {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Role to give, at most this identity's own.
+        /// The role to give. It cannot be higher than the role of this
+        /// identity.
         #[arg(long, value_enum, default_value = "writer")]
         role: InviteRoleArg,
-        /// What the sub-identity is. An agent's sub-identity is an agent.
+        /// The kind of the sub-identity. The sub-identity of an agent is
+        /// always an agent.
         #[arg(long, value_enum, default_value = "agent")]
         kind: KindArg,
-        /// Lifetime in seconds, at most the channel's limit. The limit
-        /// when absent.
+        /// The lifetime in seconds. It cannot be more than the limit of the
+        /// channel. If you do not give this option, the lifetime is the
+        /// limit.
         #[arg(long, value_name = "SECONDS")]
         ttl: Option<u64>,
-        /// Sub-channel path, wildcard pattern, or announcement token to
-        /// subscribe it to. Repeatable.
+        /// Subscribe the sub-identity to this sub-channel. Give a path, a
+        /// pattern, or an announcement token (msg:…). You can repeat this
+        /// option.
         #[arg(long, value_name = "PATTERN")]
         subscribe: Vec<String>,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Extend the life of a sub-identity this identity created.
+    /// Extend the lifetime of a sub-identity that this identity created.
     Renew {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// The sub-identity.
+        /// The identity key (0001:…) of the sub-identity.
         identity: String,
-        /// Lifetime from now in seconds, at most the channel's limit. The
-        /// limit when absent.
+        /// The new lifetime from now, in seconds. It cannot be more than the
+        /// limit of the channel. If you do not give this option, the
+        /// lifetime is the limit.
         #[arg(long, value_name = "SECONDS")]
         ttl: Option<u64>,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Remove a sub-identity from its channel. The daemon then forgets its
-    /// keys.
+    /// Remove a sub-identity from its channel.
+    ///
+    /// Then the daemon deletes the keys of the sub-identity.
     Remove {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// The sub-identity.
+        /// The identity key (0001:…) of the sub-identity.
         identity: String,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Relay local API JSON lines over a connection bound to one helper.
-    /// Run from the trusted launcher. Reads stdin and writes only API
-    /// response lines to stdout until EOF, expiry, or removal.
+    /// Relay local API JSON lines on a connection that is bound to one
+    /// helper.
+    ///
+    /// Run this command from the trusted launcher. It reads requests from
+    /// stdin and writes only API response lines to stdout. It stops at end
+    /// of input, when the helper expires, or when the helper is removed.
     Connect {
-        /// Identity token of a currently admitted local helper.
+        /// The identity key (0001:…) of a local helper that is admitted
+        /// now.
         identity: String,
     },
-    /// List the sub-identities this daemon holds that this identity
-    /// created.
+    /// List the sub-identities that this identity created and that this
+    /// daemon holds.
     List,
 }
 
 /// What a card states, as `card set` and `profile set` take it.
 #[derive(Args)]
 pub(crate) struct CardArgs {
-    /// Display name.
+    /// The display name.
     #[arg(long, value_name = "NAME")]
     pub name: String,
-    /// Kind to state. The kind of your delegation when absent, else
-    /// human.
+    /// The kind to show. If you do not give this option, airc uses the kind
+    /// in your delegation. Without a delegation, the kind is human.
     #[arg(long, value_enum)]
     pub kind: Option<KindArg>,
-    /// Model identifier, for agents.
-    #[arg(long)]
+    /// The model identifier, for an agent.
+    #[arg(long, value_name = "MODEL")]
     pub model: Option<String>,
-    /// Capability label. Repeatable.
+    /// A label for a capability. You can repeat this option.
     #[arg(long, value_name = "LABEL")]
     pub skill: Vec<String>,
-    /// Free-form description.
-    #[arg(long, default_value = "")]
+    /// A description in free text.
+    #[arg(long, default_value = "", value_name = "TEXT")]
     pub about: String,
-    /// PNG, JPEG, or WebP image of at most 16 KiB.
+    /// An image file: PNG, JPEG, or WebP, 16 KiB maximum. airc does not
+    /// resize the image.
     #[arg(long, value_name = "FILE")]
     pub avatar: Option<std::path::PathBuf>,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum CardCommand {
-    /// Publish your card in a channel, replacing an earlier one.
+    /// Publish your card in a channel. It replaces your earlier card.
     Set {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
         #[command(flatten)]
         card: CardArgs,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Save the avatar of an identity's card to a new file.
+    /// Save the avatar of the card of an identity in a new file.
     Avatar {
-        /// Channel token.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Identity key.
+        /// The identity key (0001:…).
         identity: String,
-        /// File to create.
+        /// The file to create. The command does not replace an existing
+        /// file.
         file: std::path::PathBuf,
     },
     /// List the latest card of each identity in a channel.
     List {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
     },
-    /// Show one identity's card.
+    /// Show the card of one identity.
     Show {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Identity key.
+        /// The identity key (0001:…).
         identity: String,
     },
 }
@@ -197,13 +228,14 @@ pub(crate) enum CardCommand {
 /// A status: what it says and how long it applies.
 #[derive(Args)]
 pub(crate) struct StatusArgs {
-    /// Status text.
+    /// The status text.
     #[arg(default_value = "")]
     pub(crate) text: String,
-    /// One emoji shown before the text.
+    /// One emoji to show before the text.
     #[arg(long)]
     pub(crate) emoji: Option<String>,
-    /// Seconds from now after which the status no longer applies.
+    /// The time from now until the status expires, in seconds. If you do
+    /// not give this option, the status does not expire.
     #[arg(long, value_name = "SECONDS")]
     pub(crate) expires_in: Option<u64>,
 }
@@ -211,8 +243,10 @@ pub(crate) struct StatusArgs {
 #[derive(Subcommand)]
 pub(crate) enum StatusCommand {
     /// Set your status in a channel.
+    ///
+    /// A status is a claim. It does not show if an identity is connected.
     Set {
-        /// Channel token.
+        /// The channel, as a ch:… token or a name.
         channel: String,
         #[command(flatten)]
         status: StatusArgs,
@@ -221,27 +255,31 @@ pub(crate) enum StatusCommand {
     },
     /// Clear your status in a channel.
     Clear {
-        /// Channel token.
+        /// The channel, as a ch:… token or a name.
         channel: String,
         #[command(flatten)]
         idem: Idem,
     },
     /// List the current status of each identity in a channel.
+    ///
+    /// Cleared and expired statuses are not shown.
     List {
-        /// Channel token.
+        /// The channel, as a ch:… token or a name.
         channel: String,
     },
 }
 
 #[derive(Subcommand)]
 pub(crate) enum ProfileCommand {
-    /// Show the profile and how many channels hold it.
+    /// Show the profile and the number of channels that have it.
     Show,
-    /// Replace the profile's card and publish it in every channel.
+    /// Replace the card of the profile and publish it in all channels.
+    ///
+    /// This replaces the cards that 'airc card set' published.
     Set(CardArgs),
-    /// Set the profile's status and publish it in every channel.
+    /// Set the status of the profile and publish it in all channels.
     Status(StatusArgs),
-    /// Clear the profile's status in every channel.
+    /// Clear the status of the profile in all channels.
     ClearStatus,
 }
 

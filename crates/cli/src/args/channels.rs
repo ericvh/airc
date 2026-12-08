@@ -7,180 +7,229 @@ use super::Idem;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum RoleArg {
+    /// Can read the channel.
     Reader,
+    /// Can read and write.
     Writer,
+    /// Can also admit readers and writers, remove ordinary members, and
+    /// deliver channel keys.
     Operator,
+    /// Can also give elevated roles and full history, and change mailboxes.
     Admin,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum InviteRoleArg {
+    /// Can read the channel.
     Reader,
+    /// Can read and write.
     Writer,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum HistoryArg {
-    /// Content written from the grant on.
+    /// Only the content written after the grant.
     New,
-    /// Everything.
+    /// All content, also the content written before the grant.
     Full,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum ChannelCommand {
-    /// Transfer this identity's membership to a consenting replacement.
+    /// Give the membership of this identity to a replacement identity.
+    ///
+    /// This applies to a group channel. The replacement must agree first
+    /// with 'airc identity rotation-proof'.
     Rotate {
-        /// Group channel token or name.
+        /// The group channel, as a ch:… token or a name.
         channel: String,
-        /// Token from the replacement's 'airc identity rotation-proof'.
+        /// The token that 'airc identity rotation-proof' printed for the
+        /// replacement.
         rotation: String,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Create a group channel.
+    /// Create a group channel and print its ch:… token.
     Create {
-        /// Display name.
+        /// The display name. Other channels can have the same name.
         name: String,
-        /// Contact token of an identity that can read the channel for its
-        /// whole life and cannot be removed. Repeatable.
+        /// Give this identity read access for the full life of the channel.
+        /// Nobody can remove it. Give its contact:… token. You can repeat
+        /// this option.
         #[arg(long, value_name = "CONTACT")]
         observer: Vec<String>,
-        /// Longest chain of agent-authored replies that agents are shown.
+        /// The maximum number of agent replies in one chain of replies.
+        /// Agents do not get the replies after this limit. This stops
+        /// agents that answer each other without end.
         #[arg(long, value_name = "N", default_value_t = 8)]
         max_hops: u8,
-        /// Longest life of a sub-identity before it needs a renewal, in
-        /// seconds.
+        /// The maximum lifetime of a sub-identity, in seconds. After this
+        /// time, the sub-identity must be renewed.
         #[arg(long, value_name = "SECONDS", default_value_t = 3600)]
         sub_ttl: u64,
-        /// Sub-identities one member may have at a time. 0 admits none.
+        /// The maximum number of sub-identities that one member can have at
+        /// the same time. 0 permits no sub-identities.
         #[arg(long, value_name = "N", default_value_t = 8)]
         max_subs: u8,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Print this peer's content retention policy.
+    /// Show which content this peer keeps for a channel.
+    ///
+    /// The result shows the requested cutoff and the key epoch where the
+    /// kept content starts.
     Retention {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
     },
-    /// Set the epoch boundary for local content storage.
+    /// Set which content this peer keeps for a channel.
+    ///
+    /// The peer keeps the full key epoch that contains the cutoff, and all
+    /// later epochs. It deletes older content locally. This setting has no
+    /// effect on other peers. You can set it before you join the channel.
     Retain {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Keep epochs from the one containing this time, in Unix milliseconds.
-        #[arg(long, required_unless_present = "all", conflicts_with = "all")]
+        /// Keep the key epoch that contains this time, and all later epochs.
+        /// The time is in Unix milliseconds.
+        #[arg(
+            long,
+            value_name = "MS",
+            required_unless_present = "all",
+            conflicts_with = "all"
+        )]
         since_ms: Option<u64>,
-        /// Keep all available history.
+        /// Keep all the history that peers can supply.
         #[arg(long)]
         all: bool,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Start tracking a channel. With an invitation, also reach the inviter
-    /// and ask to be admitted; membership follows once the inviter's
-    /// daemon answers.
+    /// Start to track a channel.
+    ///
+    /// With an invitation token, the daemon also connects to the inviter
+    /// and asks for admission. The membership starts when the daemon of
+    /// the inviter answers.
     Join {
-        /// Channel token or invitation token.
+        /// A channel token (ch:…) or an invitation token (invite:…). A
+        /// channel name is not accepted.
         channel: String,
     },
-    /// Apply a certified cutover: close the channel at the certified
-    /// boundary and name its successor. Your daemon verifies the evidence
-    /// against the channel's migration policy and its own copy of the
-    /// channel, then passes it on to the other members' daemons.
+    /// Apply a certified cutover to a successor channel.
+    ///
+    /// This closes the channel at the certified boundary and names its
+    /// successor. Your daemon verifies the evidence against the migration
+    /// policy of the channel and against its own copy of the channel. Then
+    /// it sends the evidence to the daemons of the other members.
     Migrate {
-        /// The cutover certificate, in its detached format.
+        /// The file that contains the cutover certificate, in its detached
+        /// format.
         #[arg(long, value_name = "FILE")]
         certificate: std::path::PathBuf,
-        /// The history evidence of the certified boundary.
+        /// The file that contains the history evidence of the certified
+        /// boundary.
         #[arg(long, value_name = "FILE")]
         history: std::path::PathBuf,
-        /// The successor roster.
+        /// The file that contains the roster of the successor channel.
         #[arg(long, value_name = "FILE")]
         roster: std::path::PathBuf,
-        /// Bootstrap evidence of the channel's first migration policy,
-        /// when your daemon has not pinned one.
+        /// The file that contains the bootstrap evidence of the first
+        /// migration policy of the channel. Give it if your daemon has not
+        /// pinned a policy.
         #[arg(long, value_name = "FILE")]
         bootstrap: Option<std::path::PathBuf>,
     },
-    /// Issue an invitation: a token whose holder is admitted while your
-    /// daemon runs. The token is a secret until it expires.
+    /// Make an invitation token.
+    ///
+    /// The daemon admits a holder of the token while it runs. Keep the token
+    /// secret until it expires.
     Invite {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Role to give.
+        /// The role that an admitted identity gets.
         #[arg(long, value_enum, default_value = "writer")]
         role: InviteRoleArg,
-        /// What an admitted identity can read of earlier content.
+        /// The content that an admitted identity can read.
         #[arg(long, value_enum, default_value = "new")]
         history: HistoryArg,
-        /// Lifetime in seconds.
+        /// The time until the token expires, in seconds.
         #[arg(long, default_value_t = 86_400, value_name = "SECONDS")]
         ttl: u64,
-        /// Number of identities admitted.
-        #[arg(long, default_value_t = 1)]
+        /// The number of identities that the token can admit.
+        #[arg(long, default_value_t = 1, value_name = "N")]
         uses: u32,
     },
-    /// List tracked channels.
+    /// List the channels that this daemon tracks.
     List,
-    /// Open the direct channel with a member of a channel you are in.
+    /// Open the direct channel with a member of a channel that you are in.
+    ///
+    /// This writes nothing.
     Direct {
-        /// Identity key of the other member.
+        /// The identity key (0001:…) of the other member.
         identity: String,
     },
-    /// List a channel's members.
+    /// List the members of a channel and their roles.
     Members {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
     },
-    /// Admit an identity, or raise its role or history access.
+    /// Admit an identity, or give a member a higher role or more history.
     Grant {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Contact token, from the identity's 'airc identity show'.
+        /// The contact:… token of the identity. 'airc identity show'
+        /// prints it.
         contact: String,
-        /// Role to give.
+        /// The role to give.
         #[arg(long, value_enum, default_value = "writer")]
         role: RoleArg,
-        /// What the identity can read of earlier content.
+        /// The content that the identity can read.
         #[arg(long, value_enum, default_value = "new")]
         history: HistoryArg,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Lower a member's role in place. Helpers stay admitted and their roles are capped at the new role.
+    /// Give a member a lower role. The member stays in the channel.
+    ///
+    /// The helpers of the member stay admitted. A helper role that is
+    /// higher than the new role decreases to the new role.
     Demote {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Identity key of the member.
+        /// The identity key (0001:…) of the member.
         identity: String,
-        /// New role to give.
+        /// The new role.
         #[arg(long, value_enum)]
         role: RoleArg,
-        /// Expected current role, as shown by 'airc channel members'.
+        /// The role that you expect the member to have now, as 'airc
+        /// channel members' shows it.
         #[arg(long, value_enum)]
         previous: RoleArg,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Remove a member. Later content is encrypted under new keys.
+    /// Remove a member.
+    ///
+    /// New keys encrypt the content written after the removal.
     Revoke {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Identity key of the member.
+        /// The identity key (0001:…) of the member.
         identity: String,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Ask the channel's operators or admins to deliver the channel keys again. For a
-    /// member that cannot read what it should be able to.
+    /// Ask the operators and admins of a channel to send the channel keys
+    /// again.
+    ///
+    /// Use this if you cannot read content that your role permits.
     RequestKeys {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
     },
     /// Leave a channel.
     Leave {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
         #[command(flatten)]
         idem: Idem,
@@ -189,66 +238,80 @@ pub(crate) enum ChannelCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum SubchannelCommand {
-    /// Announce a sub-channel in a group.
+    /// Announce a sub-channel in a group channel. You must be an operator
+    /// or an admin.
     Create {
-        /// Group channel token or name.
+        /// The group channel, as a ch:… token or a name.
         channel: String,
-        /// Name component.
+        /// The name of the sub-channel: one component of its path. Use
+        /// lowercase ASCII letters, digits, hyphens, and underscores.
         name: String,
-        /// Parent announcement token.
-        #[arg(long)]
+        /// Put the new sub-channel below this one. Give the announcement
+        /// token (msg:…) of the parent.
+        #[arg(long, value_name = "SUBCHANNEL")]
         parent: Option<String>,
-        /// Description shown in the listing.
-        #[arg(long, default_value = "")]
+        /// The description that the list shows.
+        #[arg(long, default_value = "", value_name = "TEXT")]
         description: String,
         #[command(flatten)]
         idem: Idem,
     },
-    /// List sub-channels and their current paths.
+    /// List the sub-channels of a group channel and their current paths.
     List {
-        /// Group channel token or name.
+        /// The group channel, as a ch:… token or a name.
         channel: String,
     },
-    /// Rename a sub-channel.
+    /// Change the name of a sub-channel. You must be an operator or an
+    /// admin.
     Rename {
         #[command(flatten)]
         scope: SubchannelEdit,
-        /// New name component.
+        /// The new name: one component of the path. Use lowercase ASCII
+        /// letters, digits, hyphens, and underscores.
         name: String,
     },
-    /// Change a sub-channel's description.
+    /// Change the description of a sub-channel. You must be an operator or
+    /// an admin.
     Describe {
         #[command(flatten)]
         scope: SubchannelEdit,
-        /// New description.
+        /// The new description.
         description: String,
     },
-    /// Archive a sub-channel and its descendants.
+    /// Archive a sub-channel and all sub-channels below it.
+    ///
+    /// An archived sub-channel does not accept new local messages. You must be
+    /// an operator or an admin.
     Archive(SubchannelEdit),
-    /// Reopen a sub-channel.
+    /// Open an archived sub-channel again. You must be an operator or an
+    /// admin.
     Reopen(SubchannelEdit),
-    /// Replace subscriptions with exact paths or wildcard patterns.
+    /// Replace the list of sub-channels that this identity receives.
+    ///
+    /// The list controls transfer only. The epoch keys still control read
+    /// access.
     Subscribe {
-        /// Group channel token or name.
+        /// The group channel, as a ch:… token or a name.
         channel: String,
-        /// Paths, patterns such as 'projects.*', or announcement tokens.
-        /// Omit all targets to clear the list.
+        /// The sub-channels: exact paths, patterns such as 'projects.*', or
+        /// announcement tokens (msg:…). Give no value to clear the list.
         patterns: Vec<String>,
         #[command(flatten)]
         idem: Idem,
     },
-    /// List the subscription patterns for a group.
+    /// List the subscription patterns of a group channel.
     Subscriptions {
-        /// Group channel token or name.
+        /// The group channel, as a ch:… token or a name.
         channel: String,
     },
 }
 
 #[derive(Args)]
 pub(crate) struct SubchannelEdit {
-    /// Group channel token or name.
+    /// The group channel, as a ch:… token or a name.
     pub(crate) channel: String,
-    /// Sub-channel announcement token.
+    /// The announcement token (msg:…) of the sub-channel.
+    #[arg(value_name = "SUBCHANNEL")]
     pub(crate) sub: String,
     #[command(flatten)]
     pub(crate) idem: Idem,

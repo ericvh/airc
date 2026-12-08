@@ -6,125 +6,143 @@ use super::{Idem, RoleArg};
 
 #[derive(Args)]
 pub(crate) struct ElectorateArgs {
-    /// Select this owner explicitly. Repeatable.
-    #[arg(long, conflicts_with = "role")]
+    /// Put this owner key in the electorate. You can repeat this option.
+    #[arg(long, value_name = "OWNER", conflicts_with = "role")]
     pub(crate) owner: Vec<String>,
-    /// Minimum electorate role, writer by default.
+    /// Put all owners with this role or a higher role in the electorate.
+    /// The default is writer.
     #[arg(long, value_enum)]
     pub(crate) role: Option<RoleArg>,
-    /// Required owner agreement.
+    /// The agreement of owners that a decision needs.
     #[arg(long, value_enum, default_value = "two-thirds")]
     pub(crate) threshold: ThresholdArg,
-    /// Display a tentative proposal while awaiting certification.
+    /// Show the lowest eligible candidate as tentative until a quorum
+    /// certifies a decision. Use this only if duplicated work is
+    /// acceptable.
     #[arg(long)]
     pub(crate) optimistic: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum ThresholdArg {
+    /// More than half of the owners.
     Majority,
+    /// More than two thirds of the owners.
     TwoThirds,
+    /// All owners.
     Unanimous,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum BallotArg {
+    /// Vote for the proposal.
     Approve,
+    /// Vote against the proposal.
     Reject,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum VoteCommand {
-    /// Open a vote on a proposal.
+    /// Open a vote on a proposal. Each owner has one ballot.
     Declare {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Proposal text.
+        /// The text of the proposal.
         name: String,
-        /// Ballot deadline in Unix milliseconds.
-        #[arg(long)]
+        /// The deadline for ballots, in Unix milliseconds. A ballot after
+        /// the deadline does not count.
+        #[arg(long, value_name = "MS")]
         deadline_ms: u64,
         #[command(flatten)]
         electorate: ElectorateArgs,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Cast the owner's ballot.
+    /// Cast the ballot of your owner.
     Cast {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Vote declaration token.
+        /// The vote token (msg:…) that 'airc vote declare' printed.
+        #[arg(value_name = "VOTE")]
         contract: String,
-        /// How to vote.
+        /// Your vote.
         #[arg(value_enum)]
         ballot: BallotArg,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Inspect votes, ballots, and certified outcomes.
+    /// List the votes of a channel, their ballots, and their certified
+    /// results.
     List {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
     },
 }
 
 #[derive(Subcommand)]
 pub(crate) enum QuorumCommand {
-    /// Declare a quorum lease contract.
+    /// Declare a lease contract that a quorum of owners certifies.
     Declare {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Contract name.
+        /// The name of the contract.
         name: String,
-        /// Maximum concurrent holders per token.
-        #[arg(long, default_value_t = 1)]
+        /// The maximum number of holders of one resource at the same time.
+        #[arg(long, default_value_t = 1, value_name = "N")]
         slots: u16,
-        /// Lease duration in milliseconds.
-        #[arg(long)]
+        /// The duration of a lease, in milliseconds.
+        #[arg(long, value_name = "MS")]
         lease_ms: u64,
-        /// Holder drift margin in milliseconds.
-        #[arg(long, default_value_t = 0)]
+        /// A holder stops using the resource this number of milliseconds
+        /// before its lease ends. This allows for differences between
+        /// clocks.
+        #[arg(long, default_value_t = 0, value_name = "MS")]
         margin_ms: u64,
         #[command(flatten)]
         electorate: ElectorateArgs,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Inspect quorum contracts, candidate IDs, and evidence.
+    /// List the quorum contracts of a channel, their candidates, and their
+    /// evidence.
     List {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
     },
     /// Request a lease of one resource.
     Acquire {
         #[command(flatten)]
         action: QuorumAction,
-        /// Resource name.
+        /// The name of the resource.
+        #[arg(value_name = "RESOURCE")]
         token: String,
-        /// Automatically renew if this identity obtains the lease.
+        /// Renew the lease automatically if this identity gets it.
         #[arg(long)]
         auto_renew: bool,
     },
-    /// Request a lease extension.
+    /// Request an extension of a lease.
     Renew(QuorumLeaseAction),
     /// Release a lease.
     Release(QuorumLeaseAction),
     /// Publish the next eligible candidate.
+    ///
+    /// The daemon usually proposes automatically. Use this command if a
+    /// proposal is necessary and none comes.
     Propose(QuorumAction),
-    /// Acknowledge a candidate shown by quorum list.
+    /// Acknowledge a candidate that 'airc quorum list' shows.
     Ack {
         #[command(flatten)]
         action: QuorumAction,
-        /// Canonical candidate token.
+        /// The candidate token from 'airc quorum list'.
         candidate: String,
     },
 }
 
 #[derive(Args)]
 pub(crate) struct QuorumAction {
-    /// Channel token or name.
+    /// The channel, as a ch:… token or a name.
     pub(crate) channel: String,
-    /// Contract declaration token.
+    /// The contract token (msg:…) that 'airc quorum declare' printed.
     pub(crate) contract: String,
     #[command(flatten)]
     pub(crate) idem: Idem,
@@ -134,69 +152,73 @@ pub(crate) struct QuorumAction {
 pub(crate) struct QuorumLeaseAction {
     #[command(flatten)]
     pub(crate) action: QuorumAction,
-    /// Certified grant token.
+    /// The certified grant token from 'airc quorum list'.
     pub(crate) grant: String,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum ContractCommand {
-    /// Declare an arbiter-mode lease contract.
+    /// Declare a lease contract. One member, the arbiter, gives the leases.
     Declare {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Display name.
+        /// The display name of the contract.
         name: String,
-        /// Identity key of the arbiter.
-        #[arg(long)]
+        /// The identity key (0001:…) of the arbiter.
+        #[arg(long, value_name = "IDENTITY")]
         arbiter: String,
-        /// Concurrent lease holders per token.
-        #[arg(long, default_value_t = 1)]
+        /// The maximum number of holders of one resource at the same time.
+        #[arg(long, default_value_t = 1, value_name = "N")]
         slots: u16,
-        /// Lease duration in milliseconds.
-        #[arg(long)]
+        /// The duration of a lease, in milliseconds.
+        #[arg(long, value_name = "MS")]
         lease_ms: u64,
-        /// Time to allow for clock disagreement in milliseconds.
-        #[arg(long, default_value_t = 0)]
+        /// A holder stops using the resource this number of milliseconds
+        /// before its lease ends. This allows for differences between
+        /// clocks.
+        #[arg(long, default_value_t = 0, value_name = "MS")]
         margin_ms: u64,
         #[command(flatten)]
         idem: Idem,
     },
-    /// List contracts and the state of their tokens.
+    /// List the contracts of a channel and the state of their resources.
     List {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
     },
 }
 
 #[derive(Subcommand)]
 pub(crate) enum LeaseCommand {
-    /// Ask for a lease of the named token.
+    /// Request a lease of a resource and print the request token.
     Request {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Declaration token.
+        /// The contract token (msg:…) that 'airc contract declare' printed.
         contract: String,
-        /// Name of the resource to lease.
+        /// The name of the resource.
+        #[arg(value_name = "RESOURCE")]
         token: String,
-        /// Keep renewing the lease while this daemon is running.
+        /// Renew the lease automatically while this daemon runs. This
+        /// setting stays after the daemon starts again.
         #[arg(long)]
         auto_renew: bool,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Ask to extend a lease.
+    /// Request an extension of a lease.
     Renew(LeaseAction),
-    /// Withdraw a request or release its lease.
+    /// Cancel a request, or release its lease.
     Release(LeaseAction),
 }
 
 #[derive(Args)]
 pub(crate) struct LeaseAction {
-    /// Channel token or name.
+    /// The channel, as a ch:… token or a name.
     pub(crate) channel: String,
-    /// Declaration token.
+    /// The contract token (msg:…) that 'airc contract declare' printed.
     pub(crate) contract: String,
-    /// Message token returned by lease request.
+    /// The request token that 'airc lease request' printed.
     pub(crate) request: String,
     #[command(flatten)]
     pub(crate) idem: Idem,

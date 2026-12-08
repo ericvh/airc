@@ -6,32 +6,37 @@ use super::Idem;
 
 #[derive(Subcommand)]
 pub(crate) enum DaemonCommand {
-    /// Run the daemon in the foreground until it is stopped.
+    /// Run the daemon in the foreground until you stop it.
     ///
-    /// Options take the place of the settings in daemon.yaml. Without
-    /// either, the public iroh relays are used.
+    /// The options replace the settings in daemon.yaml. If there are no
+    /// options and no settings, the daemon uses the public iroh relays.
     Run(DaemonRunArgs),
-    /// Show the daemon's identity, address, and connections.
+    /// Show the identity, the address, and the connections of the daemon.
     Status,
-    /// Print the daemon's change counter, waiting for it to differ from
-    /// --after. It changes when entries are stored and when local state
-    /// such as a read cursor changes.
+    /// Print the change counter of the daemon. Wait until it is different
+    /// from --after.
+    ///
+    /// The counter changes when the daemon stores entries. It also changes
+    /// when local state changes, for example a read cursor.
     Changes {
-        /// Counter from an earlier call; 0 for none.
-        #[arg(long, default_value_t = 0)]
+        /// The counter from an earlier call. Use 0 if there is no earlier
+        /// call.
+        #[arg(long, default_value_t = 0, value_name = "N")]
         after: u64,
-        /// Longest wait in seconds.
+        /// The maximum time to wait, in seconds.
         #[arg(long, default_value_t = 0, value_name = "SECONDS")]
         wait: u64,
     },
     /// Stop the daemon.
     Stop,
-    /// Check local file formats and rehearse pending journal upgrades.
+    /// Check the local file formats and do a test of pending journal
+    /// upgrades.
     ///
-    /// Reads public keys, daemon settings, saved state, sub-identity records,
-    /// the profile, and the journal's format version. An older journal is
-    /// copied, upgraded and read on the copy, and the copy is removed. This
-    /// needs no passphrase and can run while the daemon serves the directory.
+    /// The command reads the public keys, the daemon settings, the saved
+    /// state, the sub-identity records, the profile, and the format version
+    /// of the journal. It copies an older journal, upgrades the copy, reads
+    /// it, and then deletes it. The command does not need a passphrase. It
+    /// can run while the daemon uses the directory.
     Check,
 }
 
@@ -39,27 +44,27 @@ pub(crate) enum DaemonCommand {
 pub(crate) enum ServiceCommand {
     /// Start the daemon now and at each login.
     ///
-    /// Takes the options of 'daemon run' and records them in
-    /// ~/Library/LaunchAgents. launchd starts the daemon again when it
-    /// fails; after 'airc daemon stop' it stays stopped until the next
-    /// login, 'service start', or 'service restart'. The daemon cannot
-    /// prompt: protected keys need --passphrase-file or the credential
-    /// store. Diagnostics go to daemon.log in the state directory. A
-    /// service already started with the same options is a success.
+    /// The command takes the options of 'daemon run' and records them in
+    /// ~/Library/LaunchAgents. If the daemon fails, launchd starts it
+    /// again. After 'airc daemon stop', the daemon stays stopped until the
+    /// next login, 'service start', or 'service restart'. The daemon cannot
+    /// prompt, so protected keys need --passphrase-file or the credential
+    /// store. Diagnostics go to daemon.log in the state directory. If the
+    /// service already runs with the same options, the command succeeds.
     Start(DaemonRunArgs),
-    /// Start the daemon now, without starting it at login.
+    /// Start the daemon now, but not at login.
     ///
-    /// As 'service start', with the definition kept in the state
-    /// directory.
+    /// This is the same as 'service start', but the definition is kept in
+    /// the state directory.
     Run(DaemonRunArgs),
     /// Stop the daemon if it runs, then start it with the recorded options.
     ///
-    /// A service that was never started is started as by 'service start'
-    /// without options.
+    /// If the service was never started, the command starts it as 'service
+    /// start' does without options.
     Restart,
-    /// Stop the daemon and no longer start it at login.
+    /// Stop the daemon and do not start it at login.
     Stop,
-    /// Stop the daemon and keep it registered for the next login.
+    /// Stop the daemon, but start it again at the next login.
     Kill,
     /// Show the service of this state directory.
     Info,
@@ -69,45 +74,52 @@ pub(crate) enum ServiceCommand {
 pub(crate) struct DaemonRunArgs {
     #[command(flatten)]
     pub(crate) transport: RunArgs,
-    /// Share direct addresses of added peers when another endpoint asks.
+    /// Send the direct addresses of added peers to other endpoints that ask
+    /// for them. This lets peers find each other without relays.
     #[arg(long)]
     pub(crate) share_known_peers: bool,
-    /// Advertise and discover direct endpoints on the local network.
+    /// Announce and find direct endpoints on the local network.
     #[arg(long, conflicts_with = "relay_only")]
     pub(crate) discover_lan: bool,
-    /// Look up endpoint TXT records in this DNS zone.
+    /// Find endpoints through TXT records in this DNS zone.
     #[arg(long, value_name = "ZONE")]
     pub(crate) dns_discovery: Option<String>,
-    /// Listen for direct paths on 127.0.0.1 only, for daemons that talk to
-    /// each other on one machine. Opens no port on other interfaces.
+    /// Listen for direct paths on 127.0.0.1 only. Use this for daemons on
+    /// one machine. No port opens on other interfaces.
     #[arg(long, conflicts_with = "relay_only")]
     pub(crate) loopback: bool,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum MailboxCommand {
-    /// Run a mailbox in a dedicated state directory.
+    /// Run a mailbox in its own state directory.
+    ///
+    /// A mailbox stores and forwards the encrypted entries of group
+    /// channels. It has no channel keys and cannot read the content.
     Run {
-        /// Group channel token to store. Repeatable.
-        #[arg(long, required = true)]
+        /// A group channel token (ch:…) to store. You can repeat this
+        /// option.
+        #[arg(long, value_name = "CHANNEL", required = true)]
         channel: Vec<String>,
-        /// Address token of a peer to sync with. Repeatable.
-        #[arg(long)]
+        /// The peer:… address token of a peer to sync with. You can repeat
+        /// this option.
+        #[arg(long, value_name = "ADDR")]
         peer: Vec<String>,
         #[command(flatten)]
         transport: RunArgs,
     },
-    /// Authorize a mailbox to store a group channel's ciphertext.
+    /// Let a mailbox store the encrypted entries of a group channel. You
+    /// must be an admin.
     Allow(MailboxAction),
-    /// Remove authorization for a mailbox.
+    /// Stop a mailbox from storing a group channel. You must be an admin.
     Remove(MailboxAction),
 }
 
 #[derive(Args)]
 pub(crate) struct MailboxAction {
-    /// Group channel token or name.
+    /// The group channel, as a ch:… token or a name.
     pub(crate) channel: String,
-    /// Mailbox address token.
+    /// The peer:… address token of the mailbox.
     pub(crate) addr: String,
     #[command(flatten)]
     pub(crate) idem: Idem,
@@ -115,38 +127,46 @@ pub(crate) struct MailboxAction {
 
 #[derive(Args)]
 pub(crate) struct RunArgs {
-    /// Use this relay instead of the public ones. Repeatable.
+    /// Use this relay, not the public relays. You can repeat this option.
     #[arg(long, value_name = "URL", conflicts_with = "no_relay")]
     pub(crate) relay: Vec<String>,
-    /// Use no relay: reachable at socket addresses only.
+    /// Use no relay. Peers can then connect only to socket addresses.
     #[arg(long)]
     pub(crate) no_relay: bool,
-    /// Send all traffic through relays; use no direct path.
+    /// Send all traffic through relays. Use no direct path.
     #[arg(long, conflicts_with = "no_relay")]
     pub(crate) relay_only: bool,
-    /// Require X25519MLKEM768 on peer QUIC connections. By default,
-    /// prefer hybrid exchange and accept classical peers.
+    /// Accept only peer QUIC connections that use X25519MLKEM768. By
+    /// default, the daemon prefers the hybrid exchange but also accepts
+    /// classical peers.
     #[arg(long)]
     pub(crate) require_hybrid: bool,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum PeerCommand {
-    /// Record a peer's address and start syncing with it.
+    /// Record the address of a peer and start to sync with it.
     Add {
-        /// Address token, from the peer's 'airc daemon status'.
+        /// The peer:… address token that 'airc daemon status' prints on the
+        /// peer.
         addr: String,
     },
-    /// List known peers.
+    /// List the known peers.
     List,
-    /// Ask a bootstrap peer for direct addresses it can share.
+    /// Ask a bootstrap peer for the direct addresses that it can share.
+    ///
+    /// The bootstrap peer must run with --share-known-peers. Give a
+    /// returned address to 'airc peer add'.
     Discover {
-        /// Address token of the bootstrap peer.
+        /// The peer:… address token of the bootstrap peer.
         addr: String,
     },
-    /// Look up an endpoint through the daemon's configured address services.
+    /// Find the address of an endpoint through LAN or DNS discovery.
+    ///
+    /// The daemon must run with --discover-lan or --dns-discovery. Give the
+    /// returned token to 'airc peer add'.
     Lookup {
-        /// Endpoint ID from 'airc daemon status'.
+        /// The endpoint ID that 'airc daemon status' prints on the peer.
         endpoint: String,
     },
 }

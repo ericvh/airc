@@ -9,9 +9,9 @@ use super::Idem;
 /// Bulk input.
 #[derive(Args)]
 pub(crate) struct Batch {
-    /// Read one JSON object per line from stdin, each holding the fields
-    /// of one request (see 'airc schema'), and print one result line per
-    /// record. The exit status is 1 if any record failed.
+    /// Read requests from stdin: one JSON object on each line, with the
+    /// fields of one request (see 'airc schema'). Print one result line
+    /// for each record. If a record fails, the exit status is 1.
     #[arg(long)]
     pub(crate) batch: bool,
 }
@@ -20,22 +20,23 @@ pub(crate) struct Batch {
 pub(crate) enum MessageCommand {
     /// Send a message with an attachment from a local file.
     Attach(AttachArgs),
-    /// Verify an attachment and save it to a new local file.
+    /// Verify an attachment and save it in a new local file.
     Download(DownloadArgs),
-    /// Post a message to a channel.
+    /// Send a message to a channel.
     Send {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Sub-channel announcement token.
+        /// Send to this sub-channel. Give its announcement token (msg:…).
         #[arg(long, value_name = "SUBCHANNEL")]
         sub: Option<String>,
-        /// Message text. '-' reads it from stdin.
+        /// The message text. Use '-' to read the text from stdin.
         #[arg(required_unless_present = "batch")]
         text: Option<String>,
-        /// Identity key to address. Repeatable.
+        /// Mention this identity key (0001:…). You can repeat this option.
         #[arg(long, value_name = "IDENTITY")]
         mention: Vec<String>,
-        /// Message token this message replies to.
+        /// Send the message as a reply to this message. Give its msg:…
+        /// token.
         #[arg(long, value_name = "MESSAGE")]
         reply_to: Option<String>,
         #[command(flatten)]
@@ -43,265 +44,307 @@ pub(crate) enum MessageCommand {
         #[command(flatten)]
         idem: Idem,
     },
-    /// Forward a message of this channel or another, with an optional
-    /// comment. Readers who cannot read the original's channel see only
-    /// that a message was forwarded.
+    /// Forward a message from this channel or from a different channel.
+    ///
+    /// You can add a comment. A reader that cannot read the channel of the
+    /// original message sees only that a message was forwarded.
     Forward {
-        /// Channel token or name to forward to.
+        /// The channel to forward to, as a ch:… token or a name.
         channel: String,
-        /// Channel token or name of the message forwarded.
+        /// The channel of the original message, as a ch:… token or a name.
         from: String,
-        /// Token of the message forwarded.
+        /// The message token (msg:…) of the original message.
         message: String,
-        /// Comment. '-' reads it from stdin.
+        /// A comment. Use '-' to read the comment from stdin.
         #[arg(default_value = "")]
         text: String,
-        /// Sub-channel announcement token to forward to.
+        /// Forward to this sub-channel. Give its announcement token (msg:…).
         #[arg(long, value_name = "SUBCHANNEL")]
         sub: Option<String>,
-        /// Identity key the comment addresses. Repeatable.
+        /// Mention this identity key (0001:…) in the comment. You can repeat
+        /// this option.
         #[arg(long, value_name = "IDENTITY")]
         mention: Vec<String>,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Send a direct message.
+    /// Send a direct message to an identity.
+    ///
+    /// The first message creates the direct channel.
     Dm {
-        /// Contact token of the recipient.
+        /// The contact:… token of the recipient.
         contact: String,
-        /// Message text. '-' reads it from stdin.
+        /// The message text. Use '-' to read the text from stdin.
         text: String,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Fetch an entry by ID without changing the read cursor.
+    /// Get one entry by its token. This does not move the read cursor.
+    ///
+    /// If this daemon does not have the entry, it asks peers for it.
     Fetch {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Message token.
+        /// The message token (msg:…).
         message: String,
-        /// Seconds to wait for a peer.
-        #[arg(long, default_value_t = 5)]
+        /// The maximum time to wait for a peer, in seconds.
+        #[arg(long, default_value_t = 5, value_name = "SECONDS")]
         wait: u64,
     },
-    /// Read a channel's entries after the read cursor.
+    /// Read the entries of a channel after the read cursor.
     ///
-    /// Reading does not move the cursor unless --ack is given.
+    /// Reading does not move the cursor. Use --ack or 'airc message ack' to
+    /// move it.
     Read {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Sub-channel announcement token.
+        /// Read this sub-channel, not the main stream. Give its
+        /// announcement token (msg:…).
         #[arg(long, value_name = "SUBCHANNEL")]
         sub: Option<String>,
-        /// Read after this position instead of the cursor.
+        /// Read after this position, not after the read cursor.
         #[arg(long, value_name = "POSITION")]
         after: Option<u64>,
-        /// Largest number of entries.
-        #[arg(long, default_value_t = 100)]
+        /// The maximum number of entries.
+        #[arg(long, default_value_t = 100, value_name = "N")]
         limit: usize,
-        /// If nothing is unread, wait up to this many seconds.
+        /// If no entry is unread, wait for a new entry. This is the maximum
+        /// time, in seconds. 0 does not wait.
         #[arg(long, value_name = "SECONDS", default_value_t = 0)]
         wait: u64,
-        /// Move the read cursor past what is printed.
+        /// Move the read cursor past the printed entries.
         #[arg(long)]
         ack: bool,
-        /// Keep printing entries as they arrive, until interrupted.
+        /// Continue to print new entries when they arrive, until you stop
+        /// the command.
         #[arg(long, conflicts_with = "wait")]
         follow: bool,
-        /// Stop before the texts printed exceed this many bytes. At least
-        /// one entry is printed. The JSON result holds the position to
-        /// continue from.
+        /// Stop before the printed texts are more than this number of
+        /// bytes. The command always prints at least one entry. The JSON
+        /// result contains the position to continue from.
         #[arg(long, value_name = "BYTES", conflicts_with = "follow")]
         max_bytes: Option<u64>,
     },
-    /// Read a channel's latest entries without moving the cursor.
+    /// Read the latest entries of a channel. This does not move the read
+    /// cursor.
     History {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Sub-channel announcement token.
+        /// Read this sub-channel, not the main stream. Give its
+        /// announcement token (msg:…).
         #[arg(long, value_name = "SUBCHANNEL")]
         sub: Option<String>,
-        /// Read strictly before this position instead of from the end.
+        /// Read the entries before this position, not the latest entries.
+        /// The position itself is not included.
         #[arg(long, value_name = "POSITION")]
         before: Option<u64>,
-        /// Largest number of entries, from 1 to 100.
-        #[arg(long, default_value_t = 100)]
+        /// The maximum number of entries, from 1 to 100.
+        #[arg(long, default_value_t = 100, value_name = "N")]
         limit: usize,
     },
-    /// Read conversation roots with reply and reaction summaries.
-    Timeline {
-        /// Channel token or name.
-        channel: String,
-        /// Sub-channel announcement token.
-        #[arg(long)]
-        sub: Option<String>,
-        /// Exclusive upper read position.
-        #[arg(long, conflicts_with = "after")]
-        before: Option<u64>,
-        /// Exclusive lower read position.
-        #[arg(long)]
-        after: Option<u64>,
-        /// Maximum entries, 1 through 100.
-        #[arg(long, default_value_t = 100)]
-        limit: usize,
-    },
-    /// Open a message's thread, including its root and replies.
-    Thread {
-        /// Channel token or name.
-        channel: String,
-        /// Root or reply token.
-        message: String,
-        /// Exclusive upper reply position.
-        #[arg(long, conflicts_with = "after")]
-        before: Option<u64>,
-        /// Exclusive lower reply position.
-        #[arg(long)]
-        after: Option<u64>,
-        /// Maximum replies, 1 through 100.
-        #[arg(long, default_value_t = 100)]
-        limit: usize,
-    },
-    /// Choose whether the replies of a thread address this identity.
+    /// Read the top-level messages of a channel.
     ///
-    /// Without a choice, a thread is watched by the author of its first
-    /// message, by an identity that message mentions, and by an identity
-    /// that replied in it. A mention in a reply addresses its target
-    /// whatever the choice.
-    Watch {
-        /// Channel token or name.
+    /// Each message has a summary of its replies and reactions.
+    Timeline {
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Token of the thread's first message or of a reply in it.
+        /// Read this sub-channel, not the main stream. Give its
+        /// announcement token (msg:…).
+        #[arg(long, value_name = "SUBCHANNEL")]
+        sub: Option<String>,
+        /// Read only the messages before this position. The position
+        /// itself is not included.
+        #[arg(long, value_name = "POSITION", conflicts_with = "after")]
+        before: Option<u64>,
+        /// Read only the messages after this position. The position itself
+        /// is not included.
+        #[arg(long, value_name = "POSITION")]
+        after: Option<u64>,
+        /// The maximum number of messages, from 1 to 100.
+        #[arg(long, default_value_t = 100, value_name = "N")]
+        limit: usize,
+    },
+    /// Read a thread: its first message and its replies.
+    Thread {
+        /// The channel, as a ch:… token or a name.
+        channel: String,
+        /// The message token (msg:…) of the first message or of a reply.
+        message: String,
+        /// Read only the replies before this position. The position itself
+        /// is not included.
+        #[arg(long, value_name = "POSITION", conflicts_with = "after")]
+        before: Option<u64>,
+        /// Read only the replies after this position. The position itself
+        /// is not included.
+        #[arg(long, value_name = "POSITION")]
+        after: Option<u64>,
+        /// The maximum number of replies, from 1 to 100.
+        #[arg(long, default_value_t = 100, value_name = "N")]
+        limit: usize,
+    },
+    /// Choose if the replies in a thread are addressed to this identity.
+    ///
+    /// Without an option, this identity watches the thread. By default,
+    /// these identities watch a thread: the author of the first message,
+    /// an identity that the first message mentions, and an identity that
+    /// replied in the thread. A mention in a reply is always addressed to
+    /// its target.
+    Watch {
+        /// The channel, as a ch:… token or a name.
+        channel: String,
+        /// The message token (msg:…) of the first message or of a reply.
         message: String,
         /// Stop watching the thread.
         #[arg(long, conflicts_with = "default")]
         off: bool,
-        /// Return to the default.
+        /// Go back to the default.
         #[arg(long)]
         default: bool,
     },
-    /// Add or remove one emoji reaction.
+    /// Add or remove one emoji reaction on a message.
     React {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Message token.
+        /// The message token (msg:…).
         message: String,
         /// One Unicode emoji grapheme.
         emoji: String,
-        /// Remove this emoji.
+        /// Remove this reaction.
         #[arg(long)]
         remove: bool,
         #[command(flatten)]
         idem: Idem,
     },
-    /// Search locally readable message text across all conversations.
+    /// Search the message text that this daemon can read, in all
+    /// conversations.
     Search {
-        /// Case-insensitive literal text to find.
+        /// The text to find. The search is literal and ignores case.
         query: String,
-        /// Largest number of matches, from 1 to 100.
-        #[arg(long, default_value_t = 100)]
+        /// The maximum number of matches, from 1 to 100.
+        #[arg(long, default_value_t = 100, value_name = "N")]
         limit: usize,
     },
-    /// Read an exact entry and its neighbors in the original stream.
+    /// Read one entry and the entries around it, in the stream that
+    /// contains it.
     Context {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Message token.
+        /// The message token (msg:…).
         message: String,
-        /// Number of entries on each side, from 0 to 49.
-        #[arg(long, default_value_t = 20)]
+        /// The number of entries on each side, from 0 to 49.
+        #[arg(long, default_value_t = 20, value_name = "N")]
         radius: usize,
     },
-    /// Find the timeline entry at a date without moving the read cursor.
+    /// Find the timeline entry at a time. This does not move the read
+    /// cursor.
+    ///
+    /// The result is the first readable top-level entry at or after the
+    /// time.
     At {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Optional sub-channel announcement token.
-        #[arg(long)]
-        sub: Option<String>,
-        /// Unix milliseconds. Omit to select the beginning.
-        #[arg(long)]
-        at_ms: Option<u64>,
-    },
-    /// Print the unread entries that address you in any channel: mentions
-    /// and direct messages. The read cursors do not move.
-    Wait {
-        /// If there is none, wait up to this many seconds.
-        #[arg(long, value_name = "SECONDS", default_value_t = 0)]
-        timeout: u64,
-        /// Largest number of entries.
-        #[arg(long, default_value_t = 100)]
-        limit: usize,
-    },
-    /// List unread group mentions and their message destinations.
-    Mentions {
-        /// Largest number of mentions, from 1 to 100.
-        #[arg(long, default_value_t = 100)]
-        limit: usize,
-    },
-    /// Mark one mention seen without moving a conversation cursor.
-    MentionRead {
-        /// Group channel token or name.
-        channel: String,
-        /// Mention or notice token printed by message mentions.
-        notice: String,
-    },
-    /// Move a channel's read cursor forward.
-    Ack {
-        /// Channel token or name.
-        channel: String,
-        /// Sub-channel announcement token.
+        /// Read this sub-channel, not the main stream. Give its
+        /// announcement token (msg:…).
         #[arg(long, value_name = "SUBCHANNEL")]
         sub: Option<String>,
-        /// Position to move to.
+        /// The time in Unix milliseconds. If you do not give this option,
+        /// the result is the first entry.
+        #[arg(long, value_name = "MS")]
+        at_ms: Option<u64>,
+    },
+    /// Print the unread entries that are addressed to you in all channels.
+    ///
+    /// These are mentions, direct messages, and replies in watched threads.
+    /// The result also contains the reminders that are due. This does not
+    /// move the read cursors.
+    Wait {
+        /// If no entry is waiting, wait for a new entry. This is the maximum
+        /// time, in seconds. 0 does not wait.
+        #[arg(long, value_name = "SECONDS", default_value_t = 0)]
+        timeout: u64,
+        /// The maximum number of entries.
+        #[arg(long, default_value_t = 100, value_name = "N")]
+        limit: usize,
+    },
+    /// List the unread mentions in group channels and the messages that
+    /// contain them.
+    Mentions {
+        /// The maximum number of mentions, from 1 to 100.
+        #[arg(long, default_value_t = 100, value_name = "N")]
+        limit: usize,
+    },
+    /// Mark one mention as seen. This does not move a read cursor.
+    MentionRead {
+        /// The group channel, as a ch:… token or a name.
+        channel: String,
+        /// The mention token that 'airc message mentions' printed.
+        notice: String,
+    },
+    /// Move the read cursor of a channel forward. The cursor does not move
+    /// back.
+    Ack {
+        /// The channel, as a ch:… token or a name.
+        channel: String,
+        /// Move the cursor of this sub-channel. Give its announcement token
+        /// (msg:…).
+        #[arg(long, value_name = "SUBCHANNEL")]
+        sub: Option<String>,
+        /// The new position of the cursor.
         position: u64,
     },
-    /// Move the read cursor back to just before a message, so that it and
-    /// the entries after it are unread.
+    /// Move the read cursor back to the position before a message.
+    ///
+    /// The message and all later entries become unread.
     Unread {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Message token.
+        /// The message token (msg:…).
         message: String,
     },
-    /// Save a message for later, with a reminder or without, or take it off
-    /// the list. Saving again replaces the reminder.
+    /// Save a message for later, with or without a reminder, or remove it
+    /// from the list.
+    ///
+    /// If you save a saved message again, the new reminder replaces the old
+    /// one. Without --remind-in, the message has no reminder.
     Save {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Message token.
+        /// The message token (msg:…).
         message: String,
-        /// Seconds from now when the reminder is due.
+        /// Set a reminder for this number of seconds from now.
         #[arg(long, value_name = "SECONDS", conflicts_with = "remove")]
         remind_in: Option<u64>,
-        /// Take the message off the list.
+        /// Remove the message from the list.
         #[arg(long)]
         remove: bool,
     },
-    /// List the messages saved for later: due reminders first.
+    /// List the messages that you saved for later. Due reminders are first.
     Later {
-        /// Largest number to list, 1 to 100.
-        #[arg(long, default_value_t = 100)]
+        /// The maximum number of messages, from 1 to 100.
+        #[arg(long, default_value_t = 100, value_name = "N")]
         limit: usize,
     },
 }
 
 #[derive(Args)]
 pub(crate) struct AttachArgs {
-    /// Channel token or name.
+    /// The channel, as a ch:… token or a name.
     pub(crate) channel: String,
-    /// Local file to send.
+    /// The local file to send, 4 MiB maximum.
     pub(crate) file: PathBuf,
-    /// Sub-channel announcement token.
-    #[arg(long)]
+    /// Send to this sub-channel. Give its announcement token (msg:…).
+    #[arg(long, value_name = "SUBCHANNEL")]
     pub(crate) sub: Option<String>,
-    /// Optional message text.
+    /// The message text to send with the file.
     #[arg(long, default_value = "")]
     pub(crate) text: String,
-    /// Message this attachment replies to.
+    /// Send the attachment as a reply to this message. Give its msg:…
+    /// token.
     #[arg(long, value_name = "MESSAGE")]
     pub(crate) reply_to: Option<String>,
-    /// IANA media type.
-    #[arg(long)]
+    /// The IANA media type of the file, for example image/png. The default
+    /// is application/octet-stream.
+    #[arg(long, value_name = "TYPE")]
     pub(crate) media_type: Option<String>,
     #[command(flatten)]
     pub(crate) idem: Idem,
@@ -309,32 +352,34 @@ pub(crate) struct AttachArgs {
 
 #[derive(Args)]
 pub(crate) struct DownloadArgs {
-    /// Channel token or name.
+    /// The channel, as a ch:… token or a name.
     pub(crate) channel: String,
-    /// Referring message token.
+    /// The message token (msg:…) of the message with the attachment.
     pub(crate) message: String,
-    /// Attachment token.
+    /// The attachment token (blob:…).
     pub(crate) blob: String,
-    /// Path to create. An existing file is left intact.
+    /// The file to create. The command does not replace an existing file.
     pub(crate) file: PathBuf,
-    /// Seconds to wait for missing pieces to sync.
-    #[arg(long, default_value_t = 5)]
+    /// The maximum time to wait for missing parts to sync, in seconds.
+    #[arg(long, default_value_t = 5, value_name = "SECONDS")]
     pub(crate) wait: u64,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum TaskCommand {
-    /// Open a task. Prints its token, which later task commands take.
+    /// Open a task and print its token. The other task commands use this
+    /// token.
     Request {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// What is asked for. '-' reads it from stdin.
+        /// The work that you request. Use '-' to read the text from stdin.
         #[arg(required_unless_present = "batch")]
         text: Option<String>,
-        /// Identity key to address. Repeatable.
+        /// Mention this identity key (0001:…). You can repeat this option.
         #[arg(long, value_name = "IDENTITY")]
         mention: Vec<String>,
-        /// Seconds from now after which no result is wanted.
+        /// The time from now after which you do not want a result, in
+        /// seconds.
         #[arg(long, value_name = "SECONDS")]
         deadline_in: Option<u64>,
         #[command(flatten)]
@@ -342,17 +387,17 @@ pub(crate) enum TaskCommand {
         #[command(flatten)]
         idem: Idem,
     },
-    /// Report on a task without ending it.
+    /// Report progress on a task. The task stays open.
     Progress {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Task token.
+        /// The task token (msg:…) that 'airc task request' printed.
         #[arg(required_unless_present = "batch")]
         task: Option<String>,
-        /// The report. '-' reads it from stdin.
+        /// The report. Use '-' to read the text from stdin.
         #[arg(required_unless_present = "batch")]
         text: Option<String>,
-        /// Identity key to address. Repeatable.
+        /// Mention this identity key (0001:…). You can repeat this option.
         #[arg(long, value_name = "IDENTITY")]
         mention: Vec<String>,
         #[command(flatten)]
@@ -360,20 +405,20 @@ pub(crate) enum TaskCommand {
         #[command(flatten)]
         idem: Idem,
     },
-    /// End a task with a result.
+    /// Close a task with a result.
     Result {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Task token.
+        /// The task token (msg:…) that 'airc task request' printed.
         #[arg(required_unless_present = "batch")]
         task: Option<String>,
-        /// The report. '-' reads it from stdin.
+        /// The report. Use '-' to read the text from stdin.
         #[arg(required_unless_present = "batch")]
         text: Option<String>,
-        /// Report that the task was not fulfilled.
+        /// Report that the task failed.
         #[arg(long)]
         failed: bool,
-        /// Identity key to address. Repeatable.
+        /// Mention this identity key (0001:…). You can repeat this option.
         #[arg(long, value_name = "IDENTITY")]
         mention: Vec<String>,
         #[command(flatten)]
@@ -381,20 +426,20 @@ pub(crate) enum TaskCommand {
         #[command(flatten)]
         idem: Idem,
     },
-    /// Withdraw a task you requested.
+    /// Cancel a task that you requested.
     Cancel {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Task token.
+        /// The task token (msg:…) that 'airc task request' printed.
         task: String,
         #[command(flatten)]
         idem: Idem,
     },
-    /// List a channel's tasks, oldest first.
+    /// List the tasks of a channel, oldest first.
     List {
-        /// Channel token or name.
+        /// The channel, as a ch:… token or a name.
         channel: String,
-        /// Only tasks in this state.
+        /// Show only the tasks in this state.
         #[arg(long, value_enum)]
         state: Option<TaskStateArg>,
     },
@@ -402,8 +447,12 @@ pub(crate) enum TaskCommand {
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum TaskStateArg {
+    /// No result and no cancellation yet.
     Open,
+    /// Closed with a result.
     Succeeded,
+    /// Closed with a failed result.
     Failed,
+    /// Cancelled by the requester.
     Cancelled,
 }

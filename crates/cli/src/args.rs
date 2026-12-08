@@ -33,52 +33,63 @@ pub(crate) const AFTER_HELP: &str = "\
 Examples:
   airc init
   airc claude init                     (install a project skill)
-  airc codex init                      (install a project skill and MCP server)
+  airc codex init                      (install a project skill and an MCP server)
   airc daemon run &
-  airc service start                   (macOS: run the daemon under launchd)
+  airc service start                   (macOS: run the daemon with launchd)
   airc daemon status
   airc channel create ops
-  airc message send ops 'hello'        (a channel by name, or by ch:… token)
+  airc message send ops 'hello'        (a channel by its name or by its ch:… token)
   airc --json message read ch:… --wait 30 --ack
   airc --plain message wait --timeout 60
   airc task request ch:… 'summarise the log' --mention 0001:…
   airc message send ch:… --batch < records.jsonl
-  airc --state-dir ~/agents/one mcp     (as an agent host's MCP server)
-  airc sub create ops                  (a helper identity; prints its key)
+  airc --state-dir ~/agents/one mcp    (the MCP server for an agent host)
+  airc sub create ops                  (make a helper identity and print its key)
   airc --as 0001:… message send ops 'from the helper'
 
 Output:
-  Text by default; it may change between versions.
-  --json   stdout holds one JSON object:
+  Text is the default. The text format can change between versions.
+  --json   stdout contains one JSON object:
            {\"ok\":true,\"result\":…} or
            {\"ok\":false,\"error\":{\"code\":…,\"message\":…,\"retryable\":…}}.
-           'airc schema' prints the schema of every request and result.
-  --plain  lists as tab-separated records, one per line, with fixed
-           fields; a command that writes prints the bare token. In a
-           field, tab, newline, carriage return, and backslash are
-           written \\t, \\n, \\r, and \\\\; an absent value is '-'.
-  --quiet  nothing on success.
-  'message read --follow' and '--batch' print one line per record in
-  every mode. Diagnostics go to stderr.
+           'airc schema' prints the schema of each request and result.
+  --plain  A list is tab-separated records, one record on each line. The
+           fields are fixed. A command that writes prints only the token.
+           In a field, tab, newline, carriage return, and backslash are
+           written as \\t, \\n, \\r, and \\\\. A value that is not present
+           is '-'.
+  --quiet  Nothing is printed on success.
+  'message read --follow' and '--batch' print one line for each record in
+  all modes. Diagnostics go to stderr.
 
 Exit status:
-  0  success
-  1  the request failed
-  2  usage error
-  3  no daemon is running for the state directory
+  0  Success.
+  1  The request failed.
+  2  Usage error.
+  3  No daemon runs for the state directory.
 
-Keys: 'airc init --protect' or 'airc identity protect' encrypts the secret
-keys under a passphrase. It is then read from --passphrase-file, else
-$AIRC_PASSPHRASE_FILE, else a terminal prompt. A passphrase is never taken
-from an argument or an environment variable. 'identity protect --keyring'
-keeps a random one in the operating system's credential store instead. --no-input disables prompts.
+Keys:
+  'airc init --protect' and 'airc identity protect' encrypt the secret keys
+  with a passphrase. airc reads the passphrase from --passphrase-file. If
+  you do not give that option, airc reads $AIRC_PASSPHRASE_FILE. If that is
+  not set, airc asks for the passphrase on the terminal. airc does not
+  accept a passphrase in an argument or in an environment variable.
+  'identity protect --keyring' keeps a random passphrase in the credential
+  store of the operating system. --no-input stops all prompts.
 
-State directory: --state-dir, else $AIRC_STATE_DIR, else
-~/Library/Application Support/airc on macOS, %APPDATA%\\airc on Windows,
-and $XDG_STATE_HOME/airc (~/.local/state/airc) elsewhere.
-Settings: daemon.yaml holds defaults for the options of 'daemon run'. It
-is in the state directory, or in $XDG_CONFIG_HOME/airc (~/.config/airc)
-when the state directory is the default one outside macOS and Windows.
+State directory:
+  airc uses --state-dir. If you do not give it, airc uses $AIRC_STATE_DIR.
+  If that is not set, airc uses this directory:
+    macOS    ~/Library/Application Support/airc
+    Windows  %APPDATA%\\airc
+    Other    $XDG_STATE_HOME/airc (~/.local/state/airc)
+
+Settings:
+  daemon.yaml contains the default values for the options of 'daemon run'.
+  The file is in the state directory. Outside macOS and Windows, with the
+  default state directory, the file is in $XDG_CONFIG_HOME/airc
+  (~/.config/airc).
+
 Documentation: docs/daemon.md";
 
 #[derive(Parser)]
@@ -91,28 +102,31 @@ Documentation: docs/daemon.md";
     infer_subcommands = false
 )]
 pub(crate) struct Cli {
-    /// Directory holding keys, history, and the daemon's socket.
+    /// The directory that contains the keys, the history, and the daemon
+    /// socket.
     #[arg(long, global = true, value_name = "DIR")]
     pub(crate) state_dir: Option<PathBuf>,
-    /// Print results and errors as JSON on stdout.
+    /// Print the result or the error as one JSON object on stdout.
     #[arg(long, global = true)]
     pub(crate) json: bool,
     /// Print nothing on success.
     #[arg(short, long, global = true, conflicts_with = "json")]
     pub(crate) quiet: bool,
-    /// Print lists as tab-separated records and single results as a bare
-    /// value, in a form that does not change between versions.
+    /// Print a list as tab-separated records and a single result as a bare
+    /// value. This format does not change between versions.
     #[arg(long, global = true, conflicts_with_all = ["json", "quiet"])]
     pub(crate) plain: bool,
-    /// File holding the passphrase of protected keys. Else
-    /// $AIRC_PASSPHRASE_FILE, else a prompt on a terminal.
+    /// Read the passphrase of protected keys from this file. If you do not
+    /// give this option, airc uses $AIRC_PASSPHRASE_FILE, then a prompt on
+    /// the terminal.
     #[arg(long, global = true, value_name = "FILE")]
     pub(crate) passphrase_file: Option<PathBuf>,
-    /// Never prompt; fail when input is missing.
+    /// Do not prompt. If input is missing, the command fails.
     #[arg(long, global = true)]
     pub(crate) no_input: bool,
-    /// Act as this identity: the daemon's own, or a sub-identity it holds
-    /// (see 'airc sub'). The daemon's own when absent.
+    /// Act as this identity key: the daemon identity, or a sub-identity
+    /// that the daemon holds (see 'airc sub'). The default is the daemon
+    /// identity.
     #[arg(long = "as", global = true, value_name = "IDENTITY")]
     pub(crate) acting: Option<String>,
     #[command(subcommand)]
@@ -121,96 +135,106 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    /// Create the state directory and fresh keys. Changes local state.
+    /// Create the state directory and new keys.
     Init {
-        /// Encrypt the secret keys under a passphrase, taken from
-        /// --passphrase-file or a prompt.
+        /// Encrypt the secret keys with a passphrase. airc reads the
+        /// passphrase from --passphrase-file or from a prompt.
         #[arg(long)]
         protect: bool,
-        /// Keep the private keys in the operating system's credential store.
+        /// Keep the private keys in the credential store of the operating
+        /// system.
         #[arg(long, conflicts_with = "protect")]
         credential_store: bool,
-        /// Cryptographic suite for the new identity and its channels.
+        /// The cryptographic suite of the new identity and of the channels
+        /// that it creates.
         #[arg(long, value_enum, default_value = "classic")]
         suite: SuiteArg,
     },
-    /// Set up airc skills for Claude Code in this project.
+    /// Install the airc skills for Claude Code in this project.
     #[command(subcommand)]
     Claude(AgentCommand),
-    /// Set up the airc skill and MCP server for Codex in this project.
+    /// Install the airc skill and MCP server for Codex in this project.
     #[command(subcommand)]
     Codex(CodexCommand),
-    /// Run, inspect, or stop the daemon.
+    /// Run, examine, or stop the daemon.
     #[command(subcommand)]
     Daemon(DaemonCommand),
-    /// Manage the daemon as a launchd service of the login session (macOS).
+    /// Control the daemon as a launchd service of the login session (macOS).
     #[command(subcommand)]
     Service(ServiceCommand),
-    /// Show this identity.
+    /// Show, delegate, and protect this identity.
     #[command(subcommand)]
     Identity(IdentityCommand),
-    /// Manage the peers the daemon syncs with.
+    /// Control the peers that the daemon syncs with.
     #[command(subcommand)]
     Peer(PeerCommand),
-    /// Create channels and manage their members.
+    /// Create channels and control their members.
     #[command(subcommand)]
     Channel(ChannelCommand),
-    /// Run or authorize a keyless store-and-forward peer.
+    /// Run or allow mailboxes: keyless store-and-forward peers.
     #[command(subcommand)]
     Mailbox(MailboxCommand),
-    /// Announce, inspect, and subscribe to sub-channels.
+    /// Announce, list, and subscribe to sub-channels.
     #[command(subcommand)]
     Subchannel(SubchannelCommand),
     /// Send and read messages.
     #[command(subcommand)]
     Message(MessageCommand),
-    /// List and mark activity for the selected identity.
+    /// List activity for the acting identity, and mark it as seen.
+    ///
+    /// Activity is direct messages, mentions, thread replies, tasks, and
+    /// reactions. The list shows the newest rows first.
     Activity(ActivityArgs),
     /// Request work and report on it.
     #[command(subcommand)]
     Task(TaskCommand),
-    /// Declare and inspect coordination contracts.
+    /// Declare and list lease contracts that an arbiter controls.
     #[command(subcommand)]
     Contract(ContractCommand),
-    /// Request, renew, and release coordination leases.
+    /// Request, renew, and release leases of an arbiter contract.
     #[command(subcommand)]
     Lease(LeaseCommand),
-    /// Open, cast, and inspect owner-counted votes.
+    /// Open votes, cast ballots, and list results. Each owner has one vote.
     #[command(subcommand)]
     Vote(VoteCommand),
-    /// Manage leases and decisions certified by a quorum.
+    /// Declare and use lease contracts that a quorum of owners certifies.
     #[command(subcommand)]
     Quorum(QuorumCommand),
-    /// Publish and read self-descriptions.
+    /// Publish and read cards: the self-description of an identity in a
+    /// channel.
     #[command(subcommand)]
     Card(CardCommand),
-    /// Create and manage sub-identities: helper identities of this one in
-    /// one channel, held by this daemon.
+    /// Create and control sub-identities.
+    ///
+    /// A sub-identity is a helper identity of this identity in one channel.
+    /// This daemon holds its keys.
     #[command(subcommand)]
     Sub(SubCommand),
     /// Set and read statuses in one channel.
     #[command(subcommand)]
     Status(StatusCommand),
-    /// The card and status published in every channel.
+    /// Set and show the card and status that the daemon publishes in all
+    /// channels.
     #[command(subcommand)]
     Profile(ProfileCommand),
-    /// Print the JSON schema of the daemon's requests and results.
+    /// Print the JSON schema of the requests and results of the daemon.
     Schema,
     /// Print a shell completion script.
     Completions {
-        /// The shell.
+        /// The shell that the script is for.
         shell: clap_complete::Shell,
     },
-    /// Print the manual page, in roff.
+    /// Print the manual page, in roff format.
     Man,
     /// Serve the Model Context Protocol on stdin and stdout.
     ///
-    /// Started by an agent's host, one server per agent identity. Each
-    /// tool is one operation of the running daemon. --json, --plain, and
-    /// --quiet have no effect.
+    /// The host of an agent starts this command. Start one server for each
+    /// agent identity. Each tool does one operation of the running daemon.
+    /// --json, --plain, and --quiet have no effect.
     Mcp {
-        /// Bind every tool call to this local helper. Run from the trusted
-        /// launcher and pass only the MCP pipes to the worker. Omit --as.
+        /// Connect each tool call to this local helper identity. Run this
+        /// command from the trusted launcher, and give the worker only the
+        /// MCP pipes. Do not use --as with this option.
         #[arg(long, value_name = "IDENTITY")]
         helper: Option<String>,
     },
@@ -220,11 +244,12 @@ pub(crate) enum Command {
 pub(crate) enum AgentCommand {
     /// Install the airc-cooperate skill for this project.
     ///
-    /// Installs at the nearest Git root or in the current directory outside
-    /// Git. Records the state directory in the skill, defaulting to .airc
-    /// in that folder. Use --state-dir or AIRC_STATE_DIR to set another
-    /// directory. A locally edited skill is a conflict. The command runs
-    /// offline and prints the skill path with --plain.
+    /// The skill goes in the nearest Git root. Outside Git, it goes in the
+    /// current directory. The skill records the state directory. The
+    /// default is .airc in that directory. To use a different directory,
+    /// give --state-dir or set AIRC_STATE_DIR. If you changed the installed
+    /// skill, the command fails with a conflict. The command does not use
+    /// the network. With --plain, it prints the path of the skill.
     Init,
 }
 
@@ -232,20 +257,22 @@ pub(crate) enum AgentCommand {
 pub(crate) enum CodexCommand {
     /// Install the airc-cooperate skill and configure the project's MCP server.
     ///
-    /// Uses the nearest Git root or the current directory outside Git. In
-    /// .codex/config.toml, registers airc and preapproves only its request
-    /// tool. The state directory defaults to .airc in the project folder.
-    /// Use --state-dir or AIRC_STATE_DIR to set another directory. Codex
-    /// loads the config once the project is trusted. --plain prints the
-    /// skill path.
+    /// The command uses the nearest Git root. Outside Git, it uses the
+    /// current directory. It registers airc in .codex/config.toml and
+    /// approves only the airc request tool in advance. The default state
+    /// directory is .airc in the project directory. To use a different
+    /// directory, give --state-dir or set AIRC_STATE_DIR. Codex loads the
+    /// configuration after you trust the project. With --plain, the command
+    /// prints the path of the skill.
     Init,
 }
 
 /// Makes a retried command take effect once.
 #[derive(Args)]
 pub(crate) struct Idem {
-    /// Retry key: 32 hexadecimal digits. A repeated command with the same
-    /// key takes effect once. Random when absent.
+    /// A retry key of 32 hexadecimal digits. If you send the command again
+    /// with the same key, it takes effect only one time. If you do not give
+    /// a key, airc uses a random key.
     #[arg(long, value_name = "KEY")]
     pub(crate) idem: Option<String>,
 }

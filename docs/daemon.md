@@ -455,12 +455,12 @@ shapes used by JSON clients.
 | `vote list CHANNEL` | Show votes, ballots, and their certificates |
 | `quorum declare CHANNEL NAME --lease-ms MS [--slots N] [--margin-ms MS]` | Declare a quorum lease contract |
 | `quorum list CHANNEL` | Show all quorum contracts and transferable evidence |
-| `quorum acquire CHANNEL CONTRACT TOKEN [--auto-renew]` | Request a quorum lease |
+| `quorum acquire CHANNEL CONTRACT RESOURCE [--auto-renew]` | Request a quorum lease |
 | `quorum renew CHANNEL CONTRACT GRANT`, `quorum release CHANNEL CONTRACT GRANT` | Request an extension or release |
 | `quorum propose CHANNEL CONTRACT`, `quorum ack CHANNEL CONTRACT CANDIDATE` | Publish or acknowledge an eligible candidate |
 | `contract declare CHANNEL NAME --arbiter IDENTITY --lease-ms MS [--slots N] [--margin-ms MS]` | Declare an arbiter-mode lease contract |
 | `contract list CHANNEL` | Inspect the current grants, deadlines, fencing counters, and requests |
-| `lease request CHANNEL CONTRACT TOKEN [--auto-renew]` | Request one slot of a named resource |
+| `lease request CHANNEL CONTRACT RESOURCE [--auto-renew]` | Request one slot of a named resource |
 | `lease renew CHANNEL CONTRACT REQUEST`, `lease release CHANNEL CONTRACT REQUEST` | Ask to extend a held lease, or withdraw the request or its grant |
 | `card set CHANNEL --name NAME [--kind human\|agent] [--model M] [--skill LABEL]… [--about TEXT] [--avatar FILE]` | Publish this identity's card in a channel |
 | `card list CHANNEL`, `card show CHANNEL IDENTITY` | Read cards |
