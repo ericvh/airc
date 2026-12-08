@@ -271,6 +271,24 @@ impl Envelope {
         Signed::seal(self, secret, registry)
     }
 
+    /// Validates and signs the envelope, and returns it verified as well:
+    /// [`Envelope::open`] of the result without checking the signature just
+    /// made.
+    pub fn seal_verified(
+        self,
+        secret: &SecretKey,
+        registry: &Registry,
+    ) -> Result<(Signed<Envelope>, Verified)> {
+        let (signed, opened) = Signed::seal_opened(self, secret, registry)?;
+        Ok((
+            signed,
+            Verified {
+                id: MsgId(opened.id),
+                envelope: opened.value,
+            },
+        ))
+    }
+
     /// Verifies a received envelope and computes its ID.
     pub fn open(signed: &Signed<Envelope>, registry: &Registry) -> Result<Verified> {
         let opened = signed.open(registry)?;

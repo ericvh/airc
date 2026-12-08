@@ -78,15 +78,32 @@ impl<T: Signable> Signed<T> {
     /// Fails with [`Error::SignerMismatch`] unless `secret` is the key that
     /// `value` names as its signer.
     pub fn seal(value: &T, secret: &SecretKey, registry: &Registry) -> Result<Self> {
+        Ok(Self::sign(value, secret, registry)?.0)
+    }
+
+    /// Validates `value` and signs it with `secret`, as [`Signed::seal`]
+    /// does, and returns it opened as well: the validated value and its ID,
+    /// what [`Signed::open`] would return without verifying the signature
+    /// just made.
+    pub fn seal_opened(
+        value: T,
+        secret: &SecretKey,
+        registry: &Registry,
+    ) -> Result<(Self, Opened<T>)> {
+        let (signed, id) = Self::sign(&value, secret, registry)?;
+        Ok((signed, Opened { value, id }))
+    }
+
+    fn sign(value: &T, secret: &SecretKey, registry: &Registry) -> Result<(Self, Digest)> {
         value.validate(registry)?;
         let suite = registry.get(value.signer().suite)?;
-        if suite.sig_public(secret)? != *value.signer() {
-            return Err(Error::SignerMismatch);
-        }
         let payload = encode(value)?;
         check_max("payload", T::MAX_PAYLOAD_BYTES, payload.len())?;
-        let signature = suite.sign(secret, &signing_input(T::DOMAIN, &payload))?;
-        Ok(Self::from_parts(payload, signature))
+        let input = signing_input(T::DOMAIN, &payload);
+        let signature = suite
+            .sign_as(secret, value.signer(), &input)?
+            .ok_or(Error::SignerMismatch)?;
+        Ok((Self::from_parts(payload, signature), suite.hash(&[&input])))
     }
 
     /// Decodes strictly, validates, and verifies the signature.

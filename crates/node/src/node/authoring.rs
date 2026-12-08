@@ -4,7 +4,7 @@ use airc_crypto::PublicKey;
 use airc_proto::{AclOp, Body, Chain, ChannelId, Envelope, IdemKey, MsgId, Sealed, Slot, limits};
 
 use super::{Error, Node, Reject};
-use crate::channel::{EntrySource, Incoming, Outcome};
+use crate::channel::{Incoming, Outcome};
 
 pub(super) enum DraftKind {
     Genesis,
@@ -345,12 +345,8 @@ impl Node {
             version,
             ..Envelope::new(channel.clone(), me.clone(), 0, None, body)
         };
-        let signed = envelope.seal(&local.secret, &self.registry)?;
-        Ok(Incoming::open(
-            signed,
-            EntrySource::Local(now_ms),
-            &self.registry,
-        )?)
+        let (signed, verified) = envelope.seal_verified(&local.secret, &self.registry)?;
+        Ok(Incoming::signed_here(signed, verified, now_ms))
     }
 
     fn accept_local(&mut self, channel: &ChannelId, incoming: Incoming) -> crate::Result<MsgId> {

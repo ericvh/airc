@@ -59,6 +59,16 @@ impl Incoming {
         })
     }
 
+    /// An entry this node signed: [`Envelope::seal_verified`] already
+    /// produced what verification would.
+    pub(crate) fn signed_here(signed: Signed<Envelope>, verified: Verified, now_ms: u64) -> Self {
+        Self {
+            signed,
+            verified,
+            source: EntrySource::Local(now_ms),
+        }
+    }
+
     pub(crate) fn verified(&self) -> &Verified {
         &self.verified
     }

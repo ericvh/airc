@@ -378,6 +378,27 @@ fn non_canonical_payload_is_rejected_even_when_signed() {
 }
 
 #[test]
+fn a_locally_sealed_envelope_is_what_opening_it_gives() {
+    let registry = registry();
+    for suite in [Classic::ID, Insecure::ID] {
+        let (secret, author) = key(suite, "alice");
+        let channel = group(&author);
+        let envelope = chat(&channel, &author, Content::text("hello"));
+        let (signed, verified) = envelope.clone().seal_verified(&secret, &registry).unwrap();
+        assert_eq!(signed, envelope.seal(&secret, &registry).unwrap());
+        let opened = Envelope::open(&signed, &registry).unwrap();
+        assert_eq!((verified.id, verified.envelope), (opened.id, opened.envelope));
+    }
+    let (mallory, _) = key(Classic::ID, "mallory");
+    let (_, author) = key(Classic::ID, "alice");
+    let envelope = chat(&group(&author), &author, Content::text("hello"));
+    assert_eq!(
+        envelope.seal_verified(&mallory, &registry).err(),
+        Some(Error::SignerMismatch)
+    );
+}
+
+#[test]
 fn seal_requires_the_authors_key() {
     let registry = registry();
     let (_, author) = key(Classic::ID, "alice");

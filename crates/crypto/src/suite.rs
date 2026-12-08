@@ -25,6 +25,21 @@ pub trait Suite: Send + Sync {
     /// Signs `message`.
     fn sign(&self, secret: &SecretKey, message: &[u8]) -> Result<Signature>;
 
+    /// Signs `message` as `signer`: `None`, and no signature, unless
+    /// `signer` is the verification key of `secret`. A suite whose key
+    /// derivation is costly derives the key pair once for both.
+    fn sign_as(
+        &self,
+        secret: &SecretKey,
+        signer: &PublicKey,
+        message: &[u8],
+    ) -> Result<Option<Signature>> {
+        if self.sig_public(secret)? != *signer {
+            return Ok(None);
+        }
+        self.sign(secret, message).map(Some)
+    }
+
     /// Verifies `signature` over `message`.
     fn verify(&self, public: &PublicKey, message: &[u8], signature: &Signature) -> Result<()>;
 

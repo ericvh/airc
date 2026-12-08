@@ -95,6 +95,25 @@ impl Suite for Classic {
         ))
     }
 
+    fn sign_as(
+        &self,
+        secret: &SecretKey,
+        signer: &PublicKey,
+        message: &[u8],
+    ) -> Result<Option<Signature>> {
+        check_suite(Self::ID, secret.suite)?;
+        let seed: Zeroizing<[u8; 32]> = Zeroizing::new(fixed("signing key", secret.expose())?);
+        // The key pair is derived once, for the comparison and the signature.
+        let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+        if signer.suite != Self::ID || key.verifying_key().as_bytes()[..] != signer.bytes[..] {
+            return Ok(None);
+        }
+        Ok(Some(Signature::new(
+            Self::ID,
+            key.sign(message).to_bytes().to_vec(),
+        )))
+    }
+
     fn verify(&self, public: &PublicKey, message: &[u8], signature: &Signature) -> Result<()> {
         check_suite(Self::ID, public.suite)?;
         check_suite(Self::ID, signature.suite)?;
