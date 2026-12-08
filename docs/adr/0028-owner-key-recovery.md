@@ -42,6 +42,12 @@ be recovered or revoked by the transition.
 
 ## Verification
 
+Replica tests reconstruct a certified group boundary after retention and
+restart, require both ACL heads after a simulated partition, and reject
+missing direct log positions and epochs and known forked suffixes. Codec
+tests check that the commitment binds the source and the exact ordered heads.
+[Replica tests](../../crates/node/tests/sim/migration.rs) · [Codec tests](../../crates/proto/tests/migration.rs)
+
 Detached history tests cover replay, conflicting ordinary and independent
 successors, threshold changes, and recovery into a different operational
 suite. Tests cover a reconnecting node completing an interrupted transfer

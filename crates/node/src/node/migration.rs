@@ -258,7 +258,7 @@ impl Node {
             .channels
             .get(&proposal.source)
             .ok_or(crate::Error::UnknownChannel)?;
-        Ok(replica.verify_migration_cut(history.heads(), &proposal.acl)?)
+        Ok(replica.verify_migration_cut(history, &proposal.acl)?)
     }
 
     fn migration_vote_context(

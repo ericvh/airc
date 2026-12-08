@@ -211,8 +211,9 @@ known fork in that log. Causal parents, ACL references, and key epochs
 used by included envelopes must also be inside the cut. A group cut
 includes genesis. Its ACL frontier consists of the maximal ACL
 operations inside the cut. Later ACL operations fall outside that
-frontier. A direct cut has an empty ACL frontier and still
-includes any rekey it depends on.
+frontier. A direct cut has an empty ACL frontier and includes any rekey
+it depends on. A known direct channel can certify an empty history.
+Control-chain continuity and sub-channel state require separate checks.
 
 Previously verified headers survive local retention and can prove a
 prefix after ciphertext is pruned. A missing log position or dependency

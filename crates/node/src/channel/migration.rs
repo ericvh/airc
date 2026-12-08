@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use airc_proto::migration::MigrationHead;
+use airc_proto::migration::{MigrationHead, MigrationHistory};
 use airc_proto::{AclOp, Body, Envelope, Error, MsgId, Result};
 
 use super::{Channel, is_acl};
@@ -13,9 +13,10 @@ impl Channel {
     /// including headers of entries whose ciphertext it pruned.
     pub(crate) fn verify_migration_cut(
         &self,
-        heads: &[MigrationHead],
+        history: &MigrationHistory,
         frontier: &[MsgId],
     ) -> Result<()> {
+        let heads = history.heads();
         let group = self.direct.is_none();
         let mut has_genesis = false;
         let mut ops = BTreeSet::new();

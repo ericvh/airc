@@ -364,7 +364,75 @@ fn migration_history_commits_to_a_canonical_source_and_exact_heads() {
         MigrationHistory::from_bytes(&oversized_header, &f.registry),
         Err(airc_proto::Error::TooLarge { .. })
     ));
+    let header = airc_proto::encode(&(1u8, history.source())).unwrap();
+    assert_eq!(canonical[header.len()], 2);
+    let mut overlong_count = canonical.clone();
+    overlong_count.splice(header.len()..=header.len(), [0x82, 0]);
+    assert!(MigrationHistory::from_bytes(&overlong_count, &f.registry).is_err());
+
+    let mut unsupported = canonical.clone();
+    unsupported[0] += 1;
+    assert!(MigrationHistory::from_bytes(&unsupported, &f.registry).is_err());
     let mut trailing = canonical;
     trailing.push(0);
     assert!(MigrationHistory::from_bytes(&trailing, &f.registry).is_err());
+}
+
+#[test]
+fn migration_history_v1_matches_an_independently_encoded_fixture() {
+    // Group under suite 1, one Ed25519 author, and final sequence 130.
+    const WIRE: [u8; 107] = [
+        0x01, 0x00, 0x01, 0x20, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+        0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+        0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x01, 0x01, 0x20, 0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1,
+        0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a, 0x0e, 0xe1, 0x72, 0xf3, 0xda,
+        0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a, 0x82, 0x01, 0x01, 0x20,
+        0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22,
+        0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22,
+        0x22, 0x22,
+    ];
+    const COMMITMENT: [u8; 32] = [
+        0xcd, 0xdf, 0x65, 0xa8, 0xa1, 0x10, 0xe1, 0xd9, 0x97, 0x8a, 0xc7, 0x18, 0xbb, 0x5d, 0x48,
+        0x80, 0x2a, 0x26, 0x0d, 0x6c, 0x1d, 0x7b, 0x51, 0xff, 0x66, 0xed, 0x52, 0xd3, 0x88, 0x49,
+        0x72, 0xc7,
+    ];
+    let registry = Registry::default();
+    let history = MigrationHistory::from_bytes(&WIRE, &registry).unwrap();
+    assert_eq!(
+        history.source(),
+        &ChannelId::Group(Digest::new(Classic::ID, vec![0x11; 32]))
+    );
+    assert_eq!(history.heads().len(), 1);
+    assert_eq!(history.heads()[0].seq, 130);
+    assert_eq!(
+        history.heads()[0].id,
+        MsgId(Digest::new(Classic::ID, vec![0x22; 32]))
+    );
+    assert_eq!(history.to_bytes().unwrap(), WIRE);
+    assert_eq!(
+        history.commitment(&registry).unwrap(),
+        Digest::new(Classic::ID, COMMITMENT.to_vec()),
+    );
+}
+
+#[test]
+fn direct_migration_history_allows_an_empty_cut_and_limits_the_author_count() {
+    let fixture = Cutover::group();
+    let registry = &fixture.registry;
+    let a = legacy_key(&fixture.voters[0]);
+    let b = legacy_key(&fixture.voters[1]);
+    let direct = ChannelId::direct(a, b, registry).unwrap();
+
+    let empty = MigrationHistory::new(direct.clone(), vec![], registry).unwrap();
+    assert_eq!(
+        MigrationHistory::from_bytes(&empty.to_bytes().unwrap(), registry).unwrap(),
+        empty
+    );
+    assert!(MigrationHistory::new(fixture.proposal.source, vec![], registry).is_err());
+
+    let third_head = airc_proto::encode(&(1u8, &direct, 3usize)).unwrap();
+    assert!(matches!(
+        MigrationHistory::from_bytes(&third_head, registry),
+        Err(airc_proto::Error::TooLarge { .. })
+    ));
 }

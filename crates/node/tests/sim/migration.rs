@@ -358,3 +358,59 @@ fn migration_direct_boundary_refuses_gaps_and_only_excludes_the_forked_suffix() 
         .validate_migration_source(&older, &before_fork)
         .unwrap();
 }
+
+#[test]
+fn migration_group_cuts_require_every_concurrent_acl_head() {
+    let mut world = World::new(22);
+    let (source, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let ((a, alice), (b, bob)) = (&parties[0], &parties[1]);
+    world.grant(a, alice, &source, bob, Role::Admin, HistoryAccess::Full);
+    world.settle();
+
+    world
+        .net
+        .partition(std::slice::from_ref(a), std::slice::from_ref(b));
+    let alice_change = world
+        .node(a)
+        .set_mailbox(
+            alice,
+            &source,
+            &PeerId(b"first mailbox".to_vec()),
+            true,
+            idem(2),
+            NOW + 2,
+        )
+        .unwrap();
+    let bob_change = world
+        .node(b)
+        .set_mailbox(
+            bob,
+            &source,
+            &PeerId(b"second mailbox".to_vec()),
+            true,
+            idem(3),
+            NOW + 1,
+        )
+        .unwrap();
+    world.settle();
+    world.net.heal();
+    world.settle();
+
+    let heads = [&alice_change, &bob_change].map(|id| held_head(&world, a, &source, id));
+    let history = MigrationHistory::new(source.clone(), heads.into(), &world.registry).unwrap();
+    let policy = electorate(&world, &source, &[alice]);
+    let mut both = vec![alice_change.clone(), bob_change];
+    both.sort_unstable();
+    let complete = proposal(&world, &policy, &history, both);
+    let incomplete = proposal(&world, &policy, &history, vec![alice_change]);
+    for peer in [a, b] {
+        let node = world.node(peer);
+        node.validate_migration_source(&complete, &history).unwrap();
+        assert_eq!(
+            node.validate_migration_source(&incomplete, &history),
+            Err(Error::Proto(airc_proto::Error::Invalid(
+                "migration history does not match the source ACL frontier",
+            ))),
+        );
+    }
+}

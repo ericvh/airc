@@ -37,9 +37,10 @@ impl MigrationHistory {
         registry: &Registry,
     ) -> Result<Self> {
         check_head_count(&source, heads.len())?;
+        validate_digest(source.digest(), registry)?;
         heads.sort_unstable_by(|a, b| a.author.cmp(&b.author));
         let history = Self { source, heads };
-        history.validate(registry)?;
+        history.validate_heads(registry)?;
         history.check_size()?;
         Ok(history)
     }
@@ -74,7 +75,8 @@ impl MigrationHistory {
         let ((source, count), mut remaining): ((ChannelId, usize), _) =
             postcard::take_from_bytes(payload).map_err(decode_error)?;
         check_head_count(&source, count)?;
-        let mut heads = Vec::with_capacity(count);
+        validate_digest(source.digest(), registry)?;
+        let mut heads = Vec::new();
         for _ in 0..count {
             let (head, rest) = postcard::take_from_bytes(remaining).map_err(decode_error)?;
             heads.push(head);
@@ -84,7 +86,7 @@ impl MigrationHistory {
         if !remaining.is_empty() || history.to_bytes()? != bytes {
             return Err(Error::NonCanonical);
         }
-        history.validate(registry)?;
+        history.validate_heads(registry)?;
         Ok(history)
     }
 
@@ -95,9 +97,7 @@ impl MigrationHistory {
         Ok(suite.hash(&[&domain, &self.to_bytes()?]))
     }
 
-    fn validate(&self, registry: &Registry) -> Result<()> {
-        validate_digest(self.source.digest(), registry)?;
-        check_head_count(&self.source, self.heads.len())?;
+    fn validate_heads(&self, registry: &Registry) -> Result<()> {
         if !self.heads.is_sorted_by(|a, b| a.author < b.author) {
             return Err(Error::Invalid(
                 "duplicate or unsorted migration history authors",
