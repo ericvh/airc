@@ -646,6 +646,13 @@ On macOS the client draws through Metal (wgpu) with a frame latency of one;
 elsewhere it draws through OpenGL. The native backend paces presentation
 through vertical sync. The UI thread starts drawing when the backend asks.
 
+A frame does not open native UI that runs a nested event loop: a blocking
+file or message dialog, `NSAlert` `runModal`, or a context menu shown from
+code. On macOS winit then receives an event while it still handles the
+frame's own, and aborts the process. File and folder choosers open through
+`picker::Pending`, which shows the chooser as a sheet and reads the choice
+on a later frame. Other native UI uses an asynchronous or sheet API.
+
 The client does not poll from its frames. One thread waits on the daemon's
 change counter (`changes`); when it moves, worker threads re-read the views
 the window shows, each over one kept connection, and wake the window only

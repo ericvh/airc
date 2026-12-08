@@ -50,24 +50,6 @@ impl Upload {
     }
 }
 
-#[cfg(feature = "native")]
-pub(crate) fn pick() -> Option<std::path::PathBuf> {
-    rfd::FileDialog::new()
-        .set_title("Attach an image")
-        .add_filter(
-            "Images",
-            &[
-                "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff",
-            ],
-        )
-        .pick_file()
-}
-
-#[cfg(not(feature = "native"))]
-pub(crate) fn pick() -> Option<std::path::PathBuf> {
-    None
-}
-
 pub(crate) fn read(path: &Path) -> Result<Staged, String> {
     let metadata = path
         .metadata()

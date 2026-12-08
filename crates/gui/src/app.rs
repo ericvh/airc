@@ -52,6 +52,16 @@ pub struct Chat {
     later_poll: Poll,
     thread_poll: Poll,
     person_poll: Poll,
+    /// The file chooser that is open, and what its choice is for.
+    picking: Option<(Picked, crate::picker::Pending)>,
+}
+
+/// What an open file chooser picks.
+enum Picked {
+    /// An image to attach to this draft.
+    Attachment(Destination),
+    /// The profile picture.
+    Picture,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -196,6 +206,7 @@ impl Chat {
             later_poll: Poll::default(),
             thread_poll: Poll::default(),
             person_poll: Poll::default(),
+            picking: None,
         }
     }
 
@@ -221,6 +232,7 @@ impl Chat {
             self.handle(event);
         }
         self.poll_ssh_connection();
+        self.poll_picker();
         self.desktop_shortcut(ui);
         let actions = self.paint_workspace(ui, ctx);
         for action in actions {

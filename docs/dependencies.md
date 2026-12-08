@@ -22,7 +22,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `muda` 0.22.2 (Apache-2.0 or MIT, without GTK features) | `airc-gui` on macOS | Build the native menu bar | winit's default application menu |
 | `winit` 0.30 and `arboard` 3.7 | `airc-gui` on macOS | Disable winit's default menu and route native Paste to egui. The direct dependencies share versions with eframe | eframe's transitive access only |
 | Lato 2.015 (font files, OFL 1.1) | `airc-gui` | Proportional text of the desktop client | The system Arial Bold and egui's Ubuntu Light |
-| `rfd` 0.18 | `airc-gui` | Native image file picker | Nothing; new attachment workflow |
+| `rfd` 0.18 | `airc-gui` | Native image and folder choosers, opened without blocking the event loop | Nothing; new attachment workflow |
 | `clap` 4 (derive) | `airc-cli` | Argument parsing, help | — (used from the start) |
 | `rpassword` 7 | `airc-cli` | Read a passphrase from the terminal without echo | — |
 | `clap_complete` 4 | `airc-cli` | `airc completions <shell>` | Nothing; new command |

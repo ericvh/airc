@@ -11,12 +11,13 @@ use crate::later::LaterAction;
 use crate::message;
 use crate::panels::{self, InfoAction, NavAction, RailAction};
 use crate::person::PaneAction as PersonAction;
+use crate::picker::Pending;
 use crate::profile::{self, ProfileAction, ProfilePane};
 use crate::service::DaemonPane;
 use crate::theme::short;
 use crate::thread;
 
-use super::{Chat, error_text};
+use super::{Chat, Picked, error_text};
 
 pub(super) enum Action {
     Rail(RailAction),
@@ -129,10 +130,12 @@ impl Chat {
                 self.begin_write(request, PendingWrite::Profile);
             }
             Action::Profile(ProfileAction::PickPicture) => {
-                if let Some(path) = attachment::pick() {
-                    let queued = self.lookup(Query::PrepareAvatar(path));
+                if self.picking.is_none()
+                    && let Some(pending) = Pending::image(&self.ctx)
+                {
+                    self.picking = Some((Picked::Picture, pending));
                     if let Some(pane) = &mut self.app.profile {
-                        pane.preparing = queued;
+                        pane.preparing = true;
                     }
                 }
             }
@@ -679,8 +682,11 @@ impl Chat {
         match action {
             composer::Action::PickImage => {
                 draft.focus = true;
-                if let Some(path) = attachment::pick() {
-                    self.stage_image(destination, path);
+                if self.picking.is_none()
+                    && let Some(pending) = Pending::image(&self.ctx)
+                {
+                    draft.loading_image = true;
+                    self.picking = Some((Picked::Attachment(destination), pending));
                 }
             }
             composer::Action::Send => {
@@ -712,6 +718,35 @@ impl Chat {
                 match query {
                     Ok(query) => self.begin_operation(query, PendingWrite::Send(destination)),
                     Err(error) => draft.error = Some(error),
+                }
+            }
+        }
+    }
+
+    /// Acts on the open file chooser's choice once it closes.
+    pub(super) fn poll_picker(&mut self) {
+        let Some(choice) = self
+            .picking
+            .as_ref()
+            .and_then(|(_, pending)| pending.poll())
+        else {
+            return;
+        };
+        let Some((picked, _)) = self.picking.take() else {
+            return;
+        };
+        match (picked, choice) {
+            (Picked::Attachment(destination), Some(path)) => self.stage_image(destination, path),
+            (Picked::Attachment(destination), None) => {
+                if let Some(draft) = self.app.drafts.get_mut(&destination) {
+                    draft.loading_image = false;
+                    draft.focus = true;
+                }
+            }
+            (Picked::Picture, path) => {
+                let queued = path.is_some_and(|path| self.lookup(Query::PrepareAvatar(path)));
+                if let Some(pane) = &mut self.app.profile {
+                    pane.preparing = queued;
                 }
             }
         }

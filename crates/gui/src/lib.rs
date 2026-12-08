@@ -22,6 +22,7 @@ mod panels;
 mod patch;
 mod people;
 mod person;
+mod picker;
 pub mod preferences;
 mod previews;
 mod profile;

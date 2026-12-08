@@ -95,7 +95,7 @@ enum Sheet {
         at_login: bool,
     },
     /// Attach to the daemon of a state directory.
-    Folder(String),
+    Folder(connections::FolderSheet),
     Ssh(connections::SshSheet),
     /// Keep or drop unsaved settings before leaving.
     Unsaved(Leave),
@@ -474,7 +474,7 @@ impl DaemonPane {
         let sheet = self.sheet.take()?;
         let (next, leave) = match sheet {
             Sheet::Stop { at_login } => self.stop_sheet(ctx, status, at_login),
-            Sheet::Folder(path) => self.folder_sheet(ctx, path),
+            Sheet::Folder(form) => self.folder_sheet(ctx, form),
             Sheet::Ssh(form) => self.ssh_sheet(ctx, form, choices),
             Sheet::Unsaved(leave) => match self.unsaved(ctx, &leave, status) {
                 None => (Some(Sheet::Unsaved(leave)), None),

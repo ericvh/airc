@@ -10,6 +10,7 @@ use airc_daemon::discovery::{self, LocalDaemon};
 use egui::{Context, Id, RichText, TextEdit, Ui};
 
 use crate::SshProfile;
+use crate::picker::Pending;
 use crate::ssh::Found;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
 
@@ -92,6 +93,14 @@ impl Discovery {
             .iter()
             .find(|daemon| daemon.directory == directory)
     }
+}
+
+/// The form of [`Sheet::Folder`]: the path as typed, and the folder chooser
+/// while it is open.
+#[derive(Default)]
+pub(super) struct FolderSheet {
+    path: String,
+    choosing: Option<Pending>,
 }
 
 /// What reaching an SSH host found.
@@ -369,7 +378,7 @@ impl DaemonPane {
         ui.separator();
         if ui.button("Open state folder…").clicked() {
             ui.close();
-            self.sheet = Some(Sheet::Folder(String::new()));
+            self.sheet = Some(Sheet::Folder(FolderSheet::default()));
         }
         if cfg!(unix) && ui.button("Add SSH connection…").clicked() {
             ui.close();
@@ -390,8 +399,16 @@ impl DaemonPane {
     pub(super) fn folder_sheet(
         &mut self,
         ctx: &Context,
-        mut path: String,
+        mut form: FolderSheet,
     ) -> (Option<Sheet>, Option<Leave>) {
+        if let Some(choice) = form.choosing.as_ref().and_then(Pending::poll) {
+            form.choosing = None;
+            if let Some(folder) = choice {
+                form.path = folder.display().to_string();
+            }
+        }
+        let FolderSheet { mut path, choosing } = form;
+        let mut choose = false;
         let mut decided = None;
         let modal = widgets::sheet(ctx, "daemon-open-folder", super::SHEET, |ui| {
             widgets::heading(ui, "Open a state folder");
@@ -411,11 +428,10 @@ impl DaemonPane {
                                 .hint_text("Path to an AiRC state directory"),
                         )
                         .labelled_by(label.id);
-                    #[cfg(feature = "native")]
-                    if ui.button("Choose…").clicked()
-                        && let Some(folder) = rfd::FileDialog::new().pick_folder()
-                    {
-                        path = folder.display().to_string();
+                    if cfg!(feature = "native") {
+                        choose = ui
+                            .add_enabled(choosing.is_none(), egui::Button::new("Choose…"))
+                            .clicked();
                     }
                     field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
                 })
@@ -451,7 +467,10 @@ impl DaemonPane {
         match super::settle(decided, &modal) {
             Some(Some(directory)) => (None, Some(Leave::Act(PaneAction::Switch(directory)))),
             Some(None) => (None, None),
-            None => (Some(Sheet::Folder(path)), None),
+            None => {
+                let choosing = choosing.or_else(|| choose.then(|| Pending::folder(ctx)).flatten());
+                (Some(Sheet::Folder(FolderSheet { path, choosing })), None)
+            }
         }
     }
 
