@@ -487,3 +487,49 @@ fn bootstrap_approvals_bind_the_source_policy_and_each_original_anchor() {
         .collect();
     assert!(full.verify(&exchanged, registry).is_err());
 }
+
+#[test]
+fn bootstrap_rejects_unbounded_counts_before_reading_entries() {
+    use airc_proto::migration::MigrationBootstrap;
+
+    let fixture = Cutover::group();
+    let excessive = airc_proto::limits::MAX_OBSERVERS + 2;
+    let voters =
+        airc_proto::encode(&(1u8, &fixture.proposal.source, 1u16, 0u16, excessive)).unwrap();
+    assert!(matches!(
+        MigrationBootstrap::from_bytes(&voters),
+        Err(airc_proto::Error::TooLarge {
+            what: "migration bootstrap owners",
+            ..
+        })
+    ));
+    let approvals = airc_proto::encode(&(1u8, &fixture.policy, excessive)).unwrap();
+    assert!(matches!(
+        MigrationBootstrap::from_bytes(&approvals),
+        Err(airc_proto::Error::TooLarge {
+            what: "migration bootstrap approvals",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn bootstrap_decode_rejects_noncanonical_electorates() {
+    use airc_proto::migration::{MigrationApproval, MigrationBootstrap};
+
+    let fixture = Cutover::group();
+    let source = fixture.policy.source();
+    let approvals: [MigrationApproval; 0] = [];
+    let mut voters = fixture.policy.voters().to_vec();
+    voters.reverse();
+    let wire = |voters: &[MigrationVoter]| {
+        airc_proto::encode(&(1u8, (source, 3u16, 1u16, voters), approvals.as_slice())).unwrap()
+    };
+    assert!(MigrationBootstrap::from_bytes(&wire(&voters)).is_err());
+    voters.reverse();
+    voters[1].owner = voters[0].owner.clone();
+    assert!(MigrationBootstrap::from_bytes(&wire(&voters)).is_err());
+    voters[1].owner = fixture.policy.voters()[1].owner.clone();
+    voters[1].authority = voters[0].authority.clone();
+    assert!(MigrationBootstrap::from_bytes(&wire(&voters)).is_err());
+}

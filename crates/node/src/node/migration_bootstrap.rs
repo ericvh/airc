@@ -75,6 +75,7 @@ impl Node {
         if approvers.get(anchor).copied() != Some(&signer) {
             return Err(ProtocolError::SignerMismatch.into());
         }
+        self.require_available_migration_voters(policy)?;
         Ok(policy.id(&self.registry)?)
     }
 
@@ -119,9 +120,6 @@ impl Node {
                 "migration electorate differs from original owners",
             )
             .into());
-        }
-        for voter in policy.voters() {
-            self.require_current_signer(&voter.authority)?;
         }
         Ok(approvers)
     }

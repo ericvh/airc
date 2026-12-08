@@ -111,8 +111,7 @@ impl MigrationPolicy {
         Ok(MigrationPolicyId(suite.hash(&[&input])))
     }
 
-    fn validate(&self, registry: &Registry) -> Result<()> {
-        validate_digest(self.source.digest(), registry)?;
+    fn check_shape(&self) -> Result<()> {
         let n = self.voters.len();
         let q = usize::from(self.threshold);
         let f = usize::from(self.max_faults);
@@ -131,6 +130,19 @@ impl MigrationPolicy {
             return Err(Error::Invalid("duplicate or unsorted migration owners"));
         }
         let mut authorities = BTreeSet::new();
+        if self
+            .voters
+            .iter()
+            .any(|voter| !authorities.insert(&voter.authority))
+        {
+            return Err(Error::Invalid("duplicate migration authority"));
+        }
+        Ok(())
+    }
+
+    fn validate(&self, registry: &Registry) -> Result<()> {
+        validate_digest(self.source.digest(), registry)?;
+        self.check_shape()?;
         for voter in &self.voters {
             match &voter.owner {
                 MigrationOwner::Legacy(key) => {
@@ -139,9 +151,6 @@ impl MigrationPolicy {
                 MigrationOwner::Enrolled(OwnerId(OwnerRecordId(digest))) => {
                     validate_digest(digest, registry)?;
                 }
-            }
-            if !authorities.insert(&voter.authority) {
-                return Err(Error::Invalid("duplicate migration authority"));
             }
             registry
                 .get(voter.authority.suite)?

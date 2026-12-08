@@ -242,12 +242,26 @@ impl Node {
         if self.mailbox || &policy.id(&self.registry)? != expected {
             return Err(ProtocolError::Invalid("untrusted channel migration policy").into());
         }
+        if self.migrations.saved.policies.get(policy.source()) == Some(policy) {
+            return Ok(None);
+        }
+        self.require_available_migration_voters(policy)?;
         Ok(self
             .migrations
             .reserve_policy(policy, expected)?
             .then(|| Stored::MigrationPolicy {
                 policy: policy.clone(),
             }))
+    }
+
+    pub(super) fn require_available_migration_voters(
+        &self,
+        policy: &MigrationPolicy,
+    ) -> crate::Result<()> {
+        for voter in policy.voters() {
+            self.require_current_signer(&voter.authority)?;
+        }
+        Ok(())
     }
 
     /// Reserves one cutover proposal per source channel and stable voter.

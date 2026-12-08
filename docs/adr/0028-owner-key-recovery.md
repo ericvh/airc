@@ -44,6 +44,13 @@ be recovered or revoked by the transition.
 
 ## Verification
 
+Bootstrap tests cover both direct contacts, genesis authority for a
+delegated creator and an observer, recovery into a different suite,
+conflicting trusted owner pins, and refusal of a retired voting key.
+An approval lock survives journal replay and compaction. The v23 upgrade
+fixture preserves an installed policy and a vote lock from version 6.
+[Owner and bootstrap tests](../../crates/node/tests/owner_history.rs) · [Journal tests](../../crates/daemon/src/state/journal.rs)
+
 Replica tests reconstruct a certified group boundary after retention and
 restart, require both ACL heads after a simulated partition, and reject
 missing direct log positions and epochs and known forked suffixes. Codec

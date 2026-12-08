@@ -326,18 +326,22 @@ impl AclGraph {
         self.has_genesis
     }
 
-    /// Original owner keys of the permanent group seats, from live genesis.
+    /// Original owner keys of the permanent seats. The channel ID commits
+    /// to these genesis fields even when a fork voids its key update.
     pub(crate) fn migration_anchors(&self) -> Option<BTreeSet<&PublicKey>> {
-        self.ops.values().find_map(|entry| match &entry.op {
-            Op::Create {
-                owner, observers, ..
-            } => Some(
-                std::iter::once(owner)
-                    .chain(observers.iter().map(|(key, _)| key))
-                    .collect(),
-            ),
-            _ => None,
-        })
+        self.ops
+            .values()
+            .chain(self.archive.values())
+            .find_map(|entry| match &entry.op {
+                Op::Create {
+                    owner, observers, ..
+                } => Some(
+                    std::iter::once(owner)
+                        .chain(observers.iter().map(|(key, _)| key))
+                        .collect(),
+                ),
+                _ => None,
+            })
     }
 
     /// Current heads, ascending.

@@ -170,6 +170,7 @@ impl MigrationBootstrap {
             "migration bootstrap approvals",
             self.approvals.len(),
         )?;
+        self.policy.check_shape()?;
         if !self.approvals.is_sorted_by(|a, b| a.anchor < b.anchor) {
             return Err(Error::Invalid(
                 "duplicate or unsorted migration bootstrap anchors",

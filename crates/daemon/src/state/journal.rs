@@ -323,6 +323,8 @@ mod tests {
             .create_channel(&me, "prior channel", &[], retry_key(1), 1)
             .unwrap();
         journal.append(&node.take_stored()).unwrap();
+        let previous_vote =
+            (checkpoint_version == 6).then(|| legacy_vote(&mut node, &channel, &me));
         let old_checkpoint = if checkpoint_version == 5 {
             node.checkpoint_version_5().unwrap()
         } else {
@@ -370,6 +372,19 @@ mod tests {
         restored.restored();
         let messages = restored.read(&me, &channel, 0, 8).unwrap();
         assert!(messages.iter().any(|item| item.id == next));
+        if let Some((proposal, secret, vote)) = previous_vote {
+            assert_eq!(
+                restored.endorse_migration(&proposal, &secret).unwrap(),
+                vote
+            );
+            let mut competing = proposal;
+            competing.roster = competing.history.clone();
+            assert!(
+                restored
+                    .prepare_migration_vote(&competing, &secret)
+                    .is_err()
+            );
+        }
         upgraded.checkpoint(&mut restored).unwrap();
         drop(upgraded);
         let (_, contents) = Journal::open(&paths).unwrap();
@@ -383,6 +398,61 @@ mod tests {
             airc_store::inspect(&paths.dir.join(format!("journal.db.v{version}"))).unwrap(),
             Some(version)
         );
+    }
+
+    fn legacy_vote(
+        node: &mut Node,
+        channel: &airc_proto::ChannelId,
+        owner: &airc_crypto::PublicKey,
+    ) -> (
+        airc_proto::migration::MigrationProposal,
+        airc_crypto::SecretKey,
+        airc_proto::migration::MigrationVote,
+    ) {
+        use airc_crypto::SeededEntropy;
+        use airc_proto::ChannelId;
+        use airc_proto::migration::{
+            MigrationOwner, MigrationPolicy, MigrationProposal, MigrationVoter,
+        };
+
+        let registry = Registry::default();
+        let suite = registry.get(Classic::ID).unwrap();
+        let (secret, _) = suite
+            .sig_keygen(&mut SeededEntropy::new(b"migration journal upgrade"))
+            .unwrap();
+        let policy = MigrationPolicy::new(
+            channel.clone(),
+            1,
+            0,
+            vec![MigrationVoter {
+                owner: MigrationOwner::Legacy(owner.clone()),
+                authority: owner.clone(),
+            }],
+            &registry,
+        )
+        .unwrap();
+        let proposal = MigrationProposal {
+            source: channel.clone(),
+            policy: policy.id(&registry).unwrap(),
+            previous: None,
+            acl: vec![airc_proto::MsgId(suite.hash(&[b"legacy ACL"]))],
+            history: suite.hash(&[b"legacy history"]),
+            successor: ChannelId::Group(suite.hash(&[b"successor"])),
+            successor_version: airc_proto::PROTOCOL_VERSION,
+            roster: suite.hash(&[b"successor roster"]),
+        };
+        let pin = node
+            .prepare_migration_policy(&proposal.policy, &policy)
+            .unwrap()
+            .unwrap();
+        node.restore(pin).unwrap();
+        let lock = node
+            .prepare_migration_vote(&proposal, &secret)
+            .unwrap()
+            .unwrap();
+        node.restore(lock).unwrap();
+        let vote = node.endorse_migration(&proposal, &secret).unwrap();
+        (proposal, secret, vote)
     }
 
     #[derive(Default)]

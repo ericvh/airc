@@ -154,14 +154,18 @@ for each owner and fixes the quorum before proposals are considered. A
 proposal's ACL frontier supplies evidence about history and roster changes.
 Electorate membership comes from an independently authenticated policy
 pin. The offline authority takes an expected policy ID authenticated by a
-trusted caller and persists the matching policy. It refuses replacement
-of an existing pin.
+trusted caller and persists the matching policy. A new pin requires
+voting keys that the replica has no retirement or dispute evidence for.
+The pin is immutable once installed.
 
 Legacy bootstrap evidence carries one policy and unanimous approvals
 from the source's original anchors. A group derives them from the
 verified genesis creator-chain root and original observer keys. A
 direct channel checks both original contact keys against its channel
-ID and requires two distinct owners. The proposed electorate must
+ID and requires two distinct owners. An admitted genesis can identify
+the original anchors even when a fork archives its key update. A fork
+at genesis blocks verification of a source history cut by the current
+prefix rules. The proposed electorate must
 contain exactly the distinct owners represented by those anchors. The
 unanimous approvals can designate separate voting keys. A replica
 rejects a policy naming a voting key it knows is retired or disputed.
@@ -200,7 +204,7 @@ allow to sign. The offline authority also imports configured owner
 proofs before signing. Already issued certificates verify against the
 original pinned electorate. Each voting authority needs one current
 lock store. Restoring an older backup or copying the authority key to
-a separate writer bypasses that store's record of earlier votes.
+a separate writer bypasses that store's earlier approvals and votes.
 
 A replica can verify a candidate's source history before a caller asks
 the offline authority to vote. It can also verify the history together

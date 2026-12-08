@@ -1265,6 +1265,11 @@ fn a_retired_voter_cannot_sign_again_but_its_certificate_remains_verifiable() {
     let successor = f.classic(4);
     node.pin_owner(f.pin.clone(), &f.recovered(&successor))
         .unwrap();
+    assert!(
+        node.prepare_migration_policy(&proposal.policy, &policy)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         node.endorse_migration(&proposal, &f.owner.secret),
         Err(airc_node::Error::UnavailableSigner)
@@ -1362,6 +1367,16 @@ fn group_bootstrap_uses_the_genesis_owner_and_observer_across_recovery() {
         .endorse_migration_bootstrap(&policy, observer_key, &observer.secret)
         .unwrap();
 
+    let genesis = node.valid_ids(&source).unwrap().into_iter().next().unwrap();
+    let first = node.export(&source, &genesis).unwrap();
+    let mut alternative = airc_proto::Envelope::open(&first, &f.registry)
+        .unwrap()
+        .envelope;
+    alternative.timestamp_ms += 1;
+    let second = alternative.seal(&creator.secret, &f.registry).unwrap();
+    node.restore(Stored::Fork(first, second)).unwrap();
+    assert!(node.forked(&source).contains(&creator_key));
+
     node.pin_owner(f.pin.clone(), &f.recovered(&recovered))
         .unwrap();
     let checkpoint = node.checkpoint().unwrap();
@@ -1416,6 +1431,10 @@ fn group_bootstrap_uses_the_genesis_owner_and_observer_across_recovery() {
         )
         .unwrap()
     });
+    assert_eq!(
+        restarted.prepare_migration_policy(&retired_id, &retired_policy),
+        Err(airc_node::Error::UnavailableSigner),
+    );
     let retired = MigrationBootstrap::new(retired_policy, retired_approvals.into()).unwrap();
     assert_eq!(
         restarted.prepare_migration_bootstrap(&retired),
@@ -1427,7 +1446,8 @@ fn group_bootstrap_uses_the_genesis_owner_and_observer_across_recovery() {
         .unwrap();
     let partial = MigrationBootstrap::new(policy.clone(), vec![approval.clone()]).unwrap();
     assert!(restarted.prepare_migration_bootstrap(&partial).is_err());
-    let full = MigrationBootstrap::new(policy.clone(), vec![approval, observation]).unwrap();
+    let full =
+        MigrationBootstrap::new(policy.clone(), vec![approval, observation.clone()]).unwrap();
     let pin = restarted
         .prepare_migration_bootstrap(&full)
         .unwrap()
@@ -1444,6 +1464,64 @@ fn group_bootstrap_uses_the_genesis_owner_and_observer_across_recovery() {
     let impostor =
         MigrationApproval::endorse(policy.source(), &pin, anchor, &creator.secret, &f.registry)
             .unwrap();
-    let substituted = MigrationBootstrap::new(policy, vec![impostor]).unwrap();
-    assert!(restarted.prepare_migration_bootstrap(&substituted).is_err());
+    let substituted = MigrationBootstrap::new(policy, vec![impostor, observation]).unwrap();
+    assert!(matches!(
+        restarted.prepare_migration_bootstrap(&substituted),
+        Err(airc_node::Error::Proto(airc_proto::Error::Crypto(_)))
+    ));
+}
+
+#[test]
+fn bootstrap_stalls_when_two_trusted_enrollments_claim_the_same_anchor() {
+    use airc_proto::migration::{MigrationOwner, MigrationPolicy, MigrationVoter};
+
+    let fixture = Enrollment::new();
+    let owner = &fixture.owner;
+    let conflicting = OwnerChange::Enroll {
+        keys: owner.keys.clone(),
+        recovery: RecoveryPolicy::new(
+            1,
+            vec![fixture.offline[0].keys.signing.clone()],
+            &fixture.registry,
+        )
+        .unwrap(),
+    };
+    let conflicting_pin = conflicting.enrollment_id(&fixture.registry).unwrap();
+    let conflicting_record = sign(
+        &conflicting,
+        [owner, &fixture.offline[0]],
+        &fixture.registry,
+    );
+    let enrollment = (&fixture.pin, &fixture.root);
+    let conflict = (&conflicting_pin, &conflicting_record);
+    for order in [[enrollment, conflict], [conflict, enrollment]] {
+        let mut node = contact_replica();
+        let anchor = node
+            .add_identity(owner.secret.clone(), owner.kem.clone(), &[], 1)
+            .unwrap();
+        let source = node
+            .create_channel(&anchor, "group", &[], IdemKey([89; 16]), 1)
+            .unwrap();
+        for (pin, enrollment) in order {
+            node.pin_owner(pin.clone(), std::slice::from_ref(enrollment))
+                .unwrap();
+        }
+        let policy = MigrationPolicy::new(
+            source,
+            1,
+            0,
+            vec![MigrationVoter {
+                owner: MigrationOwner::Enrolled(fixture.pin.clone()),
+                authority: anchor.clone(),
+            }],
+            &fixture.registry,
+        )
+        .unwrap();
+        assert_eq!(
+            node.prepare_migration_approval(&policy, &anchor, &owner.secret),
+            Err(airc_node::Error::Proto(airc_proto::Error::Invalid(
+                "migration anchor has conflicting owner pins",
+            ))),
+        );
+    }
 }
