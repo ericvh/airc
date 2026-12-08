@@ -64,7 +64,7 @@ adds composite signatures bound to each connection. [Peer authentication](adr/00
 ## Planned hybrid channel suite
 
 The proposed new channel suite pairs X-Wing recipient encapsulation with
-composite ML-DSA-65 and ECDSA P-384 signatures. The `hybrid-preview`
+the RFC 10073 composite ML-DSA-65 and ECDSA P-384 signature. The `hybrid-preview`
 feature exposes the pairing under a private test ID, `0xFF01`, for
 explicitly registered test replicas. The default registry continues to
 serve suites `0x0001` and `0x0002`. The production cutover will require a
@@ -77,7 +77,7 @@ Read access is possession of a key. Nothing in the protocol grants or denies rea
 - An identity can read an entry if and only if it holds the key the entry's body is encrypted under.
 - Every statement elsewhere of the form "X can always read Y" means "every key that protects Y is wrapped to X's KEM key".
 - What a peer chooses to send another peer is transfer scheduling: it avoids sending ciphertext the receiver cannot open. It is never the mechanism that protects content.
-- Only ACL operations travel unencrypted. A replica refuses any other body that is not sealed.
+- Only ACL operations and key requests travel unencrypted. A replica refuses any other body that is not sealed. See [What stays in the clear](#what-stays-in-the-clear).
 
 ### Keys
 
@@ -85,12 +85,12 @@ A channel's keys come in epochs. An epoch has two random symmetric keys, one per
 
 | Chain | Protects | Held by |
 |---|---|---|
-| Control | Cards and coordination contract entries | Every member and observer: all epochs |
-| Content | Conversation and task entries | Every observer: all epochs. Members: the epochs their history access covers |
+| Control | Sealed [control entries](protocol.md#control-entries): cards, statuses, contracts, quorum entries, sub-channel announcements and notices, history-key deliveries | Every member and observer: all epochs |
+| Content | Every other sealed entry: conversation, tasks, forwards, reactions, attachment pieces | Every observer: all epochs. Members: the epochs their history access covers |
 
 - An epoch is created by an ACL operation that carries a fresh key update, and is identified by that operation's envelope ID. Its recipients are the identities the update is wrapped to.
 - A key update holds one wrap per recipient: a bundle of keys encrypted to the recipient's KEM key, bound to the channel, the author, the log position, and the recipient.
-- KEM keys are stated in the channel: the creator's and observers' in the genesis, a member's in the grant that admitted it. The granting admin asserts the subject's KEM key. The subject confirms it by writing under that admission: a node writes nothing where the key recorded for its identity is not its own. A build without that rule confirms nothing by writing; [trust.md](trust.md) states who that exposes.
+- KEM keys are stated in the channel: the creator's and observers' in the genesis, a member's in the grant that admitted it. The granting member asserts the subject's KEM key. The subject confirms it by writing under that admission: a node writes nothing where the key recorded for its identity is not its own. A build without that rule confirms nothing by writing; [trust.md](trust.md) states who that exposes.
 - A KEM key belongs to the identity that introduced it. Rotation transfers
   the seat to a new signing identity and its KEM key.
 
@@ -102,13 +102,13 @@ A channel's keys come in epochs. An epoch has two random symmetric keys, one per
 | Grant to a new member | Fresh epoch, wrapped to the resulting membership. The new member's wrap also carries earlier epochs, at most 128: control and content keys with full history, control keys only otherwise. Further epochs follow in `Rekey` entries |
 | Grant raising a member to full history | No epoch. Earlier content keys, wrapped to that member |
 | Revoke | Fresh epoch, wrapped to the remaining membership |
-| Leave | None. An admin's node then creates an epoch with `Rekey` |
+| Leave | None. An operator's or admin's node then creates an epoch with `Rekey` |
 | Rekey | Fresh epoch wrapped to the membership, or earlier keys for some members |
 | Rotate | Earlier keys to a consenting successor, followed by a fresh epoch for the resulting membership |
 
 A replica refuses an operation whose update is not wrapped to exactly these recipients under the membership the operation cites. Because observers and the creator are permanent members, every epoch reaches them.
 
-A grant delivers the earlier epochs its author holds. An admin that was itself admitted without full history cannot hand on content keys it never received.
+A grant delivers the earlier epochs its author holds. A granting member that was itself admitted without full history cannot hand on content keys it never received.
 
 ### Key requests
 
@@ -116,11 +116,11 @@ A wrap's presence is checked by every peer; whether it opens is known only to it
 
 - A node writes the request by itself when a wrap for one of its identities fails to open: at most one per minute, and none while an earlier one is unanswered. Wraps that failed before a restart cause no request after it.
 - `airc channel request-keys` writes one on demand.
-- An admin's node answers with `Rekey` entries that create no epoch and wrap to the requester the keys the admin holds and the requester is entitled to: every control key, and the content key of each epoch the requester was a recipient of, or of every epoch with full history.
-- The first admin by key order answers at once, any other admin after five seconds without an answer. A wrap made wrongly by one admin is thereby repaired by another.
-- A member is answered at most once per minute per admin node; requests in between are dropped.
-- Nobody but the recipient can verify the complaint. It establishes that the member said so, not that the admin erred.
-- A request does not help when the KEM key recorded in the member's grant is wrong: every admin wraps to that key.
+- An operator's or admin's node answers with `Rekey` entries that create no epoch and wrap to the requester the keys it holds and the requester is entitled to: every control key, and the content key of each epoch the requester was a recipient of, or of every epoch with full history.
+- The first operator or admin by key order answers at once, any other after five seconds without an answer. A wrap made wrongly by one is thereby repaired by another.
+- A member is answered at most once per minute per answering node; requests in between are dropped.
+- Nobody but the recipient can verify the complaint. It establishes that the member made the claim. It does not establish that the wrapping member erred.
+- A request does not help when the KEM key recorded in the member's grant is wrong: every answering node wraps to that key.
 
 ### Which epoch a body is sealed under
 
@@ -128,7 +128,7 @@ A member seals under an epoch that is (a) created by an operation in effect, (b)
 
 Condition (c) is required because earlier keys are handed to new members. Without it, an old epoch whose recipients happen to equal today's members could be reused although an identity removed since then holds its key.
 
-After a leave, or after concurrent membership changes that leave no epoch satisfying all three, no member can post until an admin's node creates one. The first admin by key order does so at once; any other admin does after five seconds without one.
+After a leave, or after concurrent membership changes that leave no epoch satisfying all three, no member can post until an operator's or admin's node creates one. The first operator or admin by key order does so at once; any other does after five seconds without one.
 
 ### Sealing
 
@@ -139,7 +139,7 @@ After a leave, or after concurrent membership changes that leave no epoch satisf
 
 ### History access
 
-Full history means the grant wraps every earlier content key to the subject. New messages only means it wraps none: the subject reads content from the epoch its grant creates. Entries written concurrently with the grant by authors that had not seen it are sealed under the earlier epoch and are not readable by the new member.
+A grant's history mode decides which earlier content keys it wraps to the subject. The modes and their effects are in [History access for a new member](protocol.md#history-access-for-a-new-member).
 
 ### Observers
 

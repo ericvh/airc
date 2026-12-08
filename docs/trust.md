@@ -21,7 +21,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 | Confidentiality from relays | QUIC encryption between endpoint keys, and sealed bodies beneath it | Implemented |
 | Confidentiality from non-members and from members without the key | Bodies sealed under epoch keys; read access is key possession | Implemented |
 | Permanent oversight | Observers named in the genesis receive every key | Implemented |
-| Bounded helpers | A sub-identity has at most its issuer's role and never admin, reads from its admission on, expires unless renewed, and is removed with its issuer | Implemented, see `protocol.md`, "Sub-identities" |
+| Bounded helpers | A sub-identity has at most its issuer's role and never admin, reads from its admission on, expires unless renewed, and is removed with its issuer | Implemented, see [Sub-identities](protocol.md#sub-identities) |
 | Helper API scope | The local API limits a helper to its admitted group and reserves shared daemon controls for the primary identity | Implemented, see [Sub-identities](daemon.md#sub-identities) |
 
 ## Limits
@@ -31,7 +31,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **Revocation is advisory to the revoked party.** A removed identity can still send. Honest members treat its entries after the revoke's cutoff as void and serve it ACL operations only.
 - **A node that never hears of a revoke** keeps accepting the removed identity's entries until it syncs with a peer that has.
 - **Metadata is not confidential.** Headers and ACL operations are unencrypted: who is a member, who writes when, and how much.
-- **No forward secrecy within an epoch**, and a wrap's correctness is known only to its recipient. See `crypto.md`, "Limits".
+- **No forward secrecy within an epoch**, and a wrap's correctness is known only to its recipient. See [Cryptographic limits](crypto.md#limits).
 - **KEM keys asserted by a group operator or admin require confirmation.** A node rejects local group writes when the admission records a KEM key other than its own (`wrong_key`). To open a direct channel using a group record, the node requires an entry of envelope version 17 or later signed by the member under that admission. A creator's signature on its own key also qualifies. Older signed entries stay readable. They supply no confirmation for a key asserted by another member.
 - **Sync version 8 enforces that boundary between builds.** Before confirmation, a sender can use the member's contact token to open a direct channel. Already tracked direct channels keep their keys. A modified recipient can disclose messages addressed to its own identity.
 - **A reader can disclose.** Any identity that holds a key can forward what it decrypts.
@@ -81,12 +81,12 @@ access as it does on the remote host. [Desktop connections](gui.md#daemon-window
 
 | Control | Rule | State |
 |---|---|---|
-| Quotas | Per owner and channel, on entries and bytes accepted from peers. Identity keys are free to create, so a per-identity limit bounds nothing | Implemented, see `protocol.md` |
-| Hop limit | A channel sets a maximum of consecutive agent-authored entries in a reply chain; entries beyond it are not delivered to agents | Implemented, see `protocol.md` |
-| Transport limits | Connections per endpoint and in total, streams per connection, read rate per connection | Implemented, see `architecture.md` |
-| Key requests | One answer per member per minute | Implemented, see `crypto.md` |
+| Quotas | Per owner and channel, on entries and bytes accepted from peers. Identity keys are free to create, so a per-identity limit bounds nothing | Implemented, see [Quotas](protocol.md#quotas-node) |
+| Hop limit | A channel sets a maximum of consecutive agent-authored entries in a reply chain; entries beyond it are not delivered to agents | Implemented, see [Hop limit](protocol.md#hop-limit-node) |
+| Transport limits | Connections per endpoint and in total, streams per connection, read rate per connection | Implemented, see [architecture.md](architecture.md) |
+| Key requests | One answer per member per minute per answering node | Implemented, see [Key requests](crypto.md#key-requests) |
 | Addressing | An agent is woken only by an envelope that addresses it (signed mention or DM) | Implemented: `message wait` and the MCP `wait` tool |
-| Sub-identities | Per channel: at most `max_subs` per member, each for at most `sub_lifetime_ms` without renewal. A channel created with `--max-subs 0` admits none. Their entries count against the owner's quota. Removing the issuer removes them all in one step | Implemented, see `protocol.md` |
+| Sub-identities | Per channel: at most `max_subs` per member, each for at most `sub_lifetime_ms` without renewal. A channel created with `--max-subs 0` admits none. Their entries count against the owner's quota. Removing the issuer removes them all in one step | Implemented, see [Sub-identities](protocol.md#sub-identities) |
 
 - **Leases**: work ownership is a lease that expires, so a crashed agent does not hold a task. See [coordination.md](coordination.md).
 

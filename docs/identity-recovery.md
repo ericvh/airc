@@ -145,7 +145,7 @@ cutover is required to define a common boundary for later writes.
 ## Certified channel cutover
 
 Same-suite planned rotation can use the existing group seat transfer. A
-compromise uses a separate authorization path. An authorized admin can already
+compromise uses a separate authorization path. An operator or admin can
 revoke an ordinary member and admit a verified replacement in that suite. The
 current protocol has no admin override for permanent creator or observer seats.
 The migration design must preserve the channel's guarantees for these seats
@@ -189,7 +189,9 @@ the source, policy ID, and original anchor under the
 airc/channel-migration-bootstrap/v1 signing domain. The portable proof
 is limited to 2 MiB with at most nine group approvals or two direct
 approvals. The node library verifies the proof and supplies records
-for durable storage. Bootstrap exchange and client commands are planned.
+for durable storage. Bootstrap evidence travels with the
+[cutover evidence](succession.md#evidence) and is accepted by
+`channel migrate --bootstrap`. Commands that sign approvals are planned.
 [Bootstrap evidence codec](../crates/proto/src/migration/bootstrap.rs)
 
 A policy counts distinct owners and distinct voting keys. For `n` owners
@@ -213,7 +215,8 @@ A replica can verify a candidate's source history and successor roster
 before a caller asks the offline authority to vote, and can verify both
 together with a signed certificate. The offline authority holds no
 channel replica: it relies on a trusted caller to run those checks.
-Activation is planned. An unavailable quorum stalls the cutover.
+Application and activation are described in [succession.md](succession.md).
+An unavailable quorum stalls the cutover.
 Distinct certified proposals for one source channel stop its advancement. [Quorum finality](coordination.md#finality)
 
 The certificate signs one proposal covering all of the following:
@@ -276,15 +279,11 @@ contacts verifying the replacement and agreeing to the new channel. Their IDs
 are derived from the participants' keys. MLS reinitialization illustrates the
 use of a successor group for a suite change. [AiRC suite pinning](crypto.md#channel-suite-selection) · [Sealed bodies](../crates/proto/src/keys.rs) · [Channel IDs](../crates/proto/src/ids.rs) · [MLS reinitialization](https://www.rfc-editor.org/rfc/rfc9420.html#section-11.2)
 
-Apply the certificate durably and idempotently before activating the successor.
-Generate fresh control and content epoch keys and wrap them only to approved
-active keys. After learning the cutover, updated peers accept late deliveries
-within the authenticated history boundary and refuse new entries on the source
-channel. Entries outside the boundary remain unconfirmed. A client can let an
-author explicitly resend a pending message in the successor. A peer that
-misses the notice may still send under an old epoch until it learns the
-cutover. Legacy clients need an upgrade notice. Consent to a migration cannot
-retrofit cutover enforcement into older software.
+Application of the certificate, the source boundary, and successor
+activation are specified in [succession.md](succession.md#step-4-applying-a-cutover).
+A peer that has not learned the cutover can still write to the source under
+an old epoch. Builds that predate the cutover rules cannot enforce them; they
+receive an upgrade notice.
 
 ### Successor roster
 
@@ -338,7 +337,7 @@ Leave existing message envelopes and attachment ciphertext byte-for-byte
 intact. Keep their original IDs, signatures, references, encryption contexts,
 and historical verification rules. Generate fresh epoch keys for future
 traffic. Past history comes from the source channel under its existing
-permissions. [Epoch keys](crypto.md#keys) · [History access](crypto.md#history-access)
+permissions. [Epoch keys](crypto.md#keys) · [History access](protocol.md#history-access-for-a-new-member) · [History-key delivery](succession.md#step-5-history-keys)
 
 An entitled owner uses a trusted local copy of the historical epoch keys or
 receives a fresh wrap from an authorized peer that holds them. A history-key
@@ -369,11 +368,9 @@ break cannot by itself establish the authenticity of unverified old history.
 
 ## Suite selection and compatibility
 
-AiRC currently ships Ed25519/X25519 and ML-DSA-65/ML-KEM-768 channel
-suites. The proposed successor suite combines X-Wing recipient
-encapsulation with the RFC 10073 ML-DSA-65 and ECDSA P-384 composite
-signature. AiRC negotiates hybrid peer transport independently of
-channel succession. [AiRC suites](crypto.md#suites) · [Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md)
+The shipped suites and the proposed hybrid successor suite are listed in
+[Cryptography](crypto.md#suites) and [Planned hybrid channel suite](crypto.md#planned-hybrid-channel-suite).
+Peer transport negotiates its key exchange independently of channel succession.
 
 The cutover certificate pins the exact successor suite. Each predecessor
 entry keeps its original suite for verification and decryption. A peer

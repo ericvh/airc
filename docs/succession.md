@@ -46,9 +46,8 @@ after the cut cannot reopen a cutover the electorate certified.
 
 ### Distribution
 
-A frame family, `00 41 49 52 43 04 01` followed by a canonical version 1
-postcard payload, carries evidence between endpoints that share the
-source channel:
+The [cutover evidence frames](protocol.md#cutover-evidence-frames) carry
+evidence between endpoints that share the source channel:
 
 | Frame | Content |
 |---|---|
@@ -56,13 +55,15 @@ source channel:
 | `Read` | Source, cutover ID, and a byte offset |
 | `Page` | Source, cutover ID, offset, total length, and up to 1 MiB of the encoded evidence |
 
-An endpoint offers its cutovers each time it syncs the source with a
-peer, and answers only endpoints bound to an identity that shares the
-source. A node pulls at most two cutovers at once, drops a pull after one
-minute without progress, and answers at most 8 pages per second to one
-peer. Evidence authenticates itself: a complete transfer is applied only
-if it verifies, so a page from any member is as good as one from another.
-Earlier builds ignore the frame family and keep syncing the source.
+- An endpoint offers its cutovers each time it syncs the source with a
+  peer. It answers only endpoints bound to an identity that shares the
+  source.
+- A node pulls at most two cutovers at once, drops a pull after one
+  minute without progress, and answers at most 8 pages per second to one
+  peer.
+- Evidence authenticates itself. A complete transfer is applied only if
+  it verifies, so a page from any member serves as well as one from another.
+- Earlier builds ignore the frame family and keep syncing the source.
 
 ### Durable application
 
@@ -100,14 +101,11 @@ until it does.
 
 ### Successor channel
 
-A group channel's ID is the hash of its genesis, so a genesis cannot name
-the cutover whose proposal names the channel. The roster instead carries
-the successor's terms: name, a 16-byte nonce, hop limit, sub-identity
-lifetime, and sub-identity count. With the creator and observer seats
-they determine the genesis, and the roster check requires that the
-genesis hash to the roster's successor ID. Any replica that applied the
-cutover can rebuild the genesis; a genesis with other seats or keys is
-a different channel.
+The [successor roster](identity-recovery.md#successor-roster) carries
+the terms and seats that determine a group successor's genesis, and the
+roster check requires that genesis to hash to the successor ID. Any
+replica that applied the cutover can rebuild the genesis. A genesis with
+other seats or keys is a different channel.
 
 `Node::activate_successor` starts the successor on the node whose local
 identity holds the creator seat: it writes the genesis, then grants each
@@ -210,7 +208,8 @@ Agreed before implementation:
   peers sync only with source members, so a device whose only identity is
   a new key, after the loss of every source key, receives no source
   ciphertext and installs no history key. Serving source ciphertext to
-  entitled successor seats is open.
+  entitled successor seats is an
+  [open decision](identity-recovery.md#open-protocol-decisions).
 - Evidence comes only from endpoints that share the source and applied
   the cutover. A node offline for the whole cutover needs the files from
   another member.

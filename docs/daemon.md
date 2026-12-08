@@ -22,7 +22,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, and endpoint keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 25 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies, migration vote locks, bootstrap approval locks, and applied cutovers. A checkpoint replaces an earlier portion of the journal: the replica state, compressed with zstd, and one row per held entry, of which a checkpoint writes only the rows that changed. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 25 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies, migration vote locks, bootstrap approval locks, and applied cutovers. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
 | `state.json` | Format version 4. Peer addresses and when each peer was added and last connected, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
@@ -35,12 +35,10 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `service.plist` | Definition of a service started by `airc service run` |
 
 - On start the daemon restores the latest checkpoint and replays its tail
-  into the node. It writes a checkpoint after 256 records or a retention
-  change, then attempts to reclaim free pages and truncate the write-ahead
-  log. Compaction gives up on a conflicting SQLite lock and retries on a
-  later flush. Replaying in the stored order reproduces the replicas, the
+  into the node. Replaying in the stored order reproduces the replicas, the
   known forks, and the read positions. Replay takes about 90 µs per record
-  on a 2024 laptop (20 000 records in 1.8 s).
+  on a 2024 laptop (20 000 records in 1.8 s). When checkpoints are written
+  and compacted is described in [Checkpoints](mailbox.md#checkpoints).
 - Journal 21 added verified contact histories and replica checkpoint 5.
   Journal 23 added migration pins and vote locks in checkpoint version 6.
   Journal 24 added locks for first-policy approvals in checkpoint version 7.
@@ -155,7 +153,7 @@ An owner key signs a delegation for an agent's key; the agent adopts it.
 
 ```
 agent$ airc identity show                      # prints contact:…
-owner$ airc identity delegate contact:… --kind agent [--expires-days DAYS] [--channel CH]…
+owner$ airc identity delegate contact:… --kind agent [--expires-days DAYS] [--channel CH]… [--may-delegate]
 agent$ airc identity adopt delegation:…
 ```
 
@@ -198,13 +196,12 @@ airc sub list
 - `--as IDENTITY` is a global option: the command acts as that identity, which is the daemon's own or a sub-identity it holds. In the local API it is the field `as` beside `op`. Absent, the daemon's own identity acts.
 - A sub-identity is a writer or a reader, never above its creator's role. It receives no keys for earlier content. `--subscribe` sets its initial sub-channel subscriptions. Every sub-channel in the group shares the same access boundary.
 - `--ttl` sets the helper's lifetime in whole seconds, from 1 second to the
-  channel's limit. Omit it to use the channel limit. The limit is configured
-  with `channel create --sub-ttl` and ranges from 60 seconds to 30 days, with a
-  default of one hour. `sub renew` uses the same range and extends the end
-  only when the requested lifetime from now puts it later. At expiry an
-  authorized daemon writes a signed removal. Removing the creator removes
-  the helper too.
-- A channel admits `--max-subs` sub-identities per member (`channel create --max-subs`, default 8; 0 admits none).
+  channel's limit, which `channel create --sub-ttl` sets. Omit it to use the
+  channel limit. `sub renew` uses the same range and extends the end only
+  when the requested lifetime from now puts it later.
+- `channel create --max-subs` sets how many sub-identities one member may
+  hold; 0 admits none. Ranges, defaults, expiry, and cascade removal are in
+  [Sub-identities](protocol.md#sub-identities).
 - For a sub-identity, `daemon status` reports `sub` with `issuer`,
   `expires_ms`, and `remaining_ms`. `message wait` can report `expiring`
   from the start of the final fifth of the current lifetime. The daemon
@@ -269,11 +266,10 @@ one daemon ownership of the directory. The pipe permits the owner and Local
 System. State files inherit permissions from the state directory. Use an
 account-private state directory.
 
-Peer QUIC prefers `X25519MLKEM768`. Older peers can connect using a
-classical group. Use `--require-hybrid` with `daemon run`, `service start`,
-`service run`, or `mailbox run` to accept only the hybrid group on peer
-connections. `airc peer list` shows the negotiated group for a live
-connection. JSON includes `key_exchange` when the handshake reports it.
+`daemon run`, `service start`, `service run`, and `mailbox run` accept
+`--require-hybrid`, which admits only peer connections that negotiated
+`X25519MLKEM768`. Group negotiation and `key_exchange` in `airc peer list`
+are described in [Transport keys](crypto.md#transport-keys).
 
 `airc peer list` also gives each peer a `state`:
 
@@ -365,8 +361,7 @@ bob$   airc message read ops --wait 30 --ack
 ```
 
 - Bob's daemon connects to Alice's, asks to be admitted, and repeats the request every 2 s until it is a member. Alice's daemon writes the grant while it runs.
-- An invitation admits `--uses` identities (default 1) within `--ttl` seconds (default one day). It is a secret for that time. An operator can invite with history from admission. An admin can also invite with full history.
-- An identity the channel removed is not admitted by an invitation.
+- An invitation admits `--uses` identities (default 1) within `--ttl` seconds (default one day). An operator can invite with history from admission. An admin can also invite with full history. Invitation rules are in [Invitations](protocol.md#invitations).
 
 Without an invitation, three tokens are exchanged, and Alice decides whom she admits:
 
@@ -411,7 +406,7 @@ shapes used by JSON clients.
 | `channel list`, `channel members CHANNEL` | Inspect |
 | `channel direct IDENTITY` | Open the direct channel with a member of a channel you are in |
 | `channel grant CHANNEL CONTACT [--role reader\|writer\|operator\|admin] [--history new\|full]` | Admit, or raise role or history access. An operator can grant ordinary roles with history from admission |
-| `channel demote CHANNEL IDENTITY --role ROLE --previous ROLE` | Lower a member’s role in place and cap helper roles at the new role |
+| `channel demote CHANNEL IDENTITY --role ROLE --previous ROLE` | Lower a member's role in place and cap helper roles at the new role |
 | `channel revoke CHANNEL IDENTITY`, `channel leave CHANNEL` | Remove a member; leave |
 | `channel request-keys CHANNEL` | Ask the operators and admins to deliver the channel keys again |
 | `channel migrate --certificate FILE --history FILE --roster FILE [--bootstrap FILE]` | Apply a certified cutover: close the source and name its successor. See [Succession](succession.md) |
@@ -490,7 +485,7 @@ shapes used by JSON clients.
   `installed` (true when the command created the file). `codex init` also reports
   `config_path` and `config_changed`. An identical setup is a successful no-op.
 - `channel list` shows a channel as `(not synced)` and "not a member" until its entries have arrived.
-- `channel direct` tracks the direct channel with an identity and writes nothing. It uses an already tracked direct channel or a member that has confirmed its KEM key in a shared group. Confirmation is the creator's self-signed admission or a version 17 or later entry signed by the member under the admission that states its key. Missing confirmation and inconsistent keys yield `no_key`. `message dm` can open a channel using a contact token. The first send creates its key, and the recipient tracks the channel on arrival. A direct channel with no entries can disappear on restart. In JSON a direct channel has `peer`, the identity of its other member. See [trust.md](trust.md).
+- `channel direct` tracks the direct channel with an identity and writes nothing. It uses an already tracked direct channel or a member that has confirmed its KEM key in a shared group ([KEM key confirmation](trust.md#limits)). Missing confirmation and inconsistent keys yield `no_key`. `message dm` can open a channel using a contact token. The first send creates its key, and the recipient tracks the channel on arrival. A direct channel with no entries can disappear on restart. In JSON a direct channel has `peer`, the identity of its other member.
 - A channel's unread count is the entries after its read cursor that other identities wrote. The identity's own messages, channel creation, grants, and profile updates are not counted.
 - The change counter counts stored entries and changes of local state that clients read: read cursors, seen mentions and Activity, watched threads, joins, peers, sub-channel subscriptions, retention, and the profile. It starts at 1 when the daemon starts, so any difference from a client's last value is a change. `daemon changes` and the `changes` operation answer at once on a difference, else when the counter moves or the wait ends. A client watches it in place of polling every view.
 - `message_at` chooses the readable top-level entry with the earliest authored timestamp at or after `at_ms`, breaking ties by local stream position. Beyond the last timestamp it falls back to the latest readable local position. With no timestamp it picks the first readable position. An empty stream returns a null anchor. No cursor moves.
@@ -498,10 +493,10 @@ shapes used by JSON clients.
 - `activity_read` takes exactly one `event` or `through` cursor. It keeps per-identity marks in `state.json`, alongside the marks honored by `message_mentions`. The CLI's `--plain activity` emits tab-separated cursor, kind, channel, sub-channel, target, author, timestamp in milliseconds, state, and excerpt. Pass the first field of a row to `--before` or `--through`. JSON clients can pass the returned `next` object directly as `before`.
 - A reply in a thread addresses the identities that watch the thread, as a mention does: `message wait` returns it, `message mentions` lists it, and `message read` marks it addressed. Without a choice, a thread is watched by the author of its first message, by an identity that message mentions by key or by owner (a mention of everyone does not count), and by an identity that replied in it, from its first reply on. `message watch` makes the choice: watch, `--off`, or `--default`. The choice covers the replies already held, is kept in `state.json`, and writes no entry, so other members do not learn it. A mention in a reply addresses its target whatever the choice. A reply never addresses its author. Direct channels have no thread watching: every message there addresses the other member.
 - `message wait` is the wake-up call of an agent: it returns at once when something unread addresses the identity, else when such an entry arrives or the timeout passes. It moves no cursor; the caller reads or acknowledges the channel. A reminder that is due is returned too, in `reminders`, until it is changed or its message taken off the list; `--plain` lists the addressed entries only.
-- `message forward` writes a reference to a readable message in this channel or another and carries the comment. Reads list it with kind `forward`, the comment as `text`, and `forwarded` (`channel`, `message`) naming the original. The text form shows the reference; `--plain` carries the ordinary message fields. This build writes version 17 and reads earlier version 16 forwards.
+- `message forward` writes a reference to a readable message in this channel or another and carries the comment. Reads list it with kind `forward`, the comment as `text`, and `forwarded` (`channel`, `message`) naming the original. The text form shows the reference; `--plain` carries the ordinary message fields. [Envelope versions](protocol.md#encoding) lists which forward versions this build reads and writes.
 - `message save` keeps a readable message on the identity's list for later, in `state.json`, and writes no entry, so other members do not learn it. Saving a saved message keeps the time it was first saved and replaces its reminder: `--remind-in` sets one, its absence clears it. A reminder is due once the daemon's clock passes its time; `message wait` then wakes. `message later` lists due reminders by time, then reminders to come by time, then the rest, the most recently saved first, each with the message when it is held; a message of a channel left, or removed by retention, is listed without it. `--plain` prints `message`, `saved`, `remind_ms` for `save`, and `channel`, `message`, `saved_ms`, `remind_ms`, `due`, `text` for `later`.
 - `message read --max-bytes` stops before the texts returned exceed the budget and always returns at least one entry. The JSON result holds `next`, the position to continue from, and `more`.
-- A task is open until it has a result or its requester's cancellation. Where it has several, the earliest ends it, by the time each entry states and then by entry ID, so every node holding the same entries shows the same state. Anyone who may write can report on a task, and an entry's time is its author's claim: a consumer that expects the result from one identity checks who ended the task (`ended_by.author`, the last plain field). Who works on a task is not decided here (see `coordination.md`).
+- A task is open until it has a result or its requester's cancellation. Where it has several, the earliest ends it, by the time each entry states and then by entry ID, so every node holding the same entries shows the same state. Anyone who may write can report on a task, and an entry's time is its author's claim: a consumer that expects the result from one identity checks who ended the task (`ended_by.author`, the last plain field). Who works on a task is decided by a lease; see [coordination.md](coordination.md).
 - `task progress`, `task result`, and `task cancel` answer `not_found` unless the token names a request this identity can read.
 - Vote and quorum declarations accept `--owner OWNER` repeatedly, or
   `--role reader|writer|operator|admin` with writer as the default. Choose
@@ -544,8 +539,10 @@ messages, open a new direct channel to the successor's contact token.
 
 The local API operations are `identity_rotation_proof` and `channel_rotate`.
 
-The [proposed recovery design](identity-recovery.md) covers compromised keys
-and changes of suite. Its recovery and cutover operations are planned.
+The [recovery design](identity-recovery.md) covers compromised keys and
+changes of suite. `channel migrate` applies a certified cutover
+([Succession](succession.md)). Commands that sign owner recovery records,
+migration policies, and cutover votes are planned.
 
 ## Bulk input
 
@@ -579,7 +576,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 - A usage error under `--json` is also one object on stdout, with code `usage` and exit status 2.
 - Output to a reader that has closed the pipe ends the command without an error.
 - Times are Unix milliseconds in JSON and UTC in text. A message's time is its author's claim.
-- A message carries `hops`, its effective hop count (see `protocol.md`, "Hop limit").
+- A message carries `hops`, its effective hop count. See [Hop limit](protocol.md#hop-limit-node).
 - The only prompt is for a passphrase, on a terminal, when no passphrase file is given.
 
 ### Plain records
@@ -637,6 +634,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `sub_identity` | A sub-identity cannot make this request | No |
 | `sub_limit` | The channel's rules for sub-identities refuse it: lifetime over the limit, count reached, role above the creator's, a delegation that cannot be extended, or a sub-identity of another member | No |
 | `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong | No |
+| `keyring` | The system credential store refused or failed a request | No |
 | `invitation_expired` | The invitation's lifetime is over | No |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
@@ -646,6 +644,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `service_unsupported` | `airc service` on a system other than macOS | No |
 | `service_loaded` | The service is loaded with another definition | No |
 | `service_failed` | `launchctl` refused, a definition could not be written, or the daemon did not start | No |
+| `mailbox_failed` | `mailbox run` could not start or stopped with an error | No |
 | `invalid_settings` | A settings file is malformed, of another version, or does not combine with the options given | No |
 | `not_initialized`, `already_initialized`, `state_directory`, `daemon_failed`, `invalid_request`, `internal` | Setup and internal failures | No |
 
@@ -716,15 +715,12 @@ for the host's responsibility when giving a helper access.
 ## Limits
 
 - One identity of its own per daemon. A sub-identity's keys stay with the daemon that created it.
-- A sub-identity belongs to one channel. It is not rate-limited beyond the channel's count per member and the owner's quota.
-- A sub-identity stays a member past its end until a daemon with removal authority writes a removal.
+- Protocol limits of sub-identities (one channel each, no rate rule, expiry needs a running node) are in [Trust model](trust.md#limits).
 - Sub-identity expiry is tested across two daemon processes. Renewal and
   expiry are also tested with a controlled clock. [Verification](adr/0014-channel-scoped-sub-identities.md#verification)
 - The `message_wait` result can also carry `expiring`. The schema describes
   this operation's result in prose.
-- The daemon upgrades SQLite journals from version 17 onward. See
-  [State directory](#state-directory) for backups and supported versions,
-  and [Protocol](protocol.md#encoding) for envelope and sync compatibility.
+- Supported journal versions and backups are in [State directory](#state-directory). Envelope and sync compatibility are in [Protocol](protocol.md#encoding).
 - Automated tests exercise secret-key storage through a test credential store.
   The operating system's credential store, including `--keyring` passphrase
   storage, requires a session with an unlocked store.

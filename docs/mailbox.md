@@ -61,20 +61,24 @@ a cursor or enter durable history.
 
 ## Checkpoints
 
-A daemon periodically writes a SQLite checkpoint containing its verified
-replica indexes, held signed envelopes, and local policies. The indexes and
-policies are one compressed value; each envelope is a row keyed by its entry
-ID, written when the entry is added and again when retention prunes it or
-it is fetched again. SQLite replaces the value, writes the changed rows, and
-clears the journal tail in one transaction. At startup the node unwraps
-local keys from the checkpoint's ACL deliveries and replays the later tail.
-A checkpoint contains ciphertext and no secret or decrypted content key.
-The daemon and mailbox attempt to reclaim free SQLite pages after each
-checkpoint. A daemon also checkpoints when its retention cutoff changes.
-A compaction attempt does not wait for SQLite locks. A mailbox compaction
-failure leaves the committed checkpoint available and is logged to stderr at
-`warn`. While running, the mailbox retries on a flush at least five seconds
-after the failure. Shutdown makes one final attempt after the checkpoint.
-`AIRC_LOG` controls the diagnostic level and defaults to `warn`. The daemon
-and mailbox open journals through the same upgrade path.
+A daemon and a mailbox write a SQLite checkpoint after every 256 journal
+records. A daemon also checkpoints when its retention cutoff changes.
+
+- A checkpoint holds the verified replica indexes, held signed envelopes,
+  and local policies. The indexes and policies are one value, compressed
+  with zstd. Each envelope is a row keyed by its entry ID, written when the
+  entry is added and again when retention prunes it or it is fetched again.
+- SQLite replaces the value, writes the changed rows, and clears the
+  journal tail in one transaction.
+- At startup the node unwraps local keys from the checkpoint's ACL
+  deliveries and replays the later tail.
+- A checkpoint contains ciphertext and no secret or decrypted content key.
+
+After each checkpoint the journal attempts compaction: it reclaims free
+SQLite pages and truncates the write-ahead log. A compaction attempt does
+not wait for SQLite locks. A failure leaves the committed checkpoint
+available, is logged at `warn`, and is retried on a flush at least five
+seconds later. A mailbox makes one final attempt at shutdown, after its
+last checkpoint. `AIRC_LOG` controls the diagnostic level and defaults to
+`warn`. The daemon and mailbox open journals through the same upgrade path.
 [Supported journal versions and backups](daemon.md#state-directory)

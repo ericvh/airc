@@ -7,15 +7,23 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- History-key deliveries use envelope 19 and in-place demotions version 18.
-  Other new envelopes use version 17,
-  which added operators and KEM confirmation. Verification also reads older
-  bodies in version 15 and forwards in version 16. A sealed body's type is
-  checked against its signed version after decryption.
-  [Envelope validation](../crates/proto/src/envelope.rs)
 - Sync version 8 is the first byte of each sync datagram. Other sync
   versions are refused. [Version notices](#version-notices) have separate
   fixed framing. (stateless)
+
+Each envelope version admits a fixed set of bodies. A sealed body's type is
+checked against its signed version after decryption. (stateless)
+
+| Envelope version | Bodies | Written by this build |
+|---|---|---|
+| 15 | Bodies before forwards and operators | No; read only |
+| 16 | `Forward` | No; read only |
+| 17 | Every body except `Demote` and `HistoryKeys`. Added operators and KEM confirmation | Yes |
+| 18 | `Acl(Demote)` | Yes |
+| 19 | `HistoryKeys` | Yes |
+
+An envelope of any other version does not verify.
+[Envelope validation](../crates/proto/src/envelope.rs)
 
 ## Identities
 
@@ -42,7 +50,7 @@ The suite tag of the ID is the channel's pinned suite.
 ### Direct messages
 
 - Either party computes the channel ID from the two keys. There is no create operation and no invitation.
-- The only ACL operation in a direct channel is `Rekey`, wrapped to exactly the two members. (stateless) The first sender needs the other member's KEM key.
+- The only ACL operation in a direct channel is `Rekey`, wrapped to exactly the two members. (stateless) The first sender needs the other member's KEM key; see [Direct channels](crypto.md#direct-channels).
 - A node opens a direct channel on the first envelope whose channel ID equals the ID derived from the author key and one of its own identities, and ignores other unknown direct channels. (node)
 - Both members always have full history.
 - A direct channel between two distinct keys of different suites does not exist. A key cannot open a direct channel with itself.
@@ -53,7 +61,7 @@ One entry in one author's log of one channel.
 
 | Field | Meaning |
 |---|---|
-| `version` | Envelope format version. This build writes 17 and reads 15, 16, and 17 |
+| `version` | Envelope format version. See [Encoding](#encoding) |
 | `channel` | Channel ID |
 | `author` | Signing identity |
 | `seq` | Position in the author's log of this channel, from 0 |
@@ -82,7 +90,7 @@ A replica stores an envelope when all of these hold:
 - A sealed body names a held epoch; one naming an unknown epoch is held back like an unknown `auth` reference.
 - The author has the needed role in the membership state at `auth`. Rekey requires `Operator` or `Admin`. Grants and revokes follow the target-specific rules below. Leave, key requests, and control bodies require membership, with additional checks for administrative control bodies after decryption. Content bodies require `Writer` or higher. In a direct channel the author is one of the two members.
 - A delegation chain in a grant verifies. A card's chain is checked when the card is decrypted.
-- A key update is wrapped to exactly the identities it must reach (see `crypto.md`).
+- A key update is wrapped to exactly the identities it must reach. See [Which operations carry keys](crypto.md#which-operations-carry-keys).
 
 ### Validity (node)
 
@@ -183,10 +191,10 @@ Who works on a task is not a body of its own. It is a lease under a coordination
 
 ### Control entries
 
-`Acl`, `KeyRequest`, `Card`, `Status`, `Contract`, `Quorum`, `Subchannel`, `SubMention`, and `HistoryKeys` are control entries (`Body::is_control`). An arbiter's grant or extension names its request or renewal by ID, author, and sequence. Readers check the reference against the signed dependency when present. A fork proof invalidates any such dependency at or beyond the fork, including an entry the reader never held. A reader stops advancing derived lease state at an unread dependency whose validity is still possible.
-- Every envelope signs the preceding encrypted control entry in the author's log. A reader can check the continuity of the arbiter's control log across missing content. A missing or inconsistent control link leaves the state incomplete.
+`Acl`, `KeyRequest`, `Card`, `Status`, `Contract`, `Quorum`, `Subchannel`, `SubMention`, and `HistoryKeys` are control entries (`Body::is_control`).
 
-- Every member and observer holds every key that protects control entries, whatever its history access (see `crypto.md`, "Read access").
+- Every envelope signs, in `control_prev`, the preceding encrypted control entry in the author's log. A reader can check the continuity of an author's control log across missing content. A missing or inconsistent control link leaves derived state incomplete. [Arbiter finality](coordination.md#finality) applies this to leases.
+- Every member and observer holds every key that protects control entries, whatever its history access. See [Read access](crypto.md#read-access).
 - Control entries refer to each other explicitly (ACL operations through `auth`), and a replica holds one back until the entries it refers to are present. A member that holds no conversation can therefore still evaluate them.
 - Everything else is content: readable with the content keys a member's history access covers, and accepted with gaps.
 
@@ -304,7 +312,7 @@ A grant states which existing history the subject receives keys for.
 | `FromGrant` | Content sealed under the epoch its grant creates, and under later epochs |
 | `Full` | Every entry in the channel |
 
-- Access is by key: `Full` wraps every earlier content key the granting admin holds to the subject, and `FromGrant` wraps none. Both wrap every control key. See `crypto.md`, "Read access".
+- Access is by key: `Full` wraps every earlier content key the granting admin holds to the subject, and `FromGrant` wraps none. Both wrap every control key. See [Read access](crypto.md#read-access).
 - A grant carries at most 128 earlier epochs. The granting node delivers the rest in `Rekey` entries that create no epoch, written right after the grant.
 - Content written concurrently with the grant, by authors that had not seen it, is sealed under the earlier epoch and is not readable under `FromGrant`.
 - A later grant to a current member raises history access to the greater of the two modes and never lowers it. Raising to `Full` wraps the earlier content keys.
@@ -358,7 +366,7 @@ byte comes first, followed by the canonical encoding.
   with its own `Sync` unless `reply` is set. One exchange brings two peers
   that know each other's identities up to date. First contact takes two.
 - If an advertised head differs from the envelope held at that position, the response prioritizes the conflicting envelope before backfill so that a shared prefix cannot delay fork evidence.
-- A newly stored envelope is forwarded at once to connected endpoints that may read it and requested its sub-channel if tagged.
+- A newly stored envelope is forwarded at once to connected endpoints that may read it. A tagged envelope goes only to endpoints that requested its sub-channel.
 - What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. This saves transfer and is not a confidentiality mechanism.
 - A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node. This reveals interest in the channel ID.
 - A direct channel is offered to the other member without being summarized by it, since that member cannot know of the channel before the first envelope.
@@ -387,12 +395,10 @@ this frame family during channel sync.
 
 Cutover evidence travels in its own family: `00 41 49 52 43 04 01`
 precedes a canonical version 1 postcard payload with the variants
-`Offer`, `Read`, and `Page` in that order. A node answers only endpoints
-bound to an identity that shares the frame's source channel. A page
-carries at most 1 MiB, and the evidence at most 40 MiB. The evidence
-authenticates itself; a node applies it only once it verifies. Older peers
-ignore this frame family during channel sync.
-[Succession](succession.md#distribution) · [Frame codec](../crates/proto/src/migration/exchange.rs)
+`Offer`, `Read`, and `Page` in that order. Older peers ignore this frame
+family during channel sync. Frame contents, limits, and pacing are in
+[Succession](succession.md#distribution).
+[Frame codec](../crates/proto/src/migration/exchange.rs)
 
 ### Version notices
 
@@ -455,7 +461,9 @@ An invitation is a secret an operator or admin's node issues for one channel, wi
 - The invitation carries its expiry. The holder's node refuses an expired one and stops asking when it expires.
 - An identity the channel removed is not admitted by an invitation. Bringing it back takes a grant.
 
-Read positions are local to one identity on one node: entries are numbered in the order they became readable to it, which is arrival order except where a key arrived after the entry. Two readers see the same valid entries in different orders.
+## Read positions
+
+Read positions are local to one identity on one node. Entries are numbered in the order they became readable to it: arrival order, except where a key arrived after the entry. Two readers can see the same valid entries in different orders.
 
 ## Idempotency
 
@@ -470,7 +478,7 @@ Repeating any operation has the effect of performing it once.
 | Direct channels | The ID is derived from the member keys. Opening one is a pure computation. | stateless |
 | Membership | Membership is a function of the set of operations. Grants only raise, so applying one again changes nothing. | node |
 | Cursors | `ack` sets the cursor to the later of the current and requested positions. | node |
-| Leases | Requesting a token already held by the same author, renewing twice, and releasing twice each have the effect of doing it once. | planned, see coordination.md |
+| Leases | Requesting a token already held by the same author, renewing twice, and releasing twice each have the effect of doing it once. | planned, see [coordination.md](coordination.md) |
 
 Details:
 

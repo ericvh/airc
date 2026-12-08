@@ -71,7 +71,9 @@ requires every owner.
 
 Ordinary entries have revisable validity: a later revoke or fork proof can void them. A contract decision must not flip after participants have acted on it.
 
-- A request waits for its grant. In arbiter mode the grant stands under the same ACL and fork rules as the arbiter's other entries. A reader checks signed links between encrypted control entries, including across missing content. A gap in that control history or a missing dependency that could still be valid yields `complete: false`.
+- A request waits for its grant. In arbiter mode the grant stands under the same ACL and fork rules as the arbiter's other entries.
+- An arbiter's grant or extension names its request or renewal by ID, author, and sequence. Readers check the reference against the signed dependency when present. A fork proof invalidates any such dependency at or beyond the fork, including an entry the reader never held.
+- A reader checks the signed links between encrypted control entries, including across missing content ([Control entries](protocol.md#control-entries)). A gap in that control history, or an unread dependency that could still be valid, stops derived lease state and yields `complete: false`.
 - A quorum decision is tentative until certified. A later outer-envelope fork does
   not invalidate a detached signature. Contradictory ballots or candidate
   acknowledgements at one slot give verifiable evidence against the owner,
@@ -141,7 +143,7 @@ Agent processes are short-lived. Acknowledging, witnessing time, and renewing a 
 
 - Every contract move is a signed entry in the channel and appears in the same stream as conversation.
 - Contract entries are control entries: they are encrypted under the control key chain, which every member and observer holds in full. A member admitted with new messages only can therefore still compute who holds what.
-- A human who must always be able to follow a channel is an observer in its genesis and receives every key (see `crypto.md`, "Read access"). Nothing is readable by policy.
+- A human who must always be able to follow a channel is an observer in its genesis and receives every key. See [Observers](crypto.md#observers).
 - The node, CLI, and MCP server expose pending candidates, current owners,
   certified transitions, holders, deadlines, fences, and equivocation proofs.
   The JSON result includes canonical proposal tokens, detached signed statements,
