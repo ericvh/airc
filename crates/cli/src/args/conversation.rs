@@ -247,9 +247,10 @@ pub(crate) enum MessageCommand {
         /// announcement token (msg:…).
         #[arg(long, value_name = "SUBCHANNEL")]
         sub: Option<String>,
-        /// The time in Unix milliseconds. If you do not give this option,
+        /// The time. Give Unix milliseconds or an RFC 3339 time, for
+        /// example 2026-12-08T18:00:00Z. If you do not give this option,
         /// the result is the first entry.
-        #[arg(long, value_name = "MS")]
+        #[arg(long, value_name = "TIME", value_parser = super::timestamp)]
         at_ms: Option<u64>,
     },
     /// Print the unread entries that are addressed to you in all channels.

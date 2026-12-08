@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 
 #[cfg(target_os = "macos")]
 use common::daemon_tempdir;
-use common::{Party, command_output};
+use common::{Party, command_output, parse_answer, succeeded};
 use serde_json::Value;
 
 /// `airc --json` with `home` as the home directory and nothing else that
@@ -27,18 +27,8 @@ fn at_home(home: &Path, args: &[&str]) -> Output {
     command_output(command, None).unwrap()
 }
 
-fn answer(output: &Output) -> (Value, i32) {
-    assert!(output.stderr.is_empty(), "{output:?}");
-    (
-        serde_json::from_slice(&output.stdout).unwrap(),
-        output.status.code().unwrap(),
-    )
-}
-
 fn result(output: &Output) -> Value {
-    let (value, exit) = answer(output);
-    assert_eq!((exit, &value["ok"]), (0, &true.into()), "{value}");
-    value["result"].clone()
+    succeeded(parse_answer(output), output)
 }
 
 #[cfg(unix)]
@@ -58,7 +48,7 @@ fn state_goes_to_the_platforms_directory() {
         created["identity"]
     );
     // An explicit directory is used as given.
-    let (value, exit) = answer(&at_home(
+    let (value, exit) = parse_answer(&at_home(
         &home,
         &[
             "--state-dir",
@@ -86,7 +76,7 @@ fn state_at_the_earlier_default_moves_once_its_daemon_stops() {
     party.start();
 
     // A directory in use stays, and the command says how to free it.
-    let (value, exit) = answer(&at_home(&home, &["identity", "show"]));
+    let (value, exit) = parse_answer(&at_home(&home, &["identity", "show"]));
     assert_eq!(
         (value["error"]["code"].as_str(), exit),
         (Some("state_directory"), 1)
@@ -109,7 +99,7 @@ fn state_at_the_earlier_default_moves_once_its_daemon_stops() {
     assert!(dir.join("keys.json").is_file() && dir.join("journal.db").is_file());
     // The settings of the default directory are beside the state.
     std::fs::write(dir.join("daemon.yaml"), "version: 0\n").unwrap();
-    let (value, exit) = answer(&at_home(&home, &["daemon", "run"]));
+    let (value, exit) = parse_answer(&at_home(&home, &["daemon", "run"]));
     assert_eq!(
         (value["error"]["code"].as_str(), exit),
         (Some("invalid_settings"), 1)

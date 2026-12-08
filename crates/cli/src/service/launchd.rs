@@ -3,6 +3,7 @@
 //! Each state directory has one job. Its label is derived from the
 //! directory's path, so daemons of several identities do not collide.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 use airc_daemon::api::{self, Request};
 use airc_daemon::client::Client;
 use airc_daemon::state::Paths;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::args::{DaemonRunArgs, RunArgs, ServiceCommand};
@@ -56,6 +58,96 @@ struct Job {
     pid: Option<u32>,
     /// Exit status of the last run, once a run has ended.
     last_exit: Option<i32>,
+}
+
+/// The property list launchd loads for a job. Field names are the keys of
+/// `launchd.plist(5)` in PascalCase.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Definition {
+    label: String,
+    program_arguments: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    environment_variables: BTreeMap<String, String>,
+    run_at_load: bool,
+    keep_alive: KeepAlive,
+    exit_time_out: u32,
+    standard_out_path: String,
+    standard_error_path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct KeepAlive {
+    successful_exit: bool,
+}
+
+impl Definition {
+    /// The job `label` that runs `arguments`, the program first, with
+    /// `AIRC_LOG` set to `level` when given, writing its output to `log`.
+    /// Refuses text that an XML property list cannot hold unchanged.
+    fn new(
+        label: String,
+        arguments: Vec<String>,
+        level: Option<String>,
+        log: String,
+    ) -> Result<Self, Failure> {
+        let definition = Self {
+            label,
+            program_arguments: arguments,
+            environment_variables: level
+                .map(|level| ("AIRC_LOG".to_owned(), level))
+                .into_iter()
+                .collect(),
+            // The daemon is started again after a failure and stays stopped
+            // after 'airc daemon stop', which ends it with status 0.
+            run_at_load: true,
+            keep_alive: KeepAlive {
+                successful_exit: false,
+            },
+            exit_time_out: EXIT_TIMEOUT,
+            standard_out_path: log.clone(),
+            standard_error_path: log,
+        };
+        let texts = [&definition.label, &definition.standard_out_path]
+            .into_iter()
+            .chain(&definition.program_arguments)
+            .chain(definition.environment_variables.values());
+        for text in texts {
+            if text.chars().any(char::is_control) {
+                return Err(failure(
+                    "invalid_argument",
+                    format!(
+                        "{} contains a control character, which a launchd definition cannot hold",
+                        printable(text)
+                    ),
+                ));
+            }
+        }
+        Ok(definition)
+    }
+
+    /// The definition as an XML property list.
+    fn xml(&self) -> Result<Vec<u8>, Failure> {
+        let mut bytes = Vec::new();
+        plist::to_writer_xml(&mut bytes, self).map_err(|e| {
+            failure(
+                "service_failed",
+                format!("the launchd definition cannot be written: {e}"),
+            )
+        })?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
+
+    /// Whether `written`, a property list in any format, holds the same
+    /// keys and values. Whitespace, escapes, and key order do not count.
+    fn matches(&self, written: &[u8]) -> bool {
+        let Ok(expected) = plist::to_value(self) else {
+            return false;
+        };
+        plist::from_bytes::<plist::Value>(written).is_ok_and(|written| written == expected)
+    }
 }
 
 /// Runs a service command.
@@ -181,13 +273,13 @@ impl Service {
         let home = std::env::home_dir()
             .filter(|home| home.is_absolute())
             .ok_or_else(|| failure("service_failed", "the home directory is unknown"))?;
-        let uid = run(Command::new("/usr/bin/id").arg("-u"))?;
+        let uid = rustix::process::getuid().as_raw();
         let label = format!(
             "airc.daemon.{:016x}",
             fnv1a(dir.as_os_str().as_encoded_bytes())
         );
         Ok(Self {
-            domain: format!("gui/{}", uid.trim()),
+            domain: format!("gui/{uid}"),
             agent: home
                 .join("Library/LaunchAgents")
                 .join(format!("{label}.plist")),
@@ -202,12 +294,12 @@ impl Service {
         format!("{}/{}", self.domain, self.label)
     }
 
-    /// The property list of the job that runs the daemon with `args`.
+    /// The definition of the job that runs the daemon with `args`.
     fn definition(
         &self,
         passphrase_file: Option<PathBuf>,
         args: Option<DaemonRunArgs>,
-    ) -> Result<String, Failure> {
+    ) -> Result<Definition, Failure> {
         let program = std::env::current_exe().map_err(|e| {
             failure(
                 "service_failed",
@@ -227,52 +319,10 @@ impl Service {
         if let Some(args) = args {
             arguments.extend(run_arguments(args));
         }
-        let strings: String = arguments
-            .iter()
-            .map(|argument| format!("\t\t<string>{}</string>\n", xml(argument)))
-            .collect();
-        let environment = std::env::var("AIRC_LOG")
+        let level = std::env::var("AIRC_LOG")
             .ok()
-            .filter(|level| !level.is_empty())
-            .map(|level| {
-                format!(
-                    "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>AIRC_LOG</key>\n\t\t<string>{}</string>\n\t</dict>\n",
-                    xml(&level)
-                )
-            })
-            .unwrap_or_default();
-        let log = xml(&utf8(&self.log)?);
-        // The daemon is started again after a failure and stays stopped
-        // after 'airc daemon stop', which ends it with status 0.
-        Ok(format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-             <plist version=\"1.0\">\n\
-             <dict>\n\
-             \t<key>Label</key>\n\
-             \t<string>{label}</string>\n\
-             \t<key>ProgramArguments</key>\n\
-             \t<array>\n\
-             {strings}\
-             \t</array>\n\
-             {environment}\
-             \t<key>RunAtLoad</key>\n\
-             \t<true/>\n\
-             \t<key>KeepAlive</key>\n\
-             \t<dict>\n\
-             \t\t<key>SuccessfulExit</key>\n\
-             \t\t<false/>\n\
-             \t</dict>\n\
-             \t<key>ExitTimeOut</key>\n\
-             \t<integer>{EXIT_TIMEOUT}</integer>\n\
-             \t<key>StandardOutPath</key>\n\
-             \t<string>{log}</string>\n\
-             \t<key>StandardErrorPath</key>\n\
-             \t<string>{log}</string>\n\
-             </dict>\n\
-             </plist>\n",
-            label = xml(&self.label),
-        ))
+            .filter(|level| !level.is_empty());
+        Definition::new(self.label.clone(), arguments, level, utf8(&self.log)?)
     }
 
     /// The job, if launchd holds it.
@@ -293,14 +343,14 @@ impl Service {
     /// Loads the job with `definition` and waits for the daemon. With
     /// `register`, launchd also loads it at each login. Returns whether
     /// anything changed.
-    fn start(&self, definition: &str, register: bool) -> Result<bool, Failure> {
+    fn start(&self, definition: &Definition, register: bool) -> Result<bool, Failure> {
         let path = if register { &self.agent } else { &self.session };
         if let Some(job) = self.job()? {
             // launchd reports the canonical path of the definition.
             let loaded_from = job.path.as_ref().and_then(|path| path.canonicalize().ok());
             let same = loaded_from.is_some()
                 && loaded_from == path.canonicalize().ok()
-                && fs::read(path).is_ok_and(|current| current == definition.as_bytes());
+                && fs::read(path).is_ok_and(|current| definition.matches(&current));
             if !same {
                 return Err(failure(
                     "service_loaded",
@@ -328,7 +378,7 @@ impl Service {
                 ),
             ));
         }
-        write(path, definition)?;
+        write(path, &definition.xml()?)?;
         if register {
             remove(&self.session)?;
         }
@@ -567,12 +617,12 @@ fn launchctl_failure(action: &str, stderr: &[u8]) -> Failure {
 }
 
 /// Replaces the file at `path`, creating its directory.
-fn write(path: &Path, content: &str) -> Result<(), Failure> {
+fn write(path: &Path, content: &[u8]) -> Result<(), Failure> {
     let failed = |e: std::io::Error| failure("service_failed", format!("{}: {e}", path.display()));
     let directory = path.parent().expect("a definition has a directory");
     fs::create_dir_all(directory).map_err(failed)?;
     let mut file = tempfile::NamedTempFile::new_in(directory).map_err(failed)?;
-    file.write_all(content.as_bytes()).map_err(failed)?;
+    file.write_all(content).map_err(failed)?;
     file.persist(path).map_err(|e| failed(e.error))?;
     Ok(())
 }
@@ -596,12 +646,6 @@ fn utf8(path: &Path) -> Result<String, Failure> {
             format!("{} is not UTF-8", path.display()),
         )
     })
-}
-
-fn xml(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 /// 64-bit FNV-1a. The label of a state directory must not change between
@@ -672,9 +716,134 @@ mod tests {
         );
     }
 
+    fn sample(arguments: &[&str], level: Option<&str>) -> Result<Definition, Failure> {
+        Definition::new(
+            "airc.daemon.0123456789abcdef".to_owned(),
+            arguments
+                .iter()
+                .map(|argument| (*argument).to_owned())
+                .collect(),
+            level.map(str::to_owned),
+            "/Users/a & b/state/daemon.log".to_owned(),
+        )
+    }
+
+    const ARGUMENTS: [&str; 8] = [
+        "/Applications/AiRC.app/Contents/MacOS/airc",
+        "--state-dir",
+        "/Users/a & b/state",
+        "--no-input",
+        "--passphrase-file",
+        "/p<q>",
+        "daemon",
+        "run",
+    ];
+
+    /// A definition of `ARGUMENTS` as builds that formatted the XML
+    /// themselves wrote it.
+    const EARLIER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n\
+         \t<key>Label</key>\n\
+         \t<string>airc.daemon.0123456789abcdef</string>\n\
+         \t<key>ProgramArguments</key>\n\
+         \t<array>\n\
+         \t\t<string>/Applications/AiRC.app/Contents/MacOS/airc</string>\n\
+         \t\t<string>--state-dir</string>\n\
+         \t\t<string>/Users/a &amp; b/state</string>\n\
+         \t\t<string>--no-input</string>\n\
+         \t\t<string>--passphrase-file</string>\n\
+         \t\t<string>/p&lt;q&gt;</string>\n\
+         \t\t<string>daemon</string>\n\
+         \t\t<string>run</string>\n\
+         \t</array>\n\
+         \t<key>RunAtLoad</key>\n\
+         \t<true/>\n\
+         \t<key>KeepAlive</key>\n\
+         \t<dict>\n\
+         \t\t<key>SuccessfulExit</key>\n\
+         \t\t<false/>\n\
+         \t</dict>\n\
+         \t<key>ExitTimeOut</key>\n\
+         \t<integer>20</integer>\n\
+         \t<key>StandardOutPath</key>\n\
+         \t<string>/Users/a &amp; b/state/daemon.log</string>\n\
+         \t<key>StandardErrorPath</key>\n\
+         \t<string>/Users/a &amp; b/state/daemon.log</string>\n\
+         </dict>\n\
+         </plist>\n";
+
     #[test]
-    fn escapes_markup_and_hashes_stably() {
-        assert_eq!(xml("a<b>&c"), "a&lt;b&gt;&amp;c");
+    fn a_definition_written_by_an_earlier_build_is_the_same() {
+        let Ok(definition) = sample(&ARGUMENTS, None) else {
+            panic!("the definition is refused");
+        };
+        assert!(definition.matches(EARLIER.as_bytes()));
+        let Ok(written) = definition.xml() else {
+            panic!("the definition is not written");
+        };
+        assert!(definition.matches(&written));
+        let Ok(other) = sample(&ARGUMENTS[..7], None) else {
+            panic!("the definition is refused");
+        };
+        assert!(!other.matches(EARLIER.as_bytes()));
+        let Ok(logged) = sample(&ARGUMENTS, Some("debug")) else {
+            panic!("the definition is refused");
+        };
+        assert!(!logged.matches(EARLIER.as_bytes()));
+        assert!(!definition.matches(b"not a property list"));
+    }
+
+    #[test]
+    fn markup_in_arguments_survives_the_definition() {
+        let arguments = [
+            "/Users/O'Brien/\"AiRC\" & <co>/airc",
+            "--state-dir",
+            "/tmp/]]> &amp; \u{e9}\u{1f600}",
+        ];
+        let Ok(definition) = sample(&arguments, Some("iroh=warn,airc_net=debug")) else {
+            panic!("the definition is refused");
+        };
+        let Ok(written) = definition.xml() else {
+            panic!("the definition is not written");
+        };
+        let Ok(value) = plist::from_bytes::<plist::Value>(&written) else {
+            panic!("the definition does not parse");
+        };
+        let dictionary = value.as_dictionary().expect("a dictionary");
+        let read: Vec<&str> = dictionary["ProgramArguments"]
+            .as_array()
+            .expect("an array")
+            .iter()
+            .filter_map(plist::Value::as_string)
+            .collect();
+        assert_eq!(read, arguments);
+        assert_eq!(
+            dictionary["EnvironmentVariables"]
+                .as_dictionary()
+                .and_then(|environment| environment["AIRC_LOG"].as_string()),
+            Some("iroh=warn,airc_net=debug")
+        );
+        assert_eq!(
+            dictionary["StandardErrorPath"].as_string(),
+            Some("/Users/a & b/state/daemon.log")
+        );
+    }
+
+    #[test]
+    fn control_characters_are_refused() {
+        for text in ["/a\nb", "/a\rb", "/a\u{1}b", "/a\tb", "/a\u{7f}b"] {
+            let Err(refused) = sample(&["/airc", text], None) else {
+                panic!("{text:?} is accepted");
+            };
+            assert_eq!(refused.error.code, "invalid_argument");
+        }
+        assert!(sample(&["/airc"], Some("debug\n")).is_err());
+    }
+
+    #[test]
+    fn hashes_stably() {
         assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
     }

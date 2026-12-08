@@ -25,11 +25,13 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `winit` 0.30 and `arboard` 3.7 | `airc-gui` on macOS | Disable winit's default menu and route native Paste to egui. The direct dependencies share versions with eframe | eframe's transitive access only |
 | Lato 2.015 (font files, OFL 1.1) | `airc-gui` | Proportional text of the desktop client | The system Arial Bold and egui's Ubuntu Light |
 | `rfd` 0.18 | `airc-gui` | Native image and folder choosers, opened without blocking the event loop | Nothing; new attachment workflow |
+| `plist` 1.10 | `airc-cli` on macOS, `airc-gui` | Write and read the launchd job definition; compare definitions by value | Hand-written XML and an escape that omitted quotes and accepted control characters |
 | `clap` 4 (derive) | `airc-cli` | Argument parsing, help | — (used from the start) |
 | `rpassword` 7 | `airc-cli` | Read a passphrase from the terminal without echo | — |
 | `clap_complete` 4 | `airc-cli` | `airc completions <shell>` | Nothing; new command |
 | `clap_mangen` 0.3 | `airc-cli` | `airc man` | Nothing; new command |
 | `toml_edit` 0.25 | `airc-cli` | Edit project Codex configuration while preserving comments and other settings | Nothing; new config editing |
+| `rustix` 1.1 (`process`) | `airc-cli` on macOS | Real user ID for the launchd `gui/UID` domain | Running `/usr/bin/id -u` |
 | `rmcp` 3 (`server`, `transport-io`) | `airc-mcp` | MCP: lifecycle, revision negotiation, JSON-RPC framing, concurrency, cancellation | The hand-written JSON-RPC loop, version table, batch handling, ID recovery, and thread pool for waiting calls |
 | `schemars` 1 | `airc-daemon`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
 | `rusqlite` 0.43 (`bundled`) | `airc-store`, `airc-cli` (test) | Daemon and mailbox checkpoints, durable appends, compaction, and testing compaction blocked by a reader | The journal file format: header, length and payload checks, cutting off an interrupted record |
@@ -42,7 +44,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `keyring` 4 | `airc-daemon` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
 | `hex` 0.4 | `airc-daemon`, `airc-gui` | Hex in tokens, and attachment and picture bytes in API results | A hand-written encoder and decoder |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
-| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-daemon`, `airc-cli` | Daemon and mailbox diagnostics on stderr, level from `$AIRC_LOG` | `eprintln!` |
+| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-daemon`, `airc-cli` | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets` | `eprintln!` |
 | `tokio` 1 | `airc-net`, `airc-daemon`, `airc-mailbox`, `airc-cli`, `airc-mcp`; `airc-node` and `airc-gui` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, and test subprocess I/O | — |
 | `tokio-util` 0.7 (`codec`), `futures-core` 0.3 | `airc-daemon` | Length-bounded line framing of the local API, read as a stream | A hand-written bounded line reader for helper connections; owner connections had no limit |
 | `interprocess` 2.4, `widestring` 1 | `airc-daemon` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
@@ -94,6 +96,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `rusqlite` | The journal is `journal.db`. A state directory with the earlier `journal` file is refused; there is no migration |
 | `insta` | The schema file is `docs/api-schema.snap`, with insta's header before the JSON |
 | `keyring` | A protected identity looks in the credential store before prompting |
+| `plist` | A label, argument, log path, or `AIRC_LOG` value with a control character is refused before the definition is written. Definitions are compared by value, not by bytes |
 
 ## Written here
 
@@ -106,6 +109,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | Key-file encryption | `airc-daemon` `state/keys.rs` | Argon2id and the suite AEAD from `airc-crypto`, with the public keys as associated data. Using `age` or a keystore format would add a second set of primitives outside the suite registry |
 | Canonical encoding, envelopes, delegation chains | `airc-proto` | The protocol |
 | Membership, key epochs, contracts, sync | `airc-node` | The protocol |
+| launchd installation | `airc-cli` `service/launchd.rs` | `service-manager` cannot express the readiness wait on the daemon socket, `KeepAlive.SuccessfulExit`, or labels derived from the state path. `launchctl print` output is not a plist |
 | Journal upgrade steps | `airc-store` | `rusqlite_migration` has no step that rewrites the caller's contents, no verified backup before the step, and no oldest-version window |
 | ACL linearization | `airc-node` `acl.rs` | Kahn's algorithm with a `(rank, id)` tie-break; `petgraph` toposort has no priority tie-break |
 | Held-range arithmetic | `airc-node` `channel/replication.rs` | Ranges arrive from peers unsorted and overlapping and must be tolerated; `rangemap` would convert them on every call |

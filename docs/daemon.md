@@ -265,6 +265,8 @@ airc daemon check                    # can this build start the daemon?
 
 `daemon run` stays in the foreground and writes one line to stderr when the socket accepts requests. It stops on `airc daemon stop`, SIGINT, or SIGTERM. Every 500 ms it advances the node; every 2 s it starts a sync round with each peer that was added by address or has a connection open.
 
+`$AIRC_LOG` sets which diagnostics `daemon run` and `mailbox run` write to stderr. It holds comma-separated directives, each a level (`off`, `error`, `warn`, `info`, `debug`, `trace`) or `TARGET=LEVEL`, where `TARGET` is a module path prefix such as `iroh` or `airc_net`. `iroh=warn,airc_net=debug` logs `airc_net` at `debug` and `iroh` at `warn`. Targets that no directive names log at the bare level, else at `warn`. Unset or empty means `warn`. Any other value gives one warning on stderr and `warn`.
+
 On Windows the API uses a randomly named local pipe recorded in
 `daemon.pipe` while the daemon runs. A file lock on `daemon.lock` grants
 one daemon ownership of the directory. The pipe permits the owner and Local
@@ -322,6 +324,7 @@ airc service info
 - A state directory has one service. Its label is `airc.daemon.` and 16 hexadecimal digits: the 64-bit FNV-1a hash of the directory's canonical path.
 - `start` writes `~/Library/LaunchAgents/LABEL.plist`; `run` writes `service.plist` in the state directory, which launchd does not read at login. Both load the definition into `gui/UID` with `launchctl bootstrap` and return once the daemon answers on its socket, at most 60 s later. A daemon that exits or does not answer in that time is unloaded, the definition is removed, and the command fails with `service_failed` and the last line the daemon logged.
 - The definition holds the path of the `airc` binary that wrote it, `--state-dir`, `--no-input`, the options of `daemon run` given, `--passphrase-file` when the keys are protected and a file is named by the option or `$AIRC_PASSPHRASE_FILE`, and `$AIRC_LOG` when set. A move of the binary or a change of options needs `service stop` and `service start`.
+- The definition is written as an XML property list. An argument, path, or `$AIRC_LOG` value with a control character is refused with `invalid_argument` before anything is written. Two definitions are the same when their keys and values are equal; formatting, escapes, and key order do not count.
 - The daemon cannot prompt. Protected keys without a passphrase file or a passphrase in the credential store give `keys_locked` before anything is written.
 - launchd starts the daemon again when it exits with a failure (`KeepAlive`, `SuccessfulExit` false), at most once in 10 s. After `airc daemon stop` the daemon exits with status 0 and stays stopped; the job stays loaded. `service start` with the same options or `service restart` starts it again.
 - `start` and `run` for a service that already runs with the same definition change nothing and succeed. With another definition they fail with `service_loaded`. With a daemon running outside the service they fail with `daemon_already_running`.
@@ -417,7 +420,7 @@ shapes used by JSON clients.
 | `channel migrate --certificate FILE --history FILE --roster FILE [--bootstrap FILE]` | Apply a certified cutover: close the source and name its successor. See [Succession](succession.md) |
 | `mailbox run --channel CHANNEL [--peer ADDR]` | Run a keyless mailbox in a dedicated state directory |
 | `mailbox allow CHANNEL ADDR`, `mailbox remove CHANNEL ADDR` | Set whether an endpoint may store channel ciphertext |
-| `channel retain CHANNEL (--since-ms N \| --all)` | Set the content retention boundary |
+| `channel retain CHANNEL (--since-ms TIME \| --all)` | Set the content retention boundary |
 | `channel retention CHANNEL` | Read the local cutoff and effective epoch |
 | `message fetch CHANNEL MESSAGE [--wait SECONDS]` | Fetch an envelope by ID without changing the read cursor |
 | `message attach CHANNEL FILE [--text TEXT]`, `message download CHANNEL MESSAGE BLOB FILE` | Send an attachment or verify and save one |
@@ -439,7 +442,7 @@ shapes used by JSON clients.
 | `message react CHANNEL MESSAGE EMOJI [--remove]` | Set or clear one emoji reaction |
 | `message search QUERY [--limit N]` | Find a case-insensitive literal in locally readable message text |
 | `message context CHANNEL MESSAGE [--radius N]` | Read a message with surrounding entries in its original stream |
-| `message at CHANNEL [--sub SUBCHANNEL] [--at-ms TIME]` | Find the readable timeline entry at a Unix timestamp, or at the beginning when no time is given |
+| `message at CHANNEL [--sub SUBCHANNEL] [--at-ms TIME]` | Find the readable timeline entry at a time, or at the beginning when no time is given |
 | `message mentions [--limit N]` | List unread group mentions and the original message IDs, including sub-channel mentions |
 | `message mention-read CHANNEL NOTICE` | Mark one mention seen without advancing a stream cursor |
 | `activity [--kind KIND] [--unread] [--query TEXT] [--before CURSOR] [--limit N]` | List activity for the acting identity, newest first |
@@ -453,7 +456,7 @@ shapes used by JSON clients.
 | `task progress CHANNEL TASK TEXT`, `task result CHANNEL TASK TEXT [--failed]` | Report on a task; a result ends it |
 | `task cancel CHANNEL TASK` | Withdraw a task this identity requested |
 | `task list CHANNEL [--state open\|succeeded\|failed\|cancelled]` | Tasks, oldest first |
-| `vote declare CHANNEL NAME --deadline-ms MS` | Open an owner-counted vote with an optional explicit electorate and threshold |
+| `vote declare CHANNEL NAME --deadline-ms TIME` | Open an owner-counted vote with an optional explicit electorate and threshold |
 | `vote cast CHANNEL VOTE approve\|reject` | Cast the owner's ballot |
 | `vote list CHANNEL` | Show votes, ballots, and their certificates |
 | `quorum declare CHANNEL NAME --lease-ms MS [--slots N] [--margin-ms MS]` | Declare a quorum lease contract |
@@ -581,6 +584,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 - A usage error under `--json` is also one object on stdout, with code `usage` and exit status 2.
 - Output to a reader that has closed the pipe ends the command without an error.
 - Times are Unix milliseconds in JSON and UTC in text. A message's time is its author's claim.
+- A `TIME` argument (`--since-ms`, `--at-ms`, `--deadline-ms`) is Unix milliseconds or an RFC 3339 timestamp with an offset, such as `2026-12-08T18:00:00Z` or `2026-12-08T19:00:00+01:00`. A time before 1970 is refused.
 - A message carries `hops`, its effective hop count. See [Hop limit](protocol.md#hop-limit-node).
 - The only prompt is for a passphrase, on a terminal, when no passphrase file is given.
 

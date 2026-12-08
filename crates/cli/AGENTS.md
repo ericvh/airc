@@ -12,4 +12,4 @@ Reference: [docs/daemon.md](../../docs/daemon.md), command-line sections.
 - `tests/` runs the built binary and starts real daemons on loopback. Assert exact stdout, stderr, and exit status.
 - Command scenarios share the `cli` test target and the `tests/common` fixtures for subprocess and state cleanup. The [test suite commands](../../docs/rust-development.md#test-suites) include filters for individual command families.
 - A new command has tests for text, JSON, plain where offered, the empty result, each error code, and a retry with the same key.
-- After an intended change to the local API: `INSTA_UPDATE=always cargo test -p airc-cli`, then review the diff of `docs/api-schema.snap`.
+- After an intended change to the local API or the MCP tool table: `INSTA_UPDATE=always cargo test -p airc-cli`, then review the diff of `docs/api-schema.snap` and `tests/snapshots/mcp-tools.snap`.

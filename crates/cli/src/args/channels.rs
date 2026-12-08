@@ -91,10 +91,12 @@ pub(crate) enum ChannelCommand {
         /// The channel, as a ch:… token or a name.
         channel: String,
         /// Keep the key epoch that contains this time, and all later epochs.
-        /// The time is in Unix milliseconds.
+        /// Give Unix milliseconds or an RFC 3339 time, for example
+        /// 2026-12-08T18:00:00Z.
         #[arg(
             long,
-            value_name = "MS",
+            value_name = "TIME",
+            value_parser = super::timestamp,
             required_unless_present = "all",
             conflicts_with = "all"
         )]

@@ -24,6 +24,32 @@ pub use process::command_output;
 pub const WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
 
+/// The answer of a command run with `--json`, and its exit status. Stdout
+/// must hold one JSON object on one line and stderr must be empty.
+pub fn parse_answer(output: &Output) -> (Value, i32) {
+    let stdout = std::str::from_utf8(&output.stdout).unwrap();
+    assert_eq!(stdout.lines().count(), 1, "one JSON object: {output:?}");
+    assert!(
+        output.stderr.is_empty(),
+        "stderr is empty in JSON mode: {output:?}"
+    );
+    (
+        serde_json::from_str(stdout).unwrap(),
+        output.status.code().unwrap(),
+    )
+}
+
+/// The result in `answer`, which must report success with exit status 0.
+/// `context` names the command in a failure.
+pub fn succeeded((value, exit): (Value, i32), context: impl std::fmt::Debug) -> Value {
+    assert_eq!(
+        (exit, &value["ok"]),
+        (0, &Value::Bool(true)),
+        "{context:?}: {value}"
+    );
+    value["result"].clone()
+}
+
 /// Creates a temporary root with room for a local API socket under `state_subdir`.
 pub fn daemon_tempdir(prefix: &str, state_subdir: &str) -> tempfile::TempDir {
     daemon_tempdir_in(&std::env::temp_dir(), prefix, state_subdir)
@@ -104,25 +130,12 @@ impl Party {
     pub fn raw(&self, args: &[&str]) -> (Value, i32) {
         let mut all = vec!["--json"];
         all.extend(args);
-        let output = self.run(&all);
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(stdout.lines().count(), 1, "one JSON object: {stdout:?}");
-        assert!(output.stderr.is_empty(), "stderr is empty in JSON mode");
-        (
-            serde_json::from_str(&stdout).unwrap(),
-            output.status.code().unwrap(),
-        )
+        parse_answer(&self.run(&all))
     }
 
     /// The result of a command that must succeed.
     pub fn json(&self, args: &[&str]) -> Value {
-        let (value, exit) = self.raw(args);
-        assert_eq!(
-            (exit, &value["ok"]),
-            (0, &Value::Bool(true)),
-            "{args:?}: {value}"
-        );
-        value["result"].clone()
+        succeeded(self.raw(args), args)
     }
 
     /// The error of a command that must fail.

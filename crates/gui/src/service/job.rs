@@ -25,8 +25,8 @@ impl Service {
     pub(super) fn arguments(&self) -> Vec<String> {
         self.plist
             .as_deref()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .map(|text| arguments(&text))
+            .and_then(|path| std::fs::read(path).ok())
+            .map(|bytes| arguments(&bytes))
             .unwrap_or_default()
     }
 
@@ -39,27 +39,22 @@ impl Service {
     }
 }
 
-/// The arguments a launchd definition runs, the program first.
-pub(super) fn arguments(plist: &str) -> Vec<String> {
-    let Some((_, rest)) = plist.split_once("<key>ProgramArguments</key>") else {
-        return Vec::new();
-    };
-    let Some((array, _)) = rest.split_once("</array>") else {
-        return Vec::new();
-    };
-    array
-        .split("<string>")
-        .skip(1)
-        .filter_map(|item| item.split_once("</string>"))
-        .map(|(value, _)| {
-            value
-                .replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-                .replace("&amp;", "&")
+/// The arguments a launchd definition runs, the program first. Empty when
+/// `plist` is not a property list or its `ProgramArguments` is not an array
+/// of strings.
+pub(super) fn arguments(plist: &[u8]) -> Vec<String> {
+    plist::from_bytes::<plist::Value>(plist)
+        .ok()
+        .and_then(plist::Value::into_dictionary)
+        .and_then(|mut definition| definition.remove("ProgramArguments"))
+        .and_then(plist::Value::into_array)
+        .and_then(|arguments| {
+            arguments
+                .into_iter()
+                .map(plist::Value::into_string)
+                .collect::<Option<Vec<_>>>()
         })
-        .collect()
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -254,15 +249,16 @@ mod tests {
 
     #[test]
     pub(super) fn a_definition_names_its_arguments_and_a_moved_one_is_stale() {
-        let plist = "<dict><key>Label</key><string>airc.daemon.0</string>\
-            <key>ProgramArguments</key><array><string>/Apps/a &amp; b/airc</string>\
+        let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+            <plist version=\"1.0\"><dict><key>Label</key><string>airc.daemon.0</string>\
+            <key>ProgramArguments</key><array><string>/Apps/a &amp; &quot;b&quot;/airc</string>\
             <string>--state-dir</string><string>/s</string><string>daemon</string>\
             <string>run</string><string>--no-relay</string></array>\
-            <key>StandardErrorPath</key><string>/s/daemon.log</string></dict>";
+            <key>StandardErrorPath</key><string>/s/daemon.log</string></dict></plist>";
         assert_eq!(
-            arguments(plist),
+            arguments(plist.as_bytes()),
             [
-                "/Apps/a & b/airc",
+                "/Apps/a & \"b\"/airc",
                 "--state-dir",
                 "/s",
                 "daemon",
@@ -270,7 +266,8 @@ mod tests {
                 "--no-relay"
             ]
         );
-        assert!(arguments("<dict/>").is_empty());
+        assert!(arguments(b"<plist version=\"1.0\"><dict/></plist>").is_empty());
+        assert!(arguments(b"<dict><key>ProgramArguments</key>").is_empty());
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("service.plist");
         std::fs::write(&path, plist).unwrap();

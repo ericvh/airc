@@ -8,4 +8,4 @@ Reference: [docs/mcp.md](../../docs/mcp.md).
 - No tool makes the daemon connect to an address taken from its arguments: `join` refuses invitation tokens.
 - Failures of an operation are results with `isError` and `{code, message, retryable}`. Paths and system error text are not included.
 - At most eight calls wait for an entry at a time.
-- Tests are in `crates/cli/tests/mcp.rs`. Answers arrive in the order calls end; match by `id`.
+- Tests are in `crates/cli/tests/mcp.rs`. Answers arrive in the order calls end; match by `id`. The `tools/list` result is the snapshot `crates/cli/tests/snapshots/mcp-tools.snap`.

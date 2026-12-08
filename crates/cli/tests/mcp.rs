@@ -162,6 +162,19 @@ fn the_server_follows_the_protocol() {
     assert_eq!(mcp.request("ping", json!({}))["result"], json!({}));
 
     let listed = mcp.request("tools/list", json!({}));
+    // The reviewed list is tests/snapshots/mcp-tools.snap. After a change
+    // to the API or the tool table, `cargo insta review` shows the
+    // difference and accepts it.
+    insta::with_settings!({
+        snapshot_path => "snapshots",
+        prepend_module_to_snapshot => false,
+        omit_expression => true,
+    }, {
+        insta::assert_snapshot!(
+            "mcp-tools",
+            serde_json::to_string_pretty(&listed["result"]).unwrap()
+        );
+    });
     let tools = listed["result"]["tools"].as_array().unwrap().clone();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(

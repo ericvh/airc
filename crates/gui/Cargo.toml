@@ -25,6 +25,7 @@ logicraft-ui = { git = "https://github.com/hugoferreira/logicraft", rev = "0a4ee
 hex = "0.4"
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 jiff = "1"
+plist = "1.10"
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 rfd = { version = "=0.18.0", optional = true, default-features = false, features = ["xdg-portal"] }
 serde.workspace = true

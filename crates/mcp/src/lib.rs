@@ -74,46 +74,19 @@ const HELPER_UNSUPPORTED: &str =
 /// Field of a structured result that carries [`NOTICE`].
 const NOTICE_FIELD: &str = "_notice";
 
-/// Replaces `{"$ref":"#/$defs/X"}` by the definition, keeping sibling
-/// keys.
-fn inline(value: &mut Value, defs: &Map<String, Value>) {
-    match value {
-        Value::Object(object) => {
-            let target = object
-                .get("$ref")
-                .and_then(Value::as_str)
-                .and_then(|path| path.strip_prefix("#/$defs/"))
-                .and_then(|name| defs.get(name))
-                .cloned();
-            if let Some(Value::Object(definition)) = target {
-                object.remove("$ref");
-                for (key, value) in definition {
-                    object.entry(key).or_insert(value);
-                }
-            }
-            for value in object.values_mut() {
-                inline(value, defs);
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(|item| inline(item, defs)),
-        _ => {}
-    }
-}
-
 /// Removes the Rust documentation markup of the API's field descriptions.
 fn plain(text: &str) -> String {
     text.replace("[`", "").replace("`]", "").replace('\n', " ")
 }
 
 /// Rewrites a schema into the subset every MCP host and model provider
-/// takes: no nullable types, no `format`, enumerations as `enum`. An
-/// optional argument is one that is left out.
+/// takes: no nullable types, enumerations as `enum`. An optional argument
+/// is one that is left out.
 fn simplify(value: &mut Value) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(simplify),
         Value::Object(object) => {
             object.values_mut().for_each(simplify);
-            object.remove("format");
             if object.get("default").is_some_and(Value::is_null) {
                 object.remove("default");
             }
@@ -178,6 +151,20 @@ fn simplify(value: &mut Value) {
     }
 }
 
+/// The schema of [`Request`] with every definition in place of its
+/// reference and without `format`, which not every MCP host takes.
+fn request_schema() -> schemars::Schema {
+    let mut formats = schemars::transform::RestrictFormats::default();
+    formats.infer_from_meta_schema = false;
+    schemars::generate::SchemaSettings::default()
+        .with(|settings| {
+            settings.inline_subschemas = true;
+            settings.transforms.push(Box::new(formats));
+        })
+        .into_generator()
+        .into_root_schema_for::<Request>()
+}
+
 /// The `tools/list` result, and the argument names of each tool by name.
 struct Listed {
     result: Value,
@@ -188,9 +175,7 @@ fn listed() -> &'static Listed {
     static LISTED: OnceLock<Listed> = OnceLock::new();
     LISTED.get_or_init(|| {
         let mut arguments = BTreeMap::new();
-        let schema =
-            serde_json::to_value(schemars::schema_for!(Request)).expect("schema serializes");
-        let defs = schema["$defs"].as_object().cloned().unwrap_or_default();
+        let schema = serde_json::to_value(request_schema()).expect("schema serializes");
         let variants = schema["oneOf"].as_array().cloned().unwrap_or_default();
         let listed: Vec<Value> = TOOLS
             .iter()
@@ -208,7 +193,6 @@ fn listed() -> &'static Listed {
                 if let Some(Value::Array(required)) = object.get_mut("required") {
                     required.retain(|name| name != "op");
                 }
-                inline(&mut input, &defs);
                 simplify(&mut input);
                 input["additionalProperties"] = false.into();
                 if let Some(wait) = input["properties"].get_mut("wait_ms") {

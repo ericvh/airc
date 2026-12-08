@@ -27,16 +27,51 @@ mod task;
 
 use passphrases::Passphrases;
 
-/// Sends daemon and mailbox diagnostics to stderr at the level in `AIRC_LOG`.
+/// Sends daemon and mailbox diagnostics to stderr at the levels in
+/// `AIRC_LOG`.
 fn init_service_diagnostics() {
-    let level = std::env::var("AIRC_LOG")
-        .ok()
-        .and_then(|level| level.parse().ok())
-        .unwrap_or(tracing_subscriber::filter::LevelFilter::WARN);
+    use tracing_subscriber::layer::SubscriberExt as _;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+
+    let filter = match std::env::var("AIRC_LOG") {
+        Ok(value) if !value.is_empty() => log_filter(&value).unwrap_or_else(|| {
+            eprintln!(
+                "airc: AIRC_LOG={} is not a level or a list of TARGET=LEVEL; using warn",
+                crate::output::printable(&value)
+            );
+            log_filter("warn").unwrap_or_default()
+        }),
+        _ => log_filter("warn").unwrap_or_default(),
+    };
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
-        .with_max_level(level)
+        .with_max_level(tracing_subscriber::filter::LevelFilter::TRACE)
+        .finish()
+        .with(filter)
         .try_init();
+}
+
+/// The filter that `AIRC_LOG` names: comma-separated directives, each a
+/// level or `TARGET=LEVEL`. Targets that no directive names log at the bare
+/// level, or at `warn` without one. `None` when a directive is not of
+/// either form.
+fn log_filter(value: &str) -> Option<tracing_subscriber::filter::Targets> {
+    use tracing_subscriber::filter::{LevelFilter, Targets};
+
+    // `Targets` reads a bare word as a target enabled at every level, which
+    // would accept a misspelt level.
+    let bare_levels = value
+        .split(',')
+        .filter(|directive| !directive.contains('='))
+        .all(|directive| directive.trim().parse::<LevelFilter>().is_ok());
+    if !bare_levels {
+        return None;
+    }
+    let targets: Targets = value.parse().ok()?;
+    Some(match targets.default_level() {
+        Some(_) => targets,
+        None => targets.with_default(LevelFilter::WARN),
+    })
 }
 
 /// Access to the selected daemon, including the identity used on each call.
@@ -115,4 +150,48 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         }
     }?;
     Ok(CommandOutput::Buffered(output))
+}
+
+#[cfg(test)]
+mod tests {
+    use tracing_subscriber::filter::LevelFilter;
+
+    use super::log_filter;
+
+    /// The most detailed level `value` enables for `target`.
+    fn level(value: &str, target: &str) -> Option<LevelFilter> {
+        let filter = log_filter(value)?;
+        let enabled = [
+            LevelFilter::TRACE,
+            LevelFilter::DEBUG,
+            LevelFilter::INFO,
+            LevelFilter::WARN,
+            LevelFilter::ERROR,
+        ]
+        .into_iter()
+        .find(|level| {
+            level
+                .into_level()
+                .is_some_and(|level| filter.would_enable(target, &level))
+        });
+        Some(enabled.unwrap_or(LevelFilter::OFF))
+    }
+
+    #[test]
+    fn airc_log_names_a_level_or_levels_per_target() {
+        assert_eq!(level("debug", "airc_net"), Some(LevelFilter::DEBUG));
+        assert_eq!(level("INFO", "iroh"), Some(LevelFilter::INFO));
+        assert_eq!(level("off", "iroh"), Some(LevelFilter::OFF));
+        let mixed = "iroh=warn,airc_net=debug";
+        assert_eq!(level(mixed, "airc_net"), Some(LevelFilter::DEBUG));
+        assert_eq!(level(mixed, "airc_net::iroh"), Some(LevelFilter::DEBUG));
+        assert_eq!(level(mixed, "iroh"), Some(LevelFilter::WARN));
+        assert_eq!(level(mixed, "airc_daemon"), Some(LevelFilter::WARN));
+        let default = "error,airc_daemon=trace";
+        assert_eq!(level(default, "iroh"), Some(LevelFilter::ERROR));
+        assert_eq!(level(default, "airc_daemon"), Some(LevelFilter::TRACE));
+        for invalid in ["verbose", "iroh=loud", "a=b=c", "debgu,iroh=warn"] {
+            assert!(log_filter(invalid).is_none(), "{invalid} is accepted");
+        }
+    }
 }

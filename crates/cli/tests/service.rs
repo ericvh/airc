@@ -32,8 +32,9 @@ mod launchd {
 
     use super::Party;
     use crate::common::{
-        WAIT, command_output,
+        WAIT, command_output, parse_answer,
         process::{spawn_child, wait_for_child},
+        succeeded,
     };
 
     /// A party whose service definitions go to a temporary home directory.
@@ -116,18 +117,11 @@ mod launchd {
         fn raw(&self, args: &[&str]) -> (Value, i32) {
             let mut all = vec!["--json"];
             all.extend(args);
-            let output = self.run(&all);
-            assert!(output.stderr.is_empty(), "stderr is empty in JSON mode");
-            (
-                serde_json::from_slice(&output.stdout).unwrap(),
-                output.status.code().unwrap(),
-            )
+            parse_answer(&self.run(&all))
         }
 
         fn json(&self, args: &[&str]) -> Value {
-            let (value, exit) = self.raw(args);
-            assert_eq!((exit, &value["ok"]), (0, &Value::Bool(true)), "{value}");
-            value["result"].clone()
+            succeeded(self.raw(args), args)
         }
 
         fn error(&self, args: &[&str]) -> (String, String) {

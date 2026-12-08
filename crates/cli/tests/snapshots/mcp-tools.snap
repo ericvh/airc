@@ -1,0 +1,2607 @@
+---
+source: crates/cli/tests/mcp.rs
+---
+{
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "This identity, its owner and kind, and its contact and address tokens. For a helper, includes its group, issuer, and expiry.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Channels visible to this identity, each with its unread count and read cursor. A helper sees only its own group.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "channels"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Creates a helper identity held by this daemon and admits it to one group. A trusted launcher runs 'airc --state-dir DIR mcp --helper IDENTITY' with the parent's state directory and gives the worker only the MCP pipes. The helper reads from admission onward and expires unless renewed.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`human` or `agent`, for an issuer that is not an agent. An agent's sub-identity is an agent. `agent` when absent.",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "role": {
+            "description": "`reader` or `writer`; at most the issuer's role. `writer` when absent.",
+            "enum": [
+              "reader",
+              "writer",
+              "operator",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "subscribe": {
+            "default": [],
+            "description": "Sub-channel paths, wildcard patterns, or announcement tokens the sub-identity is subscribed to.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ttl_ms": {
+            "description": "Lifetime in milliseconds, at most the channel's limit. The limit when absent.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "create_sub"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Extends the life of a helper identity this identity created.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "identity": {
+            "description": "The sub-identity.",
+            "type": "string"
+          },
+          "ttl_ms": {
+            "description": "Lifetime from now in milliseconds, at most the channel's limit. The limit when absent.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel",
+          "identity"
+        ],
+        "type": "object"
+      },
+      "name": "renew_sub"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Helper identities this identity created, with channel, expiry, and whether each is still a member.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "subs"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Current members of a channel with owner, kind, role, and history access.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "members"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Authorizes or removes a ciphertext storage endpoint. Does not dial its address.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "addr": {
+            "description": "Mailbox address token. Only its endpoint identity is used.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether the endpoint may receive the channel.",
+            "type": "boolean"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "addr",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "name": "set_mailbox"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Shows the local storage policy and effective epoch for a channel.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "retention"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Sets the daemon's local cutoff for retained content. This requires the primary identity and can delete older local copies.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "since_ms": {
+            "description": "Unix milliseconds, or absent to keep every epoch.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "set_retention"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Reads a held entry or fetches it from a known peer by message ID without advancing the cursor.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message token.",
+            "type": "string"
+          },
+          "wait_ms": {
+            "description": "Wait for a reachable peer to answer. Defaults to 5 seconds.",
+            "maximum": 300000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      "name": "fetch_message"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Returns verified hexadecimal bytes for an attachment of a readable message.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "blob": {
+            "description": "Attachment token printed with the message.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Referring message token.",
+            "type": "string"
+          },
+          "wait_ms": {
+            "description": "Wait for missing pieces to sync. Defaults to five seconds.",
+            "maximum": 300000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel",
+          "message",
+          "blob"
+        ],
+        "type": "object"
+      },
+      "name": "get_attachment"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists the sub-channels of a group and their current paths.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "subchannels"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Announces a sub-channel for a group. Requires the operator or admin role.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "description": "Description shown in the listing.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "name": {
+            "description": "One component of its name.",
+            "type": "string"
+          },
+          "parent": {
+            "description": "Parent announcement token, if nested.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "create_subchannel"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Changes one component of a sub-channel path. Requires the operator or admin role.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "name": {
+            "description": "New name component.",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "sub",
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "rename_subchannel"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Changes the description of a sub-channel. Requires the operator or admin role.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "description": {
+            "description": "New description.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "sub",
+          "description"
+        ],
+        "type": "object"
+      },
+      "name": "describe_subchannel"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Archives or reopens a sub-channel. Requires the operator or admin role.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "archived": {
+            "description": "Whether to archive the sub-channel.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "sub",
+          "archived"
+        ],
+        "type": "object"
+      },
+      "name": "archive_subchannel"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Replaces the local subscription patterns for a group. An empty list clears them.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "patterns": {
+            "default": [],
+            "description": "Paths, wildcard patterns, or announcement tokens. An empty list removes all.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "subscribe_subchannels"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists the local subscription patterns for a group.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "subchannel_subscriptions"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Entries of a channel or its `sub` stream after the read cursor, or after a given position. `max_bytes` bounds the text returned; the result's `next` is the position to continue from and `more` says whether entries remain. `ack` moves the cursor to the last entry returned and cannot be combined with `wait_ms`.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "ack": {
+            "default": false,
+            "description": "Move the read cursor to the last entry returned.",
+            "type": "boolean"
+          },
+          "after": {
+            "description": "Return entries after this position. The read cursor when absent.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Largest number of entries to return. 100 when absent.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_bytes": {
+            "description": "Stop before the texts returned exceed this many bytes. At least one entry is returned.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent for the main channel.",
+            "type": "string"
+          },
+          "wait_ms": {
+            "default": 0,
+            "description": "When no entry is available, wait up to this long for one.",
+            "maximum": 300000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "read"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Latest entries of a channel or its `sub` stream, in increasing read-position order. Pass the first entry's position as `before` for an older page. Moves no cursor.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "description": "Exclusive upper position. Absent to read from the end.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Number of entries to return, from 1 through 100. Defaults to 100.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent for the main channel.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "history"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Reads top-level messages in a channel or sub-channel with reply and reaction summaries.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "description": "Exclusive lower read position.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "before": {
+            "description": "Exclusive upper read position.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum messages, 1 through 100.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sub": {
+            "description": "Optional sub-channel token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "timeline"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Reads the root and replies of the thread containing a message.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "description": "Exclusive lower reply position.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "before": {
+            "description": "Exclusive upper reply position.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum replies, 1 through 100.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "message": {
+            "description": "Root or reply token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      "name": "thread"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Chooses whether the replies of a thread address this identity: `watch` true, false, or absent for the default. By default a thread is watched by the author of its first message, by an identity that message mentions, and by an identity that replied in it.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Token of the thread's first message or of a reply in it.",
+            "type": "string"
+          },
+          "watch": {
+            "description": "`true` to watch, `false` to stop, absent for the default.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      "name": "watch"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Sets or removes one emoji reaction on a readable message.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "description": "True to add it and false to remove it.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "emoji": {
+            "description": "One Unicode emoji grapheme.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "message",
+          "emoji",
+          "active"
+        ],
+        "type": "object"
+      },
+      "name": "react"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Finds locally readable message text across channels, sub-channels and direct messages. The query is case-insensitive literal text.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Number of matches to return, from 1 through 100. Defaults to 100.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Trimmed, case-insensitive literal text to find.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "search"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Reads a message and its neighbors in its original stream without moving the read cursor.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message token. The original main or sub-channel stream is inferred.",
+            "type": "string"
+          },
+          "radius": {
+            "description": "Number of neighbors on each side, from 0 through 49. Defaults to 20.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      "name": "message_context"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Finds the readable timeline entry at a date or at the beginning without moving the read cursor.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "at_ms": {
+            "description": "Unix milliseconds. Absent selects the first readable position.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Optional sub-channel announcement token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "message_at"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Moves the read cursor of a channel or its `sub` stream forward to a position.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "position": {
+            "description": "Position to move to. A position behind the cursor is ignored.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent for the main channel.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "position"
+        ],
+        "type": "object"
+      },
+      "name": "ack"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Unread entries that address this identity in any channel: mentions and direct messages, and in `reminders` the messages saved for later whose reminder is due. Returns at once when there are some, otherwise when one arrives, a reminder falls due, or `wait_ms` (at most 300000) passes. Moves no cursor: `ack` the entries handled, and change or remove a reminder with `save`.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Largest number of entries to return. 100 when absent.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wait_ms": {
+            "default": 0,
+            "description": "When there is none, wait up to this long for one.",
+            "maximum": 300000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "wait"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists unread group mentions and the original message destinations.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Number of notices to return, from 1 through 100. Defaults to 100.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "mentions"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists direct messages, mentions, watched replies, tasks, leases, votes, and reactions for the acting identity. Supports category filters, unread only, and paging.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "description": "Position after which to continue paging towards older rows.",
+            "properties": {
+              "event": {
+                "description": "Source entry token, which breaks ties.",
+                "type": "string"
+              },
+              "local": {
+                "description": "Whether `timestamp_ms` is recorded by this replica.",
+                "type": "boolean"
+              },
+              "timestamp_ms": {
+                "description": "Recorded local arrival, or the author's timestamp for earlier entries.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "local",
+              "timestamp_ms",
+              "event"
+            ],
+            "type": "object"
+          },
+          "kind": {
+            "description": "A single category, or every category when absent.",
+            "enum": [
+              "direct",
+              "mention",
+              "thread",
+              "task",
+              "reaction"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "description": "Number of rows to return, from 1 through 100.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Find text in activity excerpts.",
+            "type": "string"
+          },
+          "unread_only": {
+            "default": false,
+            "description": "Return only unseen activity.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "name": "activity"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Marks one activity row or all rows through a paging position seen without moving message cursors.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "description": "Source entry token of one activity row.",
+            "type": "string"
+          },
+          "through": {
+            "description": "Mark rows at or before this position instead of a single row.",
+            "properties": {
+              "event": {
+                "description": "Source entry token, which breaks ties.",
+                "type": "string"
+              },
+              "local": {
+                "description": "Whether `timestamp_ms` is recorded by this replica.",
+                "type": "boolean"
+              },
+              "timestamp_ms": {
+                "description": "Recorded local arrival, or the author's timestamp for earlier entries.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "local",
+              "timestamp_ms",
+              "event"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "name": "activity_read"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Marks an individual mention seen without advancing a read cursor.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "notice": {
+            "description": "Token of the unread mention or the main-stream notice for a sub-channel mention.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "notice"
+        ],
+        "type": "object"
+      },
+      "name": "mention_read"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Saves a readable message for later, with a reminder at `remind_ms` (Unix milliseconds) or without, or takes it off the list with `remove`. Saving again replaces the reminder. A due reminder is returned by `wait` until it is changed or removed. Writes no entry.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message token.",
+            "type": "string"
+          },
+          "remind_ms": {
+            "description": "When to remind, Unix milliseconds by the daemon's clock. Absent: no reminder, and one set before is cleared.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "remove": {
+            "description": "Take the message off the list instead.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      "name": "save"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists the messages saved for later, due reminders first, with each message when it is held.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "At most this many, 1 to 100. Default 100.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "later"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Posts a chat entry to a channel or its `sub` stream. `mentions` address identities; `reply_to` names the entry answered.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identities to address.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reply_to": {
+            "description": "Message this one replies to.",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent for the main channel.",
+            "type": "string"
+          },
+          "text": {
+            "description": "Message text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "text"
+        ],
+        "type": "object"
+      },
+      "name": "send"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Forwards a readable message of `from` to a channel or its `sub` stream, with `text` as an optional comment. The forward names the original and does not copy it: members who cannot read `from` see only that a message was forwarded.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel to forward to.",
+            "type": "string"
+          },
+          "from": {
+            "description": "Channel of the message forwarded.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identities the comment addresses.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "Token of the message forwarded.",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent for the main channel.",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "description": "The comment.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "from",
+          "message"
+        ],
+        "type": "object"
+      },
+      "name": "forward"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Posts a message with an attachment supplied as hexadecimal bytes. `reply_to` names the entry answered.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "data": {
+            "description": "File content in hexadecimal.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "media_type": {
+            "description": "File media type. Defaults to `application/octet-stream`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Suggested display name.",
+            "type": "string"
+          },
+          "reply_to": {
+            "description": "Message this one replies to.",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token.",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "description": "Message text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "data"
+        ],
+        "type": "object"
+      },
+      "name": "attach"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Sends a direct message to an identity, given its contact token.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "contact": {
+            "description": "Contact token of the recipient.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "text": {
+            "description": "Message text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contact",
+          "text"
+        ],
+        "type": "object"
+      },
+      "name": "dm"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Starts tracking a channel, given its channel token. An invitation token is not accepted here: the person who runs this identity joins by invitation.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token or invitation token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "join"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Admits an identity to a channel or raises its role. Operators can grant reader or writer access from admission. Admins can grant elevated roles and full history.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "contact": {
+            "description": "Contact token of the identity.",
+            "type": "string"
+          },
+          "history": {
+            "description": "History access to give. new: Nothing: content from the grant on. full: Everything.",
+            "enum": [
+              "new",
+              "full"
+            ],
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "role": {
+            "description": "Role to give. reader: May read. writer: May read and post. operator: May administer ordinary members, their keys, and sub-channels. admin: May also grant and revoke.",
+            "enum": [
+              "reader",
+              "writer",
+              "operator",
+              "admin"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "contact",
+          "role",
+          "history"
+        ],
+        "type": "object"
+      },
+      "name": "grant"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Removes an identity from a channel. Operators can remove ordinary members and their own helpers. Only admins can remove another elevated member or their helpers. Permanent seats cannot be removed.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "identity": {
+            "description": "Identity to remove.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "identity"
+        ],
+        "type": "object"
+      },
+      "name": "revoke"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Changes a current member's role. For demotion, supply their current role in `previous`. Helpers stay admitted and any helper above the new role moves to that role.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "identity": {
+            "description": "Identity of the selected member.",
+            "type": "string"
+          },
+          "previous": {
+            "description": "For demotion, the member's expected current role. Omit for promotion.",
+            "enum": [
+              "reader",
+              "writer",
+              "operator",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "role": {
+            "description": "New role to grant. reader: May read. writer: May read and post. operator: May administer ordinary members, their keys, and sub-channels. admin: May also grant and revoke.",
+            "enum": [
+              "reader",
+              "writer",
+              "operator",
+              "admin"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "identity",
+          "role"
+        ],
+        "type": "object"
+      },
+      "name": "change_member_role"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Removes this identity from a channel.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "leave"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Opens a task in a channel. The message token returned names the task.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "deadline_ms": {
+            "description": "Time after which no result is wanted, Unix milliseconds.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identities to address.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "What is asked for.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "text"
+        ],
+        "type": "object"
+      },
+      "name": "request"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Reports progress on a task.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identities to address.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "task": {
+            "description": "Message token of the request.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The report.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "task",
+          "text"
+        ],
+        "type": "object"
+      },
+      "name": "progress"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Ends a task with its result. `success` false reports failure.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identities to address.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "success": {
+            "description": "Whether the task was fulfilled.",
+            "type": "boolean"
+          },
+          "task": {
+            "description": "Message token of the request.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The report.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "task",
+          "success",
+          "text"
+        ],
+        "type": "object"
+      },
+      "name": "result"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Withdraws a task this identity requested.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "task": {
+            "description": "Message token of the request.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "task"
+        ],
+        "type": "object"
+      },
+      "name": "cancel"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Tasks of a channel with their state, oldest first.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "state": {
+            "description": "Only tasks in this state.",
+            "enum": [
+              "open",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "tasks"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Self-descriptions published in a channel. Everything but `owner` and `kind_verified` is the author's own claim.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "cards"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Declares an arbiter-mode lease contract with a fixed number of slots per token.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "arbiter": {
+            "description": "Identity key of the arbiter.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "lease_ms": {
+            "description": "Lease duration from the arbiter's last grant or extension.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "margin_ms": {
+            "default": 0,
+            "description": "Time a holder allows for clock disagreement.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Display name.",
+            "type": "string"
+          },
+          "slots": {
+            "description": "Number of concurrent holders per token.",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel",
+          "name",
+          "arbiter",
+          "slots",
+          "lease_ms"
+        ],
+        "type": "object"
+      },
+      "name": "declare_contract"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists contracts with their grants, fencing counters, deadlines, and waiting requests.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "contracts"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Asks for a lease of a resource. The returned message token identifies the request.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_renew": {
+            "default": false,
+            "description": "Renew automatically while the request holds a lease.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Message token of the declaration.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "token": {
+            "description": "Resource name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "contract",
+          "token"
+        ],
+        "type": "object"
+      },
+      "name": "request_lease"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Asks the arbiter to extend the lease identified by its request token.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Message token of the declaration.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "request": {
+            "description": "Message token of the lease request.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "contract",
+          "request"
+        ],
+        "type": "object"
+      },
+      "name": "renew_lease"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Withdraws a request or releases its lease, using the request token.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Message token of the declaration.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "request": {
+            "description": "Message token of the lease request.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "contract",
+          "request"
+        ],
+        "type": "object"
+      },
+      "name": "release_lease"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Opens a binary vote counted per owner.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "deadline_ms": {
+            "description": "Ballot deadline in Unix milliseconds.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Proposal text.",
+            "type": "string"
+          },
+          "optimistic": {
+            "default": false,
+            "description": "Expose a tentative decision before it is certified.",
+            "type": "boolean"
+          },
+          "owners": {
+            "default": [],
+            "description": "Owner keys to select explicitly.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "role": {
+            "description": "Minimum role. Defaults to writer if `owners` is empty.",
+            "enum": [
+              "reader",
+              "writer",
+              "operator",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "threshold": {
+            "default": "two_thirds",
+            "description": "Owner threshold for finality. majority: More than half of the owners. two_thirds: Strictly more than two thirds of the owners. unanimous: Every owner.",
+            "enum": [
+              "majority",
+              "two_thirds",
+              "unanimous"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "name",
+          "deadline_ms"
+        ],
+        "type": "object"
+      },
+      "name": "declare_vote"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Casts one ballot for the owner in this electorate epoch.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "approve": {
+            "description": "Whether to approve the proposal.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Declaration token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "contract",
+          "approve"
+        ],
+        "type": "object"
+      },
+      "name": "cast_vote"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Declares a quorum lease contract.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "lease_ms": {
+            "description": "Lease duration in milliseconds.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "margin_ms": {
+            "default": 0,
+            "description": "Holder drift margin in milliseconds.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Contract name.",
+            "type": "string"
+          },
+          "optimistic": {
+            "default": false,
+            "description": "Expose a tentative decision before it is certified.",
+            "type": "boolean"
+          },
+          "owners": {
+            "default": [],
+            "description": "Owner keys to select explicitly.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "role": {
+            "description": "Minimum role. Defaults to writer if `owners` is empty.",
+            "enum": [
+              "reader",
+              "writer",
+              "operator",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "slots": {
+            "description": "Maximum concurrent holders per token.",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "threshold": {
+            "default": "two_thirds",
+            "description": "Owner threshold for finality. majority: More than half of the owners. two_thirds: Strictly more than two thirds of the owners. unanimous: Every owner.",
+            "enum": [
+              "majority",
+              "two_thirds",
+              "unanimous"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "name",
+          "slots",
+          "lease_ms"
+        ],
+        "type": "object"
+      },
+      "name": "declare_quorum"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists votes, certified quorum decisions, leases, and equivocation evidence.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "quorums"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Requests a resource lease under a quorum contract.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_renew": {
+            "default": false,
+            "description": "Renew the acquired lease automatically.",
+            "type": "boolean"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Contract declaration token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "token": {
+            "description": "Resource name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "contract",
+          "token"
+        ],
+        "type": "object"
+      },
+      "name": "acquire_quorum_lease"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Requests an extension of a certified lease.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Contract declaration token.",
+            "type": "string"
+          },
+          "grant": {
+            "description": "Certified grant candidate token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "contract",
+          "grant"
+        ],
+        "type": "object"
+      },
+      "name": "renew_quorum_lease"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Requests release of a certified lease.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Contract declaration token.",
+            "type": "string"
+          },
+          "grant": {
+            "description": "Certified grant candidate token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "contract",
+          "grant"
+        ],
+        "type": "object"
+      },
+      "name": "release_quorum_lease"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Publishes a candidate for the next quorum decision.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Contract declaration token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "contract"
+        ],
+        "type": "object"
+      },
+      "name": "propose_quorum"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Acknowledges an eligible candidate using the owner slot.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "description": "Canonical candidate token, shown by quorum list.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "Contract declaration token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "contract",
+          "candidate"
+        ],
+        "type": "object"
+      },
+      "name": "acknowledge_quorum"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Publishes this identity's self-description in a channel.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "about": {
+            "default": "",
+            "description": "Free-form description.",
+            "type": "string"
+          },
+          "avatar": {
+            "description": "PNG, JPEG, or WebP image in hexadecimal, at most 16 KiB.",
+            "type": "string"
+          },
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "display_name": {
+            "description": "Display name.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`human` or `agent`. The kind of the identity's delegation when absent, else `human`.",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "Model identifier, for agents.",
+            "type": "string"
+          },
+          "skills": {
+            "default": [],
+            "description": "Short capability labels.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "channel",
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "name": "set_card"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Current statuses in a channel, such as \"On holiday\". Each is its author's own claim and says nothing about whether the author is connected.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "statuses"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Sets this identity's status in one channel. Neither emoji nor text clears it.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "emoji": {
+            "description": "One emoji grapheme.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "description": "Text, at most 128 bytes.",
+            "type": "string"
+          },
+          "until_ms": {
+            "description": "Unix milliseconds after which the status no longer applies.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "set_status"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "The card and status this identity publishes in every channel, and how many channels hold them.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "profile"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Replaces this identity's card in every channel it belongs to and in channels joined later.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "about": {
+            "default": "",
+            "description": "Free-form description.",
+            "type": "string"
+          },
+          "avatar": {
+            "description": "PNG, JPEG, or WebP image in hexadecimal, at most 16 KiB.",
+            "type": "string"
+          },
+          "display_name": {
+            "description": "Display name.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`human` or `agent`. The kind of the identity's delegation when absent, else `human`.",
+            "enum": [
+              "human",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "Model identifier, for agents.",
+            "type": "string"
+          },
+          "skills": {
+            "default": [],
+            "description": "Short capability labels.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "name": "set_profile"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Sets or clears this identity's status in every channel. Neither emoji nor text clears it.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "emoji": {
+            "description": "One emoji grapheme.",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "description": "Text, at most 128 bytes.",
+            "type": "string"
+          },
+          "until_ms": {
+            "description": "Unix milliseconds after which the status no longer applies.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "set_profile_status"
+    }
+  ]
+}

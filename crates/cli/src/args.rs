@@ -276,3 +276,83 @@ pub(crate) struct Idem {
     #[arg(long, value_name = "KEY")]
     pub(crate) idem: Option<String>,
 }
+
+/// Reads a point in time: Unix milliseconds, or an RFC 3339 timestamp with
+/// an offset, such as `2026-12-08T18:00:00Z`. The result is in Unix
+/// milliseconds.
+pub(crate) fn timestamp(text: &str) -> Result<u64, String> {
+    if text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return text
+            .parse()
+            .map_err(|_| "the number is too large for Unix milliseconds".to_owned());
+    }
+    let time: jiff::Timestamp = text.parse().map_err(|_| {
+        "give Unix milliseconds or an RFC 3339 time, for example 2026-12-08T18:00:00Z".to_owned()
+    })?;
+    u64::try_from(time.as_millisecond())
+        .map_err(|_| "the time is before 1970-01-01T00:00:00Z".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{ChannelCommand, Cli, Command, MessageCommand, VoteCommand, timestamp};
+
+    #[test]
+    fn a_time_is_unix_milliseconds_or_rfc_3339() {
+        assert_eq!(timestamp("0"), Ok(0));
+        assert_eq!(timestamp("1765216800000"), Ok(1_765_216_800_000));
+        assert_eq!(timestamp("2026-12-08T18:00:00Z"), Ok(1_796_752_800_000));
+        assert_eq!(timestamp("2026-12-08T18:00:00.250Z"), Ok(1_796_752_800_250));
+        assert_eq!(
+            timestamp("2026-12-08T19:00:00+01:00"),
+            Ok(1_796_752_800_000)
+        );
+        assert_eq!(timestamp("1970-01-01T00:00:00Z"), Ok(0));
+        assert!(timestamp("1969-12-31T23:59:59Z").is_err());
+        assert!(timestamp("99999999999999999999").is_err());
+        for invalid in [
+            "",
+            "-1",
+            "2026-12-08",
+            "2026-12-08T18:00:00",
+            "tomorrow",
+            "1e3",
+        ] {
+            assert!(timestamp(invalid).is_err(), "{invalid:?} is accepted");
+        }
+    }
+
+    #[test]
+    fn time_options_take_rfc_3339() {
+        let parse =
+            |args: &[&str]| Cli::try_parse_from(["airc"].iter().chain(args)).map(|cli| cli.command);
+        let time = "2026-12-08T18:00:00Z";
+        assert!(matches!(
+            parse(&["vote", "declare", "ops", "ship", "--deadline-ms", time]),
+            Ok(Command::Vote(VoteCommand::Declare {
+                deadline_ms: 1_796_752_800_000,
+                ..
+            }))
+        ));
+        assert!(matches!(
+            parse(&["channel", "retain", "ops", "--since-ms", time]),
+            Ok(Command::Channel(ChannelCommand::Retain {
+                since_ms: Some(1_796_752_800_000),
+                ..
+            }))
+        ));
+        assert!(matches!(
+            parse(&["message", "at", "ops", "--at-ms", "1796752800000"]),
+            Ok(Command::Message(MessageCommand::At {
+                at_ms: Some(1_796_752_800_000),
+                ..
+            }))
+        ));
+        let Err(refused) = parse(&["message", "at", "ops", "--at-ms", "noon"]) else {
+            panic!("a time that is not a time is accepted");
+        };
+        assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
+    }
+}

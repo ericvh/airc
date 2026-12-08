@@ -33,7 +33,8 @@ replies. Members independently verify all entries, ACL operations, and forks.
 
 ## Choose how much a replica keeps
 
-`airc channel retain CHANNEL --since-ms UNIX_MILLISECONDS` selects the latest
+`airc channel retain CHANNEL --since-ms TIME`, with `TIME` in Unix
+milliseconds or RFC 3339 (`2026-12-08T18:00:00Z`), selects the latest
 known valid key epoch at or before the requested time. The replica keeps that
 whole epoch and newer epochs. If the channel has no known epoch at or before
 the requested time, all known content epochs are eligible. An active epoch
@@ -84,6 +85,7 @@ of its own; an append or checkpoint that comes during it waits for it to
 end. A compaction attempt does not wait for SQLite locks. A failure leaves the committed checkpoint
 available, is logged at `warn`, and is retried on a flush at least five
 seconds later. A mailbox makes one final attempt at shutdown, after its
-last checkpoint. `AIRC_LOG` controls the diagnostic level and defaults to
-`warn`. The daemon and mailbox open journals through the same upgrade path.
+last checkpoint. `AIRC_LOG` sets the diagnostic level, or a level per target
+(`iroh=warn,airc_net=debug`), and defaults to `warn`.
+[Syntax](daemon.md#running) The daemon and mailbox open journals through the same upgrade path.
 [Supported journal versions and backups](daemon.md#state-directory)

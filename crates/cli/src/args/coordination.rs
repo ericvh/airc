@@ -49,9 +49,10 @@ pub(crate) enum VoteCommand {
         channel: String,
         /// The text of the proposal.
         name: String,
-        /// The deadline for ballots, in Unix milliseconds. A ballot after
-        /// the deadline does not count.
-        #[arg(long, value_name = "MS")]
+        /// The deadline for ballots. A ballot after the deadline does not
+        /// count. Give Unix milliseconds or an RFC 3339 time, for example
+        /// 2026-12-08T18:00:00Z.
+        #[arg(long, value_name = "TIME", value_parser = super::timestamp)]
         deadline_ms: u64,
         #[command(flatten)]
         electorate: ElectorateArgs,
