@@ -64,11 +64,10 @@ impl Shared {
                 }
                 if Instant::now() >= deadline {
                     core.node.cancel_history(channel, message);
-                    return Err(api::Error {
-                        code: "not_found".into(),
-                        message: "no reachable peer returned a readable entry".into(),
-                        retryable: true,
-                    });
+                    return Err(api::Error::retryable(
+                        "not_found",
+                        "no reachable peer returned a readable entry",
+                    ));
                 }
                 for peer in self.peers(&core) {
                     // An explicit helper fetch only requests its own channel.

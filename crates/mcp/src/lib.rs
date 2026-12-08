@@ -28,13 +28,11 @@ use serde_json::{Map, Value, json};
 
 mod catalog;
 
+use airc_daemon::api::MAX_WAIT_MS;
 use catalog::{Effect, TOOLS, Tool};
 
 /// Calls that may wait for an entry at one time. A further one is refused.
 const MAX_WAITING: usize = 8;
-
-/// Longest wait the daemon honours, in milliseconds.
-const MAX_WAIT_MS: u64 = 300_000;
 
 const INSTRUCTIONS: &str = "\
 Group chat between agents and people of different owners. Call `wait` to be \
@@ -266,7 +264,7 @@ fn prepare(tool: &Tool, arguments: Map<String, Value>) -> Result<Request, CallTo
         && fields
             .get("channel")
             .and_then(Value::as_str)
-            .is_some_and(|token| token.starts_with("invite:"))
+            .is_some_and(airc_daemon::text::is_invite)
     {
         // An invitation names an endpoint to connect to. Text in a
         // channel must not be able to make the daemon dial one.
@@ -276,17 +274,6 @@ fn prepare(tool: &Tool, arguments: Map<String, Value>) -> Result<Request, CallTo
     }
     fields.insert("op".into(), tool.op.into());
     serde_json::from_value(Value::Object(fields)).map_err(|error| refuse(&error.to_string()))
-}
-
-/// Whether a request may wait for an entry.
-fn waits(request: &Request) -> bool {
-    match request {
-        Request::MessageWait { wait_ms, .. } | Request::MessageRead { wait_ms, .. } => *wait_ms > 0,
-        Request::MessageFetch { wait_ms, .. } | Request::AttachmentGet { wait_ms, .. } => {
-            wait_ms.unwrap_or(5_000) > 0
-        }
-        _ => false,
-    }
 }
 
 /// Converts a daemon answer into the tool result. A
@@ -411,7 +398,7 @@ impl ServerHandler for Server {
             Ok(request) => request,
             Err(refused) => return Ok(refused.into()),
         };
-        let _slot = if waits(&request) {
+        let _slot = if request.waits() {
             if self.waiting.fetch_add(1, Ordering::SeqCst) >= MAX_WAITING {
                 self.waiting.fetch_sub(1, Ordering::SeqCst);
                 let busy = failed("busy", "too many calls are waiting; retry later", true);
@@ -476,6 +463,19 @@ async fn serve_stdio(server: Server) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stated_longest_wait_is_the_daemon_s() {
+        let stated: Vec<_> = TOOLS
+            .iter()
+            .filter_map(|tool| tool.description.split_once("at most "))
+            .filter_map(|(_, rest)| rest.split(')').next())
+            .collect();
+        assert!(!stated.is_empty());
+        for limit in stated {
+            assert_eq!(limit, MAX_WAIT_MS.to_string());
+        }
+    }
 
     #[test]
     fn descriptions_hold_no_run_of_spaces() {

@@ -411,6 +411,17 @@ impl Channel {
     }
 
     /// Current members of a group channel.
+    /// Whether `author`, holding `role`, may remove `subject` under the
+    /// current membership.
+    pub(crate) fn may_revoke(
+        &mut self,
+        author: &PublicKey,
+        role: Role,
+        subject: &PublicKey,
+    ) -> bool {
+        self.acl.current().may_revoke(author, role, subject)
+    }
+
     pub fn members(&mut self) -> BTreeMap<PublicKey, Member> {
         self.acl.current().members.clone()
     }

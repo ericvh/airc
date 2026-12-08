@@ -30,22 +30,23 @@ impl Shared {
     ) -> Result<(), api::Error> {
         let channel = text::channel(id);
         let acting = self.sub_token();
-        let (cursors, sub_cursors, mention_reads) = core.saved.reads_mut(acting.as_deref());
-        if let Some(sub) = sub {
-            sub_cursors
-                .entry(channel)
-                .or_default()
-                .insert(text::message(sub), cursor);
-        } else {
-            if let Some(seen) = mention_reads.get_mut(&channel) {
-                seen.retain(|_, position| *position > cursor);
-                if seen.is_empty() {
-                    mention_reads.remove(&channel);
+        core.update_saved(&self.paths, |saved| {
+            let (cursors, sub_cursors, mention_reads) = saved.reads_mut(acting.as_deref());
+            if let Some(sub) = sub {
+                sub_cursors
+                    .entry(channel)
+                    .or_default()
+                    .insert(text::message(sub), cursor);
+            } else {
+                if let Some(seen) = mention_reads.get_mut(&channel) {
+                    seen.retain(|_, position| *position > cursor);
+                    if seen.is_empty() {
+                        mention_reads.remove(&channel);
+                    }
                 }
+                cursors.insert(channel, cursor);
             }
-            cursors.insert(channel, cursor);
-        }
-        core.saved.store(&self.paths)?;
+        })?;
         Ok(())
     }
 

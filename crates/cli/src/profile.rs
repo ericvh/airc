@@ -294,7 +294,7 @@ pub(crate) fn card(
     command: CardCommand,
     call: impl FnOnce(Request) -> Result<Value, Failure>,
 ) -> Result<Output, Failure> {
-    let kind = |card: &api::Card| format!("{:?}", card.kind).to_lowercase();
+    let kind = |card: &api::Card| api::name(&card.kind);
     let card_text = |card: &api::Card| {
         let mut lines = vec![format!(
             "{}  {}{}  {}",

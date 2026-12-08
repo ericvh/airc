@@ -231,13 +231,18 @@ impl Wire {
     }
 
     /// Decodes a datagram. A datagram of another version is refused, so a
-    /// later format can be told apart from a malformed message.
+    /// later format can be told apart from a malformed message. A batch of
+    /// more than [`crate::limits::MAX_BATCH`] envelopes is refused.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        match bytes.split_first() {
-            Some((&WIRE_VERSION, rest)) => decode_strict(rest),
-            Some(_) => Err(Error::Invalid("unsupported wire version")),
-            None => Err(Error::Invalid("empty datagram")),
+        let wire = match bytes.split_first() {
+            Some((&WIRE_VERSION, rest)) => decode_strict(rest)?,
+            Some(_) => return Err(Error::Invalid("unsupported wire version")),
+            None => return Err(Error::Invalid("empty datagram")),
+        };
+        if let Self::Envelopes(batch) = &wire {
+            crate::encoding::check_max("envelope batch", crate::limits::MAX_BATCH, batch.len())?;
         }
+        Ok(wire)
     }
 }
 

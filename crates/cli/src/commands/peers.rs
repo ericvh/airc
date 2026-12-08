@@ -58,7 +58,7 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                         p.peer.clone(),
                         yes(p.connected).to_owned(),
                         optional(p.addr.as_deref()),
-                        state_name(p.state).to_owned(),
+                        p.state.as_ref().map(api::name).unwrap_or_default(),
                     ]
                 })),
                 text: if lines.is_empty() {
@@ -100,18 +100,6 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                 value,
             })
         }
-    }
-}
-
-/// The state of a peer as one word of `--plain` output; empty from a
-/// daemon that does not report it.
-fn state_name(state: Option<api::PeerState>) -> &'static str {
-    match state {
-        Some(api::PeerState::Connected) => "connected",
-        Some(api::PeerState::Waiting) => "waiting",
-        Some(api::PeerState::Unreachable) => "unreachable",
-        Some(api::PeerState::Offline) => "offline",
-        None => "",
     }
 }
 

@@ -11,8 +11,8 @@ use super::batch::{self, BatchCommand};
 use crate::args::{Batch, MessageCommand};
 use crate::attachments;
 use crate::output::{
-    CommandOutput, Failure, Mode, Output, field, list, message_fields, message_line, optional,
-    printable, records, text_argument, typed, utc, written, yes,
+    CommandOutput, Failure, Mode, Output, field, label, list, message_fields, message_line,
+    optional, records, text_argument, typed, utc, written, yes,
 };
 
 pub(super) fn execute(
@@ -253,14 +253,7 @@ pub(super) fn execute(
                 text: found
                     .items
                     .iter()
-                    .map(|hit| {
-                        format!(
-                            "{}  {}  {}",
-                            hit.channel,
-                            hit.message,
-                            printable(&hit.preview).replace('\n', " ")
-                        )
-                    })
+                    .map(|hit| format!("{}  {}  {}", hit.channel, hit.message, label(&hit.preview)))
                     .collect::<Vec<_>>()
                     .join("\n"),
                 value,
@@ -358,7 +351,7 @@ pub(super) fn execute(
                             item.target.channel,
                             item.notice,
                             item.target.message,
-                            printable(&item.target.preview).replace('\n', " ")
+                            label(&item.target.preview)
                         )
                     })
                     .collect::<Vec<_>>()

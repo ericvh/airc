@@ -63,7 +63,7 @@ impl Shared {
                 let message = message(&target)?;
                 let hash = text::parse_blob(&blob)
                     .ok_or_else(|| api::Error::argument("attachment token"))?;
-                let deadline = waiting::deadline(wait_ms.unwrap_or(5_000));
+                let deadline = waiting::deadline(wait_ms.unwrap_or(api::DEFAULT_FETCH_WAIT_MS));
                 waiting::until(self.changed.subscribe(), || {
                     let attachment = self
                         .core()

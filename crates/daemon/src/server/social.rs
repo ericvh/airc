@@ -4,7 +4,7 @@ use airc_node::{Item, Node};
 use airc_proto::{ChannelId, MsgId};
 use serde_json::Value;
 
-use super::{DEFAULT_LIMIT, Shared, api, message_out, result, text};
+use super::{Shared, api, message_out, page_limit, result, text};
 
 impl Shared {
     pub(super) fn activity<'a>(
@@ -53,7 +53,7 @@ impl Shared {
         after: Option<u64>,
         limit: Option<usize>,
     ) -> Result<Value, api::Error> {
-        let limit = page_limit(before, after, limit)?;
+        let limit = bounded_page(before, after, limit)?;
         let mut core = self.core();
         let node = &mut core.node;
         let mut items = node.timeline(&self.me, channel, sub, before, after, limit + 1)?;
@@ -85,7 +85,7 @@ impl Shared {
         after: Option<u64>,
         limit: Option<usize>,
     ) -> Result<Value, api::Error> {
-        let limit = page_limit(before, after, limit)?;
+        let limit = bounded_page(before, after, limit)?;
         let mut core = self.core();
         let node = &mut core.node;
         let Some(thread) = node.thread(&self.me, channel, target, before, after, limit)? else {
@@ -164,7 +164,7 @@ impl Shared {
     }
 }
 
-fn page_limit(
+fn bounded_page(
     before: Option<u64>,
     after: Option<u64>,
     limit: Option<usize>,
@@ -172,9 +172,5 @@ fn page_limit(
     if before.is_some() && after.is_some() {
         return Err(api::Error::argument("before and after"));
     }
-    let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if !(1..=DEFAULT_LIMIT).contains(&limit) {
-        return Err(api::Error::argument("limit"));
-    }
-    Ok(limit)
+    page_limit(limit)
 }

@@ -4,12 +4,15 @@ use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry};
 use serde::{Deserialize, Serialize};
 
 use super::{MigrationOwner, validate_digest};
-use crate::encoding::check_max;
-use crate::{
-    ChannelId, Error, HistoryAccess, Result, Role, decode_strict, encode, limits, signing_input,
-};
+use crate::encoding::{Detached, check_max, take, take_seq};
+use crate::{ChannelId, Error, HistoryAccess, Result, Role, limits, signing_input};
 
-const VERSION: u8 = 1;
+const CODEC: Detached = Detached {
+    what: "migration roster bytes",
+    version: 1,
+    max: limits::MAX_MIGRATION_ROSTER_BYTES,
+    unsupported: "unsupported migration roster version",
+};
 const DOMAIN: &str = "airc/channel-migration-roster/v1";
 
 /// The place an owner takes in the successor channel.
@@ -85,20 +88,18 @@ impl MigrationRoster {
 
     /// Encodes the bounded, canonical evidence, including its version byte.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        encode(&(VERSION, self))
+        CODEC.encode(self)
     }
 
     /// Decodes versioned evidence and verifies suites, keys, sizes, and order.
     pub fn from_bytes(bytes: &[u8], registry: &Registry) -> Result<Self> {
-        check_max(
-            "migration roster bytes",
-            limits::MAX_MIGRATION_ROSTER_BYTES,
-            bytes.len(),
-        )?;
-        let Some((&VERSION, payload)) = bytes.split_first() else {
-            return Err(Error::Invalid("unsupported migration roster version"));
-        };
-        let roster: Self = decode_strict(payload)?;
+        let payload = CODEC.payload(bytes)?;
+        // Bound the seat count before reading the seats.
+        let ((successor, count), rest): ((ChannelId, usize), _) = take(payload)?;
+        check_seat_count(&successor, count)?;
+        let (seats, rest) = take_seq(rest, count)?;
+        let roster = Self { successor, seats };
+        CODEC.finish(&roster, rest, bytes)?;
         roster.validate(registry)?;
         Ok(roster)
     }
@@ -132,12 +133,7 @@ impl MigrationRoster {
             if !identities.insert(&seat.identity) {
                 return Err(Error::Invalid("migration roster repeats an identity"));
             }
-            match &seat.owner {
-                MigrationOwner::Legacy(key) => {
-                    registry.get(key.suite)?.validate_signing_key(key)?
-                }
-                MigrationOwner::Enrolled(owner) => validate_digest(&owner.0.0, registry)?,
-            }
+            seat.owner.validate(registry)?;
             match (seat.standing, direct) {
                 (MigrationStanding::Party, true) => {}
                 (MigrationStanding::Creator, false) => creators += 1,
@@ -161,13 +157,7 @@ impl MigrationRoster {
                 "direct successor ID does not match the roster's parties",
             ));
         }
-        let size = postcard::experimental::serialized_size(&(VERSION, self))
-            .map_err(|error| Error::Encode(error.to_string()))?;
-        check_max(
-            "migration roster bytes",
-            limits::MAX_MIGRATION_ROSTER_BYTES,
-            size,
-        )
+        CODEC.check_size(self)
     }
 }
 

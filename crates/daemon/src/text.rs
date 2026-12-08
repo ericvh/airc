@@ -182,7 +182,7 @@ pub struct Invite {
 pub fn invite(invite: &Invite) -> String {
     let direct: Vec<String> = invite.addr.direct.iter().map(ToString::to_string).collect();
     token(
-        "invite",
+        INVITE,
         &(
             &invite.channel,
             &invite.inviter,
@@ -193,6 +193,16 @@ pub fn invite(invite: &Invite) -> String {
     )
 }
 
+/// Whether `text` has the form of an invitation token, which names an
+/// endpoint to connect to, whether or not it parses.
+pub fn is_invite(text: &str) -> bool {
+    text.strip_prefix(INVITE)
+        .is_some_and(|rest| rest.starts_with(':'))
+}
+
+/// The prefix of an invitation token.
+const INVITE: &str = "invite";
+
 /// Parses [`invite`].
 #[allow(clippy::type_complexity)]
 pub fn parse_invite(text: &str) -> Option<Invite> {
@@ -202,7 +212,7 @@ pub fn parse_invite(text: &str) -> Option<Invite> {
         (Vec<u8>, Vec<String>, Vec<String>),
         [u8; 16],
         u64,
-    ) = parse("invite", text)?;
+    ) = parse(INVITE, text)?;
     Some(Invite {
         channel,
         inviter,

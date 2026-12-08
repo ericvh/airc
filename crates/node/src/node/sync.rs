@@ -136,10 +136,8 @@ impl Node {
                 reply,
             } => self.on_sync(from, &bindings, &summaries, reply, now_ms),
             Wire::Envelopes(items) => {
-                if items.len() <= limits::MAX_BATCH {
-                    for signed in items {
-                        self.on_envelope(signed, Arrival::Network { from, now_ms });
-                    }
+                for signed in items {
+                    self.on_envelope(signed, Arrival::Network { from, now_ms });
                 }
                 Ok(())
             }

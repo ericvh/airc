@@ -108,7 +108,7 @@ pub(super) fn execute(
                 }),
             })?;
             let tasks: Vec<api::Task> = list(&value, "tasks")?;
-            let state = |task: &api::Task| format!("{:?}", task.state).to_lowercase();
+            let state = |task: &api::Task| api::name(&task.state);
             let lines: Vec<String> = tasks
                 .iter()
                 .map(|task| {

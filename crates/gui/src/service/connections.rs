@@ -13,8 +13,10 @@ use crate::SshProfile;
 use crate::ssh::Found;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
 
-use super::look::{self, Health, Tone};
-use super::{DaemonPane, Leave, PaneAction, Presence, SSH, Sheet, THIS_COMPUTER, local_name};
+use super::look;
+use super::{DaemonPane, Leave, PaneAction, Sheet};
+use crate::daemon_label::{Presence, SSH, THIS_COMPUTER, local_name};
+use crate::widgets::{self, Health, Tone};
 
 /// The id of the button that opens the daemon menu.
 pub(crate) const PICKER: &str = "daemon-picker";
@@ -391,8 +393,8 @@ impl DaemonPane {
         mut path: String,
     ) -> (Option<Sheet>, Option<Leave>) {
         let mut decided = None;
-        let modal = super::sheet(ctx, "daemon-open-folder", |ui| {
-            look::heading(ui, "Open a state folder");
+        let modal = widgets::sheet(ctx, "daemon-open-folder", super::SHEET, |ui| {
+            widgets::heading(ui, "Open a state folder");
             ui.label(
                 RichText::new("Attach the app to the daemon whose state lives in this folder.")
                     .color(TEXT),
@@ -429,7 +431,7 @@ impl DaemonPane {
                     } else {
                         format!("Found {name}, stopped. Start it from Status after you attach.")
                     };
-                    look::banner(ui, Tone::Info, |ui| {
+                    widgets::banner(ui, Tone::Info, |ui| {
                         ui.label(RichText::new(literal(&text, false)).color(TEXT));
                     });
                 } else {
@@ -465,150 +467,152 @@ impl DaemonPane {
         form.collect();
         let mut close = false;
         let mut connect = None;
-        let modal = super::sheet(ctx, "daemon-ssh", |ui| match form.found.clone() {
-            None => {
-                ui.label(caption("Step 1 of 2"));
-                look::heading(ui, "Add SSH connection");
-                let probing = form.probing.is_some();
-                ui.add_enabled_ui(!probing, |ui| {
-                    field(ui, "Name", &mut form.profile.name, None, false);
-                    field(
-                        ui,
-                        "SSH host alias or user@host",
-                        &mut form.profile.host,
-                        Some("Uses your SSH config, its trusted host keys, and your agent."),
-                        true,
-                    );
-                });
-                egui::CollapsingHeader::new(RichText::new("Advanced").small().color(MUTED))
-                    .id_salt("ssh-advanced")
-                    .default_open(!form.profile.socket.is_empty())
-                    .show(ui, |ui| {
-                        ui.add_enabled_ui(!probing, |ui| {
-                            field(
-                                ui,
-                                "Remote daemon socket",
-                                &mut form.profile.socket,
-                                Some(
-                                    "Leave empty to use the daemon AiRC finds on the host. \
+        let modal = widgets::sheet(ctx, "daemon-ssh", super::SHEET, |ui| {
+            match form.found.clone() {
+                None => {
+                    ui.label(caption("Step 1 of 2"));
+                    widgets::heading(ui, "Add SSH connection");
+                    let probing = form.probing.is_some();
+                    ui.add_enabled_ui(!probing, |ui| {
+                        field(ui, "Name", &mut form.profile.name, None, false);
+                        field(
+                            ui,
+                            "SSH host alias or user@host",
+                            &mut form.profile.host,
+                            Some("Uses your SSH config, its trusted host keys, and your agent."),
+                            true,
+                        );
+                    });
+                    egui::CollapsingHeader::new(RichText::new("Advanced").small().color(MUTED))
+                        .id_salt("ssh-advanced")
+                        .default_open(!form.profile.socket.is_empty())
+                        .show(ui, |ui| {
+                            ui.add_enabled_ui(!probing, |ui| {
+                                field(
+                                    ui,
+                                    "Remote daemon socket",
+                                    &mut form.profile.socket,
+                                    Some(
+                                        "Leave empty to use the daemon AiRC finds on the host. \
                                      Otherwise the absolute path of daemon.sock in the \
                                      remote state folder.",
-                                ),
-                                true,
-                            );
+                                    ),
+                                    true,
+                                );
+                            });
+                        });
+                    if !form.choices.is_empty() {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} daemons run for this user on {}. Choose one.",
+                                form.choices.len(),
+                                literal(&form.profile.host, false)
+                            ))
+                            .color(TEXT),
+                        );
+                        let mut chosen = None;
+                        egui::ScrollArea::vertical()
+                            .id_salt("ssh-choices")
+                            .max_height(160.0)
+                            .show(ui, |ui| {
+                                for (index, found) in form.choices.iter().enumerate() {
+                                    let (health, detail) = match &found.identity {
+                                        Some(identity) => (
+                                            Health::Good,
+                                            format!("Running · {}", theme::short(identity)),
+                                        ),
+                                        None => (Health::Off, "Default state folder".to_owned()),
+                                    };
+                                    if look::menu_row(ui, health, &found.socket, &detail, false) {
+                                        chosen = Some(index);
+                                    }
+                                }
+                            });
+                        if let Some(index) = chosen {
+                            form.profile.socket = form.choices[index].socket.clone();
+                            form.probe(ui.ctx());
+                        }
+                    }
+                    if let Some(error) = &form.error {
+                        ui.label(RichText::new(literal(error, true)).color(ERROR));
+                    }
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_enabled(!probing, theme::primary("Continue"))
+                                .clicked()
+                            {
+                                form.probe(ui.ctx());
+                            }
+                            if probing {
+                                ui.spinner();
+                                ui.label(caption(format!(
+                                    "Reaching {}…",
+                                    literal(&form.profile.host, false)
+                                )));
+                            }
+                            if ui.button("Cancel").clicked() {
+                                close = true;
+                            }
                         });
                     });
-                if !form.choices.is_empty() {
+                }
+                Some(identity) => {
+                    ui.label(caption("Step 2 of 2"));
+                    widgets::heading(
+                        ui,
+                        &format!(
+                            "Confirm {}'s identity",
+                            literal(form.profile.name.trim(), false)
+                        ),
+                    );
                     ui.label(
                         RichText::new(format!(
-                            "{} daemons run for this user on {}. Choose one.",
-                            form.choices.len(),
-                            literal(&form.profile.host, false)
+                            "AiRC reached {} and found this daemon. Compare its identity with \
+                         Identity on that daemon's Status before you connect.",
+                            literal(form.profile.host.trim(), false)
                         ))
                         .color(TEXT),
                     );
-                    let mut chosen = None;
-                    egui::ScrollArea::vertical()
-                        .id_salt("ssh-choices")
-                        .max_height(160.0)
-                        .show(ui, |ui| {
-                            for (index, found) in form.choices.iter().enumerate() {
-                                let (health, detail) = match &found.identity {
-                                    Some(identity) => (
-                                        Health::Good,
-                                        format!("Running · {}", theme::short(identity)),
-                                    ),
-                                    None => (Health::Off, "Default state folder".to_owned()),
-                                };
-                                if look::menu_row(ui, health, &found.socket, &detail, false) {
-                                    chosen = Some(index);
-                                }
+                    widgets::card(ui, |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new(grouped(&literal(&identity, false)))
+                                    .monospace()
+                                    .size(14.0)
+                                    .color(TEXT),
+                            );
+                        });
+                    });
+                    ui.label(caption(format!(
+                        "Socket {}",
+                        literal(&form.profile.socket, false)
+                    )));
+                    ui.label(caption(
+                        "AiRC saves this identity and refuses to connect if the daemon at this \
+                     address ever has another one.",
+                    ));
+                    let busy = choices.pending_write || choices.connecting;
+                    ui.horizontal(|ui| {
+                        if ui.button("Back").clicked() {
+                            form.found = None;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_enabled(!busy, theme::primary("Connect over SSH"))
+                                .clicked()
+                            {
+                                connect = Some(SshProfile {
+                                    identity: identity.clone(),
+                                    ..form.profile.clone()
+                                });
+                            }
+                            if ui.button("Cancel").clicked() {
+                                close = true;
                             }
                         });
-                    if let Some(index) = chosen {
-                        form.profile.socket = form.choices[index].socket.clone();
-                        form.probe(ui.ctx());
-                    }
+                    });
                 }
-                if let Some(error) = &form.error {
-                    ui.label(RichText::new(literal(error, true)).color(ERROR));
-                }
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(!probing, theme::primary("Continue"))
-                            .clicked()
-                        {
-                            form.probe(ui.ctx());
-                        }
-                        if probing {
-                            ui.spinner();
-                            ui.label(caption(format!(
-                                "Reaching {}…",
-                                literal(&form.profile.host, false)
-                            )));
-                        }
-                        if ui.button("Cancel").clicked() {
-                            close = true;
-                        }
-                    });
-                });
-            }
-            Some(identity) => {
-                ui.label(caption("Step 2 of 2"));
-                look::heading(
-                    ui,
-                    &format!(
-                        "Confirm {}'s identity",
-                        literal(form.profile.name.trim(), false)
-                    ),
-                );
-                ui.label(
-                    RichText::new(format!(
-                        "AiRC reached {} and found this daemon. Compare its identity with \
-                         Identity on that daemon's Status before you connect.",
-                        literal(form.profile.host.trim(), false)
-                    ))
-                    .color(TEXT),
-                );
-                look::card(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            RichText::new(grouped(&literal(&identity, false)))
-                                .monospace()
-                                .size(14.0)
-                                .color(TEXT),
-                        );
-                    });
-                });
-                ui.label(caption(format!(
-                    "Socket {}",
-                    literal(&form.profile.socket, false)
-                )));
-                ui.label(caption(
-                    "AiRC saves this identity and refuses to connect if the daemon at this \
-                     address ever has another one.",
-                ));
-                let busy = choices.pending_write || choices.connecting;
-                ui.horizontal(|ui| {
-                    if ui.button("Back").clicked() {
-                        form.found = None;
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(!busy, theme::primary("Connect over SSH"))
-                            .clicked()
-                        {
-                            connect = Some(SshProfile {
-                                identity: identity.clone(),
-                                ..form.profile.clone()
-                            });
-                        }
-                        if ui.button("Cancel").clicked() {
-                            close = true;
-                        }
-                    });
-                });
             }
         });
         if let Some(profile) = connect {

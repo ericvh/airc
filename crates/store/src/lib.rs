@@ -125,10 +125,7 @@ pub fn backup_suffix(from: u32) -> String {
 /// one. Fails for a file that is no database and for a version outside
 /// [`OLDEST`]`..=`[`VERSION`].
 pub fn inspect(path: &Path) -> Result<Option<u32>, Error> {
-    let sqlite = |source| Error::Sqlite {
-        path: path.to_owned(),
-        source,
-    };
+    let sqlite = sqlite_at(path);
     if !path.exists() {
         return Ok(None);
     }
@@ -264,10 +261,7 @@ pub struct StateAndTail {
 /// that store owner histories (21 and later) share this table layout.
 /// The per-entry checkpoint rows are not loaded.
 pub fn read_state_and_tail(path: &Path) -> Result<StateAndTail, Error> {
-    let sqlite = |source| Error::Sqlite {
-        path: path.to_owned(),
-        source,
-    };
+    let sqlite = sqlite_at(path);
     let mut connection = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -289,10 +283,7 @@ pub fn read_state_and_tail(path: &Path) -> Result<StateAndTail, Error> {
 }
 
 fn read_head(connection: &Connection, path: &Path) -> Result<StateAndTail, Error> {
-    let sqlite = |source| Error::Sqlite {
-        path: path.to_owned(),
-        source,
-    };
+    let sqlite = sqlite_at(path);
     let records = {
         let mut statement = connection
             .prepare("SELECT record FROM records ORDER BY position")
@@ -333,10 +324,7 @@ impl Log {
     /// user only. A matching copy left by an interrupted upgrade is
     /// reused; a conflicting copy stops the upgrade.
     pub fn open_upgrading(path: &Path, upgrade: Upgrade<'_>) -> Result<(Self, Contents), Error> {
-        let sqlite = |source| Error::Sqlite {
-            path: path.to_owned(),
-            source,
-        };
+        let sqlite = sqlite_at(path);
         if let Some(found) = inspect(path)?.filter(|found| *found < VERSION) {
             let mut connection = Connection::open_with_flags(
                 path,
@@ -374,10 +362,7 @@ impl Log {
     /// returns its checkpoint and tail. A database of another version than
     /// [`VERSION`] is refused.
     pub fn open(path: &Path) -> Result<(Self, Contents), Error> {
-        let sqlite = |source| Error::Sqlite {
-            path: path.to_owned(),
-            source,
-        };
+        let sqlite = sqlite_at(path);
         if !path.exists() {
             // SQLite gives its write-ahead log the mode of the database.
             let mut options = std::fs::OpenOptions::new();
@@ -467,10 +452,7 @@ impl Log {
     /// the process stops first, none.
     pub fn append<'a>(&mut self, records: impl IntoIterator<Item = &'a [u8]>) -> Result<(), Error> {
         let path = self.path.clone();
-        let sqlite = move |source| Error::Sqlite {
-            path: path.clone(),
-            source,
-        };
+        let sqlite = sqlite_at(&path);
         let transaction = self.connection.transaction().map_err(&sqlite)?;
         {
             let mut insert = transaction
@@ -493,10 +475,7 @@ impl Log {
         changes: impl IntoIterator<Item = Change<'a>>,
     ) -> Result<(), Error> {
         let path = self.path.clone();
-        let sqlite = |source| Error::Sqlite {
-            path: path.clone(),
-            source,
-        };
+        let sqlite = sqlite_at(&path);
         let compressed = zstd::bulk::compress(bytes, LEVEL).map_err(|source| Error::Io {
             path: path.clone(),
             source,
@@ -537,10 +516,7 @@ impl Log {
     /// Compaction does not wait to acquire conflicting SQLite locks.
     /// Writes retain their configured busy timeout.
     pub fn compact(&self) -> Result<(), Error> {
-        let sqlite = |source| Error::Sqlite {
-            path: self.path.clone(),
-            source,
-        };
+        let sqlite = sqlite_at(&self.path);
         let timeout_ms: u32 = self
             .connection
             .pragma_query_value(None, "busy_timeout", |row| row.get(0))
@@ -572,3 +548,11 @@ impl Log {
 
 #[cfg(test)]
 mod tests;
+
+/// The error of a SQLite failure on the database at `path`.
+pub(crate) fn sqlite_at(path: &Path) -> impl Fn(rusqlite::Error) -> Error + Copy + '_ {
+    move |source| Error::Sqlite {
+        path: path.to_owned(),
+        source,
+    }
+}

@@ -17,19 +17,104 @@ use crate::channel::SourceSeat;
 type VoteSlot = (ChannelId, MigrationOwner);
 pub(super) type BootstrapLocks = BTreeMap<ChannelId, MigrationPolicyId>;
 
+/// The durable policy pins and vote locks, as the checkpoint decodes them.
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct SavedMigrations {
     policies: BTreeMap<ChannelId, MigrationPolicy>,
     locks: BTreeMap<VoteSlot, MigrationId>,
 }
 
+/// The durable policy pins and vote locks, as the checkpoint encodes them:
+/// the same layout as [`SavedMigrations`].
+#[derive(Serialize)]
+pub(super) struct SavedMigrationsRef<'a> {
+    policies: &'a BTreeMap<ChannelId, MigrationPolicy>,
+    locks: &'a BTreeMap<VoteSlot, MigrationId>,
+}
+
+/// Values reserved ahead of their durable commit. A reservation is made
+/// before the record is written and committed when the record is replayed
+/// from storage. Once a write has been attempted, the reservation stays even
+/// if storage reports a failure: a retry of the same value can make it
+/// durable, and no conflicting value can take its place.
+struct Reservations<K, V> {
+    saved: BTreeMap<K, V>,
+    pending: BTreeMap<K, V>,
+}
+
+impl<K, V> Default for Reservations<K, V> {
+    fn default() -> Self {
+        Self {
+            saved: BTreeMap::new(),
+            pending: BTreeMap::new(),
+        }
+    }
+}
+
+impl<K: Clone + Ord, V: Clone + Eq> Reservations<K, V> {
+    fn from_saved(saved: BTreeMap<K, V>) -> Self {
+        Self {
+            saved,
+            pending: BTreeMap::new(),
+        }
+    }
+
+    /// Reserves `value` for `key`. True when a record must be written;
+    /// false when the same value is already durable.
+    fn reserve(&mut self, key: &K, value: &V, conflict: &'static str) -> crate::Result<bool> {
+        if let Some(known) = self.saved.get(key) {
+            return if known == value {
+                Ok(false)
+            } else {
+                Err(ProtocolError::Invalid(conflict).into())
+            };
+        }
+        match self.pending.entry(key.clone()) {
+            Entry::Occupied(known) if known.get() != value => {
+                return Err(ProtocolError::Invalid(conflict).into());
+            }
+            Entry::Occupied(_) => {}
+            Entry::Vacant(entry) => {
+                entry.insert(value.clone());
+            }
+        }
+        Ok(true)
+    }
+
+    /// Commits a value replayed from durable storage.
+    fn restore(&mut self, key: K, value: V, conflict: &'static str) -> crate::Result<()> {
+        if self.reserve(&key, &value, conflict)? {
+            self.pending.remove(&key);
+            self.saved.insert(key, value);
+        }
+        Ok(())
+    }
+
+    /// The durable value of `key`.
+    fn durable(&self, key: &K) -> Option<&V> {
+        self.saved.get(key)
+    }
+
+    /// The durable or reserved value of `key`.
+    fn any(&self, key: &K) -> Option<&V> {
+        self.saved.get(key).or_else(|| self.pending.get(key))
+    }
+
+    fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Migrations {
-    saved: SavedMigrations,
-    pending: SavedMigrations,
-    bootstraps: BootstrapLocks,
-    pending_bootstraps: BootstrapLocks,
+    policies: Reservations<ChannelId, MigrationPolicy>,
+    locks: Reservations<VoteSlot, MigrationId>,
+    bootstraps: Reservations<ChannelId, MigrationPolicyId>,
 }
+
+const POLICY_CONFLICT: &str = "conflicting channel migration policy";
+const VOTE_CONFLICT: &str = "owner already locked a different channel migration";
+const BOOTSTRAP_CONFLICT: &str = "source already locked a different migration bootstrap";
 
 impl Migrations {
     pub(super) fn from_saved(
@@ -46,51 +131,53 @@ impl Migrations {
             policy.id(registry)?;
         }
         let mut migrations = Self {
-            saved,
-            ..Self::default()
+            policies: Reservations::from_saved(saved.policies),
+            locks: Reservations::from_saved(saved.locks),
+            bootstraps: Reservations::default(),
         };
         for (source, policy) in bootstraps {
             migrations.restore_bootstrap(source, policy, registry)?;
         }
-        for (slot, proposal) in &migrations.saved.locks {
+        for (slot, proposal) in &migrations.locks.saved {
             migrations.validate_lock(slot, proposal, registry)?;
         }
         Ok(migrations)
     }
 
-    pub(super) fn snapshot(&self) -> &SavedMigrations {
-        &self.saved
+    pub(super) fn snapshot(&self) -> SavedMigrationsRef<'_> {
+        SavedMigrationsRef {
+            policies: &self.policies.saved,
+            locks: &self.locks.saved,
+        }
     }
 
     pub(super) fn bootstrap_snapshot(&self) -> &BootstrapLocks {
-        &self.bootstraps
+        &self.bootstraps.saved
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.saved.policies.is_empty() && self.bootstraps.is_empty() && !self.has_pending()
+        self.policies.saved.is_empty() && self.bootstraps.saved.is_empty() && !self.has_pending()
     }
 
     pub(super) fn has_pending(&self) -> bool {
-        !self.pending.policies.is_empty()
-            || !self.pending.locks.is_empty()
-            || !self.pending_bootstraps.is_empty()
+        self.policies.has_pending() || self.locks.has_pending() || self.bootstraps.has_pending()
     }
 
     fn policy(&self, source: &ChannelId) -> crate::Result<&MigrationPolicy> {
-        self.saved.policies.get(source).ok_or_else(|| {
+        self.policies.durable(source).ok_or_else(|| {
             ProtocolError::Invalid("channel migration policy is not durably pinned").into()
         })
     }
 
-    fn reserve_policy(
-        &mut self,
+    /// Refuses a policy for a source whose bootstrap lock names another.
+    fn check_bootstrap_lock(
+        &self,
         policy: &MigrationPolicy,
         id: &MigrationPolicyId,
-    ) -> crate::Result<bool> {
+    ) -> crate::Result<()> {
         if self
             .bootstraps
-            .get(policy.source())
-            .or_else(|| self.pending_bootstraps.get(policy.source()))
+            .any(policy.source())
             .is_some_and(|locked| locked != id)
         {
             return Err(ProtocolError::Invalid(
@@ -98,13 +185,17 @@ impl Migrations {
             )
             .into());
         }
-        reserve(
-            &self.saved.policies,
-            &mut self.pending.policies,
-            policy.source(),
-            policy,
-            "conflicting channel migration policy",
-        )
+        Ok(())
+    }
+
+    fn reserve_policy(
+        &mut self,
+        policy: &MigrationPolicy,
+        id: &MigrationPolicyId,
+    ) -> crate::Result<bool> {
+        self.check_bootstrap_lock(policy, id)?;
+        self.policies
+            .reserve(policy.source(), policy, POLICY_CONFLICT)
     }
 
     pub(super) fn restore_policy(
@@ -112,11 +203,25 @@ impl Migrations {
         policy: MigrationPolicy,
         registry: &Registry,
     ) -> crate::Result<()> {
-        let id = policy.id(registry)?;
-        if self.reserve_policy(&policy, &id)? {
-            let source = policy.source().clone();
-            self.pending.policies.remove(&source);
-            self.saved.policies.insert(source, policy);
+        self.check_bootstrap_lock(&policy, &policy.id(registry)?)?;
+        self.policies
+            .restore(policy.source().clone(), policy, POLICY_CONFLICT)
+    }
+
+    /// Refuses a bootstrap lock for a source whose policy has another ID.
+    fn check_policy_lock(
+        &self,
+        source: &ChannelId,
+        id: &MigrationPolicyId,
+        registry: &Registry,
+    ) -> crate::Result<()> {
+        id.validate_source(source, registry)?;
+        if let Some(policy) = self.policies.any(source)
+            && policy.id(registry)? != *id
+        {
+            return Err(
+                ProtocolError::Invalid("bootstrap conflicts with the migration policy").into(),
+            );
         }
         Ok(())
     }
@@ -127,25 +232,8 @@ impl Migrations {
         id: &MigrationPolicyId,
         registry: &Registry,
     ) -> crate::Result<bool> {
-        id.validate_source(source, registry)?;
-        if let Some(policy) = self
-            .saved
-            .policies
-            .get(source)
-            .or_else(|| self.pending.policies.get(source))
-            && policy.id(registry)? != *id
-        {
-            return Err(
-                ProtocolError::Invalid("bootstrap conflicts with the migration policy").into(),
-            );
-        }
-        reserve(
-            &self.bootstraps,
-            &mut self.pending_bootstraps,
-            source,
-            id,
-            "source already locked a different migration bootstrap",
-        )
+        self.check_policy_lock(source, id, registry)?;
+        self.bootstraps.reserve(source, id, BOOTSTRAP_CONFLICT)
     }
 
     pub(super) fn restore_bootstrap(
@@ -154,11 +242,8 @@ impl Migrations {
         id: MigrationPolicyId,
         registry: &Registry,
     ) -> crate::Result<()> {
-        if self.reserve_bootstrap(&source, &id, registry)? {
-            self.pending_bootstraps.remove(&source);
-            self.bootstraps.insert(source, id);
-        }
-        Ok(())
+        self.check_policy_lock(&source, &id, registry)?;
+        self.bootstraps.restore(source, id, BOOTSTRAP_CONFLICT)
     }
 
     fn validate_lock(
@@ -178,13 +263,7 @@ impl Migrations {
     }
 
     fn reserve_vote(&mut self, slot: &VoteSlot, proposal: &MigrationId) -> crate::Result<bool> {
-        reserve(
-            &self.saved.locks,
-            &mut self.pending.locks,
-            slot,
-            proposal,
-            "owner already locked a different channel migration",
-        )
+        self.locks.reserve(slot, proposal, VOTE_CONFLICT)
     }
 
     pub(super) fn restore_vote(
@@ -196,40 +275,8 @@ impl Migrations {
     ) -> crate::Result<()> {
         let slot = (source, owner);
         self.validate_lock(&slot, &proposal, registry)?;
-        if self.reserve_vote(&slot, &proposal)? {
-            self.pending.locks.remove(&slot);
-            self.saved.locks.insert(slot, proposal);
-        }
-        Ok(())
+        self.locks.restore(slot, proposal, VOTE_CONFLICT)
     }
-}
-
-// Once a write has been attempted, keep its reservation even if storage
-// reports a failure. A retry of the same value can make it durable.
-fn reserve<K: Clone + Ord, V: Clone + Eq>(
-    saved: &BTreeMap<K, V>,
-    pending: &mut BTreeMap<K, V>,
-    key: &K,
-    value: &V,
-    conflict: &'static str,
-) -> crate::Result<bool> {
-    if let Some(known) = saved.get(key) {
-        return if known == value {
-            Ok(false)
-        } else {
-            Err(ProtocolError::Invalid(conflict).into())
-        };
-    }
-    match pending.entry(key.clone()) {
-        Entry::Occupied(known) if known.get() != value => {
-            return Err(ProtocolError::Invalid(conflict).into());
-        }
-        Entry::Occupied(_) => {}
-        Entry::Vacant(entry) => {
-            entry.insert(value.clone());
-        }
-    }
-    Ok(true)
 }
 
 /// What one owner holds in the source at a cut.
@@ -252,10 +299,11 @@ impl Node {
         expected: &MigrationPolicyId,
         policy: &MigrationPolicy,
     ) -> crate::Result<Option<Stored>> {
-        if self.mailbox || &policy.id(&self.registry)? != expected {
+        self.require_migration_authority()?;
+        if &policy.id(&self.registry)? != expected {
             return Err(ProtocolError::Invalid("untrusted channel migration policy").into());
         }
-        if self.migrations.saved.policies.get(policy.source()) == Some(policy) {
+        if self.migrations.policies.durable(policy.source()) == Some(policy) {
             return Ok(None);
         }
         self.require_available_migration_voters(policy)?;
@@ -265,6 +313,17 @@ impl Node {
             .then(|| Stored::MigrationPolicy {
                 policy: policy.clone(),
             }))
+    }
+
+    /// Refuses migration pins, approvals, and votes on a mailbox, which
+    /// holds no channel and speaks for no owner.
+    pub(super) fn require_migration_authority(&self) -> crate::Result<()> {
+        if self.mailbox {
+            return Err(
+                ProtocolError::Invalid("a mailbox holds no channel migration authority").into(),
+            );
+        }
+        Ok(())
     }
 
     pub(super) fn require_available_migration_voters(
@@ -307,7 +366,7 @@ impl Node {
         secret: &SecretKey,
     ) -> crate::Result<MigrationVote> {
         let (policy, slot, id) = self.migration_vote_context(proposal, secret)?;
-        if self.migrations.saved.locks.get(&slot) != Some(&id) {
+        if self.migrations.locks.durable(&slot) != Some(&id) {
             return Err(ProtocolError::Invalid(
                 "channel migration vote has no matching durable lock",
             )
@@ -383,14 +442,7 @@ impl Node {
             .channels
             .get_mut(&proposal.source)
             .ok_or(crate::Error::UnknownChannel)?;
-        let unsettled = replica.contracts(me, &registry).iter().any(|contract| {
-            !contract.complete
-                || contract
-                    .tokens
-                    .values()
-                    .any(|token| !token.leases.is_empty() || !token.waiting.is_empty())
-        });
-        if unsettled {
+        if replica.has_unsettled_contracts(me, &registry) {
             return Err(ProtocolError::Invalid(
                 "migration source has a contract with a lease or a waiting request",
             )

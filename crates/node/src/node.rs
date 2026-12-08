@@ -200,6 +200,17 @@ impl Local {
 }
 
 /// Something a node holds that a driver must keep across restarts.
+///
+/// Records come in two classes. Most are applied first and journaled
+/// after: the node changes its state, queues the record, and the driver
+/// collects it with [`Node::take_stored`]. Migration policy pins, vote
+/// locks, and bootstrap locks are journaled first and applied after: a
+/// `prepare_*` method reserves the value and returns the record, and the
+/// node acts on it only once the driver has written it and replayed it with
+/// [`Node::restore`]. A signature is therefore never released for a lock
+/// that storage did not confirm.
+///
+/// The serde layout is persisted: append variants, never reorder them.
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Stored {
     /// An accepted envelope.
@@ -645,8 +656,9 @@ impl Node {
         Ok(())
     }
 
-    /// Envelopes, fork proofs, and local policies stored since the last
-    /// call. A driver that appends them to durable storage
+    /// Records applied since the last call: envelopes, fork proofs, owner
+    /// histories, and local policies. Migration locks are not among them;
+    /// see [`Stored`]. A driver that appends them to durable storage
     /// and passes them to [`Node::restore`] in the same order after a
     /// restart gets the same replicas, the same known forks, and the same
     /// read positions.
@@ -761,12 +773,7 @@ impl Node {
                 self.restore_owner_history(&owner, records)?
             }
             Stored::MigrationPolicy { policy } => {
-                if self.mailbox {
-                    return Err(airc_proto::Error::Invalid(
-                        "mailbox cannot pin a migration policy",
-                    )
-                    .into());
-                }
+                self.require_migration_authority()?;
                 self.migrations.restore_policy(policy, &self.registry)?;
             }
             Stored::MigrationVoteLock {
@@ -774,16 +781,12 @@ impl Node {
                 owner,
                 proposal,
             } => {
+                self.require_migration_authority()?;
                 self.migrations
                     .restore_vote(source, owner, proposal, &self.registry)?;
             }
             Stored::MigrationBootstrapLock { source, policy } => {
-                if self.mailbox {
-                    return Err(airc_proto::Error::Invalid(
-                        "mailbox cannot approve a migration policy",
-                    )
-                    .into());
-                }
+                self.require_migration_authority()?;
                 self.migrations
                     .restore_bootstrap(source, policy, &self.registry)?;
             }

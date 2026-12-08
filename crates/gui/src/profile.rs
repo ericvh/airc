@@ -14,6 +14,7 @@ use crate::preferences::{Clock, Preferences, QuickReactions, SendKey};
 use crate::theme::{
     self, ACCENT, BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, caption, literal, primary, short,
 };
+use crate::widgets::done;
 
 const WIDTH: f32 = 470.0;
 /// Height of the row of tabs.
@@ -580,22 +581,6 @@ impl ProfilePane {
     }
 }
 
-/// "Done" at the right end of a row of buttons, as tall as they are, with
-/// a spinner while `busy`. True when it was clicked.
-pub(crate) fn done(ui: &mut Ui, busy: bool) -> bool {
-    let height = ui.spacing().interact_size.y;
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        let clicked = ui
-            .add_sized([72.0, height], egui::Button::new("Done"))
-            .clicked();
-        if busy {
-            ui.spinner();
-        }
-        clicked
-    })
-    .inner
-}
-
 /// The start and end of a long key, so that two keys are told apart.
 fn abbreviated(key: &str) -> String {
     let chars: Vec<char> = key.chars().collect();
@@ -613,7 +598,7 @@ fn plural(count: usize, one: &'static str, many: &'static str) -> &'static str {
     if count == 1 { one } else { many }
 }
 
-pub(crate) fn label(ui: &mut Ui, text: &str) {
+fn label(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).strong());
 }
 
@@ -729,7 +714,7 @@ fn identity_section(ui: &mut Ui, status: &api::Status) {
     }
 }
 
-pub(crate) fn key_row(ui: &mut Ui, title: &str, key: &str, help: &str) {
+fn key_row(ui: &mut Ui, title: &str, key: &str, help: &str) {
     label(ui, title);
     // The row of an identifier in a message's details.
     Frame::new()

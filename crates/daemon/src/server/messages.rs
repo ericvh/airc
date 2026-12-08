@@ -92,7 +92,7 @@ impl Shared {
                 self.fetch_history(
                     &channel(&token)?,
                     &message(&target)?,
-                    wait_ms.unwrap_or(5_000),
+                    wait_ms.unwrap_or(api::DEFAULT_FETCH_WAIT_MS),
                 )
                 .await
             }

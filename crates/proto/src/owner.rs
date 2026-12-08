@@ -9,7 +9,7 @@ pub use history::VerifiedOwnerHistory;
 use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry, SecretKey, Signature, SuiteId};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::check_max;
+use crate::encoding::{Detached, check_max};
 use crate::{Error, Result, decode_strict, encode, limits, signing_input};
 
 const VERSION: u8 = 1;
@@ -213,19 +213,7 @@ impl OwnerRecord {
     }
 
     fn statement(&self) -> Result<OwnerChange> {
-        check_max(
-            "owner statement",
-            limits::MAX_PAYLOAD_BYTES,
-            self.payload.len(),
-        )?;
-        let (&version, statement) = self
-            .payload
-            .split_first()
-            .ok_or(Error::Invalid("empty owner statement"))?;
-        if version != VERSION {
-            return Err(Error::Invalid("unsupported owner statement version"));
-        }
-        decode_strict(statement)
+        STATEMENT.decode(&self.payload)
     }
 
     fn validate_proofs(&self) -> Result<()> {
@@ -275,10 +263,16 @@ impl OwnerRecord {
 }
 
 fn encode_statement(change: &OwnerChange) -> Result<Vec<u8>> {
-    let payload = encode(&(VERSION, change))?;
-    check_max("owner statement", limits::MAX_PAYLOAD_BYTES, payload.len())?;
-    Ok(payload)
+    STATEMENT.encode(change)
 }
+
+/// A statement inside a record: the version byte and the canonical change.
+const STATEMENT: Detached = Detached {
+    what: "owner statement",
+    version: VERSION,
+    max: limits::MAX_PAYLOAD_BYTES,
+    unsupported: "unsupported owner statement version",
+};
 
 fn record_id(suite: SuiteId, input: &[u8], registry: &Registry) -> Result<OwnerRecordId> {
     Ok(OwnerRecordId(registry.get(suite)?.hash(&[input])))

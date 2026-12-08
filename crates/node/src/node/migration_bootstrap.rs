@@ -83,11 +83,7 @@ impl Node {
         &self,
         policy: &MigrationPolicy,
     ) -> crate::Result<BTreeMap<&PublicKey, &PublicKey>> {
-        if self.mailbox {
-            return Err(
-                ProtocolError::Invalid("mailbox cannot bootstrap a migration policy").into(),
-            );
-        }
+        self.require_migration_authority()?;
         let source = self
             .channels
             .get(policy.source())

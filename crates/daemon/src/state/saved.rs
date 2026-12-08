@@ -168,6 +168,21 @@ type ReadsMut<'a> = (
 );
 
 impl Saved {
+    /// Saves the address token of a peer added by address, in place of an
+    /// earlier token for the same endpoint. Adding the same peer again
+    /// keeps when it was first added.
+    pub fn remember_peer(&mut self, peer: &airc_net::PeerId, token: String, now_ms: u64) {
+        self.peers.retain(|held| {
+            crate::text::parse_peer_addr(held).is_none_or(|addr| addr.peer != *peer)
+        });
+        self.peers.push(token);
+        self.peer_history
+            .entry(crate::text::peer(peer))
+            .or_default()
+            .added_ms
+            .get_or_insert(now_ms);
+    }
+
     /// The read positions of the daemon's own identity, or of the
     /// sub-identity whose token is given.
     pub fn reads_mut(&mut self, sub: Option<&str>) -> ReadsMut<'_> {

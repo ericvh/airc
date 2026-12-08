@@ -3,13 +3,18 @@
 use std::collections::BTreeMap;
 
 use airc_crypto::{PublicKey, Registry, SecretKey, Signature};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 
-use super::{MigrationPolicy, MigrationPolicyId};
-use crate::encoding::check_max;
+use super::{MigrationPolicy, MigrationPolicyId, take_policy};
+use crate::encoding::{Detached, check_max, take, take_seq};
 use crate::{ChannelId, Error, Result, encode, limits, signing_input};
 
-const VERSION: u8 = 1;
+const CODEC: Detached = Detached {
+    what: "migration bootstrap bytes",
+    version: 1,
+    max: limits::MAX_MIGRATION_BOOTSTRAP_BYTES,
+    unsupported: "unsupported migration bootstrap version",
+};
 const DOMAIN: &str = "airc/channel-migration-bootstrap/v1";
 
 /// One original source anchor's approval of the exact first policy.
@@ -83,42 +88,22 @@ impl MigrationBootstrap {
     /// Encodes bounded versioned bootstrap evidence.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         self.check_shape()?;
-        self.check_size()?;
-        encode(&(VERSION, self))
+        CODEC.encode(self)
     }
 
     /// Decodes bounded canonical evidence. Signers require replica checks.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        check_max(
-            "migration bootstrap bytes",
-            limits::MAX_MIGRATION_BOOTSTRAP_BYTES,
-            bytes.len(),
-        )?;
-        let Some((&VERSION, payload)) = bytes.split_first() else {
-            return Err(Error::Invalid("unsupported migration bootstrap version"));
-        };
-        // The policy ends with its length-prefixed voter list. Read both
-        // collection lengths before decoding their elements.
-        let ((source, threshold, max_faults, voters), tail): ((ChannelId, u16, u16, usize), _) =
-            decode(payload)?;
-        check_count(&source, "migration bootstrap owners", voters)?;
-        let (voters, tail) = decode_entries(tail, voters)?;
-        let (approvals, tail) = decode(tail)?;
-        check_count(&source, "migration bootstrap approvals", approvals)?;
-        let (approvals, rest) = decode_entries(tail, approvals)?;
-        let bootstrap = Self {
-            policy: MigrationPolicy {
-                source,
-                threshold,
-                max_faults,
-                voters,
-            },
-            approvals,
-        };
+        let payload = CODEC.payload(bytes)?;
+        // Read both collection lengths before decoding their elements.
+        let (policy, tail) = take_policy(payload, |source, voters| {
+            check_count(source, "migration bootstrap owners", voters)
+        })?;
+        let (approvals, tail) = take(tail)?;
+        check_count(policy.source(), "migration bootstrap approvals", approvals)?;
+        let (approvals, rest) = take_seq(tail, approvals)?;
+        let bootstrap = Self { policy, approvals };
         bootstrap.check_shape()?;
-        if !rest.is_empty() || encode(&(VERSION, &bootstrap))? != bytes {
-            return Err(Error::NonCanonical);
-        }
+        CODEC.finish(&bootstrap, rest, bytes)?;
         Ok(bootstrap)
     }
 
@@ -180,28 +165,8 @@ impl MigrationBootstrap {
     }
 
     fn check_size(&self) -> Result<()> {
-        let size = postcard::experimental::serialized_size(&(VERSION, self))
-            .map_err(|error| Error::Encode(error.to_string()))?;
-        check_max(
-            "migration bootstrap bytes",
-            limits::MAX_MIGRATION_BOOTSTRAP_BYTES,
-            size,
-        )
+        CODEC.check_size(self)
     }
-}
-
-fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<(T, &[u8])> {
-    postcard::take_from_bytes(bytes).map_err(|error| Error::Decode(error.to_string()))
-}
-
-fn decode_entries<T: DeserializeOwned>(mut bytes: &[u8], count: usize) -> Result<(Vec<T>, &[u8])> {
-    let mut entries = Vec::with_capacity(count);
-    for _ in 0..count {
-        let (entry, rest) = decode(bytes)?;
-        entries.push(entry);
-        bytes = rest;
-    }
-    Ok((entries, bytes))
 }
 
 fn check_count(source: &ChannelId, field: &'static str, count: usize) -> Result<()> {

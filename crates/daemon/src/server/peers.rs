@@ -25,18 +25,9 @@ impl Shared {
                     .add_peer(&parsed)
                     .map_err(|_| api::Error::argument("address"))?;
                 let mut core = self.core();
-                core.saved.peers.retain(|held| {
-                    text::parse_peer_addr(held).is_none_or(|a| a.peer != parsed.peer)
-                });
-                core.saved.peers.push(addr.clone());
-                // Adding the same peer again keeps when it was first added.
-                core.saved
-                    .peer_history
-                    .entry(text::peer(&parsed.peer))
-                    .or_default()
-                    .added_ms
-                    .get_or_insert_with(now);
-                core.saved.store(&self.paths)?;
+                core.update_saved(&self.paths, |saved| {
+                    saved.remember_peer(&parsed.peer, addr.clone(), now());
+                })?;
                 core.node.sync(&parsed.peer, now())?;
                 result(self.peer(&core, &parsed.peer, Some(addr), Vec::new()))
             }
@@ -187,11 +178,10 @@ impl Shared {
             .await
             .map_err(|error| match error {
                 Error::PeerId => api::Error::argument("endpoint ID"),
-                _ => api::Error {
-                    code: "peer_not_found".to_owned(),
-                    message: "address lookup found no route to the endpoint".to_owned(),
-                    retryable: true,
-                },
+                _ => api::Error::retryable(
+                    "peer_not_found",
+                    "address lookup found no route to the endpoint",
+                ),
             })?;
         Ok(json!(hint(addr)))
     }
@@ -212,11 +202,10 @@ impl Shared {
                     "peer_sharing_disabled",
                     "the bootstrap peer has sharing disabled",
                 ),
-                _ => api::Error {
-                    code: "peer_discovery_failed".to_owned(),
-                    message: "the bootstrap peer did not complete discovery".to_owned(),
-                    retryable: true,
-                },
+                _ => api::Error::retryable(
+                    "peer_discovery_failed",
+                    "the bootstrap peer did not complete discovery",
+                ),
             })?;
         let peers: Vec<_> = found.into_iter().map(hint).collect();
         Ok(json!({ "peers": peers }))

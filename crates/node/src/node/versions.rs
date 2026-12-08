@@ -234,7 +234,7 @@ impl Node {
     ) {
         match wire {
             Wire::Sync { .. } => self.versions.note_current_sync(from, now_ms),
-            Wire::Envelopes(batch) if batch.len() <= airc_proto::limits::MAX_BATCH => {
+            Wire::Envelopes(batch) => {
                 self.inspect_envelope_versions(batch, from, now_ms, known_address);
             }
             Wire::History(one) => {

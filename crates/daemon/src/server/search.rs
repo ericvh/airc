@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use airc_proto::limits::MAX_TEXT_BYTES;
 use serde_json::Value;
 
-use super::{DEFAULT_LIMIT, Shared, api, result, text};
+use super::{Shared, api, page_limit, result, text};
 
 impl Shared {
     pub(super) async fn search_messages(
@@ -19,10 +19,7 @@ impl Shared {
             return Err(api::Error::argument("query"));
         }
         let query = query.to_lowercase();
-        let limit = limit.unwrap_or(DEFAULT_LIMIT);
-        if !(1..=DEFAULT_LIMIT).contains(&limit) {
-            return Err(api::Error::argument("limit"));
-        }
+        let limit = page_limit(limit)?;
 
         let channels = self.scoped_channels(&self.core())?;
         let mut matches = BTreeMap::new();

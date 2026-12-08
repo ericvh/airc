@@ -3262,7 +3262,7 @@ source: crates/cli/tests/cli/output.rs
         "description": "Why a request failed.",
         "properties": {
           "code": {
-            "description": "Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,\n`unknown_channel`, `ambiguous_channel`, `unknown_identity`, `sub_identity`,\n`sub_limit`, `rejected`, `not_synced`, `no_key`, `wrong_key`, `not_found`, `internal`.",
+            "description": "Stable identifier, listed with its meaning in the error code table\nof `docs/daemon.md`.",
             "type": "string"
           },
           "message": {

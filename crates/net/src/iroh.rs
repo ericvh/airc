@@ -351,6 +351,12 @@ impl Shared {
                 live.unnamed = live.unnamed.saturating_sub(1);
             }
         }
+        self.forget(remote, connection);
+    }
+
+    /// Stops sending on `connection` if it is still the one held for
+    /// `remote`; a newer connection is kept.
+    fn forget(&self, remote: EndpointId, connection: &Connection) {
         let mut connections = self.connections.lock().expect("lock");
         if connections
             .get(&remote)
@@ -668,15 +674,7 @@ impl Transport {
         if Shared::send_on(&connection, bytes).await.is_ok() {
             return Ok(());
         }
-        {
-            let mut connections = self.shared.connections.lock().expect("lock");
-            if connections
-                .get(&remote)
-                .is_some_and(|held| held.stable_id() == connection.stable_id())
-            {
-                connections.remove(&remote);
-            }
-        }
+        self.shared.forget(remote, &connection);
         let connection = self.shared.connection(remote).await?;
         Shared::send_on(&connection, bytes).await
     }

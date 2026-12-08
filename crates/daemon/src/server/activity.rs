@@ -3,9 +3,7 @@
 use airc_node::{ActivityEntry, ActivityOrder};
 use serde_json::Value;
 
-use super::{
-    Core, DEFAULT_LIMIT, Request, Shared, api, kind_out, message, now, result, search, text,
-};
+use super::{Core, Request, Shared, api, kind_out, message, now, page_limit, result, search, text};
 
 impl Shared {
     pub(super) fn handle_activity(&self, request: Request) -> Result<Value, api::Error> {
@@ -18,10 +16,7 @@ impl Shared {
                 before,
                 limit,
             } => {
-                let limit = limit.unwrap_or(DEFAULT_LIMIT);
-                if !(1..=DEFAULT_LIMIT).contains(&limit) {
-                    return Err(api::Error::argument("limit"));
-                }
+                let limit = page_limit(limit)?;
                 let before = before.map(parse_cursor).transpose()?;
                 let entries = self.scoped_activity(&mut core)?;
                 let needle = query.unwrap_or_default().trim().to_lowercase();

@@ -242,9 +242,7 @@ impl Shared {
         {
             tracing::warn!(%error);
         }
-        if let Err(error) = core.saved.store(&self.paths) {
-            tracing::warn!(%error);
-        }
+        core.store_saved_or_warn(&self.paths, "removed helper read positions");
     }
 
     fn record(
@@ -262,7 +260,7 @@ impl Shared {
             now(),
             &registry,
         )
-        .map_err(|e| api::Error::new("internal", e.to_string()))?;
+        .map_err(api::Error::internal)?;
         let (generation, end) = core
             .node
             .helper_admission(channel, &granted.subject, &self.me)
@@ -356,10 +354,8 @@ impl Shared {
                     None => core.node.sub_limits(&id)?.0,
                 };
                 let registry = Registry::default();
-                let suite = registry
-                    .get(me.suite)
-                    .map_err(|e| api::Error::new("internal", e.to_string()))?;
-                let internal = |e: airc_crypto::Error| api::Error::new("internal", e.to_string());
+                let suite = registry.get(me.suite).map_err(api::Error::internal)?;
+                let internal = |e: airc_crypto::Error| api::Error::internal(e);
                 let (secret, public) = suite.sig_keygen(&mut OsEntropy).map_err(internal)?;
                 let (kem_secret, kem_public) =
                     suite.kem_keygen(&mut OsEntropy).map_err(internal)?;

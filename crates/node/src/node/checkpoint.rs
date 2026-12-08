@@ -227,10 +227,12 @@ impl Node {
     pub fn restore_migration_checkpoint(&mut self, state: &[u8]) -> crate::Result<()> {
         self.ensure_migration_restore_at_startup()?;
         let (snapshot, owners, migrations, bootstraps) = decode_checkpoint_state(state)?;
-        if self.mailbox || snapshot.mailbox {
-            return Err(
-                airc_proto::Error::Invalid("mailbox cannot act as a migration signer").into(),
-            );
+        self.require_migration_authority()?;
+        if snapshot.mailbox {
+            return Err(airc_proto::Error::Invalid(
+                "a mailbox checkpoint holds no channel migration authority",
+            )
+            .into());
         }
         let contacts = Contacts::restore(owners, &self.registry)?;
         let migrations = Migrations::from_saved(migrations, bootstraps, &self.registry)?;

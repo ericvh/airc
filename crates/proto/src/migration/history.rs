@@ -4,10 +4,15 @@ use airc_crypto::{Digest, PublicKey, Registry};
 use serde::{Deserialize, Serialize};
 
 use super::validate_digest;
-use crate::encoding::check_max;
-use crate::{ChannelId, Error, MsgId, Result, encode, limits, signing_input};
+use crate::encoding::{Detached, check_max, take, take_seq};
+use crate::{ChannelId, Error, MsgId, Result, limits, signing_input};
 
-const VERSION: u8 = 1;
+const CODEC: Detached = Detached {
+    what: "migration history bytes",
+    version: 1,
+    max: limits::MAX_MIGRATION_HISTORY_BYTES,
+    unsupported: "unsupported migration history version",
+};
 const DOMAIN: &str = "airc/channel-migration-history/v1";
 
 /// The precise final slot of a certified author-log prefix.
@@ -41,7 +46,7 @@ impl MigrationHistory {
         heads.sort_unstable_by(|a, b| a.author.cmp(&b.author));
         let history = Self { source, heads };
         history.validate_heads(registry)?;
-        history.check_size()?;
+        CODEC.check_size(&history.encoded())?;
         Ok(history)
     }
 
@@ -57,37 +62,25 @@ impl MigrationHistory {
 
     /// Encodes the bounded, canonical evidence, including its version byte.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        encode(&(VERSION, &self.source, &self.heads))
+        CODEC.encode(&self.encoded())
     }
 
     /// Decodes versioned evidence and verifies suite tags, sizes, and order.
     pub fn from_bytes(bytes: &[u8], registry: &Registry) -> Result<Self> {
-        check_max(
-            "migration history bytes",
-            limits::MAX_MIGRATION_HISTORY_BYTES,
-            bytes.len(),
-        )?;
-        let Some((&VERSION, payload)) = bytes.split_first() else {
-            return Err(Error::Invalid("unsupported migration history version"));
-        };
-        let decode_error = |error: postcard::Error| Error::Decode(error.to_string());
-        // Postcard encodes a sequence as its length followed by its entries.
-        let ((source, count), mut remaining): ((ChannelId, usize), _) =
-            postcard::take_from_bytes(payload).map_err(decode_error)?;
+        let payload = CODEC.payload(bytes)?;
+        // Bound the head count before reading the heads.
+        let ((source, count), rest): ((ChannelId, usize), _) = take(payload)?;
         check_head_count(&source, count)?;
         validate_digest(source.digest(), registry)?;
-        let mut heads = Vec::new();
-        for _ in 0..count {
-            let (head, rest) = postcard::take_from_bytes(remaining).map_err(decode_error)?;
-            heads.push(head);
-            remaining = rest;
-        }
+        let (heads, rest) = take_seq(rest, count)?;
         let history = Self { source, heads };
-        if !remaining.is_empty() || history.to_bytes()? != bytes {
-            return Err(Error::NonCanonical);
-        }
+        CODEC.finish(&history.encoded(), rest, bytes)?;
         history.validate_heads(registry)?;
         Ok(history)
+    }
+
+    fn encoded(&self) -> (&ChannelId, &[MigrationHead]) {
+        (&self.source, &self.heads)
     }
 
     /// Returns the source-suite digest for the proposal's history field.
@@ -118,16 +111,6 @@ impl MigrationHistory {
             }
         }
         Ok(())
-    }
-
-    fn check_size(&self) -> Result<()> {
-        let size = postcard::experimental::serialized_size(&(VERSION, &self.source, &self.heads))
-            .map_err(|error| Error::Encode(error.to_string()))?;
-        check_max(
-            "migration history bytes",
-            limits::MAX_MIGRATION_HISTORY_BYTES,
-            size,
-        )
     }
 }
 

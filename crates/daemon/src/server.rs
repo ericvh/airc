@@ -57,9 +57,20 @@ const RECORD_CONTACTS_EVERY: u32 = 120;
 /// Longest time one datagram may take to send.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longest wait of one `message_read`.
-const MAX_WAIT: Duration = Duration::from_secs(300);
+const MAX_WAIT: Duration = Duration::from_millis(api::MAX_WAIT_MS);
 /// Entries returned by `message_read` when no limit is given.
 const DEFAULT_LIMIT: usize = 100;
+
+/// The number of items a page request asks for: [`DEFAULT_LIMIT`] when it
+/// names none, refused when it names zero or more than that.
+fn page_limit(limit: Option<usize>) -> Result<usize, api::Error> {
+    let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    if (1..=DEFAULT_LIMIT).contains(&limit) {
+        Ok(limit)
+    } else {
+        Err(api::Error::argument("limit"))
+    }
+}
 /// How long startup waits for a relay connection before serving anyway.
 const ONLINE_WAIT: Duration = Duration::from_secs(5);
 
@@ -145,6 +156,31 @@ struct Core {
     journal_failed: bool,
 }
 
+impl Core {
+    /// Applies `edit` to a copy of the saved state and writes the copy.
+    /// The state in memory changes only once the write succeeded, so a
+    /// failed write leaves memory and `state.json` alike.
+    fn update_saved<R>(
+        &mut self,
+        paths: &Paths,
+        edit: impl FnOnce(&mut Saved) -> R,
+    ) -> Result<R, state::Error> {
+        let mut saved = self.saved.clone();
+        let result = edit(&mut saved);
+        saved.store(paths)?;
+        self.saved = saved;
+        Ok(result)
+    }
+
+    /// Writes the saved state from a background task, where a failure can
+    /// only be logged: the state in memory is already in effect.
+    fn store_saved_or_warn(&self, paths: &Paths, what: &str) {
+        if let Err(error) = self.saved.store(paths) {
+            tracing::warn!(%error, "{what} not saved");
+        }
+    }
+}
+
 /// What every request and the daemon's own loop share.
 struct Inner {
     core: Mutex<Core>,
@@ -228,9 +264,7 @@ fn idem(given: Option<&str>) -> Result<IdemKey, api::Error> {
         Some(text) => text::parse_idem(text).ok_or_else(|| api::Error::argument("retry key")),
         None => {
             let mut bytes = [0u8; 16];
-            OsEntropy
-                .fill(&mut bytes)
-                .map_err(|e| api::Error::new("internal", e.to_string()))?;
+            OsEntropy.fill(&mut bytes).map_err(api::Error::internal)?;
             Ok(IdemKey(bytes))
         }
     }
@@ -273,7 +307,7 @@ fn role_out(role: airc_proto::Role) -> api::Role {
 }
 
 fn result<T: serde::Serialize>(value: T) -> Result<Value, api::Error> {
-    serde_json::to_value(value).map_err(|e| api::Error::new("internal", e.to_string()))
+    serde_json::to_value(value).map_err(api::Error::internal)
 }
 
 /// Text and mentions as message content.
@@ -698,10 +732,8 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                 if ticks.is_multiple_of(profile::PUBLISH_EVERY) {
                     shared.publish_profile(&mut core, true);
                 }
-                if ticks.is_multiple_of(RECORD_CONTACTS_EVERY) && shared.record_contacts(&mut core)
-                    && let Err(error) = core.saved.store(&shared.paths)
-                {
-                    tracing::warn!(%error, "peer history not saved");
+                if ticks.is_multiple_of(RECORD_CONTACTS_EVERY) && shared.record_contacts(&mut core) {
+                    core.store_saved_or_warn(&shared.paths, "peer history");
                 }
             }
             connection = listener.accept() => {
@@ -721,10 +753,8 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     connections.shutdown().await;
     {
         let mut core = shared.core();
-        if shared.record_contacts(&mut core)
-            && let Err(error) = core.saved.store(&shared.paths)
-        {
-            tracing::warn!(%error, "peer history not saved");
+        if shared.record_contacts(&mut core) {
+            core.store_saved_or_warn(&shared.paths, "peer history");
         }
     }
     shared.flush();

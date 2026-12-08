@@ -411,16 +411,19 @@ impl Chat {
                 let chip = match &self.remote {
                     Some(tunnel) => panels::Chip {
                         name: tunnel.profile.name.clone(),
-                        location: crate::service::SSH,
+                        location: crate::daemon_label::SSH,
                         detail: tunnel.profile.host.clone(),
                     },
                     None => panels::Chip {
-                        name: crate::service::local_name(&self.paths.dir, self.connections.home()),
-                        location: crate::service::THIS_COMPUTER,
+                        name: crate::daemon_label::local_name(
+                            &self.paths.dir,
+                            self.connections.home(),
+                        ),
+                        location: crate::daemon_label::THIS_COMPUTER,
                         detail: self.paths.dir.to_string_lossy().into_owned(),
                     },
                 };
-                let presence = crate::service::Presence::of(
+                let presence = crate::daemon_label::Presence::of(
                     self.app.online,
                     self.remote.is_some(),
                     self.connections.connecting.is_some(),

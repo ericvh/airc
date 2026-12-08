@@ -13,8 +13,8 @@ use crate::daemon::Endpoint;
 use crate::icons::Icon;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
 
-use super::look::{self, Health};
 use super::{Choices, DaemonPane, Failure, PaneAction};
+use crate::widgets::{self, Health};
 
 const REFRESH: Duration = Duration::from_secs(2);
 
@@ -111,7 +111,7 @@ impl DaemonPane {
                 }
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    look::heading(ui, "Peers");
+                    widgets::heading(ui, "Peers");
                     if let Some(Ok(list)) = &self.peers.result {
                         let connected = list.peers.iter().filter(|peer| peer.connected).count();
                         ui.label(caption(format!(
@@ -180,7 +180,7 @@ impl DaemonPane {
             }
         }
         if peers.is_empty() {
-            look::card(ui, |ui| {
+            widgets::card(ui, |ui| {
                 ui.label(caption(
                     "No peers yet. Add the pairing address of another daemon to start syncing.",
                 ));
@@ -196,7 +196,7 @@ impl DaemonPane {
                 .then_with(|| left.peer.cmp(&right.peer))
         });
         let now = now_ms();
-        look::card(ui, |ui| {
+        widgets::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             let mut retry = None;
             for (index, peer) in peers.iter().enumerate() {
@@ -218,7 +218,7 @@ impl DaemonPane {
         }
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            look::heading(ui, "Pair over LAN or VPN");
+            widgets::heading(ui, "Pair over LAN or VPN");
             ui.label(caption(
                 "Add the other daemon's pairing address on either daemon. Sync starts after \
                  the first connection.",
@@ -229,7 +229,7 @@ impl DaemonPane {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.columns(2, |columns| {
-                look::card(&mut columns[0], |ui| {
+                widgets::card(&mut columns[0], |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     ui.label(
                         RichText::new("This daemon's pairing address")
@@ -263,7 +263,7 @@ impl DaemonPane {
                         self.error = None;
                     }
                 });
-                look::card(&mut columns[1], |ui| {
+                widgets::card(&mut columns[1], |ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     let label = ui.label(
                         RichText::new("Other daemon's pairing address")
@@ -410,31 +410,28 @@ fn now_ms() -> u64 {
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
-/// How long ago `ms` was, in the largest whole unit.
-fn ago(ms: u64, now: u64) -> String {
-    let minutes = now.saturating_sub(ms) / 60_000;
+/// A span of whole minutes in its largest whole unit: "5 min",
+/// "1 hour", "3 days".
+fn span(minutes: u64) -> String {
     let (count, unit) = match minutes {
-        0 => return "just now".to_owned(),
-        1..60 => (minutes, "min"),
+        0..60 => return format!("{minutes} min"),
         60..1440 => (minutes / 60, "hour"),
         _ => (minutes / 1440, "day"),
     };
-    let plural = if count == 1 || unit == "min" { "" } else { "s" };
-    format!("{count} {unit}{plural} ago")
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
-/// How long attempts have failed, in whole minutes.
-fn failing_for(since: u64, now: u64) -> String {
-    let minutes = (now.saturating_sub(since) / 60_000).max(1);
-    if minutes < 60 {
-        format!("{minutes} min")
-    } else if minutes < 1440 {
-        let hours = minutes / 60;
-        format!("{hours} hour{}", if hours == 1 { "" } else { "s" })
-    } else {
-        let days = minutes / 1440;
-        format!("{days} day{}", if days == 1 { "" } else { "s" })
+/// How long ago `ms` was.
+fn ago(ms: u64, now: u64) -> String {
+    match now.saturating_sub(ms) / 60_000 {
+        0 => "just now".to_owned(),
+        minutes => format!("{} ago", span(minutes)),
     }
+}
+
+/// How long attempts have failed since `since`, at least a minute.
+fn failing_for(since: u64, now: u64) -> String {
+    span((now.saturating_sub(since) / 60_000).max(1))
 }
 
 /// What the row says under a peer's ID about its state.
@@ -481,7 +478,7 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer, now: u64, editable: bool) -> Option<S
             api::PeerState::Unreachable => (Health::Failed, "Unreachable"),
             api::PeerState::Offline => (Health::Off, "Offline"),
         };
-        look::dot(ui, health);
+        widgets::dot(ui, health);
         ui.add_space(4.0);
         ui.label(
             RichText::new(theme::short(&peer.peer))
@@ -502,7 +499,7 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer, now: u64, editable: bool) -> Option<S
             ui.ctx().copy_text(peer.peer.clone());
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            look::tag(ui, word, health);
+            widgets::tag(ui, word, health);
             if state == api::PeerState::Unreachable
                 && let Some(addr) = &peer.addr
                 && ui

@@ -1018,3 +1018,24 @@ pub enum Request {
     /// created. Result: `{"subs":[Sub…]}`.
     SubList,
 }
+
+/// The longest a request waits, in milliseconds: a longer `wait_ms` is cut
+/// to this.
+pub const MAX_WAIT_MS: u64 = 300_000;
+
+/// How long `message_fetch` and `attachment_get` wait for a peer when the
+/// request names no `wait_ms`.
+pub const DEFAULT_FETCH_WAIT_MS: u64 = 5_000;
+
+impl Request {
+    /// Whether the request may wait for an entry to arrive.
+    pub fn waits(&self) -> bool {
+        match self {
+            Self::MessageWait { wait_ms, .. } | Self::MessageRead { wait_ms, .. } => *wait_ms > 0,
+            Self::MessageFetch { wait_ms, .. } | Self::AttachmentGet { wait_ms, .. } => {
+                wait_ms.unwrap_or(DEFAULT_FETCH_WAIT_MS) > 0
+            }
+            _ => false,
+        }
+    }
+}

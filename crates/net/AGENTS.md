@@ -1,5 +1,5 @@
 # airc-net
 
-- `Transport` is the boundary. The node sees no iroh type.
-- `sim` is the deterministic network used by node tests: seeded delivery order, loss, partitions, and clock. It is kept in this repository; see [docs/dependencies.md](../../docs/dependencies.md).
+- The node sees `PeerId`, `Datagram`, and `MAX_DATAGRAM_BYTES` only. iroh stays inside `airc_net::iroh`, whose `Transport` the daemon and the mailbox drive.
+- `sim` is the deterministic network used by node tests: seeded delivery order, loss, duplication, and partitions. Node tests pass time explicitly. It is kept in this repository; see [docs/dependencies.md](../../docs/dependencies.md).
 - iroh tests use loopback addresses. Operation across NAT is covered only by [docs/network-test.md](../../docs/network-test.md).

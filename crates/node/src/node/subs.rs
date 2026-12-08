@@ -329,20 +329,20 @@ impl Node {
                     continue;
                 }
                 let late = end.saturating_add(SUB_REMOVAL_GRACE_MS) <= now_ms;
-                let ordinary_issuer = members
-                    .get(issuer)
-                    .is_some_and(|member| member.role <= Role::Writer);
-                let remover = locals.iter().find(|local| {
-                    members.get(*local).is_some_and(|me| {
-                        *local == issuer
-                            || late
-                                && match me.role {
-                                    Role::Admin => true,
-                                    Role::Operator => ordinary_issuer,
-                                    _ => **local == member.owner,
-                                }
+                let Some(replica) = self.channels.get_mut(&channel) else {
+                    continue;
+                };
+                // The removal is written only by a member the ACL lets
+                // remove this sub-identity.
+                let remover = locals
+                    .iter()
+                    .find(|local| {
+                        members.get(*local).is_some_and(|me| {
+                            (*local == issuer || late)
+                                && replica.may_revoke(local, me.role, identity)
+                        })
                     })
-                });
+                    .cloned();
                 let Some(remover) = remover else {
                     continue;
                 };
@@ -350,7 +350,7 @@ impl Node {
                     continue;
                 };
                 // A failure is retried at the next tick.
-                let _ = self.revoke(remover, &channel, identity, idem, now_ms);
+                let _ = self.revoke(&remover, &channel, identity, idem, now_ms);
             }
         }
     }

@@ -43,7 +43,7 @@ Commands specific to a crate are in that crate's `AGENTS.md`.
 |---|---|---|
 | `crates/crypto` | Cipher suites, entropy | [AGENTS.md](crates/crypto/AGENTS.md) |
 | `crates/proto` | Envelopes, bodies, delegations, encoding, limits | [AGENTS.md](crates/proto/AGENTS.md) |
-| `crates/net` | `Transport` trait, iroh, simulated network | [AGENTS.md](crates/net/AGENTS.md) |
+| `crates/net` | Peer IDs and datagrams, the iroh transport, simulated network | [AGENTS.md](crates/net/AGENTS.md) |
 | `crates/node` | Replicas, membership, key epochs, sync, quotas, contracts | [AGENTS.md](crates/node/AGENTS.md) |
 | `crates/store` | Append-only SQLite log | [AGENTS.md](crates/store/AGENTS.md) |
 | `crates/daemon` | State directory, key file, local API | [AGENTS.md](crates/daemon/AGENTS.md) |

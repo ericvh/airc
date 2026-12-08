@@ -1,122 +1,16 @@
-//! The shapes of the daemon window: cards, state dots, banners, tags, and
-//! named facts.
+//! The shapes of the daemon window: named facts, the daemon menu button,
+//! and its rows.
 
 use egui::{
-    Align, Color32, FontId, Frame, Id, Layout, Margin, Response, RichText, Sense, Stroke, Ui,
-    WidgetInfo, pos2, vec2,
+    Align, FontId, Id, Layout, Response, RichText, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 
 use crate::icons::Icon;
-use crate::theme::{
-    self, ACCENT, BORDER, ERROR, HOVER, MUTED, PLACEHOLDER, TEXT, WARNING, literal,
-};
+use crate::theme::{self, ACCENT, BORDER, HOVER, MUTED, TEXT, literal};
+use crate::widgets::Health;
 
 /// Width of the names in a list of facts.
 const NAMES: f32 = 118.0;
-
-/// How a daemon, a peer, or a setting stands, as its dot shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Health {
-    /// Running, connected, or as saved.
-    Good,
-    /// Connecting, or changed and not yet in effect.
-    Waiting,
-    /// Unreachable or failed.
-    Failed,
-    /// Stopped or offline.
-    Off,
-}
-
-impl Health {
-    pub(crate) fn color(self) -> Color32 {
-        match self {
-            Self::Good => ACCENT,
-            Self::Waiting => WARNING,
-            Self::Failed => ERROR,
-            Self::Off => PLACEHOLDER,
-        }
-    }
-}
-
-/// A dot in the colour of a state.
-pub(super) fn dot(ui: &mut Ui, health: Health) {
-    let (rect, _) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::hover());
-    ui.painter()
-        .circle_filled(rect.center(), 4.0, health.color());
-}
-
-/// A group of related content on a raised surface.
-pub(super) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    Frame::new()
-        .fill(theme::TOOLBAR)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(10)
-        .inner_margin(Margin::symmetric(14, 12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui)
-        })
-        .inner
-}
-
-/// The heading of a card or a section.
-pub(super) fn heading(ui: &mut Ui, text: &str) {
-    ui.label(
-        RichText::new(text)
-            .family(theme::bold_family())
-            .size(15.0)
-            .color(TEXT),
-    );
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Tone {
-    Info,
-    Warning,
-    Error,
-}
-
-/// A tinted box for what needs attention: what is wrong or pending, and
-/// the action that resolves it.
-pub(super) fn banner<R>(ui: &mut Ui, tone: Tone, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let (fill, outline) = match tone {
-        Tone::Info => (theme::ACTIONS, theme::ACTIONS_BORDER),
-        Tone::Warning => (
-            Color32::from_rgb(56, 45, 31),
-            Color32::from_rgb(130, 104, 72),
-        ),
-        Tone::Error => (
-            Color32::from_rgb(52, 32, 36),
-            Color32::from_rgb(110, 68, 75),
-        ),
-    };
-    Frame::new()
-        .fill(fill)
-        .stroke(Stroke::new(1.0_f32, outline))
-        .corner_radius(8)
-        .inner_margin(Margin::symmetric(12, 9))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 3.0;
-            add(ui)
-        })
-        .inner
-}
-
-/// A short state word on a tinted pill.
-pub(super) fn tag(ui: &mut Ui, text: &str, health: Health) {
-    let (fill, color) = match health {
-        Health::Good => (theme::SELECTED, ACCENT),
-        Health::Waiting => (Color32::from_rgb(64, 50, 33), WARNING),
-        Health::Failed => (Color32::from_rgb(64, 36, 41), ERROR),
-        Health::Off => (HOVER, MUTED),
-    };
-    Frame::new()
-        .fill(fill)
-        .corner_radius(99)
-        .inner_margin(Margin::symmetric(8, 2))
-        .show(ui, |ui| ui.label(RichText::new(text).small().color(color)));
-}
 
 /// One named value of a list of facts. With `copy`, a button copies that
 /// text, which may be longer than the value shown.

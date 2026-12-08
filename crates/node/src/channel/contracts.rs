@@ -124,6 +124,22 @@ impl Channel {
             .collect()
     }
 
+    /// Whether a contract `reader` can read has a lease or a waiting
+    /// request, or a state `reader` cannot complete.
+    pub(crate) fn has_unsettled_contracts(
+        &mut self,
+        reader: &PublicKey,
+        registry: &Registry,
+    ) -> bool {
+        self.contracts(reader, registry).iter().any(|contract| {
+            !contract.complete
+                || contract
+                    .tokens
+                    .values()
+                    .any(|token| !token.leases.is_empty() || !token.waiting.is_empty())
+        })
+    }
+
     /// Derived state of every contract `reader` can read, by declaration ID.
     pub fn contracts(&mut self, reader: &PublicKey, registry: &Registry) -> Vec<Contract> {
         self.resolve_contracts(reader, registry, &mut |_, _, _| {})

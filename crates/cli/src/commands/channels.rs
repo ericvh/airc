@@ -129,8 +129,8 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 .map(|m| {
                     let mut line = format!(
                         "{:<6}  {:<4}  {}",
-                        format!("{:?}", m.role).to_lowercase(),
-                        format!("{:?}", m.history).to_lowercase(),
+                        api::name(&m.role),
+                        api::name(&m.history),
                         m.identity
                     );
                     match &m.kind {
@@ -157,8 +157,8 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                         m.identity.clone(),
                         m.owner.clone(),
                         optional(m.kind.as_deref()),
-                        format!("{:?}", m.role).to_lowercase(),
-                        format!("{:?}", m.history).to_lowercase(),
+                        api::name(&m.role),
+                        api::name(&m.history),
                         yes(m.permanent).to_owned(),
                         yes(m.me).to_owned(),
                         optional(m.issuer.as_deref()),

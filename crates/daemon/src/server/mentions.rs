@@ -3,7 +3,7 @@
 use airc_proto::{Body, ChannelId};
 use serde_json::{Value, json};
 
-use super::{Core, DEFAULT_LIMIT, Item, Shared, api, now, result, search, text};
+use super::{Core, Item, Shared, api, now, page_limit, result, search, text};
 
 impl Shared {
     pub(super) fn unread_mention(
@@ -43,10 +43,7 @@ impl Shared {
     }
 
     pub(super) fn mentions(&self, limit: Option<usize>) -> Result<Value, api::Error> {
-        let limit = limit.unwrap_or(DEFAULT_LIMIT);
-        if !(1..=DEFAULT_LIMIT).contains(&limit) {
-            return Err(api::Error::argument("limit"));
-        }
+        let limit = page_limit(limit)?;
         let mut core = self.core();
         let addressed = self.addressed(&mut core, limit + 1, true)?;
         let more = addressed.len() > limit;

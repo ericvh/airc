@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use airc_proto::{ChannelId, MsgId};
 use serde_json::Value;
 
-use super::{Core, DEFAULT_LIMIT, Shared, api, message_out, now, result, text};
+use super::{Core, Shared, api, message_out, now, page_limit, result, text};
 use crate::state::SavedMessage;
 
 impl Shared {
@@ -68,10 +68,7 @@ impl Shared {
 
     /// The messages saved for later, in the order of `message_later`.
     pub(super) fn later(&self, limit: Option<usize>) -> Result<Value, api::Error> {
-        let limit = limit.unwrap_or(DEFAULT_LIMIT);
-        if !(1..=DEFAULT_LIMIT).contains(&limit) {
-            return Err(api::Error::argument("limit"));
-        }
+        let limit = page_limit(limit)?;
         let mut core = self.core();
         let mut items = self.later_items(&mut core, now())?;
         let more = items.len() > limit;

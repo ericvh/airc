@@ -10,8 +10,8 @@ use egui::{RichText, ScrollArea, TextEdit, Ui};
 use crate::icons::Icon;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption};
 
-use super::look::{self, Health, Tone};
 use super::{DaemonPane, Failure, Job, Leave, PaneAction, SERVICE, TABS};
+use crate::widgets::{self, Health, Tone};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RelayChoice {
@@ -219,8 +219,8 @@ impl DaemonPane {
 
     pub(super) fn network(&mut self, ui: &mut Ui, status: Option<&api::Status>) {
         if self.remote.is_some() {
-            look::card(ui, |ui| {
-                look::heading(ui, "Network");
+            widgets::card(ui, |ui| {
+                widgets::heading(ui, "Network");
                 ui.label(caption(
                     "The routing and discovery of an SSH daemon are changed on its host, in \
                      daemon.yaml or with the options of 'airc daemon run'.",
@@ -230,7 +230,7 @@ impl DaemonPane {
         }
         let dirty = self.network != self.saved;
         if self.restart_required(status) && !dirty {
-            let restart = look::banner(ui, Tone::Warning, |ui| {
+            let restart = widgets::banner(ui, Tone::Warning, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(
@@ -274,7 +274,7 @@ impl DaemonPane {
             )
         };
         ui.horizontal(|ui| {
-            look::dot(ui, health);
+            widgets::dot(ui, health);
             ui.label(RichText::new(line).color(MUTED));
         });
         ui.add_space(4.0);
@@ -282,8 +282,8 @@ impl DaemonPane {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.columns(2, |columns| {
-                look::card(&mut columns[0], |ui| self.routing(ui, problem.as_deref()));
-                look::card(&mut columns[1], |ui| self.discovery_settings(ui));
+                widgets::card(&mut columns[0], |ui| self.routing(ui, problem.as_deref()));
+                widgets::card(&mut columns[1], |ui| self.discovery_settings(ui));
             });
         });
         ui.label(caption(self.paths.settings().display().to_string()));
@@ -291,7 +291,7 @@ impl DaemonPane {
 
     fn routing(&mut self, ui: &mut Ui, problem: Option<&str>) {
         ui.spacing_mut().item_spacing.y = 8.0;
-        look::heading(ui, "Routing");
+        widgets::heading(ui, "Routing");
         let locked_relays = self.overrides.relays.clone();
         ui.label(caption("Relays"))
             .on_hover_text("Relays carry traffic to peers that no direct path reaches.");
@@ -338,7 +338,7 @@ impl DaemonPane {
                 .on_hover_text("When off, all traffic passes through relays.");
         }
         if let Some(problem) = problem {
-            look::banner(ui, Tone::Error, |ui| {
+            widgets::banner(ui, Tone::Error, |ui| {
                 ui.label(RichText::new(problem).color(ERROR));
             });
         }
@@ -346,7 +346,7 @@ impl DaemonPane {
 
     fn discovery_settings(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 8.0;
-        look::heading(ui, "Discovery");
+        widgets::heading(ui, "Discovery");
         if self.overrides.discover_lan {
             ui.add_enabled(
                 false,
@@ -449,7 +449,7 @@ impl DaemonPane {
         let valid = self.network.problem().is_none();
         let idle = self.busy.is_none();
         if self.remote.is_some() {
-            return super::done_button(ui, self.busy.is_some()).then_some(Leave::Close);
+            return widgets::done(ui, self.busy.is_some()).then_some(Leave::Close);
         }
         if ui
             .add_enabled(dirty && idle, egui::Button::new("Discard"))
@@ -459,7 +459,7 @@ impl DaemonPane {
         }
         let mut leave = None;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if super::done_button(ui, self.busy.is_some()) {
+            if widgets::done(ui, self.busy.is_some()) {
                 leave = Some(Leave::Close);
             }
             let (rect, _) = ui.allocate_exact_size(egui::vec2(13.0, 22.0), egui::Sense::hover());
@@ -507,8 +507,8 @@ impl DaemonPane {
         let restartable = self.can_restart(status);
         let valid = self.network.problem().is_none();
         let mut outcome = None;
-        let modal = super::sheet(ctx, "daemon-unsaved", |ui| {
-            look::heading(ui, "Save network changes?");
+        let modal = widgets::sheet(ctx, "daemon-unsaved", super::SHEET, |ui| {
+            widgets::heading(ui, "Save network changes?");
             ui.label(
                 RichText::new(format!(
                     "You changed {changes}. If you close now, the changes are lost."

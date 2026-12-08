@@ -1,5 +1,6 @@
 //! Consistent SQLite copies for migration and rehearsal.
 
+use crate::sqlite_at;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -39,10 +40,7 @@ fn stage_copy(path: &Path, backup: &Path) -> Result<NamedTempFile, Error> {
             "invalid SQLite path",
         ))
     })?;
-    let sqlite = |source| Error::Sqlite {
-        path: path.to_owned(),
-        source,
-    };
+    let sqlite = sqlite_at(path);
     // SQLite copies both the database and any committed write-ahead log.
     read_only(path)
         .and_then(|source| source.execute("VACUUM INTO ?1", [destination]))

@@ -5,11 +5,10 @@ use std::collections::BTreeSet;
 use airc_crypto::{Digest, PublicKey, Registry, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::check_max;
+use crate::encoding::{Detached, check_max, take, take_seq};
 use crate::owner::{OwnerId, OwnerRecordId};
 use crate::{
-    ChannelId, Envelope, Error, FORWARD_VERSION, MsgId, Result, decode_strict, encode, limits,
-    signing_input,
+    ChannelId, Envelope, Error, FORWARD_VERSION, MsgId, Result, encode, limits, signing_input,
 };
 
 mod bootstrap;
@@ -22,6 +21,12 @@ pub use history::{MigrationHead, MigrationHistory};
 pub use roster::{MigrationRoster, MigrationSeat, MigrationStanding};
 
 const VERSION: u8 = 1;
+const CERTIFICATE: Detached = Detached {
+    what: "migration certificate",
+    version: VERSION,
+    max: limits::MAX_MIGRATION_CERTIFICATE_BYTES,
+    unsupported: "unsupported migration certificate version",
+};
 const POLICY_DOMAIN: &str = "airc/channel-migration-policy/v1";
 const VOTE_DOMAIN: &str = "airc/channel-migration-vote/v1";
 
@@ -32,6 +37,16 @@ pub enum MigrationOwner {
     Legacy(PublicKey),
     /// A stable owner identified by its independently verified enrollment.
     Enrolled(OwnerId),
+}
+
+impl MigrationOwner {
+    /// Checks the legacy key or the enrollment digest against its suite.
+    pub(crate) fn validate(&self, registry: &Registry) -> Result<()> {
+        match self {
+            Self::Legacy(key) => Ok(registry.get(key.suite)?.validate_signing_key(key)?),
+            Self::Enrolled(OwnerId(OwnerRecordId(digest))) => validate_digest(digest, registry),
+        }
+    }
 }
 
 /// One owner's authority pinned specifically for certifying channel cutover.
@@ -50,10 +65,12 @@ pub struct MigrationPolicyId(pub Digest);
 impl MigrationPolicyId {
     /// Checks that a policy ID has the source suite and digest size.
     pub fn validate_source(&self, source: &ChannelId, registry: &Registry) -> Result<()> {
-        if self.0.suite != source.suite() {
-            return Err(Error::Invalid("migration policy ID uses the wrong suite"));
-        }
-        validate_digest(&self.0, registry)
+        validate_source_digest(
+            &self.0,
+            source,
+            "migration policy ID uses the wrong suite",
+            registry,
+        )
     }
 }
 
@@ -146,14 +163,7 @@ impl MigrationPolicy {
         validate_digest(self.source.digest(), registry)?;
         self.check_shape()?;
         for voter in &self.voters {
-            match &voter.owner {
-                MigrationOwner::Legacy(key) => {
-                    registry.get(key.suite)?.validate_signing_key(key)?;
-                }
-                MigrationOwner::Enrolled(OwnerId(OwnerRecordId(digest))) => {
-                    validate_digest(digest, registry)?;
-                }
-            }
+            voter.owner.validate(registry)?;
             registry
                 .get(voter.authority.suite)?
                 .validate_signing_key(&voter.authority)?;
@@ -169,10 +179,12 @@ pub struct MigrationId(pub Digest);
 impl MigrationId {
     /// Checks that the identifier has the source channel's digest suite and size.
     pub fn validate_source(&self, source: &ChannelId, registry: &Registry) -> Result<()> {
-        if self.0.suite != source.suite() {
-            return Err(Error::Invalid("migration ID uses the wrong suite"));
-        }
-        validate_digest(&self.0, registry)
+        validate_source_digest(
+            &self.0,
+            source,
+            "migration ID uses the wrong suite",
+            registry,
+        )
     }
 }
 
@@ -200,9 +212,13 @@ pub struct MigrationProposal {
 impl MigrationProposal {
     /// Returns the cutover's ID for use in a durable one-vote lock.
     pub fn id(&self, registry: &Registry) -> Result<MigrationId> {
-        let input = self.signing_input(registry)?;
+        self.id_of(&self.signing_input(registry)?, registry)
+    }
+
+    /// The ID of a signing input of this proposal: its source-suite hash.
+    fn id_of(&self, input: &[u8], registry: &Registry) -> Result<MigrationId> {
         Ok(MigrationId(
-            registry.get(self.source.suite())?.hash(&[&input]),
+            registry.get(self.source.suite())?.hash(&[input]),
         ))
     }
 
@@ -216,7 +232,7 @@ impl MigrationProposal {
         registry: &Registry,
     ) -> Result<(&'a MigrationOwner, MigrationId)> {
         let (position, input) = self.vote_input(pin, policy, authority, registry)?;
-        let id = MigrationId(registry.get(self.source.suite())?.hash(&[&input]));
+        let id = self.id_of(&input, registry)?;
         Ok((&policy.voters[position].owner, id))
     }
 
@@ -351,21 +367,12 @@ impl MigrationCertificate {
     /// Encodes the certificate in its versioned detached format.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         self.check_votes()?;
-        self.check_size()?;
-        encode(&(VERSION, self))
+        CERTIFICATE.encode(self)
     }
 
     /// Decodes a bounded, canonical certificate without verifying its signatures.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        check_max(
-            "migration certificate",
-            limits::MAX_MIGRATION_CERTIFICATE_BYTES,
-            bytes.len(),
-        )?;
-        let Some((&VERSION, payload)) = bytes.split_first() else {
-            return Err(Error::Invalid("unsupported migration certificate version"));
-        };
-        let certificate: Self = decode_strict(payload)?;
+        let certificate: Self = CERTIFICATE.decode(bytes)?;
         certificate.check_votes()?;
         Ok(certificate)
     }
@@ -396,18 +403,11 @@ impl MigrationCertificate {
                 &vote.signature,
             )?;
         }
-        let suite = registry.get(self.proposal.source.suite())?;
-        Ok(MigrationId(suite.hash(&[&input])))
+        self.proposal.id_of(&input, registry)
     }
 
     fn check_size(&self) -> Result<()> {
-        let size = postcard::experimental::serialized_size(&(VERSION, self))
-            .map_err(|error| Error::Encode(error.to_string()))?;
-        check_max(
-            "migration certificate",
-            limits::MAX_MIGRATION_CERTIFICATE_BYTES,
-            size,
-        )
+        CERTIFICATE.check_size(self)
     }
 
     fn check_votes(&self) -> Result<()> {
@@ -425,6 +425,40 @@ impl MigrationCertificate {
         }
         Ok(())
     }
+}
+
+/// Decodes a policy from the front of `bytes`, bounding its voter count
+/// with `check_voters` before reading the voters. Keeps the knowledge of
+/// the policy's field order beside its definition.
+fn take_policy(
+    bytes: &[u8],
+    check_voters: impl Fn(&ChannelId, usize) -> Result<()>,
+) -> Result<(MigrationPolicy, &[u8])> {
+    let ((source, threshold, max_faults, count), rest): ((ChannelId, u16, u16, usize), _) =
+        take(bytes)?;
+    check_voters(&source, count)?;
+    let (voters, rest) = take_seq(rest, count)?;
+    Ok((
+        MigrationPolicy {
+            source,
+            threshold,
+            max_faults,
+            voters,
+        },
+        rest,
+    ))
+}
+
+fn validate_source_digest(
+    digest: &Digest,
+    source: &ChannelId,
+    wrong_suite: &'static str,
+    registry: &Registry,
+) -> Result<()> {
+    if digest.suite != source.suite() {
+        return Err(Error::Invalid(wrong_suite));
+    }
+    validate_digest(digest, registry)
 }
 
 fn validate_digest(digest: &Digest, registry: &Registry) -> Result<()> {

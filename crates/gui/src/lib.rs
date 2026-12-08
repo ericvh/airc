@@ -6,6 +6,7 @@ mod attachment;
 pub mod commands;
 mod composer;
 mod daemon;
+mod daemon_label;
 mod date_jump;
 mod dialog;
 mod discovery;
@@ -33,5 +34,6 @@ mod theme;
 mod thread;
 mod timeline;
 pub mod typography;
+mod widgets;
 
 pub use app::Chat;

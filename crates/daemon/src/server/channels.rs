@@ -77,23 +77,20 @@ impl Shared {
                     ));
                 }
                 let mut secret = [0u8; 16];
-                OsEntropy
-                    .fill(&mut secret)
-                    .map_err(|e| api::Error::new("internal", e.to_string()))?;
+                OsEntropy.fill(&mut secret).map_err(api::Error::internal)?;
                 let expires_ms = now().saturating_add(ttl_ms);
                 let at = now();
-                core.saved
-                    .invites
-                    .retain(|i| i.expires_ms > at && i.uses > 0);
-                core.saved.invites.push(IssuedInvite {
-                    secret: text::hex(&secret),
-                    channel: text::channel(&id),
-                    writer: matches!(role, api::Role::Writer),
-                    full_history: matches!(history, api::History::Full),
-                    expires_ms,
-                    uses,
-                });
-                core.saved.store(&self.paths)?;
+                core.update_saved(&self.paths, |saved| {
+                    saved.invites.retain(|i| i.expires_ms > at && i.uses > 0);
+                    saved.invites.push(IssuedInvite {
+                        secret: text::hex(&secret),
+                        channel: text::channel(&id),
+                        writer: matches!(role, api::Role::Writer),
+                        full_history: matches!(history, api::History::Full),
+                        expires_ms,
+                        uses,
+                    });
+                })?;
                 result(api::Invite {
                     invite: text::invite(&text::Invite {
                         channel: id.clone(),
@@ -107,7 +104,7 @@ impl Shared {
                     uses,
                 })
             }
-            Request::ChannelJoin { channel: token } if token.starts_with("invite:") => {
+            Request::ChannelJoin { channel: token } if text::is_invite(&token) => {
                 let invite =
                     text::parse_invite(&token).ok_or_else(|| api::Error::argument("invitation"))?;
                 if invite.expires_ms <= now() {
@@ -122,19 +119,16 @@ impl Shared {
                 self.transport
                     .add_peer(&invite.addr)
                     .map_err(|_| api::Error::argument("invitation"))?;
-                let addr = text::peer_addr(&invite.addr);
-                core.saved.peers.retain(|held| {
-                    text::parse_peer_addr(held).is_none_or(|a| a.peer != invite.addr.peer)
-                });
-                core.saved.peers.push(addr);
-                let channel = text::channel(&invite.channel);
-                if !core.saved.channels.contains(&channel) {
-                    core.saved.channels.push(channel);
-                }
-                if !core.saved.joins.contains(&token) {
-                    core.saved.joins.push(token);
-                }
-                core.saved.store(&self.paths)?;
+                core.update_saved(&self.paths, |saved| {
+                    saved.remember_peer(&invite.addr.peer, text::peer_addr(&invite.addr), at);
+                    let channel = text::channel(&invite.channel);
+                    if !saved.channels.contains(&channel) {
+                        saved.channels.push(channel);
+                    }
+                    if !saved.joins.contains(&token) {
+                        saved.joins.push(token);
+                    }
+                })?;
                 core.node.request_join(
                     me,
                     &invite.addr.peer,
@@ -160,8 +154,7 @@ impl Shared {
                 let mut core = self.core();
                 core.node.join(&id);
                 if !core.saved.channels.contains(&token) {
-                    core.saved.channels.push(token);
-                    core.saved.store(&self.paths)?;
+                    core.update_saved(&self.paths, |saved| saved.channels.push(token))?;
                 }
                 for peer in self.peers(&core) {
                     core.node.sync(&peer, now())?;
@@ -431,9 +424,7 @@ impl Shared {
             core.saved
                 .invites
                 .retain(|i| i.uses > 0 && i.expires_ms > at);
-            if let Err(error) = core.saved.store(&self.paths) {
-                tracing::warn!(%error);
-            }
+            core.store_saved_or_warn(&self.paths, "issued invitations");
         }
     }
 
@@ -468,8 +459,8 @@ impl Shared {
         }
         let changed = pending.len() != before;
         core.saved.joins = pending;
-        if changed && let Err(error) = core.saved.store(&self.paths) {
-            tracing::warn!(%error);
+        if changed {
+            core.store_saved_or_warn(&self.paths, "pending joins");
         }
     }
 }

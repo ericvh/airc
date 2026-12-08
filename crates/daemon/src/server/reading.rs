@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::waiting::{self, Wait};
-use super::{Core, DEFAULT_LIMIT, Shared, api, message_out, now, result, text};
+use super::{Core, DEFAULT_LIMIT, Shared, api, message_out, now, page_limit, result, text};
 
 pub(super) struct ReadOptions {
     pub(super) after: Option<u64>,
@@ -92,10 +92,7 @@ impl Shared {
         before: Option<u64>,
         limit: Option<usize>,
     ) -> Result<Value, api::Error> {
-        let limit = limit.unwrap_or(DEFAULT_LIMIT);
-        if !(1..=DEFAULT_LIMIT).contains(&limit) {
-            return Err(api::Error::argument("limit"));
-        }
+        let limit = page_limit(limit)?;
         let mut core = self.core();
         let mut items = core
             .node

@@ -43,20 +43,34 @@ pub use profiles::{
     AvatarData, AvatarFormat, AvatarInfo, Card, Kind, MemberStatus, ProfileCard, ProfileState,
     StatusText,
 };
-pub use request::{Call, Request};
+pub use request::{Call, DEFAULT_FETCH_WAIT_MS, MAX_WAIT_MS, Request};
 pub use runtime::{
     API_VERSION, Changes, Peer, PeerHint, PeerRelease, PeerState, PeerVersion, RotationOffer,
     Status, Sub, VersionLayer,
 };
 pub use schema::{RESULTS, schema};
 
+/// The name a unit enum variant of the API has in JSON, such as `"writer"`
+/// for [`Role::Writer`]. Text output uses it so that it names a value as
+/// JSON does.
+///
+/// # Panics
+///
+/// When `value` does not serialize to a JSON string, which no unit variant
+/// of the API does.
+pub fn name<T: Serialize>(value: &T) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(name)) => name,
+        other => panic!("not a unit enum variant: {other:?}"),
+    }
+}
+
 /// Why a request failed.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema, thiserror::Error)]
 #[error("{message}")]
 pub struct Error {
-    /// Stable identifier: `invalid_request`, `invalid_argument`, `delegation`, `hop_limit`,
-    /// `unknown_channel`, `ambiguous_channel`, `unknown_identity`, `sub_identity`,
-    /// `sub_limit`, `rejected`, `not_synced`, `no_key`, `wrong_key`, `not_found`, `internal`.
+    /// Stable identifier, listed with its meaning in the error code table
+    /// of `docs/daemon.md`.
     pub code: String,
     /// Description for a person.
     pub message: String,
@@ -72,6 +86,20 @@ impl Error {
             message: message.into(),
             retryable: false,
         }
+    }
+
+    /// An error that the same request can overcome later without other
+    /// action, such as a peer that did not answer yet.
+    pub fn retryable(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            retryable: true,
+            ..Self::new(code, message)
+        }
+    }
+
+    /// A failure of the daemon itself rather than of the request.
+    pub fn internal(error: impl std::fmt::Display) -> Self {
+        Self::new("internal", error.to_string())
     }
 
     /// A malformed argument.
@@ -91,4 +119,17 @@ pub struct Response {
     /// The failure, when not `ok`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<Error>,
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn a_value_is_named_as_json_names_it() {
+        assert_eq!(name(&Role::Writer), "writer");
+        assert_eq!(name(&History::Full), "full");
+        assert_eq!(name(&PeerState::Unreachable), "unreachable");
+        assert_eq!(name(&Kind::Agent), "agent");
+    }
 }

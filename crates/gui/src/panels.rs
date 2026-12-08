@@ -7,9 +7,9 @@ use egui::{
 };
 
 use crate::daemon::{Group, Stream};
+use crate::daemon_label::Presence;
 use crate::icons::Icon;
 use crate::identifiers;
-use crate::service::Presence;
 use crate::theme::{self, ACCENT, HOVER, MUTED, SELECTED, TEXT, caption, literal, short};
 
 pub(crate) const FILTER_ID: &str = "channel-filter";
