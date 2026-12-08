@@ -1,24 +1,30 @@
-//! Local discovery, recent directories, and named SSH connections.
+//! The daemon menu: local daemons, recent state folders, and named SSH
+//! connections; and the sheets that open a state folder and add an SSH
+//! connection.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use airc_daemon::api;
 use airc_daemon::discovery::{self, LocalDaemon};
-use egui::{
-    Align, Context, FontId, Frame, Id, Layout, Margin, RichText, ScrollArea, Sense, TextEdit, Ui,
-    pos2, vec2,
-};
+use egui::{Context, Id, RichText, TextEdit, Ui};
 
 use crate::SshProfile;
-use crate::icons::Icon;
-use crate::profile::label;
-use crate::theme::{self, BORDER, HOVER, MUTED, SURFACE, TEXT, caption, literal};
+use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
 
-use super::{DaemonPane, PaneAction, Tab};
+use super::look::{self, Health, Tone};
+use super::{DaemonPane, Leave, PaneAction, Presence, SSH, Sheet, THIS_COMPUTER, local_name};
+
+/// The id of the button that opens the daemon menu.
+pub(crate) const PICKER: &str = "daemon-picker";
+
+/// The most height a list of daemons in the menu takes before it scrolls.
+const MENU_LIST: f32 = 200.0;
 
 pub(crate) struct Choices<'a> {
     pub endpoint: crate::daemon::Endpoint,
+    /// The launcher's own state directory.
+    pub home: &'a Path,
     pub alternatives: &'a [PathBuf],
     pub ssh: &'a [SshProfile],
     pub pending_write: bool,
@@ -65,329 +71,492 @@ impl Discovery {
                     Err(error) => Some(error),
                 }
             }
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
                 self.waiting = None;
                 None
             }
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn listing(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    fn running(&self, directory: &Path) -> Option<&LocalDaemon> {
+        self.running
+            .iter()
+            .find(|daemon| daemon.directory == directory)
+    }
+}
+
+/// The two steps of adding an SSH connection.
+pub(super) struct SshSheet {
+    profile: SshProfile,
+    /// The identity found at the target, once it was reached.
+    found: Option<String>,
+    probing: Option<Receiver<Result<String, String>>>,
+    error: Option<String>,
+}
+
+impl SshSheet {
+    fn new() -> Self {
+        Self {
+            profile: SshProfile::default(),
+            found: None,
+            probing: None,
+            error: None,
+        }
+    }
+
+    /// The first step, filled in with a saved connection.
+    pub(super) fn edit(profile: &SshProfile) -> Self {
+        Self {
+            profile: SshProfile {
+                identity: String::new(),
+                ..profile.clone()
+            },
+            ..Self::new()
+        }
+    }
+
+    fn probe(&mut self, ctx: &Context) {
+        match self.profile.clone().target() {
+            Ok(profile) => {
+                let (send, receive) = mpsc::channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = send.send(crate::ssh::identify(&profile));
+                    ctx.request_repaint();
+                });
+                self.probing = Some(receive);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn collect(&mut self) {
+        let Some(probing) = &self.probing else {
+            return;
+        };
+        let result = match probing.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("The SSH check ended early.".into()),
+        };
+        self.probing = None;
+        match result {
+            Ok(identity) => self.found = Some(identity),
+            Err(error) => self.error = Some(error),
+        }
+    }
 }
 
 impl DaemonPane {
-    pub(super) fn current_daemon(&self, ui: &mut Ui, status: Option<&api::Status>) {
-        Frame::new()
-            .fill(SURFACE)
-            .corner_radius(6)
-            .inner_margin(Margin::symmetric(9, 2))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let target = self
-                    .remote
-                    .clone()
-                    .unwrap_or_else(|| self.paths.dir.display().to_string());
-                let target_label = literal(&target, false);
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self.remote.is_none()
-                            && Icon::Copy
-                                .button(
-                                    ui,
-                                    Id::unique("copy-current-directory"),
-                                    "Copy active directory",
-                                    true,
-                                    false,
-                                )
-                                .clicked()
-                        {
-                            ui.ctx().copy_text(target);
-                        }
-                        if let Some(status) = status {
-                            ui.label(
-                                RichText::new(theme::short(&status.identity))
-                                    .small()
-                                    .monospace(),
-                            )
-                            .on_hover_text(&status.identity);
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.label(RichText::new("Current").small().color(MUTED));
-                            ui.add(
-                                egui::Label::new(RichText::new(&target_label).small()).truncate(),
-                            )
-                            .on_hover_text(target_label);
-                        });
-                    });
-                });
-            });
-    }
-
-    pub(super) fn daemon_targets(
+    /// The button that names the daemon, and its menu. Returns the daemon
+    /// chosen.
+    pub(super) fn picker(
         &mut self,
         ui: &mut Ui,
+        status: Option<&api::Status>,
         choices: &Choices<'_>,
     ) -> Option<PaneAction> {
-        if choices.connecting {
-            ui.label(caption("Connecting over SSH…"));
-        } else if choices.pending_write {
-            ui.label(caption(
-                "Wait for the current action to finish before switching.",
-            ));
-        }
         if let Some(error) = self.discovery.collect() {
             self.connection_error(&format!(
                 "Could not read the local daemon registry: {error}"
             ));
         }
-        ui.add_enabled_ui(
-            !choices.pending_write && !choices.connecting && self.busy.is_none(),
-            |ui| match self.tab {
-                Tab::LocalDaemons => self
-                    .choose_directory(ui)
-                    .or_else(|| self.local_choices(ui, choices.alternatives)),
-                Tab::Ssh => self.ssh_choices(ui, choices.ssh),
-                _ => unreachable!("only the daemon target sections use this view"),
-            },
-        )
-        .inner
+        let presence = Presence::of(status.is_some(), self.remote.is_some(), choices.connecting);
+        let location = if self.remote.is_some() {
+            SSH
+        } else {
+            THIS_COMPUTER
+        };
+        let id = Id::unique(PICKER);
+        let open = egui::Popup::is_id_open(ui.ctx(), id.with("popup"));
+        let free = !choices.pending_write && !choices.connecting && self.busy.is_none();
+        let response = look::picker(ui, id, presence.health(), &self.name(), location, open);
+        let chosen = egui::Popup::menu(&response)
+            .show(|ui| {
+                ui.set_min_width(300.0);
+                ui.add_enabled_ui(free, |ui| self.menu(ui, status, choices))
+                    .inner
+            })
+            .and_then(|menu| menu.inner);
+        if !free && response.hovered() {
+            response.on_hover_text(if choices.connecting {
+                "Connecting over SSH…"
+            } else {
+                "Wait for the current action to finish before switching."
+            });
+        }
+        chosen
     }
 
-    fn local_choices(&mut self, ui: &mut Ui, alternatives: &[PathBuf]) -> Option<PaneAction> {
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            label(ui, "Local daemon targets");
-            if ui
-                .add_enabled(
-                    self.discovery.waiting.is_none(),
-                    egui::Button::new("Refresh"),
-                )
-                .clicked()
-            {
-                self.discovery.refresh(ui.ctx());
+    fn menu(
+        &mut self,
+        ui: &mut Ui,
+        status: Option<&api::Status>,
+        choices: &Choices<'_>,
+    ) -> Option<PaneAction> {
+        let mut chosen = None;
+        // The two lists share what the window leaves beside the menu's
+        // headings and actions.
+        let list = ((ui.ctx().content_rect().height() - 300.0) / 2.0).clamp(80.0, MENU_LIST);
+        ui.label(caption(THIS_COMPUTER));
+        if self.remote.is_none() {
+            let detail = if status.is_some() {
+                "Running · attached"
+            } else {
+                "Stopped · attached"
+            };
+            let health = if status.is_some() {
+                Health::Good
+            } else {
+                Health::Off
+            };
+            if look::menu_row(ui, health, &self.name(), detail, true) {
+                ui.close();
             }
-        });
-
-        let mut running: Vec<_> = self
-            .discovery
-            .running
-            .iter()
-            .filter(|daemon| self.remote.is_some() || daemon.directory != self.paths.dir)
-            .collect();
+        }
+        // Running daemons first, in the order of recent use, then recent
+        // state folders whose daemon does not answer.
+        let mut local: Vec<PathBuf> = Vec::new();
+        let mut running: Vec<_> = self.discovery.running.iter().collect();
         running.sort_by_key(|daemon| {
-            alternatives
+            choices
+                .alternatives
                 .iter()
                 .position(|path| *path == daemon.directory)
                 .unwrap_or(usize::MAX)
         });
-        let mut targets: Vec<_> = running
-            .iter()
-            .map(|daemon| (&daemon.directory, theme::short(&daemon.identity)))
-            .collect();
-        let recent = alternatives.iter().filter(|path| {
-            !self
-                .discovery
-                .running
-                .iter()
-                .any(|daemon| daemon.directory == **path)
-        });
-        targets.extend(recent.map(|directory| (directory, "Recent")));
-        if targets.is_empty() {
-            ui.label(caption(if self.discovery.waiting.is_some() {
-                "Checking local daemons…"
-            } else {
-                "No other registered daemon is running."
-            }));
-            return None;
+        local.extend(running.iter().map(|daemon| daemon.directory.clone()));
+        local.extend(choices.alternatives.iter().cloned());
+        let mut seen = Vec::new();
+        let mut rows = Vec::new();
+        for directory in local {
+            if seen.contains(&directory) || self.remote.is_none() && directory == self.paths.dir {
+                continue;
+            }
+            let name = local_name(&directory, choices.home);
+            let (health, detail) = match self.discovery.running(&directory) {
+                Some(daemon) => (
+                    Health::Good,
+                    format!("Running · {}", theme::short(&daemon.identity)),
+                ),
+                None => (Health::Off, "Not running".to_owned()),
+            };
+            seen.push(directory.clone());
+            rows.push((directory, health, name, detail));
         }
-        let rows: Vec<_> = targets
-            .iter()
-            .map(|(directory, detail)| {
-                (
-                    literal(&directory.to_string_lossy(), false),
-                    literal(detail, false),
-                )
-            })
-            .collect();
-        target_table(
-            ui,
-            "local-targets",
-            ["State directory", "Identity / status"],
-            &rows,
-        )
-        .map(|index| PaneAction::Switch(targets[index].0.clone()))
-    }
-
-    fn choose_directory(&mut self, ui: &mut Ui) -> Option<PaneAction> {
-        let chosen = ui
-            .horizontal(|ui| {
-                label(ui, "State directory");
-                #[cfg(feature = "native")]
-                if ui.button("Choose folder…").clicked() {
-                    return rfd::FileDialog::new().pick_folder().map(PaneAction::Switch);
-                }
-                None
-            })
-            .inner;
-        chosen.or_else(|| {
-            ui.horizontal(|ui| {
-                let input_width = (ui.available_width() - 96.0).max(72.0);
-                let field = ui.add(
-                    TextEdit::singleline(&mut self.directory)
-                        .id(Id::unique("daemon-state-directory"))
-                        .desired_width(input_width)
-                        .hint_text("Path to an AiRC state directory"),
-                );
-                let enter =
-                    field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                let connect =
-                    ui.add_enabled(!self.directory.trim().is_empty(), theme::primary("Connect"));
-                if connect.clicked() || connect.enabled() && enter {
-                    let path = Path::new(self.directory.trim());
-                    let expanded = path
-                        .strip_prefix("~")
-                        .ok()
-                        .and_then(|suffix| std::env::home_dir().map(|home| home.join(suffix)));
-                    return Some(PaneAction::Switch(
-                        expanded.unwrap_or_else(|| path.to_owned()),
-                    ));
-                }
-                None
-            })
-            .inner
-        })
-    }
-
-    fn ssh_choices(&mut self, ui: &mut Ui, profiles: &[SshProfile]) -> Option<PaneAction> {
-        if self.ssh_form.is_none() {
-            ui.horizontal(|ui| {
-                label(ui, "Saved SSH connections");
-                if ui.button("Add SSH connection…").clicked() {
-                    self.ssh_form = Some(SshProfile::default());
-                }
-            });
-        }
-        if let Some(form) = &mut self.ssh_form {
-            label(ui, "SSH connection");
-            ui.columns(2, |columns| {
-                ssh_field(&mut columns[0], "Connection name", &mut form.name);
-                ssh_field(
-                    &mut columns[1],
-                    "SSH host alias or user@host",
-                    &mut form.host,
-                );
-            });
-            ui.columns(2, |columns| {
-                ssh_field(&mut columns[0], "Remote daemon socket", &mut form.socket);
-                ssh_field(
-                    &mut columns[1],
-                    "Expected AiRC identity key",
-                    &mut form.identity,
-                );
-            });
-            let connect = ui
-                .horizontal(|ui| {
-                    let connect = ui.add(theme::primary("Connect over SSH")).clicked();
-                    if ui.button("Cancel").clicked() {
-                        self.ssh_form = None;
+        // Many daemons scroll; the menu's actions stay in view.
+        egui::ScrollArea::vertical()
+            .id_salt("daemon-menu-local")
+            .max_height(list)
+            .show(ui, |ui| {
+                for (directory, health, name, detail) in &rows {
+                    if look::menu_row(ui, *health, name, detail, false) {
+                        ui.close();
+                        chosen = Some(PaneAction::Switch(directory.clone()));
                     }
-                    connect
+                }
+            });
+        if self.discovery.waiting.is_some() {
+            ui.label(caption("Checking local daemons…"));
+        }
+        if cfg!(unix) {
+            ui.add_space(4.0);
+            ui.label(caption(SSH));
+            if choices.ssh.is_empty() {
+                ui.label(caption("No saved SSH connections."));
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("daemon-menu-ssh")
+                .max_height(list)
+                .show(ui, |ui| {
+                    for profile in choices.ssh {
+                        let current = self
+                            .remote
+                            .as_ref()
+                            .is_some_and(|remote| remote.name == profile.name);
+                        let (health, state) = match (current, status.is_some()) {
+                            (true, true) => (Health::Good, "attached"),
+                            (true, false) => (Health::Failed, "unreachable"),
+                            (false, _) => (Health::Off, "not connected"),
+                        };
+                        let detail = format!("{} · {state}", profile.host);
+                        if look::menu_row(ui, health, &profile.name, &detail, current) {
+                            ui.close();
+                            if !current || status.is_none() {
+                                chosen = Some(PaneAction::ConnectSsh(profile.clone()));
+                            }
+                        }
+                    }
+                });
+        }
+        ui.separator();
+        if ui.button("Open state folder…").clicked() {
+            ui.close();
+            self.sheet = Some(Sheet::Folder(String::new()));
+        }
+        if cfg!(unix) && ui.button("Add SSH connection…").clicked() {
+            ui.close();
+            self.sheet = Some(Sheet::Ssh(SshSheet::new()));
+        }
+        if ui
+            .add_enabled(
+                self.discovery.waiting.is_none(),
+                egui::Button::new("Refresh list"),
+            )
+            .clicked()
+        {
+            self.discovery.refresh(ui.ctx());
+        }
+        chosen
+    }
+
+    pub(super) fn folder_sheet(
+        &mut self,
+        ctx: &Context,
+        mut path: String,
+    ) -> (Option<Sheet>, Option<Leave>) {
+        let mut decided = None;
+        let modal = super::sheet(ctx, "daemon-open-folder", |ui| {
+            look::heading(ui, "Open a state folder");
+            ui.label(
+                RichText::new("Attach the app to the daemon whose state lives in this folder.")
+                    .color(TEXT),
+            );
+            let label = ui.label(caption("State folder"));
+            let enter = ui
+                .horizontal(|ui| {
+                    let field = ui
+                        .add(
+                            TextEdit::singleline(&mut path)
+                                .id(Id::unique("daemon-state-directory"))
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width((ui.available_width() - 90.0).max(72.0))
+                                .hint_text("Path to an AiRC state directory"),
+                        )
+                        .labelled_by(label.id);
+                    #[cfg(feature = "native")]
+                    if ui.button("Choose…").clicked()
+                        && let Some(folder) = rfd::FileDialog::new().pick_folder()
+                    {
+                        path = folder.display().to_string();
+                    }
+                    field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
                 })
                 .inner;
-            return if connect {
-                self.ssh_form.clone().map(PaneAction::ConnectSsh)
-            } else {
-                None
-            };
-        }
-        if profiles.is_empty() {
-            ui.label(caption("Add a remote daemon using a trusted SSH host."));
-            return None;
-        }
-        let rows: Vec<_> = profiles
-            .iter()
-            .map(|profile| (literal(&profile.name, false), literal(&profile.host, false)))
-            .collect();
-        target_table(ui, "ssh-targets", ["Connection", "Host"], &rows)
-            .map(|index| PaneAction::ConnectSsh(profiles[index].clone()))
-    }
-}
-
-fn ssh_field(ui: &mut Ui, title: &str, value: &mut String) {
-    label(ui, title);
-    ui.add(TextEdit::singleline(value).desired_width(ui.available_width()));
-}
-
-fn target_table(
-    ui: &mut Ui,
-    id: &str,
-    headers: [&str; 2],
-    rows: &[(String, String)],
-) -> Option<usize> {
-    let width = ui.available_width() - 10.0;
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let row_height = (font.size + 13.0).max(28.0);
-    table_row(ui, headers, width, row_height, &font, false);
-    let height = ui.available_height();
-    ui.style_mut().spacing.scroll = egui::style::ScrollStyle {
-        dormant_handle_opacity: 0.55,
-        ..egui::style::ScrollStyle::solid()
-    };
-    ScrollArea::vertical()
-        .id_salt(id)
-        .max_height(height)
-        .auto_shrink([false, true])
-        .show_rows(ui, row_height, rows.len(), |ui, visible| {
-            let mut picked = None;
-            for index in visible {
-                let (title, detail) = &rows[index];
-                if table_row(ui, [title, detail], width, row_height, &font, true) {
-                    picked = Some(index);
+            let chosen = expand(path.trim());
+            let found =
+                !path.trim().is_empty() && airc_daemon::state::Paths::at(&chosen).keys().is_file();
+            if !path.trim().is_empty() {
+                if found {
+                    let name = local_name(&chosen, &self.home);
+                    let text = if self.discovery.running(&chosen).is_some() {
+                        format!("Found {name}, running.")
+                    } else {
+                        format!("Found {name}, stopped. Start it from Status after you attach.")
+                    };
+                    look::banner(ui, Tone::Info, |ui| {
+                        ui.label(RichText::new(literal(&text, false)).color(TEXT));
+                    });
+                } else {
+                    ui.label(RichText::new("This folder holds no AiRC identity.").color(ERROR));
                 }
             }
-            picked
-        })
-        .inner
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let attach = ui.add_enabled(found, theme::primary("Attach"));
+                    if attach.clicked() || found && enter {
+                        decided = Some(Some(chosen.clone()));
+                    }
+                    if ui.button("Cancel").clicked() {
+                        decided = Some(None);
+                    }
+                });
+            });
+        });
+        match decided {
+            Some(Some(directory)) => (None, Some(Leave::Act(PaneAction::Switch(directory)))),
+            Some(None) => (None, None),
+            None if modal.should_close() => (None, None),
+            None => (Some(Sheet::Folder(path)), None),
+        }
+    }
+
+    pub(super) fn ssh_sheet(
+        &mut self,
+        ctx: &Context,
+        mut form: SshSheet,
+        choices: &Choices<'_>,
+    ) -> (Option<Sheet>, Option<Leave>) {
+        form.collect();
+        let mut close = false;
+        let mut connect = None;
+        let modal = super::sheet(ctx, "daemon-ssh", |ui| match form.found.clone() {
+            None => {
+                ui.label(caption("Step 1 of 2"));
+                look::heading(ui, "Add SSH connection");
+                let probing = form.probing.is_some();
+                ui.add_enabled_ui(!probing, |ui| {
+                    field(ui, "Name", &mut form.profile.name, None, false);
+                    field(
+                        ui,
+                        "SSH host alias or user@host",
+                        &mut form.profile.host,
+                        Some("Uses your SSH config, its trusted host keys, and your agent."),
+                        true,
+                    );
+                    field(
+                        ui,
+                        "Remote daemon socket",
+                        &mut form.profile.socket,
+                        Some(
+                            "The absolute path of daemon.sock in the remote state folder, \
+                             such as /home/you/.local/state/airc/daemon.sock.",
+                        ),
+                        true,
+                    );
+                });
+                if let Some(error) = &form.error {
+                    ui.label(RichText::new(literal(error, true)).color(ERROR));
+                }
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(!probing, theme::primary("Continue"))
+                            .clicked()
+                        {
+                            form.probe(ui.ctx());
+                        }
+                        if probing {
+                            ui.spinner();
+                            ui.label(caption(format!(
+                                "Reaching {}…",
+                                literal(&form.profile.host, false)
+                            )));
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            }
+            Some(identity) => {
+                ui.label(caption("Step 2 of 2"));
+                look::heading(
+                    ui,
+                    &format!(
+                        "Confirm {}'s identity",
+                        literal(form.profile.name.trim(), false)
+                    ),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "AiRC reached {} and found this daemon. Compare its identity with \
+                         Identity on that daemon's Status before you connect.",
+                        literal(form.profile.host.trim(), false)
+                    ))
+                    .color(TEXT),
+                );
+                look::card(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new(grouped(&literal(&identity, false)))
+                                .monospace()
+                                .size(14.0)
+                                .color(TEXT),
+                        );
+                    });
+                });
+                ui.label(caption(
+                    "AiRC saves this identity and refuses to connect if the daemon at this \
+                     address ever has another one.",
+                ));
+                let busy = choices.pending_write || choices.connecting;
+                ui.horizontal(|ui| {
+                    if ui.button("Back").clicked() {
+                        form.found = None;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(!busy, theme::primary("Connect over SSH"))
+                            .clicked()
+                        {
+                            connect = Some(SshProfile {
+                                identity: identity.clone(),
+                                ..form.profile.clone()
+                            });
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            }
+        });
+        if let Some(profile) = connect {
+            return (None, Some(Leave::Act(PaneAction::ConnectSsh(profile))));
+        }
+        if close || modal.should_close() && form.probing.is_none() {
+            return (None, None);
+        }
+        (Some(Sheet::Ssh(form)), None)
+    }
 }
 
-fn table_row(
-    ui: &mut Ui,
-    [title, detail]: [&str; 2],
-    width: f32,
-    height: f32,
-    font: &FontId,
-    selectable: bool,
-) -> bool {
-    let leading = width * 0.72;
-    let sense = if selectable {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
-    let color = if selectable { TEXT } else { MUTED };
-    if selectable && (response.hovered() || response.has_focus()) {
-        ui.painter().rect_filled(rect, 5.0, HOVER);
-    }
-    for (text, x, width) in [
-        (title, rect.left() + 8.0, leading - 16.0),
-        (detail, rect.left() + leading, width - leading - 8.0),
-    ] {
-        let galley = theme::single_line(ui, text, font.clone(), color, width.max(0.0));
-        let position = pos2(x, rect.center().y - galley.size().y * 0.5);
-        ui.painter().galley(position, galley, color);
-    }
-    if selectable {
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), title));
-        response
-            .on_hover_text(format!("{title} · {detail}"))
-            .clicked()
-    } else {
-        ui.painter().hline(
-            rect.x_range(),
-            rect.bottom(),
-            egui::Stroke::new(1.0, BORDER),
+fn field(ui: &mut Ui, title: &str, value: &mut String, hint: Option<&str>, mono: bool) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let label = ui.label(RichText::new(title).small().color(MUTED));
+        let mut edit = TextEdit::singleline(value).desired_width(f32::INFINITY);
+        if mono {
+            edit = edit.font(egui::TextStyle::Monospace);
+        }
+        ui.add(edit).labelled_by(label.id);
+        if let Some(hint) = hint {
+            ui.label(caption(hint));
+        }
+    });
+}
+
+/// A path as typed, with a leading `~` for the home folder.
+fn expand(path: &str) -> PathBuf {
+    let path = Path::new(path);
+    path.strip_prefix("~")
+        .ok()
+        .and_then(|suffix| std::env::home_dir().map(|home| home.join(suffix)))
+        .unwrap_or_else(|| path.to_owned())
+}
+
+/// A key in groups of four characters, so that two can be compared aloud.
+fn grouped(key: &str) -> String {
+    let chars: Vec<char> = key.chars().collect();
+    chars
+        .chunks(4)
+        .map(|chunk| chunk.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .chunks(8)
+        .map(|line| line.join(" "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_is_shown_in_groups_of_four() {
+        assert_eq!(grouped("4f2a9c1e77bd"), "4f2a 9c1e 77bd");
+        assert_eq!(
+            grouped(&"a".repeat(36)),
+            format!("{}\naaaa", ["aaaa"; 8].join(" "))
         );
-        false
+        assert_eq!(expand("/srv/airc"), PathBuf::from("/srv/airc"));
     }
 }

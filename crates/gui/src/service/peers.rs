@@ -1,19 +1,20 @@
-//! Live peer connections and address exchange for pairing.
+//! The Peers section: the selected daemon's saved and connected peers, and
+//! the exchange of pairing addresses.
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use airc_daemon::{api, settings::Daemon, text};
+use airc_daemon::{api, text};
 use airc_net::iroh::PeerAddr;
-use egui::{Context, Frame, Id, Margin, RichText, ScrollArea, TextEdit, Ui};
+use egui::{Context, Id, RichText, TextEdit, Ui};
 use serde::Deserialize;
 
 use crate::daemon::Endpoint;
 use crate::icons::Icon;
-use crate::profile::label;
-use crate::theme::{self, caption, literal};
+use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
 
-use super::{Choices, DaemonPane, Failure, Network, PaneAction, RelayChoice};
+use super::look::{self, Health};
+use super::{Choices, DaemonPane, Failure, PaneAction};
 
 const REFRESH: Duration = Duration::from_secs(2);
 
@@ -30,7 +31,7 @@ pub(super) struct Inventory {
 }
 
 impl Inventory {
-    fn refresh(&mut self, ctx: &Context, endpoint: &Endpoint) {
+    pub(super) fn refresh(&mut self, ctx: &Context, endpoint: &Endpoint) {
         if let Some(waiting) = &self.waiting {
             match waiting.try_recv() {
                 Ok(result) => self.result = Some(result),
@@ -62,15 +63,28 @@ impl Inventory {
             ctx.request_repaint();
         });
     }
+
+    /// How many peers the daemon keeps, once it has said.
+    pub(super) fn saved(&self) -> Option<usize> {
+        match &self.result {
+            Some(Ok(list)) => Some(list.peers.len()),
+            _ => None,
+        }
+    }
 }
 
-fn direct_address(token: &str) -> Option<PeerAddr> {
-    let mut address = text::parse_peer_addr(token.trim())?;
+/// A pairing address reduced to its direct routes, or why it is none.
+fn direct_address(token: &str) -> Result<PeerAddr, &'static str> {
+    let mut address = text::parse_peer_addr(token.trim())
+        .ok_or("This is not a pairing address. Copy the address from Peers on the other daemon.")?;
     if address.direct.is_empty() {
-        return None;
+        return Err(
+            "This pairing address has no direct route. Copy it again from a daemon that \
+             listens on LAN or VPN.",
+        );
     }
     address.relays.clear();
-    Some(address)
+    Ok(address)
 }
 
 impl DaemonPane {
@@ -81,58 +95,43 @@ impl DaemonPane {
         choices: &Choices<'_>,
     ) -> Option<PaneAction> {
         let editable = !choices.pending_write && !choices.connecting && self.busy.is_none();
-        if self.pairing_peer {
-            if ui
-                .add_enabled(editable, egui::Button::new("Back to peers"))
-                .clicked()
-            {
-                self.pairing_peer = false;
-                self.notice = None;
-                self.error = None;
-                return None;
-            }
-            return ui
-                .add_enabled_ui(editable, |ui| self.direct_pairing(ui, status))
-                .inner;
-        }
-        if status.is_some() {
-            self.peers.refresh(ui.ctx(), &choices.endpoint);
-        } else {
-            self.peers = Inventory::default();
+        if self.adding_peer {
+            ui.add_enabled_ui(editable, |ui| self.pairing(ui, status));
+            return None;
         }
         ui.horizontal(|ui| {
-            label(ui, "Peer connections");
-            if let Some(Ok(list)) = &self.peers.result {
-                let count = list.peers.iter().filter(|peer| peer.connected).count();
-                ui.label(caption(format!("{count} connected")));
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add_enabled(editable && status.is_some(), theme::primary("Add peer…"))
                     .clicked()
                 {
-                    self.pairing_peer = true;
+                    self.adding_peer = true;
                     self.notice = None;
                     self.error = None;
                 }
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    look::heading(ui, "Peers");
+                    if let Some(Ok(list)) = &self.peers.result {
+                        let connected = list.peers.iter().filter(|peer| peer.connected).count();
+                        ui.label(caption(format!(
+                            "{} saved · {connected} connected",
+                            list.peers.len()
+                        )));
+                    }
+                });
             });
         });
-        if status.is_some_and(|status| status.release.is_none()) {
-            ui.label(caption(
-                "Update the selected daemon for build and protocol reporting.",
-            ));
-        }
-        ScrollArea::vertical()
-            .id_salt("peer-connections")
-            .max_height(ui.available_height())
-            .auto_shrink([false, true])
-            .show(ui, |ui| self.peer_inventory(ui, status));
+        self.peer_inventory(ui, status);
+        ui.label(caption(
+            "Peers stay saved while offline. Sync resumes when both daemons are reachable.",
+        ));
         None
     }
 
     fn peer_inventory(&self, ui: &mut Ui, status: Option<&api::Status>) {
         let Some(status) = status else {
-            ui.label(caption("Connect to a daemon to see its peers."));
+            ui.label(caption("Start or reach the daemon to see its peers."));
             return;
         };
         let Some(Ok(rows)) = &self.peers.result else {
@@ -170,7 +169,11 @@ impl DaemonPane {
             }
         }
         if peers.is_empty() {
-            ui.label(caption("No peers yet."));
+            look::card(ui, |ui| {
+                ui.label(caption(
+                    "No peers yet. Add the pairing address of another daemon to start syncing.",
+                ));
+            });
             return;
         }
         peers.sort_by(|left, right| {
@@ -180,159 +183,157 @@ impl DaemonPane {
                 .then_with(|| right.connected.cmp(&left.connected))
                 .then_with(|| left.peer.cmp(&right.peer))
         });
-        Frame::new()
-            .fill(theme::TOOLBAR)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(8)
-            .inner_margin(Margin::symmetric(12, 8))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                for (index, peer) in peers.iter().enumerate() {
-                    if index > 0 {
-                        ui.separator();
-                    }
-                    peer_row(ui, peer);
+        look::card(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            for (index, peer) in peers.iter().enumerate() {
+                if index > 0 {
+                    ui.separator();
                 }
-            });
-    }
-
-    fn direct_pairing(&mut self, ui: &mut Ui, status: Option<&api::Status>) -> Option<PaneAction> {
-        label(ui, "Pair over LAN or VPN");
-        ui.label(caption(
-            "On either daemon, add the other’s address to start syncing.",
-        ));
-        Frame::new()
-            .fill(theme::TOOLBAR)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(8)
-            .inner_margin(Margin::symmetric(12, 9))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 16.0;
-                ui.columns(2, |columns| {
-                    self.share_address(&mut columns[0], status);
-                    self.add_peer(&mut columns[1], status)
-                })
-            })
-            .inner
-    }
-
-    fn share_address(&mut self, ui: &mut Ui, status: Option<&api::Status>) {
-        label(ui, "This daemon’s address");
-        let own = status.and_then(|status| direct_address(&status.addr));
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(own.is_some(), egui::Button::new("Copy address"))
-                .on_disabled_hover_text("This daemon has not published a direct address.")
-                .clicked()
-                && let Some(address) = own
-            {
-                ui.ctx().copy_text(text::peer_addr(&address));
-                self.notice = Some("Direct address copied.".into());
-                self.error = None;
+                peer_row(ui, peer);
             }
         });
     }
 
-    fn add_peer(&mut self, ui: &mut Ui, status: Option<&api::Status>) -> Option<PaneAction> {
-        ui.add_enabled_ui(status.is_some(), |ui| {
-            let address_label = ui.label(RichText::new("Other daemon’s address").strong());
-            ui.horizontal(|ui| {
-                let field = ui
-                    .add(
-                        TextEdit::singleline(&mut self.peer_address)
-                            .id(Id::unique("direct-peer-address"))
-                            .hint_text("Paste peer address")
-                            .desired_width((ui.available_width() - 100.0).max(72.0)),
-                    )
-                    .labelled_by(address_label.id);
-                let has_address = !self.peer_address.trim().is_empty();
-                let add = if has_address {
-                    theme::primary("Add peer")
-                } else {
-                    egui::Button::new("Add peer")
-                };
-                let add = ui.add_enabled(has_address, add);
-                let enter =
-                    field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                if add.clicked() || add.enabled() && enter {
-                    return self.peer_request(status);
-                }
-                None
-            })
-            .inner
-        })
-        .inner
-    }
-
-    pub(super) fn relay_policy(&mut self, ui: &mut Ui) {
-        if self.remote.is_some() {
-            ui.label(caption("Change relay settings on the remote host."));
+    fn pairing(&mut self, ui: &mut Ui, status: Option<&api::Status>) {
+        if ui.link("‹ Peers").clicked() {
+            self.close_pairing();
             return;
         }
-        let direct_only = self.saved.relays == RelayChoice::None;
-        let mode = if direct_only {
-            "Direct only"
-        } else if self.saved.direct {
-            "Direct paths and relays"
-        } else {
-            "Relays only"
-        };
-        ui.horizontal(|ui| {
-            ui.label(caption("Saved mode"));
-            ui.label(RichText::new(mode).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !direct_only && ui.button("Save direct-only mode").clicked() {
-                    self.save_direct_only();
-                }
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            look::heading(ui, "Pair over LAN or VPN");
+            ui.label(caption(
+                "Add the other daemon's pairing address on either daemon. Sync starts after \
+                 the first connection.",
+            ));
+        });
+        let own = status.and_then(|status| direct_address(&status.addr).ok());
+        let problem = self.pairing_problem(status);
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.columns(2, |columns| {
+                look::card(&mut columns[0], |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.label(
+                        RichText::new("This daemon's pairing address")
+                            .small()
+                            .color(MUTED),
+                    );
+                    match &own {
+                        Some(address) => {
+                            let token = text::peer_addr(address);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(literal(&token, false))
+                                        .monospace()
+                                        .color(TEXT),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(literal(&token, false));
+                        }
+                        None => {
+                            ui.label(caption("This daemon has not published a direct address."));
+                        }
+                    }
+                    if ui
+                        .add_enabled(own.is_some(), egui::Button::new("Copy address"))
+                        .clicked()
+                        && let Some(address) = &own
+                    {
+                        ui.ctx().copy_text(text::peer_addr(address));
+                        self.notice = Some("Pairing address copied.".into());
+                        self.error = None;
+                    }
+                });
+                look::card(&mut columns[1], |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let label = ui.label(
+                        RichText::new("Other daemon's pairing address")
+                            .small()
+                            .color(MUTED),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut self.peer_address)
+                            .id(Id::unique("direct-peer-address"))
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text("Paste pairing address")
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(label.id);
+                    if let Some(problem) = problem {
+                        ui.label(RichText::new(problem).small().color(ERROR));
+                    }
+                });
             });
         });
     }
 
-    fn save_direct_only(&mut self) {
-        match Daemon::save_direct_only(&self.paths) {
-            Ok(daemon) => {
-                let saved = Network::of(&daemon);
-                if self.network.discover_lan == self.saved.discover_lan {
-                    self.network.discover_lan = saved.discover_lan;
-                }
-                if self.network.share_known_peers == self.saved.share_known_peers {
-                    self.network.share_known_peers = saved.share_known_peers;
-                }
-                if self.network.dns_discovery == self.saved.dns_discovery {
-                    self.network.dns_discovery.clone_from(&saved.dns_discovery);
-                }
-                self.network.relays = saved.relays;
-                self.network.custom.clear();
-                self.network.direct = saved.direct;
-                self.saved = saved;
-                self.error = None;
-                self.notice =
-                    Some("Direct-only mode saved. Restart the daemon to apply it.".into());
+    /// Why the pasted address cannot be added, once something is pasted.
+    fn pairing_problem(&self, status: Option<&api::Status>) -> Option<&'static str> {
+        if self.peer_address.trim().is_empty() {
+            return None;
+        }
+        match direct_address(&self.peer_address) {
+            Err(problem) => Some(problem),
+            Ok(address)
+                if status.is_some_and(|status| text::peer(&address.peer) == status.endpoint) =>
+            {
+                Some("This is this daemon's own address. Paste the other daemon's.")
             }
-            Err(error) => {
-                self.notice = None;
-                self.error = Some(Failure::new(
-                    "Could not save direct-only mode",
-                    &error.to_string(),
-                ));
-            }
+            Ok(_) => None,
         }
     }
 
-    fn peer_request(&mut self, status: Option<&api::Status>) -> Option<PaneAction> {
-        let Some(address) = direct_address(&self.peer_address) else {
-            self.peer_added(Err(
-                "Paste a peer address that includes a direct route.".into()
-            ));
-            return None;
-        };
-        if status.is_some_and(|status| text::peer(&address.peer) == status.endpoint) {
-            self.peer_added(Err("Paste the other daemon's address.".into()));
-            return None;
-        }
-        self.error = None;
+    fn close_pairing(&mut self) {
+        self.adding_peer = false;
+        self.peer_address.clear();
         self.notice = None;
-        Some(PaneAction::AddDirectPeer(text::peer_addr(&address)))
+        self.error = None;
+    }
+
+    /// The buttons under the pairing form.
+    pub(super) fn pairing_footer(
+        &mut self,
+        ui: &mut Ui,
+        status: Option<&api::Status>,
+        choices: &Choices<'_>,
+    ) -> Option<PaneAction> {
+        let editable = !choices.pending_write && !choices.connecting && self.busy.is_none();
+        let ready = status.is_some()
+            && !self.peer_address.trim().is_empty()
+            && self.pairing_problem(status).is_none();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let add = if ready {
+                theme::primary("Add peer")
+            } else {
+                egui::Button::new("Add peer")
+            };
+            let add = ui.add_enabled(editable && ready, add).clicked();
+            let enter = ready
+                && editable
+                && ui.memory(|memory| memory.has_focus(Id::unique("direct-peer-address")))
+                && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if ui
+                .add_enabled(editable, egui::Button::new("Cancel"))
+                .clicked()
+            {
+                self.close_pairing();
+                return None;
+            }
+            if choices.pending_write {
+                ui.spinner();
+            }
+            (add || enter)
+                .then(|| direct_address(&self.peer_address).ok())
+                .flatten()
+                .map(|address| {
+                    self.error = None;
+                    self.notice = None;
+                    PaneAction::AddDirectPeer(text::peer_addr(&address))
+                })
+        })
+        .inner
     }
 
     /// Shows whether the connected daemon saved the peer address.
@@ -340,14 +341,12 @@ impl DaemonPane {
         match result {
             Ok(()) => {
                 self.peers.next = None;
-                self.peer_address.clear();
-                self.pairing_peer = false;
-                self.error = None;
-                self.notice = Some("Direct peer added.".into());
+                self.close_pairing();
+                self.notice = Some("Peer added. Sync starts after the first connection.".into());
             }
             Err(error) => {
                 self.notice = None;
-                self.error = Some(Failure::new("Could not add direct peer", &error));
+                self.error = Some(Failure::new("Could not add the peer", &error));
             }
         }
     }
@@ -355,13 +354,24 @@ impl DaemonPane {
 
 fn peer_row(ui: &mut Ui, peer: &api::Peer) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(theme::short(&peer.peer)).strong().monospace())
-            .on_hover_text(literal(&peer.peer, false));
+        let health = if peer.connected {
+            Health::Good
+        } else {
+            Health::Off
+        };
+        look::dot(ui, health);
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(theme::short(&peer.peer))
+                .monospace()
+                .color(TEXT),
+        )
+        .on_hover_text(literal(&peer.peer, false));
         if Icon::Copy
             .button(
                 ui,
                 Id::unique(("copy-peer", &peer.peer)),
-                "Copy endpoint ID",
+                "Copy daemon ID",
                 true,
                 false,
             )
@@ -369,19 +379,18 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer) {
         {
             ui.ctx().copy_text(peer.peer.clone());
         }
-        if let Some(addr) = peer.addr.as_deref().and_then(text::parse_peer_addr)
-            && let Some(route) = addr.direct.first()
-        {
-            ui.label(caption(route.to_string()))
-                .on_hover_text("Saved direct address");
-        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let (state, color) = if peer.connected {
-                ("Connected", theme::ACCENT)
+            if peer.connected {
+                look::tag(ui, "Connected", Health::Good);
             } else {
-                ("Offline", theme::MUTED)
-            };
-            ui.label(RichText::new(state).small().color(color));
+                look::tag(ui, "Offline", Health::Off);
+            }
+            if let Some(addr) = peer.addr.as_deref().and_then(text::parse_peer_addr)
+                && let Some(route) = addr.direct.first()
+            {
+                ui.label(caption(route.to_string()))
+                    .on_hover_text("Saved direct address");
+            }
         });
     });
     let version = match &peer.release {
@@ -396,7 +405,10 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer) {
             |sync| format!("Sync {sync} observed  ·  AiRC release not reported"),
         ),
     };
-    ui.label(caption(version));
+    ui.horizontal(|ui| {
+        ui.add_space(17.0);
+        ui.label(caption(version));
+    });
     for notice in &peer.version_notices {
         let action = if notice.version > notice.supported {
             "Update this daemon"
@@ -407,10 +419,13 @@ fn peer_row(ui: &mut Ui, peer: &api::Peer) {
             api::VersionLayer::Sync => "Sync",
             api::VersionLayer::Envelope => "Envelope",
         };
-        ui.label(RichText::new(action).strong().color(theme::WARNING));
-        ui.label(caption(format!(
-            "{layer} {} on peer · {} supported here",
-            notice.version, notice.supported
-        )));
+        ui.horizontal(|ui| {
+            ui.add_space(17.0);
+            ui.label(RichText::new(action).strong().color(theme::WARNING));
+            ui.label(caption(format!(
+                "{layer} {} on peer · {} supported here",
+                notice.version, notice.supported
+            )));
+        });
     }
 }

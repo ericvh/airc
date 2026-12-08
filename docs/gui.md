@@ -5,9 +5,12 @@ A step-by-step setup with screenshots is in [setup.md](setup.md).
 Run `cargo run -p airc-gui -- --state-dir DIR` with an initialized, running
 daemon built from the same revision. Without `--state-dir`, the GUI uses the daemon's
 [normal state directory](daemon.md). It retries the local socket automatically.
-The toolbar's status button reads **Connected** or **Offline**. It opens the
-[daemon window](#daemon-window) and retries the socket. **Peers** lists network
-endpoints. **Local daemons** and **SSH** switch the workspace to another daemon.
+The toolbar's status button names the attached daemon, where it runs
+(**This Mac** or **SSH**), and its state: **Connected**, **Connecting…**,
+**Stopped** for a local daemon that does not answer, or **Unreachable** for
+an SSH daemon that does not. It opens the [daemon window](#daemon-window)
+and retries the socket. The daemon menu in that window's header switches
+the workspace to another daemon.
 On macOS the window has no title bar: its controls sit at the toolbar's left
 edge, and dragging or double-clicking the empty toolbar moves or zooms the
 window.
@@ -436,49 +439,67 @@ across sections. Long lists and settings scroll inside the window.
   `airc` beside the client's executable, else `~/.local/bin/airc`, else the
   first on `$PATH`, `~/.cargo/bin`, `/opt/homebrew/bin`, and
   `/usr/local/bin`.
-- **Peers** shows the active daemon's connected and saved endpoints. Recent
-  update warnings appear first, including warnings from endpoints that
-  disconnected. Rows show endpoint IDs and their saved direct addresses when
-  available. The list shows advertised builds and protocol versions. For peers
-  without a release advertisement, it shows the sync version observed in
-  traffic when available. **Status** shows the selected daemon's build.
-  The **Local daemons** and **SSH** tables scroll when they outgrow their
-  space. **Local daemons** lists daemons that answer a local status check. Use **Refresh**
-  to check again. The launcher directory and recent selections are also
-  available. Enter an initialized state directory or use **Choose folder…**
-  to connect directly. [Local discovery](daemon.md#local-daemon-discovery)
-- **Add peer…** stays above the peer list and opens the pairing form. Use
-  **Copy address** on either daemon, then paste it and choose **Add peer** on
-  the other. This saves the peer's direct routes and starts syncing.
-  **Network** shows the saved routing mode and has the **Save direct-only
-  mode** shortcut, which keeps discovery settings. Apply direct-only mode on
-  both daemons by saving and restarting them. Launch options can override the
-  saved mode. For an SSH connection, manage relay settings on the remote host.
-- On macOS and Linux, **SSH** shows saved connections. **Add SSH connection…**
-  takes a name, an OpenSSH host
-  alias or `user@host`, an absolute remote `daemon.sock` path, and the complete
-  AiRC identity key shown by `airc --state-dir DIR daemon status` on the
-  remote host. Set up and verify ordinary SSH access first. AiRC uses the
-  host key already trusted by OpenSSH and batch authentication. A successful
-  connection is saved under `ssh_connections` in the launcher's `gui.yaml`.
-  Select its name again to reconnect.
+- The header names the daemon the window acts on and its state, such as
+  **Running · 1 of 4 peers connected**. Three sections act on that daemon:
+  **Status**, **Peers**, and **Network**. Each closes with **Done**; a
+  section with its own actions keeps them beside it.
+- A local daemon is named by its state directory's folder; the launcher's
+  own state directory is **Default**. An SSH daemon is named by its
+  connection.
+- The daemon menu lists the attached daemon, the local daemons that answer a
+  local status check, recent state directories, and saved SSH connections.
+  Choose one to attach to it. **Open state folder…** takes a path, or
+  **Choose…** picks a folder, and says whether the folder holds an
+  identity and whether its daemon runs before **Attach**. **Refresh list**
+  checks local daemons again. [Local discovery](daemon.md#local-daemon-discovery)
+- **Peers** shows the daemon's saved peers, how many are connected, and
+  each peer's daemon ID, saved direct address, and advertised build and
+  protocol versions. For peers without a release advertisement, it shows
+  the sync version observed in traffic when available. Recent update
+  warnings appear first, including warnings from peers that disconnected.
+- **Add peer…** opens the pairing form. Use **Copy address** on either
+  daemon, then paste the address on the other and choose **Add peer**. A
+  pasted text that is not a pairing address, has no direct route, or is
+  this daemon's own address is named under the field, and **Add peer**
+  stays off. Adding saves the peer's direct routes and starts syncing.
+- On macOS and Linux, **Add SSH connection…** in the daemon menu takes two
+  steps. The first takes a name, an OpenSSH host alias or `user@host`, and
+  the absolute path of the remote `daemon.sock`. **Continue** reaches the
+  daemon over SSH and reads its identity. The second step shows that
+  identity in groups of four characters: compare it with **Identity** on
+  the remote daemon's **Status** before **Connect over SSH**. The identity
+  is saved with the connection, and a later connection to a daemon with
+  another identity is refused. Set up and verify ordinary SSH access
+  first. AiRC uses the host key already trusted by OpenSSH and batch
+  authentication. A successful connection is saved under
+  `ssh_connections` in the launcher's `gui.yaml`.
 - SSH forwards the remote socket to a private temporary Unix socket. Each API
   connection checks the daemon's primary identity over SSH before allowing
   regular requests. A failed check leaves the current workspace selected.
   Remote workspaces use the launcher's GUI preferences and show remote daemon
-  status. Service controls and network configuration apply to local targets.
+  status. When an SSH daemon does not answer, **Status** says so and offers
+  **Retry** and **Edit connection**. Service controls and network
+  configuration apply to local targets.
 - Selecting a daemon acts as its own identity alongside its agents. Both daemons
   can keep running as the GUI switches. Unsent drafts stay in this window for
   their source connection and identity. A new GUI launch opens the original
   launch directory.
-- **Status** lists the peers connected, channels, relays, API version, state
-  directory, log, command, and endpoint key, then the state of the
-  [service](daemon.md#service-macos). **Start** runs `airc service start`,
-  **Restart** `airc service restart`, **Stop** `airc service stop`. For a
-  daemon started outside the service, **Stop** runs `airc daemon stop`, and
-  **Restart daemon** runs `airc daemon stop` and then `airc service start`:
-  the daemon comes back as a service, without the options it was started
-  with.
+- **Status** opens with the daemon's state and the
+  [service](daemon.md#service-macos), with **Restart** and **Stop…** while
+  it runs and **Start** while it is stopped. Below are the daemon's build,
+  peers, channels, relays, and API version, then its identity, daemon ID
+  (the key of its network endpoint), state directory, log, and command,
+  each with a button that copies it. A daemon that does not report its
+  build says so beside **Daemon build**.
+- **Start** runs `airc service start` and **Restart** `airc service
+  restart`. **Stop…** asks first and says what stopping halts. For a
+  daemon the service runs, **Also stop starting at login** runs `airc
+  service stop`, which also unregisters the service; without it, `airc
+  daemon stop` stops the daemon and the service starts it again at the
+  next login. For a daemon started outside the service, **Stop…** runs
+  `airc daemon stop`, and **Restart** runs `airc daemon stop` and then
+  `airc service start`: the daemon comes back as a service, without the
+  options it was started with.
 - Before the window starts, restarts, or registers a daemon it runs
   [`airc daemon check`](daemon.md#running). When the check fails, a running
   daemon is left running and the window shows why. The check does not
@@ -492,11 +513,25 @@ across sections. Long lists and settings scroll inside the window.
   are kept (the state directory, or the credential store), runs `airc init`
   with them, and then `airc service start`. Keys protected by a passphrase
   are created with the command line only.
-- **Network** edits [`daemon.yaml`](daemon.md#settings). **Traffic paths**
-  groups relays and direct IP paths. **Peer discovery** groups local
-  discovery, sharing of known peers, and the DNS discovery zone. **Save
-  changes** validates the settings before writing the file. The daemon reads
-  the file at its next start. **Restart daemon** restarts it as on **Status**.
+- **Network** edits [`daemon.yaml`](daemon.md#settings). **Routing**
+  holds the relays (**Public**, **None**, or **Custom** with one URL a
+  line) and direct paths; **Discovery** holds local-network discovery,
+  sharing of saved peer addresses, and the DNS discovery zone. A form the
+  daemon would refuse, such as no relay and no direct path, or a line that
+  is not a relay URL, is named in the form and cannot be saved. **Save
+  and restart** writes the file and restarts the daemon, or starts it when
+  it is stopped; **Save only** writes it, and the daemon reads it at its
+  next start; **Discard** returns to the file. Outside macOS the one
+  action is **Save**.
+- A setting that an option recorded in the service definition replaces is
+  shown with the option's value, cannot be edited, and says that the
+  launch command sets it.
+- After **Save only** while the daemon runs, and whenever the relays a
+  service's daemon reports differ from those it would start with, the
+  header reads **restart required** and **Network** shows **Restart now**.
+- **Done**, **Escape**, or choosing another daemon while **Network** has
+  unsaved changes asks whether to save them, discard them, or keep
+  editing.
 - Outside macOS there is no service: the window shows information, creates
   the identity, and edits the settings. The daemon is started with
   `airc daemon run`.

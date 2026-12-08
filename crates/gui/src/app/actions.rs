@@ -480,11 +480,9 @@ impl Chat {
             }
             Action::Reconnect => self.workspace_poll.invalidate(),
             action @ (Action::Daemon | Action::PeerVersions) => {
-                let remote = self
-                    .remote
-                    .as_ref()
-                    .map(|tunnel| tunnel.profile.name.as_str());
-                let mut pane = DaemonPane::new(&self.ctx, &self.paths, remote);
+                let remote = self.remote.as_ref().map(|tunnel| &tunnel.profile);
+                let mut pane =
+                    DaemonPane::new(&self.ctx, &self.paths, self.connections.home(), remote);
                 if matches!(action, Action::PeerVersions) {
                     pane.show_peers();
                 }

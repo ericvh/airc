@@ -168,7 +168,7 @@ impl Chat {
         preferences.clone().store(ctx);
         // A state directory without an identity is set up first.
         if !cfg!(test) && remote.is_none() && !paths.keys().is_file() {
-            app.daemon = Some(DaemonPane::new(ctx, &paths, None));
+            app.daemon = Some(DaemonPane::new(ctx, &paths, &paths.dir, None));
         }
         let endpoint = remote
             .as_ref()

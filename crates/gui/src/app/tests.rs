@@ -817,7 +817,7 @@ fn clicking_offline_status_retries_before_the_next_poll() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");
     let mut screen = Screen::new(&paths);
-    screen.until("Offline");
+    screen.until("Stopped");
     let deadline = Instant::now() + Duration::from_secs(5);
     while screen.chat.workspace_poll.busy {
         assert!(
@@ -942,10 +942,12 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
         daemon.directory == second.dir && daemon.identity == second_status.identity
     }));
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    screen.click("Local daemons");
+    open_daemon_menu(&mut screen);
+    screen.click("Open state folder…");
     screen.click("Path to an AiRC state directory");
     screen.input(second.dir.to_str().unwrap());
-    screen.click("Connect");
+    screen.until("Found");
+    screen.click("Attach");
 
     screen.until("Message #Second workspace");
     assert_eq!(
@@ -1009,15 +1011,9 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     );
 
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    screen.click("Local daemons");
-    let home = first.dir.display().to_string();
-    let row = screen.wait_for_label(&home, |label, _| {
-        label == home
-            || label
-                .strip_prefix(&home)
-                .is_some_and(|suffix| suffix.starts_with(" · "))
-    });
-    screen.click_at(row);
+    open_daemon_menu(&mut screen);
+    // The launcher's own state directory is the default daemon.
+    screen.click("Default");
     screen.until("Draft for the first identity");
     let settings = crate::settings::Settings::load(&first).unwrap();
     assert_eq!(
@@ -1092,6 +1088,10 @@ exit 1
         identity: local_status.identity.clone(),
         ..profile.clone()
     };
+    assert_eq!(
+        crate::ssh::identify_with(&wrong, &program),
+        Ok(remote_status.identity.clone())
+    );
     let result = crate::ssh::Tunnel::start(wrong, &program);
     assert!(matches!(result, Err(error) if error.contains("differs from the saved identity")));
     let (send, receive) = mpsc::channel();
@@ -1166,9 +1166,8 @@ exit 1
 }
 
 #[test]
-fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
+fn peers_exchange_pairing_addresses_and_network_settings_ask_before_they_are_lost() {
     use airc_daemon::settings::Daemon;
-    use airc_net::iroh::Relays;
 
     let fixture = Fixture::new(3);
     let first = fixture.state("first");
@@ -1179,8 +1178,8 @@ fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
     let show_direct_peers = |screen: &mut Screen| {
         screen.until("Connected");
         screen.click_control(Id::unique(panels::DAEMON_STATUS));
-        screen.click("Peers");
-        screen.until("Peer connections");
+        screen.click_top("Peers");
+        screen.until("Peers stay saved while offline.");
     };
     let mut sender = Screen::new(&first);
     let [width, height] = crate::settings::Window::MIN.size();
@@ -1189,7 +1188,7 @@ fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
     sender.click("Add peer…");
     sender.click("Copy address");
     let copied = sender.copied_text.clone().unwrap();
-    sender.click("Back to peers");
+    sender.click("Cancel");
     let original = airc_daemon::text::parse_peer_addr(&first_status.addr).unwrap();
     let mut address = airc_daemon::text::parse_peer_addr(&copied).unwrap();
     assert_eq!(address.peer, original.peer);
@@ -1205,10 +1204,13 @@ fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
     let initial_settings = Daemon::load(&second).unwrap();
     show_direct_peers(&mut receiver);
     receiver.click("Add peer…");
-    receiver.click("Paste peer address");
+    receiver.click("Paste pairing address");
+    receiver.input("not an address");
+    receiver.until("This is not a pairing address.");
+    receiver.key(egui::Key::A, Modifiers::COMMAND);
     receiver.input(&airc_daemon::text::peer_addr(&address));
     receiver.click("Add peer");
-    receiver.until("Direct peer added.");
+    receiver.until("Peer added.");
     let peers = second_daemon.call(&Request::PeerList).unwrap();
     assert!(
         peers["peers"]
@@ -1231,72 +1233,66 @@ fn connections_exchange_direct_peer_addresses_and_save_direct_only_mode() {
     let release = format!("AiRC {}", airc_proto::BUILD_VERSION);
     receiver.until(&release);
     sender.until(&release);
-    #[cfg(unix)]
-    {
-        let bounds = |screen: &Screen| {
-            screen
-                .ctx
-                .memory(|memory| memory.area_rect(Id::unique("daemon-window")))
-                .unwrap()
-        };
-        let before = bounds(&receiver);
-        receiver.click("SSH");
-        receiver.until("Saved SSH connections");
-        assert_eq!(bounds(&receiver), before);
-        receiver.click("Peers");
-        receiver.until(&release);
-        assert_eq!(bounds(&receiver), before);
-        let add = receiver.wait_for_label("Add peer…", |label, _| label == "Add peer…");
-        let peer = receiver.wait_for_label(&release, |label, _| label.contains(&release));
-        assert!(add.y < peer.y);
-    }
-
-    // A DNS draft stays unsaved, and edits another process saved while this
-    // window was open survive the direct-only shortcut.
+    let bounds = |screen: &Screen| {
+        screen
+            .ctx
+            .memory(|memory| memory.area_rect(Id::unique("daemon-window")))
+            .unwrap()
+    };
+    let before = bounds(&receiver);
     receiver.click("Network");
-    receiver.until("Direct paths and relays");
+    receiver.until("Running settings match saved settings.");
+    assert_eq!(bounds(&receiver), before);
+    receiver.click_top("Peers");
+    receiver.until(&release);
+    assert_eq!(bounds(&receiver), before);
+    let add = receiver.wait_for_label("Add peer…", |label, _| label == "Add peer…");
+    let peer = receiver.wait_for_label(&release, |label, _| label.contains(&release));
+    assert!(add.y < peer.y);
+
+    // A form with no route is refused before it is written.
+    receiver.click("Network");
+    receiver.click("None");
+    receiver.click("Use direct paths");
+    receiver.until("No route left. Turn on direct paths or choose a relay.");
+    receiver.until("Unsaved changes.");
+    receiver.click("Discard");
+    receiver.until("Running settings match saved settings.");
+
+    // Many custom relays fit the form, and Discard brings back what is saved.
     receiver.click("Custom");
-    receiver.click("One https:// URL per line");
+    receiver.click("https://relay.example/");
     receiver.paint(vec![egui::Event::Paste(
         (1..=24)
             .map(|index| format!("https://relay{index}.example/"))
             .collect::<Vec<_>>()
             .join("\n"),
     )]);
-    receiver.until("Traffic paths");
-    receiver.until("Peer discovery");
-    receiver.until("Save changes");
-    receiver.click("Revert");
+    receiver.until("Routing");
+    receiver.until("Discovery");
+    receiver.click("Discard");
     receiver.until("No DNS zone");
+
+    // Closing with an unsaved edit asks first; a saved edit asks for a restart.
     receiver.click("No DNS zone");
     receiver.input("draft.example");
-    let other_settings = Daemon {
-        discover_lan: true,
-        share_known_peers: true,
-        dns_discovery: Some("saved.example".into()),
-        ..initial_settings
-    };
-    other_settings.save(&second).unwrap();
-    receiver.click("Save direct-only mode");
-    receiver.until("Direct-only mode saved. Restart the daemon to apply it.");
-    receiver.wait_for_label("Direct only", |label, _| label == "Direct only");
-    let expected = Daemon {
-        relays: Relays::Disabled,
-        direct: true,
-        ..other_settings
-    };
-    assert_eq!(Daemon::load(&second).unwrap(), expected);
-
-    receiver.until("draft.example");
-    receiver.click("Save changes");
-    receiver.until("Saved. The daemon reads it at its next start.");
+    receiver.click("Done");
+    receiver.until("Save network changes?");
+    receiver.until("You changed DNS discovery zone.");
+    receiver.click("Keep editing");
+    assert!(receiver.chat.app.daemon.is_some());
+    receiver.click("Save");
+    receiver.until("Restart required.");
+    receiver.until("Running · restart required");
     assert_eq!(
         Daemon::load(&second).unwrap(),
         Daemon {
             dns_discovery: Some("draft.example".into()),
-            ..expected
+            ..initial_settings
         }
     );
+    receiver.click("Done");
+    assert!(receiver.chat.app.daemon.is_none());
 }
 
 #[test]
@@ -1339,21 +1335,30 @@ fn version_warning_opens_the_endpoint_in_peer_connections() {
 
     let mut screen = Screen::new(&paths);
     screen.click("A peer needs to update AiRC");
-    screen.until("Peer connections");
+    screen.until("Peers stay saved while offline.");
     screen.until(short(&saved.peer));
     screen.until("Peer needs an update");
     screen.until(&format!("Sync {} on peer", WIRE_VERSION - 1));
     runtime.block_on(peer.close());
 }
 
+/// Opens the menu of the daemon window once its rows stopped moving: they
+/// move when the list of local daemons arrives.
+fn open_daemon_menu(screen: &mut Screen) {
+    screen.wait_for("the list of local daemons", |screen| {
+        (!screen.chat.app.daemon.as_ref()?.listing()).then_some(())
+    });
+    screen.click_control(Id::unique(crate::service::PICKER));
+}
+
 #[cfg(unix)]
 #[test]
-fn only_the_ssh_table_scrolls_in_a_small_daemon_window() {
+fn the_daemon_menu_lists_ssh_connections_and_checks_a_new_one_first() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");
     let _daemon = fixture.start(&paths);
     crate::settings::Settings::update(&paths, |settings| {
-        settings.ssh_connections = (1..=24)
+        settings.ssh_connections = (1..=3)
             .map(|index| crate::SshProfile {
                 name: format!("SSH workstation {index:02}"),
                 host: "workstation".into(),
@@ -1367,58 +1372,18 @@ fn only_the_ssh_table_scrolls_in_a_small_daemon_window() {
     let mut screen = Screen::new(&paths);
     let [width, height] = crate::settings::Window::MIN.size();
     screen.size = egui::vec2(width, height);
-    screen.until("Connected");
+    screen.until(&format!("{} · Connected", crate::service::THIS_COMPUTER));
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
-    screen.click("SSH");
-    let body = screen.wait_for_label("SSH workstation 01", |label, _| {
-        label == "SSH workstation 01"
-    });
-    let header = screen.wait_for_label("Peers", |label, _| label == "Peers");
-    let add = screen.wait_for_label("Add SSH connection…", |label, _| {
-        label == "Add SSH connection…"
-    });
-    assert!(
-        !screen
-            .labels
-            .iter()
-            .any(|(label, _)| label == "SSH workstation 24")
-    );
-
-    for _ in 0..4 {
-        screen.paint(vec![
-            egui::Event::PointerMoved(body),
-            egui::Event::MouseWheel {
-                source: egui::MouseWheelSource::Unknown,
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -450.0),
-                phase: egui::TouchPhase::Move,
-                modifiers: Modifiers::NONE,
-            },
-        ]);
-    }
-    screen.until("SSH workstation 24");
-    let add_after = screen.wait_for_label("Add SSH connection…", |label, _| {
-        label == "Add SSH connection…"
-    });
-    assert!(
-        (add.y - add_after.y).abs() <= 1.0,
-        "the add action scrolled with the table"
-    );
-    let after = screen.wait_for_label("Peers", |label, _| label == "Peers");
-    assert!(
-        (header.y - after.y).abs() <= 1.0,
-        "the header scrolled with the table"
-    );
+    screen.until("Running · 0 of 0 peers connected");
+    open_daemon_menu(&mut screen);
+    screen.until("SSH workstation 01");
+    screen.until("workstation · not connected");
     screen.click("Add SSH connection…");
-    screen.until("Expected AiRC identity key");
-    screen.until("Connect over SSH");
-    assert!(
-        !screen
-            .labels
-            .iter()
-            .any(|(label, _)| label == "SSH workstation 24")
-    );
-    screen.click_control(Id::unique("close-daemon"));
+    screen.until("Step 1 of 2");
+    screen.click("Continue");
+    screen.until("Enter a connection name and an SSH host alias or user@host.");
+    screen.click("Cancel");
+    screen.click("Done");
     assert!(screen.chat.app.daemon.is_none());
 }
 

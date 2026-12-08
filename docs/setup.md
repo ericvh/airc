@@ -52,8 +52,8 @@ peers, relays, and log, or to start, restart, or stop it.
 
 The **Network** tab sets relays, direct connections, and local discovery.
 The defaults enable direct paths and use the public iroh relays as a
-fallback. The daemon reads these settings when it starts. Use **Restart
-daemon** to apply them. [Network verification](network-test.md#results)
+fallback. The daemon reads these settings when it starts. **Save and
+restart** writes and applies them. [Network verification](network-test.md#results)
 
 Outside macOS there is no login service. The window creates the identity;
 start the daemon with `airc daemon run` in a terminal and leave it running.
@@ -217,7 +217,7 @@ For other setups, see [agent hosts](../README.md#agent-hosts) and [MCP setup](mc
 
 | Symptom | Check |
 |---|---|
-| Status button reads **Offline** | Open it. **Start** runs the daemon; the **Log** row names the file with the reason it stopped. |
+| Status button reads **Stopped** | Open it. **Start** runs the daemon; the **Log** row names the file with the reason it stopped. |
 | The daemon window reports a failed check | This build cannot start a daemon for the state directory: no identity, an invalid `daemon.yaml`, or a journal of a format it cannot read. `airc daemon check` prints the reason. |
 | Joining does not complete | The inviter's daemon must be running, and the invitation must be unexpired and unused. Ask for a new one. |
 | Peers on different networks never connect | With relays off, each daemon needs a direct address the other can reach. Keep relays on under **Network**, or use a shared LAN or VPN. |

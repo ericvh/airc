@@ -217,6 +217,19 @@ impl Screen {
         self.click_at(position);
     }
 
+    /// Clicks the topmost of the labels that read `text`.
+    pub(super) fn click_top(&mut self, text: &str) {
+        let position = self.wait_for(text, |screen| {
+            screen
+                .labels
+                .iter()
+                .filter(|(label, _)| label == text)
+                .map(|(_, position)| *position)
+                .min_by(|a, b| a.y.total_cmp(&b.y))
+        });
+        self.click_at(position);
+    }
+
     pub(super) fn click_at(&mut self, pos: Pos2) {
         self.click_at_checked(pos, |_| {});
     }

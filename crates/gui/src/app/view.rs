@@ -157,6 +157,7 @@ impl Chat {
                     .as_ref()
                     .map(|tunnel| tunnel.endpoint.clone())
                     .unwrap_or_else(|| Endpoint::local(self.paths.clone())),
+                home: self.connections.home(),
                 alternatives: &alternatives,
                 ssh: &self.connections.ssh,
                 pending_write: pending,
@@ -404,11 +405,24 @@ impl Chat {
                 }
                 // The status button ends short of the window's edge.
                 let status = rect.with_max_x(rect.max.x - 6.0);
-                let target = self.remote.as_ref().map_or_else(
-                    || self.paths.dir.to_string_lossy().into_owned(),
-                    |tunnel| format!("{} · SSH", tunnel.profile.name),
+                let chip = match &self.remote {
+                    Some(tunnel) => panels::Chip {
+                        name: tunnel.profile.name.clone(),
+                        location: crate::service::SSH,
+                        detail: tunnel.profile.host.clone(),
+                    },
+                    None => panels::Chip {
+                        name: crate::service::local_name(&self.paths.dir, self.connections.home()),
+                        location: crate::service::THIS_COMPUTER,
+                        detail: self.paths.dir.to_string_lossy().into_owned(),
+                    },
+                };
+                let presence = crate::service::Presence::of(
+                    self.app.online,
+                    self.remote.is_some(),
+                    self.connections.connecting.is_some(),
                 );
-                if panels::status(ui, status, self.app.online, &target) {
+                if panels::status(ui, status, presence, &chip) {
                     actions.push(Action::Daemon);
                 }
             });

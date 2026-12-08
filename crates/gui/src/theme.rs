@@ -128,21 +128,6 @@ pub(crate) fn danger(ui: &mut egui::Ui, text: &str) -> egui::Response {
     )
 }
 
-/// A button of an action that interrupts something and brings it back: as
-/// [`danger`], in the colour of warnings.
-pub(crate) fn caution(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    tinted(
-        ui,
-        text,
-        WARNING,
-        [
-            ((64, 50, 33), (150, 120, 84)),
-            ((86, 67, 43), (205, 164, 115)),
-            ((104, 81, 52), (240, 192, 134)),
-        ],
-    )
-}
-
 type Rgb = (u8, u8, u8);
 
 /// A button with a fill and an outline for each of its states: at rest,

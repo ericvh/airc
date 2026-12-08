@@ -30,6 +30,11 @@ pub(super) struct Connections {
 }
 
 impl Connections {
+    /// The launcher's own state directory.
+    pub(super) fn home(&self) -> &Path {
+        &self.home.dir
+    }
+
     pub(super) fn new(home: Paths, settings: &Settings) -> Self {
         Self {
             home,

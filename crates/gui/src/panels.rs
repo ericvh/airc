@@ -9,7 +9,8 @@ use egui::{
 use crate::daemon::{Group, Stream};
 use crate::icons::Icon;
 use crate::identifiers;
-use crate::theme::{self, ACCENT, HOVER, MUTED, SELECTED, TEXT, WARNING, caption, literal, short};
+use crate::service::Presence;
+use crate::theme::{self, ACCENT, HOVER, MUTED, SELECTED, TEXT, caption, literal, short};
 
 pub(crate) const FILTER_ID: &str = "channel-filter";
 pub(crate) const CREATE_MENU: &str = "new-conversation";
@@ -710,50 +711,72 @@ pub(crate) fn centered_actions(ui: &mut Ui, primary: &str, secondary: &str) -> (
     .inner
 }
 
-pub(crate) fn status(ui: &Ui, rect: Rect, online: bool, daemon: &str) -> bool {
-    let (color, label) = if online {
-        (ACCENT, "Connected")
-    } else {
-        (WARNING, "Offline")
-    };
+/// The daemon the toolbar's status button names.
+pub(crate) struct Chip {
+    pub name: String,
+    /// This computer, or SSH.
+    pub location: &'static str,
+    /// The state directory or the SSH host, shown under the pointer.
+    pub detail: String,
+}
+
+/// The toolbar's status button: the daemon's state, name, location, and
+/// connection, right-aligned in `rect`. True when it was clicked.
+pub(crate) fn status(ui: &Ui, rect: Rect, presence: Presence, chip: &Chip) -> bool {
     let painter = ui.painter();
-    let dot = rect.right_center() - vec2(4.0, 0.0);
-    let text = painter.layout_no_wrap(label.into(), FontId::proportional(11.5), MUTED);
-    let origin = dot - vec2(text.size().x + 10.0, text.size().y / 2.0);
+    let size = 11.5;
+    let name = painter.layout_no_wrap(
+        theme::literal(&chip.name, false),
+        FontId::new(size, theme::bold_family()),
+        TEXT,
+    );
+    let state = painter.layout_no_wrap(
+        format!("{} · {}", chip.location, presence.word()),
+        FontId::proportional(size),
+        MUTED,
+    );
+    let width = 10.0 + 8.0 + 6.0 + name.size().x + 6.0 + state.size().x + 10.0;
+    let hit = Rect::from_min_max(
+        pos2(rect.right() + 5.0 - width, rect.center().y - 11.0),
+        pos2(rect.right() + 5.0, rect.center().y + 11.0),
+    );
+    let response = ui.interact(hit, Id::unique(DAEMON_STATUS), Sense::click());
+    let label = format!(
+        "Daemon {}, {}, {}. Show the daemon",
+        chip.name,
+        chip.location,
+        presence.word()
+    );
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
     let mut foreground = MUTED;
-    let clicked = {
-        let hit = Rect::from_min_max(
-            pos2(origin.x - 9.0, rect.center().y - 11.0),
-            pos2(rect.right() + 5.0, rect.center().y + 11.0),
-        );
-        let response = ui.interact(hit, Id::unique(DAEMON_STATUS), Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::labeled(
-                Role::Button,
-                true,
-                if online {
-                    "Daemon connected. Show the daemon"
-                } else {
-                    "Daemon offline. Show the daemon and retry the connection"
-                },
-            )
-        });
-        if response.hovered() || response.has_focus() {
-            painter.rect_filled(hit, 6.0, HOVER);
-            foreground = TEXT;
-        }
-        painter.rect_stroke(
-            hit,
-            6.0,
-            egui::Stroke::new(1.0_f32, theme::BORDER),
-            egui::StrokeKind::Inside,
-        );
-        response
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(theme::literal(daemon, false))
-            .clicked()
-    };
-    painter.circle_filled(dot, 3.0, color);
-    painter.galley_with_override_text_color(origin, text, foreground);
-    clicked
+    if response.hovered() || response.has_focus() {
+        painter.rect_filled(hit, 6.0, HOVER);
+        foreground = TEXT;
+    }
+    painter.rect_stroke(
+        hit,
+        6.0,
+        egui::Stroke::new(1.0_f32, theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let mut x = hit.left() + 10.0;
+    painter.circle_filled(
+        pos2(x + 3.0, hit.center().y),
+        3.0,
+        presence.health().color(),
+    );
+    x += 12.0;
+    let (name_width, name_height) = (name.size().x, name.size().y);
+    painter.galley(pos2(x, hit.center().y - name_height / 2.0), name, TEXT);
+    x += name_width + 6.0;
+    let state_height = state.size().y;
+    painter.galley_with_override_text_color(
+        pos2(x, hit.center().y - state_height / 2.0),
+        state,
+        foreground,
+    );
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(theme::literal(&chip.detail, false))
+        .clicked()
 }
