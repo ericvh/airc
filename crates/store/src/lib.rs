@@ -20,7 +20,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 24;
+pub const VERSION: u32 = 25;
 
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
@@ -245,6 +245,9 @@ fn step(
         // 24 adds the detached bootstrap approval lock record. Version 6
         // checkpoints stay readable and the next checkpoint writes version 7.
         23 => Ok(()),
+        // 25 adds applied channel cutovers and envelopes of version 19.
+        // Version 7 checkpoints stay readable and the next one writes 8.
+        24 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }

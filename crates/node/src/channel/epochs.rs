@@ -1,6 +1,6 @@
 //! Key update validation, local keyrings, and usable epochs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::{AclOp, Body, Chain, Envelope, EpochKeys, KeyUpdate, MsgId, Slot};
@@ -191,6 +191,63 @@ impl Channel {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// The recipients of every epoch, by the operation that created it.
+    pub(crate) fn epoch_recipients(&self) -> &BTreeMap<MsgId, BTreeSet<PublicKey>> {
+        &self.epochs
+    }
+
+    /// Whether `keys` open a held entry sealed under `epoch` and `chain`.
+    /// None when no such entry is held, so the key cannot be checked yet.
+    pub(crate) fn opens(
+        &self,
+        epoch: &MsgId,
+        chain: Chain,
+        keys: &EpochKeys,
+        registry: &Registry,
+    ) -> Option<bool> {
+        let (envelope, sealed) =
+            self.entries
+                .values()
+                .find_map(|entry| match &entry.envelope.body {
+                    Body::Sealed(sealed) if sealed.epoch == *epoch && sealed.chain == chain => {
+                        Some((&entry.envelope, sealed))
+                    }
+                    _ => None,
+                })?;
+        let slot = Slot {
+            channel: &self.id,
+            author: &envelope.author,
+            seq: envelope.seq,
+        };
+        Some(sealed.open(slot, keys, registry).is_ok())
+    }
+
+    /// Gives local identity `me` keys of an epoch delivered from elsewhere,
+    /// under the rule of key updates: keys held are completed, never
+    /// replaced. True when something was added.
+    pub(crate) fn install_keys(&mut self, me: &PublicKey, epoch: &MsgId, keys: EpochKeys) -> bool {
+        if !self.epochs.contains_key(epoch) {
+            return false;
+        }
+        let ring = self.keyring.entry(me.clone()).or_default();
+        let added = match ring.get_mut(epoch) {
+            None => {
+                ring.insert(epoch.clone(), keys);
+                true
+            }
+            Some(held) if held.content.is_none() && held.control == keys.control => {
+                held.content = keys.content;
+                held.content.is_some()
+            }
+            Some(_) => false,
+        };
+        if added {
+            self.dirty.insert(me.clone());
+            self.opened.clear();
+        }
+        added
     }
 
     /// Unwraps keys addressed to local identities using the ACL records in a checkpoint.

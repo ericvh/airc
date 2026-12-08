@@ -82,6 +82,7 @@ fn changes_local_state(request: &Request) -> bool {
             | Request::ActivityRead { .. }
             | Request::MessageWatch { .. }
             | Request::ChannelJoin { .. }
+            | Request::ChannelMigrate { .. }
             | Request::ChannelDirect { .. }
             | Request::PeerAdd { .. }
             | Request::SubchannelSubscribe { .. }

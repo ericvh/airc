@@ -87,6 +87,25 @@ impl Body {
                     return Err(Error::Invalid("reaction must be one Unicode emoji"));
                 }
             }
+            Self::HistoryKeys {
+                source,
+                cutover,
+                wrap,
+            } => {
+                if source == channel
+                    || cutover.0.suite != source.suite()
+                    || wrap.recipient.suite != suite
+                    || wrap.encapsulation.suite != suite
+                    || wrap.ciphertext.is_empty()
+                {
+                    return Err(Error::Invalid("invalid history key delivery"));
+                }
+                check_max(
+                    "migration ID digest",
+                    limits::MAX_MIGRATION_DIGEST_BYTES,
+                    cutover.0.bytes.len(),
+                )?;
+            }
             Self::Sealed(sealed) => {
                 check_ref(&sealed.epoch, suite)?;
                 if sealed.ciphertext.is_empty() {
@@ -131,36 +150,7 @@ impl Body {
                         if seq != 0 || genesis.creator != *author {
                             return Err(Error::Invalid("genesis is not the creator's entry 0"));
                         }
-                        check_name("channel name", &genesis.name)?;
-                        check_max(
-                            "delegation chain",
-                            limits::MAX_CHAIN_LINKS,
-                            genesis.creator_chain.len(),
-                        )?;
-                        check_max("observers", limits::MAX_OBSERVERS, genesis.observers.len())?;
-                        if !(limits::MIN_SUB_LIFETIME_MS..=limits::MAX_SUB_LIFETIME_MS)
-                            .contains(&genesis.sub_lifetime_ms)
-                            || genesis.max_subs > limits::MAX_SUBS
-                        {
-                            return Err(Error::Invalid("sub-identity limits out of range"));
-                        }
-                        if !genesis
-                            .observers
-                            .is_sorted_by(|a, b| a.identity < b.identity)
-                        {
-                            return Err(Error::Invalid("observers are not strictly ascending"));
-                        }
-                        if genesis.creator_kem.suite != suite
-                            || genesis.observers.iter().any(|o| {
-                                o.identity.suite != suite
-                                    || o.kem_key.suite != suite
-                                    || o.identity == genesis.creator
-                            })
-                        {
-                            return Err(Error::Invalid(
-                                "creator and observers must use the channel suite and be distinct",
-                            ));
-                        }
+                        genesis.check(suite)?;
                         if genesis.channel_id(registry)? != *channel {
                             return Err(Error::Invalid("genesis does not hash to the channel ID"));
                         }
@@ -322,6 +312,39 @@ impl Body {
                 }
             }
             _ => {}
+        }
+        Ok(())
+    }
+}
+
+impl crate::Genesis {
+    /// The checks of a genesis that need no envelope: its name, chain,
+    /// observers, and sub-identity limits, in the channel's `suite`.
+    pub(crate) fn check(&self, suite: airc_crypto::SuiteId) -> Result<()> {
+        check_name("channel name", &self.name)?;
+        check_max(
+            "delegation chain",
+            limits::MAX_CHAIN_LINKS,
+            self.creator_chain.len(),
+        )?;
+        check_max("observers", limits::MAX_OBSERVERS, self.observers.len())?;
+        if !(limits::MIN_SUB_LIFETIME_MS..=limits::MAX_SUB_LIFETIME_MS)
+            .contains(&self.sub_lifetime_ms)
+            || self.max_subs > limits::MAX_SUBS
+        {
+            return Err(Error::Invalid("sub-identity limits out of range"));
+        }
+        if !self.observers.is_sorted_by(|a, b| a.identity < b.identity) {
+            return Err(Error::Invalid("observers are not strictly ascending"));
+        }
+        if self.creator_kem.suite != suite
+            || self.observers.iter().any(|o| {
+                o.identity.suite != suite || o.kem_key.suite != suite || o.identity == self.creator
+            })
+        {
+            return Err(Error::Invalid(
+                "creator and observers must use the channel suite and be distinct",
+            ));
         }
         Ok(())
     }

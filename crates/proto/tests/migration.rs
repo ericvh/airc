@@ -5,7 +5,7 @@ use airc_crypto::{Digest, PublicKey, Registry, SecretKey, SeededEntropy, SuiteId
 use airc_proto::migration::{
     MigrationCertificate, MigrationHead, MigrationHistory, MigrationId, MigrationOwner,
     MigrationPolicy, MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding,
-    MigrationVote, MigrationVoter,
+    MigrationVote, MigrationVoter, SuccessorTerms,
 };
 use airc_proto::{ChannelId, HistoryAccess, MsgId, PROTOCOL_VERSION, Role};
 
@@ -552,11 +552,20 @@ fn seat(
     }
 }
 
+fn terms(name: &str) -> SuccessorTerms {
+    SuccessorTerms {
+        name: name.into(),
+        nonce: [7; 16],
+        max_hops: airc_proto::limits::DEFAULT_MAX_HOPS,
+        sub_lifetime_ms: airc_proto::limits::DEFAULT_SUB_LIFETIME_MS,
+        max_subs: 0,
+    }
+}
+
 #[test]
 fn migration_roster_commits_to_a_canonical_successor_and_seats() {
     let registry = Registry::default();
     let mut entropy = SeededEntropy::new(b"migration roster");
-    let successor = ChannelId::Group(digest(&registry, PostQuantum::ID, b"successor"));
     let member = MigrationStanding::Member {
         role: Role::Writer,
         history: HistoryAccess::FromGrant,
@@ -576,7 +585,16 @@ fn migration_roster_commits_to_a_canonical_successor_and_seats() {
         ),
         seat(&registry, &mut entropy, PostQuantum::ID, member),
     ];
-    let roster = MigrationRoster::new(successor.clone(), seats.clone(), &registry).unwrap();
+    let roster = MigrationRoster::group(terms("Successor"), seats.clone(), &registry).unwrap();
+    let successor = roster.successor().clone();
+    // The successor is the group whose genesis the roster determines: the
+    // creator seat signs it as its own owner, and the observer is permanent.
+    let genesis = roster.genesis().unwrap();
+    assert_eq!(genesis.channel_id(&registry).unwrap(), successor);
+    assert_eq!(genesis.creator, seats[0].identity);
+    assert!(genesis.creator_chain.is_empty());
+    assert_eq!(genesis.observers.len(), 1);
+    assert_eq!(genesis.observers[0].identity, seats[1].identity);
     assert!(roster.seats().is_sorted_by(|a, b| a.owner < b.owner));
     assert_eq!(roster.seat(&seats[2].owner), Some(&seats[2]));
     let canonical = roster.to_bytes().unwrap();
@@ -593,16 +611,25 @@ fn migration_roster_commits_to_a_canonical_successor_and_seats() {
     );
     seats.reverse();
     assert_eq!(
-        MigrationRoster::new(successor.clone(), seats.clone(), &registry).unwrap(),
+        MigrationRoster::group(terms("Successor"), seats.clone(), &registry).unwrap(),
         roster
     );
     let mut descending = roster.seats().to_vec();
     descending.reverse();
-    let unsorted = airc_proto::encode(&(1u8, (&successor, &descending))).unwrap();
+    let unsorted =
+        airc_proto::encode(&(1u8, (&successor, Some(terms("Successor")), &descending))).unwrap();
     assert!(MigrationRoster::from_bytes(&unsorted, &registry).is_err());
     let mut newer = canonical.clone();
     newer[0] = 2;
     assert!(MigrationRoster::from_bytes(&newer, &registry).is_err());
+    // A successor ID that does not follow from the roster is refused.
+    let named = ChannelId::Group(digest(&registry, PostQuantum::ID, b"elsewhere"));
+    let elsewhere =
+        airc_proto::encode(&(1u8, (&named, Some(terms("Successor")), roster.seats()))).unwrap();
+    assert!(MigrationRoster::from_bytes(&elsewhere, &registry).is_err());
+    // Other terms name another successor.
+    let renamed = MigrationRoster::group(terms("Other"), seats.clone(), &registry).unwrap();
+    assert_ne!(renamed.successor(), &successor);
 
     // A change of role is a different commitment.
     let mut promoted = roster.seats().to_vec();
@@ -611,14 +638,14 @@ fn migration_roster_commits_to_a_canonical_successor_and_seats() {
             *role = Role::Admin;
         }
     }
-    let promoted = MigrationRoster::new(successor.clone(), promoted, &registry).unwrap();
+    let promoted = MigrationRoster::group(terms("Successor"), promoted, &registry).unwrap();
     assert_ne!(
         roster.commitment(&registry).unwrap(),
         promoted.commitment(&registry).unwrap()
     );
 
-    // A group needs one creator; seats use the successor suite and
-    // distinct owners and identities.
+    // A group needs one creator; seats use one suite and distinct owners
+    // and identities; a genesis the protocol refuses names no successor.
     let two_creators = vec![
         seat(
             &registry,
@@ -633,19 +660,22 @@ fn migration_roster_commits_to_a_canonical_successor_and_seats() {
             MigrationStanding::Creator,
         ),
     ];
-    assert!(MigrationRoster::new(successor.clone(), two_creators, &registry).is_err());
-    assert!(MigrationRoster::new(successor.clone(), Vec::new(), &registry).is_err());
-    let classic = vec![seat(
-        &registry,
-        &mut entropy,
-        Classic::ID,
-        MigrationStanding::Creator,
-    )];
-    assert!(MigrationRoster::new(successor.clone(), classic, &registry).is_err());
+    assert!(MigrationRoster::group(terms("Successor"), two_creators, &registry).is_err());
+    assert!(MigrationRoster::group(terms("Successor"), Vec::new(), &registry).is_err());
+    let mixed = vec![
+        seat(
+            &registry,
+            &mut entropy,
+            PostQuantum::ID,
+            MigrationStanding::Creator,
+        ),
+        seat(&registry, &mut entropy, Classic::ID, member),
+    ];
+    assert!(MigrationRoster::group(terms("Successor"), mixed, &registry).is_err());
     let mut repeated = roster.seats()[0].clone();
     repeated.owner = MigrationOwner::Legacy(roster.seats()[1].identity.clone());
     let repeated = vec![roster.seats()[0].clone(), repeated];
-    assert!(MigrationRoster::new(successor.clone(), repeated, &registry).is_err());
+    assert!(MigrationRoster::group(terms("Successor"), repeated, &registry).is_err());
     let party = vec![
         seat(
             &registry,
@@ -660,7 +690,12 @@ fn migration_roster_commits_to_a_canonical_successor_and_seats() {
             MigrationStanding::Party,
         ),
     ];
-    assert!(MigrationRoster::new(successor, party, &registry).is_err());
+    assert!(MigrationRoster::group(terms("Successor"), party, &registry).is_err());
+    let unbounded = SuccessorTerms {
+        sub_lifetime_ms: 0,
+        ..terms("Successor")
+    };
+    assert!(MigrationRoster::group(unbounded, seats, &registry).is_err());
 }
 
 #[test]
@@ -679,21 +714,16 @@ fn a_direct_successor_roster_seats_the_two_parties_its_id_names() {
         Classic::ID,
         MigrationStanding::Party,
     );
-    let successor = ChannelId::direct(&a.identity, &b.identity, &registry).unwrap();
-    let roster =
-        MigrationRoster::new(successor.clone(), vec![a.clone(), b.clone()], &registry).unwrap();
-    assert_eq!(roster.successor(), &successor);
-    let c = seat(
-        &registry,
-        &mut entropy,
-        Classic::ID,
-        MigrationStanding::Party,
+    let roster = MigrationRoster::direct(vec![a.clone(), b.clone()], &registry).unwrap();
+    assert_eq!(
+        roster.successor(),
+        &ChannelId::direct(&a.identity, &b.identity, &registry).unwrap()
     );
-    assert!(MigrationRoster::new(successor.clone(), vec![a.clone(), c], &registry).is_err());
-    assert!(MigrationRoster::new(successor.clone(), vec![a.clone()], &registry).is_err());
+    assert!(roster.genesis().is_none());
+    assert!(MigrationRoster::direct(vec![a.clone()], &registry).is_err());
     let member = MigrationSeat {
         standing: MigrationStanding::Creator,
         ..b
     };
-    assert!(MigrationRoster::new(successor, vec![a, member], &registry).is_err());
+    assert!(MigrationRoster::direct(vec![a, member], &registry).is_err());
 }

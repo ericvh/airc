@@ -12,13 +12,15 @@ use crate::{
 };
 
 mod bootstrap;
+mod exchange;
 mod history;
 mod roster;
 
 pub use bootstrap::{MigrationApproval, MigrationBootstrap};
+pub use exchange::MigrationExchange;
 
 pub use history::{MigrationHead, MigrationHistory};
-pub use roster::{MigrationRoster, MigrationSeat, MigrationStanding};
+pub use roster::{MigrationRoster, MigrationSeat, MigrationStanding, SuccessorTerms};
 
 const VERSION: u8 = 1;
 const CERTIFICATE: Detached = Detached {
@@ -173,7 +175,7 @@ impl MigrationPolicy {
 }
 
 /// Commitment to the cutover statement, independent of its proof subset.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 pub struct MigrationId(pub Digest);
 
 impl MigrationId {

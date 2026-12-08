@@ -505,3 +505,44 @@ fn a_channel_is_addressed_by_its_name_when_one_tracked_channel_has_it() {
         second
     );
 }
+
+#[test]
+fn channel_migrate_refuses_unreadable_and_malformed_evidence() {
+    let (alice, _bob, channel) = pair(("migrate-admin", "migrate-member"));
+    let dir = tempfile::tempdir().unwrap();
+    let junk = dir.path().join("junk");
+    std::fs::write(&junk, b"not evidence").unwrap();
+    let junk = junk.to_str().unwrap();
+    let missing = dir.path().join("missing");
+    let missing = missing.to_str().unwrap();
+
+    let (code, _) = alice.error(&[
+        "channel",
+        "migrate",
+        "--certificate",
+        missing,
+        "--history",
+        junk,
+        "--roster",
+        junk,
+    ]);
+    assert_eq!(code, "invalid_argument");
+    let (code, _) = alice.error(&[
+        "channel",
+        "migrate",
+        "--certificate",
+        junk,
+        "--history",
+        junk,
+        "--roster",
+        junk,
+    ]);
+    assert_eq!(code, "invalid_argument");
+    let value = alice.json(&["channel", "list"]);
+    let listed = value["channels"]
+        .as_array()
+        .and_then(|channels| channels.iter().find(|c| c["channel"] == channel.as_str()))
+        .cloned()
+        .unwrap_or_else(|| panic!("{value}"));
+    assert!(listed.get("successor").is_none(), "{listed}");
+}

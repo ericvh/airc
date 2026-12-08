@@ -160,6 +160,11 @@ pub(crate) struct Channel {
     /// node's owner saves it; it is not part of a checkpoint.
     #[serde(skip)]
     watches: BTreeMap<PublicKey, BTreeMap<MsgId, bool>>,
+    /// The last position of each author's log inside an applied cutover's
+    /// boundary. An entry outside it is held and not valid. Set from the
+    /// node's applied cutovers, which the checkpoint keeps.
+    #[serde(skip)]
+    boundary: Option<BTreeMap<PublicKey, u64>>,
 }
 
 fn is_acl(envelope: &Envelope) -> bool {
@@ -205,6 +210,7 @@ impl Channel {
             requests: BTreeMap::new(),
             failed: Vec::new(),
             watches: BTreeMap::new(),
+            boundary: None,
         }
     }
 
@@ -411,6 +417,33 @@ impl Channel {
     }
 
     /// Current members of a group channel.
+    /// Whether an applied cutover's boundary leaves out this log position.
+    pub(crate) fn outside_boundary(&self, author: &PublicKey, seq: u64) -> bool {
+        self.boundary
+            .as_ref()
+            .is_some_and(|heads| heads.get(author).is_none_or(|last| seq > *last))
+    }
+
+    /// Whether an applied cutover closed the channel to new entries.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.boundary.is_some()
+    }
+
+    /// Closes the channel at a certified boundary: the last position of
+    /// each author's log that stays valid. ACL operations outside it no
+    /// longer count, as those after a fork position do.
+    pub(crate) fn close(&mut self, heads: BTreeMap<PublicKey, u64>) {
+        if self.boundary.as_ref() == Some(&heads) {
+            return;
+        }
+        self.acl
+            .remove_where(|author, seq| heads.get(author).is_none_or(|last| seq > *last));
+        self.boundary = Some(heads);
+        self.subchannel_cache.clear();
+        self.invalidate_addressing();
+        self.dirty.extend(self.views.keys().cloned());
+    }
+
     /// Whether `author`, holding `role`, may remove `subject` under the
     /// current membership.
     pub(crate) fn may_revoke(
@@ -488,6 +521,7 @@ impl Channel {
             .forks
             .get(&envelope.author)
             .is_some_and(|f| envelope.seq >= f.seq)
+            || self.outside_boundary(&envelope.author, envelope.seq)
         {
             return false;
         }

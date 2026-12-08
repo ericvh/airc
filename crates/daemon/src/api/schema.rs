@@ -49,6 +49,7 @@ operation_results! {
     "peer_lookup" => PeerHint,
     "channel_create" => Channel,
     "channel_join" => Channel,
+    "channel_migrate" => Channel,
     "channel_invite" => Invite,
     "channel_list" => "{channels: [Channel]}" [Channel],
     "channel_members" => "{members: [Member]}" [Member],

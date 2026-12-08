@@ -8,7 +8,10 @@ use crate::{
 };
 
 /// Latest envelope version written by this build.
-pub const PROTOCOL_VERSION: u8 = 18;
+pub const PROTOCOL_VERSION: u8 = 19;
+
+/// Envelope version reserved for history-key deliveries in a successor.
+pub const HISTORY_KEYS_ENVELOPE_VERSION: u8 = 19;
 
 /// Envelope version reserved for in-place role demotions.
 pub const DEMOTION_ENVELOPE_VERSION: u8 = 18;
@@ -189,6 +192,7 @@ impl Envelope {
                 | FORWARD_VERSION
                 | OPERATOR_ENVELOPE_VERSION
                 | DEMOTION_ENVELOPE_VERSION
+                | HISTORY_KEYS_ENVELOPE_VERSION
         )
     }
 
@@ -230,11 +234,17 @@ impl Envelope {
     /// Checks whether this version can contain the body or its decryption.
     pub fn opened(&self, body: &Body) -> Result<()> {
         let legal = match self.version {
+            HISTORY_KEYS_ENVELOPE_VERSION => matches!(body, Body::HistoryKeys { .. }),
             DEMOTION_ENVELOPE_VERSION => matches!(body, Body::Acl(AclOp::Demote { .. })),
-            OPERATOR_ENVELOPE_VERSION => !matches!(body, Body::Acl(AclOp::Demote { .. })),
+            OPERATOR_ENVELOPE_VERSION => !matches!(
+                body,
+                Body::Acl(AclOp::Demote { .. }) | Body::HistoryKeys { .. }
+            ),
             FORWARD_VERSION => matches!(body, Body::Forward { .. }),
             LEGACY_ENVELOPE_VERSION => match body {
-                Body::Forward { .. } | Body::Acl(AclOp::Demote { .. }) => false,
+                Body::Forward { .. }
+                | Body::Acl(AclOp::Demote { .. })
+                | Body::HistoryKeys { .. } => false,
                 Body::Acl(AclOp::Grant(grant)) => grant.role != Role::Operator,
                 Body::Quorum(QuorumOp::Declare { declaration, .. }) => {
                     declaration.electorate != Electorate::Role(Role::Operator)

@@ -6,7 +6,8 @@ use serde_json::Value;
 use super::Session;
 use crate::args::ChannelCommand;
 use crate::output::{
-    Failure, Output, channel_line, list, optional, records, short, typed, utc, written, yes,
+    Failure, Output, channel_line, failure, list, optional, records, short, typed, utc, written,
+    yes,
 };
 
 pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Output, Failure> {
@@ -65,6 +66,35 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
             Ok(Output {
                 plain: Some(channel.channel.clone()),
                 text: format!("Tracking channel {}", channel.channel),
+                value,
+            })
+        }
+        ChannelCommand::Migrate {
+            certificate,
+            history,
+            roster,
+            bootstrap,
+        } => {
+            let value = session.call(Request::ChannelMigrate {
+                certificate: evidence(&certificate)?,
+                history: evidence(&history)?,
+                roster: evidence(&roster)?,
+                bootstrap: bootstrap.as_deref().map(evidence).transpose()?,
+            })?;
+            let channel: api::Channel = typed(&value)?;
+            let text = match &channel.successor {
+                Some(successor) => format!(
+                    "Channel {} is closed. New entries go to {successor}",
+                    channel.channel
+                ),
+                None => format!(
+                    "Channel {} is closed. Another certified cutover disputes its successor",
+                    channel.channel
+                ),
+            };
+            Ok(Output {
+                plain: Some(channel.successor.clone().unwrap_or_else(|| "-".to_owned())),
+                text,
                 value,
             })
         }
@@ -246,4 +276,25 @@ fn retention_output(value: Value) -> Result<Output, Failure> {
         text: description,
         value,
     })
+}
+
+/// The hexadecimal encoding of an evidence file, read up to the largest
+/// evidence a cutover carries.
+fn evidence(path: &std::path::Path) -> Result<String, Failure> {
+    use std::io::Read;
+
+    let limit = airc_proto::limits::MAX_MIGRATION_TRANSFER_BYTES;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| {
+            failure(
+                "invalid_argument",
+                format!("cannot read evidence file: {e}"),
+            )
+        })?;
+    if bytes.len() > limit {
+        return Err(failure("invalid_argument", "evidence file exceeds 40 MiB"));
+    }
+    Ok(airc_daemon::text::hex(&bytes))
 }

@@ -25,11 +25,13 @@ mod attachments;
 mod authoring;
 mod checkpoint;
 mod contacts;
+mod cutover_exchange;
 
 pub use checkpoint::Checkpoint;
 pub use quota::Quota;
 mod epochs;
 mod history;
+mod history_keys;
 mod ingest;
 mod leases;
 mod membership;
@@ -43,6 +45,7 @@ mod rotation;
 mod social;
 mod subchannels;
 mod subs;
+mod succession;
 mod sync;
 mod versions;
 
@@ -54,6 +57,7 @@ pub use quorum::QuorumLeaseRequest;
 pub use social::{Activity, ForwardMessage, Reaction, ReactionUpdate, Thread, ThreadWatch};
 pub use subchannels::SubchannelDraft;
 pub use subs::{SubGrant, SubIdentityAdmission};
+pub use succession::{CutoverEvidence, Succession};
 pub use versions::{VersionKind, VersionObservation};
 
 /// Join requests held for the driver. Further ones are dropped.
@@ -80,6 +84,14 @@ pub enum Error {
     /// The channel replica refused the entry.
     #[error("rejected: {0}")]
     Rejected(#[from] Reject),
+    /// A certified cutover closed the channel; new entries go to the
+    /// successor it names.
+    #[error("the channel was succeeded by another channel")]
+    Succeeded(ChannelId),
+    /// A certified cutover closed the channel and another certified cutover
+    /// of it is known, so no successor is in effect.
+    #[error("the channel was closed by disputed cutovers")]
+    SuccessionDisputed,
     /// The channel has not synced far enough to accept the entry.
     #[error("channel is not synced")]
     NotSynced,
@@ -283,6 +295,8 @@ pub enum Stored {
         /// The exact policy this store may approve for the source.
         policy: MigrationPolicyId,
     },
+    /// A certified cutover this replica verified and applies.
+    MigrationCutover(CutoverEvidence),
 }
 
 impl Stored {
@@ -320,6 +334,10 @@ pub struct Node {
     channels: BTreeMap<ChannelId, Channel>,
     contacts: contacts::Contacts,
     migrations: migration::Migrations,
+    cutovers: succession::Cutovers,
+    cutover_pulls: cutover_exchange::EvidencePulls,
+    /// Deliveries of history keys fully installed or found unusable.
+    history_absorbed: BTreeSet<MsgId>,
     owner_exchanges: owner_exchange::Exchanges,
     /// Identities each endpoint has proven it speaks for, with the latest
     /// expiration time of each signed binding.
@@ -373,6 +391,9 @@ impl Node {
             channels: BTreeMap::new(),
             contacts: contacts::Contacts::default(),
             migrations: migration::Migrations::default(),
+            cutovers: succession::Cutovers::default(),
+            cutover_pulls: cutover_exchange::EvidencePulls::default(),
+            history_absorbed: BTreeSet::new(),
             owner_exchanges: owner_exchange::Exchanges::default(),
             peers: BTreeMap::new(),
             cursors: BTreeMap::new(),
@@ -790,10 +811,19 @@ impl Node {
                 self.migrations
                     .restore_bootstrap(source, policy, &self.registry)?;
             }
+            Stored::MigrationCutover(evidence) => {
+                self.require_migration_authority()?;
+                self.restore_cutover(evidence)?;
+            }
         }
         self.outbox.truncate(outbox);
         self.stored.truncate(kept);
         Ok(())
+    }
+
+    /// The cipher suites this node uses.
+    pub fn registry(&self) -> &Registry {
+        &self.registry
     }
 
     /// Ends a series of [`Node::restore`] calls. Wraps that did not open
@@ -802,6 +832,10 @@ impl Node {
     pub fn restored(&mut self) {
         for replica in self.channels.values_mut() {
             replica.take_failed();
+        }
+        let channels: Vec<ChannelId> = self.channels.keys().cloned().collect();
+        for channel in channels {
+            self.absorb_history(&channel);
         }
     }
 
@@ -1056,6 +1090,7 @@ impl Node {
     pub fn tick(&mut self, now_ms: u64) {
         self.expire_version_observations(now_ms);
         self.owner_exchanges.expire(now_ms);
+        self.cutover_pulls.expire(now_ms);
         self.maintain(now_ms);
         self.expire_subs(now_ms);
         self.coordinate(now_ms);

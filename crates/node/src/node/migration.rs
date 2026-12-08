@@ -163,7 +163,7 @@ impl Migrations {
         self.policies.has_pending() || self.locks.has_pending() || self.bootstraps.has_pending()
     }
 
-    fn policy(&self, source: &ChannelId) -> crate::Result<&MigrationPolicy> {
+    pub(super) fn policy(&self, source: &ChannelId) -> crate::Result<&MigrationPolicy> {
         self.policies.durable(source).ok_or_else(|| {
             ProtocolError::Invalid("channel migration policy is not durably pinned").into()
         })
@@ -427,13 +427,6 @@ impl Node {
         proposal: &MigrationProposal,
         roster: &MigrationRoster,
     ) -> crate::Result<()> {
-        if roster.successor() != &proposal.successor
-            || roster.commitment(&self.registry)? != proposal.roster
-        {
-            return Err(
-                ProtocolError::Invalid("migration roster does not match the proposal").into(),
-            );
-        }
         if !self.locals.contains_key(me) {
             return Err(crate::Error::UnknownIdentity);
         }
@@ -448,6 +441,28 @@ impl Node {
             )
             .into());
         }
+        self.check_roster(proposal, roster)
+    }
+
+    /// The roster checks of [`Node::validate_migration_roster`] other than
+    /// the contract precondition, which holds when votes are cast: entries
+    /// written after the cut cannot undo a certified cutover.
+    pub(super) fn check_roster(
+        &mut self,
+        proposal: &MigrationProposal,
+        roster: &MigrationRoster,
+    ) -> crate::Result<()> {
+        if roster.successor() != &proposal.successor
+            || roster.commitment(&self.registry)? != proposal.roster
+        {
+            return Err(
+                ProtocolError::Invalid("migration roster does not match the proposal").into(),
+            );
+        }
+        let replica = self
+            .channels
+            .get_mut(&proposal.source)
+            .ok_or(crate::Error::UnknownChannel)?;
         let seats = replica.migration_seats(&proposal.acl);
         let held = self.source_owners(seats)?;
         for (owner, seat) in &held {

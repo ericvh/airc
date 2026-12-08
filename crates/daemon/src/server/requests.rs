@@ -43,6 +43,7 @@ fn request_scope(request: &mut Request) -> RequestScope<'_> {
         | Request::PeerLookup { .. }
         | Request::ChannelCreate { .. }
         | Request::ChannelJoin { .. }
+        | Request::ChannelMigrate { .. }
         | Request::ChannelDirect { .. }
         | Request::MessageDm { .. }
         | Request::ProfileGet
@@ -304,6 +305,7 @@ impl Shared {
             request @ (Request::ChannelCreate { .. }
             | Request::ChannelInvite { .. }
             | Request::ChannelJoin { .. }
+            | Request::ChannelMigrate { .. }
             | Request::ChannelList
             | Request::ChannelDirect { .. }
             | Request::ChannelMembers { .. }

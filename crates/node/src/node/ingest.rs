@@ -104,6 +104,9 @@ impl Node {
         for author in &ingested.forked {
             self.announce_fork(&channel, author, Some(from));
         }
+        if network.is_some() && !ingested.accepted.is_empty() {
+            self.absorb_history_around(&channel);
+        }
     }
 
     fn prepare_replay(&mut self, envelope: &Envelope) {

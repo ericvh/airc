@@ -757,6 +757,10 @@ mod tests {
             member,
             cursor: 0,
             unread: 0,
+            successor: None,
+            predecessor: None,
+            succession_disputed: false,
+            missing_history: None,
         }
     }
 

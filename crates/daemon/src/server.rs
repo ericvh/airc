@@ -240,10 +240,18 @@ impl From<airc_node::Error> for api::Error {
             E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
             E::Proto(_) => ("invalid_argument", false),
             E::UnknownIdentity | E::Crypto(_) => ("internal", false),
+            E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
+        };
+        let message = match &error {
+            E::Succeeded(successor) => format!(
+                "the channel was succeeded by {}; write there",
+                text::channel(successor)
+            ),
+            _ => error.to_string(),
         };
         Self {
             code: code.to_owned(),
-            message: error.to_string(),
+            message,
             retryable,
         }
     }
@@ -728,6 +736,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                     for peer in shared.transport.connected() {
                         core.node.announce_release(&peer);
                     }
+                    shared.tend_successions(&mut core);
                 }
                 if ticks.is_multiple_of(profile::PUBLISH_EVERY) {
                     shared.publish_profile(&mut core, true);

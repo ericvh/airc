@@ -1,10 +1,12 @@
-//! Detached channel migration evidence from a peer or a person: decoding
+//! Detached channel migration evidence and exchange frames from a peer or a
+//! person: decoding
 //! must not panic, and what decodes must encode to the same bytes.
 #![no_main]
 
 use airc_crypto::Registry;
 use airc_proto::migration::{
-    MigrationBootstrap, MigrationCertificate, MigrationHistory, MigrationRoster,
+    MigrationBootstrap, MigrationCertificate, MigrationExchange, MigrationHistory,
+    MigrationRoster,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -21,5 +23,8 @@ fuzz_target!(|data: &[u8]| {
     }
     if let Ok(roster) = MigrationRoster::from_bytes(data, &registry) {
         assert_eq!(roster.to_bytes().expect("a roster encodes"), data);
+    }
+    if let Ok(frame) = MigrationExchange::from_bytes(data) {
+        assert_eq!(frame.to_bytes().expect("a frame encodes"), data);
     }
 });

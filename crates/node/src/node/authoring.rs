@@ -233,6 +233,9 @@ impl Node {
             return Err(Error::UnknownIdentity);
         }
         let replica = self.channels.get(channel).ok_or(Error::UnknownChannel)?;
+        if replica.is_closed() {
+            return Err(self.closed_channel(channel));
+        }
         let last = replica.last_seq(me);
         let control_prev = last.and_then(|(_, id)| {
             let envelope = &replica.entry(id)?.envelope;
@@ -260,6 +263,24 @@ impl Node {
             parents: replica.parents(&skip),
             auth,
         })
+    }
+
+    /// Seals `body` under the current epoch of its chain, then signs,
+    /// stores, and forwards the drafted entry.
+    pub(super) fn commit_sealed(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        draft: Draft,
+        body: Body,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        let version = body.version();
+        let body = self.seal_body(me, channel, draft.seq, body)?;
+        self.own_key(me, channel, &draft.auth)?;
+        let signed = self.sign_entry(me, channel, draft, (version, body), Some(idem), now_ms)?;
+        self.accept_local(channel, signed)
     }
 
     /// Signs and stores the drafted entry and forwards it.

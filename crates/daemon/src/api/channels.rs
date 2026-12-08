@@ -72,6 +72,21 @@ pub struct Channel {
     /// Number of readable entries after the cursor written by other
     /// identities.
     pub unread: usize,
+    /// The channel a certified cutover named this channel's successor:
+    /// new entries go there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub successor: Option<String>,
+    /// The channel this one succeeds. Its history stays there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predecessor: Option<String>,
+    /// Whether another certified cutover of this channel is known. The
+    /// channel is then closed and no successor is in effect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub succession_disputed: bool,
+    /// Epochs of the predecessor whose keys this identity is entitled to
+    /// and does not hold, while a holder has yet to deliver them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_history: Option<usize>,
 }
 
 /// A current member of a channel.

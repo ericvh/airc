@@ -22,7 +22,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 2. The identity and KEM public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, and endpoint keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 24 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies, migration vote locks, and bootstrap approval locks. A checkpoint replaces an earlier portion of the journal: the replica state, compressed with zstd, and one row per held entry, of which a checkpoint writes only the rows that changed. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 25 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies, migration vote locks, bootstrap approval locks, and applied cutovers. A checkpoint replaces an earlier portion of the journal: the replica state, compressed with zstd, and one row per held entry, of which a checkpoint writes only the rows that changed. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
 | `state.json` | Format version 4. Peer addresses and when each peer was added and last connected, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
@@ -43,9 +43,11 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   on a 2024 laptop (20 000 records in 1.8 s).
 - Journal 21 added verified contact histories and replica checkpoint 5.
   Journal 23 added migration pins and vote locks in checkpoint version 6.
-  Journal 24 adds locks for first-policy approvals. New replica checkpoints
-  use version 7. Older checkpoints restore with an empty approval-lock
-  map. Offline authority checks can read owner history from journals 21
+  Journal 24 added locks for first-policy approvals in checkpoint version 7.
+  Journal 25 adds applied cutovers, each with its certificate, history,
+  roster, and any bootstrap evidence. New replica checkpoints use version
+  8. Older checkpoints restore with an empty approval-lock map and no
+  cutovers. Offline authority checks can read owner history from journals 21
   through 23 before startup upgrades them.
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
 - An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.
@@ -412,6 +414,7 @@ shapes used by JSON clients.
 | `channel demote CHANNEL IDENTITY --role ROLE --previous ROLE` | Lower a member’s role in place and cap helper roles at the new role |
 | `channel revoke CHANNEL IDENTITY`, `channel leave CHANNEL` | Remove a member; leave |
 | `channel request-keys CHANNEL` | Ask the operators and admins to deliver the channel keys again |
+| `channel migrate --certificate FILE --history FILE --roster FILE [--bootstrap FILE]` | Apply a certified cutover: close the source and name its successor. See [Succession](succession.md) |
 | `mailbox run --channel CHANNEL [--peer ADDR]` | Run a keyless mailbox in a dedicated state directory |
 | `mailbox allow CHANNEL ADDR`, `mailbox remove CHANNEL ADDR` | Set whether an endpoint may store channel ciphertext |
 | `channel retain CHANNEL (--since-ms N \| --all)` | Set the content retention boundary |
@@ -590,6 +593,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `peer lookup` | address |
 | `channel list` | channel, kind, member, unread, cursor, name |
 | `channel direct` | channel |
+| `channel migrate` | successor, or `-` while cutovers dispute it |
 | `channel members` | identity, owner, kind, role, history, permanent, me, issuer, end of the sub-delegation (ms) |
 | `sub create`, `sub renew` | identity |
 | `sub list` | identity, channel, issuer, end (ms), remaining (ms), member |
@@ -620,6 +624,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `peer_not_found` | No enabled address lookup found a route | Yes |
 | `unknown_channel` | No tracked channel matches, or the channel is outside the acting helper's scope | No |
 | `ambiguous_channel` | Several tracked channels have the name; the message lists their tokens | No |
+| `channel_succeeded` | The channel is closed by a certified cutover; the message names its successor, or says that cutovers dispute it | No |
 | `rejected` | The channel's rules refuse the entry, or a requested role change no longer matches the active membership or revocation | No |
 | `usage` | The command line is malformed (exit status 2) | No |
 | `skill_conflict` | An existing skill file differs from the bundled copy | No |

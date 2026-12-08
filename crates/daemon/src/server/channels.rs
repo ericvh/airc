@@ -139,6 +139,12 @@ impl Shared {
                 core.node.sync(&invite.addr.peer, now())?;
                 result(self.channel_info(&mut core, &invite.channel))
             }
+            Request::ChannelMigrate {
+                certificate,
+                history,
+                roster,
+                bootstrap,
+            } => result(self.migrate(&certificate, &history, &roster, bootstrap.as_deref())?),
             Request::ChannelJoin { channel: token } => {
                 if text::parse_channel(&token).is_none()
                     && text::parse_invite(&format!("invite:{token}")).is_some()
@@ -337,6 +343,13 @@ impl Shared {
         let name = self.channel_name(core, id);
         let node = &mut core.node;
         let cursor = node.cursor(&self.me, id);
+        let succession = node.succession(id);
+        let predecessor = node.predecessor(id).cloned();
+        let missing_history = predecessor
+            .as_ref()
+            .and_then(|source| node.missing_history(&self.me, source).ok())
+            .map(|missing| missing.len())
+            .filter(|count| *count > 0);
         api::Channel {
             channel: text::channel(id),
             kind: if id.is_direct() { "direct" } else { "group" }.to_owned(),
@@ -348,6 +361,82 @@ impl Shared {
                     .is_ok_and(|members| members.contains_key(&self.me)),
             cursor,
             unread: node.unread(&self.me, id),
+            successor: succession
+                .as_ref()
+                .filter(|succession| !succession.disputed)
+                .map(|succession| text::channel(&succession.successor)),
+            predecessor: predecessor.as_ref().map(text::channel),
+            succession_disputed: succession.is_some_and(|succession| succession.disputed),
+            missing_history,
+        }
+    }
+
+    /// Applies a certified cutover from its hexadecimal evidence. The
+    /// records are journaled before they take effect.
+    fn migrate(
+        &self,
+        certificate: &str,
+        history: &str,
+        roster: &str,
+        bootstrap: Option<&str>,
+    ) -> Result<api::Channel, api::Error> {
+        use airc_proto::migration::{
+            MigrationBootstrap, MigrationCertificate, MigrationHistory, MigrationRoster,
+        };
+        let bytes =
+            |what: &str, value: &str| text::unhex(value).ok_or_else(|| api::Error::argument(what));
+        let mut core = self.core();
+        let registry = core.node.registry().clone();
+        let certificate = MigrationCertificate::from_bytes(&bytes("certificate", certificate)?)
+            .map_err(|_| api::Error::argument("certificate"))?;
+        let history = MigrationHistory::from_bytes(&bytes("history", history)?, &registry)
+            .map_err(|_| api::Error::argument("history"))?;
+        let roster = MigrationRoster::from_bytes(&bytes("roster", roster)?, &registry)
+            .map_err(|_| api::Error::argument("roster"))?;
+        let bootstrap = bootstrap
+            .map(|value| {
+                MigrationBootstrap::from_bytes(&bytes("bootstrap", value)?)
+                    .map_err(|_| api::Error::argument("bootstrap"))
+            })
+            .transpose()?;
+        let source = certificate.proposal().source.clone();
+        let records =
+            core.node
+                .apply_migration(&certificate, &history, &roster, bootstrap.as_ref())?;
+        core.journal.append(&records)?;
+        for record in records {
+            core.node.restore(record)?;
+        }
+        self.tend_successions(&mut core);
+        Ok(self.channel_info(&mut core, &source))
+    }
+
+    /// Keeps the successions this replica applied going: tracks each
+    /// undisputed successor, starts it when this identity holds its
+    /// creator seat, and delivers the source's history keys this identity
+    /// holds to the successor's other seats. Each step is idempotent.
+    pub(super) fn tend_successions(&self, core: &mut Core) {
+        let at = now();
+        for (source, succession) in core.node.successions() {
+            if succession.disputed {
+                continue;
+            }
+            core.node.join(&succession.successor);
+            let token = text::channel(&succession.successor);
+            if !core.saved.channels.contains(&token) {
+                core.saved.channels.push(token);
+                core.store_saved_or_warn(&self.paths, "successor channel");
+            }
+            if let Err(error) = core.node.activate_successor(&self.me, &source, at) {
+                tracing::debug!(%error, "successor not started");
+            }
+            for seat in core.node.successor_seats(&source) {
+                if seat != self.me {
+                    // A holder that is no member of the successor yet, or
+                    // holds no source key, delivers nothing.
+                    let _ = core.node.deliver_history(&self.me, &source, &seat, at);
+                }
+            }
         }
     }
 

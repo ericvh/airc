@@ -683,6 +683,17 @@ pub enum Body {
         /// The author's comment. Its text may be empty.
         content: Content,
     },
+    /// Keys of a predecessor's epochs for one seat of a successor, written
+    /// in the successor. A control entry. Envelope version 19 and later.
+    HistoryKeys {
+        /// The predecessor whose epochs the keys open.
+        source: ChannelId,
+        /// The applied cutover that names this channel the successor.
+        cutover: crate::migration::MigrationId,
+        /// A [`crate::KeyBundle`] of earlier epochs only, wrapped to the
+        /// seat's KEM key and bound to this entry's log position.
+        wrap: crate::Wrap,
+    },
 }
 
 impl Body {
@@ -706,6 +717,7 @@ impl Body {
             | Body::Status(_)
             | Body::KeyRequest { .. }
             | Body::Contract(_)
+            | Body::HistoryKeys { .. }
             | Body::Sealed(_) => None,
         }
     }
@@ -736,6 +748,7 @@ impl Body {
     pub fn version(&self) -> u8 {
         match self {
             Self::Acl(AclOp::Demote { .. }) => crate::DEMOTION_ENVELOPE_VERSION,
+            Self::HistoryKeys { .. } => crate::HISTORY_KEYS_ENVELOPE_VERSION,
             _ => crate::OPERATOR_ENVELOPE_VERSION,
         }
     }
@@ -756,7 +769,8 @@ impl Body {
             | Self::Contract(_)
             | Self::Quorum(_)
             | Self::Subchannel(_)
-            | Self::SubMention { .. } => true,
+            | Self::SubMention { .. }
+            | Self::HistoryKeys { .. } => true,
             Self::Sealed(sealed) => sealed.chain == crate::Chain::Control,
             _ => false,
         }

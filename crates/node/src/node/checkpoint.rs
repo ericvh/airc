@@ -15,13 +15,15 @@ use super::{
     contacts::{Contacts, SavedContacts},
     migration::{BootstrapLocks, Migrations, SavedMigrations},
     subchannels::ChannelSubscriptions,
+    succession::CutoverEvidence,
 };
 use crate::channel::{Channel, Retention, decode_row, row_key, version_3};
 
 const VERSION_WITH_ROWS: u8 = 4;
 const VERSION_WITH_OWNERS: u8 = 5;
 const VERSION_WITH_MIGRATION_VOTES: u8 = 6;
-const VERSION: u8 = 7;
+const VERSION_WITH_BOOTSTRAP_LOCKS: u8 = 7;
+const VERSION: u8 = 8;
 
 /// Saved replica state of a node, from [`Node::checkpoint`] or
 /// [`Node::checkpoint_changes`].
@@ -74,30 +76,66 @@ type Snapshot = State<
     BTreeMap<(ChannelId, IdemKey), Retention>,
 >;
 
-fn decode_checkpoint_state(
-    state: &[u8],
-) -> crate::Result<(Snapshot, SavedContacts, SavedMigrations, BootstrapLocks)> {
+/// Checkpoint state of any readable version, with what later versions
+/// added empty for earlier ones.
+struct Decoded {
+    snapshot: Snapshot,
+    owners: SavedContacts,
+    migrations: SavedMigrations,
+    bootstraps: BootstrapLocks,
+    cutovers: Vec<CutoverEvidence>,
+}
+
+fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
+    let decoded = |snapshot, owners, migrations, bootstraps, cutovers| Decoded {
+        snapshot,
+        owners,
+        migrations,
+        bootstraps,
+        cutovers,
+    };
     match state.first().copied() {
-        Some(VERSION_WITH_ROWS) => Ok((
+        Some(VERSION_WITH_ROWS) => Ok(decoded(
             decode_strict(state)?,
             SavedContacts::new(),
             SavedMigrations::default(),
             BootstrapLocks::new(),
+            Vec::new(),
         )),
         Some(VERSION_WITH_OWNERS) => {
             let (snapshot, owners) = decode_strict(state)?;
-            Ok((
+            Ok(decoded(
                 snapshot,
                 owners,
                 SavedMigrations::default(),
                 BootstrapLocks::new(),
+                Vec::new(),
             ))
         }
         Some(VERSION_WITH_MIGRATION_VOTES) => {
             let (snapshot, owners, migrations) = decode_strict(state)?;
-            Ok((snapshot, owners, migrations, BootstrapLocks::new()))
+            Ok(decoded(
+                snapshot,
+                owners,
+                migrations,
+                BootstrapLocks::new(),
+                Vec::new(),
+            ))
         }
-        Some(VERSION) => Ok(decode_strict(state)?),
+        Some(VERSION_WITH_BOOTSTRAP_LOCKS) => {
+            let (snapshot, owners, migrations, bootstraps) = decode_strict(state)?;
+            Ok(decoded(
+                snapshot,
+                owners,
+                migrations,
+                bootstraps,
+                Vec::new(),
+            ))
+        }
+        Some(VERSION) => {
+            let (snapshot, owners, migrations, bootstraps, cutovers) = decode_strict(state)?;
+            Ok(decoded(snapshot, owners, migrations, bootstraps, cutovers))
+        }
         _ => Err(airc_proto::Error::Invalid("incompatible replica checkpoint").into()),
     }
 }
@@ -150,6 +188,15 @@ impl Node {
         self.encode_checkpoint(true, VERSION_WITH_OWNERS)
     }
 
+    /// Encodes the version 7 layout for a journal upgrade fixture.
+    #[doc(hidden)]
+    pub fn checkpoint_version_7(&self) -> crate::Result<Checkpoint> {
+        if !self.cutovers.is_empty() {
+            return Err(airc_proto::Error::Invalid("version 7 cannot store cutovers").into());
+        }
+        self.encode_checkpoint(true, VERSION_WITH_BOOTSTRAP_LOCKS)
+    }
+
     /// Encodes the version 6 layout for a journal upgrade fixture.
     #[doc(hidden)]
     pub fn checkpoint_version_6(&self) -> crate::Result<Checkpoint> {
@@ -183,11 +230,18 @@ impl Node {
             VERSION_WITH_MIGRATION_VOTES => {
                 encode(&(snapshot, owners, self.migrations.snapshot()))?
             }
+            VERSION_WITH_BOOTSTRAP_LOCKS => encode(&(
+                snapshot,
+                owners,
+                self.migrations.snapshot(),
+                self.migrations.bootstrap_snapshot(),
+            ))?,
             _ => encode(&(
                 snapshot,
                 owners,
                 self.migrations.snapshot(),
                 self.migrations.bootstrap_snapshot(),
+                self.cutovers.snapshot(),
             ))?,
         };
         let mut rows = BTreeMap::new();
@@ -215,8 +269,8 @@ impl Node {
     /// through `restore`.
     pub fn restore_owner_checkpoint(&mut self, state: &[u8]) -> crate::Result<()> {
         self.ensure_migration_restore_at_startup()?;
-        let (_, owners, _, _) = decode_checkpoint_state(state)?;
-        self.contacts = Contacts::restore(owners, &self.registry)?;
+        let decoded = decode_checkpoint_state(state)?;
+        self.contacts = Contacts::restore(decoded.owners, &self.registry)?;
         self.refresh_contact_bindings();
         Ok(())
     }
@@ -226,7 +280,13 @@ impl Node {
     /// unneeded because the caller authenticates the cutover evidence.
     pub fn restore_migration_checkpoint(&mut self, state: &[u8]) -> crate::Result<()> {
         self.ensure_migration_restore_at_startup()?;
-        let (snapshot, owners, migrations, bootstraps) = decode_checkpoint_state(state)?;
+        let Decoded {
+            snapshot,
+            owners,
+            migrations,
+            bootstraps,
+            ..
+        } = decode_checkpoint_state(state)?;
         self.require_migration_authority()?;
         if snapshot.mailbox {
             return Err(airc_proto::Error::Invalid(
@@ -243,7 +303,7 @@ impl Node {
     }
 
     fn ensure_migration_restore_at_startup(&self) -> crate::Result<()> {
-        if !self.migrations.is_empty() {
+        if !self.migrations.is_empty() || !self.cutovers.is_empty() {
             return Err(airc_proto::Error::Invalid(
                 "cannot replace current migration authority state",
             )
@@ -260,14 +320,19 @@ impl Node {
         if !checkpoint.removed.is_empty() {
             return Err(incompatible().into());
         }
-        let (mut snapshot, owners, migrations, bootstraps) =
-            decode_checkpoint_state(&checkpoint.state)?;
+        let Decoded {
+            mut snapshot,
+            owners,
+            migrations,
+            bootstraps,
+            cutovers,
+        } = decode_checkpoint_state(&checkpoint.state)?;
         if snapshot.mailbox != self.mailbox {
             return Err(incompatible().into());
         }
         let contacts = Contacts::restore(owners, &self.registry)?;
         let migrations = Migrations::from_saved(migrations, bootstraps, &self.registry)?;
-        if self.mailbox && !migrations.is_empty() {
+        if self.mailbox && (!migrations.is_empty() || !cutovers.is_empty()) {
             return Err(incompatible().into());
         }
         for (key, value) in &checkpoint.rows {
@@ -289,6 +354,9 @@ impl Node {
         self.refresh_contact_bindings();
         for replica in self.channels.values_mut() {
             replica.restore_keys(&self.kem_secrets, &self.registry);
+        }
+        for evidence in cutovers {
+            self.restore_cutover(evidence)?;
         }
         Ok(())
     }

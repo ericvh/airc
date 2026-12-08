@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
 use airc_net::{Datagram, MAX_DATAGRAM_BYTES, PeerId};
+use airc_proto::migration::MigrationExchange;
 use airc_proto::owner::OwnerExchange;
 use airc_proto::{
     Body, ChannelId, Envelope, MsgId, Signed, Summary, TransportBinding, Wire, limits,
@@ -116,6 +117,12 @@ impl Node {
             self.handle_owner_contact(datagram, now_ms);
             return;
         }
+        if MigrationExchange::recognizes(&datagram.bytes) {
+            if let Ok(frame) = MigrationExchange::from_bytes(&datagram.bytes) {
+                self.on_migration_exchange(&datagram.from, frame, now_ms);
+            }
+            return;
+        }
         let Ok(wire) = Wire::from_bytes(&datagram.bytes) else {
             if datagram
                 .bytes
@@ -198,6 +205,7 @@ impl Node {
         let mut out = Vec::new();
         // A peer that has not yet opened a direct channel cannot summarize it.
         let mut unopened: Vec<Summary> = Vec::new();
+        let mut offers: Vec<ChannelId> = Vec::new();
         for (id, replica) in &mut self.channels {
             if !reply
                 && replica.is_direct()
@@ -243,7 +251,13 @@ impl Node {
                         });
                     }
                 }
+                if !self.mailbox {
+                    offers.push(summary.channel.clone());
+                }
             }
+        }
+        for source in offers {
+            self.offer_cutovers(from, &source);
         }
         if !reply {
             out.extend(self.sync_messages(from, true, now_ms)?);
@@ -333,6 +347,10 @@ impl Node {
                 let Some(entry) = replica.entry(id) else {
                     continue;
                 };
+                // Held past a cutover's boundary, and not passed on.
+                if replica.outside_boundary(&entry.envelope.author, entry.envelope.seq) {
+                    continue;
+                }
                 let wanted = replica.retains_at(&entry.envelope, floor)
                     && entry.envelope.sub.as_ref().is_none_or(|sub| {
                         interest.is_some_and(|policy| policy.subscribed.contains(sub))

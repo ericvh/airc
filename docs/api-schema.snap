@@ -21,6 +21,7 @@ source: crates/cli/tests/cli/output.rs
     "channel_leave": "Written",
     "channel_list": "{channels: [Channel]}",
     "channel_members": "{members: [Member]}",
+    "channel_migrate": "Channel",
     "channel_request_keys": "Written",
     "channel_retain": "Retention",
     "channel_retention": "Retention",
@@ -507,6 +508,41 @@ source: crates/cli/tests/cli/output.rs
         "required": [
           "op",
           "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Applies a certified cutover of a channel this daemon holds: closes\nthe source at the certified boundary and names its successor. The\nevidence is verified against the source's pinned migration policy,\nor the first policy in `bootstrap`, and against this replica. Each\npart is the hexadecimal encoding of its detached format. Result:\n[`Channel`], the source.",
+        "properties": {
+          "bootstrap": {
+            "description": "Bootstrap evidence of the source's first migration policy.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "certificate": {
+            "description": "Cutover certificate.",
+            "type": "string"
+          },
+          "history": {
+            "description": "History evidence of the certified boundary.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_migrate",
+            "type": "string"
+          },
+          "roster": {
+            "description": "Successor roster.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "certificate",
+          "history",
+          "roster"
         ],
         "type": "object"
       },
@@ -4087,6 +4123,15 @@ source: crates/cli/tests/cli/output.rs
           "description": "Whether this identity is a current member.",
           "type": "boolean"
         },
+        "missing_history": {
+          "description": "Epochs of the predecessor whose keys this identity is entitled to\nand does not hold, while a holder has yet to deliver them.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "name": {
           "description": "Display name of a group channel. Absent until its first entry has\narrived, and for direct channels.",
           "type": [
@@ -4096,6 +4141,24 @@ source: crates/cli/tests/cli/output.rs
         },
         "peer": {
           "description": "The other member of a direct channel. Absent for a group channel.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "predecessor": {
+          "description": "The channel this one succeeds. Its history stays there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "succession_disputed": {
+          "description": "Whether another certified cutover of this channel is known. The\nchannel is then closed and no successor is in effect.",
+          "type": "boolean"
+        },
+        "successor": {
+          "description": "The channel a certified cutover named this channel's successor:\nnew entries go there.",
           "type": [
             "string",
             "null"

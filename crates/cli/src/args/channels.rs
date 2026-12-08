@@ -84,6 +84,25 @@ pub(crate) enum ChannelCommand {
         /// Channel token or invitation token.
         channel: String,
     },
+    /// Apply a certified cutover: close the channel at the certified
+    /// boundary and name its successor. Your daemon verifies the evidence
+    /// against the channel's migration policy and its own copy of the
+    /// channel, then passes it on to the other members' daemons.
+    Migrate {
+        /// The cutover certificate, in its detached format.
+        #[arg(long, value_name = "FILE")]
+        certificate: std::path::PathBuf,
+        /// The history evidence of the certified boundary.
+        #[arg(long, value_name = "FILE")]
+        history: std::path::PathBuf,
+        /// The successor roster.
+        #[arg(long, value_name = "FILE")]
+        roster: std::path::PathBuf,
+        /// Bootstrap evidence of the channel's first migration policy,
+        /// when your daemon has not pinned one.
+        #[arg(long, value_name = "FILE")]
+        bootstrap: Option<std::path::PathBuf>,
+    },
     /// Issue an invitation: a token whose holder is admitted while your
     /// daemon runs. The token is a secret until it expires.
     Invite {

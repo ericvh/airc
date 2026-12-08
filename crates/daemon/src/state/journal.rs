@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn previous_migration_journals_keep_checkpoints_and_tail() {
-        for (version, checkpoint_version) in [(22, 5), (23, 6)] {
+        for (version, checkpoint_version) in [(22, 5), (23, 6), (24, 7)] {
             check_migration_journal_upgrade(version, checkpoint_version);
         }
     }
@@ -324,11 +324,11 @@ mod tests {
             .unwrap();
         journal.append(&node.take_stored()).unwrap();
         let previous_vote =
-            (checkpoint_version == 6).then(|| legacy_vote(&mut node, &channel, &me));
-        let old_checkpoint = if checkpoint_version == 5 {
-            node.checkpoint_version_5().unwrap()
-        } else {
-            node.checkpoint_version_6().unwrap()
+            (checkpoint_version >= 6).then(|| legacy_vote(&mut node, &channel, &me));
+        let old_checkpoint = match checkpoint_version {
+            5 => node.checkpoint_version_5().unwrap(),
+            6 => node.checkpoint_version_6().unwrap(),
+            _ => node.checkpoint_version_7().unwrap(),
         };
         assert_eq!(old_checkpoint.state.first(), Some(&checkpoint_version));
         journal
@@ -388,7 +388,7 @@ mod tests {
         upgraded.checkpoint(&mut restored).unwrap();
         drop(upgraded);
         let (_, contents) = Journal::open(&paths).unwrap();
-        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&7));
+        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&8));
         assert!(contents.records.is_empty());
         assert_eq!(
             airc_store::inspect(&path).unwrap(),
@@ -790,7 +790,7 @@ mod tests {
         let (_, contents) = Journal::open(&paths).unwrap();
         assert_eq!(
             contents.checkpoint.as_ref().unwrap().state.first(),
-            Some(&7)
+            Some(&8)
         );
         let restarted = load(contents);
         assert!(

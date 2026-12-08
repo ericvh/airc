@@ -108,6 +108,23 @@ pub enum Request {
         /// Channel token or invitation token.
         channel: String,
     },
+    /// Applies a certified cutover of a channel this daemon holds: closes
+    /// the source at the certified boundary and names its successor. The
+    /// evidence is verified against the source's pinned migration policy,
+    /// or the first policy in `bootstrap`, and against this replica. Each
+    /// part is the hexadecimal encoding of its detached format. Result:
+    /// [`Channel`], the source.
+    ChannelMigrate {
+        /// Cutover certificate.
+        certificate: String,
+        /// History evidence of the certified boundary.
+        history: String,
+        /// Successor roster.
+        roster: String,
+        /// Bootstrap evidence of the source's first migration policy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bootstrap: Option<String>,
+    },
     /// Issues an invitation: a token whose holder this daemon admits to
     /// the channel while it runs. Needs the admin role. Result:
     /// [`Invite`].

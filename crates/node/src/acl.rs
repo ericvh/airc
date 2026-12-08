@@ -365,13 +365,23 @@ impl AclGraph {
         self.ops.insert(id, entry);
     }
 
+    /// Drops the operations whose log position `outside` selects, keeping
+    /// them in the archive. Used when a cutover closes the channel.
+    pub fn remove_where(&mut self, outside: impl Fn(&PublicKey, u64) -> bool) {
+        self.archive.extend(
+            self.ops
+                .extract_if(.., |_, entry| outside(&entry.author, entry.seq)),
+        );
+        self.rebuild_heads();
+    }
+
     /// Drops the operations of `author` at or after `seq`. Used when the
     /// author's log is proven forked there.
     pub fn remove_from(&mut self, author: &PublicKey, seq: u64) {
-        self.archive.extend(
-            self.ops
-                .extract_if(.., |_, entry| entry.author == *author && entry.seq >= seq),
-        );
+        self.remove_where(|held, at| held == author && at >= seq);
+    }
+
+    fn rebuild_heads(&mut self) {
         let referenced: BTreeSet<&MsgId> = self.ops.values().flat_map(|e| &e.auth).collect();
         self.heads = self
             .ops

@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{MigrationOwner, validate_digest};
 use crate::encoding::{Detached, check_max, take, take_seq};
-use crate::{ChannelId, Error, HistoryAccess, Result, Role, limits, signing_input};
+use crate::{
+    ChannelId, Error, Genesis, HistoryAccess, Observer, Result, Role, limits, signing_input,
+};
 
 const CODEC: Detached = Detached {
     what: "migration roster bytes",
@@ -46,26 +48,84 @@ pub struct MigrationSeat {
     pub standing: MigrationStanding,
 }
 
+/// The terms of a group successor's genesis that its seats do not fix.
+/// With the creator and observer seats they determine the genesis, and so
+/// the successor's ID.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SuccessorTerms {
+    /// Display name of the successor.
+    pub name: String,
+    /// Distinguishes successors with equal seats and name.
+    pub nonce: [u8; 16],
+    /// The successor's hop limit.
+    pub max_hops: u8,
+    /// Longest validity window of a sub-delegation admitted in the successor.
+    pub sub_lifetime_ms: u64,
+    /// Sub-identities one issuer may have as members at a time.
+    pub max_subs: u8,
+}
+
 /// Versioned evidence of the successor roster, one seat per owner in owner
-/// order. A replica checks it against the source state and owner histories
-/// separately.
+/// order. The successor's ID is derived from it: from the genesis of a group
+/// successor, or from the two parties of a direct one. A replica checks the
+/// seats against the source state and owner histories separately.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct MigrationRoster {
     successor: ChannelId,
+    terms: Option<SuccessorTerms>,
     seats: Vec<MigrationSeat>,
 }
 
 impl MigrationRoster {
-    /// Orders the seats by owner and verifies the evidence's shape.
-    pub fn new(
+    /// A group successor: the creator, observers, and members of `seats`,
+    /// under `terms`. The successor's ID is its genesis' ID.
+    pub fn group(
+        terms: SuccessorTerms,
+        seats: Vec<MigrationSeat>,
+        registry: &Registry,
+    ) -> Result<Self> {
+        let creator = seats
+            .iter()
+            .find(|seat| seat.standing == MigrationStanding::Creator)
+            .ok_or(Error::Invalid("a group successor roster needs one creator"))?;
+        let genesis = genesis(creator, &seats, &terms);
+        Self::new(genesis.channel_id(registry)?, Some(terms), seats, registry)
+    }
+
+    /// A direct successor between the two parties of `seats`.
+    pub fn direct(seats: Vec<MigrationSeat>, registry: &Registry) -> Result<Self> {
+        let [a, b] = seats.as_slice() else {
+            return Err(Error::Invalid("a direct successor roster needs two seats"));
+        };
+        let successor = ChannelId::direct(&a.identity, &b.identity, registry)?;
+        Self::new(successor, None, seats, registry)
+    }
+
+    fn new(
         successor: ChannelId,
+        terms: Option<SuccessorTerms>,
         mut seats: Vec<MigrationSeat>,
         registry: &Registry,
     ) -> Result<Self> {
         seats.sort_unstable_by(|a, b| a.owner.cmp(&b.owner));
-        let roster = Self { successor, seats };
+        let roster = Self {
+            successor,
+            terms,
+            seats,
+        };
         roster.validate(registry)?;
         Ok(roster)
+    }
+
+    /// The genesis of a group successor, which only its creator seat's
+    /// identity can sign.
+    pub fn genesis(&self) -> Option<Genesis> {
+        let terms = self.terms.as_ref()?;
+        let creator = self
+            .seats
+            .iter()
+            .find(|seat| seat.standing == MigrationStanding::Creator)?;
+        Some(genesis(creator, &self.seats, terms))
     }
 
     /// The successor channel the roster seats owners in.
@@ -95,10 +155,15 @@ impl MigrationRoster {
     pub fn from_bytes(bytes: &[u8], registry: &Registry) -> Result<Self> {
         let payload = CODEC.payload(bytes)?;
         // Bound the seat count before reading the seats.
-        let ((successor, count), rest): ((ChannelId, usize), _) = take(payload)?;
+        let ((successor, terms, count), rest): ((ChannelId, Option<SuccessorTerms>, usize), _) =
+            take(payload)?;
         check_seat_count(&successor, count)?;
         let (seats, rest) = take_seq(rest, count)?;
-        let roster = Self { successor, seats };
+        let roster = Self {
+            successor,
+            terms,
+            seats,
+        };
         CODEC.finish(&roster, rest, bytes)?;
         roster.validate(registry)?;
         Ok(roster)
@@ -148,13 +213,28 @@ impl MigrationRoster {
         if !direct && creators != 1 {
             return Err(Error::Invalid("a group successor roster needs one creator"));
         }
-        // A direct channel's ID is derived from its two parties' keys.
-        if direct
-            && ChannelId::direct(&self.seats[0].identity, &self.seats[1].identity, registry)?
-                != self.successor
-        {
+        // The successor's ID follows from the roster: a direct channel's
+        // from its two parties' keys, a group's from its genesis.
+        let derived = match (&self.terms, direct) {
+            (None, true) => {
+                ChannelId::direct(&self.seats[0].identity, &self.seats[1].identity, registry)?
+            }
+            (Some(_), false) => {
+                let genesis = self
+                    .genesis()
+                    .ok_or(Error::Invalid("a group successor roster needs one creator"))?;
+                genesis.check(suite_id)?;
+                genesis.channel_id(registry)?
+            }
+            _ => {
+                return Err(Error::Invalid(
+                    "only a group successor roster carries genesis terms",
+                ));
+            }
+        };
+        if derived != self.successor {
             return Err(Error::Invalid(
-                "direct successor ID does not match the roster's parties",
+                "successor ID does not follow from the roster",
             ));
         }
         CODEC.check_size(self)
@@ -173,5 +253,31 @@ fn check_seat_count(successor: &ChannelId, count: usize) -> Result<()> {
             limits::MAX_MIGRATION_ROSTER_SEATS,
             count,
         )
+    }
+}
+
+/// The genesis a group successor's roster determines. The creator signs as
+/// its own owner, so the genesis names no delegation.
+fn genesis(creator: &MigrationSeat, seats: &[MigrationSeat], terms: &SuccessorTerms) -> Genesis {
+    let mut observers: Vec<Observer> = seats
+        .iter()
+        .filter(|seat| seat.standing == MigrationStanding::Observer)
+        .map(|seat| Observer {
+            identity: seat.identity.clone(),
+            kem_key: seat.kem_key.clone(),
+        })
+        .collect();
+    observers.sort_by(|a, b| a.identity.cmp(&b.identity));
+    Genesis {
+        suite: creator.identity.suite,
+        creator: creator.identity.clone(),
+        creator_kem: creator.kem_key.clone(),
+        creator_chain: Vec::new(),
+        name: terms.name.clone(),
+        nonce: terms.nonce,
+        observers,
+        max_hops: terms.max_hops,
+        sub_lifetime_ms: terms.sub_lifetime_ms,
+        max_subs: terms.max_subs,
     }
 }

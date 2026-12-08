@@ -1528,10 +1528,10 @@ fn bootstrap_stalls_when_two_trusted_enrollments_claim_the_same_anchor() {
 
 #[test]
 fn a_successor_roster_binds_a_recovered_owner_to_its_active_keys() {
+    use airc_proto::Observer;
     use airc_proto::migration::{
         MigrationOwner, MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding,
     };
-    use airc_proto::{ChannelId, Observer};
 
     let f = Enrollment::new();
     let creator = f.classic(70);
@@ -1564,7 +1564,6 @@ fn a_successor_roster_binds_a_recovered_owner_to_its_active_keys() {
     let genesis = node.valid_ids(&source).unwrap().into_iter().next().unwrap();
 
     let suite = f.registry.get(suites::Classic::ID).unwrap();
-    let successor = ChannelId::Group(suite.hash(&[b"successor"]));
     let observer_seat = MigrationSeat {
         owner: MigrationOwner::Legacy(observer.keys.signing.clone()),
         identity: observer.keys.signing.clone(),
@@ -1578,15 +1577,22 @@ fn a_successor_roster_binds_a_recovered_owner_to_its_active_keys() {
         standing: MigrationStanding::Creator,
     };
     let mut check = |seats: Vec<MigrationSeat>| -> Result<(), String> {
-        let roster = MigrationRoster::new(successor.clone(), seats, &f.registry)
-            .map_err(|error| error.to_string())?;
+        let terms = airc_proto::migration::SuccessorTerms {
+            name: "Successor".into(),
+            nonce: [4; 16],
+            max_hops: limits::DEFAULT_MAX_HOPS,
+            sub_lifetime_ms: limits::DEFAULT_SUB_LIFETIME_MS,
+            max_subs: 0,
+        };
+        let roster =
+            MigrationRoster::group(terms, seats, &f.registry).map_err(|error| error.to_string())?;
         let proposal = MigrationProposal {
             source: source.clone(),
             policy: airc_proto::migration::MigrationPolicyId(suite.hash(&[b"policy"])),
             previous: None,
             acl: vec![genesis.clone()],
             history: suite.hash(&[b"history"]),
-            successor: successor.clone(),
+            successor: roster.successor().clone(),
             successor_version: airc_proto::PROTOCOL_VERSION,
             roster: roster.commitment(&f.registry).unwrap(),
         };
@@ -1615,4 +1621,210 @@ fn a_successor_roster_binds_a_recovered_owner_to_its_active_keys() {
         ..creator_seat(&next.keys)
     };
     assert!(check(vec![legacy, observer_seat]).is_err());
+}
+
+#[test]
+fn a_recovered_owner_receives_the_keys_of_its_source_history_in_the_successor() {
+    use airc_proto::migration::{
+        MigrationCertificate, MigrationHead, MigrationHistory, MigrationOwner, MigrationPolicy,
+        MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding, MigrationVoter,
+        SuccessorTerms,
+    };
+    use airc_proto::{Observer, PROTOCOL_VERSION};
+
+    let f = Enrollment::new();
+    let creator = f.classic(80);
+    let observer = f.classic(81);
+    let next = f.classic(82);
+    let mut node = contact_replica();
+    let creator_key = node
+        .add_identity(
+            creator.secret.clone(),
+            creator.kem.clone(),
+            &[f.delegated(&f.owner, &creator)],
+            1,
+        )
+        .unwrap();
+    let observer_key = node
+        .add_identity(observer.secret.clone(), observer.kem.clone(), &[], 1)
+        .unwrap();
+    let source = node
+        .create_channel(
+            &creator_key,
+            "source",
+            &[Observer {
+                identity: observer_key.clone(),
+                kem_key: observer.keys.encapsulation.clone(),
+            }],
+            IdemKey([92; 16]),
+            1,
+        )
+        .unwrap();
+    let said = node
+        .send(
+            &creator_key,
+            &source,
+            Content::text("Before the recovery"),
+            None,
+            IdemKey([93; 16]),
+            2,
+        )
+        .unwrap();
+    node.pin_owner(f.pin.clone(), std::slice::from_ref(&f.root))
+        .unwrap();
+    node.pin_owner(f.pin.clone(), &f.recovered(&next)).unwrap();
+
+    // The owner recovered to `next`; the observer and the owner's new key
+    // certify a successor that seats the owner as creator.
+    let genesis = node.valid_ids(&source).unwrap().into_iter().next().unwrap();
+    let head = {
+        let envelope =
+            airc_proto::Envelope::open(&node.export(&source, &said).unwrap(), &f.registry)
+                .unwrap()
+                .envelope;
+        MigrationHead {
+            author: envelope.author,
+            seq: envelope.seq,
+            id: said.clone(),
+        }
+    };
+    let history = MigrationHistory::new(source.clone(), vec![head], &f.registry).unwrap();
+    let policy = MigrationPolicy::new(
+        source.clone(),
+        2,
+        0,
+        vec![
+            MigrationVoter {
+                owner: MigrationOwner::Enrolled(f.pin.clone()),
+                authority: next.keys.signing.clone(),
+            },
+            MigrationVoter {
+                owner: MigrationOwner::Legacy(observer_key.clone()),
+                authority: observer_key.clone(),
+            },
+        ],
+        &f.registry,
+    )
+    .unwrap();
+    let pin = node
+        .prepare_migration_policy(&policy.id(&f.registry).unwrap(), &policy)
+        .unwrap()
+        .unwrap();
+    node.restore(pin).unwrap();
+    let roster = MigrationRoster::group(
+        SuccessorTerms {
+            name: "Successor".into(),
+            nonce: [5; 16],
+            max_hops: limits::DEFAULT_MAX_HOPS,
+            sub_lifetime_ms: limits::DEFAULT_SUB_LIFETIME_MS,
+            max_subs: 0,
+        },
+        vec![
+            MigrationSeat {
+                owner: MigrationOwner::Enrolled(f.pin.clone()),
+                identity: next.keys.signing.clone(),
+                kem_key: next.keys.encapsulation.clone(),
+                standing: MigrationStanding::Creator,
+            },
+            MigrationSeat {
+                owner: MigrationOwner::Legacy(observer_key.clone()),
+                identity: observer_key.clone(),
+                kem_key: observer.keys.encapsulation.clone(),
+                standing: MigrationStanding::Observer,
+            },
+        ],
+        &f.registry,
+    )
+    .unwrap();
+    let proposal = MigrationProposal {
+        source: source.clone(),
+        policy: policy.id(&f.registry).unwrap(),
+        previous: None,
+        acl: vec![genesis],
+        history: history.commitment(&f.registry).unwrap(),
+        successor: roster.successor().clone(),
+        successor_version: PROTOCOL_VERSION,
+        roster: roster.commitment(&f.registry).unwrap(),
+    };
+    let votes = [&next.secret, &observer.secret]
+        .map(|secret| {
+            proposal
+                .endorse(&proposal.policy, &policy, secret, &f.registry)
+                .unwrap()
+        })
+        .to_vec();
+    let certificate = MigrationCertificate::new(proposal, votes).unwrap();
+    for record in node
+        .apply_migration(&certificate, &history, &roster, None)
+        .unwrap()
+    {
+        node.restore(record).unwrap();
+    }
+
+    // The owner's new key starts the successor and holds none of the
+    // source's keys yet.
+    let next_key = node
+        .add_identity(next.secret.clone(), next.kem.clone(), &[], 3)
+        .unwrap();
+    let successor = node
+        .activate_successor(&next_key, &source, 4)
+        .unwrap()
+        .unwrap();
+    let missing = node.missing_history(&next_key, &source).unwrap();
+    assert!(!missing.is_empty());
+    assert!(
+        node.missing_history(&observer_key, &source)
+            .unwrap()
+            .is_empty()
+    );
+
+    // The observer holds the keys and delivers them; a repeat writes nothing.
+    let delivered = node
+        .deliver_history(&observer_key, &source, &next_key, 5)
+        .unwrap();
+    assert!(!delivered.is_empty());
+    assert_eq!(
+        node.deliver_history(&observer_key, &source, &next_key, 6)
+            .unwrap(),
+        delivered
+    );
+    assert!(node.missing_history(&next_key, &source).unwrap().is_empty());
+    let read = node.read(&next_key, &source, 0, 100).unwrap();
+    assert!(read.iter().any(|item| {
+        item.body
+            .content()
+            .is_some_and(|content| content.text == "Before the recovery")
+    }));
+
+    // A seat that holds nothing in the successor cannot be addressed, and
+    // the successor's members see only that a delivery happened.
+    assert!(
+        node.deliver_history(&observer_key, &source, &creator_key, 7)
+            .is_err()
+    );
+    assert!(node.read(&observer_key, &successor, 0, 100).is_ok());
+
+    // The retired key holds no key of the successor's first epoch.
+    node.send(
+        &next_key,
+        &successor,
+        Content::text("After the recovery"),
+        None,
+        IdemKey([94; 16]),
+        8,
+    )
+    .unwrap();
+    let opened = |reader: &airc_crypto::PublicKey, node: &mut Node| {
+        node.read(reader, &successor, 0, 100)
+            .map(|items| {
+                items.iter().any(|item| {
+                    item.body
+                        .content()
+                        .is_some_and(|content| content.text == "After the recovery")
+                })
+            })
+            .unwrap_or(false)
+    };
+    assert!(opened(&observer_key, &mut node));
+    assert!(!opened(&creator_key, &mut node));
 }

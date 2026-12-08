@@ -75,6 +75,21 @@ impl Channel {
         })
     }
 
+    /// Rebuilds the views of local identities whose keys changed without a
+    /// new entry, as when keys of a closed channel arrive from its
+    /// successor. Returns the streams that gained readable content.
+    pub(crate) fn refresh_dirty(
+        &mut self,
+        locals: &Locals,
+        registry: &Registry,
+    ) -> BTreeSet<(PublicKey, Option<MsgId>)> {
+        let mut readable = BTreeSet::new();
+        if let Some(first) = self.order.first().cloned() {
+            self.refresh(locals, &first, registry, &mut readable);
+        }
+        readable
+    }
+
     /// Extends reader views at the same per-entry boundary used by journal replay.
     pub(super) fn refresh(
         &mut self,
@@ -143,7 +158,7 @@ impl Channel {
     /// Body of an entry as readable by local identity `reader`: an ACL
     /// operation if the reader takes part in the channel, a sealed body if
     /// the reader holds its key and it decrypts to a valid body.
-    pub(super) fn body_for(
+    pub(crate) fn body_for(
         &mut self,
         reader: &PublicKey,
         id: &MsgId,

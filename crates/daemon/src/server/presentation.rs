@@ -149,6 +149,15 @@ fn describe(body: &Body) -> Presentation {
         Body::KeyRequest { .. } => {
             Presentation::new("membership", "asked for the channel keys again", None)
         }
+        Body::HistoryKeys { source, wrap, .. } => Presentation::new(
+            "membership",
+            format!(
+                "delivered keys of {} to {}",
+                text::channel(source),
+                text::identity(&wrap.recipient)
+            ),
+            None,
+        ),
         Body::Contract(op) => {
             let (text, refers) = match op {
                 ContractOp::Declare(d) => (

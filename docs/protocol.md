@@ -7,7 +7,8 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
 - Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- In-place demotions use envelope 18. Other new envelopes use version 17,
+- History-key deliveries use envelope 19 and in-place demotions version 18.
+  Other new envelopes use version 17,
   which added operators and KEM confirmation. Verification also reads older
   bodies in version 15 and forwards in version 16. A sealed body's type is
   checked against its signed version after decryption.
@@ -135,6 +136,7 @@ A node bounds what it accepts from peers per owner and channel: a token bucket o
 | `SubMention` | Main-channel notice that names the sub-channel, source entry, and its addressees |
 | `Quorum` | A vote or lease declaration, request, candidate, or signed quorum evidence |
 | `Forward` | Names a message of this channel or another, with the author's comment |
+| `HistoryKeys` | In a successor channel: keys of up to 64 source epochs, wrapped to one successor seat, naming the source and the applied cutover. See [Succession](succession.md#delivery) |
 | `KeyRequest` | The author lacks keys it is entitled to; names the operation whose wrap did not open, if that is the cause (group channels only) |
 | `Sealed` | Any of the above except `Acl` and `KeyRequest`, encrypted under a channel key: the chain, the epoch, and the ciphertext |
 
@@ -181,7 +183,7 @@ Who works on a task is not a body of its own. It is a lease under a coordination
 
 ### Control entries
 
-`Acl`, `KeyRequest`, `Card`, `Status`, `Contract`, `Quorum`, `Subchannel`, and `SubMention` are control entries (`Body::is_control`). An arbiter's grant or extension names its request or renewal by ID, author, and sequence. Readers check the reference against the signed dependency when present. A fork proof invalidates any such dependency at or beyond the fork, including an entry the reader never held. A reader stops advancing derived lease state at an unread dependency whose validity is still possible.
+`Acl`, `KeyRequest`, `Card`, `Status`, `Contract`, `Quorum`, `Subchannel`, `SubMention`, and `HistoryKeys` are control entries (`Body::is_control`). An arbiter's grant or extension names its request or renewal by ID, author, and sequence. Readers check the reference against the signed dependency when present. A fork proof invalidates any such dependency at or beyond the fork, including an entry the reader never held. A reader stops advancing derived lease state at an unread dependency whose validity is still possible.
 - Every envelope signs the preceding encrypted control entry in the author's log. A reader can check the continuity of the arbiter's control log across missing content. A missing or inconsistent control link leaves the state incomplete.
 
 - Every member and observer holds every key that protects control entries, whatever its history access (see `crypto.md`, "Read access").
@@ -372,6 +374,17 @@ endpoint pairs the owner and recipient explicitly. An empty final page
 indicates that a requested path is no longer available. Older peers ignore
 this frame family during channel sync.
 [Contact exchange](identity-recovery.md#contact-exchange) · [Frame codec](../crates/proto/src/owner/exchange.rs)
+
+### Cutover evidence frames
+
+Cutover evidence travels in its own family: `00 41 49 52 43 04 01`
+precedes a canonical version 1 postcard payload with the variants
+`Offer`, `Read`, and `Page` in that order. A node answers only endpoints
+bound to an identity that shares the frame's source channel. A page
+carries at most 1 MiB, and the evidence at most 40 MiB. The evidence
+authenticates itself; a node applies it only once it verifies. Older peers
+ignore this frame family during channel sync.
+[Succession](succession.md#distribution) · [Frame codec](../crates/proto/src/migration/exchange.rs)
 
 ### Version notices
 

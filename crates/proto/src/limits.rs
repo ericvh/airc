@@ -54,6 +54,13 @@ pub const MAX_MIGRATION_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MIGRATION_ROSTER_SEATS: usize = 4096;
 /// Maximum byte length of detached successor roster evidence.
 pub const MAX_MIGRATION_ROSTER_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum byte length of one cutover's evidence sent between endpoints:
+/// its certificate, history, roster, and bootstrap evidence together.
+pub const MAX_MIGRATION_TRANSFER_BYTES: usize = 40 * 1024 * 1024;
+/// Most evidence bytes in one migration exchange page.
+pub const MIGRATION_PAGE_BYTES: usize = 1024 * 1024;
+/// Most cutovers of one source offered in one frame.
+pub const MAX_OFFERED_CUTOVERS: usize = 8;
 /// Maximum number of independent signers in an owner recovery policy.
 pub const MAX_RECOVERY_SIGNERS: usize = 8;
 /// Maximum size of a detached owner record, including its proofs.

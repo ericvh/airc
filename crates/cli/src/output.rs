@@ -217,8 +217,21 @@ pub(crate) fn channel_line(channel: &api::Channel) -> String {
         (None, _) => "(not synced)".to_owned(),
     };
     let member = if channel.member { "" } else { "  not a member" };
+    let mut succession = String::new();
+    if let Some(successor) = &channel.successor {
+        succession.push_str(&format!("  succeeded by {successor}"));
+    }
+    if channel.succession_disputed {
+        succession.push_str("  closed by disputed cutovers");
+    }
+    if let Some(predecessor) = &channel.predecessor {
+        succession.push_str(&format!("  succeeds {predecessor}"));
+    }
+    if let Some(missing) = channel.missing_history {
+        succession.push_str(&format!("  {missing} history epochs to deliver"));
+    }
     format!(
-        "{name}  {} unread{member}  {}",
+        "{name}  {} unread{member}  {}{succession}",
         channel.unread, channel.channel
     )
 }

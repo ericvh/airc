@@ -7,8 +7,9 @@ fresh delegation checks. Paired daemon endpoints exchange owner histories.
 Nodes verify detached cutover certificates against a durably pinned
 migration policy, and check the certified source history and successor
 roster against their replica. The offline signer records one proposal per
-voter and source channel. Successor activation and history-key recovery
-are planned; [succession.md](succession.md) proposes their design.
+voter and source channel. Nodes apply certified cutovers, pass their
+evidence to peers that share the source, start the successor, and deliver
+entitled history keys there: see [succession.md](succession.md).
 [Recovery decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
 
 ## Security boundaries
@@ -287,8 +288,13 @@ retrofit cutover enforcement into older software.
 
 ### Successor roster
 
-Roster evidence version 1 encodes the successor channel and one seat per
-owner, in canonical postcard order by owner. A seat binds the owner, the
+Roster evidence version 1 encodes the successor channel, the successor
+terms of a group, and one seat per owner, in canonical postcard order by
+owner. The terms are the successor's name, a 16-byte nonce, hop limit,
+sub-identity lifetime, and sub-identity count. With the creator and
+observer seats they determine the successor's genesis, whose hash must be
+the successor ID: a group channel's ID is the hash of its genesis, which
+therefore cannot name the cutover. A seat binds the owner, the
 owner's signing and KEM keys in the successor suite, and a standing:
 creator, observer, member with a role and history access, or direct
 party. The successor suite hashes the versioned encoding under the
@@ -387,9 +393,9 @@ upgrade notice before it can use the successor.
   active contract cannot be cut over. Whether a certified cutover may
   retire a permanent seat, or transfer a contract to the successor,
   needs a new roster version.
-- Specify how historical entitlement and recovered key material survive
-  restart, how peers resume interrupted deliveries, and the wire and journal
-  versions needed for the compatibility policy.
+- Specify how a device whose only identity is a new key obtains source
+  ciphertext to check delivered history keys against. Source peers sync
+  only with source members. See [succession limits](succession.md#limits).
 
 Implementation steps and exit tests are tracked in the
 [roadmap](roadmap.md#identity-key-rotation-and-recovery).

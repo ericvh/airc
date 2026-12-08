@@ -381,12 +381,16 @@ impl Channel {
                 *slot = id.clone();
             }
         }
-        if let Some(entry) = acl_entry {
+        // An entry outside an applied cutover's boundary is held so that
+        // sync goes on with peers that have not learned the cutover. It
+        // changes no membership and delivers no keys.
+        let outside = self.outside_boundary(author, envelope.seq);
+        if let Some(entry) = acl_entry.filter(|_| !outside) {
             self.acl.insert(id.clone(), entry);
             self.subchannel_cache.clear();
             self.invalidate_addressing();
         }
-        if let Some(keys) = op.and_then(AclOp::keys) {
+        if let Some(keys) = op.and_then(AclOp::keys).filter(|_| !outside) {
             self.absorb(id, envelope, keys, locals, registry);
             if !keys.fresh {
                 // A delivery of earlier keys answers its recipients' requests.

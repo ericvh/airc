@@ -44,8 +44,9 @@ lock per owner and source. Replicas check certified author-log prefixes,
 causal dependencies, and the ACL frontier at the cut. Nodes authenticate
 unanimous first-policy approvals from original group and direct anchors
 and persist their approval locks. Replicas validate the successor roster
-against the certified cut and owner histories. Steps 4 and 5 are proposed
-in [succession.md](succession.md), pending agreement.
+against the certified cut and owner histories. Nodes apply certified
+cutovers, start successors, and deliver entitled history keys, as
+[succession.md](succession.md) describes.
 The [recovery design](identity-recovery.md) specifies which authority can
 recover an owner, certify a cutover, and deliver history keys.
 [Recovery decision](adr/0028-owner-key-recovery.md)
@@ -55,8 +56,8 @@ recover an owner, certify a cutover, and deliver history keys.
 | 1 | Verify a detached stable owner ID, signed key history, and recovery enrollment | Implemented and tested. Records bind the predecessor, replacement keys, and suite. Enrolled recovery retires a compromised key without its signature. Tests cover replay, rollback, competing successors, and recovery policy changes |
 | 2 | Persist verified key history and notify contacts without a shared channel | Journal restart, peer binding retirement, interrupted transfer, proof delivery through a local relay without a shared channel, configured daemon pairing, and local rejection of fresh delegations signed by retired keys pass |
 | 3 | Specify and implement channel migration policy and certificates for legacy groups, permanent seats, and recovered owners | Implemented and tested. An authenticated electorate certifies one successor, one history boundary, and one roster. Tests cover competing proposals, a retired signer, a partition, a missing quorum, permanent seats, raised roles, and recovered owners |
-| 4 | Link group and direct predecessors and successors. Apply a certified cutoff and fresh epochs | Peers converge after restart and delayed delivery. Accepted late history stays readable. Upgraded peers refuse new writes to the predecessor. Retired keys cannot open the first successor epoch |
-| 5 | Restore entitled history keys from a trusted archive or an authorized peer | Report missing epochs. A new successor member gains no predecessor access. Envelopes and attachment ciphertext, IDs, and signatures stay byte-for-byte intact |
+| 4 | Link group and direct predecessors and successors. Apply a certified cutoff and fresh epochs | Implemented for groups. Tests cover restart, a peer that learns the cutover while syncing, refused source writes, an out-of-boundary entry, a disputing second cutover, and a retired key outside the first successor epoch. Not yet tested: a direct successor, and a late entry inside the boundary. Peers converge after restart and delayed delivery. Accepted late history stays readable. Upgraded peers refuse new writes to the predecessor. Retired keys cannot open the first successor epoch |
+| 5 | Restore entitled history keys from a trusted archive or an authorized peer | Implemented for authorized peers. A recovered owner receives and checks the keys and reads source history. A device holding no source ciphertext cannot check keys yet. Report missing epochs. A new successor member gains no predecessor access. Envelopes and attachment ciphertext, IDs, and signatures stay byte-for-byte intact |
 | 6 | Expose enrollment, retirement, recovery, and migration through the daemon and CLI, then MCP and desktop | Clients show one conversation with a verified boundary and send only to the verified successor. Missing history, conflicts, and pending messages are visible |
 | 7 | Validate suite migration and upgrades | Multiple peers migrate between supported suites and read retained history under the original suite. A peer left behind receives an upgrade notice. The proposed hybrid suite follows [ADR 0031](adr/0031-hybrid-post-quantum-cryptography.md) |
 

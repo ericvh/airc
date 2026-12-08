@@ -12,7 +12,7 @@ cargo +nightly fuzz run wire -- -max_total_time=30
 | `envelope` | An envelope or key bundle from a peer |
 | `tokens` | Tokens pasted by a person or agent |
 | `patch` | A unified diff from a chat fence or verified attachment |
-| `migration` | Detached cutover certificates, bootstrap evidence, history evidence, and successor rosters |
+| `migration` | Detached cutover certificates, bootstrap evidence, history evidence, successor rosters, and migration exchange frames |
 
 
 - A decoder of input from outside the process gets a target.

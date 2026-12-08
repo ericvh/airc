@@ -21,10 +21,11 @@ pub use channel::{Reject, Retention};
 pub use contract::{Contract, Lease, Token, Waiting};
 pub use node::activity_feed::{ActivityEntry, ActivityKind, ActivityOrder, ActivityReaction};
 pub use node::{
-    Activity, Attachment, AttachmentUpload, ChannelTerms, Checkpoint, Error, ForwardMessage, Item,
-    LeaseRequest, MemberAdmission, MemberRoleChange, MemberRoleUpdate, Node, QuorumLeaseRequest,
-    Quota, Reaction, ReactionUpdate, ReadableStream, Stored, SubGrant, SubIdentityAdmission,
-    SubchannelDraft, Thread, ThreadWatch, VersionKind, VersionObservation,
+    Activity, Attachment, AttachmentUpload, ChannelTerms, Checkpoint, CutoverEvidence, Error,
+    ForwardMessage, Item, LeaseRequest, MemberAdmission, MemberRoleChange, MemberRoleUpdate, Node,
+    QuorumLeaseRequest, Quota, Reaction, ReactionUpdate, ReadableStream, Stored, SubGrant,
+    SubIdentityAdmission, SubchannelDraft, Succession, Thread, ThreadWatch, VersionKind,
+    VersionObservation,
 };
 pub use owner::{OwnerConflict, OwnerResolution, resolve_owner};
 pub use quorum::{CertifiedDecision, Equivocation, QuorumLease, QuorumState};
