@@ -29,7 +29,12 @@ pub struct Rehearsal {
     pub backup: Option<String>,
 }
 
+/// Fewest tail records that make a checkpoint due.
 const CHECKPOINT_INTERVAL: usize = 256;
+/// A checkpoint rewrites the replica state, which grows with the entries
+/// held; it is due after this fraction of them, so that the rewrite costs
+/// about the same per record however long the history.
+const CHECKPOINT_FRACTION: usize = 16;
 const COMPACTION_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 enum Compaction {
@@ -181,14 +186,16 @@ impl Journal {
 
     /// Periodically replaces the tail with the node's current replica state.
     pub fn checkpoint_if_due(&mut self, node: &mut Node) -> Result<(), Error> {
-        if self.checkpoint_due() {
+        if self.checkpoint_due(node) {
             self.checkpoint(node)?;
         }
         Ok(())
     }
 
-    fn checkpoint_due(&self) -> bool {
-        self.tail_len >= CHECKPOINT_INTERVAL
+    /// Whether the tail holds the larger of [`CHECKPOINT_INTERVAL`] records
+    /// and one [`CHECKPOINT_FRACTION`]th of the entries `node` holds.
+    fn checkpoint_due(&self, node: &Node) -> bool {
+        self.tail_len >= CHECKPOINT_INTERVAL.max(node.held_entries() / CHECKPOINT_FRACTION)
     }
 
     /// Writes a checkpoint that subsumes all records in the tail: the
@@ -522,7 +529,7 @@ mod tests {
             .unwrap();
             journal.append(&node.take_stored()).unwrap();
             peak.observe(JournalSizes::read(&paths));
-            if journal.checkpoint_due() {
+            if journal.checkpoint_due(&node) {
                 let start = Instant::now();
                 let changes = node.checkpoint_changes().unwrap();
                 journal.write_checkpoint(&mut node, &changes).unwrap();
@@ -548,11 +555,22 @@ mod tests {
         let open_time = start.elapsed();
         assert_eq!(contents.records.len(), tail);
         assert_eq!(contents.checkpoint.is_some(), checkpoints > 0);
+        let (mut restored, _) = seeded_node(b"journal benchmark");
+        let start = Instant::now();
+        if let Some(checkpoint) = &contents.checkpoint {
+            restored.restore_checkpoint(checkpoint).unwrap();
+        }
+        let restored_checkpoint = start.elapsed();
+        for record in contents.records {
+            restored.restore(record).unwrap();
+        }
+        restored.restored();
+        let replay_time = start.elapsed() - restored_checkpoint;
         println!(
             "messages={messages} checkpoints={checkpoints} tail_records={tail} \
              database_bytes={} wal_bytes={} peak_database_bytes={} peak_wal_bytes={} \
              peak_combined_bytes={} checkpoint_bytes={checkpoint_bytes} checkpoint_ms={:.3} \
-             open_ms={:.3}",
+             open_ms={:.3} restore_checkpoint_ms={:.3} replay_ms={:.3}",
             end.database,
             end.wal,
             peak.database,
@@ -560,6 +578,8 @@ mod tests {
             peak.combined,
             checkpoint_time.as_secs_f64() * 1_000.0,
             open_time.as_secs_f64() * 1_000.0,
+            restored_checkpoint.as_secs_f64() * 1_000.0,
+            replay_time.as_secs_f64() * 1_000.0,
         );
     }
 

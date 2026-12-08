@@ -1089,6 +1089,11 @@ impl Node {
         self.channels.get(channel).map_or(0, Channel::len)
     }
 
+    /// Number of entries held in every channel, valid or not.
+    pub fn held_entries(&self) -> usize {
+        self.channels.values().map(Channel::len).sum()
+    }
+
     /// Authors whose log in `channel` is proven forked.
     pub fn forked(&self, channel: &ChannelId) -> BTreeSet<PublicKey> {
         self.channels

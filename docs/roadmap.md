@@ -67,18 +67,13 @@ each supported host.
 
 ### Journal growth
 
-The changed-row checkpoint layout and reproducible benchmark are implemented.
-The journal 19 baseline and journal 20 comparison cover one node writing
-locally. [Layout, benchmark command, and measurements](adr/0015-incremental-checkpoints.md)
+The changed-row checkpoint layout, the reproducible benchmark, and a
+checkpoint interval that grows with the entries held are implemented.
+[Layout, interval, benchmark command, and measurements](adr/0015-incremental-checkpoints.md)
 
 1. Measure the database, WAL, state value, and rows of a daemon and a
    mailbox after weeks of real use.
-2. Measure checkpoint writes and startup replay with a longer interval.
-   The current state value grows by about 270 uncompressed bytes per
-   entry. The candidate interval is the larger of 256 records and one
-   sixteenth of the held entries, so the state rewrite cost per record
-   would be independent of history as the interval grows. The trade-off
-   is a longer tail on disk and on startup.
+2. If the growing interval is insufficient, evaluate per-channel index
 3. If a variable interval is insufficient, evaluate per-channel index
    rows so checkpoints write only the indexes that changed.
 4. Measure a post-quantum journal before deciding whether to store

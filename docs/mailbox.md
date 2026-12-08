@@ -61,8 +61,10 @@ a cursor or enter durable history.
 
 ## Checkpoints
 
-A daemon and a mailbox write a SQLite checkpoint after every 256 journal
-records. A daemon also checkpoints when its retention cutoff changes.
+A daemon and a mailbox write a SQLite checkpoint once the journal tail
+holds 256 records or one sixteenth of the entries held, whichever is more.
+A daemon also checkpoints when its retention cutoff changes.
+[Interval and measurements](adr/0015-incremental-checkpoints.md#checkpoint-interval)
 
 - A checkpoint holds the verified replica indexes, held signed envelopes,
   and local policies. The indexes and policies are one value, compressed

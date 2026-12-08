@@ -75,3 +75,30 @@ medians below. Journal 20 added 43,394 bytes of checkpoint input across
 |---:|---:|---:|---:|---:|
 | 19 | 16.94 MB | 24.884 MB | 997 ms | 23.5 ms |
 | 20 | 16.91 MB | 24.888 MB | 997 ms | 24.0 ms |
+
+## Checkpoint interval
+
+The state value grows by about 270 uncompressed bytes per entry, so a
+fixed interval made the total rewrite cost grow with the square of the
+history: at 20,000 messages, compressing and writing the state took 68%
+of the benchmark's cycles. A checkpoint is now due once the tail holds the
+larger of 256 records and one sixteenth of the entries held. The rewrite
+then costs about the same per record however long the history, and the
+tail stays below one sixteenth of the history plus 256 records.
+
+Release build, Apple M1 Pro, two runs per figure at revision `c5a6910`
+with the change applied; startup is split into restoring the checkpoint
+and replaying the tail:
+
+| Messages | Interval | Checkpoints | Checkpoint input | Checkpoint time | Tail | Replay | Peak resident memory |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 5,000 | 256 | 19 | 15.3 MB | 51 ms | 137 | 6.4 ms | 57 MB |
+| 5,000 | growing | 19 | 15.4 MB | 54 ms | 31 | 1.6 ms | 58 MB |
+| 20,000 | 256 | 78 | 213.6 MB | 877 ms | 33 | 1.7 ms | 339 MB |
+| 20,000 | growing | 40 | 82.2 MB | 342 ms | 752 | 37 ms | 211 MB |
+
+Replay costs about 49 µs per record, most of it signature verification,
+so the longest tail at 20,000 entries, 1,250 records, adds about 61 ms to
+startup. Restoring the checkpoint takes 38 ms at 20,000 entries either
+way. Lowering the zstd level to 1 or −1 made the benchmark slower and the
+database larger, so level 3 is kept.
