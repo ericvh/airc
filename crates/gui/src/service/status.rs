@@ -322,19 +322,17 @@ impl DaemonPane {
                 ));
             }
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::danger(ui, "Stop daemon").clicked() {
-                        decided = Some(true);
-                    }
-                    if ui.button("Cancel").clicked() {
-                        decided = Some(false);
-                    }
-                });
+            let cancel = widgets::sheet_buttons(ui, "Cancel", |ui| {
+                if theme::danger(ui, "Stop daemon").clicked() {
+                    decided = Some(Some(()));
+                }
             });
+            if cancel {
+                decided = Some(None);
+            }
         });
-        match decided {
-            Some(true) => {
+        match super::settle(decided, &modal) {
+            Some(Some(())) => {
                 let job = if managed && at_login {
                     Job::Stop
                 } else {
@@ -343,8 +341,7 @@ impl DaemonPane {
                 self.submit(ctx, job);
                 (None, None)
             }
-            Some(false) => (None, None),
-            None if modal.should_close() => (None, None),
+            Some(None) => (None, None),
             None => (Some(Sheet::Stop { at_login }), None),
         }
     }

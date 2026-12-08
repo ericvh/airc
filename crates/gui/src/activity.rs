@@ -396,8 +396,7 @@ impl Row {
             .author_name
             .as_deref()
             .or_else(|| names.get(author).map(String::as_str));
-        let mut author_label =
-            name.map_or_else(|| short(author).to_owned(), |name| literal(name, false));
+        let mut author_label = theme::display_name(name, author);
         if self.item.owner != *author {
             let owner = self
                 .item

@@ -15,11 +15,12 @@ use airc_daemon::{
 use egui::{
     Align, CursorIcon, FontId, Layout, RichText, ScrollArea, Sense, TextureHandle, Ui, vec2,
 };
-use serde::Deserialize;
 
+use crate::daemon::lists;
 use crate::icons::Icon;
 use crate::people::People;
 use crate::theme::{self, ACCENT, MUTED, WARNING, caption, literal, short};
+use crate::widgets;
 
 /// What one shared group channel holds about its participants.
 #[derive(Clone, Debug)]
@@ -245,34 +246,18 @@ pub(crate) fn assemble(
 
 /// Reads the profile of `identity` from the daemon.
 pub(crate) fn read(client: &mut Client, identity: &str) -> Result<Profile, Error> {
-    #[derive(Deserialize)]
-    struct Channels {
-        channels: Vec<api::Channel>,
-    }
-    #[derive(Deserialize)]
-    struct Members {
-        members: Vec<api::Member>,
-    }
-    #[derive(Deserialize)]
-    struct Cards {
-        cards: Vec<api::Card>,
-    }
-    #[derive(Deserialize)]
-    struct Statuses {
-        statuses: Vec<api::MemberStatus>,
-    }
     let me: api::Status = client.call_as(&Request::Status)?;
-    let Channels { channels } = client.call_as(&Request::ChannelList)?;
+    let channels = lists::channels(client)?;
     let mut snapshots = Vec::new();
     for held in channels
         .iter()
         .filter(|held| held.member && held.kind == "group")
     {
-        let channel = || held.channel.clone();
-        let Members { members } =
-            client.call_as(&Request::ChannelMembers { channel: channel() })?;
-        let Cards { cards } = client.call_as(&Request::CardList { channel: channel() })?;
-        let Statuses { statuses } = client.call_as(&Request::StatusList { channel: channel() })?;
+        let lists::Roster {
+            members,
+            cards,
+            statuses,
+        } = lists::roster(client, &held.channel)?;
         snapshots.push(Snapshot {
             channel: held.clone(),
             members,
@@ -350,12 +335,7 @@ pub(crate) fn glance(ui: &mut Ui, identity: &str, name: Option<&str>) {
         let (rect, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
         crate::people::paint(ui, rect, people.faces.get(identity), identity, name);
         ui.vertical(|ui| {
-            ui.label(
-                RichText::new(
-                    name.map_or_else(|| short(identity).to_owned(), |name| literal(name, false)),
-                )
-                .strong(),
-            );
+            ui.label(RichText::new(theme::display_name(name, identity)).strong());
             if let Some(kind) = glance.kind {
                 ui.label(caption(kind_label(kind)));
             }
@@ -452,10 +432,7 @@ fn body(ui: &mut Ui, profile: &Profile, face: Option<&TextureHandle>) -> Option<
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.add_space(9.0);
-            let title = name.map_or_else(
-                || short(&profile.identity).to_owned(),
-                |name| literal(name, false),
-            );
+            let title = theme::display_name(name, &profile.identity);
             ui.label(RichText::new(title).strong().size(18.0));
             if let Some(card) = &profile.card {
                 let verified = if card.kind_verified {
@@ -563,10 +540,7 @@ fn body(ui: &mut Ui, profile: &Profile, face: Option<&TextureHandle>) -> Option<
     if !profile.channels.is_empty() {
         heading(ui, "Channels you share");
         for shared in &profile.channels {
-            let title = shared.name.as_deref().map_or_else(
-                || short(&shared.channel).to_owned(),
-                |name| format!("# {}", literal(name, false)),
-            );
+            let title = theme::channel_label(shared.name.as_deref(), &shared.channel);
             let summary = match shared.member {
                 Some(member) => {
                     let role = if member.permanent && member.role == api::Role::Reader {
@@ -591,14 +565,8 @@ fn body(ui: &mut Ui, profile: &Profile, face: Option<&TextureHandle>) -> Option<
     if !profile.subs.is_empty() {
         heading(ui, "Sub-identities");
         for sub in &profile.subs {
-            let title = sub.name.as_deref().map_or_else(
-                || short(&sub.identity).to_owned(),
-                |name| literal(name, false),
-            );
-            let channel = sub.channel_name.as_deref().map_or_else(
-                || short(&sub.channel).to_owned(),
-                |name| format!("# {}", literal(name, false)),
-            );
+            let title = theme::display_name(sub.name.as_deref(), &sub.identity);
+            let channel = theme::channel_label(sub.channel_name.as_deref(), &sub.channel);
             let summary = match sub.expires_ms {
                 Some(until) => format!("{channel} · until {}", theme::time(until, "%d %b %H:%M")),
                 None => channel,
@@ -665,10 +633,7 @@ fn chip(ui: &mut Ui, text: &str) {
 
 /// A participant's name that opens its profile. True when clicked.
 fn link(ui: &mut Ui, link: &Link) -> bool {
-    let text = link.name.as_deref().map_or_else(
-        || short(&link.identity).to_owned(),
-        |name| literal(name, false),
-    );
+    let text = theme::display_name(link.name.as_deref(), &link.identity);
     ui.add(egui::Link::new(RichText::new(text).color(ACCENT)))
         .on_hover_text("Show profile")
         .clicked()
@@ -704,39 +669,27 @@ fn row(ui: &mut Ui, title: &str, summary: &str) -> bool {
 }
 
 fn key(ui: &mut Ui, label: &str, value: &str) {
-    egui::Frame::new()
-        .fill(theme::BACKGROUND)
-        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-        .corner_radius(8)
-        .inner_margin(egui::Margin {
-            left: 11,
-            right: 4,
-            top: 3,
-            bottom: 3,
-        })
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                // The key on one line, cut with an ellipsis, beside the
-                // control that copies all of it.
-                let text = theme::single_line(
-                    ui,
-                    value,
-                    FontId::monospace(12.5),
-                    theme::TEXT,
-                    ui.available_width() - 36.0,
-                );
-                ui.label(text).on_hover_text(value);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if Icon::Copy
-                        .button(ui, egui::Id::unique((label, value)), label, true, false)
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(value.to_owned());
-                    }
-                });
-            });
+    let margin = egui::Margin {
+        left: 11,
+        right: 4,
+        top: 3,
+        bottom: 3,
+    };
+    widgets::key_box(ui, theme::BACKGROUND, margin, |ui| {
+        ui.horizontal(|ui| {
+            // The key on one line, cut with an ellipsis, beside the
+            // control that copies all of it.
+            let text = theme::single_line(
+                ui,
+                value,
+                FontId::monospace(12.5),
+                theme::TEXT,
+                ui.available_width() - 36.0,
+            );
+            ui.label(text).on_hover_text(value);
+            widgets::copy_at_end(ui, |_| egui::Id::unique((label, value)), label, value);
         });
+    });
 }
 
 #[cfg(test)]

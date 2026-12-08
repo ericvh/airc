@@ -1,10 +1,11 @@
 //! Widgets shared by the client's windows: state dots, cards, headings,
-//! banners, tags, sheets, and the Done button.
+//! banners, tags, key boxes, sheets, and button rows.
 
 use egui::{
     Align, Color32, Context, Frame, Id, Layout, Margin, Modal, RichText, Sense, Stroke, Ui, vec2,
 };
 
+use crate::icons::Icon;
 use crate::theme::{
     self, ACCENT, BORDER, ERROR, HOVER, MUTED, PLACEHOLDER, TEXT, WARNING, literal,
 };
@@ -98,6 +99,36 @@ pub(crate) fn banner<R>(ui: &mut Ui, tone: Tone, add: impl FnOnce(&mut Ui) -> R)
         .inner
 }
 
+/// A key or token in a bordered box as wide as the column, on `fill`
+/// inside `margin`.
+pub(crate) fn key_box<R>(
+    ui: &mut Ui,
+    fill: Color32,
+    margin: Margin,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0_f32, BORDER))
+        .corner_radius(8)
+        .inner_margin(margin)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+/// A copy button at the right end of the row that copies `value`. `id`
+/// names the button from the layout that holds it.
+pub(crate) fn copy_at_end(ui: &mut Ui, id: impl FnOnce(&Ui) -> Id, action: &str, value: &str) {
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if Icon::Copy.button(ui, id(ui), action, true, false).clicked() {
+            ui.ctx().copy_text(value.to_owned());
+        }
+    });
+}
+
 /// A short state word on a tinted pill.
 pub(crate) fn tag(ui: &mut Ui, text: &str, health: Health) {
     let (fill, color) = match health {
@@ -111,6 +142,31 @@ pub(crate) fn tag(ui: &mut Ui, text: &str, health: Health) {
         .corner_radius(99)
         .inner_margin(Margin::symmetric(8, 2))
         .show(ui, |ui| ui.label(RichText::new(text).small().color(color)));
+}
+
+/// A row whose contents are laid out from its right end.
+pub(crate) fn trailing<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), add)
+            .inner
+    })
+    .inner
+}
+
+/// The buttons of a sheet in a row of their own: from its right end, those
+/// `actions` adds, then `cancel`. True when `cancel` was clicked.
+pub(crate) fn sheet_buttons(ui: &mut Ui, cancel: &str, actions: impl FnOnce(&mut Ui)) -> bool {
+    ui.horizontal(|ui| end_buttons(ui, cancel, actions)).inner
+}
+
+/// The buttons of a sheet after what the row already holds: from its right
+/// end, those `actions` adds, then `cancel`. True when `cancel` was clicked.
+pub(crate) fn end_buttons(ui: &mut Ui, cancel: &str, actions: impl FnOnce(&mut Ui)) -> bool {
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        actions(ui);
+        ui.button(cancel).clicked()
+    })
+    .inner
 }
 
 /// "Done" at the right end of a row of buttons, as tall as they are, with

@@ -10,9 +10,10 @@ use airc_daemon::{
     client::{Client, Error},
     state::Paths,
 };
-use serde::Deserialize;
 
 use crate::{activity::Filter, attachment, people, person, previews};
+
+pub(crate) mod lists;
 
 pub(crate) const PAGE_SIZE: usize = 80;
 
@@ -466,6 +467,14 @@ struct Watched {
     delivered: bool,
 }
 
+/// Makes every watch due now.
+fn mark_due(watches: &mut BTreeMap<Slot, Watched>) {
+    let now = Instant::now();
+    for watched in watches.values_mut() {
+        watched.due = now;
+    }
+}
+
 /// Reads the watches that are due. Once one answer changed, reads the
 /// others too, so that views that change together reach the window in one
 /// frame. False when the window is gone.
@@ -557,19 +566,13 @@ fn serve(
                 watches.remove(&slot);
             }
             Ok(Query::Changed) => {
-                let now = Instant::now();
-                for watched in watches.values_mut() {
-                    watched.due = now;
-                }
+                mark_due(&mut watches);
             }
             Ok(Query::Visible(now_visible)) => {
                 // What changed while the window was hidden is read once,
                 // when it shows again.
                 if now_visible && !visible {
-                    let now = Instant::now();
-                    for watched in watches.values_mut() {
-                        watched.due = now;
-                    }
+                    mark_due(&mut watches);
                 }
                 visible = now_visible;
             }
@@ -596,10 +599,7 @@ fn serve(
                     ctx.request_repaint();
                 }
                 if changes {
-                    let now = Instant::now();
-                    for watched in watches.values_mut() {
-                        watched.due = now;
-                    }
+                    mark_due(&mut watches);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -822,15 +822,11 @@ fn timeout(client: Client, limit: Duration) -> Result<Client, Error> {
 }
 
 fn workspace(client: &mut Client) -> Result<Workspace, Error> {
-    #[derive(Deserialize)]
-    struct Channels {
-        channels: Vec<api::Channel>,
-    }
     let identity: api::Status = client.call_as(&Request::Status)?;
     if identity.api_version != api::API_VERSION {
         return Err(Error::Protocol);
     }
-    let Channels { channels } = client.call_as(&Request::ChannelList)?;
+    let channels = lists::channels(client)?;
     let profile = client.call_as(&Request::ProfileGet)?;
     Ok(Workspace {
         identity,
@@ -840,49 +836,25 @@ fn workspace(client: &mut Client) -> Result<Workspace, Error> {
 }
 
 fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
-    #[derive(Deserialize)]
-    struct Members {
-        members: Vec<api::Member>,
-    }
-    #[derive(Deserialize)]
-    struct Cards {
-        cards: Vec<api::Card>,
-    }
-    #[derive(Deserialize)]
-    struct Statuses {
-        statuses: Vec<api::MemberStatus>,
-    }
-    #[derive(Deserialize)]
-    struct Subchannels {
-        subchannels: Vec<api::Subchannel>,
-    }
-
     let direct = airc_daemon::text::parse_channel(channel).is_some_and(|id| id.is_direct());
-    let channel = || channel.to_owned();
-    let Cards { mut cards } = client.call_as(&Request::CardList { channel: channel() })?;
     if direct {
+        let mut cards = lists::cards(client, channel)?;
         // The other member has no card here before its daemon tracks the
         // channel. Its card is then read from a group channel it is in.
-        #[derive(Deserialize)]
-        struct Channels {
-            channels: Vec<api::Channel>,
-        }
-        let Channels { channels } = client.call_as(&Request::ChannelList)?;
+        let channels = lists::channels(client)?;
         let peer = channels
             .iter()
-            .find(|held| held.channel == channel())
+            .find(|held| held.channel == channel)
             .and_then(|held| held.peer.clone());
         if let Some(peer) = peer.filter(|peer| cards.iter().all(|card| &card.identity != peer)) {
             let found = channels
                 .iter()
                 .filter(|held| held.kind == "group")
                 .find_map(|held| {
-                    let Cards { cards } = client
-                        .call_as(&Request::CardList {
-                            channel: held.channel.clone(),
-                        })
-                        .ok()?;
-                    cards.into_iter().find(|card| card.identity == peer)
+                    lists::cards(client, &held.channel)
+                        .ok()?
+                        .into_iter()
+                        .find(|card| card.identity == peer)
                 })
                 // The picture of that card is held by the group channel
                 // and cannot be read through this one.
@@ -904,11 +876,15 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
             },
         });
     }
-    let Members { members } = client.call_as(&Request::ChannelMembers { channel: channel() })?;
-    let Statuses { statuses } = client.call_as(&Request::StatusList { channel: channel() })?;
-    let Subchannels { subchannels } =
-        client.call_as(&Request::SubchannelList { channel: channel() })?;
-    let subscriptions = client.call_as(&Request::SubchannelSubscriptions { channel: channel() })?;
+    let lists::Roster {
+        members,
+        cards,
+        statuses,
+    } = lists::roster(client, channel)?;
+    let subchannels = lists::subchannels(client, channel)?;
+    let subscriptions = client.call_as(&Request::SubchannelSubscriptions {
+        channel: channel.to_owned(),
+    })?;
     Ok(Group {
         members,
         cards,
@@ -919,32 +895,12 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
 }
 
 fn details(client: &mut Client, channel: &str, detail: Detail) -> Result<Details, Error> {
-    #[derive(Deserialize)]
-    struct Tasks {
-        tasks: Vec<api::Task>,
-    }
-    #[derive(Deserialize)]
-    struct Contracts {
-        contracts: Vec<api::Contract>,
-    }
-    let channel = channel.to_owned();
     match detail {
         Detail::Members => unreachable!("members are in the group snapshot"),
-        Detail::Tasks => client
-            .call_as(&Request::TaskList {
-                channel,
-                state: None,
-            })
-            .map(|Tasks { tasks }| Details::Tasks(tasks)),
+        Detail::Tasks => lists::tasks(client, channel).map(Details::Tasks),
         Detail::Leases => {
-            #[derive(Deserialize)]
-            struct Quorums {
-                quorums: Vec<api::Quorum>,
-            }
-            let Contracts { contracts } = client.call_as(&Request::ContractList {
-                channel: channel.clone(),
-            })?;
-            let Quorums { quorums } = client.call_as(&Request::QuorumList { channel })?;
+            let contracts = lists::contracts(client, channel)?;
+            let quorums = lists::quorums(client, channel)?;
             Ok(Details::Leases { contracts, quorums })
         }
     }

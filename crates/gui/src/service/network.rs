@@ -470,11 +470,7 @@ impl DaemonPane {
             );
             let restartable = self.can_restart(status);
             if restartable {
-                let label = if status.is_some() {
-                    "Save and restart"
-                } else {
-                    "Save and start"
-                };
+                let label = save_label(true, status);
                 let enabled = dirty && valid && idle;
                 let button = if enabled {
                     theme::primary(label)
@@ -521,32 +517,21 @@ impl DaemonPane {
                     self.network = self.saved.clone();
                     outcome = Some(leave.action());
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = if restartable {
-                        if status.is_some() {
-                            "Save and restart"
-                        } else {
-                            "Save and start"
-                        }
-                    } else {
-                        "Save"
-                    };
+                let label = save_label(restartable, status);
+                let keep = widgets::end_buttons(ui, "Keep editing", |ui| {
                     if ui.add_enabled(valid, theme::primary(label)).clicked() && self.save(status) {
                         if restartable {
                             self.restart(ui.ctx(), status);
                         }
                         outcome = Some(leave.action());
                     }
-                    if ui.button("Keep editing").clicked() {
-                        outcome = Some(None);
-                    }
                 });
+                if keep {
+                    outcome = Some(None);
+                }
             });
         });
-        if modal.should_close() && outcome.is_none() {
-            outcome = Some(None);
-        }
-        outcome
+        super::settle(outcome, &modal)
     }
 }
 
@@ -570,6 +555,16 @@ fn locked(ui: &mut Ui) {
         Icon::Lock.paint(ui.painter(), rect.center(), 11.0, MUTED);
         ui.label(caption(LOCKED));
     });
+}
+
+/// The label of the button that saves the settings: it also restarts a
+/// running daemon, or starts a stopped one, when `restartable`.
+fn save_label(restartable: bool, status: Option<&api::Status>) -> &'static str {
+    match (restartable, status) {
+        (false, _) => "Save",
+        (true, Some(_)) => "Save and restart",
+        (true, None) => "Save and start",
+    }
 }
 
 /// The relays of saved settings in a few words.

@@ -14,7 +14,7 @@ use crate::preferences::{Clock, Preferences, QuickReactions, SendKey};
 use crate::theme::{
     self, ACCENT, BORDER, ERROR, HOVER, MUTED, SURFACE, TEXT, caption, literal, primary, short,
 };
-use crate::widgets::done;
+use crate::widgets::{self, done};
 
 const WIDTH: f32 = 470.0;
 /// Height of the row of tabs.
@@ -717,23 +717,19 @@ fn identity_section(ui: &mut Ui, status: &api::Status) {
 fn key_row(ui: &mut Ui, title: &str, key: &str, help: &str) {
     label(ui, title);
     // The row of an identifier in a message's details.
-    Frame::new()
-        .stroke(egui::Stroke::new(1.0_f32, BORDER))
-        .corner_radius(8)
-        .inner_margin(Margin::symmetric(10, 3))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+    widgets::key_box(
+        ui,
+        egui::Color32::TRANSPARENT,
+        Margin::symmetric(10, 3),
+        |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(abbreviated(key)).monospace().color(TEXT))
                     .on_hover_text(key);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let action = format!("Copy the full {}", title.to_lowercase());
-                    let id = ui.make_persistent_id(title);
-                    if Icon::Copy.button(ui, id, &action, true, false).clicked() {
-                        ui.ctx().copy_text(key.to_owned());
-                    }
-                });
+                let action = format!("Copy the full {}", title.to_lowercase());
+                let id = |ui: &Ui| ui.make_persistent_id(title);
+                widgets::copy_at_end(ui, id, &action, key);
             });
-        });
+        },
+    );
     ui.label(caption(help));
 }

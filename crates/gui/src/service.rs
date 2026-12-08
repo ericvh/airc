@@ -101,6 +101,13 @@ enum Sheet {
     Unsaved(Leave),
 }
 
+/// The outcome of a sheet after a frame: the decision `decided` holds, a
+/// cancel when the sheet was dismissed without one, or `None` while it stays
+/// open.
+fn settle<D>(decided: Option<Option<D>>, modal: &egui::ModalResponse<()>) -> Option<Option<D>> {
+    decided.or_else(|| modal.should_close().then_some(None))
+}
+
 /// The daemon window.
 pub(crate) struct DaemonPane {
     paths: Paths,

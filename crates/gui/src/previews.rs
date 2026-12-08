@@ -1,7 +1,7 @@
 //! Bounded previews of verified image attachments.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::HashSet,
     io::Cursor,
     sync::mpsc::Sender,
     time::{Duration, Instant},
@@ -18,6 +18,7 @@ use egui::{
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 
 use crate::{icons::Icon, identifiers, theme};
+use lru::Lru;
 
 /// Share of the message pane's width an image preview may take.
 const IMAGE_SHARE: f32 = 0.6;
@@ -41,12 +42,19 @@ const MEASURED_ENTRIES: usize = 2048;
 const IN_FLIGHT: usize = 2;
 const RETRY: Duration = Duration::from_secs(10);
 
+/// An image attachment of one message, as read through one channel.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(crate) struct Key {
+struct Image {
     channel: String,
     message: String,
     blob: String,
     size: u64,
+}
+
+/// A texture of an image attachment.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct Key {
+    image: Image,
     /// The texture of the viewer, where the preview's is not enough.
     large: bool,
 }
@@ -88,12 +96,12 @@ impl Cached {
 
 #[derive(Default)]
 pub(crate) struct Cache {
-    items: HashMap<Key, Cached>,
-    order: VecDeque<Key>,
+    /// Textures, bounded by `CACHE_ENTRIES` and `CACHE_BYTES`.
+    items: Lru<Key, Cached>,
     bytes: usize,
-    /// Layout survives texture eviction and retries.
-    measured: HashMap<Key, Extent>,
-    measured_order: VecDeque<Key>,
+    /// Layout survives texture eviction and retries. The oldest measured
+    /// leaves first, past `MEASURED_ENTRIES`.
+    measured: Lru<Image, Extent>,
     outstanding: HashSet<Key>,
     queued: Vec<Key>,
     revision: u64,
@@ -143,22 +151,19 @@ impl Cache {
         }
         let extent = match entry {
             Cached::Ready(image) => Extent::Image(image.texture.resolution_vec2()),
-            Cached::Unsupported if !self.measured.contains_key(key) => Extent::Unsupported,
+            Cached::Unsupported if !self.measured.contains_key(&key.image) => Extent::Unsupported,
             _ => return,
         };
-        if let Some(old) = self.measured.get_mut(key) {
+        if let Some(old) = self.measured.get_mut(&key.image) {
             if *old == extent {
                 return;
             }
             *old = extent;
         } else {
-            if self.measured.len() == MEASURED_ENTRIES
-                && let Some(old) = self.measured_order.pop_front()
-            {
-                self.measured.remove(&old);
+            if self.measured.len() == MEASURED_ENTRIES {
+                self.measured.pop_oldest(|_| true);
             }
-            self.measured_order.push_back(key.clone());
-            self.measured.insert(key.clone(), extent);
+            self.measured.insert(key.image.clone(), extent);
         }
         self.revision = self.revision.wrapping_add(1);
     }
@@ -169,43 +174,26 @@ impl Cache {
         if bytes > CACHE_BYTES {
             return;
         }
+        // Both textures of the image in the viewer stay.
+        let viewed = self.viewed.as_ref().map(|viewed| &viewed.image);
         while self.items.len() >= CACHE_ENTRIES || self.bytes + bytes > CACHE_BYTES {
-            let Some(index) = self.order.iter().position(|old| !self.view_uses(old)) else {
+            let Some((_, old)) = self.items.pop_oldest(|old| viewed != Some(&old.image)) else {
                 return;
             };
-            let old = self.order.remove(index).expect("index in cache order");
-            self.remove_item(&old);
+            self.bytes -= old.bytes();
         }
         self.bytes += bytes;
-        self.order.push_back(key.clone());
         self.items.insert(key, entry);
     }
 
-    fn view_uses(&self, key: &Key) -> bool {
-        self.viewed.as_ref().is_some_and(|viewed| {
-            viewed.channel == key.channel
-                && viewed.message == key.message
-                && viewed.blob == key.blob
-                && viewed.size == key.size
-        })
-    }
-
     fn remove(&mut self, key: &Key) {
-        self.order.retain(|old| old != key);
-        self.remove_item(key);
-    }
-
-    fn remove_item(&mut self, key: &Key) {
         if let Some(old) = self.items.remove(key) {
             self.bytes -= old.bytes();
         }
     }
 
     fn touch(&mut self, key: &Key) {
-        if let Some(index) = self.order.iter().position(|old| old == key) {
-            let key = self.order.remove(index).expect("index in cache order");
-            self.order.push_back(key);
-        }
+        self.items.touch(key);
     }
 
     fn request(&mut self, ctx: &Context, key: Key) {
@@ -280,7 +268,7 @@ impl Cache {
     #[cfg(test)]
     pub(crate) fn ready_for_message(&self, message: &str) -> bool {
         self.items.iter().any(|(key, state)| {
-            key.message == message && !key.large && matches!(state, Cached::Ready(_))
+            key.image.message == message && !key.large && matches!(state, Cached::Ready(_))
         })
     }
 
@@ -396,7 +384,13 @@ pub(crate) fn load(
     client: Result<&mut Client, Error>,
     key: &Key,
 ) -> Result<Preview, ErrorKind> {
-    let bytes = attachment_bytes(client, &key.channel, &key.message, &key.blob, key.size)?;
+    let Image {
+        channel,
+        message,
+        blob,
+        size,
+    } = &key.image;
+    let bytes = attachment_bytes(client, channel, message, blob, *size)?;
     let side = u32::try_from(ctx.input(|input| input.max_texture_side))
         .unwrap_or(VIEWER)
         .clamp(1, VIEWER);
@@ -668,7 +662,7 @@ impl Layout {
                     .contains(&disclosure_id(view.channel, message, index));
             if !image.collapsed {
                 let key = key(view.channel, message, attachment);
-                image.expanded_height = match view.cache.measured.get(&key) {
+                image.expanded_height = match view.cache.measured.get(&key.image) {
                     Some(Extent::Image(pixels)) => {
                         fit_image(*pixels, vec2(self.width, image.max_height))
                             .y
@@ -843,10 +837,12 @@ pub(crate) fn disclosure_probe(message: &str, index: usize) -> Id {
 
 fn key(channel: &str, message: &Message, attachment: &AttachmentRef) -> Key {
     Key {
-        channel: channel.to_owned(),
-        message: message.id.clone(),
-        blob: attachment.blob.clone(),
-        size: attachment.size,
+        image: Image {
+            channel: channel.to_owned(),
+            message: message.id.clone(),
+            blob: attachment.blob.clone(),
+            size: attachment.size,
+        },
         large: false,
     }
 }
@@ -869,6 +865,7 @@ fn is_image(attachment: &AttachmentRef) -> bool {
                 }))
 }
 
+mod lru;
 #[cfg(test)]
 mod profile;
 
@@ -878,10 +875,12 @@ mod tests {
 
     fn key_for(index: usize) -> Key {
         Key {
-            channel: "ch".into(),
-            message: index.to_string(),
-            blob: "b".into(),
-            size: 1,
+            image: Image {
+                channel: "ch".into(),
+                message: index.to_string(),
+                blob: "b".into(),
+                size: 1,
+            },
             large: false,
         }
     }

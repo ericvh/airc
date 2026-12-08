@@ -206,6 +206,19 @@ pub(crate) fn short(key: &str) -> &str {
     key.get(..end).unwrap_or(key)
 }
 
+/// A participant's escaped name, else the short form of its key.
+pub(crate) fn display_name(name: Option<&str>, key: &str) -> String {
+    name.map_or_else(|| short(key).to_owned(), |name| literal(name, false))
+}
+
+/// A channel's escaped name after `# `, else the short form of its key.
+pub(crate) fn channel_label(name: Option<&str>, key: &str) -> String {
+    name.map_or_else(
+        || short(key).to_owned(),
+        |name| format!("# {}", literal(name, false)),
+    )
+}
+
 pub(crate) fn timestamp(ms: u64) -> Option<jiff::Timestamp> {
     jiff::Timestamp::from_millisecond(i64::try_from(ms).ok()?).ok()
 }

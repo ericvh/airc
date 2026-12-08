@@ -1,12 +1,15 @@
-use airc_daemon::api::{History, Invite, Message, Request, Role, Subchannel};
-use egui::{Align, Context, Frame, Id, Layout, Modal, RichText, ScrollArea, TextEdit, Ui};
+use airc_daemon::api::{Invite, Message, Request, Subchannel};
+use egui::{Context, Frame, Id, Modal, RichText, ScrollArea, TextEdit, Ui};
 
 use crate::daemon::Stream;
 use crate::message::Details;
-use crate::theme::{self, ERROR, caption, primary, time};
+use crate::theme::{self, ERROR, caption, primary};
+use crate::widgets;
 
 mod administration;
+mod forms;
 pub(crate) use administration::{GrantForm, LeaseRelease};
+pub(crate) use forms::{ForwardForm, InviteForm, SubscriptionForm};
 
 pub(crate) struct Dialog {
     pub content: Content,
@@ -66,44 +69,6 @@ pub(crate) enum Content {
     Forward(ForwardForm),
 }
 
-/// Where to forward a message, and the comment that goes with it.
-pub(crate) struct ForwardForm {
-    /// Channel of the message forwarded.
-    from: String,
-    /// The message forwarded.
-    message: String,
-    /// The conversations it can go to: channel token and title.
-    choices: Vec<(String, String)>,
-    /// The index of the chosen conversation in `choices`.
-    to: Option<usize>,
-    text: String,
-}
-
-impl ForwardForm {
-    pub fn new(from: String, message: String, choices: Vec<(String, String)>) -> Self {
-        Self {
-            from,
-            message,
-            choices,
-            to: None,
-            text: String::new(),
-        }
-    }
-
-    fn request(&self) -> Option<Request> {
-        let (channel, _) = self.choices.get(self.to?)?;
-        Some(Request::MessageForward {
-            channel: channel.clone(),
-            sub: None,
-            from: self.from.clone(),
-            message: self.message.clone(),
-            text: self.text.trim().to_owned(),
-            mentions: Vec::new(),
-            idem: None,
-        })
-    }
-}
-
 pub(crate) enum SubEdit {
     Name(String),
     Description(String),
@@ -142,95 +107,6 @@ impl Content {
             Self::Info { title, .. } => title,
             Self::Message(_) => "Message details",
             Self::Forward(_) => "Forward message",
-        }
-    }
-}
-
-/// Which sub-channels of one channel this identity follows: the
-/// sub-channels chosen from the list, every one, and patterns.
-pub(crate) struct SubscriptionForm {
-    channel: String,
-    /// The channel's title.
-    name: String,
-    /// Whether the pattern `*` is set.
-    all: bool,
-    /// Each sub-channel: its announcement token, its title, and whether it
-    /// is followed by its token or by its exact path.
-    subs: Vec<(String, String, bool)>,
-    /// The other patterns, one per line.
-    patterns: String,
-}
-
-impl SubscriptionForm {
-    /// The form for the patterns `set` of a channel with `subs`, each given
-    /// by its announcement token, its path if it has one, and its title.
-    pub fn new(
-        channel: String,
-        name: String,
-        set: &std::collections::BTreeSet<String>,
-        subs: impl IntoIterator<Item = (String, Option<String>, String)>,
-    ) -> Self {
-        let mut rest = set.clone();
-        let all = rest.remove("*");
-        let subs = subs
-            .into_iter()
-            .map(|(id, path, title)| {
-                let by_id = rest.remove(&id);
-                let by_path = path.is_some_and(|path| rest.remove(&path));
-                (id, title, by_id || by_path)
-            })
-            .collect();
-        Self {
-            channel,
-            name,
-            all,
-            subs,
-            patterns: rest.into_iter().collect::<Vec<_>>().join("\n"),
-        }
-    }
-
-    /// The request that sets what the form shows. A sub-channel chosen from
-    /// the list is followed by its announcement token, which a rename does
-    /// not change.
-    fn request(&self) -> Request {
-        let chosen = self
-            .subs
-            .iter()
-            .filter(|(_, _, followed)| *followed)
-            .map(|(id, _, _)| id.clone());
-        Request::SubchannelSubscribe {
-            channel: self.channel.clone(),
-            patterns: self
-                .all
-                .then(|| "*".to_owned())
-                .into_iter()
-                .chain(chosen)
-                .chain(self.patterns.split_whitespace().map(str::to_owned))
-                .collect(),
-            idem: None,
-        }
-    }
-}
-
-pub(crate) struct InviteForm {
-    pub channel: String,
-    role: Role,
-    history: History,
-    full_history_allowed: bool,
-    minutes: u64,
-    uses: u32,
-}
-
-impl InviteForm {
-    pub fn new(channel: String, full_history_allowed: bool) -> Self {
-        Self {
-            channel,
-            role: Role::Writer,
-            history: History::New,
-            full_history_allowed,
-            // The default of `airc channel invite`.
-            minutes: 1440,
-            uses: 1,
         }
     }
 }
@@ -308,48 +184,36 @@ impl Dialog {
                         .then_some(DialogAction::Close)
                 };
                 if role_change {
-                    ui.horizontal(|ui| {
-                        ui.with_layout(Layout::right_to_left(Align::Center), actions)
-                            .inner
-                    })
-                    .inner
+                    widgets::trailing(ui, actions)
                 } else {
                     ui.horizontal(actions).inner
                 }
             } else if message_details {
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_sized([65.0, 28.0], egui::Button::new("Done"))
-                            .clicked()
-                            .then_some(DialogAction::Close)
-                    })
-                    .inner
+                widgets::trailing(ui, |ui| {
+                    ui.add_sized([65.0, 28.0], egui::Button::new("Done"))
+                        .clicked()
+                        .then_some(DialogAction::Close)
                 })
-                .inner
             } else if let Content::Invitation(invite) = &self.content {
                 let id = egui::Id::unique("invitation-copied");
                 let now = ui.input(|input| input.time);
                 let copied = ui
                     .data(|data| data.get_temp::<f64>(id))
                     .is_some_and(|at| now - at < 2.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let label = if copied { "Copied" } else { "Copy invitation" };
-                        if ui.add_sized([132.0, 28.0], primary(label)).clicked() {
-                            ui.ctx().copy_text(invite.invite.clone());
-                            ui.data_mut(|data| data.insert_temp(id, now));
-                        }
-                        if copied {
-                            ui.ctx()
-                                .request_repaint_after(std::time::Duration::from_millis(250));
-                        }
-                        ui.add_sized([65.0, 28.0], egui::Button::new("Done"))
-                            .clicked()
-                            .then_some(DialogAction::Close)
-                    })
-                    .inner
+                widgets::trailing(ui, |ui| {
+                    let label = if copied { "Copied" } else { "Copy invitation" };
+                    if ui.add_sized([132.0, 28.0], primary(label)).clicked() {
+                        ui.ctx().copy_text(invite.invite.clone());
+                        ui.data_mut(|data| data.insert_temp(id, now));
+                    }
+                    if copied {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(250));
+                    }
+                    ui.add_sized([65.0, 28.0], egui::Button::new("Done"))
+                        .clicked()
+                        .then_some(DialogAction::Close)
                 })
-                .inner
             } else {
                 ui.button("Done").clicked().then_some(DialogAction::Close)
             }
@@ -390,126 +254,9 @@ impl Dialog {
                     }),
                 )
             }
-            Content::Invite(form) => {
-                ui.label(RichText::new("Role").strong()).on_hover_text(
-                    "What those who join with the invitation may do in the channel. Both roles read it; \
-                     only \u{201c}Can read and post\u{201d} writes messages.",
-                );
-                logicraft_ui::segments(
-                    ui,
-                    &mut form.role,
-                    &[
-                        (Role::Writer, "Can read and post", ""),
-                        (Role::Reader, "Read only", ""),
-                    ],
-                );
-                ui.add_space(8.0);
-                if form.full_history_allowed {
-                    ui.label(RichText::new("History access").strong())
-                        .on_hover_text(
-                            "How far back they read. \u{201c}From admission\u{201d} \
-                             starts when each joins; \u{201c}Full history\u{201d} includes \
-                             everything written before.",
-                        );
-                    logicraft_ui::segments(
-                        ui,
-                        &mut form.history,
-                        &[
-                            (History::New, "From admission", ""),
-                            (History::Full, "Full history", ""),
-                        ],
-                    );
-                }
-                ui.label(caption(match form.history {
-                    History::New => "Reads what is written after joining.",
-                    _ => "Also reads everything written before joining.",
-                }));
-                ui.add_space(8.0);
-                titled(
-                    ui,
-                    "After this time the invitation admits nobody. Until then it is a \
-                     secret: whoever holds it can join.",
-                    |ui, hover| {
-                        logicraft_ui::Property::settings("Expires after")
-                            .hover(hover)
-                            .choice(
-                                ui,
-                                &mut form.minutes,
-                                [
-                                    (15, "15 minutes"),
-                                    (60, "1 hour"),
-                                    (1440, "1 day"),
-                                    (10080, "7 days"),
-                                ],
-                            );
-                    },
-                );
-                titled(
-                    ui,
-                    "How many participants this one invitation admits. Each one who \
-                     joins with it uses it once; after the last use it admits nobody.",
-                    |ui, hover| {
-                        logicraft_ui::Property::settings("Can be used")
-                            .hover(hover)
-                            .choice(
-                                ui,
-                                &mut form.uses,
-                                [
-                                    (1, "Once"),
-                                    (5, "5 times"),
-                                    (25, "25 times"),
-                                    (100, "100 times"),
-                                ],
-                            );
-                    },
-                );
-                ui.add_space(4.0);
-                (
-                    "Generate invitation",
-                    Some(Request::ChannelInvite {
-                        channel: form.channel.clone(),
-                        role: form.role,
-                        history: form.history,
-                        ttl_ms: form.minutes * 60_000,
-                        uses: form.uses,
-                    }),
-                )
-            }
+            Content::Invite(form) => form.show(ui),
             Content::Invitation(invite) => {
-                ui.label(
-                    "Send this invitation to the people you are inviting. Whoever holds it \
-                     can join, so send it privately.",
-                );
-                ui.add_space(8.0);
-                // The token on one line, cut with an ellipsis, in a box of
-                // its own.
-                egui::Frame::new()
-                    .fill(theme::BACKGROUND)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-                    .corner_radius(8)
-                    .inner_margin(egui::Margin::symmetric(12, 10))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let token = theme::single_line(
-                            ui,
-                            &invite.invite,
-                            egui::FontId::monospace(crate::typography::monospaced(14.0)),
-                            theme::TEXT,
-                            ui.available_width(),
-                        );
-                        ui.label(token);
-                    });
-                ui.add_space(6.0);
-                ui.label(caption(format!(
-                    "Admits {} · expires {}",
-                    if invite.uses == 1 {
-                        "one participant".to_owned()
-                    } else {
-                        format!("{} participants", invite.uses)
-                    },
-                    time(invite.expires_ms, "%d %b %H:%M UTC")
-                )));
-                ui.add_space(8.0);
+                forms::invitation(ui, invite);
                 return None;
             }
             Content::Grant(form) => form.show(ui, focus),
@@ -607,50 +354,7 @@ impl Dialog {
                     )
                 }
             },
-            Content::Subscriptions(form) => {
-                ui.label(format!(
-                    "You receive the messages of a sub-channel of {} only if you follow \
-                     it.",
-                    form.name
-                ));
-                ui.label(caption(
-                    "Messages of the channel itself always arrive, and so does a notice \
-                     when someone mentions you in a sub-channel you do not follow. This \
-                     is your setting for this channel; other members choose their own.",
-                ));
-                ui.add_space(6.0);
-                ui.checkbox(
-                    &mut form.all,
-                    "Follow every sub-channel, including those created later",
-                );
-                ui.add_space(4.0);
-                if form.subs.is_empty() {
-                    ui.label(caption("This channel has no sub-channels yet."));
-                } else {
-                    ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                        ui.add_enabled_ui(!form.all, |ui| {
-                            for (_, title, followed) in &mut form.subs {
-                                let mut shown = form.all || *followed;
-                                if ui.checkbox(&mut shown, title.as_str()).changed() {
-                                    *followed = shown;
-                                }
-                            }
-                        });
-                    });
-                }
-                ui.add_space(6.0);
-                ui.label("Also follow by pattern").on_hover_text(
-                    "A path follows the sub-channel of that name, also one created or \
-                     renamed to it later. A path ending in .* follows everything under it.",
-                );
-                ui.label(caption(
-                    "One per line, for example project.build or project.*",
-                ));
-                if multiline(ui, &mut form.patterns, "project.*").changed() {
-                    self.error = None;
-                }
-                ("Save", Some(form.request()))
-            }
+            Content::Subscriptions(form) => form.show(ui, &mut self.error),
             Content::Leave { channel, title } => {
                 ui.label(format!("Leave {title}?"));
                 (
@@ -688,28 +392,7 @@ impl Dialog {
                 self.details.show(ui, message);
                 return None;
             }
-            Content::Forward(form) => {
-                ui.label("To");
-                let chosen = form
-                    .to
-                    .and_then(|index| form.choices.get(index))
-                    .map_or("Choose a conversation", |(_, title)| title.as_str());
-                egui::ComboBox::from_id_salt("forward-to")
-                    .width(ui.available_width())
-                    .selected_text(chosen)
-                    .show_ui(ui, |ui| {
-                        for (index, (_, title)) in form.choices.iter().enumerate() {
-                            ui.selectable_value(&mut form.to, Some(index), title);
-                        }
-                    });
-                ui.label("Comment (optional)");
-                multiline(ui, &mut form.text, "Add a message");
-                ui.label(caption(
-                    "The forward names the original and does not copy it. Members who cannot \
-                     read its conversation see only that a message was forwarded.",
-                ));
-                ("Forward", form.request())
-            }
+            Content::Forward(form) => form.show(ui),
         };
         Some(result)
     }
@@ -798,55 +481,5 @@ impl Retry {
         };
         *key = Some(self.key(request)?);
         Ok(sent)
-    }
-}
-
-#[cfg(test)]
-mod subscription_tests {
-    use super::*;
-
-    #[test]
-    fn the_follow_form_reads_patterns_into_choices_and_writes_them_back() {
-        let set = ["*", "msg:b", "docs", "proj.*", "gone.path"]
-            .map(str::to_owned)
-            .into();
-        let subs = [
-            ("msg:a", Some("proj.build"), "proj.build"),
-            ("msg:b", Some("ops"), "ops"),
-            ("msg:c", Some("docs"), "docs"),
-            ("msg:d", None, "unnamed"),
-        ]
-        .map(|(id, path, title)| (id.to_owned(), path.map(str::to_owned), title.to_owned()));
-        let mut form = SubscriptionForm::new("ch:1".into(), "Team".into(), &set, subs);
-        assert!(form.all);
-        let followed: Vec<_> = form
-            .subs
-            .iter()
-            .map(|(id, _, on)| (id.as_str(), *on))
-            .collect();
-        assert_eq!(
-            followed,
-            [
-                ("msg:a", false),
-                ("msg:b", true),
-                ("msg:c", true),
-                ("msg:d", false)
-            ]
-        );
-        // Patterns that name no listed sub-channel stay as written.
-        assert_eq!(form.patterns, "gone.path\nproj.*");
-
-        form.all = false;
-        form.subs[0].2 = true;
-        form.subs[1].2 = false;
-        let Request::SubchannelSubscribe {
-            channel, patterns, ..
-        } = form.request()
-        else {
-            panic!("the form sets subscriptions");
-        };
-        assert_eq!(channel, "ch:1");
-        // A path chosen from the list is written as the token.
-        assert_eq!(patterns, ["msg:a", "msg:c", "gone.path", "proj.*"]);
     }
 }

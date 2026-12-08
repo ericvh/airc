@@ -438,22 +438,19 @@ impl DaemonPane {
                     ui.label(RichText::new("This folder holds no AiRC identity.").color(ERROR));
                 }
             }
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let attach = ui.add_enabled(found, theme::primary("Attach"));
-                    if attach.clicked() || found && enter {
-                        decided = Some(Some(chosen.clone()));
-                    }
-                    if ui.button("Cancel").clicked() {
-                        decided = Some(None);
-                    }
-                });
+            let cancel = widgets::sheet_buttons(ui, "Cancel", |ui| {
+                let attach = ui.add_enabled(found, theme::primary("Attach"));
+                if attach.clicked() || found && enter {
+                    decided = Some(Some(chosen.clone()));
+                }
             });
+            if cancel {
+                decided = Some(None);
+            }
         });
-        match decided {
+        match super::settle(decided, &modal) {
             Some(Some(directory)) => (None, Some(Leave::Act(PaneAction::Switch(directory)))),
             Some(None) => (None, None),
-            None if modal.should_close() => (None, None),
             None => (Some(Sheet::Folder(path)), None),
         }
     }
@@ -536,25 +533,20 @@ impl DaemonPane {
                     if let Some(error) = &form.error {
                         ui.label(RichText::new(literal(error, true)).color(ERROR));
                     }
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_enabled(!probing, theme::primary("Continue"))
-                                .clicked()
-                            {
-                                form.probe(ui.ctx());
-                            }
-                            if probing {
-                                ui.spinner();
-                                ui.label(caption(format!(
-                                    "Reaching {}…",
-                                    literal(&form.profile.host, false)
-                                )));
-                            }
-                            if ui.button("Cancel").clicked() {
-                                close = true;
-                            }
-                        });
+                    close |= widgets::sheet_buttons(ui, "Cancel", |ui| {
+                        if ui
+                            .add_enabled(!probing, theme::primary("Continue"))
+                            .clicked()
+                        {
+                            form.probe(ui.ctx());
+                        }
+                        if probing {
+                            ui.spinner();
+                            ui.label(caption(format!(
+                                "Reaching {}…",
+                                literal(&form.profile.host, false)
+                            )));
+                        }
                     });
                 }
                 Some(identity) => {
@@ -597,7 +589,7 @@ impl DaemonPane {
                         if ui.button("Back").clicked() {
                             form.found = None;
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close |= widgets::end_buttons(ui, "Cancel", |ui| {
                             if ui
                                 .add_enabled(!busy, theme::primary("Connect over SSH"))
                                 .clicked()
@@ -606,9 +598,6 @@ impl DaemonPane {
                                     identity: identity.clone(),
                                     ..form.profile.clone()
                                 });
-                            }
-                            if ui.button("Cancel").clicked() {
-                                close = true;
                             }
                         });
                     });
