@@ -907,6 +907,14 @@ At `b2de462` on arm64 macOS 27.2.1 with rustc 1.100.1, the viewport cache
 laid out 58 rows per run. The cached p50 was 0.042 ms in each of three runs,
 and p95 ranged from 0.191 to 0.206 ms.
 
+At `b4dbe4c` the viewport cache laid out 75 rows per run, with p50
+0.047–0.048 ms and p95 0.229–0.245 ms. With `AIRC_PROFILE_REVISED` set, a
+quarter of the page is edited and an eighth retracted: p50 0.049–0.050 ms
+and p95 0.214–0.243 ms. Edit marks and retraction placeholders are part of
+the cached row layout and add no measurable frame time. Eager layout took
+p50 0.544–0.560 ms both at `b4dbe4c` and at `bf40301`; the change from the
+0.086–0.089 ms above predates `bf40301`.
+
 In the original eager workload, macOS `sample` showed the UTF-8 escape pass,
 text layout hashing, and tessellation among the active stacks. A printable
 ASCII fast path avoids the escape pass for ordinary text, and cached galleys

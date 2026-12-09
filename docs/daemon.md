@@ -345,6 +345,16 @@ airc peer auth rotate                # replace this daemon's key
   `--require-hybrid`. An inviter in this mode admits an invitee's
   connection only when it has pinned the invitee's key. A mailbox signs with
   a key generated at each start, so a daemon in this mode cannot pin it.
+- Connection setup on loopback, from the first send to a new endpoint until
+  the datagram arrives (median of 40 fresh endpoint pairs, Apple M1 Pro,
+  release profile, hybrid key exchange): 1.1–1.6 ms with `airc/1`,
+  1.2–1.5 ms with `airc/2` in compatibility mode, where datagrams pass
+  during the exchange, and 9.1–10.5 ms in required mode. In required mode
+  the first datagram waits for the dialer's signature, the acceptor's
+  verification and signature, and the dialer's verification, in turn: one
+  suite `0x0003` signature takes 1.9 ms and one verification 0.8 ms, 5.5 ms
+  of the difference. Later datagrams are unaffected.
+  [Benchmark](rust-development.md#benchmarks)
 
 `airc peer list` also gives each peer a `state`:
 
@@ -1068,6 +1078,49 @@ The Unix state directory protects access to the socket. The Windows pipe
 grants access to its owner and the system account. The local API trusts
 its callers to select an identity. See [local daemon access](trust.md#local-daemon-access)
 for the host's responsibility when giving a helper access.
+
+### Request latency
+
+`crates/daemon/tests/benchmark.rs` runs daemons in one process on loopback
+and times requests over the local socket, one connection per request.
+[Commands](rust-development.md#benchmarks). Figures are medians of 200–300
+requests on an Apple M1 Pro, arm64 macOS 27.2, rustc 1.100.1, release
+profile, with other work on the machine (load average 8–17); repeated runs
+of one build differ by up to 8%.
+
+Reads, 800 messages in one channel, pages of 80. With edits, a quarter of
+the messages are edited and an eighth retracted by their author.
+
+| Request | `bf40301`, no edits | `b4dbe4c`, no edits | After, no edits | `b4dbe4c`, edits | After, edits |
+|---|---:|---:|---:|---:|---:|
+| `message_read` | 480–509 µs | 574–575 µs | 516–519 µs | 669–676 µs | 599–605 µs |
+| `message_history` | 503–520 µs | 548–551 µs | 483–493 µs | 802–847 µs | 729–739 µs |
+| `message_timeline` | 690–701 µs | 738–748 µs | 663–671 µs | 1,046–1,119 µs | 965–1,058 µs |
+| `message_revisions` | | | | 46–55 µs | 36–46 µs |
+
+`peer_list` on a daemon with 40 channels of 50 messages, 8 connected peers
+named by card with `advertise_name`, and 200 unconnected addresses:
+
+| Build | Median |
+|---|---:|
+| `b4dbe4c` | 15.3 ms |
+| Saved addresses parsed once per request | 2.6 ms |
+| One endpoint key check per peer | 1.7 ms |
+
+- Samples (`samply`) of `peer_list` at `b4dbe4c` put 75% of the request in
+  parsing saved addresses: each listed peer parsed every saved address to
+  find its own. Of the rest, a third was decompressing the endpoint key
+  twice per peer, once for the connection and once for the contact record.
+  Naming peers (`NameLookup`, card lookups in every channel) took 0.5%.
+- In reads, formatting identities byte by byte through `Display` took 15%
+  of the request. `text::identity` now encodes in one pass. The remaining
+  cost is in the node: validity lookups for each entry (40% of reads,
+  50–64% of history and timeline pages), the effective revision of edited
+  messages, and the result built as a JSON value and then serialized
+  (about 9% each step).
+- Idle CPU of the nine daemons of the `peer_list` workload, over 30 s:
+  4.0–6.3% of one core with `advertise_name`, 4.8–5.2% without. The name
+  frames cost less than the variation between runs.
 
 ## Limits
 

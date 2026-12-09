@@ -206,6 +206,9 @@ Their measurements are recorded with the change that motivated them.
 |---|---|---|
 | Journal growth, checkpoints, open time, restore and replay | `AIRC_JOURNAL_MESSAGES=20000 cargo test --release -p airc-daemon --lib benchmark_journal_growth -- --ignored --nocapture` | [ADR 0015](adr/0015-incremental-checkpoints.md) |
 | Addressed waits | `cargo test --release -p airc-daemon --lib benchmark_addressed_waits -- --ignored --nocapture` | [ADR 0020](adr/0020-addressed-waits.md) |
+| Reads of edited and retracted messages through the local API | `cargo test --release -p airc-daemon --test benchmark benchmark_reads -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
+| `peer_list` with named and unconnected peers; idle CPU with `AIRC_BENCH_IDLE_SECONDS` | `cargo test --release -p airc-daemon --test benchmark benchmark_peer_list -- --ignored --nocapture` | [Request latency](daemon.md#request-latency) |
+| Connection setup with `airc/1` and `airc/2` peer authentication | `cargo test --release -p airc-net --features test-utils --test connection_benchmark -- --ignored --nocapture` | [Peer authentication](daemon.md#peer-authentication) |
 | Live delivery, catch-up sync, unread counts | `AIRC_SYNC_MESSAGES=8000 cargo test --release -p airc-node --test sim benchmark_delivery -- --ignored --nocapture` | Commit history of `crates/node/tests/sim/benchmark.rs` |
 | Timeline rendering | `cargo test --release -p airc-gui --no-default-features profile_timeline -- --ignored --nocapture` | [Rendering](gui.md#rendering) |
 | Image previews | `cargo test --release -p airc-gui profile_image_previews -- --ignored --nocapture` | [Rendering](gui.md#rendering) |

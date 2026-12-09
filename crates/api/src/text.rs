@@ -39,9 +39,10 @@ fn parse<T: Serialize + DeserializeOwned>(prefix: &str, text: &str) -> Option<T>
     decode_strict(&unhex(rest)?).ok()
 }
 
-/// An identity as `<suite>:<hex>`.
+/// An identity as `<suite>:<hex>`: the `Display` form of [`PublicKey`],
+/// encoded in one pass. Every message the daemon returns carries two.
 pub fn identity(key: &PublicKey) -> String {
-    key.to_string()
+    format!("{:04x}:{}", key.suite.0, hex(&key.bytes))
 }
 
 /// Parses [`identity`].
@@ -53,7 +54,7 @@ pub fn parse_identity(text: &str) -> Option<PublicKey> {
 
 /// A peer authentication key as `0003:<hex>`, the form of an identity.
 pub fn peer_auth_key(key: &PublicKey) -> String {
-    key.to_string()
+    identity(key)
 }
 
 /// Parses [`peer_auth_key`]: a valid signing key of suite `0x0003`.
@@ -486,6 +487,18 @@ mod tests {
             "ch:",
         ] {
             assert!(!is_token(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_identity_is_written_in_the_display_form_of_its_key() {
+        for key in [
+            PublicKey::new(SuiteId(1), (0..32).collect()),
+            PublicKey::new(SuiteId(0x0003), (0..=255).cycle().take(1984).collect()),
+            PublicKey::new(SuiteId(0xff01), Vec::new()),
+        ] {
+            assert_eq!(identity(&key), key.to_string());
+            assert_eq!(parse_identity(&identity(&key)), Some(key));
         }
     }
 

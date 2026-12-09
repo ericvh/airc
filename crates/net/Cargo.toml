@@ -20,6 +20,10 @@ sim = []
 name = "iroh"
 required-features = ["test-utils"]
 
+[[test]]
+name = "connection_benchmark"
+required-features = ["test-utils"]
+
 [dependencies]
 airc-crypto = { workspace = true, optional = true }
 airc-proto = { workspace = true, optional = true }
