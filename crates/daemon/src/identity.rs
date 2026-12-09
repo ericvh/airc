@@ -10,8 +10,8 @@ use airc_crypto::{KemPublicKey, PublicKey, Registry};
 use airc_node::Node;
 use airc_proto::{ChannelId, ChannelScope, Delegation, ParticipantKind, Signed, verify_chain};
 
-use crate::owner_contacts::offline_authority;
-use crate::state::{Error, Journal, Keys, Paths, io_at};
+use crate::owner_contacts::owner_evidence;
+use crate::state::{Error, Keys, Paths, io_at};
 use crate::text;
 
 /// The public side of a state directory's identity.
@@ -97,7 +97,7 @@ pub fn delegate(
         .get(keys.identity.suite)?
         .sig_public(&keys.identity)?;
     let mut chain = stored_chain(paths)?;
-    let authority = owner_authority(paths)?;
+    let authority = owner_evidence(paths)?;
     verify_current(&authority, &chain, &issuer, now_ms)?;
     verify_current(&authority, &[], subject, now_ms)?;
     let link = Delegation {
@@ -126,15 +126,9 @@ pub fn adopt(paths: &Paths, chain: &[Signed<Delegation>], now_ms: u64) -> Result
     let public = Keys::public(paths)?.identity;
     let lock = paths.dir.join("daemon.lock");
     let _lock = crate::local::claim_stopped_daemon(paths).map_err(io_at(&lock))?;
-    verify_current(&owner_authority(paths)?, chain, &public, now_ms)?;
+    verify_current(&owner_evidence(paths)?, chain, &public, now_ms)?;
     crate::state::replace(&paths.delegation(), text::delegation(chain).as_bytes())?;
     load(paths, now_ms)
-}
-
-fn owner_authority(paths: &Paths) -> Result<Node, Error> {
-    offline_authority(paths, Registry::default(), |node| {
-        Journal::restore_owner_evidence(paths, node)
-    })
 }
 
 fn verify_current(

@@ -8,16 +8,7 @@ use crate::composer;
 use crate::message::Permissions;
 use crate::theme;
 
-const WRITE: Permissions = Permissions {
-    write: true,
-    watch: true,
-    unread: true,
-    revising: crate::message::Revising {
-        edit: true,
-        retract: true,
-        moderate: false,
-    },
-};
+const WRITE: Permissions = Permissions::writer();
 
 const KINDS: &[&str] = &[
     "chat",

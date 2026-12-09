@@ -137,6 +137,8 @@ The documents that state the rules are linked from each section.
 | Journal, checkpoint | The record of what a node stored, and the compacted state it is replayed from | `Journal`, `Checkpoint` |
 | Retention | The point before which a node no longer keeps a channel's content | `channel retain` |
 | State directory | A daemon's files: keys, journal, saved state, settings | `Paths`, `airc-state` |
+| Settings file | A YAML file of a state directory that the user may edit, with the `version` of its format: `daemon.yaml` and the desktop client's `gui.yaml` | `airc_state::settings::SettingsFile` |
+| Child process | A program a client runs and waits for within a time limit, such as OpenSSH for discovery or `airc` from the desktop client. Not "helper process" | `airc_api::process` |
 | Change counter | The daemon's count of changes clients read, which they long-poll | `changes` |
 | Sync message | One datagram of the sync exchange between nodes, versioned by the wire version | `Wire`, `WIRE_VERSION` |
 | Version notice, suite notice | A recent incompatible sync or envelope version seen from a known endpoint; and a certified migration a peer offered whose successor suite this build lacks. Both tell the user to update | `version_notices`, `PeerVersion`; `suite_notices`, `SuiteNotice`, `UnsupportedSuccessor` |

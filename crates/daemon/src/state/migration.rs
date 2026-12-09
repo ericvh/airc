@@ -9,9 +9,9 @@ use airc_proto::migration::{
     MigrationVote,
 };
 
-use super::{Journal, Keys, Paths, io_at};
+use super::{Journal, Keys, Paths};
 use crate::Error;
-use crate::owner_contacts::offline_authority;
+use crate::owner_contacts::{Checkpoint, offline_writer};
 
 /// An offline writer for one channel migration authority.
 ///
@@ -28,28 +28,22 @@ impl MigrationAuthority {
     /// durable pins, votes and owner retirement before any vote can be signed.
     pub fn open(paths: &Paths, registry: Registry) -> Result<Self, Error> {
         Keys::public(paths)?;
-        let lock = crate::local::claim_stopped_daemon(paths)
-            .map_err(io_at(&paths.dir.join("daemon.lock")))?;
-        let (mut journal, contents) = Journal::open(paths)?;
-        let mut node = offline_authority(paths, registry, |node| {
-            if let Some(checkpoint) = contents.checkpoint {
-                node.restore_migration_checkpoint(&checkpoint.state)?;
-            }
-            for record in contents.records {
-                if matches!(
+        let (node, journal, lock) = offline_writer(
+            paths,
+            registry,
+            Checkpoint::Migration,
+            |record| {
+                matches!(
                     record,
                     Stored::OwnerHistory { .. }
                         | Stored::MigrationPolicy { .. }
                         | Stored::MigrationBootstrapPin { .. }
                         | Stored::MigrationVoteLock { .. }
                         | Stored::MigrationBootstrapLock { .. }
-                ) {
-                    node.restore(record)?;
-                }
-            }
-            Ok::<_, Error>(())
-        })?;
-        journal.append(&node.take_stored())?;
+                )
+            },
+            Error::Node,
+        )?;
         Ok(Self {
             node,
             journal,

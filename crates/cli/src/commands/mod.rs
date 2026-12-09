@@ -17,11 +17,12 @@ mod identity;
 mod leases;
 mod mailbox;
 mod message;
+mod migration;
+mod owner;
 mod passphrases;
 mod peers;
 mod profile;
 mod quorum;
-mod recovery;
 mod subchannels;
 mod subidentities;
 mod task;
@@ -152,8 +153,8 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Service(command) => {
             service::execute(&session.paths, command, || input.unattended(&session.paths))
         }
-        Command::Owner(command) => recovery::owner(command, &session, &input),
-        Command::Migration(command) => recovery::migration(command, &session, &input),
+        Command::Owner(command) => owner::owner(command, &session, &input),
+        Command::Migration(command) => migration::migration(command, &session, &input),
         Command::Peer(command) => peers::execute(command, &session),
         Command::Channel(command) => channels::execute(command, &session),
         Command::Mailbox(command) => return mailbox::execute(command, &session, mode),

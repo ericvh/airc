@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use airc_api::release;
+use airc_state::files::same_bytes;
 use serde_json::json;
 
 use crate::args::UpdateCommand;
@@ -265,13 +266,6 @@ fn installation(program: &Path, cask: Option<&[PathBuf]>) -> Installation {
     } else {
         Installation::Other
     }
-}
-
-/// Whether the files at `a` and `b` hold the same bytes.
-fn same_bytes(a: &Path, b: &Path) -> bool {
-    let length = |path: &Path| std::fs::metadata(path).map(|metadata| metadata.len()).ok();
-    length(a).is_some_and(|size| length(b) == Some(size))
-        && matches!((std::fs::read(a), std::fs::read(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// The commands of the bundles the cask `airc` may have installed, when a

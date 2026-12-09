@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use airc_state::Paths;
+use airc_state::settings::SettingsFile;
 use egui::{Context, Ui};
 
 use crate::attachment::{self, Destination};

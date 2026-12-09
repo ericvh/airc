@@ -80,19 +80,15 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
             let value = session.call(Request::ChannelPolicy { channel })?;
             let policy: api::ChannelPolicy = typed(&value)?;
             let allowed = |on: bool| if on { "allowed" } else { "denied" };
-            Ok(Output {
-                plain: Some(format!(
-                    "{}\t{}",
-                    yes(policy.edits),
-                    yes(policy.operator_retraction)
-                )),
-                text: format!(
+            Ok(Output::single(
+                value,
+                format!("{}\t{}", yes(policy.edits), yes(policy.operator_retraction)),
+                format!(
                     "Edits {}, operator retraction {}",
                     allowed(policy.edits),
                     allowed(policy.operator_retraction)
                 ),
-                value,
-            })
+            ))
         }
         ChannelCommand::Retention { channel } => {
             retention_output(session.call(Request::ChannelRetention { channel })?)
@@ -124,11 +120,11 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 idem: idem.idem,
             })?;
             let channel: api::Channel = typed(&value)?;
-            Ok(Output {
-                plain: Some(channel.channel.clone()),
-                text: format!("Created channel {}", channel.channel),
+            Ok(Output::single(
                 value,
-            })
+                channel.channel.clone(),
+                format!("Created channel {}", channel.channel),
+            ))
         }
         ChannelCommand::Join { channel } => {
             let inviter = text::parse_invite(&channel)
@@ -142,15 +138,15 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 });
             let value = session.call(Request::ChannelJoin { channel })?;
             let channel: api::Channel = typed(&value)?;
-            Ok(Output {
-                plain: Some(channel.channel.clone()),
-                text: format!(
+            Ok(Output::single(
+                value,
+                channel.channel.clone(),
+                format!(
                     "Tracking channel {}{}",
                     channel.channel,
                     inviter.unwrap_or_default()
                 ),
-                value,
-            })
+            ))
         }
         ChannelCommand::Migrate {
             certificate,
@@ -175,11 +171,11 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                     channel.channel
                 ),
             };
-            Ok(Output {
-                plain: Some(channel.successor.unwrap_or_else(|| "-".to_owned())),
-                text,
+            Ok(Output::single(
                 value,
-            })
+                channel.successor.unwrap_or_else(|| "-".to_owned()),
+                text,
+            ))
         }
         ChannelCommand::History { command } => history(command, session),
         ChannelCommand::Invite {
@@ -228,11 +224,11 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
         ChannelCommand::Direct { identity } => {
             let value = session.call(Request::ChannelDirect { identity })?;
             let channel: api::Channel = typed(&value)?;
-            Ok(Output {
-                plain: Some(channel.channel.clone()),
-                text: format!("Opened {}", channel_line(&channel)),
+            Ok(Output::single(
                 value,
-            })
+                channel.channel.clone(),
+                format!("Opened {}", channel_line(&channel)),
+            ))
         }
         ChannelCommand::Members { channel } => {
             let value = session.call(Request::ChannelMembers { channel })?;

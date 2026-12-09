@@ -5,7 +5,7 @@ use airc_proto::{Body, ChannelId, MsgId};
 
 use serde_json::{Value, json};
 
-use super::{Core, Request, Shared, api, channel, content, idem, message, message_out, now, text};
+use super::{Core, Request, Shared, api, channel, content, idem, message, now, text};
 
 impl Shared {
     pub(super) fn handle_task(&self, request: Request) -> Result<Value, api::Error> {
@@ -136,7 +136,7 @@ impl Shared {
                     task: text::message(&item.id),
                     channel: text::channel(id),
                     state: api::TaskState::Open,
-                    request: message_out(&mut core.node, &self.me, item),
+                    request: self.message_out(&mut core.node, item),
                     deadline_ms: *deadline_ms,
                     progress: 0,
                     latest_progress: None,
@@ -182,7 +182,7 @@ impl Shared {
                     < (item.envelope.timestamp_ms, &text::message(&item.id))
             });
             if later {
-                held.latest_progress = Some(message_out(&mut core.node, &self.me, item));
+                held.latest_progress = Some(self.message_out(&mut core.node, item));
             }
         }
         for (at, end) in ends {
@@ -194,7 +194,7 @@ impl Shared {
                 Body::Result { .. } => api::TaskState::Failed,
                 _ => api::TaskState::Cancelled,
             };
-            tasks[at].ended_by = Some(message_out(&mut core.node, &self.me, end));
+            tasks[at].ended_by = Some(self.message_out(&mut core.node, end));
         }
         Ok(tasks)
     }

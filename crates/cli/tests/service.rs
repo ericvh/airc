@@ -26,13 +26,13 @@ mod launchd {
     use std::io;
     use std::path::{Path, PathBuf};
     use std::process::{Command, ExitStatus, Output, Stdio};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use serde_json::Value;
 
     use super::Party;
     use crate::common::{
-        WAIT, command_output, parse_answer,
+        WAIT, command_output, eventually, parse_answer,
         process::{spawn_child, wait_for_child},
         succeeded,
     };
@@ -289,15 +289,15 @@ mod launchd {
 
         // launchd leaves a daemon that was asked to stop alone.
         service.json(&["daemon", "stop"]);
-        let deadline = Instant::now() + WAIT;
-        let stopped = loop {
-            let info = service.json(&["service", "info"]);
-            if info["running"] == false {
-                break info;
-            }
-            assert!(Instant::now() < deadline, "daemon did not stop");
-            std::thread::sleep(Duration::from_millis(50));
-        };
+        let mut stopped = Value::Null;
+        eventually(
+            "daemon did not stop",
+            || {
+                stopped = service.json(&["service", "info"]);
+                stopped["running"] == false
+            },
+            String::new,
+        );
         assert_eq!(
             (&stopped["loaded"], &stopped["last_exit"]),
             (&true.into(), &0.into())

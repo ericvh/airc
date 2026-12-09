@@ -123,20 +123,12 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
             };
             let value = session.call(request)?;
             let key: api::PeerAuthKey = typed(&value)?;
-            Ok(Output {
-                plain: Some(key.key.clone()),
-                text: key.key,
-                value,
-            })
+            Ok(Output::single(value, key.key.clone(), key.key))
         }
         PeerCommand::Lookup { endpoint } => {
             let value = session.call(Request::PeerLookup { peer: endpoint })?;
             let peer: api::PeerHint = typed(&value)?;
-            Ok(Output {
-                plain: Some(peer.addr.clone()),
-                text: peer.addr,
-                value,
-            })
+            Ok(Output::single(value, peer.addr.clone(), peer.addr))
         }
     }
 }

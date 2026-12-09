@@ -443,16 +443,7 @@ mod tests {
             .buttons()
             .collect::<Vec<_>>()
         };
-        let writer = Permissions {
-            write: true,
-            watch: true,
-            unread: true,
-            revising: crate::message::Revising {
-                edit: true,
-                retract: true,
-                moderate: false,
-            },
-        };
+        let writer = Permissions::writer();
         assert_eq!(
             buttons(Kind::Chat, writer),
             [
@@ -505,35 +496,12 @@ mod tests {
     fn edits_and_retractions_follow_the_author_the_window_and_the_policy() {
         let now = 1_785_000_000_000;
         let message = |author: &str, age_ms: u64| Message {
-            position: 1,
-            id: "msg:a".into(),
-            sub: None,
-            author: author.into(),
-            owner: author.into(),
-            author_kind: None,
             timestamp_ms: now - age_ms,
-            kind: airc_api::api::MessageKind::Chat,
             text: "helo".into(),
-            refers_to: None,
-            mentions: Vec::new(),
-            attachments: Vec::new(),
-            forwarded: None,
-            addressed: false,
-            hops: 0,
-            edited: None,
-            retraction: None,
-            notice: None,
+            ..crate::message::chat_message("msg:a", author)
         };
-        let can = Permissions {
-            write: true,
-            watch: true,
-            unread: true,
-            revising: crate::message::Revising {
-                edit: true,
-                retract: true,
-                moderate: false,
-            },
-        };
+        let can = Permissions::writer();
+
         let me = Some("0001:me");
         let own = Revise::of(&message("0001:me", 10_000), can, me, now);
         assert!(own.edit && own.retract && !own.moderate && !own.revisions);

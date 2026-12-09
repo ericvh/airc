@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use airc_state::Paths;
+use airc_state::settings::SettingsFile;
 
 use crate::attachment::Destination;
 use crate::settings::Settings;

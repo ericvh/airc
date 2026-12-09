@@ -57,13 +57,16 @@ impl Mailbox {
     }
 
     fn holds(&self, addr: &str, channel: &str, id: &str) {
-        let deadline = Instant::now() + WAIT;
         let paths = Paths::at(self.state.path());
         let channel = parse_channel(channel).unwrap();
         let id = parse_message(id).unwrap();
         let peer = parse_peer_addr(addr).unwrap().peer;
-        loop {
-            if let Ok((_journal, contents)) = Journal::open(&paths) {
+        eventually(
+            "mailbox did not store the entry",
+            || {
+                let Ok((_journal, contents)) = Journal::open(&paths) else {
+                    return false;
+                };
                 let mut replica = Node::new_mailbox(
                     Registry::default(),
                     peer.clone(),
@@ -76,13 +79,10 @@ impl Mailbox {
                 for entry in contents.records {
                     replica.restore(entry).unwrap();
                 }
-                if replica.export(&channel, &id).is_some() {
-                    return;
-                }
-            }
-            assert!(Instant::now() < deadline, "mailbox did not store the entry");
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+                replica.export(&channel, &id).is_some()
+            },
+            String::new,
+        );
     }
 
     /// Whether the mailbox's database or its write-ahead log contains
@@ -96,15 +96,14 @@ impl Mailbox {
 
     /// Waits until [`Mailbox::stores`] answers `expected` for `bytes`.
     fn until_stores(&self, bytes: &[u8], expected: bool) {
-        let deadline = Instant::now() + WAIT;
-        while self.stores(bytes) != expected {
-            assert!(
-                Instant::now() < deadline,
+        eventually(
+            &format!(
                 "the mailbox database still {} the bytes",
                 if expected { "lacks" } else { "holds" }
-            );
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+            ),
+            || self.stores(bytes) == expected,
+            String::new,
+        );
     }
 
     fn stop(&mut self) -> String {

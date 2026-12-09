@@ -4,12 +4,12 @@
 
 use std::time::{Duration, Instant};
 
-use airc_api::api::{self, Invite, Request, Written};
+use airc_api::api::{self, Request};
 use airc_daemon::state::Keys;
 use egui::Id;
 
-use super::fixture::{FixtureApi, Screen};
-use super::{Fixture, loopback_ticket};
+use super::Fixture;
+use super::fixture::Screen;
 use crate::app::actions::Action;
 use crate::daemon::Stream;
 use crate::dialog::Content;
@@ -25,97 +25,6 @@ fn card(name: &str) -> api::ProfileCard {
         skills: Vec::new(),
         about: String::new(),
         avatar: None,
-    }
-}
-
-fn create(api: &FixtureApi<'_>, name: &str) -> String {
-    api.call_as::<api::Channel>(&Request::ChannelCreate {
-        name: name.into(),
-        observers: Vec::new(),
-        max_hops: None,
-        sub_ttl_ms: None,
-        max_subs: None,
-        idem: None,
-    })
-    .unwrap()
-    .channel
-}
-
-/// Invites `guest` to `channel` of `host` and joins it.
-fn share(host: &FixtureApi<'_>, guest: &FixtureApi<'_>, channel: &str) {
-    let invite: Invite = host
-        .call_as(&Request::ChannelInvite {
-            channel: channel.to_owned(),
-            role: api::Role::Writer,
-            history: api::History::Full,
-            ttl_ms: 60_000,
-            uses: 1,
-            name: true,
-        })
-        .unwrap();
-    guest
-        .call(&Request::ChannelJoin {
-            channel: loopback_ticket(&invite),
-        })
-        .unwrap();
-}
-
-/// Writes `text` from `author`, mentioning `mentions`, once its join has
-/// synced the channel.
-fn send(author: &FixtureApi<'_>, channel: &str, text: &str, mentions: &[&str]) -> String {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        match author.call_as::<Written>(&Request::MessageSend {
-            channel: channel.to_owned(),
-            sub: None,
-            text: text.to_owned(),
-            mentions: mentions.iter().map(|key| (*key).to_owned()).collect(),
-            reply_to: None,
-            idem: None,
-        }) {
-            Ok(written) => return written.id,
-            Err(error) => assert!(Instant::now() < deadline, "{error}"),
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    }
-}
-
-/// Waits until a call of `api` answers with a value `check` accepts.
-fn until(
-    api: &FixtureApi<'_>,
-    request: &Request,
-    what: &str,
-    check: impl Fn(&serde_json::Value) -> bool,
-) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !api.call(request).is_ok_and(|value| check(&value)) {
-        assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(30));
-    }
-}
-
-/// The Activity event of the unread mention of `message`, once listed.
-fn mention_event(owner: &FixtureApi<'_>, message: &str) -> String {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        let page: api::ActivityPage = owner
-            .call_as(&Request::ActivityList {
-                kind: Some(api::ActivityKind::Mention),
-                unread_only: true,
-                query: None,
-                before: None,
-                limit: Some(20),
-            })
-            .unwrap();
-        if let Some(item) = page
-            .items
-            .iter()
-            .find(|item| item.target.message == message)
-        {
-            return item.cursor.event.clone();
-        }
-        assert!(Instant::now() < deadline, "the mention did not sync");
-        std::thread::sleep(Duration::from_millis(30));
     }
 }
 
@@ -154,9 +63,9 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     let friend_api = fixture.start(&friend);
     let owner_key = Keys::public(&owner).unwrap().identity.to_string();
     let friend_key = Keys::public(&friend).unwrap().identity.to_string();
-    let shared = create(&owner_api, "Shared");
-    let quiet = create(&owner_api, "Quiet");
-    share(&owner_api, &friend_api, &shared);
+    let shared = owner_api.create("Shared");
+    let quiet = owner_api.create("Quiet");
+    owner_api.share(&friend_api, &shared);
     owner_api
         .call(&Request::ProfileSet {
             card: card("Olive"),
@@ -167,8 +76,7 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
             card: card("Frank"),
         })
         .unwrap();
-    until(
-        &owner_api,
+    owner_api.until(
         &Request::CardList {
             channel: shared.clone(),
         },
@@ -184,8 +92,8 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     screen.until("Connected");
     // A conversation other than the one written in, so that it notifies.
     screen.chat.select(Stream::main(quiet));
-    let first = send(&friend_api, &shared, "first draft", &[&owner_key]);
-    let event = mention_event(&owner_api, &first);
+    let first = friend_api.send(&shared, "first draft", &[&owner_key]);
+    let event = owner_api.mention_event(&first);
     // The first answer only marks where new Activity starts.
     let deadline = Instant::now() + Duration::from_secs(15);
     while screen.chat.alerts.newest().is_none() {
@@ -195,8 +103,8 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     }
     let edited = if screen.chat.alerts.newest() == Some(event.as_str()) {
         // Read with the first answer: a second mention notifies.
-        let second = send(&friend_api, &shared, "second draft", &[&owner_key]);
-        (second.clone(), mention_event(&owner_api, &second))
+        let second = friend_api.send(&shared, "second draft", &[&owner_key]);
+        (second.clone(), owner_api.mention_event(&second))
     } else {
         (first.clone(), event)
     };
@@ -216,8 +124,8 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     withdrawn(&mut screen, &edited.1);
 
     // A retraction does too.
-    let retracted = send(&friend_api, &shared, "please remove", &[&owner_key]);
-    let event = mention_event(&owner_api, &retracted);
+    let retracted = friend_api.send(&shared, "please remove", &[&owner_key]);
+    let event = owner_api.mention_event(&retracted);
     notified(&mut screen, &event);
     friend_api
         .call(&Request::MessageRetract {
@@ -246,7 +154,7 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
     );
 
     // The owner edits its own message through the window.
-    let own = send(&owner_api, &shared, "helo", &[]);
+    let own = owner_api.send(&shared, "helo", &[]);
     screen.until("helo");
     screen
         .chat
@@ -293,7 +201,7 @@ fn edits_and_retractions_show_and_take_back_their_notifications() {
 
     // As an admin, the owner removes a message of the friend with a
     // reason; the friend's window shows the moderation notice.
-    let spam = send(&friend_api, &shared, "buy now", &[]);
+    let spam = friend_api.send(&shared, "buy now", &[]);
     screen.until("buy now");
     screen.chat.act(Action::Message(message::Action::Retract {
         id: spam,
@@ -373,8 +281,7 @@ fn an_advertised_name_is_unverified_until_a_shared_channel_holds_the_card() {
             addr: airc_api::text::peer_addr(&address),
         })
         .unwrap();
-    until(
-        &owner_api,
+    owner_api.until(
         &Request::PeerList,
         "the advertised name did not arrive",
         |value| {
@@ -395,10 +302,9 @@ fn an_advertised_name_is_unverified_until_a_shared_channel_holds_the_card() {
     });
 
     // Once a channel is shared, the card's name takes its place.
-    let shared = create(&owner_api, "Shared");
-    share(&owner_api, &friend_api, &shared);
-    until(
-        &owner_api,
+    let shared = owner_api.create("Shared");
+    owner_api.share(&friend_api, &shared);
+    owner_api.until(
         &Request::PeerList,
         "the card did not replace the advertised name",
         |value| {

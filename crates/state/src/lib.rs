@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 pub mod files;
@@ -118,6 +119,23 @@ pub fn io_at(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
     move |source| Error::Io {
         path: path.to_owned(),
         source,
+    }
+}
+
+/// Checks the version `found` that the JSON state file at `path` states
+/// against the versions this build reads: [`Error::NewerVersion`] above
+/// them, [`Error::Malformed`] below them.
+pub fn check_version(path: &Path, found: u32, reads: RangeInclusive<u32>) -> Result<(), Error> {
+    if reads.contains(&found) {
+        Ok(())
+    } else if found > *reads.end() {
+        Err(Error::NewerVersion {
+            path: path.to_owned(),
+            found,
+            supported: *reads.end(),
+        })
+    } else {
+        Err(Error::Malformed(path.to_owned()))
     }
 }
 

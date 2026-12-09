@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use airc_proto::{ChannelId, MsgId};
 use serde_json::Value;
 
-use super::{Core, Shared, api, message_out, now, page_limit, result, text};
+use super::{Core, Shared, api, now, page_limit, result, text};
 use crate::state::SavedMessage;
 
 impl Shared {
@@ -144,7 +144,7 @@ impl Shared {
                     due: entry.remind_ms.is_some_and(|at| at <= now_ms),
                     entry: held
                         .as_ref()
-                        .map(|item| message_out(&mut core.node, &self.me, item)),
+                        .map(|item| self.message_out(&mut core.node, item)),
                     channel,
                     message,
                     saved_ms: entry.saved_ms,

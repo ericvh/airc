@@ -145,6 +145,15 @@ pub(crate) struct Output {
 }
 
 impl Output {
+    /// A result whose `--plain` form is the one value `plain`.
+    pub(crate) fn single(value: Value, plain: String, text: String) -> Self {
+        Self {
+            plain: Some(plain),
+            text,
+            value,
+        }
+    }
+
     /// A list result: a `--plain` record and a text line for each item.
     /// The text is `empty`, when given, if there are no items.
     pub(crate) fn listing<T>(

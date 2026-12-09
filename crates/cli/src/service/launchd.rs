@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use airc_api::api::{self, Request};
 use airc_api::client::Client;
 use airc_state::Paths;
+use airc_state::settings::SettingsFile;
 use serde::Serialize;
 use serde_json::{Value, json};
 

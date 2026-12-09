@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use airc_daemon::state;
 use airc_daemon::{Ended, Options, ProgramCheck};
 use airc_state::Paths;
-use airc_state::settings;
+use airc_state::settings::{self, SettingsFile};
 use secrecy::SecretString;
 use serde_json::json;
 
@@ -45,11 +45,11 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
                 wait_ms: wait.saturating_mul(1000),
             })?;
             let changes: api::Changes = typed(&value)?;
-            Ok(Output {
-                plain: Some(changes.generation.to_string()),
-                text: format!("Change counter: {}", changes.generation),
+            Ok(Output::single(
                 value,
-            })
+                changes.generation.to_string(),
+                format!("Change counter: {}", changes.generation),
+            ))
         }
         DaemonCommand::Status => {
             let value = session.call_any_version(Request::Status)?;

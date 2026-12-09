@@ -1,6 +1,7 @@
 //! Desktop notifications, Do Not Disturb, and muted conversations.
 
 use airc_api::api::ActivityPage;
+use airc_state::settings::SettingsFile;
 use egui::ViewportCommand;
 
 use crate::daemon::Stream;
@@ -12,11 +13,7 @@ use super::Chat;
 impl Chat {
     /// Raises the notifications of the new rows of `page`.
     pub(super) fn notify(&mut self, page: &ActivityPage) {
-        let channels = self
-            .app
-            .workspace
-            .as_ref()
-            .map_or(&[][..], |workspace| workspace.channels.as_slice());
+        let channels = self.app.channels();
         let scene = Scene {
             do_not_disturb: self.preferences.do_not_disturb,
             muted: &self.app.muted,

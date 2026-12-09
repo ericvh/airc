@@ -53,8 +53,6 @@ mod subs;
 mod tasks;
 mod waiting;
 
-use presentation::message_out;
-
 /// How often the node is advanced.
 const TICK: Duration = Duration::from_millis(500);
 /// Ticks between sync rounds with every known peer.

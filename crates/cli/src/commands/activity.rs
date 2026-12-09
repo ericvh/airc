@@ -13,11 +13,11 @@ pub(super) fn execute(args: ActivityArgs, session: &Session) -> Result<Output, F
             through: through.map(|cursor| parse(&cursor)).transpose()?,
         })?;
         let result: api::ActivityRead = typed(&value)?;
-        return Ok(Output {
-            plain: Some(result.marked.to_string()),
-            text: format!("Marked {} seen", result.marked),
+        return Ok(Output::single(
             value,
-        });
+            result.marked.to_string(),
+            format!("Marked {} seen", result.marked),
+        ));
     }
     let value = session.call(Request::ActivityList {
         kind: args.kind.map(Into::into),
@@ -61,11 +61,7 @@ pub(super) fn execute(args: ActivityArgs, session: &Session) -> Result<Output, F
             printable(&encode(next))
         ));
     }
-    Ok(Output {
-        plain: Some(plain.join("\n")),
-        text: lines.join("\n"),
-        value,
-    })
+    Ok(Output::single(value, plain.join("\n"), lines.join("\n")))
 }
 
 fn encode(cursor: &api::ActivityCursor) -> String {

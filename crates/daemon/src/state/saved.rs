@@ -278,17 +278,7 @@ impl Saved {
         // version can change the representation of a known field.
         let header: SavedFile<serde::de::IgnoredAny> =
             serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.clone()))?;
-        match header.version {
-            1..=4 | VERSION => {}
-            found if found > VERSION => {
-                return Err(Error::NewerVersion {
-                    path,
-                    found,
-                    supported: VERSION,
-                });
-            }
-            _ => return Err(Error::Malformed(path)),
-        }
+        airc_state::check_version(&path, header.version, 1..=VERSION)?;
         let saved = serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.clone()))?;
         Ok(PreparedSaved {
             saved,

@@ -18,6 +18,7 @@ pub mod lists;
 pub mod local;
 pub mod participant;
 pub mod presentation;
+pub mod process;
 pub mod release;
 pub mod ssh;
 pub mod text;

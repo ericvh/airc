@@ -646,7 +646,8 @@ across sections. Long lists and settings scroll inside the window.
 
 - The service and the setup are verbs of the `airc` command, run as a child
   process with `--json --no-input`, and with `--state-dir` when the client
-  was given one. Without a command the window shows information only.
+  was given one. A run that has not ended after 120 s is killed and
+  reported as failed. Without a command the window shows information only.
 - An application bundle holds the command only to install it. Before the
   window starts or restarts the daemon from a bundle, it copies the bundled
   command to `~/.local/bin/airc` unless that file already holds the same

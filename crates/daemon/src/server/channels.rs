@@ -230,7 +230,7 @@ impl Shared {
         // An invitation adds a pin and never replaces one: a pin of another
         // key for the inviter's endpoint is changed by `peer pin` only.
         if let Some(key) = &invite.peer_auth {
-            let pinned = super::peers::pins(&core.owner_pins, &core.saved.peer_pins);
+            let pinned = core.pins();
             let mut keys = pinned
                 .iter()
                 .filter(|(peer, _)| *peer == invite.addr.peer)

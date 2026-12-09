@@ -4,7 +4,7 @@ use airc_node::{Item, Node};
 use airc_proto::{ChannelId, MsgId};
 use serde_json::Value;
 
-use super::{Shared, api, message_out, page_limit, result, text};
+use super::{Shared, api, page_limit, result, text};
 
 impl Shared {
     pub(super) fn activity<'a>(
@@ -73,7 +73,7 @@ impl Shared {
             page: api::HistoryPage {
                 items: items
                     .iter()
-                    .map(|item| message_out(node, &self.me, item))
+                    .map(|item| self.message_out(node, item))
                     .collect(),
                 cursor: node.cursor_in(&self.me, channel, sub),
                 older,
@@ -111,11 +111,11 @@ impl Shared {
         )?;
         result(api::ThreadPage {
             sub: thread.sub.as_ref().map(text::message),
-            root: message_out(node, &self.me, &thread.root),
+            root: self.message_out(node, &thread.root),
             replies: thread
                 .replies
                 .iter()
-                .map(|item| message_out(node, &self.me, item))
+                .map(|item| self.message_out(node, item))
                 .collect(),
             older: thread.older,
             newer: thread.newer,

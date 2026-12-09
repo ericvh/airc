@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::common::{Party, WAIT, test_build, text};
+use crate::common::{Party, eventually, test_build, text};
 
 /// A release build checks every 10 s.
 const WHY: &str = "the check interval is fixed in release builds";
@@ -61,14 +61,6 @@ impl Program {
 /// `text` as one word of a POSIX shell command.
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
-}
-
-fn until(what: &str, party: &Party, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + WAIT;
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}: {}", party.daemon_log());
-        std::thread::sleep(Duration::from_millis(50));
-    }
 }
 
 #[test]
@@ -128,11 +120,15 @@ fn an_earlier_version_is_refused_once() {
         &[("AIRC_TEST_PROGRAM_CHECK_MS", INTERVAL_MS)],
     );
     program.replace("0.0.1");
-    until("the refusal is logged", &party, || {
-        party
-            .daemon_log()
-            .contains("the replaced program file is not used")
-    });
+    eventually(
+        "the refusal is logged",
+        || {
+            party
+                .daemon_log()
+                .contains("the replaced program file is not used")
+        },
+        || party.daemon_log(),
+    );
     std::thread::sleep(Duration::from_millis(500));
     let log = party.daemon_log();
     assert_eq!(
@@ -212,11 +208,15 @@ impl Restarting {
         );
         std::thread::sleep(Duration::from_millis(300));
         program.replace("99.0.0");
-        until("the restart is logged", &party, || {
-            party
-                .daemon_log()
-                .contains("the program file was replaced; the service daemon restarts")
-        });
+        eventually(
+            "the restart is logged",
+            || {
+                party
+                    .daemon_log()
+                    .contains("the program file was replaced; the service daemon restarts")
+            },
+            || party.daemon_log(),
+        );
         Self {
             party,
             _program: program,

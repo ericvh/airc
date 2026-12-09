@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use airc_api::api::{self, Request, Written};
+use airc_api::api::Request;
 use egui::{Event, HoveredFile, Id, Pos2, RawInput, Rect};
 
 use super::{Fixture, Screen};
@@ -90,17 +90,7 @@ fn files_dropped_on_a_composer_stage_as_its_attachment() {
             .all(|draft| draft.image.is_none())
     );
 
-    let channel: api::Channel = api
-        .call_as(&Request::ChannelCreate {
-            name: "Drop zone".into(),
-            observers: Vec::new(),
-            max_hops: None,
-            sub_ttl_ms: None,
-            max_subs: None,
-            idem: None,
-        })
-        .unwrap();
-    let channel = channel.channel;
+    let channel = api.create("Drop zone");
     screen.until("Message #Drop zone");
     let stream = Stream {
         channel: channel.clone(),
@@ -182,22 +172,13 @@ fn files_dropped_on_a_composer_stage_as_its_attachment() {
     assert!(screen.chat.app.drafts[&main].image.is_none());
 
     // A drop on the thread composer stages in the thread's draft.
-    let root: Written = api
-        .call_as(&Request::MessageSend {
-            channel,
-            sub: None,
-            text: "Drop replies here".to_owned(),
-            mentions: Vec::new(),
-            reply_to: None,
-            idem: None,
-        })
-        .unwrap();
+    let root = api.send(&channel, "Drop replies here", &[]);
     screen.until("Drop replies here");
-    screen.chat.open_thread(root.id.clone(), false, None);
+    screen.chat.open_thread(root.clone(), false, None);
     screen.until("Reply in thread");
     let thread = Destination {
         stream,
-        reply_to: Some(root.id),
+        reply_to: Some(root),
     };
     let reply = fixture.root.path().join("thread-drop.png");
     std::fs::copy(&image_path, &reply).unwrap();

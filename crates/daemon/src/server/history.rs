@@ -7,7 +7,7 @@ use airc_proto::{ChannelId, MsgId};
 use serde_json::Value;
 use tokio::time::Instant;
 
-use super::{MAX_WAIT, Shared, api, message_out, now, result};
+use super::{MAX_WAIT, Shared, api, now, result};
 
 impl Shared {
     pub(super) fn message_context(
@@ -51,7 +51,7 @@ impl Shared {
                     .iter()
                     .rev()
                     .chain(&after)
-                    .map(|item| message_out(node, &self.me, item))
+                    .map(|item| self.message_out(node, item))
                     .collect(),
                 cursor: node.cursor_in(&self.me, channel, stream),
                 older,
@@ -76,7 +76,7 @@ impl Shared {
                     .history_entry(&self.me, channel, message, now)
                     .map_err(super::node_error)?
                 {
-                    return result(message_out(&mut core.node, &self.me, &item));
+                    return result(self.message_out(&mut core.node, &item));
                 }
                 if Instant::now() >= deadline {
                     core.node.cancel_history(channel, message);

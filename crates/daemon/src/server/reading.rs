@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::waiting::{self, Wait};
-use super::{Core, DEFAULT_LIMIT, Shared, api, message_out, now, page_limit, result, text};
+use super::{Core, DEFAULT_LIMIT, Shared, api, now, page_limit, result, text};
 
 pub(super) struct ReadOptions {
     pub(super) after: Option<u64>,
@@ -51,7 +51,7 @@ impl Shared {
                 .map_err(super::node_error)?;
             let mut items: Vec<_> = read
                 .iter()
-                .map(|item| message_out(&mut core.node, me, item))
+                .map(|item| self.message_out(&mut core.node, item))
                 .collect();
             // Edits and retractions inside the range revise messages read
             // before: their targets come in `changes`.
@@ -141,7 +141,7 @@ impl Shared {
             items: items
                 .iter()
                 .rev()
-                .map(|item| message_out(&mut core.node, &self.me, item))
+                .map(|item| self.message_out(&mut core.node, item))
                 .collect(),
             cursor: core.node.cursor_in(&self.me, id, sub),
             older,
@@ -252,7 +252,7 @@ impl Shared {
                     found.push_back(api::Addressed {
                         channel: channel.clone(),
                         channel_kind: api::ChannelKind::of(id),
-                        message: message_out(&mut core.node, &self.me, item),
+                        message: self.message_out(&mut core.node, item),
                     });
                 }
                 if items.len() < batch {

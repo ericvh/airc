@@ -7,22 +7,9 @@ use airc_proto::ParticipantKind;
 use egui::Id;
 
 use super::{
-    fixture::{Fixture, FixtureApi, Screen},
+    fixture::{Fixture, Screen},
     loopback_ticket, wait_api,
 };
-
-fn create_channel(api: &FixtureApi<'_>) -> String {
-    api.call_as::<api::Channel>(&Request::ChannelCreate {
-        name: "Channel administration".into(),
-        observers: Vec::new(),
-        max_hops: None,
-        sub_ttl_ms: None,
-        max_subs: None,
-        idem: None,
-    })
-    .unwrap()
-    .channel
-}
 
 fn wait_for_role(screen: &mut Screen, identity: &str, role: Option<Role>) {
     screen.wait_for(&format!("{identity} has role {role:?}"), |screen| {
@@ -57,7 +44,7 @@ fn desktop_changes_the_selected_members_role_without_a_contact_token() {
     let contact = member.contact();
     let identity = member.public.to_string();
     let owner_api = fixture.start(&owner);
-    create_channel(&owner_api);
+    owner_api.create("Channel administration");
     let mut screen = Screen::new(&owner);
     screen.until("Message #Channel administration");
 
@@ -115,7 +102,7 @@ fn a_desktop_operator_can_request_keys_and_release_another_members_lease() {
     let operator_api = fixture.start(&operator);
     let owner_status: Status = owner_api.call_as(&Request::Status).unwrap();
     let operator_status: Status = operator_api.call_as(&Request::Status).unwrap();
-    let channel = create_channel(&owner_api);
+    let channel = owner_api.create("Channel administration");
     let invite: Invite = owner_api
         .call_as(&Request::ChannelInvite {
             channel: channel.clone(),

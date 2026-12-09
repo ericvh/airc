@@ -450,11 +450,10 @@ fn state_line(peer: &api::Peer, now: u64) -> String {
 /// is, an advertised name or one from a token marked unverified, in the
 /// words the participant pane uses for a self-declared kind.
 pub(crate) fn name_label(name: &api::PeerName) -> String {
-    let shown = literal(&name.name, false);
     match name.name_source {
-        api::NameSource::Card => shown,
-        api::NameSource::Advertised => format!("{shown} · advertised, unverified"),
-        api::NameSource::Token => format!("{shown} · from a token, unverified"),
+        api::NameSource::Card => literal(&name.name, false),
+        api::NameSource::Advertised => crate::people::unverified(&name.name, "advertised"),
+        api::NameSource::Token => crate::people::unverified(&name.name, "from a token"),
     }
 }
 

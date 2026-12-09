@@ -1,11 +1,96 @@
 //! Admission of connections: the bounds of [`Limits`] on how many are held
-//! at once, per endpoint and with endpoints the application did not name.
+//! at once, per endpoint and with endpoints the application did not name,
+//! and the hold an admitted connection keeps until it ends.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use ::iroh::EndpointId;
+use ::iroh::endpoint::Connection;
 
+use super::{Shared, Verdict};
 use crate::Limits;
+
+/// A connection admitted by [`Shared::adopt`], with its peer and verdict.
+pub(super) struct Admitted {
+    pub(super) remote: EndpointId,
+    pub(super) connection: Connection,
+    verdict: Mutex<Verdict>,
+}
+
+impl Admitted {
+    /// Peer authentication on the connection, as far as it went.
+    pub(super) fn verdict(&self) -> Verdict {
+        self.verdict.lock().expect("lock").clone()
+    }
+
+    /// Records the end of peer authentication on the connection.
+    pub(super) fn set_verdict(&self, verdict: Verdict) {
+        *self.verdict.lock().expect("lock") = verdict;
+    }
+}
+
+/// An admitted connection's hold on its endpoint: its entry among the
+/// admitted connections, its place among the live ones, and, once served,
+/// its place as the connection used for sending. Dropping it ends all
+/// three, once.
+pub(super) struct Admission {
+    shared: Arc<Shared>,
+    pub(super) entry: Arc<Admitted>,
+    unnamed: bool,
+}
+
+impl Shared {
+    /// Admits `connection`, with `verdict` so far, within the bounds of
+    /// [`Live::admit`]. `None` if a limit is reached.
+    pub(super) fn admit(
+        self: &Arc<Self>,
+        connection: &Connection,
+        outbound: bool,
+        verdict: Verdict,
+    ) -> Option<Admission> {
+        let remote = connection.remote_id();
+        let named = outbound || self.addresses.lock().expect("lock").contains(&remote);
+        let unnamed = self
+            .live
+            .lock()
+            .expect("lock")
+            .admit(remote, named, &self.limits)?;
+        let entry = Arc::new(Admitted {
+            remote,
+            connection: connection.clone(),
+            verdict: Mutex::new(verdict),
+        });
+        self.admitted
+            .lock()
+            .expect("lock")
+            .insert(connection.stable_id(), Arc::clone(&entry));
+        Some(Admission {
+            shared: Arc::clone(self),
+            entry,
+            unnamed,
+        })
+    }
+}
+
+impl Drop for Admission {
+    fn drop(&mut self) {
+        let Admitted {
+            remote, connection, ..
+        } = &*self.entry;
+        self.shared
+            .admitted
+            .lock()
+            .expect("lock")
+            .remove(&connection.stable_id());
+        self.shared
+            .live
+            .lock()
+            .expect("lock")
+            .release(*remote, self.unnamed);
+        self.shared.forget(*remote, connection);
+    }
+}
 
 /// Open connections.
 #[derive(Default)]

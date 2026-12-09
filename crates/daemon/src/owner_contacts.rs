@@ -1,17 +1,19 @@
 //! Restores locally configured owner pins and authenticated contact routes.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use airc_crypto::{OsEntropy, PublicKey, Registry};
 use airc_net::iroh::Transport;
 use airc_net::{PeerAddr, PeerId};
-use airc_node::{Node, OwnerResolution};
+use airc_node::{Node, OwnerResolution, Stored};
 use airc_proto::owner::{OwnerId, OwnerRecord, VerifiedOwnerHistory};
 use airc_proto::{TransportKind, limits};
 use serde::Deserialize;
 
-use crate::{settings, state, text};
+use crate::settings::{self, refused};
+use crate::{state, text};
 
 /// Version 2 lets a route carry the peer authentication key of its
 /// endpoint.
@@ -116,6 +118,59 @@ pub(crate) fn offline_authority<E: From<state::Error>>(
     restore(&mut node)?;
     Pairings::load(paths)?.restore_pins(&mut node)?;
     Ok(node)
+}
+
+/// The offline node of a state directory's pinned owner histories, read
+/// from the journal and `owner-contacts.yaml`. Takes no lock.
+pub(crate) fn owner_evidence(paths: &state::Paths) -> Result<Node, state::Error> {
+    offline_authority(paths, Registry::default(), |node| {
+        state::Journal::restore_owner_evidence(paths, node)
+    })
+}
+
+/// The part of a journal checkpoint an offline writer restores.
+#[derive(Clone, Copy)]
+pub(crate) enum Checkpoint {
+    /// Owner histories.
+    Owner,
+    /// Migration policies and votes, with the owner histories.
+    Migration,
+}
+
+/// A stopped daemon's offline node, its open journal, and the state
+/// directory lock that covers both.
+///
+/// Claims the lock, opens the journal, restores `checkpoint` and the
+/// records `keep` selects, applies the pins of `owner-contacts.yaml`, and
+/// journals what the restore produced. `refused` maps the node's refusal
+/// of the checkpoint or a record.
+pub(crate) fn offline_writer<E: From<state::Error>>(
+    paths: &state::Paths,
+    registry: Registry,
+    checkpoint: Checkpoint,
+    keep: impl Fn(&Stored) -> bool,
+    refused: impl Fn(airc_node::Error) -> E,
+) -> Result<(Node, state::Journal, File), E> {
+    let lock = crate::local::claim_stopped_daemon(paths)
+        .map_err(state::io_at(&paths.dir.join("daemon.lock")))?;
+    let (mut journal, contents) = state::Journal::open(paths)?;
+    let mut node = offline_authority(paths, registry, |node| {
+        if let Some(saved) = contents.checkpoint {
+            match checkpoint {
+                Checkpoint::Owner => node.restore_owner_checkpoint(&saved.state),
+                Checkpoint::Migration => node.restore_migration_checkpoint(&saved.state),
+            }
+            .map_err(&refused)?;
+        }
+        for record in contents.records {
+            if keep(&record) {
+                node.restore(record).map_err(&refused)?;
+            }
+        }
+        Ok::<_, E>(())
+    })?;
+    journal.append(&node.take_stored())?;
+    Ok((node, journal, lock))
 }
 
 pub(crate) struct Pairings {
@@ -305,13 +360,6 @@ fn path_records(records: &[String]) -> Result<Vec<OwnerRecord>, String> {
 
 fn owner_error(path: &Path, index: usize, message: &str) -> state::Error {
     refused(path, format!("owner entry {}: {message}", index + 1))
-}
-
-fn refused(path: &Path, reason: String) -> state::Error {
-    state::Error::Settings {
-        path: path.to_owned(),
-        reason,
-    }
 }
 
 #[cfg(test)]

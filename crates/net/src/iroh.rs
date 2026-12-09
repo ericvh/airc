@@ -46,7 +46,7 @@ mod peer_auth;
 mod tls;
 
 use addresses::{AddressBook, endpoint_id, peer_id, relay_url, usable};
-use admission::Live;
+use admission::{Admission, Admitted, Live};
 use pacing::ReadPacer;
 
 /// Protocol identifier of connections that begin with peer authentication.
@@ -170,13 +170,6 @@ impl PeerAuth {
     }
 }
 
-/// A connection admitted by [`Shared::adopt`], with its peer and verdict.
-struct Admitted {
-    remote: EndpointId,
-    connection: Connection,
-    verdict: Verdict,
-}
-
 struct Shared {
     endpoint: Endpoint,
     require_hybrid: bool,
@@ -190,10 +183,10 @@ struct Shared {
     /// Peer authentication keys trusted for each endpoint.
     pins: Mutex<HashMap<EndpointId, BTreeSet<PublicKey>>>,
     /// Admitted connections by stable ID.
-    admitted: Mutex<HashMap<usize, Admitted>>,
-    /// One connection per peer, used for sending. Datagrams are received on
-    /// every connection, including ones not listed here.
-    connections: Mutex<HashMap<EndpointId, Connection>>,
+    admitted: Mutex<HashMap<usize, Arc<Admitted>>>,
+    /// One admitted connection per peer, used for sending. Datagrams are
+    /// received on every connection, including ones not listed here.
+    connections: Mutex<HashMap<EndpointId, Arc<Admitted>>>,
     /// Addresses given by the application.
     addresses: Mutex<AddressBook>,
     inbox: mpsc::Sender<Datagram>,
@@ -235,27 +228,13 @@ impl Shared {
         contact.failure = Some(error.to_string());
     }
 
-    /// Counts a new connection with `remote`; see [`Live::admit`].
-    fn admit(&self, remote: EndpointId, outbound: bool) -> Option<bool> {
-        let named = outbound || self.addresses.lock().expect("lock").contains(&remote);
-        self.live
-            .lock()
-            .expect("lock")
-            .admit(remote, named, &self.limits)
-    }
-
-    fn release(&self, remote: EndpointId, connection: &Connection, unnamed: bool) {
-        self.live.lock().expect("lock").release(remote, unnamed);
-        self.forget(remote, connection);
-    }
-
     /// Stops sending on `connection` if it is still the one held for
     /// `remote`; a newer connection is kept.
     fn forget(&self, remote: EndpointId, connection: &Connection) {
         let mut connections = self.connections.lock().expect("lock");
         if connections
             .get(&remote)
-            .is_some_and(|held| held.stable_id() == connection.stable_id())
+            .is_some_and(|held| held.connection.stable_id() == connection.stable_id())
         {
             connections.remove(&remote);
         }
@@ -308,22 +287,22 @@ impl Shared {
         error
     }
 
-    /// Exchanges proofs on `connection` and records the verdict. `opened`
-    /// is the dialer's peer authentication stream.
+    /// Exchanges proofs on the connection of `admitted` and records the
+    /// verdict. `opened` is the dialer's peer authentication stream.
     fn authenticate(
         self: &Arc<Self>,
-        connection: Connection,
+        admitted: Arc<Admitted>,
         opened: Option<(SendStream, RecvStream)>,
     ) -> impl Future<Output = Verdict> + Send + 'static {
         let shared = Arc::clone(self);
         async move {
+            let connection = &admitted.connection;
             let secret = shared.peer_auth_key.lock().expect("lock").clone();
             let local = shared.endpoint.id();
             let exchange = async {
                 match opened {
                     Some(streams) => {
-                        peer_auth::dial(&connection, streams, local, &secret, &shared.registry)
-                            .await
+                        peer_auth::dial(connection, streams, local, &secret, &shared.registry).await
                     }
                     None => {
                         // In required mode only a dialer whose verified key
@@ -333,7 +312,7 @@ impl Shared {
                             !shared.require_peer_auth
                                 || key.is_some_and(|key| shared.pinned(&remote, key))
                         };
-                        peer_auth::accept(&connection, local, &secret, &shared.registry, answers)
+                        peer_auth::accept(connection, local, &secret, &shared.registry, answers)
                             .await
                     }
                 }
@@ -344,14 +323,7 @@ impl Shared {
                 Err(_) => Verdict::Failed("no proof within 10 s".to_owned()),
             };
             tracing::debug!(peer = %connection.remote_id(), ?verdict, "peer authentication");
-            if let Some(admitted) = shared
-                .admitted
-                .lock()
-                .expect("lock")
-                .get_mut(&connection.stable_id())
-            {
-                admitted.verdict = verdict.clone();
-            }
+            admitted.set_verdict(verdict.clone());
             verdict
         }
     }
@@ -373,27 +345,19 @@ impl Shared {
         if self.require_peer_auth && !v2 {
             return Err(self.refuse(&connection, Error::PeerAuthAbsent));
         }
-        let Some(unnamed) = self.admit(remote, outbound) else {
+        let verdict = if v2 {
+            Verdict::Pending
+        } else {
+            Verdict::Absent
+        };
+        let Some(admission) = self.admit(&connection, outbound, verdict) else {
             connection.close(1u32.into(), b"too many connections");
             return Err(Error::Connect("too many connections".to_owned()));
         };
         connection.set_max_concurrent_uni_streams(MAX_STREAMS.into());
-        let id = connection.stable_id();
-        self.admitted.lock().expect("lock").insert(
-            id,
-            Admitted {
-                remote,
-                connection: connection.clone(),
-                verdict: if v2 {
-                    Verdict::Pending
-                } else {
-                    Verdict::Absent
-                },
-            },
-        );
-        let abandon = |error: Error| {
-            self.admitted.lock().expect("lock").remove(&id);
-            self.live.lock().expect("lock").release(remote, unnamed);
+        // The admission ends before the refusal closes the connection.
+        let abandon = |admission: Admission, error: Error| {
+            drop(admission);
             self.refuse(&connection, error)
         };
         let authentication = if v2 {
@@ -404,17 +368,17 @@ impl Shared {
                     Ok(Ok(streams)) => Some(streams),
                     Ok(Err(error)) => {
                         let reason = format!("stream failed: {error}");
-                        return Err(abandon(Error::PeerAuthFailed(reason)));
+                        return Err(abandon(admission, Error::PeerAuthFailed(reason)));
                     }
                     Err(_) => {
                         let reason = "no stream within 10 s".to_owned();
-                        return Err(abandon(Error::PeerAuthFailed(reason)));
+                        return Err(abandon(admission, Error::PeerAuthFailed(reason)));
                     }
                 }
             } else {
                 None
             };
-            Some(self.authenticate(connection.clone(), opened))
+            Some(self.authenticate(Arc::clone(&admission.entry), opened))
         } else {
             None
         };
@@ -423,16 +387,16 @@ impl Shared {
                 .expect("required mode admits airc/2 only")
                 .await;
             if let Err(error) = self.admissible(&remote, &verdict) {
-                return Err(abandon(error));
+                return Err(abandon(admission, error));
             }
-            self.serve(connection, unnamed, true);
+            self.serve(admission, true);
             return Ok(());
         }
         match authentication {
             Some(authentication) if !outbound => {
                 // The acceptor answers peer discovery once the first
                 // bidirectional stream, the proof, is taken.
-                self.serve(connection.clone(), unnamed, false);
+                self.serve(admission, false);
                 let shared = Arc::clone(self);
                 tokio::spawn(async move {
                     authentication.await;
@@ -440,18 +404,19 @@ impl Shared {
                 });
             }
             Some(authentication) => {
-                self.serve(connection, unnamed, true);
+                self.serve(admission, true);
                 tokio::spawn(authentication);
             }
-            None => self.serve(connection, unnamed, true),
+            None => self.serve(admission, true),
         }
         Ok(())
     }
 
-    /// Uses an admitted `connection`: for sending unless one is held for
-    /// its peer, for peer discovery when `discovery`, and for reading
-    /// datagrams until it closes.
-    fn serve(self: &Arc<Self>, connection: Connection, unnamed: bool, discovery: bool) {
+    /// Uses an admitted connection: for sending unless one is held for its
+    /// peer, for peer discovery when `discovery`, and for reading datagrams
+    /// until it closes, which ends the admission.
+    fn serve(self: &Arc<Self>, admission: Admission, discovery: bool) {
+        let connection = admission.entry.connection.clone();
         let remote = connection.remote_id();
         self.opened(remote);
         if discovery {
@@ -461,7 +426,7 @@ impl Shared {
             .lock()
             .expect("lock")
             .entry(remote)
-            .or_insert_with(|| connection.clone());
+            .or_insert_with(|| Arc::clone(&admission.entry));
         let shared = Arc::clone(self);
         tokio::spawn(async move {
             let from = peer_id(&remote);
@@ -486,12 +451,7 @@ impl Shared {
                     tokio::time::sleep(wait).await;
                 }
             }
-            shared
-                .admitted
-                .lock()
-                .expect("lock")
-                .remove(&connection.stable_id());
-            shared.release(remote, &connection, unnamed);
+            drop(admission);
             shared.closed(remote);
         });
     }
@@ -508,8 +468,8 @@ impl Shared {
 
     async fn dial(self: &Arc<Self>, addr: EndpointAddr) -> Result<Connection, Error> {
         let remote = addr.id;
-        if let Some(connection) = self.connections.lock().expect("lock").get(&remote) {
-            return Ok(connection.clone());
+        if let Some(held) = self.connections.lock().expect("lock").get(&remote) {
+            return Ok(held.connection.clone());
         }
         // Admission runs in its own task: a caller that stops waiting
         // leaves it to end, so the connection is either served or released
@@ -779,26 +739,13 @@ impl Transport {
     /// The live connection used for sending to this peer.
     pub fn peer_connection(&self, peer: &PeerId) -> Option<PeerConnection> {
         let remote = endpoint_id(peer).ok()?;
-        let connection = self
-            .shared
-            .connections
-            .lock()
-            .expect("lock")
-            .get(&remote)?
-            .clone();
-        if connection.close_reason().is_some() {
+        let held = Arc::clone(self.shared.connections.lock().expect("lock").get(&remote)?);
+        if held.connection.close_reason().is_some() {
             return None;
         }
-        let verdict = self
-            .shared
-            .admitted
-            .lock()
-            .expect("lock")
-            .get(&connection.stable_id())
-            .map_or(Verdict::Absent, |admitted| admitted.verdict.clone());
         Some(PeerConnection {
-            key_exchange: tls::group(&connection).map(|group| format!("{group:?}")),
-            peer_auth: self.shared.judge(&remote, &verdict),
+            key_exchange: tls::group(&held.connection).map(|group| format!("{group:?}")),
+            peer_auth: self.shared.judge(&remote, &held.verdict()),
         })
     }
 
@@ -841,11 +788,9 @@ impl Transport {
             .expect("lock")
             .values()
             .filter(|admitted| {
-                matches!(admitted.verdict, Verdict::Verified(_))
-                    && self
-                        .shared
-                        .admissible(&admitted.remote, &admitted.verdict)
-                        .is_err()
+                let verdict = admitted.verdict();
+                matches!(verdict, Verdict::Verified(_))
+                    && self.shared.admissible(&admitted.remote, &verdict).is_err()
             })
             .map(|admitted| (admitted.remote, admitted.connection.clone()))
             .collect();

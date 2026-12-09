@@ -2,6 +2,7 @@
 //! without a relay.
 #![allow(dead_code, missing_docs)]
 
+use std::cell::RefCell;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -24,6 +25,18 @@ pub use process::command_output;
 
 pub const WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
+/// Pause between the attempts of [`eventually`].
+const RETRY: Duration = Duration::from_millis(50);
+
+/// Polls `done` until it holds. Fails after [`WAIT`] with `what` and
+/// `report()`, which can describe the last attempt.
+pub fn eventually(what: &str, mut done: impl FnMut() -> bool, report: impl Fn() -> String) {
+    let deadline = Instant::now() + WAIT;
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}: {}", report());
+        std::thread::sleep(RETRY);
+    }
+}
 
 /// The `peer list` entry of `endpoint` at `party` once `done` accepts it.
 pub fn peer_entry(party: &Party, endpoint: &str, done: impl Fn(&Value) -> bool) -> Value {
@@ -302,17 +315,17 @@ impl Party {
     /// Waits on the local API during setup, without spawning a CLI process for each probe.
     pub fn until_rpc(&self, request: &Request, ready: impl Fn(&Value) -> bool) {
         let deadline = Instant::now() + WAIT;
-        loop {
-            let value = self.call_before(request, deadline);
-            if value.as_ref().is_ok_and(&ready) {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "waiting for {request:?}: {value:?}"
-            );
-            std::thread::sleep(POLL);
-        }
+        let last = RefCell::new(None);
+        eventually(
+            &format!("waiting for {request:?}"),
+            || {
+                let value = self.call_before(request, deadline);
+                let ready = value.as_ref().is_ok_and(&ready);
+                *last.borrow_mut() = Some(value);
+                ready
+            },
+            || format!("{:?}", last.borrow()),
+        );
     }
 
     /// Texts of the chat entries of a channel, read from the start.
@@ -385,15 +398,18 @@ impl Party {
 
     /// Polls a command until `done` accepts its result.
     pub fn until(&self, args: &[&str], done: impl Fn(&Value) -> bool) -> Value {
-        let deadline = Instant::now() + WAIT;
-        loop {
-            let (value, exit) = self.raw(args);
-            if exit == 0 && done(&value["result"]) {
-                return value["result"].clone();
-            }
-            assert!(Instant::now() < deadline, "{args:?}: last {value}");
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        let last = RefCell::new(Value::Null);
+        eventually(
+            &format!("{args:?}"),
+            || {
+                let (value, exit) = self.raw(args);
+                let ready = exit == 0 && done(&value["result"]);
+                *last.borrow_mut() = value;
+                ready
+            },
+            || format!("last {}", last.borrow()),
+        );
+        last.into_inner()["result"].take()
     }
 }
 

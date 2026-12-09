@@ -8,6 +8,7 @@ use airc_net::PeerId;
 use airc_net::iroh::{Error, PeerAuth};
 use serde_json::{Value, json};
 
+use super::names::NameLookup;
 use super::{Core, Request, Shared, api, now, result, text};
 
 /// The pins of `owner-contacts.yaml` and the pins saved in `state.json`,
@@ -20,6 +21,14 @@ pub(super) fn pins(
         Some((PeerId(text::unhex(peer)?), text::parse_peer_auth_key(key)?))
     });
     owner_pins.iter().cloned().chain(saved).collect()
+}
+
+impl Core {
+    /// The pins of `owner-contacts.yaml` and the saved pins, as the
+    /// transport takes them.
+    pub(super) fn pins(&self) -> Vec<(PeerId, PublicKey)> {
+        pins(&self.owner_pins, &self.saved.peer_pins)
+    }
 }
 
 /// The endpoint ID of a request: 32 bytes in hexadecimal.
@@ -72,12 +81,8 @@ impl Shared {
                 core.node
                     .sync(&parsed.peer, now())
                     .map_err(super::node_error)?;
-                let peer = self.peer(&core, &parsed.peer, Some(addr), Vec::new());
-                let lookup = super::names::NameLookup::new(&mut core);
-                result(api::Peer {
-                    name: self.peer_name(&mut core, &lookup, &parsed.peer),
-                    ..peer
-                })
+                let lookup = NameLookup::new(&mut core);
+                result(self.peer(&mut core, &lookup, &parsed.peer, Some(addr), Vec::new()))
             }
             Request::PeerList => {
                 let mut core = self.core();
@@ -88,6 +93,7 @@ impl Shared {
                     peer_ids.insert(peer.clone());
                     notices.entry(peer).or_default().push(notice);
                 }
+                let lookup = NameLookup::new(&mut core);
                 let peers: Vec<_> = peer_ids
                     .into_iter()
                     .map(|peer| {
@@ -104,15 +110,7 @@ impl Shared {
                                 .cloned()
                         };
                         let notices = notices.remove(&peer).unwrap_or_default();
-                        (peer.clone(), self.peer(&core, &peer, addr, notices))
-                    })
-                    .collect::<Vec<_>>();
-                let lookup = super::names::NameLookup::new(&mut core);
-                let peers: Vec<_> = peers
-                    .into_iter()
-                    .map(|(id, peer)| api::Peer {
-                        name: self.peer_name(&mut core, &lookup, &id),
-                        ..peer
+                        self.peer(&mut core, &lookup, &peer, addr, notices)
                     })
                     .collect();
                 Ok(json!({ "peers": peers }))
@@ -182,13 +180,14 @@ impl Shared {
     /// Gives the transport the pins of `owner-contacts.yaml` and the saved
     /// pins.
     pub(super) fn install_pins(&self, core: &Core) {
-        self.transport
-            .set_pins(pins(&core.owner_pins, &core.saved.peer_pins));
+        self.transport.set_pins(core.pins());
     }
 
+    /// The API form of `peer`, named through `lookup`.
     fn peer(
         &self,
-        core: &Core,
+        core: &mut Core,
+        lookup: &NameLookup,
         peer: &PeerId,
         addr: Option<String>,
         version_notices: Vec<api::PeerVersion>,
@@ -247,7 +246,7 @@ impl Shared {
             connected_ms,
             failing_since_ms: contact.failing_since_ms,
             failure: contact.failure,
-            name: None,
+            name: self.peer_name(core, lookup, peer),
         }
     }
 

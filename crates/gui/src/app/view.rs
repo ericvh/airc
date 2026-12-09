@@ -301,11 +301,7 @@ impl Chat {
                     ui.label(RichText::new("Later").strong().size(18.0));
                     ui.add_space(10.0);
                     let labels = crate::later::Labels {
-                        channels: self
-                            .app
-                            .workspace
-                            .as_ref()
-                            .map_or(&[][..], |workspace| workspace.channels.as_slice()),
+                        channels: self.app.channels(),
                         dms: &self.app.dm_labels,
                         names: &self.app.names,
                     };

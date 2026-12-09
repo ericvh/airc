@@ -54,12 +54,26 @@ impl People {
 pub(crate) fn token_name(card: Option<&str>, token: Option<&str>) -> Option<String> {
     match (card, token) {
         (Some(card), _) => Some(literal(card, false)),
-        (None, Some(token)) => Some(format!(
-            "{} · from the token, unverified",
-            literal(token, false)
-        )),
+        (None, Some(token)) => Some(unverified(token, "from the token")),
         (None, None) => None,
     }
+}
+
+/// `name`, escaped, marked as an unverified claim from `source`.
+pub(crate) fn unverified(name: &str, source: &str) -> String {
+    format!("{} · {source}, unverified", literal(name, false))
+}
+
+/// The identity of a pasted token as a caption shows it, escaped: its
+/// [`token_name`], from the cards of `ctx` and the token's signed name
+/// `signed`, beside its short key; the short key alone without a name.
+pub(crate) fn token_caption(ctx: &Context, identity: &str, signed: Option<&str>) -> String {
+    let key = crate::theme::short(identity);
+    token_name(
+        People::get(ctx).names.get(identity).map(String::as_str),
+        signed,
+    )
+    .map_or_else(|| key.to_owned(), |name| format!("{name} · {key}"))
 }
 
 /// Reads an image file, crops it to a centred square, and encodes it within
