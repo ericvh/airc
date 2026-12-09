@@ -139,7 +139,7 @@ pub(crate) enum Tone {
 /// the action that resolves it.
 pub(crate) fn banner<R>(ui: &mut Ui, tone: Tone, add: impl FnOnce(&mut Ui) -> R) -> R {
     let (fill, outline) = match tone {
-        Tone::Info => (theme::ACTIONS, theme::ACTIONS_BORDER),
+        Tone::Info => (theme::INFO, theme::INFO_BORDER),
         Tone::Warning => (
             Color32::from_rgb(56, 45, 31),
             Color32::from_rgb(130, 104, 72),

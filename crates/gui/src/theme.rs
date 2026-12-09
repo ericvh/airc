@@ -4,10 +4,13 @@ pub(crate) const BACKGROUND: Color = Color::from_rgb(21, 21, 24);
 pub(crate) const RAIL: Color = Color::from_rgb(23, 23, 27);
 pub(crate) const SIDEBAR: Color = Color::from_rgb(28, 28, 32);
 pub(crate) const TOOLBAR: Color = Color::from_rgb(34, 34, 39);
-/// The strip of actions over a message: the toolbar grey with a tint of
-/// the accent, and its outline.
-pub(crate) const ACTIONS: Color = Color::from_rgb(31, 42, 39);
-pub(crate) const ACTIONS_BORDER: Color = Color::from_rgb(52, 72, 66);
+/// The strip of actions over a message: a warm grey, and its outline.
+pub(crate) const ACTIONS: Color = Color::from_rgb(41, 39, 37);
+pub(crate) const ACTIONS_BORDER: Color = Color::from_rgb(66, 62, 58);
+/// An informational banner: the toolbar grey with a tint of the accent, and
+/// its outline.
+pub(crate) const INFO: Color = Color::from_rgb(31, 42, 39);
+pub(crate) const INFO_BORDER: Color = Color::from_rgb(52, 72, 66);
 pub(crate) const SURFACE: Color = Color::from_rgb(37, 37, 43);
 pub(crate) const HOVER: Color = Color::from_rgb(47, 47, 54);
 pub(crate) const MESSAGE_HOVER: Color = Color::from_rgb(26, 26, 30);
