@@ -49,6 +49,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `secrecy` 0.10 | `airc-keys`, `airc-daemon`, `airc-cli` | Passphrases in memory: zeroed on drop, absent from `Debug` output | `String` |
 | `keyring` 4 | `airc-keys` | Private identity keys or a key-file passphrase in macOS Keychain, Windows Credential Manager, or Secret Service | Nothing; storage options |
 | `hex` 0.4 | `airc-api`, `airc-keys`, `airc-daemon`, `airc-gui` | Hex in tokens, and attachment and picture bytes in API results | A hand-written encoder and decoder |
+| `semver` 1 | `airc-api` | Semantic Versioning precedence of release versions: the program check and the update check | Nothing; new version comparison |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
 | `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-runtime`, `airc-daemon`, `airc-cli` | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets` | `eprintln!` |
 | `tokio` 1 | `airc-net`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli`, `airc-mcp`; `airc-node` and `airc-gui` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, and test subprocess I/O | — |
@@ -127,6 +128,8 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | Timeline, tables, Markdown rendering | `airc-gui` | Rows are measured before layout; `egui_commonmark`, `egui_extras` tables, and virtual-list crates lay out first |
 | Icons | `airc-gui` `icons.rs` | Painter calls without a font; icon-font crates lag the pinned egui and add 0.3–1 MB |
 | SSH | `airc-api` `ssh.rs` | Running `ssh` keeps `~/.ssh/config`, the agent, and `ProxyJump` |
+| Release request | `airc-cli` `commands/update.rs` | One HTTPS request without following a redirect. Running `/usr/bin/curl` (macOS) or `curl` from `PATH` uses the system's TLS and proxy settings and adds no HTTP client to the binary ([ADR 0033](adr/0033-update-check-and-package-managers.md)) |
+| Program file check | `airc-daemon` `program.rs` | One `stat` every 10 s; `notify` or `kqueue` would add a dependency for an event the daemon can wait 10 s for ([ADR 0032](adr/0032-daemon-follows-installed-program.md)) |
 | Path-aware I/O errors | `airc-state`, `airc-store` | `fs-err` covers only `std::fs`; most sites wrap `tempfile` and `sync_all`, and the public `Error::Io` shape would change |
 
 ## Not verified

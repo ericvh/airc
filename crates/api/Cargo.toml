@@ -22,6 +22,7 @@ futures-core = { version = "0.3", default-features = false }
 hex = "0.4"
 etcetera = "0.11"
 tempfile = "3"
+semver = "1"
 
 [target.'cfg(windows)'.dependencies]
 interprocess = { version = "2.4", features = ["tokio"] }

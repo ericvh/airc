@@ -10020,6 +10020,24 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "RestartNeeded": {
+          "description": "A replaced program file that a restart of the daemon would run.",
+          "properties": {
+            "program": {
+              "description": "The program file: the path the daemon was started from.",
+              "type": "string"
+            },
+            "version": {
+              "description": "The version the program file reports with `--version`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "version",
+            "program"
+          ],
+          "type": "object"
+        },
         "Sub": {
           "description": "A sub-identity held by this daemon.",
           "properties": {
@@ -10184,6 +10202,17 @@ source: crates/cli/tests/cli/output.rs
             }
           ],
           "description": "The version of the running daemon, when it reports its build."
+        },
+        "restart_needed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RestartNeeded"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when the daemon's program file was replaced by a usable build of\na version not earlier than its own, and the daemon runs in the\nforeground. A service daemon restarts instead. Absent from daemons\nthat predate it."
         },
         "sub": {
           "anyOf": [

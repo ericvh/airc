@@ -94,7 +94,38 @@ async fn admission_ended(mut expires: watch::Receiver<u64>) {
     }
 }
 
+/// A request in progress that a restart lets finish. Counted in
+/// `Inner::requests` until dropped.
+pub(super) struct InProgress(Arc<super::Inner>);
+
+impl Drop for InProgress {
+    fn drop(&mut self) {
+        self.0.requests.send_modify(|count| *count -= 1);
+    }
+}
+
 impl Shared {
+    /// Counts a request as in progress until the guard is dropped.
+    fn in_progress(&self) -> InProgress {
+        self.requests.send_modify(|count| *count += 1);
+        InProgress(Arc::clone(&self.inner))
+    }
+
+    /// Counts `request` as in progress from its dispatch, unless it may
+    /// wait for an entry or a change: a restart ends such a wait as `stop`
+    /// does. [`Self::answering`] counts it once its dispatch returns.
+    fn dispatching(&self, request: &Request) -> Option<InProgress> {
+        let waits =
+            request.waits() || matches!(request, Request::Changes { wait_ms, .. } if *wait_ms > 0);
+        (!waits).then(|| self.in_progress())
+    }
+
+    /// Counts a request whose dispatch returned as in progress until its
+    /// answer is written.
+    fn answering(&self, busy: Option<InProgress>) -> InProgress {
+        busy.unwrap_or_else(|| self.in_progress())
+    }
+
     fn bind(self: &Arc<Self>, identity: &str) -> Result<Bound, api::Error> {
         let actor = self.as_identity(Some(identity))?;
         let mut core = actor.core();
@@ -166,6 +197,7 @@ impl Shared {
             if !self.binding_active(admission) {
                 return;
             }
+            let mut busy = None;
             let outcome = match call {
                 Ok(Call {
                     acting: Some(_), ..
@@ -183,19 +215,26 @@ impl Shared {
                         },
                     ..
                 }) if limit > super::DEFAULT_LIMIT => Err(api::Error::argument("limit")),
-                Ok(call) => tokio::select! {
-                    biased;
-                    outcome = self.dispatch(call.request) => outcome,
-                    // A bound request and response are sequential. EOF or an
-                    // unsolicited request during a wait ends the connection.
-                    () = connection.input_arrives() => return,
-                },
+                Ok(call) => {
+                    let dispatching = self.dispatching(&call.request);
+                    let outcome = tokio::select! {
+                        biased;
+                        outcome = self.dispatch(call.request) => outcome,
+                        // A bound request and response are sequential. EOF or
+                        // an unsolicited request during a wait ends the
+                        // connection.
+                        () = connection.input_arrives() => return,
+                    };
+                    busy = Some(self.answering(dispatching));
+                    outcome
+                }
                 Err(error) => Err(error),
             };
             let outcome = self.flush_outcome(outcome);
             if !self.binding_active(admission) || connection.write(outcome).await.is_err() {
                 return;
             }
+            drop(busy);
         }
     }
 
@@ -203,6 +242,7 @@ impl Shared {
         let mut connection = Connection::new(stream);
         while let Some(call) = connection.read().await {
             let mut stop = false;
+            let mut busy = None;
             let outcome = match call {
                 Ok(Call {
                     acting,
@@ -235,8 +275,10 @@ impl Shared {
                 },
                 Ok(call) => match self.as_identity(call.acting.as_deref()) {
                     Ok(actor) => {
+                        let dispatching = self.dispatching(&call.request);
                         let stopping = matches!(call.request, Request::Stop);
                         let outcome = actor.dispatch(call.request).await;
+                        busy = Some(self.answering(dispatching));
                         stop = stopping && outcome.is_ok();
                         outcome
                     }
@@ -244,7 +286,9 @@ impl Shared {
                 },
                 Err(error) => Err(error),
             };
-            if !self.reply(&mut connection, outcome, stop).await {
+            let replied = self.reply(&mut connection, outcome, stop).await;
+            drop(busy);
+            if !replied {
                 return;
             }
         }

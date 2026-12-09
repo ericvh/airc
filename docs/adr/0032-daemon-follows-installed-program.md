@@ -2,13 +2,19 @@
 
 ## Status
 
-Proposed. Not implemented.
+Proposed. Implemented in the daemon, the local API, and the command line:
+the program check, the restart of a service daemon with status 75, and
+`restart_needed` in `daemon status`. The desktop client's part, copying its
+bundled command at launch, is pending: the desktop client copies it only
+before its [daemon window](../gui.md#daemon-window) starts or restarts the
+daemon. The manual checks with Homebrew have not been run.
 
 ## Context
 
 A package manager, the desktop client, or `cargo install` replaces the
-`airc` file. A running daemon keeps executing the file it started from
-until something restarts it.
+`airc` file. A running daemon keeps executing the build it started with
+until something restarts it. Its program file, the path it was started
+from, then names another build.
 
 - The launchd service names the path that `current_exe()` returned when
   `airc service start` ran. That path is the one the command was invoked
@@ -17,8 +23,8 @@ until something restarts it.
   Homebrew's `/opt/homebrew/bin/airc` therefore names the link, which
   `brew upgrade airc` points at the new version.
 - A service started by the desktop client names `~/.local/bin/airc`. The
-  client replaces that file with its bundled command, by one rename, only
-  before it starts or restarts the daemon. A running daemon is left alone.
+  desktop client replaces that file with its bundled command, by one
+  rename, only before it starts or restarts the daemon. A running daemon is left alone.
   [Daemon window](../gui.md#daemon-window)
 - launchd starts the daemon again when it exits with a failure status, at
   most once in 10 s. A service daemon cannot prompt: protected keys need a
@@ -33,13 +39,12 @@ until something restarts it.
 
 ## Decision
 
-The daemon checks the file it was started from and replaces itself through
-launchd when a usable newer program is there. The daemon owns the check.
+The daemon checks its program file and replaces itself through launchd
+when a usable newer build is there. The daemon owns the check.
 The desktop client's part is to install its bundled command.
 
-- **Check.** Every 10 s, the daemon reads the device, inode, size, and
-  modification time of the path it was started from, following symbolic
-  links. A change starts a candidate. A candidate is accepted when the
+- **Program check.** Every 10 s, the daemon reads the device, inode, size,
+  and modification time of its program file, following symbolic links. A change starts a candidate. A candidate is accepted when the
   identity is unchanged at the next check and these succeed with the new
   file, run by absolute path with a 10 s limit:
   - `airc --version`, which names a version not earlier than the running
@@ -50,18 +55,20 @@ The desktop client's part is to install its bundled command.
   only after the file changes again. A missing file is logged and never
   accepted.
 - **Restart under launchd.** The daemon knows it runs as a service from
-  its definition. With an accepted candidate it stops accepting local API
+  its definition: launchd sets `XPC_SERVICE_NAME` to the job's label, and
+  the label is the one `airc service` derives from the state directory. With an accepted candidate it stops accepting local API
   connections, lets requests in progress finish for at most 10 s, ends
   pending waits as `daemon stop` does, and exits with status 75
   (`EX_TEMPFAIL`). launchd starts the new file. The log names the old and
   new versions.
-- **Foreground daemons.** A daemon started with `airc daemon run` does not
-  exit. `daemon status` reports `restart_needed` with the new version, and
-  the log records it once.
-- **Desktop client.** At launch, the client copies its bundled command to
-  `~/.local/bin/airc` when the service names that path and the file
-  differs, by the existing rule. The daemon's check then restarts it. The
-  client reconnects as it does after any daemon restart.
+- **Foreground daemons.** A daemon started with `airc daemon run` outside
+  the service does not exit. `daemon status` reports `restart_needed` with
+  the new version, and the log records it once.
+- **Desktop client.** At launch, the desktop client copies its bundled
+  command to `~/.local/bin/airc` when the service names that path and the
+  file differs, by one rename as before a start or restart of the daemon.
+  The daemon's program check then restarts it. The desktop client reconnects as it does after any daemon
+  restart.
 - **Invariants.**
   - The daemon never exits for a file that its state directory cannot be
     read with, or that is older than itself. An earlier build would
@@ -77,8 +84,8 @@ Alternatives:
 - **File system events.** `kqueue` or the `notify` crate would detect the
   change without polling. One `stat` call every 10 s costs less than a new
   dependency.
-- **Restart by the client or the package manager.** A restart from the
-  client happens only while the client runs. A cask or formula hook can
+- **Restart by the desktop client or the package manager.** A restart
+  from the desktop client happens only while it runs. A cask or formula hook can
   restart only daemons it knows about.
 
 ## Consequences
@@ -92,8 +99,10 @@ Alternatives:
   program and fail with `api_version` after an API change until their agent
   host starts them again. Accepting adjacent local API versions would
   remove this failure. That is a separate decision.
-- A cask upgrade reaches the daemon only when the client next starts,
-  because only the client installs `~/.local/bin/airc`.
+- A cask upgrade reaches the daemon only when the desktop client next
+  starts, because only the desktop client installs `~/.local/bin/airc`.
+  Until the copy at launch is implemented, it reaches a running service
+  only when the daemon window next starts or restarts the daemon.
 - A downgrade or a broken file leaves the earlier daemon running, and the
   log says why.
 - A service started by invoking a versioned `Cellar` path directly names
@@ -102,16 +111,40 @@ Alternatives:
 
 ## Verification
 
-None recorded. Required:
+Implemented and tested:
 
-- Unit tests of the candidate rules: an unchanged identity, a change that
-  is still being written, an earlier version, a failed `daemon check`, a
-  missing file.
-- A process test that runs a service daemon from a temporary path,
-  replaces the file with a newer build by rename, and checks that the
-  daemon exits with status 75 after a request in progress completes, and
-  that `daemon status` of a foreground daemon reports `restart_needed`.
-- Manual checks on macOS: `brew upgrade airc` with a service started from
-  `/opt/homebrew/bin/airc`, and `brew upgrade --cask airc` followed by
-  starting the client, each restarting the service into the new version
-  with protected keys in the credential store.
+- Unit tests in `crates/daemon/src/program.rs` of the candidate rules: an
+  unchanged identity, a change still being written, a rejected file
+  checked again only after it changes, a missing file reported once and
+  never validated, an earlier version, and a failed `daemon check`. Unit
+  tests in `crates/api/src/release.rs` of the version order.
+- Process tests in `crates/cli/tests/cli/program.rs`. A daemon runs from a
+  copy of the built binary in a temporary directory; a script that reports
+  a higher `--version` and runs the built binary replaces the copy by
+  rename. The identity of the program file is read before the keys are
+  loaded. With `XPC_SERVICE_NAME` set to the service label (macOS), the
+  daemon stops accepting connections, keeps running while the answer to
+  an `attachment_get` of a 1 MiB attachment (2 MiB of hexadecimal) is
+  unread, exits with status 75 within 2 s of it being read under a 30 s
+  limit, and ends a pending `changes` wait without an answer. With the
+  answer never read and a 1 s limit, it exits with status 75 at the
+  limit. A request that waits is counted from the end of its wait until
+  its answer is written. Without it, `daemon status` reports `restart_needed`, the change
+  counter advances, the log records it once, and the daemon keeps running.
+  A replacement that reports an earlier version is logged once and not
+  used. Test builds take the check interval from
+  `AIRC_TEST_PROGRAM_CHECK_MS` and the limit for requests in progress from
+  `AIRC_TEST_PROGRAM_DRAIN_MS`; release builds ignore both.
+- An asynchronous unit test of the check with shell scripts as program
+  files: a file replaced while its `--version` runs is not accepted, its
+  replacement is validated and accepted, and a return to the starting
+  build clears `restart_needed`.
+
+Not run:
+
+- The manual checks on macOS: `brew upgrade airc` with a service started
+  from `/opt/homebrew/bin/airc`, and `brew upgrade --cask airc` followed by
+  starting the desktop client, each restarting the service into the new
+  version with protected keys in the credential store.
+- A restart by launchd itself: the process test sets `XPC_SERVICE_NAME`
+  and observes exit status 75; it does not load a launchd job.

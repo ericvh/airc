@@ -248,6 +248,12 @@ struct Inner {
     /// Datagrams on their way out. The daemon starts every send at once.
     outbox: Mutex<Outbox>,
     stop: Notify,
+    /// The number of requests in progress that do not wait for an entry,
+    /// which a restart lets finish.
+    requests: watch::Sender<usize>,
+    /// The replaced program file a restart would run, once the program
+    /// check accepted one.
+    restart_needed: watch::Receiver<Option<api::RestartNeeded>>,
 }
 
 /// The daemon as one identity acts in it: its own, or a sub-identity it
@@ -717,9 +723,35 @@ fn restore_reads(
     }
 }
 
+/// Why [`run_with_program_check`] returned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// `stop` on the API, SIGINT, or SIGTERM.
+    Stopped,
+    /// A service daemon accepted a replaced program file. Its process exits
+    /// with status 75 so that launchd starts the new file.
+    RestartNeeded(api::RestartNeeded),
+}
+
 /// Runs a daemon until it is asked to stop, by `stop` on the API or by
 /// SIGINT or SIGTERM. `ready` is called once the socket accepts requests.
+/// The daemon does not follow its program file.
 pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
+    run_with_program_check(options, None, ready)
+        .await
+        .map(|_| ())
+}
+
+/// As [`run`], and with `program` the daemon follows its program file as
+/// ADR 0032 decides. A service daemon then also returns once it accepted a
+/// replacement: it stops accepting connections, lets requests in progress
+/// finish for at most `program.drain`, and ends pending waits as `stop`
+/// does.
+pub async fn run_with_program_check(
+    options: Options,
+    program: Option<crate::program::ProgramCheck>,
+    ready: impl FnOnce(),
+) -> Result<Ended, Error> {
     let paths = options.paths;
     let keys = Keys::load(&paths, options.passphrase.as_ref())?;
     let passphrase = options.passphrase;
@@ -772,6 +804,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         }
     };
     let _ = tokio::time::timeout(driver::ONLINE_WAIT, transport.online()).await;
+    let (accepted, mut restart_needed) = watch::channel(None);
     let shared = Arc::new(Shared {
         me: me.clone(),
         inner: Arc::new(Inner {
@@ -785,7 +818,21 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             address_watches: Mutex::new(waiting::Watches::default()),
             outbox: Mutex::new(Outbox::new(usize::MAX)),
             stop: Notify::new(),
+            requests: watch::Sender::new(0),
+            restart_needed: restart_needed.clone(),
         }),
+    });
+    let service = program.as_ref().is_some_and(|program| program.service);
+    let drain = program
+        .as_ref()
+        .map_or(crate::program::DRAIN, |program| program.drain);
+    let mut following = program.is_some();
+    let follower = program.map(|program| {
+        tokio::spawn(crate::program::follow(
+            program,
+            shared.paths.clone(),
+            accepted,
+        ))
     });
     let _registration = crate::discovery::register(&shared.paths, &text::identity(&shared.me))
         .inspect_err(|error| tracing::debug!(%error, "local daemon registration unavailable"))
@@ -796,6 +843,11 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let mut ticks = 0u32;
     let shutdown = crate::shutdown_signal().map_err(Error::Socket)?;
     let mut connections = JoinSet::new();
+    let mut listener = Some(listener);
+    // Set once a service daemon accepted a replaced program file: until
+    // when requests in progress may finish, and the replacement.
+    let mut draining: Option<(tokio::time::Instant, api::RestartNeeded)> = None;
+    let mut ended = Ended::Stopped;
     tokio::pin!(shutdown);
     loop {
         let mut sweep_helpers = false;
@@ -850,12 +902,47 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                     core.store_saved_or_warn(&shared.paths, "peer history");
                 }
             }
-            connection = listener.accept() => {
+            connection = async { listener.as_ref().expect("listening").accept().await },
+                if listener.is_some() => {
                 if let Ok(stream) = connection {
                     connections.spawn(Arc::clone(&shared).serve(stream));
                 }
             }
             _ = connections.join_next(), if !connections.is_empty() => continue,
+            changed = restart_needed.changed(), if following && draining.is_none() => {
+                if changed.is_err() {
+                    // The program check ended.
+                    following = false;
+                    continue;
+                }
+                let replacement = restart_needed.borrow_and_update().clone();
+                match replacement {
+                    Some(replacement) if service => {
+                        tracing::warn!(
+                            program = %replacement.program,
+                            running = airc_proto::BUILD_VERSION,
+                            replaced_by = %replacement.version,
+                            "the program file was replaced; the service daemon restarts"
+                        );
+                        // New connections fail; those open finish their
+                        // requests.
+                        listener = None;
+                        draining = Some((tokio::time::Instant::now() + drain, replacement));
+                    }
+                    // `status` reports it from now on.
+                    _ => shared.touch(),
+                }
+            }
+            () = idle(&shared.requests), if draining.is_some() => {
+                ended = Ended::RestartNeeded(draining.take().expect("draining").1);
+                break;
+            }
+            () = tokio::time::sleep_until(draining.as_ref().map_or_else(tokio::time::Instant::now, |(until, _)| *until)),
+                if draining.is_some() => {
+                tracing::warn!("requests still in progress end with the daemon");
+                ended = Ended::RestartNeeded(draining.take().expect("draining").1);
+                break;
+            }
             _ = shared.stop.notified() => break,
             _ = &mut shutdown => break,
         }
@@ -863,6 +950,9 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         if shared.flush() && sweep_helpers {
             shared.forget_removed_subs(&mut shared.core(), |_| true);
         }
+    }
+    if let Some(follower) = follower {
+        follower.abort();
     }
     connections.shutdown().await;
     {
@@ -875,5 +965,10 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     shared.transport.close().await;
     drop(shared);
     drop(listener);
-    Ok(())
+    Ok(ended)
+}
+
+/// Completes once no request that counts in `requests` is in progress.
+async fn idle(requests: &watch::Sender<usize>) {
+    let _ = requests.subscribe().wait_for(|count| *count == 0).await;
 }

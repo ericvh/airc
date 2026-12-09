@@ -223,6 +223,7 @@ dependencies = [
  "hex",
  "interprocess",
  "schemars",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
