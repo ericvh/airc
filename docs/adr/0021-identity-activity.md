@@ -29,7 +29,9 @@ sub-channel mention on demand.
 
 The feed and badge can change independently of message acknowledgements.
 New and seen items advance the daemon change counter. The badge includes
-reactions. [Addressed waits](0020-addressed-waits.md) retain their
+reactions. A reaction group counts as seen once the stream's read cursor
+passes its latest active reaction, as a mention does.
+[Addressed waits](0020-addressed-waits.md) retain their
 message, reminder, and helper expiry semantics. Arrival order can differ
 between replicas. Row excerpts display escaped peer text.
 

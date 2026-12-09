@@ -87,7 +87,8 @@ pub struct ActivityEntry {
     pub owner_card: Option<Arc<Card>>,
     /// Kind asserted by the author's owner.
     pub participant_kind: Option<ParticipantKind>,
-    /// Target position where available, for checking the read cursor.
+    /// Stream and position checked against the read cursor: the target's,
+    /// or the latest reaction's for a reaction group.
     pub read_position: Option<(Option<MsgId>, u64)>,
     /// Text for the row, or the event it reports.
     pub preview: ActivityPreview,

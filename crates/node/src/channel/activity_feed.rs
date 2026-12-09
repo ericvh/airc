@@ -153,6 +153,7 @@ impl Channel {
                                 emoji: emoji.to_owned(),
                                 events: Vec::new(),
                             });
+                            row.read_position = Some((row.sub.clone(), position));
                             (*active, row)
                         },
                     );

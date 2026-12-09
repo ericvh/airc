@@ -137,7 +137,7 @@ impl Shared {
         if self.activity_seen(core, &source) {
             return false;
         }
-        if entry.individually_unread || entry.reaction.is_some() {
+        if entry.individually_unread {
             return true;
         }
         if entry.author == self.me {

@@ -117,3 +117,74 @@ fn reaction_group_marks_survive_newer_reactions_and_removals() {
     let current: api::ActivityPage = author.call(&query);
     assert!(!current.items[0].unread);
 }
+
+#[test]
+fn reading_past_a_reaction_marks_it_seen() {
+    use crate::common::Party;
+    use airc_api::api::{self, Request};
+
+    let (author, reactor, channel) = pair(("passed-author", "passed-reactor"));
+    let history = Request::MessageHistory {
+        channel: channel.clone(),
+        sub: None,
+        before: None,
+        limit: Some(20),
+    };
+    let send = |peer: &Party, text: &str| {
+        peer.call::<api::Written>(&Request::MessageSend {
+            channel: channel.clone(),
+            sub: None,
+            text: text.into(),
+            mentions: Vec::new(),
+            reply_to: None,
+            idem: None,
+        })
+    };
+    let holds = |id: &str| {
+        let id = id.to_owned();
+        move |value: &serde_json::Value| {
+            value["items"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row["id"] == id.as_str()))
+        }
+    };
+    let written = send(&author, "React to this");
+    reactor.until_rpc(&history, holds(&written.id));
+    let reaction: api::Written = reactor.call(&Request::MessageReact {
+        channel: channel.clone(),
+        message: written.id.clone(),
+        emoji: "👀".to_owned(),
+        active: true,
+        idem: None,
+    });
+    let query = Request::ActivityList {
+        kind: Some(api::ActivityKind::Reaction),
+        unread_only: false,
+        query: None,
+        before: None,
+        limit: None,
+    };
+    author.until_rpc(&query, |value| {
+        value["items"][0]["cursor"]["event"] == reaction.id && value["items"][0]["unread"] == true
+    });
+
+    let later = send(&reactor, "Written after the reaction");
+    author.until_rpc(&history, holds(&later.id));
+    let page: serde_json::Value = author.call(&history);
+    let position = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == later.id.as_str())
+        .unwrap()["position"]
+        .as_u64()
+        .unwrap();
+    let _: serde_json::Value = author.call(&Request::MessageAck {
+        channel: channel.clone(),
+        sub: None,
+        position,
+    });
+    let current: api::ActivityPage = author.call(&query);
+    assert!(!current.items[0].unread);
+    assert_eq!(current.unread, 0);
+}

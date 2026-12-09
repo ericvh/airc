@@ -333,7 +333,8 @@ identity from the credential store. This is not verified.
   page through the list. Rows show the event and channel below the
   preview, with an unread dot beside the time. The rail badge includes
   unread reactions. Open an item to see its message and nearby history
-  and mark the item seen.
+  and mark the item seen. Reading the channel past a reaction also marks
+  it seen.
   The pane stays open while you read the message. A watched reply opens
   its thread in that side pane. At the narrowest layouts, Activity uses
   the area beside the rail and selecting a row brings the conversation
