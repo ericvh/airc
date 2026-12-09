@@ -534,7 +534,8 @@ The acceptor reads them, writes its own proof, and finishes. Without
 `--require-peer-auth` it answers also when the dialer's proof was refused,
 so that the dialer records a result. With `--require-peer-auth` it answers
 only a dialer whose verified key a pin names, and closes the connection
-otherwise: an unpinned dialer does not learn the acceptor's key. A dialer
+otherwise: an unpinned dialer does not learn the acceptor's key. A pin
+added after that decision does not admit the connection. A dialer
 discloses its own key to every endpoint it dials. A discovery request on a later bidirectional stream begins with
 ASCII text, never `01`.
 
@@ -561,7 +562,9 @@ or reflected back to its signer does not verify. A proof is at most
 8 KiB (a proof is 5,467 bytes) and must verify within 10 seconds of the
 connection's admission. A dial waits at most 10 seconds for the QUIC
 handshake, so a connection is used or closed within 20 seconds; a daemon
-and a mailbox bound each send by 30 seconds.
+and a mailbox bound each send by 30 seconds. Sends to a peer that has no
+connection while a dial to it is in progress wait for that dial and share
+its connection.
 
 The result is one of:
 

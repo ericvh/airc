@@ -3,6 +3,8 @@
 
 use std::io::{self, Read};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Pause between checks of whether the child ended.
@@ -11,39 +13,76 @@ const POLL: Duration = Duration::from_millis(20);
 /// Waits for `child`, whose standard output and error are piped, and
 /// collects at most `max_bytes` of each. The pipes are read beside the
 /// wait, so a full pipe cannot stall it. Kills the child once `limit` has
-/// passed: `None` then.
+/// passed: `None` then. A limit too long to add to the current time, such
+/// as `Duration::MAX`, is none.
+///
+/// A process the child started may keep the pipes open after the child
+/// ended. The reading then stops at the limit, and the output is what was
+/// read by then.
 pub fn collect_within(
     mut child: Child,
     limit: Duration,
     max_bytes: u64,
 ) -> io::Result<Option<Output>> {
+    let (done, finished) = mpsc::channel::<()>();
     let read = |pipe: Option<Box<dyn Read + Send>>| {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let filled = Arc::clone(&bytes);
+        let done = done.clone();
         std::thread::spawn(move || {
-            let mut bytes = Vec::new();
             if let Some(pipe) = pipe {
-                let _ = pipe.take(max_bytes).read_to_end(&mut bytes);
+                let mut pipe = pipe.take(max_bytes);
+                let mut chunk = [0; 8192];
+                loop {
+                    match pipe.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(read) => filled
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .extend_from_slice(&chunk[..read]),
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                        Err(_) => break,
+                    }
+                }
             }
-            bytes
-        })
+            let _ = done.send(());
+        });
+        bytes
     };
     let stdout = read(child.stdout.take().map(|pipe| Box::new(pipe) as _));
     let stderr = read(child.stderr.take().map(|pipe| Box::new(pipe) as _));
-    let deadline = Instant::now() + limit;
+    drop(done);
+    let deadline = Instant::now().checked_add(limit);
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             let _ = child.kill();
             let _ = child.wait();
             return Ok(None);
         }
         std::thread::sleep(POLL);
     };
+    // Both readers end, or the deadline passes.
+    for _ in 0..2 {
+        let received = match deadline {
+            Some(deadline) => {
+                finished.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            }
+            None => finished.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        if received.is_err() {
+            break;
+        }
+    }
+    let take = |bytes: Arc<Mutex<Vec<u8>>>| {
+        std::mem::take(&mut *bytes.lock().unwrap_or_else(PoisonError::into_inner))
+    };
     Ok(Some(Output {
         status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
+        stdout: take(stdout),
+        stderr: take(stderr),
     }))
 }
 
@@ -76,5 +115,16 @@ mod tests {
         echo.arg("airc 0.2.0");
         let output = output_within(&mut echo, Duration::from_secs(5)).unwrap();
         assert_eq!(output.stdout, b"airc 0.2.0\n");
+    }
+
+    #[test]
+    fn a_process_left_holding_the_pipes_does_not_hold_the_caller() {
+        let started = Instant::now();
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-c", "sleep 30 & echo x"]);
+        let output = output_within(&mut shell, Duration::from_secs(1)).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"x\n");
     }
 }

@@ -13,8 +13,25 @@ use super::{Failure, Job, Keys, SERVICE, Suite};
 /// File name of the command.
 const NAME: &str = if cfg!(windows) { "airc.exe" } else { "airc" };
 
-/// Longest time one command of a job may run before it is killed.
-const INVOKE_LIMIT: Duration = Duration::from_secs(120);
+/// Longest time one command of a job may run before it is killed, unless
+/// it may wait for the user (see [`limit`]). Shorter in tests.
+const INVOKE_LIMIT: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(120)
+};
+
+/// The time limit of the command with `args`. A command that may use the
+/// credential store, `init --credential-store`, can wait on an unlock or
+/// access prompt of the Secret Service or the Keychain and has none: a kill
+/// there could leave a stored credential without its `keys.json`.
+fn limit(args: &[&str]) -> Duration {
+    if args.contains(&"--credential-store") {
+        Duration::MAX
+    } else {
+        INVOKE_LIMIT
+    }
+}
 
 /// The command an application bundle holds beside this executable.
 fn bundled() -> Option<PathBuf> {
@@ -82,8 +99,10 @@ fn lock_name() -> String {
 /// process holds the lock file `.airc.lock` beside `to`, so that another
 /// install, in this application or another copy of it, cannot replace `to`
 /// between them: an older application never puts back its build over a
-/// newer one installed meanwhile. Partial files that an interrupted install
-/// left are removed first. The copy replaces `to` in one rename and carries
+/// newer one installed meanwhile. The lock file stays: an install that
+/// opened it before its removal would lock the removed file while another
+/// locks a new one, and earlier builds do not check for that. Partial
+/// files that an interrupted install left are removed first. The copy replaces `to` in one rename and carries
 /// no extended attribute, so that a download's quarantine does not follow
 /// it.
 fn install_if(
@@ -116,23 +135,27 @@ fn install_if(
     written.map(|()| true)
 }
 
-/// Removes the partial files `.airc.PID.N` in `dir`. Every install writes
-/// its partial file while it holds the lock, so a partial file found by
-/// the holder of the lock was left by an install that ended before its
-/// rename.
+/// Removes the partial files `.airc.PID.N` in `dir`, where `PID` and `N`
+/// are decimal digits; other files are left. Every install writes its
+/// partial file while it holds the lock, so a partial file found by the
+/// holder of the lock was left by an install that ended before its rename.
 fn remove_partials(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let prefix = format!(".{NAME}.");
-    let lock = lock_name();
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with(&prefix) && name != lock {
+        if entry.file_name().to_str().is_some_and(is_partial) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// Whether `name` is that of a partial file `.airc.PID.N`.
+fn is_partial(name: &str) -> bool {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    name.strip_prefix(&format!(".{NAME}."))
+        .and_then(|rest| rest.split_once('.'))
+        .is_some_and(|(pid, serial)| digits(pid) && digits(serial))
 }
 
 #[cfg(unix)]
@@ -336,7 +359,7 @@ pub(super) fn invoke(
     if let Some(dir) = state {
         command.arg("--state-dir").arg(dir);
     }
-    let output = output_within(command.args(args), INVOKE_LIMIT)
+    let output = output_within(command.args(args), limit(args))
         .map_err(|error| format!("{} {error}", tool.display()))?;
     match answer(&output.stdout) {
         Some(Ok(result)) => Ok(result),
@@ -364,7 +387,7 @@ pub(crate) fn answer(stdout: &[u8]) -> Option<Result<serde_json::Value, Option<S
 
 #[cfg(test)]
 mod tests {
-    use super::{answer, install, install_if, names_installed, replaces};
+    use super::{answer, install, install_if, invoke, names_installed, replaces};
 
     /// The files in `dir` other than the install lock.
     fn listed(dir: &std::path::Path) -> Vec<String> {
@@ -433,10 +456,18 @@ mod tests {
         std::fs::write(&from, b"whole").unwrap();
         std::fs::write(to.with_file_name(".airc.4242.0"), b"part").unwrap();
         std::fs::write(to.with_file_name("other"), b"kept").unwrap();
+        // Files that only begin like a partial file are kept.
+        let kept = [".airc.backup", ".airc.4242.0.old", ".airc.x.1", ".airc.1."];
+        for name in kept {
+            std::fs::write(to.with_file_name(name), b"kept").unwrap();
+        }
         install(&from, &to).unwrap();
         let mut left = listed(to.parent().unwrap());
         left.sort();
-        assert_eq!(left, ["airc", "other"]);
+        let mut expected = vec!["airc", "other"];
+        expected.extend(kept);
+        expected.sort();
+        assert_eq!(left, expected);
     }
 
     #[test]
@@ -526,5 +557,24 @@ mod tests {
         assert_eq!(written.len(), 1 << 20);
         assert!(written.iter().all(|byte| *byte == written[0]));
         assert_eq!(listed(to.parent().unwrap()), ["airc"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_command_that_may_prompt_outlasts_the_limit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("airc");
+        // Answers after twice the shortened limit, as after a prompt.
+        std::fs::write(
+            &tool,
+            "#!/bin/sh\nsleep 1\necho '{\"ok\":true,\"result\":null}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let init = ["init", "--suite", "hybrid", "--credential-store"];
+        assert!(invoke(&tool, None, &init).is_ok());
+        let error = invoke(&tool, None, &["service", "start"]).unwrap_err();
+        assert!(error.contains("did not finish"), "{error}");
     }
 }
