@@ -26,6 +26,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -33,7 +34,7 @@ use ::iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream, prese
 use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
 use airc_crypto::suites::Hybrid;
 use airc_crypto::{OsEntropy, PublicKey, Registry, Suite};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::{Config, Contact, Datagram, Limits, PeerAddr, PeerId, Relays};
 
@@ -81,7 +82,7 @@ pub const PEER_AUTH_TIMEOUT: Duration = peer_auth::TIMEOUT;
 pub const ADMISSION_TIMEOUT: Duration = CONNECT_TIMEOUT.saturating_add(PEER_AUTH_TIMEOUT);
 
 /// Transport failure.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum Error {
     /// The endpoint could not be created.
     #[error("bind: {0}")]
@@ -187,6 +188,9 @@ struct Shared {
     /// One admitted connection per peer, used for sending. Datagrams are
     /// received on every connection, including ones not listed here.
     connections: Mutex<HashMap<EndpointId, Arc<Admitted>>>,
+    /// Dials in progress, by peer. Locked before `connections` when both
+    /// are held.
+    dialing: Mutex<HashMap<EndpointId, Dial>>,
     /// Addresses given by the application.
     addresses: Mutex<AddressBook>,
     inbox: mpsc::Sender<Datagram>,
@@ -289,16 +293,20 @@ impl Shared {
 
     /// Exchanges proofs on the connection of `admitted` and records the
     /// verdict. `opened` is the dialer's peer authentication stream.
+    /// Returns the verdict and whether this end gave its proof: an acceptor
+    /// in required mode withholds it from a dialer whose verified key no
+    /// pin names.
     fn authenticate(
         self: &Arc<Self>,
         admitted: Arc<Admitted>,
         opened: Option<(SendStream, RecvStream)>,
-    ) -> impl Future<Output = Verdict> + Send + 'static {
+    ) -> impl Future<Output = (Verdict, bool)> + Send + 'static {
         let shared = Arc::clone(self);
         async move {
             let connection = &admitted.connection;
             let secret = shared.peer_auth_key.lock().expect("lock").clone();
             let local = shared.endpoint.id();
+            let answered = AtomicBool::new(true);
             let exchange = async {
                 match opened {
                     Some(streams) => {
@@ -309,8 +317,10 @@ impl Shared {
                         // a pin names receives this endpoint's proof.
                         let remote = connection.remote_id();
                         let answers = |key: Option<&PublicKey>| {
-                            !shared.require_peer_auth
-                                || key.is_some_and(|key| shared.pinned(&remote, key))
+                            let answers = !shared.require_peer_auth
+                                || key.is_some_and(|key| shared.pinned(&remote, key));
+                            answered.store(answers, Ordering::Relaxed);
+                            answers
                         };
                         peer_auth::accept(connection, local, &secret, &shared.registry, answers)
                             .await
@@ -324,7 +334,7 @@ impl Shared {
             };
             tracing::debug!(peer = %connection.remote_id(), ?verdict, "peer authentication");
             admitted.set_verdict(verdict.clone());
-            verdict
+            (verdict, answered.into_inner())
         }
     }
 
@@ -383,10 +393,16 @@ impl Shared {
             None
         };
         if self.require_peer_auth {
-            let verdict = authentication
+            let (verdict, answered) = authentication
                 .expect("required mode admits airc/2 only")
                 .await;
-            if let Err(error) = self.admissible(&remote, &verdict) {
+            // A pin added after the decision to withhold this end's proof
+            // does not admit the connection: the dialer refuses it.
+            let admitted = match verdict {
+                Verdict::Verified(_) if !answered => Err(Error::PeerAuthUnpinned),
+                _ => self.admissible(&remote, &verdict),
+            };
+            if let Err(error) = admitted {
                 return Err(abandon(admission, error));
             }
             self.serve(admission, true);
@@ -466,27 +482,53 @@ impl Shared {
         self.dial(addr).await
     }
 
+    /// The connection held for `addr`'s endpoint, else the result of a
+    /// dial. Concurrent callers share one dial, so they take one place of
+    /// [`Limits::max_connections_per_peer`].
     async fn dial(self: &Arc<Self>, addr: EndpointAddr) -> Result<Connection, Error> {
         let remote = addr.id;
-        if let Some(held) = self.connections.lock().expect("lock").get(&remote) {
-            return Ok(held.connection.clone());
+        let mut result = {
+            let mut dialing = self.dialing.lock().expect("lock");
+            // Checked under the dial lock: a dial that ends meanwhile has
+            // served its connection before it leaves `dialing`.
+            if let Some(held) = self.connections.lock().expect("lock").get(&remote) {
+                return Ok(held.connection.clone());
+            }
+            match dialing.get(&remote) {
+                Some(result) => result.clone(),
+                None => {
+                    let (send, result) = watch::channel(None);
+                    dialing.insert(remote, result.clone());
+                    // Admission runs in its own task: a caller that stops
+                    // waiting leaves it to end, so the connection is either
+                    // served or released and closed.
+                    let shared = Arc::clone(self);
+                    tokio::spawn(async move {
+                        let dial = Dialing {
+                            shared: Arc::clone(&shared),
+                            remote,
+                        };
+                        let connected = async {
+                            let connection = shared.connect(addr).await?;
+                            shared.adopt(connection.clone(), true).await?;
+                            Ok(connection)
+                        }
+                        .await;
+                        if let Err(error) = &connected {
+                            shared.failed(remote, error);
+                        }
+                        drop(dial);
+                        send.send_replace(Some(connected));
+                    });
+                    result
+                }
+            }
+        };
+        let ended = result.wait_for(Option::is_some).await;
+        match ended.as_deref() {
+            Ok(Some(connected)) => connected.clone(),
+            _ => Err(Error::Connect("the dial ended without a result".to_owned())),
         }
-        // Admission runs in its own task: a caller that stops waiting
-        // leaves it to end, so the connection is either served or released
-        // and closed.
-        let shared = Arc::clone(self);
-        let admission = tokio::spawn(async move {
-            let connection = shared.connect(addr).await?;
-            shared.adopt(connection.clone(), true).await?;
-            Ok(connection)
-        });
-        let connected = admission
-            .await
-            .unwrap_or_else(|error| Err(Error::Connect(error.to_string())));
-        if let Err(error) = &connected {
-            self.failed(remote, error);
-        }
-        connected
     }
 
     /// Opens a QUIC connection offering `airc/2` and `airc/1`, within
@@ -520,6 +562,26 @@ impl Shared {
         let mut stream = connection.open_uni().await.map_err(|e| failed(&e))?;
         stream.write_all(bytes).await.map_err(|e| failed(&e))?;
         stream.finish().map_err(|e| failed(&e))
+    }
+}
+
+/// The result of a dial in progress: `None` until it ends.
+type Dial = watch::Receiver<Option<Result<Connection, Error>>>;
+
+/// A dial's entry in [`Shared::dialing`], removed when the dial ends or its
+/// task stops.
+struct Dialing {
+    shared: Arc<Shared>,
+    remote: EndpointId,
+}
+
+impl Drop for Dialing {
+    fn drop(&mut self) {
+        self.shared
+            .dialing
+            .lock()
+            .expect("lock")
+            .remove(&self.remote);
     }
 }
 
@@ -623,6 +685,7 @@ impl Transport {
             pins: Mutex::default(),
             admitted: Mutex::default(),
             connections: Mutex::default(),
+            dialing: Mutex::default(),
             addresses: Mutex::default(),
             inbox: sender,
             limits: config.limits,

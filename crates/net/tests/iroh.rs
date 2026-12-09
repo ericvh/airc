@@ -164,6 +164,27 @@ async fn limited(limits: Limits) -> Transport {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn concurrent_sends_to_a_new_peer_share_one_connection() {
+    let limits = Limits {
+        max_connections_per_peer: 1,
+        ..Limits::default()
+    };
+    let a = limited(limits).await;
+    let b = limited(limits).await;
+    a.add_peer(&local(&b)).unwrap();
+    let to = b.peer_id();
+    let (first, second) = tokio::join!(a.send(&to, b"first"), a.send(&to, b"second"));
+    first.unwrap();
+    second.unwrap();
+    let mut received = vec![next(&b).await.1, next(&b).await.1];
+    received.sort();
+    assert_eq!(received, [b"first".to_vec(), b"second".to_vec()]);
+    assert_eq!(a.connected(), [b.peer_id()]);
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn connections_beyond_the_limit_are_closed() {
     let a = limited(Limits {
         max_connections: 1,

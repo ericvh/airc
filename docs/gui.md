@@ -647,7 +647,11 @@ across sections. Long lists and settings scroll inside the window.
 - The service and the setup are verbs of the `airc` command, run as a child
   process with `--json --no-input`, and with `--state-dir` when the client
   was given one. A run that has not ended after 120 s is killed and
-  reported as failed. Without a command the window shows information only.
+  reported as failed, except `airc init --credential-store`, which has no
+  limit: it can wait on an unlock or access prompt of the Secret Service
+  or the Keychain, and a kill there could leave the stored credential
+  without its `keys.json`. Without a command the window shows information
+  only.
 - An application bundle holds the command only to install it. Before the
   window starts or restarts the daemon from a bundle, it copies the bundled
   command to `~/.local/bin/airc` unless that file already holds the same
@@ -665,8 +669,12 @@ across sections. Long lists and settings scroll inside the window.
   path is replaced. The copy is one rename and carries no extended
   attribute. The version comparison and the rename happen while the client
   holds the lock file `~/.local/bin/.airc.lock`, so an install by another
-  copy of the application cannot slip between them. Partial files
-  `.airc.PID.N` that an interrupted install left there are removed first.
+  copy of the application cannot slip between them. The lock file stays
+  after the install: removing it would let an install that opened it
+  before the removal and one that creates it afresh hold separate locks at
+  once. Partial files `.airc.PID.N`, with `PID` and `N` decimal digits,
+  that an interrupted install left there are removed first; other files
+  are left.
   `~/.local/bin` is not added to the shell's search path.
 - The command used in a bundle is `~/.local/bin/airc` while it equals the
   bundled one, else the bundled one. Outside a bundle it is the file named
