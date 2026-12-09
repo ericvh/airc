@@ -6,8 +6,10 @@ Accepted on 2026-12-09. Hybrid peer QUIC, suite `0x0003` (composite
 ML-DSA-65 and ECDSA P-384 with X-Wing), and peer authentication on `airc/2`
 are implemented. Migration of existing group and direct channels to `0x0003`
 is implemented, including suite notices from peers whose build lacks the
-successor suite. A peer authentication key for the mailbox and network tests
-of peer authentication over relays and against older builds remain open.
+successor suite. The mailbox's persistent peer authentication key is
+implemented (amended 2026-12-09, [ADR 0007](0007-keyless-mailbox.md#amendments)).
+Network tests of peer authentication over relays and against older builds
+remain open.
 [Roadmap](../roadmap.md#hybrid-post-quantum-cryptography)
 
 ## Context
@@ -64,8 +66,11 @@ Trust anchored in an owner key history is not implemented: owner key
 histories carry no peer authentication key. `--require-peer-auth` implies `--require-hybrid`.
 Invitation tokens of versions 2 and 3 carry the inviter's key; earlier
 builds refuse them. An inviter in required mode admits an invitee only if it pinned
-the invitee's key itself. The mailbox has no persistent peer authentication
-key, so a node in required mode cannot pin it.
+the invitee's key itself. A mailbox keeps its peer authentication key in
+`peer-auth.key` in its state directory and prints it with
+`airc mailbox status`, so a node in required mode pins it as it pins a
+daemon's; the mailbox itself runs in compatibility mode (amended
+2026-12-09, [ADR 0007](0007-keyless-mailbox.md#amendments)).
 [TLS 1.3 channel binding](https://www.rfc-editor.org/rfc/rfc9266.html#section-2) · [Exporters](https://www.rfc-editor.org/rfc/rfc8446.html#section-7.5) · [Current identity binding](../../crates/proto/src/binding.rs)
 
 ### Channel encryption
@@ -186,8 +191,12 @@ from another session, a reflected proof, and a malformed proof; and deliver
 no datagram before authentication in required mode. Process tests cover
 `peer pin`, `unpin`, `auth show`, and `auth rotate`, invitation pins,
 required mode, and the `keys.json` 2→3, `state.json` 4→5, and
-`owner-contacts.yaml` 1→2 upgrades. Relayed paths, older binaries, and the
-CIRCL and Go verification of low-S signatures remain to be run.
+`owner-contacts.yaml` 1→2 upgrades. A mailbox process test delivers
+between two members in required mode that pinned the mailbox's key and are
+never online together, across a mailbox restart
+([mailbox tests](../../crates/cli/tests/cli/mailbox.rs)). Relayed paths,
+older binaries, and the CIRCL and Go verification of low-S signatures
+remain to be run.
 
 Suite migration tests move groups from `0x0001` and `0x0002` to `0x0003`
 with a peer that upgrades late, and a direct channel across a restart.

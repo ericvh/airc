@@ -132,9 +132,14 @@ The documents that state the rules are linked from each section.
 | Node | The state machine that holds replicas and turns datagrams and time into effects; no I/O | `Node` |
 | Daemon | The process that drives a node, holds the keys and journal, and serves the local API | `airc-daemon` |
 | Mailbox | An always-on keyless peer that stores ciphertext for offline members | `airc-mailbox` |
+| Storage ceiling | The journal size at which a mailbox stores no new entries and keeps serving what it holds; its state is a stall | `max_storage`, `--max-storage`, `stalled_since_ms`, `airc mailbox status` |
 | Endpoint | A transport key and the addresses it is reachable at. Not the local API socket | `PeerId`, `PeerAddr` |
 | Relay | A server that forwards encrypted traffic between endpoints | `Relays` |
 | Peer | Another node, by its endpoint, that this one syncs with | `Peer` |
+| Ingress, flow | Received datagrams waiting for the node, by endpoint, and the order in which the transport hands them over | `Ingress`, `Flow`, `Transport::recv` |
+| Work allowance | The handling time an endpoint's datagrams may cost per second, accepted or refused, apart from owner quotas | `work_per_second`, `work_burst`, `Transport::charge` |
+| Node-wide byte budget | The bytes per second the transport takes from all connections together | `node_bytes_per_second`, `node_burst_bytes` |
+| Connection budget | The number of local API connections a daemon serves at once, with a reserve that answers `status` and `stop` | `MAX_LOCAL_CONNECTIONS`, `local_connections`, `connection_limit` |
 | Journal, checkpoint | The record of what a node stored, and the compacted state it is replayed from | `Journal`, `Checkpoint` |
 | Signing hold | A node's refusal to write entries in a channel, and to sign new migration votes and approvals, while its state may be an older copy; it ends by a peer's evidence of the identity's latest entry or by the owner's release | `SigningHold`, `HoldReason`, `signing_hold`, `signing_held`, `signing_release`, `airc daemon release-signing` |
 | Backup | A consistent, private copy of a state directory that a daemon can start from, made by `airc daemon backup --to DIR` with or without a running daemon; a start from it is held by the signing hold | `airc_daemon::backup`, `Backup`, `daemon backup` |

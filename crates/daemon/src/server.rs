@@ -1,6 +1,7 @@
 //! The daemon process: one node, its endpoint, its files, and the socket.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -11,8 +12,7 @@ use airc_net::{Config, Relays};
 use airc_node::{Item, Node, ReadableStream};
 use airc_proto::{Body, ChannelId, Content, IdemKey, Mention, MentionTarget, ParticipantKind};
 use serde_json::Value;
-use tokio::sync::{Notify, watch};
-use tokio::task::JoinSet;
+use tokio::sync::{Notify, Semaphore, watch};
 
 use crate::driver::{self, Outbox};
 
@@ -60,6 +60,9 @@ const TICK: Duration = Duration::from_millis(500);
 const MAX_WAIT: Duration = Duration::from_millis(api::MAX_WAIT_MS);
 /// Entries returned by `message_read` when no limit is given.
 const DEFAULT_LIMIT: usize = 100;
+/// Longest time the daemon's loop lets local requests go first before it
+/// handles the next datagram.
+const YIELD_TO_REQUESTS: Duration = Duration::from_millis(20);
 
 /// The number of items a page request asks for: [`DEFAULT_LIMIT`] when it
 /// names none, refused when it names zero or more than that.
@@ -249,6 +252,14 @@ impl Core {
 /// What every request and the daemon's own loop share.
 struct Inner {
     core: Mutex<Core>,
+    /// Callers waiting to lock `core`. The daemon's loop lets them go
+    /// before it handles the next datagram.
+    contending: AtomicUsize,
+    /// Woken each time a waiting caller locked `core`.
+    acquired: Notify,
+    /// The budget of ordinary local connections: one permit per connection
+    /// served, out of [`connection::MAX_LOCAL_CONNECTIONS`].
+    local_connections: Arc<Semaphore>,
     transport: Transport,
     paths: Paths,
     /// Passphrase of the keys, kept to write the key file when the peer
@@ -470,11 +481,47 @@ impl Inner {
         self.changed
             .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
+
+    /// Locks the core, counted among the callers the daemon's loop lets go
+    /// first.
+    fn core(&self) -> MutexGuard<'_, Core> {
+        self.contending.fetch_add(1, Ordering::AcqRel);
+        let core = self.core.lock().expect("lock");
+        self.contending.fetch_sub(1, Ordering::AcqRel);
+        self.acquired.notify_waiters();
+        core
+    }
+
+    /// Waits, for at most [`YIELD_TO_REQUESTS`], until no request is in
+    /// progress and every caller waiting to lock the core has locked it.
+    /// The daemon's loop calls this before each datagram, so that a local
+    /// request waits for at most one datagram in progress, whatever the
+    /// input queued behind it, and datagrams still progress while requests
+    /// keep arriving. Requests that wait for an entry do not count.
+    async fn yield_to_requests(&self) {
+        let deadline = tokio::time::Instant::now() + YIELD_TO_REQUESTS;
+        let mut requests = self.requests.subscribe();
+        loop {
+            let acquired = self.acquired.notified();
+            tokio::pin!(acquired);
+            acquired.as_mut().enable();
+            if requests.borrow_and_update().count == 0
+                && self.contending.load(Ordering::Acquire) == 0
+            {
+                return;
+            }
+            tokio::select! {
+                () = acquired => {}
+                _ = requests.changed() => {}
+                () = tokio::time::sleep_until(deadline) => return,
+            }
+        }
+    }
 }
 
 impl Shared {
     fn core(&self) -> MutexGuard<'_, Core> {
-        self.core.lock().expect("lock")
+        self.inner.core()
     }
 
     fn stream_key(&self, channel: &ChannelId, sub: Option<&airc_proto::MsgId>) -> ReadableStream {
@@ -710,6 +757,9 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
         me: me.clone(),
         inner: Arc::new(Inner {
             core: Mutex::new(core),
+            contending: AtomicUsize::new(0),
+            acquired: Notify::new(),
+            local_connections: Arc::new(Semaphore::new(connection::MAX_LOCAL_CONNECTIONS)),
             transport,
             paths,
             passphrase,
@@ -744,8 +794,14 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     let mut timer = tokio::time::interval(TICK);
     let mut ticks = 0u32;
     let shutdown = crate::shutdown_signal().map_err(Error::Socket)?;
-    let mut connections = JoinSet::new();
-    let mut listener = Some(listener);
+    // Local connections are accepted apart from the loop, so that a busy
+    // loop delays no connection, and within the budget of ADR 0003.
+    let (accepting, accepting_now) = watch::channel(connection::Accepting::Open);
+    let acceptor = tokio::spawn(connection::accept(
+        Arc::clone(&shared),
+        listener,
+        accepting_now,
+    ));
     // Set once a service daemon accepted a replaced program file: until
     // when requests in progress may finish, and the replacement.
     let mut draining: Option<(tokio::time::Instant, api::RestartNeeded)> = None;
@@ -755,20 +811,16 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
         let mut sweep_helpers = false;
         tokio::select! {
             datagram = shared.transport.recv() => match datagram {
-                Some(datagram) => shared.receive(&datagram),
+                Some(datagram) => {
+                    shared.yield_to_requests().await;
+                    shared.receive(&datagram);
+                }
                 None => break,
             },
             _ = timer.tick() => {
                 ticks += 1;
                 sweep_helpers = shared.tick(ticks);
             }
-            connection = async { listener.as_ref().expect("listening").accept().await },
-                if listener.is_some() => {
-                if let Ok(stream) = connection {
-                    connections.spawn(Arc::clone(&shared).serve(stream));
-                }
-            }
-            _ = connections.join_next(), if !connections.is_empty() => continue,
             changed = restart_needed.changed(), if following && draining.is_none() => {
                 if changed.is_err() {
                     // The program check ended.
@@ -786,7 +838,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
                         );
                         // New connections fail; those open finish the
                         // requests they read, and read no other.
-                        listener = None;
+                        accepting.send_replace(connection::Accepting::Draining);
                         shared.requests.send_modify(|requests| requests.draining = true);
                         draining = Some((tokio::time::Instant::now() + drain, replacement));
                     }
@@ -815,13 +867,13 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     if let Some(follower) = follower {
         follower.abort();
     }
-    connections.shutdown().await;
+    accepting.send_replace(connection::Accepting::Closed);
+    let _ = acceptor.await;
     shared.record_contacts(&mut shared.core());
     shared.core().signing_due = true;
     shared.flush();
     shared.transport.close().await;
     drop(shared);
-    drop(listener);
     Ok(ended)
 }
 

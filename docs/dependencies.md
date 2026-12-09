@@ -51,7 +51,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `hex` 0.4 | `airc-api`, `airc-crypto`, `airc-keys`, `airc-daemon`, `airc-gui` | Hex in tokens, attachment and picture bytes in API results, and the `Display` form of keys and digests | A hand-written encoder and decoder |
 | `semver` 1 | `airc-api` | Semantic Versioning precedence of release versions: the program check and the update check | Nothing; new version comparison |
 | `jiff` 1 | `airc-cli`, `airc-gui` | UTC timestamps in text output and local dates and times in conversations | Hand-written civil-date arithmetic |
-| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-runtime`, `airc-daemon`, `airc-cli` | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets` | `eprintln!` |
+| `tracing` 0.1, `tracing-subscriber` 0.3 | `airc-net`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli` | Daemon and mailbox diagnostics on stderr, levels per target from `$AIRC_LOG` through `filter::Targets` | `eprintln!` |
 | `tokio` 1 | `airc-net`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-mailbox`, `airc-cli`, `airc-mcp`; `airc-node` and `airc-gui` tests | Runtime for iroh, `rmcp`, the helper stdio relay, test daemons, and test subprocess I/O | — |
 | `tokio-util` 0.7 (`codec`), `futures-core` 0.3 | `airc-api`, `airc-daemon` | Length-bounded line framing of the local API, read as a stream | A hand-written bounded line reader for helper connections; owner connections had no limit |
 | `interprocess` 2.4, `widestring` 1 | `airc-api` on Windows | Local named pipes and their Windows security descriptor | Nothing; Windows support |
@@ -85,7 +85,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 |---|---|---|---|
 | `assert_cmd` 2 | `airc-cli` tests | Locating the built binary and asserting on status and output | Hand-written assertions |
 | `predicates` 3 | `airc-cli` tests | Output assertions | Substring checks |
-| `tempfile` 3 | `airc-cli`, `airc-store`, `airc-gui` tests | Temporary state directories and CLI subprocess I/O | Hand-written scratch directories |
+| `tempfile` 3 | `airc-cli`, `airc-store`, `airc-mailbox`, `airc-gui` tests | Temporary state directories and CLI subprocess I/O | Hand-written scratch directories |
 | `insta` 1 | `airc-cli` tests | Snapshot of the API schema, `docs/api-schema.snap` | A comparison against `docs/api-schema.json` with a hand-written update switch |
 | `smallvec` 1 | `airc-crypto` benchmark | Comparison in the `DigestBytes` benchmark | Nothing; `DigestBytes` was kept: `SmallVec` was 25–67% slower on insert, lookup, and sort |
 | `proptest` 1 | `airc-node`, `airc-cli` | Properties of the lease resolver (slot limit, independence of arrival order) and of output escaping (inert and reversible) | Nothing; new tests |

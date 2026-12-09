@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::Session;
 use crate::args::{MailboxCommand, RunArgs};
-use crate::output::{CommandOutput, Failure, Mode, failure, json_result, written};
+use crate::output::{CommandOutput, Failure, Mode, Output, failure, json_result, written};
 
 pub(super) fn execute(
     command: MailboxCommand,
@@ -21,10 +21,13 @@ pub(super) fn execute(
         MailboxCommand::Run {
             channel,
             peer,
+            max_storage,
             transport,
         } => {
-            return run_mailbox(session.paths.clone(), channel, peer, transport, mode);
+            let paths = session.paths.clone();
+            return run_mailbox(paths, channel, peer, max_storage, transport, mode);
         }
+        MailboxCommand::Status => return status(&session.paths),
         MailboxCommand::Allow(scope) => (scope, true),
         MailboxCommand::Remove(scope) => (scope, false),
     };
@@ -53,10 +56,56 @@ fn transport_options(args: RunArgs) -> (Relays, bool) {
     (settings.relays, settings.direct)
 }
 
+/// `mailbox status`: the endpoint and peer authentication key to pin, and
+/// the storage against the ceiling.
+fn status(paths: &Paths) -> Result<CommandOutput, Failure> {
+    let status =
+        airc_mailbox::status(paths).map_err(|e| failure("mailbox_failed", e.to_string()))?;
+    let endpoint = text::peer(&status.endpoint);
+    let key = status.peer_auth_key.to_string();
+    let value = json!({
+        "endpoint": endpoint,
+        "peer_auth_key": key,
+        "running": status.running,
+        "storage_bytes": status.storage_bytes,
+        "max_storage_bytes": status.max_storage_bytes,
+        "stalled_since_ms": status.stalled_since_ms,
+    });
+    let mut text = format!(
+        "Endpoint {endpoint}\nPeer authentication key {key}\n{}\nStorage {} bytes",
+        if status.running {
+            "Running"
+        } else {
+            "Not running"
+        },
+        status.storage_bytes,
+    );
+    if let Some(max) = status.max_storage_bytes {
+        text.push_str(&format!(" of at most {max}"));
+    }
+    if let Some(since) = status.stalled_since_ms {
+        text.push_str(&format!(
+            "\nNew entries refused since {since}: the storage ceiling is reached"
+        ));
+    }
+    let optional = |value: Option<u64>| value.map_or_else(|| "-".to_owned(), |v| v.to_string());
+    let plain = [
+        endpoint,
+        key,
+        status.running.to_string(),
+        status.storage_bytes.to_string(),
+        optional(status.max_storage_bytes),
+        optional(status.stalled_since_ms),
+    ]
+    .join("\t");
+    Ok(CommandOutput::Buffered(Output::single(value, plain, text)))
+}
+
 fn run_mailbox(
     paths: Paths,
     channels: Vec<String>,
     peers: Vec<String>,
+    max_storage: u64,
     args: RunArgs,
     mode: Mode,
 ) -> Result<CommandOutput, Failure> {
@@ -83,6 +132,7 @@ fn run_mailbox(
         relays,
         direct,
         require_hybrid,
+        max_storage,
     };
     super::init_service_diagnostics();
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -90,12 +140,24 @@ fn run_mailbox(
         .build()
         .map_err(|e| failure("mailbox_failed", e.to_string()))?;
     runtime
-        .block_on(airc_mailbox::run(options, |addr| {
-            let addr = text::peer_addr(&addr);
+        .block_on(airc_mailbox::run(options, |ready| {
+            let endpoint = text::peer(&ready.addr.peer);
+            let addr = text::peer_addr(&ready.addr);
+            let key = ready.peer_auth_key.to_string();
             match mode {
-                Mode::Json => println!("{}", json_result(Ok(&json!({ "addr": addr })))),
+                Mode::Json => println!(
+                    "{}",
+                    json_result(Ok(&json!({
+                        "addr": addr,
+                        "endpoint": endpoint,
+                        "peer_auth_key": key,
+                    })))
+                ),
                 Mode::Plain => println!("{addr}"),
-                Mode::Text => println!("Mailbox address {addr}"),
+                Mode::Text => {
+                    println!("Mailbox address {addr}");
+                    println!("Endpoint {endpoint}, peer authentication key {key}");
+                }
                 Mode::Quiet => {}
             }
         }))

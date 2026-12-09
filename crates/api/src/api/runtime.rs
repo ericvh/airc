@@ -69,9 +69,25 @@ pub struct Status {
     /// that predate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing_hold: Option<SigningHold>,
+    /// Local API connections served and the budget, for the primary
+    /// identity. Absent for a sub-identity and from daemons that predate
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_connections: Option<LocalConnections>,
     /// Set when the request acts as a sub-identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub: Option<Sub>,
+}
+
+/// The daemon's budget of local API connections. A connection accepted
+/// while `open` equals `limit` answers only `status` and `stop`; others
+/// fail with `connection_limit`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LocalConnections {
+    /// Connections served in full now, bound helper connections included.
+    pub open: usize,
+    /// Most connections served in full at once.
+    pub limit: usize,
 }
 
 /// A signing hold: the daemon writes no entry where it covers an identity

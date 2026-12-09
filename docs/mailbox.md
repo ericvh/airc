@@ -2,8 +2,9 @@
 
 A mailbox is an iroh peer that keeps signed envelopes for a group. Members can
 send and receive through it during separate online sessions. The mailbox
-holds an endpoint secret and SQLite journal. Channel keys are wrapped to
-members and observers. A mailbox has no application identity or KEM key.
+holds an endpoint secret, a peer authentication key, and a SQLite journal.
+Channel keys are wrapped to members and observers. A mailbox has no
+application identity or KEM key.
 
 ## Run a mailbox
 
@@ -17,6 +18,9 @@ members and observers. A mailbox has no application identity or KEM key.
 3. Stop the mailbox through SIGINT or SIGTERM. It flushes its checkpoint
    and recovers its endpoint and stored history when restarted in the same
    directory. Keep using the configured peer addresses to find members. Restored channels absent from the run command are dormant.
+   `airc --state-dir DIR mailbox status` shows the endpoint, the peer
+   authentication key, whether the mailbox runs, and its storage, also
+   while it runs.
 4. `airc mailbox remove CHANNEL MAILBOX_ADDR` ends authorization. A concurrent
    removal wins over an authorization that did not acknowledge it. A returning
    mailbox can receive ACL updates that it missed while offline.
@@ -24,6 +28,68 @@ members and observers. A mailbox has no application identity or KEM key.
 Mailbox peer connections prefer hybrid key exchange. Add
 `--require-hybrid` to require `X25519MLKEM768` before exchanging entries.
 [Peer transport](crypto.md#transport-keys)
+
+## Members that require peer authentication
+
+A mailbox proves its peer authentication key in every connection, as a
+daemon does. Members that run with `--require-peer-auth` exchange entries
+with it once they pin that key:
+
+1. Run `airc --state-dir DIR mailbox status`. A directory without keys gets
+   them, as the first `mailbox run` would create them, so the key can be
+   pinned before the mailbox first runs. `mailbox run` also prints the
+   endpoint and the key when ready (`endpoint` and `peer_auth_key` with
+   `--json`).
+2. Hand the endpoint and the key to each member through a route the member
+   already trusts. Each member runs `airc peer pin ENDPOINT KEY`.
+3. `airc peer list` at the member reports the mailbox as `authenticated`.
+
+The key is kept across restarts in `peer-auth.key`. The mailbox runs in
+compatibility mode: it answers every dialer with its proof and has no
+`--require-peer-auth` of its own. Mailbox authorization in the channel's
+ACL decides what it stores and serves, and members verify every entry.
+To replace the key, stop the mailbox, delete `peer-auth.key`, start it, and
+pin the new key at every member; until then members in required mode
+refuse it. [ADR 0007](adr/0007-keyless-mailbox.md#amendments) ·
+[Peer authentication](daemon.md#peer-authentication)
+
+## Storage ceiling
+
+A mailbox stops storing new entries when its journal, with the write-ahead
+log, holds `--max-storage BYTES`, 4 GiB by default. At the ceiling:
+
+- Datagrams of envelopes are refused for every group the mailbox serves.
+  Peers keep those entries and offer them again in later sync rounds.
+- Entries already held are still served to members, through sync rounds
+  and fetches, so members of every group still receive what the mailbox
+  holds. Fork proofs are kept.
+- The mailbox starts its own sync rounds every 30 s instead of every 2 s.
+- A warning at `warn` level, on by default, says that storage reached its
+  ceiling. `mailbox status` reports `stalled_since_ms`, the ceiling in
+  `max_storage_bytes`, and the journal's size in `storage_bytes`.
+
+The mailbox stores again once the journal holds less than nine tenths of
+the ceiling, or after a restart with a higher `--max-storage`, and logs a
+second warning when it resumes. Retracted bodies leave the journal at the
+next checkpoint and compaction; nothing else shrinks it. One ceiling covers
+all groups of a mailbox: one group's writers can stall new entries of the
+others. Run one mailbox per group, each with its own state directory, to
+keep groups apart. The ceiling does not measure the volume's free space:
+set it below what the volume can hold. A full volume fails a journal write,
+which stops the mailbox; start it again once space is freed.
+[ADR 0007](adr/0007-keyless-mailbox.md#amendments)
+
+## Mailbox state directory
+
+| File | Content |
+|---|---|
+| `endpoint.key` | Format version 1: one version byte and the 32-byte endpoint secret, in clear. Mode 0600 |
+| `peer-auth.key` | Format version 1: one version byte and the peer authentication secret key of suite `0x0003`, in clear. Created by the first start or `mailbox status` of this build; a directory of an earlier build keeps its endpoint key. Mode 0600 |
+| `mailbox-status.json` | Format version 1: the storage ceiling the mailbox runs with and since when it refuses new entries. Replaced atomically by the running mailbox at start and at each change. Mode 0600 |
+| `journal.db` | The journal, as the daemon's, with its write-ahead log |
+| `mailbox.lock` | Held while a mailbox runs, and briefly by `mailbox status` |
+
+A file of another version is refused, and the mailbox does not start.
 
 Mailbox endpoints may receive all stored sub-channel content. When a mailbox
 answers a member, the usual subscription and history transfer filters apply.

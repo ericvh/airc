@@ -4,6 +4,7 @@
 //! without linking iroh.
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use crate::PeerId;
 
@@ -22,6 +23,18 @@ pub struct Limits {
     /// Sustained bytes per second read from one connection. Reading
     /// pauses when the allowance is used up, which slows the sender down.
     pub bytes_per_second: u64,
+    /// Sustained bytes per second taken from all connections together.
+    /// Endpoints share it in fair order.
+    pub node_bytes_per_second: u64,
+    /// Bytes taken from all connections together without delay.
+    pub node_burst_bytes: u64,
+    /// Sustained work per second that one endpoint's datagrams may cost,
+    /// as the receiver reports it with `Transport::charge`: the time spent
+    /// handling them, verification included, whether they were accepted or
+    /// refused. An endpoint over its allowance is not read until it refills.
+    pub work_per_second: Duration,
+    /// Work one endpoint's datagrams may cost without delay.
+    pub work_burst: Duration,
 }
 
 impl Default for Limits {
@@ -31,6 +44,10 @@ impl Default for Limits {
             max_connections_per_peer: 2,
             burst_bytes: 8 << 20,
             bytes_per_second: 1 << 20,
+            node_bytes_per_second: 16 << 20,
+            node_burst_bytes: 32 << 20,
+            work_per_second: Duration::from_millis(500),
+            work_burst: Duration::from_secs(4),
         }
     }
 }

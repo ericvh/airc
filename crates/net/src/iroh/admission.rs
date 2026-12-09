@@ -40,6 +40,14 @@ pub(super) struct Admission {
     unnamed: bool,
 }
 
+impl Admission {
+    /// Whether the connection is with an endpoint the application named:
+    /// one it dialed or gave an address for.
+    pub(super) fn named(&self) -> bool {
+        !self.unnamed
+    }
+}
+
 impl Shared {
     /// Admits `connection`, with `verdict` so far, within the bounds of
     /// [`Live::admit`]. `None` if a limit is reached.
