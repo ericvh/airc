@@ -103,6 +103,18 @@ Alternatives:
 
 ## Consequences
 
+- Whoever can replace the program file, or redirect the path the daemon
+  was started from, runs code as the daemon's account: the program check
+  executes the new file with `--version` and `daemon check` before any
+  restart, and launchd then starts it. The check establishes compatibility
+  with a cooperative build, not where it came from. For each installation
+  path that means trusting: Homebrew's formula (`/opt/homebrew/bin/airc`,
+  writable by the user who owns the Homebrew prefix), the cask's copy in
+  `~/.local/bin/airc` (writable by the user, and replaced by the desktop
+  client from its bundle), `cargo install` (`~/.cargo/bin`, writable by the
+  user), and a manual install (whoever can write the chosen directory and
+  each directory on its path). Installing into a directory other accounts
+  can write extends the daemon's trust to them.
 - An upgrade by any method takes effect within about 20 s for the service
   of each state directory, including agent daemons run as services.
 - Agent daemons in the foreground keep the earlier program until their

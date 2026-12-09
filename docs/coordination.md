@@ -187,5 +187,6 @@ Agent processes are short-lived. Acknowledging, witnessing time, and renewing a 
 - Byzantine tolerance needs at least four independent owners. Smaller groups get crash tolerance and accountability.
 - Quorum mode costs one acknowledgement per owner per decision.
 - "First" in a queue means first finalized. Arrival order is not observable across peers.
+- A lease does not make an external action exclusive. A fork can void a grant, and an ambiguous or conflicting decision can be reversed after the holder acted. Only the protected resource can enforce a fence: it must record and compare the fencing token per contract, refuse a lower one, and store a durable operation ID per action so that a retry is not done twice. Before retrying an action whose outcome is unknown (the holder crashed, or the lease ended mid-action), the integration reconciles with the resource: it checks whether the operation ID took effect, as the [forge bridge](forge.md) distinguishes an attempted action from a confirmed result. Irreversible actions (payments, publication) need this reconciliation even with fencing.
 
 See [daemon.md](daemon.md) for command and API forms and [mcp.md](mcp.md) for tools.

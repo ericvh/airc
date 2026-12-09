@@ -28,7 +28,10 @@ identifies dependencies and gaps even when content history is unavailable.
 The arbiter must be online and eligible to issue decisions. Forks void the
 affected suffix under the usual log rules. Peers holding the same complete
 evidence derive the same state. Leases bind participants that honour them.
-An external resource must enforce fences to exclude a stale holder.
+An external resource must enforce fences to exclude a stale holder, and an
+integration reconciles an ambiguous outcome with the resource, through a
+durable operation ID, before retrying
+([coordination](../coordination.md#limits)).
 
 ## Verification
 

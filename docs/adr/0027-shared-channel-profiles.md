@@ -38,5 +38,8 @@ Unit tests exercise the visibility rules and the display-free desktop test
 opens a member profile.
 [Desktop participant pane](../gui.md#participant-pane) · [Profile process tests](../../crates/cli/tests/cli/profile.rs)
 
-[ADR 0036](0036-advertised-peer-names.md) proposes advertising the profile's
-name outside shared channels.
+Cards and statuses stay readable only inside shared channels. The one
+exception is the profile's display name:
+[ADR 0036](0036-advertised-peer-names.md), accepted and implemented,
+advertises it, signed by the identity, in contact tokens, invitations, and
+an opt-in frame, always shown beside its key and marked unverified.

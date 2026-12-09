@@ -58,7 +58,10 @@ The name obeys the card display name rules: not empty, at most 64 bytes,
 and no characters for which `airc_proto::text::acts` (re-exported as
 `airc_api::text::acts`) is true. The revision is the profile card's
 revision. A receiver keeps the highest revision per identity and ignores a
-lower one. A signed name carries no time, which would tell its receiver
+lower one. Freshness is per identity across endpoints: the cache holds an
+entry per endpoint, and an endpoint whose identity has a later revision at
+another endpoint shows that later name, so a rename seen at one endpoint
+relabels the others. A signed name carries no time, which would tell its receiver
 when the daemon last started.
 
 The signature covers the canonical encoding of the identity, name,

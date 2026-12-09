@@ -22,6 +22,7 @@ values. An admin grants the role. Genesis sets no operator count limit.
 | Sub-channels | Create, rename, describe, archive, and reopen |
 | Leases | Release another member's lease. Withdrawing another member's pending arbiter request requires an admin |
 | Mailbox | Enabling or disabling a mailbox requires an admin |
+| Retraction | When the [channel policy](0035-edit-and-retract-messages.md#channel-policy) permits it, retract the chat content of `Reader` and `Writer` members and their helpers. Admins' entries and permanent seats stay protected. The retraction entry stays in the log |
 
 Keep grants of elevated roles and full history with admins. A helper
 can hold at most `Writer`. Check the target role against both cited
@@ -32,8 +33,11 @@ and void concurrent grants by the removed author.
 
 Operators can repair wraps or produce a fresh epoch while admins are
 offline. Their grants assert KEM keys subject to [member confirmation](0019-confirm-member-kem-keys.md).
-An operator can remove ordinary members. The append-only log has no
-message redaction, a reader role controls writing, removals target keys
+An operator can remove ordinary members. The append-only log keeps every
+entry: an operator retraction under [ADR 0035](0035-edit-and-retract-messages.md),
+where the channel policy permits it, makes honest replicas discard the
+content of an eligible member's chat entry while the retraction itself
+stays as evidence. A reader role controls writing, removals target keys
 and do not ban owners, and a channel's genesis name is fixed.
 
 ## Verification

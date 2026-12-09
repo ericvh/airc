@@ -39,11 +39,20 @@ Journal 24 migrates SQLite versions 17–23 and adds first-policy approval
 locks in replica checkpoint version 7. Readers preserve the migration
 pins and vote locks in version 6. Older pre-release journals predate the
 supported migration baseline and are refused.
-Keys upgrade to version 2, state to 3, and desktop settings through 6.
-Sub-identity, profile, and daemon settings files still use their initial
-formats. Envelope 18 adds [in-place demotion](0030-in-place-role-demotion.md).
-Other entries use envelope 17. Readers keep support for version 15 history
-and version 16 forwards. The sync notice reaches builds that understand it.
+When this decision was accepted (2026-12-07), keys upgraded to version 2,
+state to 3, and desktop settings through 6; sub-identity, profile, and
+daemon settings files used their initial formats; envelope 18 added
+[in-place demotion](0030-in-place-role-demotion.md) and other entries used
+envelope 17. That paragraph is a snapshot. The formats have moved on since,
+each with its upgrade step, and their owners record the versions read and
+written. On 2026-12-09: `keys.json` 3 (`crates/keys`), `state.json` 5,
+`signing.json` 1 ([ADR 0037](0037-resume-signing-after-restoring-state.md)),
+`daemon.yaml` 2 and `gui.yaml` 9 ([daemon](../daemon.md#state-directory),
+[desktop](../gui.md#versions-of-guiyaml)), journal 30 and replica checkpoint
+13 ([store](../../crates/store/AGENTS.md)), envelope 21 and sync 10
+([protocol](../protocol.md)), and the mailbox's `peer-auth.key` 1 and
+`mailbox-status.json` 1 ([mailbox](../mailbox.md)). Readers keep support for
+version 15 history and version 16 forwards. The sync notice reaches builds that understand it.
 Older peers need the release channel to learn to upgrade.
 A connected endpoint learns the sender's release number, independently of
 name and discovery settings. Builds before the 2026-12-09 amendment still

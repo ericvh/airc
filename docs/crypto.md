@@ -252,4 +252,11 @@ Envelope headers (channel, author, position, references, timestamp, hop claim, r
 - If the granting node stops between a grant and the deliveries that follow it, the new member lacks the remaining earlier keys until it writes a key request (`airc channel request-keys`). Nodes do not detect this case by themselves.
 - Sealed body lengths reveal the 256-byte bucket plus the suite's authentication overhead. Envelope headers and ACL key updates still expose their sizes.
 - A reader that holds a key can disclose what it decrypts.
+- After a KEM secret key is compromised, the exposure is scoped by that key:
+  the channels whose members or observers list it, the epochs wrapped to it
+  (every epoch of a permanent observer's tenure), and the wraps and
+  ciphertext the attacker holds or can obtain from any replica or mailbox.
+  Restoring confidentiality for later entries (a new KEM key, a rekey that
+  excludes the old one, or a migration to a successor) is separate from that
+  exposure, which no rekey, migration, or retraction can recall.
 - MLS is not used: it requires a total order on commits, which a serverless group lacks.
