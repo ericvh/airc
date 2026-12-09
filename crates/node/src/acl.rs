@@ -243,19 +243,8 @@ impl Resolution {
             .symmetric_difference(&earlier.valid)
             .cloned()
             .collect();
-        let mut identities = BTreeSet::new();
-        for (key, cutoffs) in self.cutoffs.iter().chain(&earlier.cutoffs) {
-            if self.cutoffs.get(key) != Some(cutoffs) || earlier.cutoffs.get(key) != Some(cutoffs) {
-                identities.insert(key.clone());
-            }
-        }
-        for (key, cutoffs) in self.role_cutoffs.iter().chain(&earlier.role_cutoffs) {
-            if self.role_cutoffs.get(key) != Some(cutoffs)
-                || earlier.role_cutoffs.get(key) != Some(cutoffs)
-            {
-                identities.insert(key.clone());
-            }
-        }
+        let mut identities = differing_keys(&self.cutoffs, &earlier.cutoffs);
+        identities.extend(differing_keys(&self.role_cutoffs, &earlier.role_cutoffs));
         (operations, identities)
     }
 
@@ -383,6 +372,19 @@ impl Resolution {
             }
         })
     }
+}
+
+/// The keys whose values differ between `a` and `b`, or that only one of
+/// them has.
+fn differing_keys<V: PartialEq>(
+    a: &BTreeMap<PublicKey, V>,
+    b: &BTreeMap<PublicKey, V>,
+) -> BTreeSet<PublicKey> {
+    a.iter()
+        .chain(b)
+        .filter(|&(key, value)| a.get(key) != Some(value) || b.get(key) != Some(value))
+        .map(|(key, _)| key.clone())
+        .collect()
 }
 
 /// Whether an entry at `seq` is voided by one of `cutoffs`. A cutoff does not

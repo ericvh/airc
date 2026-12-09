@@ -6,7 +6,7 @@ use airc_crypto::{Entropy, KemPublicKey, PublicKey, Registry};
 use airc_net::{Datagram, PeerId};
 use airc_proto::{
     AclOp, Body, ChannelId, Content, Envelope, Genesis, IdemKey, JoinRequest, MsgId, Observer,
-    ParticipantKind, Signed, TransportBinding, TransportKind, Wire, limits,
+    ParticipantKind, Signed, TransportKind, Wire, limits,
 };
 
 use authoring::DraftKind;
@@ -192,14 +192,10 @@ pub struct Node {
     /// Entries of discarded replicas, removed since the last checkpoint
     /// was written.
     removed_rows: BTreeSet<MsgId>,
-    /// Transport bindings whose signature verified, by their exact bytes,
-    /// least recently received dropped first. A peer sends its bindings
-    /// with every sync frame.
-    opened_bindings: hashlink::LruCache<Signed<TransportBinding>, TransportBinding>,
+    /// Transport bindings whose signature verified. A peer sends its
+    /// bindings with every sync frame.
+    opened_bindings: sync::OpenedBindings,
 }
-
-/// Verified transport bindings [`Node`] keeps.
-const OPENED_BINDINGS: usize = 256;
 
 impl Node {
     /// Node reachable at `peer` over `transport`. `entropy` supplies channel
@@ -250,7 +246,7 @@ impl Node {
             throttled: 0,
             renewing: BTreeSet::new(),
             removed_rows: BTreeSet::new(),
-            opened_bindings: hashlink::LruCache::new(OPENED_BINDINGS),
+            opened_bindings: sync::OpenedBindings::default(),
         }
     }
 

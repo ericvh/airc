@@ -267,7 +267,8 @@ Recorded on 2026-12-09:
   member retracting are refused; a keyless mailbox discards the body; a
   notice waits in the journal while the direct channel cannot be opened,
   survives a checkpoint, and is sent once it can; a fork proof between two
-  headers without bodies is accepted; a retraction voided by a concurrent
+  headers without bodies is accepted (now in
+  `crates/node/tests/sim/bare_headers.rs`); a retraction voided by a concurrent
   removal gives the discarded body back on every peer; a hidden retraction
   is reported among a read's changes, and so is a retraction of a
   sub-channel message in that sub-channel's read; edits a mailbox still
