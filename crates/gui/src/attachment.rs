@@ -1,12 +1,11 @@
 //! Staging and sending one image from a composer draft.
 
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
 use airc_api::api::Request;
-use airc_proto::limits::{MAX_BLOB_BYTES, MAX_LABEL_BYTES};
+use airc_api::attachment::{self, ReadError};
+use airc_api::limits::{MAX_BLOB_BYTES, MAX_LABEL_BYTES};
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
 use crate::daemon::Stream;
@@ -56,16 +55,16 @@ pub(crate) struct Upload {
 
 impl Upload {
     pub fn request(self) -> Request {
-        Request::MessageAttach {
+        attachment::Attachment {
             channel: self.destination.stream.channel,
             sub: self.destination.stream.sub,
             reply_to: self.destination.reply_to,
             text: self.text,
-            data: hex::encode(&self.image.bytes),
             media_type: Some(self.image.media_type.into()),
             name: Some(self.image.name.clone()),
             idem: Some(self.idem),
         }
+        .request(&self.image.bytes)
     }
 }
 
@@ -76,16 +75,12 @@ pub(crate) fn read(path: &Path) -> Result<Staged, String> {
     if !metadata.is_file() {
         return Err("Choose an image file.".into());
     }
-    let mut bytes = Vec::new();
-    File::open(path)
-        .and_then(|file| file.take(MAX_BLOB_BYTES as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|error| format!("Could not read the image: {error}"))?;
-    if bytes.len() > MAX_BLOB_BYTES {
-        return Err(format!(
-            "Choose an image up to {} MiB.",
-            MAX_BLOB_BYTES / 1_048_576
-        ));
-    }
+    let bytes = attachment::read(path).map_err(|error| match error {
+        ReadError::TooLarge { .. } => {
+            format!("Choose an image up to {} MiB.", MAX_BLOB_BYTES / 1_048_576)
+        }
+        ReadError::Io(error) => format!("Could not read the image: {error}"),
+    })?;
     let format = imaging::readable_format(&bytes)
         .ok_or("Choose a PNG, JPEG, GIF, WebP, BMP, ICO, or TIFF image.")?;
     let Some(decoded) = imaging::decode_full(&bytes) else {

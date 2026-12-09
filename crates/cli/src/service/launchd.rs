@@ -488,7 +488,9 @@ impl Service {
             .or_else(|| registered.then(|| self.agent.clone()))
             .or_else(|| self.session.is_file().then(|| self.session.clone()));
         let pid = job.as_ref().and_then(|job| job.pid);
-        let recorded = plist.as_deref().and_then(recorded_options);
+        let definition = plist.as_deref().and_then(recorded_definition);
+        let program = definition.as_ref().map(|(program, _)| program.clone());
+        let recorded = definition.and_then(|(_, options)| options);
         let network = recorded.as_ref().map(|options| self.network(options));
         Ok(json!({
             "label": self.label,
@@ -500,6 +502,7 @@ impl Service {
             "last_exit": job.as_ref().and_then(|job| job.last_exit),
             "plist": plist.map(|path| path.to_string_lossy().into_owned()),
             "log": self.log.to_string_lossy(),
+            "program": program,
             "run_options": recorded.as_ref().map(DaemonRunArgs::fields),
             "network": network.flatten(),
         }))
@@ -565,19 +568,27 @@ impl Service {
 /// The `daemon run` options of the definition at `path`, read back from its
 /// program arguments with the command-line grammar. `None` when the file
 /// cannot be read or does not run `airc daemon run`.
-fn recorded_options(path: &Path) -> Option<DaemonRunArgs> {
+/// The program a definition runs, and its `daemon run` options when it
+/// runs `daemon run`.
+fn recorded_definition(path: &Path) -> Option<(String, Option<DaemonRunArgs>)> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct Recorded {
         program_arguments: Vec<String>,
     }
     let recorded: Recorded = plist::from_file(path).ok()?;
-    let cli =
-        <crate::args::Cli as clap::Parser>::try_parse_from(recorded.program_arguments).ok()?;
-    match cli.command {
-        crate::args::Command::Daemon(crate::args::DaemonCommand::Run(options)) => Some(options),
-        _ => None,
-    }
+    let program = recorded.program_arguments.first()?.clone();
+    let options =
+        match <crate::args::Cli as clap::Parser>::try_parse_from(recorded.program_arguments)
+            .ok()
+            .map(|cli| cli.command)
+        {
+            Some(crate::args::Command::Daemon(crate::args::DaemonCommand::Run(options))) => {
+                Some(options)
+            }
+            _ => None,
+        };
+    Some((program, options))
 }
 
 /// The options of `daemon run` as arguments.

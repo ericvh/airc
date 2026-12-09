@@ -7,7 +7,7 @@ use egui::Context;
 use serde::Deserialize;
 
 use super::command::{explicit, invoke, perform, prepare};
-use super::network::Overrides;
+use super::network::{Overrides, RunOptions};
 use super::{DaemonPane, SERVICE};
 
 /// The service of a state directory as `airc service info` reports it.
@@ -19,42 +19,22 @@ pub(super) struct Service {
     pub(super) last_exit: Option<i32>,
     pub(super) plist: Option<PathBuf>,
     pub(super) log: Option<PathBuf>,
+    /// The program the definition runs.
+    #[serde(default)]
+    pub(super) program: Option<String>,
+    /// The `daemon run` options the definition records.
+    #[serde(default)]
+    pub(super) run_options: Option<RunOptions>,
 }
 
 impl Service {
-    pub(super) fn arguments(&self) -> Vec<String> {
-        self.plist
-            .as_deref()
-            .and_then(|path| std::fs::read(path).ok())
-            .map(|bytes| arguments(&bytes))
-            .unwrap_or_default()
-    }
-
     /// Whether the definition names a program that no longer exists, as
     /// after the application was moved.
     pub(super) fn stale(&self) -> bool {
-        self.arguments()
-            .first()
+        self.program
+            .as_deref()
             .is_some_and(|program| !Path::new(program).is_file())
     }
-}
-
-/// The arguments a launchd definition runs, the program first. Empty when
-/// `plist` is not a property list or its `ProgramArguments` is not an array
-/// of strings.
-pub(super) fn arguments(plist: &[u8]) -> Vec<String> {
-    plist::from_bytes::<plist::Value>(plist)
-        .ok()
-        .and_then(plist::Value::into_dictionary)
-        .and_then(|mut definition| definition.remove("ProgramArguments"))
-        .and_then(plist::Value::into_array)
-        .and_then(|arguments| {
-            arguments
-                .into_iter()
-                .map(plist::Value::into_string)
-                .collect::<Option<Vec<_>>>()
-        })
-        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -202,7 +182,7 @@ impl DaemonPane {
                 .service
                 .as_ref()
                 .filter(|service| service.registered)
-                .map(|service| Overrides::of(&service.arguments()))
+                .map(|service| Overrides::of(&service.run_options.clone().unwrap_or_default()))
                 .unwrap_or_default();
             self.service = outcome.service;
             self.tool = Some(outcome.tool);
@@ -248,37 +228,26 @@ mod tests {
     }
 
     #[test]
-    pub(super) fn a_definition_names_its_arguments_and_a_moved_one_is_stale() {
-        let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-            <plist version=\"1.0\"><dict><key>Label</key><string>airc.daemon.0</string>\
-            <key>ProgramArguments</key><array><string>/Apps/a &amp; &quot;b&quot;/airc</string>\
-            <string>--state-dir</string><string>/s</string><string>daemon</string>\
-            <string>run</string><string>--no-relay</string></array>\
-            <key>StandardErrorPath</key><string>/s/daemon.log</string></dict></plist>";
-        assert_eq!(
-            arguments(plist.as_bytes()),
-            [
-                "/Apps/a & \"b\"/airc",
-                "--state-dir",
-                "/s",
-                "daemon",
-                "run",
-                "--no-relay"
-            ]
-        );
-        assert!(arguments(b"<plist version=\"1.0\"><dict/></plist>").is_empty());
-        assert!(arguments(b"<dict><key>ProgramArguments</key>").is_empty());
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("service.plist");
-        std::fs::write(&path, plist).unwrap();
-        let service = Service {
-            plist: Some(path),
-            ..Service::default()
-        };
+    fn a_definition_whose_program_is_gone_is_stale() {
+        let answer = serde_json::json!({
+            "registered": true, "running": false, "last_exit": null,
+            "plist": "/s/service.plist", "log": "/s/daemon.log",
+            "program": "/Apps/moved/airc",
+            "run_options": {"relay": [], "no_relay": true, "relay_only": false,
+                "require_hybrid": false, "share_known_peers": false,
+                "discover_lan": false, "dns_discovery": null, "loopback": false},
+        });
+        let service: Service = serde_json::from_value(answer).unwrap();
         assert!(service.stale());
         assert!(!Service::default().stale());
+        let current = std::env::current_exe().unwrap();
+        let present = Service {
+            program: Some(current.to_string_lossy().into_owned()),
+            ..Service::default()
+        };
+        assert!(!present.stale());
         assert_eq!(
-            Overrides::of(&service.arguments()).relays,
+            Overrides::of(&service.run_options.unwrap()).relays(),
             Some(airc_net::Relays::Disabled)
         );
     }

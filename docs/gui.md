@@ -673,7 +673,11 @@ across sections. Long lists and settings scroll inside the window.
   action is **Save**.
 - A setting that an option recorded in the service definition replaces is
   shown with the option's value, cannot be edited, and says that the
-  launch command sets it.
+  launch command sets it. The window reads the recorded options and the
+  definition's program from `airc service info` (`run_options`,
+  `program`) and applies them as `airc daemon run` does
+  (`airc_state::settings::Daemon::apply_relay_flags`); it does not read the
+  definition file.
 - After **Save only** while the daemon runs, and whenever the relays a
   service's daemon reports differ from those it would start with, the
   header reads **restart required** and **Network** shows **Restart now**.

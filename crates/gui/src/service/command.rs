@@ -253,6 +253,8 @@ mod tests {
                 last_exit: Some(78),
                 plist: Some("/a b/x.plist".into()),
                 log: Some("/l".into()),
+                program: None,
+                run_options: None,
             }
         );
         let failed = br#"{"error":{"code":"keys_locked","message":"the keys are protected","retryable":false},"ok":false}"#;

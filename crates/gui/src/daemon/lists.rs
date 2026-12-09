@@ -35,6 +35,28 @@ pub(crate) fn cards(client: &mut Client, channel: &str) -> Result<Vec<api::Card>
     list(client, &Request::CardList { channel }, "cards")
 }
 
+/// The latest card `identity` published in `channel`, if any. A daemon of
+/// the same API version that lacks `card_get` is read through its card
+/// list instead.
+pub(crate) fn card(
+    client: &mut Client,
+    channel: &str,
+    identity: &str,
+) -> Result<Option<api::Card>, Error> {
+    let request = Request::CardGet {
+        channel: channel.to_owned(),
+        identity: identity.to_owned(),
+    };
+    match client.call_as(&request) {
+        Ok(card) => Ok(Some(card)),
+        Err(Error::Api(error)) if error.code == "not_found" => Ok(None),
+        Err(error) if error.unknown_operation("card_get") => Ok(cards(client, channel)?
+            .into_iter()
+            .find(|card| card.identity == identity)),
+        Err(error) => Err(error),
+    }
+}
+
 /// The member statuses of `channel`.
 pub(crate) fn statuses(
     client: &mut Client,

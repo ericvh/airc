@@ -876,10 +876,7 @@ fn direct_cards(client: &mut Client, wanted: &[(String, String)]) -> Result<Vec<
     let mut found = Vec::new();
     let mut missing = std::collections::BTreeSet::new();
     for (channel, peer) in wanted {
-        match lists::cards(client, channel)?
-            .into_iter()
-            .find(|card| &card.identity == peer && named(card))
-        {
+        match lists::card(client, channel, peer)?.filter(named) {
             Some(card) => found.push(card),
             None => {
                 missing.insert(peer.as_str());
@@ -923,12 +920,7 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
             let found = channels
                 .iter()
                 .filter(|held| held.kind == "group")
-                .find_map(|held| {
-                    lists::cards(client, &held.channel)
-                        .ok()?
-                        .into_iter()
-                        .find(|card| card.identity == peer)
-                })
+                .find_map(|held| lists::card(client, &held.channel, &peer).ok().flatten())
                 // The picture of that card is held by the group channel
                 // and cannot be read through this one.
                 .map(|card| api::Card {

@@ -126,12 +126,9 @@ withdrawn) and split `airc-daemon` into `airc-state`, `airc-api`,
 no longer link iroh, SQLite, the credential store, or the node.
 [Findings, outcomes, and what remains](responsibility-review.md#implementation)
 
-1. Move the desktop onto the additions it does not use yet: `card_get`,
-   `vote_list`, the shared attachment reader and relay settings, and the
-   network settings `service info` reports.
-2. Move the desktop's client layer and SSH endpoint into `airc-api`.
-3. Make `Message.kind` and `Channel.kind` enums in the API.
-4. Decide on the proposed `person_get` request.
+1. Move the desktop's client layer and SSH endpoint into `airc-api`.
+2. Make `Message.kind` and `Channel.kind` enums in the API.
+3. Decide on the proposed `person_get` request.
 
 ### Updates
 

@@ -340,7 +340,6 @@ dependencies = [
  "mac-usernotifications",
  "muda",
  "notify-rust",
- "plist",
  "pollster",
  "pulldown-cmark",
  "rfd",

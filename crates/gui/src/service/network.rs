@@ -4,8 +4,9 @@
 
 use airc_api::api;
 use airc_net::Relays;
-use airc_state::settings::Daemon;
+use airc_state::settings::{Daemon, RelayFlags, is_relay_url};
 use egui::{RichText, ScrollArea, TextEdit, Ui};
+use serde::Deserialize;
 
 use crate::icons::Icon;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption};
@@ -80,9 +81,7 @@ impl Network {
                 if line.is_empty() {
                     continue;
                 }
-                let valid = url::Url::parse(line)
-                    .is_ok_and(|url| matches!(url.scheme(), "https" | "http") && url.has_host());
-                if !valid {
+                if !is_relay_url(line) {
                     return Some(format!("Line {} is not a relay URL.", index + 1));
                 }
             }
@@ -123,57 +122,64 @@ impl Network {
     }
 }
 
+/// The `daemon run` options a service definition records, as
+/// `airc service info` reports them in `run_options`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub(super) struct RunOptions {
+    pub relay: Vec<String>,
+    pub no_relay: bool,
+    pub relay_only: bool,
+    pub share_known_peers: bool,
+    pub discover_lan: bool,
+    pub dns_discovery: Option<String>,
+}
+
 /// Settings that the options recorded in the service definition take the
 /// place of, as `airc daemon run` applies them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Overrides {
-    pub relays: Option<Relays>,
-    pub direct: Option<bool>,
+    flags: RelayFlags,
     pub share_known_peers: bool,
     pub discover_lan: bool,
     pub dns_discovery: Option<String>,
 }
 
 impl Overrides {
-    /// The overrides of the arguments of a service definition.
-    pub fn of(arguments: &[String]) -> Self {
-        let mut overrides = Self::default();
-        let mut relays = Vec::new();
-        let mut no_relay = false;
-        let mut arguments = arguments.iter();
-        while let Some(argument) = arguments.next() {
-            let (flag, inline) = match argument.split_once('=') {
-                Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_owned())),
-                _ => (argument.as_str(), None),
-            };
-            let mut value = || inline.clone().or_else(|| arguments.next().cloned());
-            match flag {
-                "--relay" => relays.extend(value()),
-                "--no-relay" => no_relay = true,
-                "--relay-only" => overrides.direct = Some(false),
-                "--share-known-peers" => overrides.share_known_peers = true,
-                "--discover-lan" => overrides.discover_lan = true,
-                "--dns-discovery" => overrides.dns_discovery = value(),
-                _ => {}
-            }
+    /// The overrides of the options a service definition records.
+    pub fn of(options: &RunOptions) -> Self {
+        Self {
+            flags: RelayFlags {
+                relay: options.relay.clone(),
+                no_relay: options.no_relay,
+                relay_only: options.relay_only,
+            },
+            share_known_peers: options.share_known_peers,
+            discover_lan: options.discover_lan,
+            dns_discovery: options.dns_discovery.clone(),
         }
-        if no_relay {
-            overrides.relays = Some(Relays::Disabled);
-            overrides.direct = Some(true);
-        } else if !relays.is_empty() {
-            overrides.relays = Some(Relays::Custom(relays));
-        }
-        overrides
+    }
+
+    /// The relays the options set, if they set any.
+    pub fn relays(&self) -> Option<Relays> {
+        let mut probe = Daemon {
+            relays: Relays::Public,
+            ..Daemon::default()
+        };
+        probe.apply_relay_flags(self.flags.clone());
+        (self.flags.no_relay || !self.flags.relay.is_empty()).then_some(probe.relays)
+    }
+
+    /// Whether the options set direct paths on or off, if they set either.
+    pub fn direct(&self) -> Option<bool> {
+        let mut probe = Daemon::default();
+        probe.apply_relay_flags(self.flags.clone());
+        (self.flags.no_relay || self.flags.relay_only).then_some(probe.direct)
     }
 
     /// The settings a daemon started from the definition runs with.
     pub fn apply(&self, mut daemon: Daemon) -> Daemon {
-        if let Some(relays) = &self.relays {
-            daemon.relays = relays.clone();
-        }
-        if let Some(direct) = self.direct {
-            daemon.direct = direct;
-        }
+        daemon.apply_relay_flags(self.flags.clone());
         daemon.share_known_peers |= self.share_known_peers;
         daemon.discover_lan |= self.discover_lan;
         if self.dns_discovery.is_some() {
@@ -292,7 +298,7 @@ impl DaemonPane {
     fn routing(&mut self, ui: &mut Ui, problem: Option<&str>) {
         ui.spacing_mut().item_spacing.y = 8.0;
         widgets::heading(ui, "Routing");
-        let locked_relays = self.overrides.relays.clone();
+        let locked_relays = self.overrides.relays();
         ui.label(caption("Relays"))
             .on_hover_text("Relays carry traffic to peers that no direct path reaches.");
         if let Some(relays) = &locked_relays {
@@ -329,7 +335,7 @@ impl DaemonPane {
                     });
             }
         }
-        if let Some(direct) = self.overrides.direct {
+        if let Some(direct) = self.overrides.direct() {
             let mut shown = direct;
             ui.add_enabled_ui(false, |ui| {
                 widgets::toggle(ui, &mut shown, "Use direct paths")
@@ -657,40 +663,32 @@ mod tests {
 
     #[test]
     fn launch_options_take_the_place_of_settings_as_the_daemon_applies_them() {
-        let arguments = |list: &[&str]| -> Vec<String> {
-            list.iter().map(|argument| (*argument).to_owned()).collect()
-        };
+        assert_eq!(Overrides::of(&RunOptions::default()), Overrides::default());
+        assert_eq!(Overrides::default().relays(), None);
+        assert_eq!(Overrides::default().direct(), None);
+        let overrides = Overrides::of(&RunOptions {
+            relay: vec!["https://a".into(), "https://b".into()],
+            relay_only: true,
+            dns_discovery: Some("zone.example".into()),
+            discover_lan: true,
+            ..RunOptions::default()
+        });
         assert_eq!(
-            Overrides::of(&arguments(&[
-                "/bin/airc",
-                "--state-dir",
-                "/s",
-                "daemon",
-                "run"
-            ])),
-            Overrides::default()
-        );
-        let overrides = Overrides::of(&arguments(&[
-            "--relay",
-            "https://a",
-            "--relay=https://b",
-            "--relay-only",
-            "--dns-discovery",
-            "zone.example",
-            "--discover-lan",
-        ]));
-        assert_eq!(
-            overrides.relays,
+            overrides.relays(),
             Some(Relays::Custom(vec!["https://a".into(), "https://b".into()]))
         );
-        assert_eq!(overrides.direct, Some(false));
+        assert_eq!(overrides.direct(), Some(false));
         assert!(overrides.discover_lan && !overrides.share_known_peers);
         let applied = overrides.apply(Daemon::default());
         assert_eq!(applied.dns_discovery.as_deref(), Some("zone.example"));
         assert!(!applied.direct);
-        let none = Overrides::of(&arguments(&["--no-relay", "--relay", "https://a"]));
-        assert_eq!(none.relays, Some(Relays::Disabled));
-        assert_eq!(none.direct, Some(true));
+        let none = Overrides::of(&RunOptions {
+            no_relay: true,
+            ..RunOptions::default()
+        });
+        assert_eq!(none.relays(), Some(Relays::Disabled));
+        assert_eq!(none.direct(), Some(true));
+        assert_eq!(none.apply(Daemon::default()).relays, Relays::Disabled);
     }
 
     #[test]

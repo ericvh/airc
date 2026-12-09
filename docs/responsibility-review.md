@@ -62,12 +62,30 @@ only in tests.
 | `airc-cli` | Done: limits from `airc_api::limits`, the shared attachment reader. Not done, decided: `SuiteArg` and `KindArg` stay; API enums would not remove the CLI's dependence on `airc-crypto` (skill digest) or `airc-proto` (`BUILD_VERSION`, `AvatarFormat`). `skills/` stays the CLI's: it is already its own module, and the CLI performs the installation |
 | `airc-gui` | Done: `finder.rs` (was `discovery.rs`), `mention.rs`, `imaging.rs`, `panels/sidebar.rs`, `person/model.rs`, `profile/form.rs`, `timeline/chronology.rs`, `app/writes.rs`, `app/compose.rs`, `message/layout.rs`; one language name; tables read `egui::Align` from `markdown.rs`; `LineNumbers::for_file` |
 
+### Desktop adoption
+
+Done on 2026-12-09, after the commit of the split:
+
+- Card lookups use `card_get` (`daemon/lists.rs` `card`, falling back to
+  `card_list` for a daemon of the same API version without the
+  operation).
+- Staged images are read with `airc_api::attachment::read` and sent with
+  `Attachment::request`; limits come from `airc_api::limits`.
+- The network form checks relay URLs with `settings::is_relay_url`; the
+  options of a service definition apply through
+  `Daemon::apply_relay_flags`. The window reads `program` and
+  `run_options` from `airc service info`, which now also reports
+  `program`, and no longer reads the definition file; `airc-gui` dropped
+  its `plist` dependency.
+- Not adopted: `vote_list`, because the leases panel shows every quorum,
+  votes and leases alike; `airc_api::presentation`, which the desktop has
+  no use for; `airc_state::Error::code`, likewise. The desktop's parser
+  gave `--no-relay` precedence over `--relay-only` for direct paths and the
+  daemon the reverse; the command grammar refuses the two together, so no
+  definition held both.
+
 ### Remaining
 
-The desktop was being edited by another session at the end of this work,
-so these desktop changes are left for later:
-
-- Adopt `card_get` (instead of searching channels for a card), `vote_list`, `airc_api::attachment` and `limits`, `airc_api::presentation`, `settings::is_relay_url` and `Daemon::apply_relay_flags` (instead of `service/network.rs` `problem` and `Overrides::of`), and the `network` field of `service info` (instead of reading the launchd definition).
 - Move the desktop's blocking client layer and SSH endpoint (`daemon.rs` `Endpoint`, `ssh.rs`, `daemon/lists.rs`) into `airc-api`, and generate the SSH discovery script from `Paths`.
 - One identity shortening (`theme::short`, `output::short`) and one relative-time formatter in `airc-api`; `identifiers.rs` to recognize tokens through `airc_api::text`.
 - `Message.kind` and `Channel.kind` as enums in the API, serialized as the same strings, with the desktop's and the CLI's comparisons.

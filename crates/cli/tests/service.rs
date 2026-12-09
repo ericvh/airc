@@ -187,6 +187,7 @@ mod launchd {
                 "last_exit": null,
                 "plist": null,
                 "log": log,
+                "program": null,
                 "run_options": null,
                 "network": null,
             })
@@ -230,6 +231,8 @@ mod launchd {
         }
         assert!(!definition.contains("--passphrase-file"));
         let info = service.json(&["service", "info"]);
+        let program = info["program"].as_str().unwrap();
+        assert!(std::path::Path::new(program).is_file(), "{program}");
         assert_eq!(
             info["run_options"],
             serde_json::json!({
