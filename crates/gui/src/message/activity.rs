@@ -412,7 +412,7 @@ mod tests {
         let (hover, _) = render(vec![Event::PointerMoved(point)]);
         assert!(date_visible(&hover));
         assert!(border_visible(&hover));
-        assert!(hover.shapes.iter().any(|shape| matches!(&shape.shape, Shape::Path(path) if path.points.len() == 3 && path.points.iter().all(|point| point.x > 280.0))));
+        assert!(hover.shapes.iter().any(|shape| matches!(&shape.shape, Shape::Path(path) if path.points.len() >= 3 && path.points.iter().all(|point| point.x > 280.0))));
 
         let press = |pressed| Event::PointerButton {
             pos: point,

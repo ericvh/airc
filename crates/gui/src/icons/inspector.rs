@@ -1,0 +1,702 @@
+//! Glyph inspector: renders every [`Icon`] to a PNG contact sheet with the
+//! same painter and tessellator the application uses.
+//!
+//! ```sh
+//! cargo test -p airc-gui --lib glyph_inspector -- --ignored --nocapture
+//! ```
+//!
+//! `AIRC_GLYPHS` names the output file (default `airc-glyphs.png` in the
+//! temporary directory). `AIRC_GLYPHS_FILTER` keeps only glyphs whose name
+//! contains the given text.
+//!
+//! The sheet has two parts. The glyph grid shows each glyph at 72 points
+//! over its 24-unit design grid, then at an inline (13), toolbar (17), and
+//! rail (21) size. The context part lays glyphs out with the application's
+//! theme, fonts, and widgets: the rail, sidebar rows, a header toolbar,
+//! message actions with one control hovered, the composer, a menu, and a
+//! caption line.
+
+use egui::{
+    Align, Align2, Color32, Context, FontId, Id, Layout, Painter, Pos2, RawInput, Rect, Stroke,
+    StrokeKind, Ui, UiBuilder, Vec2,
+    epaint::{ClippedShape, ImageData, Primitive, TextureId},
+    pos2, vec2,
+};
+
+use super::{FormatIcon, Icon};
+use crate::theme::{
+    ACCENT, ACTIONS, ACTIONS_BORDER, BACKGROUND, BORDER, MUTED, PLACEHOLDER, RAIL, SELECTED,
+    SIDEBAR, SURFACE, TEXT, TOOLBAR,
+};
+
+/// Every glyph the inspector draws, in sheet order.
+const ALL: &[Icon] = &[
+    Icon::Brand,
+    Icon::Home,
+    Icon::Direct,
+    Icon::Unread,
+    Icon::Bookmark,
+    Icon::Compose,
+    Icon::Join,
+    Icon::Person,
+    Icon::Search,
+    Icon::FindInList,
+    Icon::Plus,
+    Icon::Channel,
+    Icon::Branch,
+    Icon::Lock,
+    Icon::Details,
+    Icon::More,
+    Icon::MoreVertical,
+    Icon::Close,
+    Icon::Reply,
+    Icon::Forward,
+    Icon::React,
+    Icon::Copy,
+    Icon::Expand,
+    Icon::Check,
+    Icon::ChevronRight,
+    Icon::Disclosure(false),
+    Icon::Disclosure(true),
+    Icon::Send,
+    Icon::Attach,
+    Icon::Formatting(FormatIcon::Bold),
+    Icon::Formatting(FormatIcon::Italic),
+    Icon::Formatting(FormatIcon::Underline),
+    Icon::Formatting(FormatIcon::Strike),
+    Icon::Formatting(FormatIcon::Heading),
+    Icon::Formatting(FormatIcon::Link),
+    Icon::Formatting(FormatIcon::Ordered),
+    Icon::Formatting(FormatIcon::Bulleted),
+    Icon::Formatting(FormatIcon::Quote),
+    Icon::Formatting(FormatIcon::Code),
+    Icon::Formatting(FormatIcon::CodeBlock),
+];
+
+/// The sheet label of a glyph. The match is exhaustive, so a new variant
+/// fails to compile here until it is named; add it to [`ALL`] as well.
+fn name(icon: Icon) -> &'static str {
+    match icon {
+        Icon::Brand => "Brand",
+        Icon::Home => "Home",
+        Icon::Direct => "Direct",
+        Icon::Unread => "Unread",
+        Icon::Bookmark => "Bookmark",
+        Icon::Compose => "Compose",
+        Icon::Join => "Join",
+        Icon::Person => "Person",
+        Icon::Search => "Search",
+        Icon::FindInList => "FindInList",
+        Icon::Plus => "Plus",
+        Icon::Channel => "Channel",
+        Icon::Branch => "Branch",
+        Icon::Lock => "Lock",
+        Icon::Details => "Details",
+        Icon::More => "More",
+        Icon::MoreVertical => "MoreVertical",
+        Icon::Close => "Close",
+        Icon::Reply => "Reply",
+        Icon::Forward => "Forward",
+        Icon::React => "React",
+        Icon::Copy => "Copy",
+        Icon::Expand => "Expand",
+        Icon::Check => "Check",
+        Icon::ChevronRight => "ChevronRight",
+        Icon::Disclosure(false) => "Disclosure(closed)",
+        Icon::Disclosure(true) => "Disclosure(open)",
+        Icon::Send => "Send",
+        Icon::Attach => "Attach",
+        Icon::Formatting(kind) => match kind {
+            FormatIcon::Bold => "Bold",
+            FormatIcon::Italic => "Italic",
+            FormatIcon::Underline => "Underline",
+            FormatIcon::Strike => "Strike",
+            FormatIcon::Heading => "Heading",
+            FormatIcon::Link => "Link",
+            FormatIcon::Ordered => "Ordered",
+            FormatIcon::Bulleted => "Bulleted",
+            FormatIcon::Quote => "Quote",
+            FormatIcon::Code => "Code",
+            FormatIcon::CodeBlock => "CodeBlock",
+        },
+    }
+}
+
+const PIXELS_PER_POINT: f32 = 2.0;
+const CELL: Vec2 = vec2(132.0, 150.0);
+const COLUMNS: usize = 6;
+const LARGE: f32 = 72.0;
+/// Height of the context part of the sheet.
+const CONTEXT: f32 = 360.0;
+/// The message action that the simulated pointer rests on.
+const HOVERED_ACTION: usize = 1;
+
+#[test]
+#[ignore = "writes a PNG for visual inspection"]
+fn glyph_inspector() {
+    let filter = std::env::var("AIRC_GLYPHS_FILTER").unwrap_or_default();
+    let icons: Vec<Icon> = ALL
+        .iter()
+        .copied()
+        .filter(|&icon| name(icon).contains(&filter))
+        .collect();
+    assert!(!icons.is_empty(), "no glyph name contains {filter:?}");
+    let rows = icons.len().div_ceil(COLUMNS);
+    let grid_height = CELL.y * rows as f32;
+    let size = vec2(CELL.x * COLUMNS as f32, grid_height + CONTEXT);
+    let context = Rect::from_min_size(pos2(0.0, grid_height), vec2(size.x, CONTEXT));
+    let pointer = actions_origin(context) + vec2(32.0 * HOVERED_ACTION as f32 + 15.0, 14.0);
+    let sheet = render(size, Some(pointer), |ui| {
+        let painter = ui.painter();
+        painter.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, BACKGROUND);
+        for (index, &icon) in icons.iter().enumerate() {
+            let min = pos2(
+                (index % COLUMNS) as f32 * CELL.x,
+                (index / COLUMNS) as f32 * CELL.y,
+            );
+            cell(painter, Rect::from_min_size(min, CELL), icon);
+        }
+        in_context(ui, context);
+    });
+    let path = std::env::var_os("AIRC_GLYPHS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("airc-glyphs.png"));
+    sheet.save(&path).expect("write the glyph sheet");
+    println!("glyph sheet: {}", path.display());
+}
+
+/// Every glyph stays inside its square at the size it is painted, so it
+/// cannot bleed into a neighbouring control.
+#[test]
+fn glyphs_stay_inside_their_square() {
+    let size = 24.0;
+    for &icon in ALL {
+        let center = pos2(20.0, 20.0);
+        let (ctx, shapes, _) = run(vec2(40.0, 40.0), None, |ui| {
+            icon.paint(ui.painter(), center, size, Color32::WHITE);
+        });
+        let mut bounds = Rect::NOTHING;
+        for primitive in ctx.tessellate(shapes, PIXELS_PER_POINT) {
+            if let Primitive::Mesh(mesh) = primitive.primitive {
+                for vertex in mesh.vertices.iter().filter(|v| v.color.a() > 0) {
+                    bounds.extend_with(vertex.pos);
+                }
+            }
+        }
+        assert!(bounds.is_positive(), "{} paints nothing", name(icon));
+        // One point of slack covers the anti-aliasing feather.
+        let square = Rect::from_center_size(center, vec2(size, size)).expand(1.0);
+        assert!(
+            square.contains_rect(bounds),
+            "{} paints {bounds:?} outside {square:?}",
+            name(icon)
+        );
+    }
+}
+
+fn cell(painter: &Painter, rect: Rect, icon: Icon) {
+    let inner = rect.shrink(6.0);
+    painter.rect_filled(inner, 6.0, RAIL);
+
+    // The 24-unit design grid behind the large glyph.
+    let grid = Rect::from_center_size(
+        pos2(inner.center().x, inner.top() + 8.0 + LARGE / 2.0),
+        vec2(LARGE, LARGE),
+    );
+    let unit = LARGE / 24.0;
+    for step in 0..=24 {
+        let offset = step as f32 * unit;
+        let color = if step % 12 == 0 {
+            BORDER
+        } else if step % 4 == 0 {
+            BORDER.gamma_multiply(0.6)
+        } else {
+            BORDER.gamma_multiply(0.25)
+        };
+        let stroke = Stroke::new(0.5, color);
+        let x = grid.left() + offset;
+        let y = grid.top() + offset;
+        painter.line_segment([pos2(x, grid.top()), pos2(x, grid.bottom())], stroke);
+        painter.line_segment([pos2(grid.left(), y), pos2(grid.right(), y)], stroke);
+    }
+    icon.paint(painter, grid.center(), LARGE, TEXT);
+
+    // Sizes the application paints: an inline mark (13), a toolbar control
+    // (17), and a rail destination (21).
+    let row = grid.bottom() + 20.0;
+    let at = |dx: f32| pos2(inner.center().x + dx, row);
+    icon.paint(painter, at(-38.0), 13.0, ACCENT);
+    let toolbar = Rect::from_center_size(at(-6.0), vec2(30.0, 28.0));
+    painter.rect_filled(toolbar, 6.0, TOOLBAR);
+    icon.paint(painter, toolbar.center(), 17.0, TEXT);
+    let rail = Rect::from_center_size(at(32.0), vec2(33.0, 30.0));
+    painter.rect_stroke(rail, 8.0, Stroke::new(0.5, BORDER), StrokeKind::Inside);
+    icon.paint(painter, rail.center(), 21.0, MUTED);
+
+    painter.text(
+        pos2(inner.center().x, inner.bottom() - 9.0),
+        Align2::CENTER_CENTER,
+        name(icon),
+        FontId::proportional(11.0),
+        MUTED,
+    );
+}
+
+/// Where the message action bar starts: over the top right of the message.
+fn actions_origin(context: Rect) -> Pos2 {
+    pos2(context.right() - 32.0 - 6.0 * 32.0, context.top() + 64.0)
+}
+
+/// Glyphs in the places the application uses them, built from its widgets.
+fn in_context(ui: &mut Ui, context: Rect) {
+    let area = context.shrink(12.0);
+    ui.painter().rect_filled(area, 8.0, RAIL);
+
+    // The rail: destinations with a selection and badges.
+    let rail = Rect::from_min_size(area.min, vec2(64.0, area.height()));
+    place(
+        ui,
+        rail.shrink2(vec2(6.0, 10.0)),
+        Layout::top_down(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for (index, (icon, label, badge)) in [
+                (Icon::Home, "Home", 0),
+                (Icon::Direct, "Direct", 3),
+                (Icon::Unread, "Unread", 12),
+                (Icon::Bookmark, "Later", 0),
+                (Icon::Person, "You", 0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                icon.destination(
+                    ui,
+                    Id::unique(("rail", index)),
+                    label,
+                    index == 0,
+                    badge,
+                    54.0,
+                );
+            }
+        },
+    );
+
+    // The sidebar: conversation rows as `panels` paints them.
+    let sidebar = Rect::from_min_size(rail.right_top(), vec2(250.0, area.height()));
+    ui.painter().rect_filled(sidebar, 0.0, SIDEBAR);
+    let mut row = Rect::from_min_size(sidebar.min + vec2(8.0, 12.0), vec2(234.0, 27.0));
+    for (icon, depth, title, active, unread) in [
+        (Icon::Channel, 0, "general", true, 0),
+        (Icon::Branch, 1, "release-notes", false, 4),
+        (Icon::Channel, 0, "design", false, 0),
+        (Icon::Lock, 0, "old-planning", false, 0),
+        (Icon::Direct, 0, "Ada, Grace", false, 1),
+    ] {
+        if active {
+            ui.painter().rect_filled(row, 6.0, SELECTED);
+        }
+        let color = if active || unread > 0 { TEXT } else { MUTED };
+        let x = row.left() + 10.0 + depth as f32 * 12.0;
+        icon.paint(ui.painter(), pos2(x + 7.0, row.center().y), 15.0, color);
+        ui.painter().text(
+            pos2(x + 23.0, row.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(13.0),
+            color,
+        );
+        if unread > 0 {
+            let at = pos2(row.right() - 16.0, row.center().y);
+            ui.painter()
+                .rect_filled(Rect::from_center_size(at, vec2(24.0, 17.0)), 8.0, SELECTED);
+            ui.painter().text(
+                at,
+                Align2::CENTER_CENTER,
+                unread.to_string(),
+                FontId::proportional(11.0),
+                ACCENT,
+            );
+        }
+        row = row.translate(vec2(0.0, 29.0));
+    }
+    // A menu: glyphs beside their labels.
+    let menu = Rect::from_min_size(
+        pos2(sidebar.left() + 12.0, row.top() + 14.0),
+        vec2(190.0, 0.0),
+    );
+    place(
+        ui,
+        menu.with_max_y(area.bottom() - 10.0),
+        Layout::top_down(Align::Min),
+        |ui| {
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                ui.set_width(170.0);
+                for (icon, label) in [
+                    (Icon::Reply, "Reply in thread"),
+                    (Icon::Forward, "Forward"),
+                    (Icon::Copy, "Copy link"),
+                ] {
+                    menu_row(ui, icon, label);
+                }
+            });
+        },
+    );
+
+    // The conversation: header toolbar, a message with its actions, composer.
+    let main = Rect::from_min_max(sidebar.right_top(), area.max);
+    let header = Rect::from_min_size(main.min, vec2(main.width(), 44.0));
+    ui.painter().rect_filled(header, 0.0, TOOLBAR);
+    Icon::Channel.paint(
+        ui.painter(),
+        pos2(header.left() + 20.0, header.center().y),
+        17.0,
+        MUTED,
+    );
+    ui.painter().text(
+        pos2(header.left() + 34.0, header.center().y),
+        Align2::LEFT_CENTER,
+        "general",
+        FontId::proportional(15.0),
+        TEXT,
+    );
+    let tools = Rect::from_min_max(header.min + vec2(150.0, 8.0), header.max - vec2(10.0, 8.0));
+    place(ui, tools, Layout::right_to_left(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (index, (icon, label)) in [
+            (Icon::Details, "Details"),
+            (Icon::Search, "Search"),
+            (Icon::Join, "Join"),
+            (Icon::Compose, "New thread"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            icon.button(ui, Id::unique(("header", index)), label, true, index == 0);
+        }
+    });
+
+    let message = main.min + vec2(20.0, 64.0);
+    ui.painter().text(
+        message,
+        Align2::LEFT_TOP,
+        "Ada",
+        FontId::proportional(14.0),
+        TEXT,
+    );
+    ui.painter().text(
+        message + vec2(0.0, 20.0),
+        Align2::LEFT_TOP,
+        "The release notes are ready for review.",
+        FontId::proportional(14.0),
+        TEXT,
+    );
+    let origin = actions_origin(context);
+    let actions = Rect::from_min_size(origin - vec2(4.0, 3.0), vec2(6.0 * 32.0 + 6.0, 34.0));
+    ui.painter().rect_filled(actions, 8.0, ACTIONS);
+    ui.painter().rect_stroke(
+        actions,
+        8.0,
+        Stroke::new(1.0, ACTIONS_BORDER),
+        StrokeKind::Inside,
+    );
+    place(
+        ui,
+        Rect::from_min_size(origin, vec2(6.0 * 32.0, 28.0)),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (index, (icon, label)) in [
+                (Icon::React, "React"),
+                (Icon::Reply, "Reply"),
+                (Icon::Forward, "Forward"),
+                (Icon::Bookmark, "Save"),
+                (Icon::Copy, "Copy"),
+                (Icon::MoreVertical, "More"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                icon.button(ui, Id::unique(("action", index)), label, true, false);
+            }
+        },
+    );
+    // A caption line with glyphs at text size.
+    let caption = message + vec2(0.0, 62.0);
+    let mut x = caption.x;
+    for (icon, text) in [
+        (Icon::Lock, "Encrypted"),
+        (Icon::Branch, "3 replies"),
+        (Icon::Check, "Read by 4"),
+        (Icon::Attach, "notes.md"),
+    ] {
+        icon.paint(ui.painter(), pos2(x + 6.0, caption.y), 12.0, MUTED);
+        let galley =
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), FontId::proportional(12.0), MUTED);
+        let width = galley.size().x;
+        ui.painter().galley(
+            pos2(x + 16.0, caption.y - galley.size().y / 2.0),
+            galley,
+            MUTED,
+        );
+        x += 16.0 + width + 16.0;
+    }
+
+    let composer = Rect::from_min_max(
+        pos2(main.left() + 16.0, area.bottom() - 112.0),
+        pos2(main.right() - 16.0, area.bottom() - 16.0),
+    );
+    ui.painter().rect_filled(composer, 10.0, SURFACE);
+    ui.painter()
+        .rect_stroke(composer, 10.0, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+    place(
+        ui,
+        composer.shrink2(vec2(8.0, 6.0)),
+        Layout::left_to_right(Align::Min),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (index, kind) in [
+                FormatIcon::Bold,
+                FormatIcon::Italic,
+                FormatIcon::Underline,
+                FormatIcon::Strike,
+                FormatIcon::Heading,
+                FormatIcon::Link,
+                FormatIcon::Ordered,
+                FormatIcon::Bulleted,
+                FormatIcon::Quote,
+                FormatIcon::Code,
+                FormatIcon::CodeBlock,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                Icon::Formatting(kind).button(
+                    ui,
+                    Id::unique(("format", index)),
+                    name(Icon::Formatting(kind)),
+                    true,
+                    index == 1,
+                );
+            }
+        },
+    );
+    ui.painter().text(
+        composer.left_center() + vec2(14.0, 6.0),
+        Align2::LEFT_CENTER,
+        "Message #general",
+        FontId::proportional(14.0),
+        PLACEHOLDER,
+    );
+    let bottom = Rect::from_min_max(
+        composer.max - vec2(80.0, 36.0),
+        composer.max - vec2(8.0, 6.0),
+    );
+    place(ui, bottom, Layout::right_to_left(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        Icon::Send.button(ui, Id::unique("send"), "Send", true, true);
+        Icon::Attach.button(ui, Id::unique("attach"), "Attach", true, false);
+    });
+}
+
+fn menu_row(ui: &mut Ui, icon: Icon, label: &str) {
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 26.0));
+    icon.paint(
+        ui.painter(),
+        pos2(rect.left() + 10.0, rect.center().y),
+        15.0,
+        MUTED,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 26.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.0),
+        TEXT,
+    );
+}
+
+/// Runs `add` in a child `Ui` confined to `rect`.
+fn place(ui: &mut Ui, rect: Rect, layout: Layout, add: impl FnOnce(&mut Ui)) {
+    ui.scope_builder(UiBuilder::new().max_rect(rect).layout(layout), add);
+}
+
+/// A texture upload of one frame.
+type Texture = (TextureId, ImageData);
+
+/// Runs two frames of `size` points with the application's theme, the
+/// pointer resting at `pointer`, and `paint` drawing each. The first frame
+/// loads fonts and lays out widgets; the second is the one returned, with
+/// its context, shapes, and every texture upload of both frames.
+fn run(
+    size: Vec2,
+    pointer: Option<Pos2>,
+    paint: impl Fn(&mut Ui),
+) -> (Context, Vec<ClippedShape>, Vec<Texture>) {
+    let ctx = Context::default();
+    crate::theme::install(&ctx);
+    let mut textures = Vec::new();
+    let mut shapes = Vec::new();
+    for _ in 0..2 {
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            events: pointer.map(egui::Event::PointerMoved).into_iter().collect(),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .entry(input.viewport_id)
+            .or_default()
+            .native_pixels_per_point = Some(PIXELS_PER_POINT);
+        let mut output = ctx.run_ui(input, |ui| paint(ui));
+        textures.extend(
+            output
+                .textures_delta
+                .set
+                .clone()
+                .into_iter()
+                .flat_map(|(id, deltas)| deltas.into_iter().map(move |delta| (id, delta))),
+        );
+        output.textures_delta.clear();
+        shapes = std::mem::take(&mut output.shapes);
+    }
+    let textures = apply(textures);
+    (ctx, shapes, textures)
+}
+
+/// Folds texture uploads, whole images and patches, into one image per
+/// texture.
+fn apply(deltas: Vec<(TextureId, egui::epaint::ImageDelta)>) -> Vec<Texture> {
+    let mut textures: Vec<(TextureId, egui::ColorImage)> = Vec::new();
+    for (id, delta) in deltas {
+        let ImageData::Color(image) = delta.image;
+        match delta.pos {
+            None => {
+                textures.retain(|(existing, _)| *existing != id);
+                textures.push((id, (*image).clone()));
+            }
+            Some([x0, y0]) => {
+                let Some((_, target)) = textures.iter_mut().find(|(existing, _)| *existing == id)
+                else {
+                    continue;
+                };
+                let [width, height] = image.resolution();
+                let stride = target.resolution()[0];
+                for y in 0..height {
+                    for x in 0..width {
+                        target.pixels_mut()[(y0 + y) * stride + x0 + x] =
+                            image.pixels()[y * width + x];
+                    }
+                }
+            }
+        }
+    }
+    textures
+        .into_iter()
+        .map(|(id, image)| (id, ImageData::Color(image.into())))
+        .collect()
+}
+
+/// Paints, tessellates, and rasterizes a frame of `size` points.
+fn render(size: Vec2, pointer: Option<Pos2>, paint: impl Fn(&mut Ui)) -> image::RgbaImage {
+    let (ctx, shapes, textures) = run(size, pointer, paint);
+    let width = (size.x * PIXELS_PER_POINT) as u32;
+    let height = (size.y * PIXELS_PER_POINT) as u32;
+    let mut pixels = vec![[0.0_f32; 3]; (width * height) as usize];
+    for primitive in ctx.tessellate(shapes, PIXELS_PER_POINT) {
+        let clip = primitive.clip_rect;
+        let Primitive::Mesh(mesh) = primitive.primitive else {
+            continue;
+        };
+        let texture = textures.iter().find_map(|(id, image)| match image {
+            ImageData::Color(image) if *id == mesh.texture_id => Some(image.clone()),
+            _ => None,
+        });
+        for triangle in mesh.indices.as_chunks::<3>().0 {
+            let vertices = [0, 1, 2].map(|k| mesh.vertices[triangle[k] as usize]);
+            fill_triangle(
+                &mut pixels,
+                (width, height),
+                clip,
+                vertices,
+                texture.as_deref(),
+            );
+        }
+    }
+    image::RgbaImage::from_fn(width, height, |x, y| {
+        let [r, g, b] = pixels[(y * width + x) as usize];
+        image::Rgba([to_byte(r), to_byte(g), to_byte(b), 255])
+    })
+}
+
+fn to_byte(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Blends one textured, vertex-coloured triangle (premultiplied alpha) into
+/// `pixels`, sampling each pixel at its centre and skipping pixels outside
+/// `clip`.
+fn fill_triangle(
+    pixels: &mut [[f32; 3]],
+    (width, height): (u32, u32),
+    clip: Rect,
+    vertices: [egui::epaint::Vertex; 3],
+    texture: Option<&egui::ColorImage>,
+) {
+    let q = vertices.map(|v| v.pos * PIXELS_PER_POINT);
+    let area = (q[1] - q[0]).x * (q[2] - q[0]).y - (q[2] - q[0]).x * (q[1] - q[0]).y;
+    if area.abs() < 1e-9 {
+        return;
+    }
+    let clip = Rect::from_min_max(clip.min * PIXELS_PER_POINT, clip.max * PIXELS_PER_POINT);
+    let low = |v: [f32; 3], floor: f32| {
+        v.into_iter()
+            .fold(f32::MAX, f32::min)
+            .max(floor)
+            .floor()
+            .max(0.0) as u32
+    };
+    let high = |v: [f32; 3], ceiling: f32, limit: u32| {
+        (v.into_iter()
+            .fold(f32::MIN, f32::max)
+            .min(ceiling)
+            .ceil()
+            .max(0.0) as u32)
+            .min(limit - 1)
+    };
+    let xs = q.map(|p| p.x);
+    let ys = q.map(|p| p.y);
+    let colors = vertices.map(|v| v.color.to_array().map(|c| f32::from(c) / 255.0));
+    for y in low(ys, clip.top())..=high(ys, clip.bottom(), height) {
+        for x in low(xs, clip.left())..=high(xs, clip.right(), width) {
+            let at = pos2(x as f32 + 0.5, y as f32 + 0.5);
+            if !clip.contains(at) {
+                continue;
+            }
+            let edge = |a: Pos2, b: Pos2| ((b - a).x * (at - a).y - (at - a).x * (b - a).y) / area;
+            let weights = [edge(q[1], q[2]), edge(q[2], q[0]), edge(q[0], q[1])];
+            if weights.iter().any(|&w| w < 0.0) {
+                continue;
+            }
+            let mut color: [f32; 4] =
+                std::array::from_fn(|i| (0..3).map(|k| weights[k] * colors[k][i]).sum());
+            if let Some(texture) = texture {
+                let uv = (0..3).fold(Vec2::ZERO, |sum, k| {
+                    sum + vertices[k].uv.to_vec2() * weights[k]
+                });
+                let [tw, th] = texture.resolution();
+                let tx = ((uv.x * tw as f32) as usize).min(tw - 1);
+                let ty = ((uv.y * th as f32) as usize).min(th - 1);
+                let texel = texture.pixels()[ty * tw + tx].to_array();
+                for (channel, value) in color.iter_mut().zip(texel) {
+                    *channel *= f32::from(value) / 255.0;
+                }
+            }
+            let target = &mut pixels[(y * width + x) as usize];
+            for i in 0..3 {
+                target[i] = color[i] + target[i] * (1.0 - color[3]);
+            }
+        }
+    }
+}

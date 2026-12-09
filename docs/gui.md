@@ -684,6 +684,28 @@ across sections. Long lists and settings scroll inside the window.
   the identity, and edits the settings. The daemon is started with
   `airc daemon run`.
 
+## Glyphs
+
+Interface glyphs are painted, not loaded: `crates/gui/src/icons.rs` draws
+each one as outlines on a 24-unit grid with rounded caps and corners.
+
+The glyph inspector renders every glyph to a PNG with the application's
+painter, tessellator, theme, fonts, and widgets:
+
+```sh
+cargo test -p airc-gui --lib glyph_inspector -- --ignored --nocapture
+```
+
+The sheet shows each glyph at 72 points over its design grid and at 13, 17,
+and 21 points, then a context panel: the rail, sidebar rows, a header
+toolbar, message actions with one control hovered, a menu, a caption line,
+and the composer. `AIRC_GLYPHS` sets the output path (default
+`airc-glyphs.png` in the temporary directory), and `AIRC_GLYPHS_FILTER`
+keeps only glyphs whose name contains the given text. A new glyph is added
+to the inspector's list; its exhaustive name match fails to compile until
+it is. The test `glyphs_stay_inside_their_square` checks that no glyph
+paints outside its square.
+
 ## Rendering
 
 Worker threads send local API requests. The workspace applies completed

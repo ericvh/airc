@@ -1,6 +1,6 @@
 use egui::{
     Align2, Color32, CursorIcon, FontId, Id, Painter, Popup, Pos2, Rect, Response, Role, Sense,
-    Stroke, StrokeKind, Ui, WidgetInfo, epaint::CubicBezierShape, pos2, vec2,
+    Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 
 use crate::theme::{ACCENT, BORDER, HOVER, MUTED, SELECTED, SURFACE, TEXT};
@@ -54,363 +54,219 @@ pub(crate) enum FormatIcon {
 }
 
 impl Icon {
+    /// Paints the glyph centered on `center` in a square of `size` points.
+    /// Glyphs are drawn on a 24-unit grid as outlines with rounded caps and
+    /// corners.
     pub fn paint(self, painter: &Painter, center: Pos2, size: f32, color: Color32) {
-        let origin = center - vec2(size, size) * 0.5;
         let scale = size / 24.0;
-        let p = |x, y| origin + vec2(x, y) * scale;
-        let stroke = Stroke::new((1.75 * scale).max(1.1), color);
-        let line = |a, b| {
-            painter.line_segment([a, b], stroke);
-        };
-        let path = |points: &[(f32, f32)]| {
-            painter.line(points.iter().map(|&(x, y)| p(x, y)).collect(), stroke);
-        };
-        let frame = |a, b, r| {
-            painter.rect_stroke(Rect::from_min_max(a, b), r, stroke, StrokeKind::Middle);
-        };
-        let circle = |x, y, r| {
-            painter.circle_stroke(p(x, y), r * scale, stroke);
-        };
-        let dot = |x, y, r| {
-            painter.circle_filled(p(x, y), r * scale, color);
+        let pen = Pen {
+            painter,
+            origin: center - vec2(size, size) * 0.5,
+            scale,
+            stroke: Stroke::new((1.9 * scale).max(1.1), color),
         };
 
         match self {
             Self::Brand => {
-                path(&[(5., 17.), (12., 7.), (19., 17.)]);
-                dot(5., 17., 2.4);
-                dot(12., 7., 2.4);
-                dot(19., 17., 2.4);
+                pen.path(&[(5., 17.), (12., 7.), (19., 17.)]);
+                pen.dot(5., 17., 2.4);
+                pen.dot(12., 7., 2.4);
+                pen.dot(19., 17., 2.4);
             }
             Self::Home => {
-                path(&[(3., 11.), (12., 4.), (21., 11.)]);
-                path(&[
-                    (5.5, 10.),
-                    (5.5, 20.),
-                    (10., 20.),
-                    (10., 15.),
-                    (14., 15.),
-                    (14., 20.),
-                    (18.5, 20.),
-                    (18.5, 10.),
-                ]);
+                pen.path(&[(2.5, 11.5), (12., 3.5), (21.5, 11.5)]);
+                pen.path(&[(5., 9.5), (5., 20.5), (19., 20.5), (19., 9.5)]);
+                pen.path(&[(10., 20.5), (10., 15.), (14., 15.), (14., 20.5)]);
             }
             Self::Direct => {
-                path(&[
-                    (17., 7.),
-                    (21., 7.),
-                    (21., 17.),
-                    (19., 17.),
-                    (19., 20.),
-                    (16., 17.),
-                    (12., 17.),
+                // Two speech bubbles, the front one partly behind the back
+                // one. Each tail continues the bubble's outer edge and ends
+                // in a tighter corner than the bubble's.
+                pen.shape_corners(&[
+                    (2.5, 3.5, 3.0),
+                    (15.5, 3.5, 3.0),
+                    (15.5, 13.5, 3.0),
+                    (7.5, 13.5, 1.5),
+                    (2.5, 17.5, 0.9),
                 ]);
-                path(&[
-                    (4., 4.),
-                    (16., 4.),
-                    (16., 14.),
-                    (10., 14.),
-                    (6., 17.),
-                    (6., 14.),
-                    (4., 14.),
-                    (4., 4.),
+                pen.path_corners(&[
+                    (18., 7.5, 0.0),
+                    (21.5, 7.5, 3.0),
+                    (21.5, 21., 0.9),
+                    (17., 17.5, 1.5),
+                    (11., 17.5, 3.0),
+                    (11., 15.5, 0.0),
                 ]);
             }
             Self::Unread => {
-                path(&[
-                    (3., 14.),
-                    (6., 5.),
-                    (18., 5.),
-                    (21., 14.),
-                    (21., 20.),
-                    (3., 20.),
-                    (3., 14.),
-                    (8., 14.),
-                    (9.5, 16.5),
-                    (14.5, 16.5),
-                    (16., 14.),
-                    (21., 14.),
+                pen.shape(&[
+                    (2.5, 13.),
+                    (5.5, 4.),
+                    (18.5, 4.),
+                    (21.5, 13.),
+                    (21.5, 20.),
+                    (2.5, 20.),
+                ]);
+                pen.path(&[
+                    (2.5, 13.),
+                    (8., 13.),
+                    (9.5, 15.5),
+                    (14.5, 15.5),
+                    (16., 13.),
+                    (21.5, 13.),
                 ]);
             }
-            Self::Join => {
-                // A doorway with an arrow going in.
-                path(&[(13., 4.), (20., 4.), (20., 20.), (13., 20.)]);
-                path(&[(3., 12.), (14., 12.)]);
-                path(&[(10., 8.), (14., 12.), (10., 16.)]);
+            Self::Bookmark => {
+                pen.shape_r(
+                    &[
+                        (5.5, 2.5),
+                        (18.5, 2.5),
+                        (18.5, 21.),
+                        (12., 16.5),
+                        (5.5, 21.),
+                    ],
+                    2.0,
+                );
             }
             Self::Compose => {
-                path(&[(12., 5.), (4., 5.), (4., 20.), (19., 20.), (19., 12.)]);
-                path(&[
+                pen.path_r(
+                    &[
+                        (11., 4.5),
+                        (3.5, 4.5),
+                        (3.5, 20.5),
+                        (19.5, 20.5),
+                        (19.5, 13.),
+                    ],
+                    2.5,
+                );
+                pen.shape(&[
                     (9., 15.),
-                    (10., 11.),
-                    (18., 3.),
-                    (21., 6.),
-                    (13., 14.),
-                    (9., 15.),
+                    (9.75, 11.25),
+                    (17.5, 3.5),
+                    (20.5, 6.5),
+                    (12.75, 14.25),
                 ]);
+                pen.line((15.5, 5.5), (18.5, 8.5));
+            }
+            Self::Join => {
+                pen.path_r(&[(14., 3.5), (20.5, 3.5), (20.5, 20.5), (14., 20.5)], 3.0);
+                pen.line((3., 12.), (14.5, 12.));
+                pen.path(&[(10., 7.5), (14.5, 12.), (10., 16.5)]);
             }
             Self::Person => {
-                circle(12., 8., 3.3);
-                path(&[
-                    (5., 20.),
-                    (5., 17.),
-                    (7., 14.5),
-                    (17., 14.5),
-                    (19., 17.),
-                    (19., 20.),
-                ]);
+                pen.circle(12., 7.5, 4.5);
+                pen.shape_r(
+                    &[
+                        (3.5, 21.),
+                        (3.5, 18.),
+                        (7.5, 14.5),
+                        (16.5, 14.5),
+                        (20.5, 18.),
+                        (20.5, 21.),
+                    ],
+                    3.5,
+                );
             }
-            Self::Search => {
-                circle(10., 10., 5.5);
-                line(p(14., 14.), p(20., 20.));
-            }
+            Self::Search => pen.lens((10., 10.), 6.75, 10.75),
             Self::FindInList => {
-                line(p(3., 5.), p(17., 5.));
-                line(p(3., 10.), p(8., 10.));
-                line(p(3., 15.), p(7., 15.));
-                circle(14., 13.5, 4.5);
-                line(p(17.5, 17.), p(21., 20.5));
+                pen.line((3., 5.), (17., 5.));
+                pen.line((3., 10.), (6.5, 10.));
+                pen.line((3., 15.), (6.5, 15.));
+                pen.lens((15., 14.5), 4.5, 6.);
             }
             Self::Plus => {
-                line(p(12., 4.), p(12., 20.));
-                line(p(4., 12.), p(20., 12.));
+                pen.line((12., 4.), (12., 20.));
+                pen.line((4., 12.), (20., 12.));
             }
             Self::Channel => {
-                line(p(10., 4.), p(7., 20.));
-                line(p(17., 4.), p(14., 20.));
-                line(p(5., 9.), p(20., 9.));
-                line(p(4., 15.), p(19., 15.));
+                pen.line((10., 3.5), (7., 20.5));
+                pen.line((17., 3.5), (14., 20.5));
+                pen.line((4.5, 8.5), (20., 8.5));
+                pen.line((4., 15.5), (19.5, 15.5));
             }
             Self::Branch => {
-                path(&[(5., 5.), (5., 15.), (19., 15.)]);
-                path(&[(15., 11.), (19., 15.), (15., 19.)]);
+                pen.path_r(&[(5., 4.), (5., 15.), (19.5, 15.)], 4.0);
+                pen.path(&[(15., 10.5), (19.5, 15.), (15., 19.5)]);
             }
             Self::Lock => {
-                frame(p(5., 10.), p(19., 20.), 2.0);
-                path(&[
-                    (8., 10.),
-                    (8., 6.5),
-                    (10., 4.5),
-                    (14., 4.5),
-                    (16., 6.5),
-                    (16., 10.),
-                ]);
-                dot(12., 15., 1.2);
+                pen.frame((4.5, 10.5), (19.5, 21.), 2.5);
+                let mut shackle = vec![(8., 10.5)];
+                shackle.extend(arc((12., 7.), 4., 180., 360.));
+                shackle.push((16., 10.5));
+                pen.curve(&shackle, false);
+                pen.line((12., 14.75), (12., 16.75));
             }
             Self::Details => {
-                frame(p(3., 5.), p(21., 19.), 2.0);
-                line(p(14., 5.), p(14., 19.));
-                line(p(17., 9.), p(19., 9.));
-                line(p(17., 13.), p(19., 13.));
+                pen.frame((2.5, 4.5), (21.5, 19.5), 3.0);
+                pen.line((14., 4.5), (14., 19.5));
+                pen.line((16.75, 9.), (18.75, 9.));
+                pen.line((16.75, 12.5), (18.75, 12.5));
             }
             Self::More => {
                 for x in [5., 12., 19.] {
-                    dot(x, 12., 1.65);
+                    pen.dot(x, 12., 1.9);
                 }
             }
             Self::MoreVertical => {
                 for y in [5., 12., 19.] {
-                    dot(12., y, 1.65);
+                    pen.dot(12., y, 1.9);
                 }
             }
             Self::Close => {
-                line(p(6., 6.), p(18., 18.));
-                line(p(18., 6.), p(6., 18.));
+                pen.line((6., 6.), (18., 18.));
+                pen.line((18., 6.), (6., 18.));
             }
             Self::Reply => {
-                path(&[(9., 5.), (3., 11.), (9., 17.)]);
-                path(&[(3., 11.), (15., 11.), (19., 13.), (21., 17.), (21., 20.)]);
-            }
-            Self::React => {
-                circle(11., 13., 7.7);
-                dot(8.5, 12., 1.0);
-                dot(13.5, 12., 1.0);
-                path(&[(8.5, 15.), (10., 16.5), (12., 16.5), (13.5, 15.)]);
-                line(p(16., 5.), p(22., 5.));
-                line(p(19., 2.), p(19., 8.));
-            }
-            Self::Bookmark => {
-                path(&[
-                    (6.5, 3.5),
-                    (17.5, 3.5),
-                    (17.5, 20.5),
-                    (12., 16.),
-                    (6.5, 20.5),
-                    (6.5, 3.5),
-                ]);
+                pen.path(&[(9., 4.5), (3., 10.5), (9., 16.5)]);
+                let mut shaft = vec![(3., 10.5)];
+                shaft.extend(arc((13., 18.5), 8., 270., 360.));
+                shaft.push((21., 19.5));
+                pen.curve(&shaft, false);
             }
             Self::Forward => {
-                path(&[(4., 19.), (4., 15.), (8., 11.), (19.5, 11.)]);
-                path(&[(15., 6.5), (19.5, 11.), (15., 15.5)]);
+                pen.path(&[(15., 4.5), (21., 10.5), (15., 16.5)]);
+                let mut shaft = vec![(21., 10.5)];
+                shaft.extend(arc((11., 18.5), 8., 270., 180.));
+                shaft.push((3., 19.5));
+                pen.curve(&shaft, false);
+            }
+            Self::React => {
+                pen.circle(9.75, 14.25, 7.25);
+                pen.dot(7.25, 12.5, 1.2);
+                pen.dot(12.25, 12.5, 1.2);
+                pen.curve(&arc((9.75, 14.25), 3.9, 35., 145.), false);
+                pen.line((19., 2.25), (19., 7.75));
+                pen.line((16.25, 5.), (21.75, 5.));
             }
             Self::Copy => {
-                path(&[(6., 16.), (3.5, 16.), (3.5, 3.5), (16., 3.5), (16., 6.)]);
-                frame(p(8., 8.), p(20.5, 20.5), 1.6);
+                pen.path_r(
+                    &[(5.5, 16.5), (3., 16.5), (3., 3.), (16.5, 3.), (16.5, 5.5)],
+                    2.5,
+                );
+                pen.frame((7.5, 7.5), (21., 21.), 2.5);
             }
             Self::Expand => {
-                path(&[(13.5, 4.), (20., 4.), (20., 10.5)]);
-                line(p(20., 4.), p(13., 11.));
-                path(&[(4., 13.5), (4., 20.), (10.5, 20.)]);
-                line(p(4., 20.), p(11., 13.));
+                pen.path(&[(14., 3.5), (20.5, 3.5), (20.5, 10.)]);
+                pen.line((20.5, 3.5), (13.5, 10.5));
+                pen.path(&[(3.5, 14.), (3.5, 20.5), (10., 20.5)]);
+                pen.line((3.5, 20.5), (10.5, 13.5));
             }
-            Self::Check => path(&[(5., 12.), (10., 17.), (19., 7.)]),
-            Self::ChevronRight => path(&[(9., 5.), (15., 12.), (9., 19.)]),
+            Self::Check => pen.path(&[(4.5, 12.5), (9.5, 17.5), (19.5, 6.5)]),
+            Self::ChevronRight => pen.path(&[(9., 5.), (16., 12.), (9., 19.)]),
             Self::Disclosure(expanded) => {
                 let points = if expanded {
-                    [p(5., 8.), p(19., 8.), p(12., 17.)]
+                    [(5., 8.5), (19., 8.5), (12., 16.5)]
                 } else {
-                    [p(8., 5.), p(17., 12.), p(8., 19.)]
+                    [(8.5, 5.), (16.5, 12.), (8.5, 19.)]
                 };
-                painter.add(egui::Shape::convex_polygon(
-                    points.to_vec(),
-                    color,
-                    Stroke::NONE,
-                ));
+                pen.fill(&points);
             }
-            Self::Attach => {
-                let diagonal = std::f32::consts::FRAC_1_SQRT_2;
-                let point = |across: f32, down: f32| {
-                    p(
-                        12. + (across - down) * diagonal,
-                        12. + (across + down) * diagonal,
-                    )
-                };
-                let bend = |from, to, y, depth| {
-                    CubicBezierShape::from_points_stroke(
-                        [
-                            point(from, y),
-                            point(from, y + depth),
-                            point(to, y + depth),
-                            point(to, y),
-                        ],
-                        false,
-                        Color32::TRANSPARENT,
-                        Stroke::NONE,
-                    )
-                    .flatten(None)
-                };
-                let start = point(5., -4.5);
-                let end = point(-2., -3.5);
-                let mut points = vec![start];
-                points.extend(bend(5., -5., 4.5, 6.67));
-                points.extend(bend(-5., 2., -6., -4.67));
-                points.extend(bend(2., -2., 4.3, 2.67));
-                points.push(end);
-                painter.line(points, stroke);
-                painter.circle_filled(start, stroke.width * 0.5, color);
-                painter.circle_filled(end, stroke.width * 0.5, color);
-            }
-            Self::Formatting(kind) => match kind {
-                FormatIcon::Bold => {
-                    path(&[
-                        (7., 20.),
-                        (7., 4.),
-                        (13., 4.),
-                        (16.5, 5.5),
-                        (17., 8.5),
-                        (15., 11.5),
-                        (7., 11.5),
-                    ]);
-                    path(&[(15., 11.5), (18., 14.), (18., 17.), (15.5, 20.), (7., 20.)]);
-                }
-                FormatIcon::Italic => {
-                    line(p(10., 4.), p(19., 4.));
-                    line(p(5., 20.), p(14., 20.));
-                    line(p(14., 4.), p(10., 20.));
-                }
-                FormatIcon::Underline => {
-                    path(&[
-                        (6., 4.),
-                        (6., 12.),
-                        (7.5, 15.),
-                        (10., 16.5),
-                        (14., 16.5),
-                        (16.5, 15.),
-                        (18., 12.),
-                        (18., 4.),
-                    ]);
-                    line(p(5., 21.), p(19., 21.));
-                }
-                FormatIcon::Strike => {
-                    path(&[
-                        (17.5, 6.),
-                        (15., 4.5),
-                        (10., 4.5),
-                        (7., 7.),
-                        (7.5, 10.),
-                        (10., 11.),
-                    ]);
-                    path(&[
-                        (14., 13.),
-                        (17., 14.),
-                        (17.5, 17.),
-                        (15., 20.),
-                        (10., 20.),
-                        (7., 18.),
-                    ]);
-                    line(p(4., 12.), p(20., 12.));
-                }
-                FormatIcon::Heading => {
-                    line(p(6., 4.), p(6., 20.));
-                    line(p(18., 4.), p(18., 20.));
-                    line(p(6., 12.), p(18., 12.));
-                }
-                FormatIcon::Link => {
-                    path(&[
-                        (10., 7.),
-                        (14., 3.5),
-                        (17., 3.5),
-                        (20., 6.5),
-                        (20., 9.5),
-                        (16.5, 13.),
-                    ]);
-                    path(&[
-                        (13.5, 17.),
-                        (10., 20.5),
-                        (7., 20.5),
-                        (4., 17.5),
-                        (4., 14.5),
-                        (7.5, 11.),
-                    ]);
-                    line(p(8.5, 15.5), p(15.5, 8.5));
-                }
-                FormatIcon::Ordered => {
-                    path(&[(4., 5.), (6., 3.5), (6., 9.)]);
-                    path(&[
-                        (4., 15.5),
-                        (5., 14.5),
-                        (7.5, 15.),
-                        (7.5, 17.),
-                        (4., 20.),
-                        (8., 20.),
-                    ]);
-                    line(p(11., 6.), p(21., 6.));
-                    line(p(11., 17.), p(21., 17.));
-                }
-                FormatIcon::Bulleted => {
-                    for y in [5., 12., 19.] {
-                        dot(5., y, 1.35);
-                        line(p(10., y), p(21., y));
-                    }
-                }
-                FormatIcon::Quote => {
-                    line(p(4., 4.), p(4., 20.));
-                    for (y, right) in [(6., 20.), (12., 20.), (18., 16.)] {
-                        line(p(9., y), p(right, y));
-                    }
-                }
-                FormatIcon::Code | FormatIcon::CodeBlock => {
-                    path(&[(8., 7.), (3., 12.), (8., 17.)]);
-                    path(&[(16., 7.), (21., 12.), (16., 17.)]);
-                    line(p(14., 5.), p(10., 19.));
-                    if matches!(kind, FormatIcon::CodeBlock) {
-                        line(p(3., 22.), p(21., 22.));
-                    }
-                }
-            },
+            Self::Attach => pen.paperclip(),
+            Self::Formatting(kind) => pen.format(kind),
             Self::Send => {
-                path(&[(4., 4.), (21., 12.), (4., 20.), (7., 12.), (4., 4.)]);
-                line(p(7., 12.), p(21., 12.));
+                // A paper plane flying up and to the right.
+                pen.shape_r(&[(21., 3.), (2.5, 10.5), (9., 14.5), (13.5, 21.)], 1.5);
+                pen.line((9., 14.5), (21., 3.));
             }
         }
     }
@@ -520,6 +376,310 @@ impl Icon {
     }
 }
 
+/// Corner radius of filleted outlines, in grid units.
+const CORNER: f32 = 1.5;
+
+/// Draws on a 24-unit grid placed over a square of the painter.
+struct Pen<'a> {
+    painter: &'a Painter,
+    origin: Pos2,
+    scale: f32,
+    stroke: Stroke,
+}
+
+impl Pen<'_> {
+    fn at(&self, (x, y): (f32, f32)) -> Pos2 {
+        self.origin + vec2(x, y) * self.scale
+    }
+
+    /// An open polyline with rounded corners and caps.
+    fn path(&self, points: &[(f32, f32)]) {
+        self.path_r(points, CORNER);
+    }
+
+    fn path_r(&self, points: &[(f32, f32)], radius: f32) {
+        self.curve(&fillet(points, false, |_| radius), false);
+    }
+
+    /// A closed polygon with rounded corners.
+    fn shape(&self, points: &[(f32, f32)]) {
+        self.shape_r(points, CORNER);
+    }
+
+    fn shape_r(&self, points: &[(f32, f32)], radius: f32) {
+        self.curve(&fillet(points, true, |_| radius), true);
+    }
+
+    /// A magnifying glass: a ring and a handle leaving it down and to the
+    /// right, ending `reach` units right of and below the centre. The handle
+    /// starts on the ring's centre line, so its cap stays inside the ring's
+    /// stroke.
+    fn lens(&self, (x, y): (f32, f32), radius: f32, reach: f32) {
+        self.circle(x, y, radius);
+        let start = radius * std::f32::consts::FRAC_1_SQRT_2;
+        self.line((x + start, y + start), (x + reach, y + reach));
+    }
+
+    /// A closed polygon whose corners each carry their own radius.
+    fn shape_corners(&self, corners: &[(f32, f32, f32)]) {
+        let points: Vec<(f32, f32)> = corners.iter().map(|&(x, y, _)| (x, y)).collect();
+        self.curve(&fillet(&points, true, |i| corners[i].2), true);
+    }
+
+    /// An open polyline whose corners each carry their own radius.
+    fn path_corners(&self, corners: &[(f32, f32, f32)]) {
+        let points: Vec<(f32, f32)> = corners.iter().map(|&(x, y, _)| (x, y)).collect();
+        self.curve(&fillet(&points, false, |i| corners[i].2), false);
+    }
+
+    fn line(&self, a: (f32, f32), b: (f32, f32)) {
+        self.curve(&[a, b], false);
+    }
+
+    /// Strokes `points` as given. An open curve gets round caps.
+    fn curve(&self, points: &[(f32, f32)], closed: bool) {
+        let points: Vec<Pos2> = points.iter().map(|&point| self.at(point)).collect();
+        if closed {
+            self.painter
+                .add(egui::Shape::closed_line(points, self.stroke));
+            return;
+        }
+        if let (Some(&first), Some(&last)) = (points.first(), points.last()) {
+            self.cap(first);
+            self.cap(last);
+        }
+        self.painter.line(points, self.stroke);
+    }
+
+    /// A round cap: a disc one stroke wide.
+    fn cap(&self, at: Pos2) {
+        self.disc(at, self.stroke.width * 0.5);
+    }
+
+    /// A filled disc built as a polygon. Epaint draws small filled circles
+    /// from pre-rendered discs that are anti-aliased differently from
+    /// strokes and come out slightly wider than requested.
+    fn disc(&self, at: Pos2, radius: f32) {
+        let points = (0..16)
+            .map(|step| {
+                let angle = step as f32 * std::f32::consts::TAU / 16.0;
+                at + vec2(angle.cos(), angle.sin()) * radius
+            })
+            .collect();
+        self.painter.add(egui::Shape::convex_polygon(
+            points,
+            self.stroke.color,
+            Stroke::NONE,
+        ));
+    }
+
+    fn frame(&self, min: (f32, f32), max: (f32, f32), radius: f32) {
+        self.painter.rect_stroke(
+            Rect::from_min_max(self.at(min), self.at(max)),
+            radius * self.scale,
+            self.stroke,
+            StrokeKind::Middle,
+        );
+    }
+
+    /// A ring whose stroke is centred on `radius`. Epaint strokes circles
+    /// outside their radius, so the radius it gets is half a stroke less.
+    fn circle(&self, x: f32, y: f32, radius: f32) {
+        let radius = radius * self.scale - self.stroke.width * 0.5;
+        self.painter
+            .circle_stroke(self.at((x, y)), radius, self.stroke);
+    }
+
+    fn dot(&self, x: f32, y: f32, radius: f32) {
+        self.disc(self.at((x, y)), radius * self.scale);
+    }
+
+    /// A filled polygon with softened corners.
+    fn fill(&self, points: &[(f32, f32)]) {
+        let points = fillet(points, true, |_| 1.0)
+            .into_iter()
+            .map(|point| self.at(point))
+            .collect();
+        self.painter.add(egui::Shape::convex_polygon(
+            points,
+            self.stroke.color,
+            Stroke::new(self.stroke.width * 0.5, self.stroke.color),
+        ));
+    }
+
+    /// A paper clip lying on the diagonal.
+    fn paperclip(&self) {
+        let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+        let point = |across: f32, down: f32| {
+            (
+                12. + (across - down) * diagonal,
+                12. + (across + down) * diagonal,
+            )
+        };
+        // Half turns of radius `|from - to| / 2` at `y`, bulging by `depth`.
+        let bend = |from: f32, to: f32, y: f32, depth: f32| {
+            let center = (from + to) * 0.5;
+            let radius = (from - to).abs() * 0.5;
+            let flip = if from < to { 180. } else { 0. };
+            let sweep = if depth > 0.0 { 180. } else { -180. };
+            let sweep = if from < to { -sweep } else { sweep };
+            arc((0., 0.), 1., flip, flip + sweep)
+                .into_iter()
+                .map(move |(c, s)| point(center + c * radius, y + s.abs() * depth))
+        };
+        let mut points = vec![point(5., -4.5)];
+        points.extend(bend(5., -5., 4.5, 5.));
+        points.extend(bend(-5., 2., -6., -3.5));
+        points.extend(bend(2., -2., 4.3, 2.));
+        points.push(point(-2., -3.5));
+        self.curve(&points, false);
+    }
+
+    fn format(&self, kind: FormatIcon) {
+        match kind {
+            FormatIcon::Bold => {
+                let mut top = vec![(6.5, 12.), (6.5, 3.5), (12.5, 3.5)];
+                top.extend(arc((12.5, 7.75), 4.25, 270., 450.));
+                top.push((6.5, 12.));
+                self.curve(&top, true);
+                let mut bottom = vec![(6.5, 12.), (13.5, 12.)];
+                bottom.extend(arc((13.5, 16.25), 4.25, 270., 450.));
+                bottom.extend([(6.5, 20.5), (6.5, 12.)]);
+                self.curve(&bottom, true);
+            }
+            FormatIcon::Italic => {
+                self.line((10., 3.5), (19., 3.5));
+                self.line((5., 20.5), (14., 20.5));
+                self.line((14.5, 3.5), (9.5, 20.5));
+            }
+            FormatIcon::Underline => {
+                let mut cup = vec![(6.5, 3.5)];
+                cup.extend(arc((12., 10.5), 5.5, 180., 0.));
+                cup.push((17.5, 3.5));
+                self.curve(&cup, false);
+                self.line((5., 20.5), (19., 20.5));
+            }
+            FormatIcon::Strike => {
+                let mut s = arc((12., 8.), 4., -30., -270.);
+                s.extend(arc((12., 16.), 4., -90., 150.));
+                self.curve(&s, false);
+                self.line((4., 12.), (20., 12.));
+            }
+            FormatIcon::Heading => {
+                self.line((6., 4.), (6., 20.));
+                self.line((18., 4.), (18., 20.));
+                self.line((6., 12.), (18., 12.));
+            }
+            FormatIcon::Link => {
+                self.path_r(
+                    &[
+                        (10., 7.),
+                        (13.5, 3.5),
+                        (20.5, 3.5),
+                        (20.5, 10.5),
+                        (17., 14.),
+                    ],
+                    3.0,
+                );
+                self.path_r(
+                    &[
+                        (14., 17.),
+                        (10.5, 20.5),
+                        (3.5, 20.5),
+                        (3.5, 13.5),
+                        (7., 10.),
+                    ],
+                    3.0,
+                );
+                self.line((9., 15.), (15., 9.));
+            }
+            FormatIcon::Ordered => {
+                self.path(&[(4., 5.), (6., 3.5), (6., 9.)]);
+                let mut two = arc((6., 15.75), 2., 210., 360.);
+                two.extend([(4., 20.), (8., 20.)]);
+                self.curve(&two, false);
+                self.line((11., 6.), (21., 6.));
+                self.line((11., 17.), (21., 17.));
+            }
+            FormatIcon::Bulleted => {
+                for y in [5., 12., 19.] {
+                    self.dot(5., y, 1.6);
+                    self.line((10., y), (21., y));
+                }
+            }
+            FormatIcon::Quote => {
+                self.line((4., 4.), (4., 20.));
+                for (y, right) in [(6., 20.), (12., 20.), (18., 16.)] {
+                    self.line((9., y), (right, y));
+                }
+            }
+            FormatIcon::Code | FormatIcon::CodeBlock => {
+                self.path(&[(8., 7.), (3., 12.), (8., 17.)]);
+                self.path(&[(16., 7.), (21., 12.), (16., 17.)]);
+                self.line((14., 5.), (10., 19.));
+                if matches!(kind, FormatIcon::CodeBlock) {
+                    self.line((3.5, 21.5), (20.5, 21.5));
+                }
+            }
+        }
+    }
+}
+
+/// Points along a circle from `from` to `to` degrees (clockwise on screen
+/// when `to > from`), at most 10 degrees apart.
+fn arc(center: (f32, f32), radius: f32, from: f32, to: f32) -> Vec<(f32, f32)> {
+    let steps = ((to - from).abs() / 10.0).ceil().max(1.0) as usize;
+    (0..=steps)
+        .map(|step| {
+            let angle = (from + (to - from) * step as f32 / steps as f32).to_radians();
+            (
+                center.0 + radius * angle.cos(),
+                center.1 + radius * angle.sin(),
+            )
+        })
+        .collect()
+}
+
+/// Replaces each corner of a polyline with a quadratic curve of up to
+/// `radius(index)` for the corner at `index`, limited to half of each
+/// adjacent edge.
+fn fillet(points: &[(f32, f32)], closed: bool, radius: impl Fn(usize) -> f32) -> Vec<(f32, f32)> {
+    let n = points.len();
+    if n < 3 {
+        return points.to_vec();
+    }
+    let mut out = Vec::with_capacity(n * 6);
+    for i in 0..n {
+        let corner = points[i];
+        let ends = !closed && (i == 0 || i == n - 1);
+        if ends {
+            out.push(corner);
+            continue;
+        }
+        let before = points[(i + n - 1) % n];
+        let after = points[(i + 1) % n];
+        let toward = |to: (f32, f32)| {
+            let (dx, dy) = (to.0 - corner.0, to.1 - corner.1);
+            let length = dx.hypot(dy);
+            (dx / length, dy / length, length)
+        };
+        let (ax, ay, a) = toward(before);
+        let (bx, by, b) = toward(after);
+        let r = radius(i).min(a * 0.5).min(b * 0.5);
+        let start = (corner.0 + ax * r, corner.1 + ay * r);
+        let end = (corner.0 + bx * r, corner.1 + by * r);
+        for step in 0..=4 {
+            let t = step as f32 / 4.0;
+            let u = 1.0 - t;
+            out.push((
+                u * u * start.0 + 2.0 * u * t * corner.0 + t * t * end.0,
+                u * u * start.1 + 2.0 * u * t * corner.1 + t * t * end.1,
+            ));
+        }
+    }
+    out
+}
+
 pub(crate) struct Control<'a> {
     pub id: Id,
     pub label: &'a str,
@@ -571,3 +731,6 @@ pub(crate) fn control(
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(style.label)
 }
+
+#[cfg(test)]
+mod inspector;
