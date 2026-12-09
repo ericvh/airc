@@ -313,6 +313,7 @@ impl Shared {
         };
         let mut core = self.core();
         let released = core.node.release_signing(channel.as_ref());
+        core.signing_released.extend(released.iter().cloned());
         result(api::SigningRelease {
             released: released.iter().map(held_out).collect(),
             ended: core.node.signing_hold().is_none(),

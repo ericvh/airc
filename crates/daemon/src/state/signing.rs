@@ -1,16 +1,24 @@
 //! `signing.json`: the signing marker of ADR 0037.
 //!
 //! The marker records which file the journal was when the daemon last ran
-//! (device and inode, on Unix) and the highest own position of each local
+//! (its inode, on Unix) and the highest own position of each local
 //! identity in each tracked channel at that time. At startup, a journal
 //! that is another file, or that holds an earlier own position than the
 //! marker, may be an older copy: the node then places the signing hold, and
 //! writes nothing in a channel until a peer shows its latest position there
 //! or the owner releases it.
 //!
-//! The marker is written at startup, every minute while positions change,
-//! and at shutdown. It never records more than the journal held when it was
-//! written, so an unrestored journal never holds less.
+//! The marker is written at startup, after the hold a check placed is
+//! journaled, and then only after a successful journal flush: every minute
+//! while positions change, and at shutdown. It never records more than the
+//! journal held when it was written, so an unrestored journal never holds
+//! less. A release of the hold lowers the released positions to what the
+//! node holds, so that the next start places no new hold.
+//!
+//! Only the inode is compared. The device number changes when some volumes
+//! are mounted again, such as external drives on macOS, and would place a
+//! hold for no restore. A random ID inside `journal.db` would not help: a
+//! copy carries it along.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -31,7 +39,7 @@ const VERSION: u32 = 1;
 struct File {
     version: u32,
     /// Device and inode of `journal.db`; `None` where the system reports
-    /// none.
+    /// none. Only the inode is compared.
     journal: Option<Location>,
     heads: Vec<Head>,
 }
@@ -133,16 +141,33 @@ fn node_heads(node: &Node) -> Heads {
         .collect()
 }
 
-/// Compares the journal `node` was restored from with the marker, places
-/// the signing hold when the journal may be an older copy, and writes the
-/// marker. Without a marker, as on the first start of a build that writes
-/// one, places no hold. A hold already in effect is kept as it is.
+/// The marker [`check`] found due, to write once the node's records are in
+/// the journal.
+#[must_use = "the marker is written once the hold is journaled"]
+pub(crate) struct Pending {
+    journal: Option<Location>,
+    heads: Heads,
+}
+
+impl Pending {
+    /// Writes the marker. Call after the records the check produced are
+    /// appended to the journal.
+    pub(crate) fn write(self, paths: &Paths) -> Result<(), Error> {
+        write(paths, self.journal, &self.heads)
+    }
+}
+
+/// Compares the journal `node` was restored from with the marker and places
+/// the signing hold when the journal may be an older copy. Returns the
+/// marker to write once the hold is journaled. Without a marker, as on the
+/// first start of a build that writes one, places no hold. A hold already
+/// in effect is kept as it is.
 pub(crate) fn check(
     paths: &Paths,
     node: &mut Node,
     scope: Scope,
     now_ms: u64,
-) -> Result<(), Error> {
+) -> Result<Pending, Error> {
     let here = location(paths)?;
     let marker = read(paths)?;
     let current = node_heads(node);
@@ -151,7 +176,9 @@ pub(crate) fn check(
         _ => current.clone(),
     };
     if let Some((recorded_location, recorded)) = marker {
-        let moved = recorded_location.is_some() && here.is_some() && recorded_location != here;
+        let moved = recorded_location
+            .zip(here)
+            .is_some_and(|(recorded, here)| recorded.inode != here.inode);
         let older = scope == Scope::Full
             && recorded.iter().any(|((identity, channel), seq)| {
                 node.tracks(channel)
@@ -186,7 +213,33 @@ pub(crate) fn check(
             }
         }
     }
-    write(paths, here, &heads)
+    Ok(Pending {
+        journal: here,
+        heads,
+    })
+}
+
+/// After the owner released `released` and the release is journaled:
+/// records the node's current position of each released identity and
+/// channel in place of the recorded one, which the journal may never have
+/// held, so that the next start places no new hold.
+pub(crate) fn lower(
+    paths: &Paths,
+    node: &Node,
+    released: &[(PublicKey, ChannelId)],
+) -> Result<(), Error> {
+    if released.is_empty() {
+        return Ok(());
+    }
+    let mut heads = read(paths)?.map_or_else(Heads::new, |(_, heads)| heads);
+    let current = node_heads(node);
+    for key in released {
+        match current.get(key) {
+            Some(seq) => heads.insert(key.clone(), *seq),
+            None => heads.remove(key),
+        };
+    }
+    write(paths, location(paths)?, &heads)
 }
 
 /// Records the node's own positions, merged with those recorded, when they

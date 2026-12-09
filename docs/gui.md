@@ -561,8 +561,9 @@ reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
   settings, shows it on the lock screen; generic content keeps message
   text, authors, and conversations out of both. A click opens the message
   in either mode: the target stays in the client. The notification's
-  identifier is the Activity event token, which names no participant or
-  conversation.
+  identifier is the Activity event token with full content, and an opaque
+  per-notification number (`airc-N`) with generic content, so that the
+  system's list holds no event or envelope ID.
 - A click on a notification brings the window forward and opens its message
   as a click on the Activity row does, in its thread for a reply, and marks
   the row seen. A click on a notification left from an earlier run, or more

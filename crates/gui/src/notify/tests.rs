@@ -398,6 +398,7 @@ fn generic_content_passes_no_author_location_or_text_to_the_system() {
         );
         let sent = format!("{}{}{}", notice.id, notice.title, notice.body);
         for private in [
+            "msg:",
             "Ada",
             "0001:author",
             "ch:secret",
@@ -409,8 +410,9 @@ fn generic_content_passes_no_author_location_or_text_to_the_system() {
         }
     }
 
-    // A click still opens the row: the target stays in the client.
-    shown.0.lock().unwrap().clicks = vec![rows[0].cursor.event.clone()];
+    // A click still opens the row: the target stays in the client. The
+    // newest row was shown last.
+    shown.0.lock().unwrap().clicks = vec![notices[2].id.clone()];
     let (_, targets) = alerts.clicked();
     assert_eq!(targets[0].channel, "ch:secret");
 

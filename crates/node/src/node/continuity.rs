@@ -3,9 +3,9 @@
 //! and their resend in the successor.
 
 use airc_crypto::PublicKey;
-use airc_proto::{Body, ChannelId, MsgId};
+use airc_proto::{Body, Chain, ChannelId, MsgId};
 
-use super::authoring::{RESEND_CONTEXT, derived_idem};
+use super::authoring::{DraftKind, RESEND_CONTEXT, derived_idem};
 use super::{Item, Node};
 
 impl Node {
@@ -77,7 +77,8 @@ impl Node {
         let Body::Chat { mut content, .. } = item.body else {
             return Err(crate::Error::UnknownMessage);
         };
-        // Every file is read before anything is written.
+        // Every file is read, and what can refuse a write is checked, before
+        // the first piece is written: the resend writes all of it or none.
         let registry = self.registry.clone();
         let replica = self
             .channels
@@ -100,6 +101,20 @@ impl Node {
                 Ok((reference, bytes))
             })
             .collect::<crate::Result<Vec<_>>>()?;
+        self.draft(me, &successor, DraftKind::Next)?;
+        self.replica(&successor)?
+            .epoch_for(me, Chain::Content)
+            .ok_or(crate::Error::NoKey)?;
+        content.validate(successor.suite())?;
+        let suite = registry.get(successor.suite())?;
+        for (reference, bytes) in &files {
+            airc_proto::BlobRef {
+                hash: airc_proto::attachment_digest(suite, bytes),
+                pieces: Vec::new(),
+                ..reference.clone()
+            }
+            .validate_metadata(successor.suite())?;
+        }
         // A reader checks that each piece names the chat's retry key as its
         // upload; the digest tells the files of one message apart.
         for (reference, bytes) in files {

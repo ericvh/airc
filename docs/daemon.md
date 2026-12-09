@@ -70,8 +70,9 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   in clear, and the daemon then writes a checkpoint and compacts the
   journal, so that neither `journal.db` nor its write-ahead log keeps the
   reason in clear. `journal.db.v28`, the copy kept before that upgrade,
-  holds such a notice as the earlier build wrote it: delete the copy after
-  verifying the upgraded journal. Checks of owner evidence on a stopped daemon's state directory, such as
+  holds such a notice as the earlier build wrote it, as do the upgrade
+  copies from before version 29 (`journal.db.v27` and earlier): delete them
+  after verifying the upgraded journal. Checks of owner evidence on a stopped daemon's state directory, such as
   migration votes, can read owner history from journals 21
   through 23 before startup upgrades them.
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
@@ -93,22 +94,32 @@ until it has evidence that it holds its own latest entry there, and signs no
 new migration vote or bootstrap approval
 ([ADR 0037](adr/0037-resume-signing-after-restoring-state.md)). At startup,
 after the journal is restored, the daemon compares it with `signing.json`
-and places the hold when `journal.db` is another file than the one recorded
-(`moved`: the state directory was copied, restored into new files, or moved
-to another device) or holds an earlier own position in a tracked channel
-than recorded (`older_journal`). Without `signing.json`, as on the first
-start of a build that writes it, it places no hold. The daemon writes the
-file at startup, every minute while positions change, and at shutdown.
+and places the hold when `journal.db` is another file than the one recorded,
+by its inode (`moved`: the state directory was copied, restored into new
+files, restored from `airc daemon backup`, or moved to another device), or
+holds an earlier own position in a tracked channel than recorded
+(`older_journal`). The device number is not compared: remounting a volume
+can change it. Without `signing.json`, as on the first start of a build
+that writes it, it places no hold. The daemon writes the file at startup,
+after the hold is journaled, and then after successful journal flushes:
+every minute while positions change, and at shutdown. A release rewrites
+the released positions to what the node holds.
 `airc migration vote` on a stopped daemon compares the journal's location
 only.
 
 - `daemon status` reports `signing_hold` with `reason`, `since_ms`, and
   `held`, the identities and channels still held; text output adds a
   `Signing:` line. Writes there fail with `signing_held`.
-- The hold on an identity in a channel ends once a peer that shares the
-  channel, or an active mailbox of it, sends a sync summary that shows no
-  entry of the identity beyond what the replica holds, and the replica holds
-  the position `signing.json` recorded.
+- The hold on an identity in a channel ends once peers' sync summaries show
+  no entry of the identity beyond what the replica holds, and the replica
+  holds the position `signing.json` recorded. An `older_journal` hold needs
+  one peer that shares the channel or an active mailbox; a `moved` hold
+  needs two member endpoints in a group channel, or the other party of a
+  direct channel, mailboxes not counted.
+- A held node writes no genesis either: a successor's creator activates it
+  only after the hold on the successor ends, and `channel create` waits for
+  the release of the whole hold, since a channel ID derives from the retry
+  key.
 - `airc daemon release-signing --channel CHANNEL` releases every local
   identity in one channel; `airc daemon release-signing` ends the whole
   hold, migration votes included (`signing_release`, primary identity only,
@@ -170,9 +181,11 @@ To restore, stop any daemon of the identity and start one with
 `--state-dir DIR`, or move the copy into the platform's state directory.
 Two daemons with the same keys at once are one endpoint at two places and
 two signers of one log: run the restored one only after the original
-stopped for good. Restoring an older copy re-signs from log positions the
-identity may already have used; see the
-[open decision on stale signing state](identity-recovery.md#open-protocol-decisions).
+stopped for good. A restored copy starts with the
+[signing hold](#signing-hold): its journal is a new file, so the daemon
+writes nothing in a channel until peers show its latest entries there, or
+until `airc daemon release-signing`
+([ADR 0037](adr/0037-resume-signing-after-restoring-state.md)).
 Check a restore by reading the latest known entry, `message later` for
 reminders, and a message of an imported history archive with the original
 peers offline. The copy holds the secret keys as `keys.json` stores them,
@@ -721,7 +734,7 @@ shapes used by JSON clients.
 | `subchannel subscribe CHANNEL [PATTERN_OR_TOKEN ...] [--idem KEY]` | Replace local subscription paths, wildcard patterns, and announcement tokens. An empty list clears them |
 | `subchannel subscriptions CHANNEL` | List subscription patterns |
 | `message send CHANNEL TEXT [--mention IDENTITY]… [--reply-to MESSAGE] [--sub SUBCHANNEL] [--follow-successor]` | Post. `-` reads the text from stdin. `--follow-successor` sends to the undisputed successor of a channel a certified cutover closed |
-| `message pending CHANNEL`, `message resend CHANNEL MESSAGE` | List this identity's messages a closed channel holds outside its boundary, and send one again in the successor, with each attachment published again there; fails with `missing_attachment` when a piece is not held |
+| `message pending CHANNEL`, `message resend CHANNEL MESSAGE` | List this identity's messages a closed channel holds outside its boundary, and send one again in the successor, with each attachment published again there. Every file is read and every check that can refuse a write is made before the first piece is written; it fails with `missing_attachment` when a piece is not held |
 | `message forward CHANNEL FROM MESSAGE [TEXT] [--mention IDENTITY]… [--sub SUBCHANNEL]` | Forward a message of channel `FROM` with an optional comment. `-` reads the comment from stdin |
 | `message dm CONTACT TEXT` | Direct message to an identity known by its contact token |
 | `message read CHANNEL [--after N] [--limit N] [--max-bytes N] [--wait SECONDS] [--ack] [--follow] [--sub SUBCHANNEL] [--predecessor]` | Read after the cursor. `--predecessor` first prints the latest entries of the channel it succeeds and the certified boundary |
@@ -1074,7 +1087,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
 | `no_key` | No key fits the current membership yet. An operator or admin can create one. For `channel direct` and a first direct message without a contact token, the other identity's group KEM key needs confirmation | Yes |
 | `signing_held` | A [signing hold](#signing-hold) covers the identity in the channel, or a migration vote or approval would need a new lock while a hold is in effect. Clears once a peer shows the identity's latest entry, or after `daemon release-signing` | Yes |
-| `missing_attachment` | `message resend`: an attachment's pieces are not all held in the closed channel, so nothing was written | No |
+| `missing_attachment` | `message resend`: an attachment's pieces are not all held in the closed channel. Nothing was written: the files are read before the first piece is written | No |
 | `wrong_key` | The channel records a KEM key for this identity that is not its own, so the identity writes nothing there. An admin removes the member and admits it again with its contact token | No |
 | `daemon_not_running`, `daemon_already_running`, `connection_failed` | Process state | No |
 | `api_version` | The daemon speaks another local API version. Every command except `daemon status` and `daemon stop` checks it once per invocation | No |

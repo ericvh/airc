@@ -356,7 +356,7 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
     let to_text = to.to_str().unwrap().to_owned();
     let made = carol.json(&["daemon", "backup", "--to", &to_text]);
     assert_eq!(made["dir"], to_text.as_str());
-    assert_eq!(made["journal_version"], 28);
+    assert_eq!(made["journal_version"], 29);
     let files: Vec<String> = made["files"]
         .as_array()
         .unwrap()
@@ -366,6 +366,7 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
     assert_eq!(files.first().map(String::as_str), Some("keys.json"));
     assert_eq!(files.last().map(String::as_str), Some("journal.db"));
     assert!(files.iter().any(|file| file == "state.json"), "{files:?}");
+    assert!(files.iter().any(|file| file == "signing.json"), "{files:?}");
     assert_eq!(
         files
             .iter()
@@ -395,7 +396,7 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
         carol.plain(&["daemon", "backup", "--to", &second], None),
         (
             format!(
-                "Backed up {} to {second}\nFiles:   {}\nJournal: format version 28\n",
+                "Backed up {} to {second}\nFiles:   {}\nJournal: format version 29\n",
                 carol.dir.display(),
                 files.len()
             ),
@@ -421,6 +422,14 @@ fn a_backup_of_a_running_daemon_restores_entries_reminders_and_history_keys() {
     bob.stop();
     let mut restored = Party::at(root, to);
     restored.start();
+    // The journal copy is a new file: the restored daemon starts held
+    // (ADR 0037) and reads as before.
+    let hold = restored.json(&["daemon", "status"])["signing_hold"].clone();
+    assert_eq!(hold["reason"], "moved");
+    assert_eq!(
+        restored.error(&["message", "send", &own, "After the restore"]),
+        ("signing_held".to_owned(), 1)
+    );
     assert_eq!(restored.chats(&own), ["Written just before the backup"]);
     let later = restored.json(&["message", "later"]);
     assert_eq!(

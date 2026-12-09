@@ -1416,7 +1416,8 @@ fn a_drafted_proposal_certifies_and_an_entry_outside_its_boundary_is_resent_once
 
 /// Certifies a drafted cutover of `source` by its creator `alice` on `a`,
 /// pins its policy and applies it on every node in `peers`, and activates
-/// the successor. `before_apply` runs after the proposal is drafted.
+/// the successor, returning what activation returned. `before_apply` runs
+/// after the proposal is drafted.
 fn cut_over_drafted(
     world: &mut World,
     a: &PeerId,
@@ -1424,7 +1425,7 @@ fn cut_over_drafted(
     source: &ChannelId,
     peers: &[&PeerId],
     before_apply: impl FnOnce(&mut World),
-) -> ChannelId {
+) -> airc_node::Result<Option<ChannelId>> {
     use airc_node::{ChannelTerms, SuccessorDraft};
 
     let policy = world
@@ -1465,11 +1466,7 @@ fn cut_over_drafted(
             None,
         );
     }
-    world
-        .node(a)
-        .activate_successor(alice, source, NOW)
-        .unwrap()
-        .unwrap()
+    world.node(a).activate_successor(alice, source, NOW)
 }
 
 #[test]
@@ -1524,7 +1521,9 @@ fn a_resent_attachment_is_published_again_and_opens_in_the_successor_without_its
             )
             .unwrap();
         late = Some(message);
-    });
+    })
+    .unwrap()
+    .unwrap();
     let late = late.unwrap();
     let pending = world.node(&b).pending_resends(&bob, &source).unwrap();
     assert_eq!(
@@ -1540,6 +1539,18 @@ fn a_resent_attachment_is_published_again_and_opens_in_the_successor_without_its
     world.settle();
     // Carol is offline while Bob resends.
     let carol_node = world.nodes.remove(&c).unwrap();
+    // A resend refused after its files are read writes no piece.
+    world.node(&b).take_stored();
+    world
+        .node(&b)
+        .hold_signing(airc_node::HoldReason::OlderJournal, [], NOW);
+    world.node(&b).take_stored();
+    assert_eq!(
+        world.node(&b).resend(&bob, &source, &late, NOW),
+        Err(airc_node::Error::SigningHeld)
+    );
+    assert!(world.node(&b).take_stored().is_empty());
+    world.node(&b).release_signing(None);
     let (to, resent) = world.node(&b).resend(&bob, &source, &late, NOW).unwrap();
     assert_eq!(to, successor);
     let (_, again) = world.node(&b).resend(&bob, &source, &late, NOW).unwrap();
@@ -1649,7 +1660,9 @@ fn a_resend_whose_pieces_are_missing_fails_and_writes_nothing() {
         }
         restored.restored();
         world.nodes.insert(b.clone(), restored);
-    });
+    })
+    .unwrap()
+    .unwrap();
     let late = late.unwrap();
     // No peer is reached: the body of the piece stays missing.
     let restored = world.node(&b);
@@ -1669,6 +1682,37 @@ fn a_resend_whose_pieces_are_missing_fails_and_writes_nothing() {
                 .iter()
                 .all(|item| !matches!(&item.body, Body::Chat { .. })))
     );
+}
+
+#[test]
+fn a_held_creator_writes_no_successor_genesis_until_released() {
+    let mut world = World::new(36);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let source = world
+        .node(&a)
+        .create_channel(&alice, "source", &[], idem(1), NOW)
+        .unwrap();
+    world.grant(&a, &alice, &source, &bob, Role::Writer, HistoryAccess::Full);
+    world.node(&b).join(&source);
+    world.settle();
+    // Alice's node may be a copy from after the cutover and before the
+    // activation: the genesis the roster fixes may have been written.
+    let activated = cut_over_drafted(&mut world, &a, &alice, &source, &[&a, &b], |world| {
+        world
+            .node(&a)
+            .hold_signing(airc_node::HoldReason::Moved, [], NOW);
+    });
+    assert_eq!(activated, Err(airc_node::Error::SigningHeld));
+    world.node(&a).release_signing(None);
+    let successor = world
+        .node(&a)
+        .activate_successor(&alice, &source, NOW)
+        .unwrap()
+        .unwrap();
+    world.node(&b).join(&successor);
+    world.settle();
+    assert!(world.node(&b).forked(&successor).is_empty());
 }
 
 #[test]

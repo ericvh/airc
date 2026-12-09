@@ -136,3 +136,63 @@ fn a_node_that_was_never_held_writes_as_before() {
             .all(|record| !matches!(record, Stored::SigningHold(_)))
     );
 }
+
+#[test]
+fn a_held_node_creates_no_channel_whose_id_its_retry_key_fixes() {
+    let mut world = World::new(3704);
+    let (a, alice) = world.add("alice");
+    world
+        .node(&a)
+        .hold_signing(HoldReason::OlderJournal, [], NOW);
+    assert_eq!(
+        world
+            .node(&a)
+            .create_channel(&alice, "retried", &[], idem(7), NOW),
+        Err(airc_node::Error::SigningHeld)
+    );
+    assert!(world.node(&a).channels().next().is_none());
+    world.node(&a).release_signing(None);
+    world
+        .node(&a)
+        .create_channel(&alice, "retried", &[], idem(7), NOW)
+        .unwrap();
+}
+
+#[test]
+fn a_moved_hold_in_a_group_needs_two_member_endpoints() {
+    let mut world = World::new(3705);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol"]);
+    let (b, bob) = parties[1].clone();
+    let c = parties[2].0.clone();
+    world.say(&b, &bob, &channel, "one");
+    world.settle();
+    let records = world.node(&b).take_stored();
+    let mut node = restored(&world, &b, "bob", &records);
+    node.hold_signing(HoldReason::Moved, [], NOW);
+    world.nodes.insert(b.clone(), node);
+
+    // Alice alone reports Bob's log: one endpoint is not enough.
+    let carol = world.nodes.remove(&c).unwrap();
+    world.settle();
+    let key = (bob.clone(), channel.clone());
+    assert!(world.node(&b).held_streams().contains(&key));
+    world.nodes.insert(c, carol);
+    world.settle();
+    assert!(!world.node(&b).held_streams().contains(&key));
+    world.say(&b, &bob, &channel, "two");
+}
+
+#[test]
+fn a_channel_release_covers_an_identity_added_later() {
+    let mut world = World::new(3706);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let b = parties[1].0.clone();
+    world.node(&b).hold_signing(HoldReason::Moved, [], NOW);
+    world.node(&b).release_signing(Some(&channel));
+    let helper = world
+        .node(&b)
+        .add_identity(key("helper").0, kem("helper").0, &[], NOW)
+        .unwrap();
+    assert!(!world.node(&b).held_streams().contains(&(helper, channel)));
+    assert!(world.node(&b).signing_hold().is_some());
+}

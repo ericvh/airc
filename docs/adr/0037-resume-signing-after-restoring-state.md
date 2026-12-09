@@ -36,15 +36,21 @@ journaled (`Stored::SigningHold`) and kept in checkpoints, so it survives a
 restart.
 
 Detection belongs to the daemon. It keeps `signing.json` in the state
-directory: the device and inode of `journal.db` (on Unix), and the highest
+directory: the inode of `journal.db` (on Unix; the device number is stored
+and not compared, since remounting a volume can change it), and the highest
 own position of each local identity in each tracked channel. It writes the
-file at startup, every minute while positions change, and at shutdown. The
-file never records more than the journal held when it was written. At
-startup, after the journal is restored, the daemon places the hold when:
+file at startup, once the hold the check placed is journaled, and otherwise
+only after a successful journal flush: every minute while positions change,
+and at shutdown; never after a failed journal write. The file never records
+more than the journal held when it was written. When the owner releases
+the hold, the released positions are rewritten to what the node holds, so
+that the next start places no new hold. At startup, after the journal is
+restored, the daemon places the hold when:
 
 - `moved`: `journal.db` is another file than the one recorded, as after the
-  state directory was copied, restored from a backup into new files, or
-  moved to another device; or
+  state directory was copied, restored from a backup into new files
+  (`airc daemon backup` copies `signing.json` and writes a new journal
+  file, so a start from a backup is held), or moved to another device; or
 - `older_journal`: the journal holds an earlier own position in a tracked
   channel than recorded.
 
@@ -53,12 +59,16 @@ daemon places no hold and writes the file. A node that was never restored
 behaves as before.
 
 The recorded positions become the hold's floors. The hold on an identity in
-a channel ends, by evidence, when both hold:
+a channel ends, by evidence, when all of these hold:
 
-- a peer that shares the channel, or an active mailbox of it, sent a sync
-  summary page that covers every position of the identity's log after the
-  replica's head, and the replica holds at least the highest position that
-  peer reported; and
+- sync summary pages that cover every position of the identity's log after
+  the replica's head arrived from enough peers: for an `older_journal`
+  hold, one peer that shares the channel or an active mailbox of it; for a
+  `moved` hold, two endpoints of members in a group channel, or the other
+  party of a direct channel, mailboxes not counted. A `moved` hold's floors
+  came with the copy and can be as old as it;
+- the replica holds at least the highest position those peers reported;
+  and
 - the replica holds at least the floor.
 
 The owner can end the hold instead: `airc daemon release-signing --channel
@@ -76,10 +86,17 @@ it has no replicas to compare positions with.
 Invariants:
 
 - A node with a hold in effect writes no entry where the hold covers the
-  identity and channel. A new group channel's genesis is exempt: it has no
-  earlier positions.
+  identity and channel, a genesis included. A channel ID derives from its
+  genesis's retry key, or for a successor from the certified roster, so a
+  restored node may already have written that genesis: a successor's
+  creator does not activate it, and `channel create` creates nothing,
+  until the hold on it ends. A new channel is outside every evidence
+  path, so creating one waits for the owner's release of the whole hold.
+- A release of one channel covers identities added later, such as a new
+  sub-identity.
 - A new vote or approval lock needs no hold in effect.
-- `signing.json` never records a position the journal did not hold.
+- `signing.json` never records a position the journal did not hold, and
+  is written after the records that a check or a release produced.
 - Evidence counts only from an endpoint that speaks for a member of the
   channel, or from an active mailbox of it.
 
@@ -89,10 +106,14 @@ Invariants:
   is retryable; background writes such as key answers and queued
   moderation notices wait or are retried. A channel without a reachable peer
   stays held until the owner releases it.
-- One peer's summary shows what that peer holds. A peer that missed the
-  latest entries releases the hold too early; the floors limit this to
-  entries written after the last write of `signing.json`, at most about a
-  minute.
+- A summary shows what its peer holds. For `older_journal`, a peer that
+  missed the latest entries releases the hold too early only for entries
+  written after the last write of `signing.json`, at most about a minute
+  before the restore, since the floors come from that later file. For
+  `moved`, `signing.json` came with the copy, so the floors are as old as
+  the copy, possibly much older; two member endpoints that both missed the
+  entries written since still release the hold too early. A direct
+  channel has one other party, whose summary alone counts.
 - Detection is local and incomplete. Copying both `journal.db` and
   `signing.json` back over the existing files, keeping their inodes, is not
   detected. Windows reports no file identity through the standard library,
@@ -122,7 +143,21 @@ Recorded on 2026-12-09:
 - CLI process test (`crates/cli/tests/cli/signing.rs`): status and text
   output of a `moved` hold, `signing_held` on `message send`, release per
   channel and of the whole hold, retries, `unknown_channel`, and no new hold
-  after a restart.
+  after a restart. `crates/cli/tests/cli/runtime.rs`: a daemon started from
+  `airc daemon backup` reports a `moved` hold and refuses a write.
+
+Recorded on 2026-12-09 after an independent review:
+
+- `crates/node/tests/sim/migration.rs`: a held successor creator writes no
+  genesis until released, then activates without a fork.
+- `crates/node/tests/sim/signing_hold.rs`: a held node creates no channel
+  whose ID its retry key fixes; a `moved` hold in a group stays with one
+  member endpoint reporting and ends with two; a channel release covers an
+  identity added afterwards.
+- `crates/daemon/src/state/signing/tests.rs`: a device number that alone
+  changes places no hold; a release over an older journal, recorded with
+  `lower`, places no hold on the next start; the hold record is produced
+  before the marker is written.
 
 Not yet checked: a restore from a Time Machine or `rsync` copy, and a move
 to another machine, by hand.

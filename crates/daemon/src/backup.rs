@@ -15,13 +15,16 @@ use crate::state::{self, Keys, Paths, io_at};
 
 /// Files of the state directory that a backup copies when present, other
 /// than the journal and the history archives.
-const STATE_FILES: [&str; 6] = [
+const STATE_FILES: [&str; 7] = [
     "keys.json",
     "delegation",
     "state.json",
     "subs.json",
     "profile.json",
     "owner-contacts.yaml",
+    // The journal copy is a new file: a start from the backup finds it
+    // moved and places the signing hold (ADR 0037).
+    "signing.json",
 ];
 
 /// Settings files, copied from the settings directory into the backup, so

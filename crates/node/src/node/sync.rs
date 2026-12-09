@@ -323,7 +323,7 @@ impl Node {
                 }
             }
             if evidence {
-                self.note_hold_evidence(summary);
+                self.note_hold_evidence(from, summary, mailbox == MailboxAccess::Active);
             }
         }
         for source in offers {

@@ -98,7 +98,8 @@ Crates compared, as of December 2026:
   `generic` sends the title `AiRC` and the body `New message`: no author
   name or key, no channel, sub-channel, or direct-channel name, and no
   text. The summary of a burst counts rows in either mode. The
-  notification identifier is the Activity event token in both modes. A
+  notification identifier is the Activity event token with full content,
+  and an opaque per-notification number (`airc-N`) with generic content. A
   click still opens the row, whose target the client keeps. Amended
   2026-12-09 after the [architecture decision review](../adr-review.md#unintended-information-disclosure):
   the OS notification service keeps what it receives, outside the

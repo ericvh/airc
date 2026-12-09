@@ -196,8 +196,9 @@ Effects on a replica that holds the retraction:
   included, needs the moderator's secret key, as reading `subs.json` does.
   Journal 29 and checkpoint 12 store it so; a notice journal 27 or 28 kept
   in clear is sealed when restored, and the daemon writes a checkpoint and
-  compacts the journal. `journal.db.v28` keeps it as the earlier build
-  wrote it.
+  compacts the journal; a compaction a reader blocks is retried later.
+  Upgrade copies from before version 29 keep it as the earlier build wrote
+  it.
 - Reason codes in envelope 21: `spam`, `harassment`, `personal-data`,
   `credentials`, `illegal`, `off-topic`, `legal-request`, and `other`. A
   later envelope version can add codes. Custom text is limited to 512 bytes

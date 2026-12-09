@@ -261,14 +261,18 @@ impl Journal {
     /// a checkpoint, which holds them sealed and replaces the records and
     /// the checkpoint that held them, and compacts the journal, which
     /// overwrites the freed pages and truncates the write-ahead log.
-    /// Returns whether it did. The copy kept before the upgrade to version
-    /// 29 still holds them as the earlier build wrote them.
+    /// Returns whether it did. A compaction that a reader blocks, such as
+    /// `daemon backup` or `daemon check`, is left to
+    /// [`Journal::compact_if_due`] to retry, with a warning; until then the
+    /// freed pages and the write-ahead log can still hold the clear
+    /// records. Upgrade copies from before version 29 still hold them as
+    /// the earlier build wrote them.
     pub fn replace_clear_notices(&mut self, node: &mut Node) -> Result<bool, Error> {
         if !node.holds_clear_notices() {
             return Ok(false);
         }
         self.checkpoint(node)?;
-        self.compact()?;
+        self.compact_or_warn();
         Ok(true)
     }
 

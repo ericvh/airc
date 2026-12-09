@@ -48,13 +48,14 @@ impl MigrationAuthority {
             },
             Error::Node,
         )?;
-        super::signing::check(
+        let marker = super::signing::check(
             paths,
             &mut node,
             super::signing::Scope::Location,
             airc_runtime::driver::now_ms(),
         )?;
         journal.append(&node.take_stored())?;
+        marker.write(paths)?;
         Ok(Self {
             node,
             journal,

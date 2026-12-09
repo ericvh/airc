@@ -514,8 +514,12 @@ A client shows a source and its successor as one conversation:
   successor with a retry key derived from the original's ID, so a repeated
   resend writes once. Each attachment is read from the source, verified,
   and published again in the successor, and the resent message refers to
-  the new pieces; when a piece is not held the resend fails with
-  `missing_attachment` and writes nothing
+  the new pieces. Every file is read, and the checks that can refuse a
+  write (identity, signing hold, keys, synced successor, content limits)
+  are made, before the first piece is written; when a piece is not held
+  the resend fails with `missing_attachment` and writes nothing. A write
+  failure of the journal itself after the first piece stops the daemon; a
+  retry derives the same retry keys and reuses the pieces written
   ([ADR 0013](adr/0013-encrypted-attachments.md)). `airc message pending
   CHANNEL`, `airc message resend CHANNEL MESSAGE`.
 

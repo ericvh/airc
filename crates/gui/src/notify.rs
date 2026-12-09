@@ -130,11 +130,18 @@ pub(crate) struct Alerts {
     newest: Option<Option<ActivityCursor>>,
     /// Shown notifications, oldest first.
     shown: VecDeque<Shown>,
+    /// The number of the next notification shown with generic content.
+    next_generic: u64,
 }
 
 /// A notification on screen or in the system's list.
 struct Shown {
+    /// Its identifier at the system: the Activity event, or with generic
+    /// content an opaque number.
     id: String,
+    /// The Activity event of the row it shows, or of the newest row a
+    /// summary counts.
+    event: String,
     /// What a click opens; `None` for a summary of several rows.
     target: Option<Target>,
     /// The row it shows, or for a summary the newest row it counts.
@@ -148,6 +155,7 @@ impl Alerts {
             notifier,
             newest: None,
             shown: VecDeque::new(),
+            next_generic: 0,
         }
     }
 
@@ -186,9 +194,13 @@ impl Alerts {
         fresh.sort_by(|a, b| key(&a.cursor).cmp(&key(&b.cursor)));
         let more = fresh.len().saturating_sub(BURST);
         for item in fresh.into_iter().skip(more) {
-            let notice = notice(item, scene);
+            let mut notice = notice(item, scene);
+            if let Some(id) = self.generic_id(scene) {
+                notice.id = id;
+            }
             self.remember(Shown {
                 id: notice.id.clone(),
+                event: item.cursor.event.clone(),
                 target: Some(Target {
                     channel: item.target.channel.clone(),
                     message: item.target.message.clone(),
@@ -202,9 +214,12 @@ impl Alerts {
         if more > 0
             && let Some(newest) = newest
         {
-            let id = format!("more:{}", newest.event);
+            let id = self
+                .generic_id(scene)
+                .unwrap_or_else(|| format!("more:{}", newest.event));
             self.remember(Shown {
                 id: id.clone(),
+                event: newest.event.clone(),
                 target: None,
                 cursor: newest.clone(),
             });
@@ -217,6 +232,16 @@ impl Alerts {
                 ),
             });
         }
+    }
+
+    /// With generic content, an opaque identifier for the next
+    /// notification: the system's list then holds no envelope or event ID.
+    fn generic_id(&mut self, scene: &Scene<'_>) -> Option<String> {
+        if scene.content != NotificationContent::Generic {
+            return None;
+        }
+        self.next_generic += 1;
+        Some(format!("airc-{}", self.next_generic))
     }
 
     fn remember(&mut self, shown: Shown) {
@@ -242,7 +267,10 @@ impl Alerts {
             if shown.target.is_none() {
                 return page.items.is_empty();
             }
-            let listed = page.items.iter().any(|item| item.cursor.event == shown.id);
+            let listed = page
+                .items
+                .iter()
+                .any(|item| item.cursor.event == shown.event);
             let covered =
                 complete || oldest.is_some_and(|oldest| key(&shown.cursor) >= key(oldest));
             !listed && covered

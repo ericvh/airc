@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
+use airc_net::PeerId;
 use airc_proto::{ChannelId, Summary};
 use serde::{Deserialize, Serialize};
 
@@ -45,17 +46,47 @@ pub struct SigningHold {
     pub floors: BTreeMap<(PublicKey, ChannelId), u64>,
     /// Identities and channels released, by evidence or by the owner.
     pub released: BTreeSet<(PublicKey, ChannelId)>,
+    /// Channels the owner released for every local identity, including
+    /// identities added later.
+    pub channels: BTreeSet<ChannelId>,
+}
+
+impl SigningHold {
+    /// Whether the hold still covers `identity` in `channel`.
+    pub fn covers(&self, identity: &PublicKey, channel: &ChannelId) -> bool {
+        !self.channels.contains(channel)
+            && !self.released.contains(&(identity.clone(), channel.clone()))
+    }
 }
 
 /// What peers claimed about a held identity's log in a channel, while the
 /// replica does not yet hold it. Not persisted: the next sync repeats it.
-pub(super) type Claims = BTreeMap<(PublicKey, ChannelId), Option<u64>>;
+#[derive(Default)]
+pub(super) struct Claim {
+    /// The highest position any of them reported.
+    head: Option<u64>,
+    /// The endpoints whose summaries count for a `moved` hold: members'
+    /// endpoints, mailboxes excluded.
+    members: BTreeSet<PeerId>,
+    /// Whether any summary counted, a mailbox's included.
+    seen: bool,
+}
+
+/// Claims by identity and channel.
+pub(super) type Claims = BTreeMap<(PublicKey, ChannelId), Claim>;
+
+/// Member endpoints whose summaries a `moved` hold needs in a group
+/// channel: the floors came with the restored copy and may be as old as
+/// it, so one lagging peer is not enough.
+const MOVED_GROUP_WITNESSES: usize = 2;
 
 impl Node {
     /// Places the signing hold: from now on no local identity writes an
-    /// entry in any channel, a new group channel excepted, and no new
-    /// migration vote or bootstrap approval is reserved, until the hold is
-    /// released. `floors` are own positions known from outside the journal.
+    /// entry in any channel, the genesis of a new group channel included,
+    /// and no new migration vote or bootstrap approval is reserved, until
+    /// the hold is released. A genesis is held too: its channel ID derives
+    /// from its retry key, or from a successor roster, so the node cannot
+    /// tell a new channel from one it already started. `floors` are own positions known from outside the journal.
     /// Replaces a hold in place.
     pub fn hold_signing(
         &mut self,
@@ -71,6 +102,7 @@ impl Node {
                 .map(|(identity, channel, seq)| ((identity, channel), seq))
                 .collect(),
             released: BTreeSet::new(),
+            channels: BTreeSet::new(),
         };
         self.hold_claims.clear();
         self.hold = Some(hold.clone());
@@ -95,7 +127,7 @@ impl Node {
                     .filter(|(_, replica)| !replica.is_closed())
                     .map(move |(channel, _)| (identity.clone(), channel.clone()))
             })
-            .filter(|key| !hold.released.contains(key))
+            .filter(|(identity, channel)| hold.covers(identity, channel))
             .collect()
     }
 
@@ -113,11 +145,9 @@ impl Node {
             .collect();
         match channel {
             Some(channel) => {
-                hold.released.extend(released.iter().cloned());
-                // Identities added later are covered by the release too.
-                for identity in self.locals.keys() {
-                    hold.released.insert((identity.clone(), channel.clone()));
-                }
+                // Identities added later, such as a new sub-identity, are
+                // released in the channel too.
+                hold.channels.insert(channel.clone());
                 let hold = Some(hold.clone());
                 self.stored.push(Stored::SigningHold(hold));
             }
@@ -137,9 +167,7 @@ impl Node {
         channel: &ChannelId,
     ) -> crate::Result<()> {
         match &self.hold {
-            Some(hold) if !hold.released.contains(&(me.clone(), channel.clone())) => {
-                Err(Error::SigningHeld)
-            }
+            Some(hold) if hold.covers(me, channel) => Err(Error::SigningHeld),
             _ => Ok(()),
         }
     }
@@ -153,12 +181,12 @@ impl Node {
         Ok(())
     }
 
-    /// Notes what a summary page of `channel` from a peer that shares the
-    /// channel, or a mailbox of it, says about the logs of held local
-    /// identities. A page that covers every position after the replica's
-    /// head of an identity is evidence: the peer holds that identity's
-    /// entries up to the highest position it reports.
-    pub(super) fn note_hold_evidence(&mut self, summary: &Summary) {
+    /// Notes what a summary page of `channel` from `from`, a peer that
+    /// shares the channel or a mailbox of it, says about the logs of held
+    /// local identities. A page that covers every position after the
+    /// replica's head of an identity is evidence: the peer holds that
+    /// identity's entries up to the highest position it reports.
+    pub(super) fn note_hold_evidence(&mut self, from: &PeerId, summary: &Summary, mailbox: bool) {
         let Some(hold) = &self.hold else {
             return;
         };
@@ -166,10 +194,10 @@ impl Node {
             return;
         };
         for identity in self.locals.keys() {
-            let key = (identity.clone(), summary.channel.clone());
-            if hold.released.contains(&key) {
+            if !hold.covers(identity, &summary.channel) {
                 continue;
             }
+            let key = (identity.clone(), summary.channel.clone());
             let next = replica.last_seq(identity).map_or(0, |(seq, _)| seq + 1);
             let covers = summary
                 .window
@@ -192,13 +220,20 @@ impl Node {
                 )
                 .map(|(_, last)| *last)
                 .max();
-            let claim = self.hold_claims.entry(key).or_insert(held);
-            *claim = (*claim).max(held);
+            let claim = self.hold_claims.entry(key).or_default();
+            claim.head = claim.head.max(held);
+            claim.seen = true;
+            if !mailbox {
+                claim.members.insert(from.clone());
+            }
         }
     }
 
-    /// Releases each held identity and channel whose replica holds what a
-    /// peer claimed and at least the hold's floor.
+    /// Releases each held identity and channel whose replica holds what
+    /// peers claimed and at least the hold's floor, once enough peers
+    /// reported: for a `moved` hold, two member endpoints in a group
+    /// channel and the other party in a direct one; otherwise any peer or
+    /// mailbox.
     pub(super) fn settle_signing_hold(&mut self) {
         let Some(hold) = &mut self.hold else {
             return;
@@ -208,6 +243,11 @@ impl Node {
             let Some(replica) = self.channels.get(channel) else {
                 return false;
             };
+            let witnessed = match hold.reason {
+                HoldReason::Moved if channel.is_direct() => !claim.members.is_empty(),
+                HoldReason::Moved => claim.members.len() >= MOVED_GROUP_WITNESSES,
+                HoldReason::OlderJournal => claim.seen,
+            };
             let head = replica.last_seq(identity).map(|(seq, _)| seq);
             let floor = hold
                 .floors
@@ -216,7 +256,7 @@ impl Node {
             let holds = |wanted: Option<u64>| {
                 wanted.is_none_or(|wanted| head.is_some_and(|head| head >= wanted))
             };
-            if holds(*claim) && holds(floor) {
+            if witnessed && holds(claim.head) && holds(floor) {
                 hold.released.insert((identity.clone(), channel.clone()));
                 changed = true;
                 return false;

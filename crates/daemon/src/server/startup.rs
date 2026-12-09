@@ -111,8 +111,9 @@ pub(super) fn prepare_core(
         }
     }
 
-    state::signing::check(paths, &mut node, state::signing::Scope::Full, now())?;
+    let marker = state::signing::check(paths, &mut node, state::signing::Scope::Full, now())?;
     journal.append(&node.take_stored())?;
+    marker.write(paths)?;
     journal.replace_clear_notices(&mut node)?;
     node.prepare_addressing();
     Ok((
@@ -130,6 +131,8 @@ pub(super) fn prepare_core(
             journal,
             journal_failed: false,
             signing_recorded: None,
+            signing_due: false,
+            signing_released: Vec::new(),
         },
     ))
 }
