@@ -150,7 +150,7 @@ fn format_list(value: Value) -> Result<Output, Failure> {
         |state| {
             vec![
                 state.id.clone(),
-                state.kind.clone(),
+                api::name(&state.kind),
                 state.epoch.clone(),
                 state.parent.clone(),
                 state.author.clone(),
@@ -175,7 +175,7 @@ fn format_state(state: &api::Quorum) -> String {
         "{}  {}  ({})\n  declared by {}  owner {}  kind {}\n  {} of {} owners required",
         state.id,
         label(&state.name),
-        state.kind,
+        api::name(&state.kind),
         state.author,
         state.author_owner,
         state.author_kind.as_deref().unwrap_or("-"),

@@ -207,7 +207,7 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
         first_history
             .items
             .iter()
-            .all(|message| message.kind != "chat")
+            .all(|message| message.kind != api::MessageKind::Chat)
     );
 
     screen.click_control(Id::unique(panels::DAEMON_STATUS));
@@ -289,10 +289,10 @@ exit 1
         ..profile.clone()
     };
     assert_eq!(
-        crate::ssh::identify_with(&wrong, &program),
+        airc_api::ssh::identify_with(&wrong, &program),
         Ok(remote_status.identity.clone())
     );
-    let result = crate::ssh::Tunnel::start(wrong, &program);
+    let result = airc_api::ssh::Tunnel::start(wrong, &program);
     assert!(matches!(result, Err(error) if error.contains("differs from the saved identity")));
     let (send, receive) = mpsc::channel();
     screen.chat.connections.connecting = Some(receive);
@@ -311,7 +311,7 @@ exit 1
         local_status.identity
     );
 
-    let tunnel = crate::ssh::Tunnel::start(profile.clone(), &program).unwrap();
+    let tunnel = airc_api::ssh::Tunnel::start(profile.clone(), &program).unwrap();
     let (send, receive) = mpsc::channel();
     screen.chat.connections.connecting = Some(receive);
     send.send(Ok(tunnel)).unwrap();

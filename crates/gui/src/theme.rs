@@ -206,13 +206,7 @@ fn escape(text: &str, multiline: bool, tabs: bool) -> String {
     output
 }
 
-pub(crate) fn short(key: &str) -> &str {
-    let end = match key.split_once(':') {
-        Some(("msg" | "ch", _)) => key.find(':').unwrap_or(0) + 13,
-        _ => 13,
-    };
-    key.get(..end).unwrap_or(key)
-}
+pub(crate) use airc_api::text::short;
 
 /// A participant's escaped name, else the short form of its key.
 pub(crate) fn display_name(name: Option<&str>, key: &str) -> String {

@@ -133,6 +133,7 @@ impl Shared {
                 channel: token,
                 identity,
             } => self.avatar_get(&token, &identity),
+            Request::PersonGet { identity } => self.person_get(&identity),
             Request::StatusSet {
                 channel: token,
                 status,
@@ -164,6 +165,35 @@ impl Shared {
                 api::Error::new("not_found", "that identity has no card in the channel")
             })?;
         result(card)
+    }
+
+    /// What the group channels the acting identity is a member of hold
+    /// about `identity`, assembled as a client of a daemon without
+    /// `person_get` assembles it.
+    fn person_get(&self, identity: &str) -> Result<Value, api::Error> {
+        use airc_api::{lists::Roster, person};
+        let identity = text::identity(&identity_arg(identity, "identity")?);
+        let mut core = self.core();
+        let ids = self.scoped_channels(&core)?;
+        let mut channels = Vec::with_capacity(ids.len());
+        let mut snapshots = Vec::new();
+        for id in &ids {
+            let channel = self.channel_info(&mut core, id);
+            if person::shared(&channel) {
+                let roster = Roster {
+                    members: self.members(&mut core, id)?,
+                    cards: self.cards(&mut core, id)?,
+                    statuses: self.statuses(&mut core, id)?,
+                };
+                snapshots.push(person::Snapshot {
+                    channel: channel.clone(),
+                    roster,
+                });
+            }
+            channels.push(channel);
+        }
+        let me = text::identity(&self.me);
+        result(person::assemble(&identity, &me, &channels, &snapshots))
     }
 
     fn cards(&self, core: &mut Core, id: &ChannelId) -> Result<Vec<api::Card>, api::Error> {
@@ -229,11 +259,20 @@ impl Shared {
 
     pub(super) fn status_list(&self, token: &str) -> Result<Value, api::Error> {
         let id = super::channel(token)?;
+        let statuses = self.statuses(&mut self.core(), &id)?;
+        Ok(serde_json::json!({ "statuses": statuses }))
+    }
+
+    /// The current status of each identity in the channel `id`.
+    fn statuses(
+        &self,
+        core: &mut Core,
+        id: &ChannelId,
+    ) -> Result<Vec<api::MemberStatus>, api::Error> {
         let at = now();
-        let statuses: Vec<api::MemberStatus> = self
-            .core()
+        Ok(core
             .node
-            .statuses(&self.me, &id)
+            .statuses(&self.me, id)
             .map_err(super::node_error)?
             .into_iter()
             .filter_map(|item| {
@@ -253,8 +292,7 @@ impl Shared {
                     me: item.envelope.author == self.me,
                 })
             })
-            .collect();
-        Ok(serde_json::json!({ "statuses": statuses }))
+            .collect())
     }
 
     pub(super) fn profile_get(&self) -> Result<Value, api::Error> {

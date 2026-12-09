@@ -551,15 +551,11 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
     } else if quorum.reconfiguring {
         "Electorate changing"
     } else {
-        match (
-            quorum.outcome,
-            quorum.tentative.is_some(),
-            quorum.kind.as_str(),
-        ) {
+        match (quorum.outcome, quorum.tentative.is_some(), quorum.kind) {
             (Some(true), _, _) => "Certified approval",
             (Some(false), _, _) => "Certified rejection",
             (None, true, _) => "Tentative decision",
-            (None, false, "vote") => "Awaiting a vote certificate",
+            (None, false, api::QuorumKind::Vote) => "Awaiting a vote certificate",
             _ => "Quorum lease contract",
         }
     };
@@ -571,7 +567,7 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
         quorum.decisions.len(),
         quorum.equivocations.len()
     );
-    if quorum.kind == "vote" {
+    if quorum.kind == api::QuorumKind::Vote {
         let approve = quorum.ballots.values().filter(|&&ballot| ballot).count();
         full.push_str(&format!(
             "\n\n{approve} approve · {} reject",

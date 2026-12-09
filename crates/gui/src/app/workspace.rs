@@ -336,7 +336,7 @@ impl App {
                     airc_api::text::parse_channel(&s.channel).is_some_and(|id| !id.is_direct())
                 })
             },
-            |channel| channel.kind == "group",
+            |channel| channel.kind == api::ChannelKind::Group,
         )
     }
 

@@ -64,13 +64,39 @@ mirror!(History <=> airc_proto::HistoryAccess {
     Full <=> Full,
 });
 
+/// Whether a channel is a group or a direct channel. A client reads a kind
+/// a newer daemon adds as [`ChannelKind::Unknown`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelKind {
+    /// A group channel.
+    Group,
+    /// A direct channel of two identities.
+    Direct,
+    /// A kind this build does not know. The daemon never sends it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+impl ChannelKind {
+    /// The kind of the channel `id`.
+    pub fn of(id: &airc_proto::ChannelId) -> Self {
+        if id.is_direct() {
+            Self::Direct
+        } else {
+            Self::Group
+        }
+    }
+}
+
 /// A tracked channel.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Channel {
     /// Channel token.
     pub channel: String,
     /// `group` or `direct`.
-    pub kind: String,
+    pub kind: ChannelKind,
     /// Display name of a group channel. Absent until its first entry has
     /// arrived, and for direct channels.
     pub name: Option<String>,

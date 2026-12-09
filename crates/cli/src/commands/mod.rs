@@ -147,6 +147,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Vote(command) => quorum::vote(command, &session),
         Command::Quorum(command) => quorum::quorum(command, &session),
         Command::Card(command) => profile::card(command, &session),
+        Command::Person(command) => profile::person(command, &session),
         Command::Sub(command) => return subidentities::execute(command, &session),
         Command::Status(command) => profile::status(command, &session),
         Command::Profile(command) => profile::profile(command, &session),

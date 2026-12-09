@@ -23,7 +23,7 @@ pub fn attachment(reference: &BlobRef) -> api::AttachmentRef {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Presentation {
     /// The message kind, as `api::Message::kind`.
-    pub kind: &'static str,
+    pub kind: api::MessageKind,
     /// The text of a message, or a summary of a control entry.
     pub text: String,
     /// The entry this one refers to, as a message token.
@@ -39,7 +39,7 @@ pub struct Presentation {
 }
 
 impl Presentation {
-    fn new(kind: &'static str, text: impl Into<String>, refers_to: Option<&MsgId>) -> Self {
+    fn new(kind: api::MessageKind, text: impl Into<String>, refers_to: Option<&MsgId>) -> Self {
         Self {
             kind,
             text: text.into(),
@@ -51,7 +51,7 @@ impl Presentation {
         }
     }
 
-    fn content(kind: &'static str, content: &Content, refers_to: Option<&MsgId>) -> Self {
+    fn content(kind: api::MessageKind, content: &Content, refers_to: Option<&MsgId>) -> Self {
         Self {
             mentions: mention_strings(content.mentions.iter().map(|mention| &mention.target)),
             attachments: content.attachments.iter().map(attachment).collect(),
@@ -74,9 +74,11 @@ fn mention_strings<'a>(targets: impl IntoIterator<Item = &'a MentionTarget>) -> 
 pub fn describe(body: &Body) -> Presentation {
     match body {
         Body::Chat { content, reply_to } => {
-            Presentation::content("chat", content, reply_to.as_ref())
+            Presentation::content(api::MessageKind::Chat, content, reply_to.as_ref())
         }
-        Body::Request { content, .. } => Presentation::content("request", content, None),
+        Body::Request { content, .. } => {
+            Presentation::content(api::MessageKind::Request, content, None)
+        }
         Body::Forward {
             channel,
             message,
@@ -86,14 +88,20 @@ pub fn describe(body: &Body) -> Presentation {
                 channel: text::channel(channel),
                 message: text::message(message),
             }),
-            ..Presentation::content("forward", content, None)
+            ..Presentation::content(api::MessageKind::Forward, content, None)
         },
-        Body::Progress { task, content } => Presentation::content("progress", content, Some(task)),
-        Body::Result { task, content, .. } => Presentation::content("result", content, Some(task)),
-        Body::Cancel { task } => Presentation::new("cancel", "", Some(task)),
-        Body::Card(card) => Presentation::new("card", card.display_name.clone(), None),
+        Body::Progress { task, content } => {
+            Presentation::content(api::MessageKind::Progress, content, Some(task))
+        }
+        Body::Result { task, content, .. } => {
+            Presentation::content(api::MessageKind::Result, content, Some(task))
+        }
+        Body::Cancel { task } => Presentation::new(api::MessageKind::Cancel, "", Some(task)),
+        Body::Card(card) => {
+            Presentation::new(api::MessageKind::Card, card.display_name.clone(), None)
+        }
         Body::Status(status) => Presentation::new(
-            "status",
+            api::MessageKind::Status,
             status
                 .emoji
                 .iter()
@@ -137,13 +145,15 @@ pub fn describe(body: &Body) -> Presentation {
                     text::hex(endpoint),
                 ),
             };
-            Presentation::new("membership", text, None)
+            Presentation::new(api::MessageKind::Membership, text, None)
         }
-        Body::KeyRequest { .. } => {
-            Presentation::new("membership", "asked for the channel keys again", None)
-        }
+        Body::KeyRequest { .. } => Presentation::new(
+            api::MessageKind::Membership,
+            "asked for the channel keys again",
+            None,
+        ),
         Body::HistoryKeys { source, wrap, .. } => Presentation::new(
-            "membership",
+            api::MessageKind::Membership,
             format!(
                 "delivered keys of {} to {}",
                 text::channel(source),
@@ -181,7 +191,7 @@ pub fn describe(body: &Body) -> Presentation {
                     Some(grant),
                 ),
             };
-            Presentation::new("contract", text, refers)
+            Presentation::new(api::MessageKind::Contract, text, refers)
         }
         Body::Subchannel(op) => {
             let (text, refers) = match op {
@@ -198,7 +208,7 @@ pub fn describe(body: &Body) -> Presentation {
                     (text, Some(sub))
                 }
             };
-            Presentation::new("subchannel", text, refers)
+            Presentation::new(api::MessageKind::Subchannel, text, refers)
         }
         Body::SubMention {
             sub,
@@ -210,7 +220,7 @@ pub fn describe(body: &Body) -> Presentation {
             Presentation {
                 sub: Some(sub),
                 mentions: mention_strings(targets),
-                ..Presentation::new("sub_mention", summary, Some(source))
+                ..Presentation::new(api::MessageKind::SubMention, summary, Some(source))
             }
         }
         Body::Quorum(op) => {
@@ -236,13 +246,13 @@ pub fn describe(body: &Body) -> Presentation {
                     ("relayed a signed quorum declaration".to_owned(), None)
                 }
             };
-            Presentation::new("quorum", text, reference)
+            Presentation::new(api::MessageKind::Quorum, text, reference)
         }
-        Body::BlobChunk(_) => Presentation::new("attachment_piece", "", None),
+        Body::BlobChunk(_) => Presentation::new(api::MessageKind::AttachmentPiece, "", None),
         Body::Reaction { target, emoji, .. } => {
-            Presentation::new("reaction", emoji.clone(), Some(target))
+            Presentation::new(api::MessageKind::Reaction, emoji.clone(), Some(target))
         }
-        Body::Sealed(_) => Presentation::new("sealed", "", None),
+        Body::Sealed(_) => Presentation::new(api::MessageKind::Sealed, "", None),
     }
 }
 

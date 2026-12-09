@@ -449,6 +449,38 @@ mod tests {
     use super::*;
     use egui::{CentralPanel, Context, Event, Modifiers, PointerButton, Pos2, RawInput, pos2};
 
+    /// Every emoji up to [`NEWEST`], each skin tone included.
+    fn offered_versions() -> impl Iterator<Item = &'static emojis::Emoji> {
+        emojis::iter()
+            .flat_map(|base| {
+                let tones = base.skin_tones();
+                tones
+                    .is_none()
+                    .then_some(base)
+                    .into_iter()
+                    .chain(tones.into_iter().flatten())
+            })
+            .filter(|emoji| emoji.unicode_version() <= NEWEST)
+    }
+
+    #[test]
+    fn every_emoji_offered_for_reactions_and_statuses_is_a_reaction_emoji() {
+        for emoji in catalog_emoji().chain(POPULAR.iter().copied()) {
+            assert!(
+                airc_proto::is_reaction_emoji(emoji.value),
+                "{}",
+                emoji.value
+            );
+        }
+        // The catalog leaves out no emoji up to the newest version offered.
+        let refused: Vec<&str> = offered_versions()
+            .map(emojis::Emoji::as_str)
+            .filter(|value| !airc_proto::is_reaction_emoji(value))
+            .collect();
+        assert_eq!(refused, Vec::<&str>::new());
+        assert_eq!(catalog_emoji().count(), offered_versions().count());
+    }
+
     #[test]
     fn catalog_search_accepts_names_and_exact_emoji() {
         assert!(CATALOG.iter().all(|category| !category.is_empty()));

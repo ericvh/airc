@@ -215,7 +215,7 @@ impl Shared {
                     }
                     found.push_back(api::Addressed {
                         channel: channel.clone(),
-                        channel_kind: if id.is_direct() { "direct" } else { "group" }.to_owned(),
+                        channel_kind: api::ChannelKind::of(id),
                         message: message_out(item),
                     });
                 }

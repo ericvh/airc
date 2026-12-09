@@ -8,8 +8,8 @@ use airc_state::Paths;
 
 use crate::attachment::Destination;
 use crate::settings::Settings;
-use crate::ssh::{Profile, Tunnel};
 use crate::theme::literal;
+use airc_api::ssh::{Profile, Tunnel};
 
 use super::{Chat, Draft};
 

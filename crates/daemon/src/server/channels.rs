@@ -281,12 +281,21 @@ impl Shared {
     }
 
     fn channel_members(&self, token: &str) -> Result<Value, api::Error> {
-        let me = &self.me;
         let id = channel(token)?;
-        let members: Vec<api::Member> = self
-            .core()
+        let members = self.members(&mut self.core(), &id)?;
+        Ok(json!({ "members": members }))
+    }
+
+    /// The current members of the channel `id`.
+    pub(super) fn members(
+        &self,
+        core: &mut Core,
+        id: &ChannelId,
+    ) -> Result<Vec<api::Member>, api::Error> {
+        let me = &self.me;
+        Ok(core
             .node
-            .members(&id)
+            .members(id)
             .map_err(super::node_error)?
             .iter()
             .map(|(identity, member)| api::Member {
@@ -300,8 +309,7 @@ impl Shared {
                 issuer: member.issuer.as_ref().map(text::identity),
                 expires_ms: member.expires_ms,
             })
-            .collect();
-        Ok(json!({ "members": members }))
+            .collect())
     }
 
     fn channel_grant(
@@ -400,7 +408,7 @@ impl Shared {
         })
     }
 
-    fn channel_info(&self, core: &mut Core, id: &ChannelId) -> api::Channel {
+    pub(super) fn channel_info(&self, core: &mut Core, id: &ChannelId) -> api::Channel {
         let name = self.channel_name(core, id);
         let node = &mut core.node;
         let cursor = node.cursor(&self.me, id);
@@ -413,7 +421,7 @@ impl Shared {
             .filter(|count| *count > 0);
         api::Channel {
             channel: text::channel(id),
-            kind: if id.is_direct() { "direct" } else { "group" }.to_owned(),
+            kind: api::ChannelKind::of(id),
             name,
             peer: node.direct_peer(&self.me, id).as_ref().map(text::identity),
             member: id.is_direct()

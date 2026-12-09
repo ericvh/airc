@@ -220,6 +220,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `acquire_quorum_lease`, `renew_quorum_lease`, `release_quorum_lease` | `quorum_acquire`, `quorum_renew`, `quorum_release` | entry |
 | `propose_quorum`, `acknowledge_quorum` | `quorum_propose`, `quorum_ack` | entry |
 | `cards`, `card`, `set_card` | `card_list`, `card_get`, `card_set` | entry, for `set_card` |
+| `person` | `person_get` | one identity as the shared group channels show it: card, status, owner, memberships, sub-identities, direct channel |
 | `statuses`, `set_status` | `status_list`, `status_set` | entry, for `set_status` |
 | `profile`, `set_profile`, `set_profile_status` | `profile_get`, `profile_set`, `profile_status` | entries in every channel, for the last two |
 

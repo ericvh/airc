@@ -164,3 +164,93 @@ pub struct ProfileState {
     /// daemon keeps trying.
     pub pending: usize,
 }
+
+/// A participant as the group channels this identity is a member of show
+/// it, with the direct channel this identity tracks with it. Display names,
+/// cards, and statuses are claims of their authors.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Person {
+    /// The identity key.
+    pub identity: String,
+    /// Whether this is the acting identity.
+    pub me: bool,
+    /// The card with the latest timestamp among the shared channels.
+    pub card: Option<Card>,
+    /// The channel `card` was read from, which serves its avatar.
+    pub card_channel: Option<String>,
+    /// The latest status among the shared channels; absent when it is
+    /// cleared, expired, or was never set.
+    pub status: Option<StatusText>,
+    /// Key accountable for the participant, as a membership records it,
+    /// else as its card states. The identity itself when neither does.
+    pub owner: PersonLink,
+    /// `human` or `agent` as the owner's delegation states, from the first
+    /// shared channel whose membership records one.
+    pub kind: Option<String>,
+    /// For a sub-identity, the member that issued it.
+    pub issuer: Option<PersonLink>,
+    /// For a sub-identity, when its membership ends unless renewed, Unix
+    /// milliseconds.
+    pub expires_ms: Option<u64>,
+    /// The shared channels where the participant is a member or has a
+    /// card, in the order of `channel_list`.
+    pub channels: Vec<PersonChannel>,
+    /// The sub-identities the participant issued, in the shared channels,
+    /// in the order of `channel_list` and then of `channel_members`.
+    pub subs: Vec<PersonSub>,
+    /// The direct channel with the participant, when this identity tracks
+    /// one and is its member.
+    pub direct: Option<String>,
+}
+
+/// An identity a [`Person`] names.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PersonLink {
+    /// The identity key.
+    pub identity: String,
+    /// Display name of its card with the latest timestamp among the shared
+    /// channels.
+    pub name: Option<String>,
+    /// Whether it is a member of, or has a card in, a shared channel.
+    pub shared: bool,
+}
+
+/// A shared channel of a [`Person`].
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PersonChannel {
+    /// Channel token.
+    pub channel: String,
+    /// Display name of the channel.
+    pub name: Option<String>,
+    /// The participant's membership; absent for a former member, whose card
+    /// the channel still holds.
+    pub member: Option<PersonMembership>,
+}
+
+/// A participant's membership of one channel.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PersonMembership {
+    /// Role.
+    pub role: super::Role,
+    /// History access.
+    pub history: super::History,
+    /// Whether the member is the creator or an observer, which cannot be
+    /// removed.
+    pub permanent: bool,
+}
+
+/// A sub-identity a [`Person`] issued, in one shared channel.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PersonSub {
+    /// The sub-identity's key.
+    pub identity: String,
+    /// Display name of its card with the latest timestamp among the shared
+    /// channels.
+    pub name: Option<String>,
+    /// Channel token.
+    pub channel: String,
+    /// Display name of the channel.
+    pub channel_name: Option<String>,
+    /// When its membership ends unless renewed, Unix milliseconds.
+    pub expires_ms: Option<u64>,
+}

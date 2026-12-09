@@ -6,6 +6,38 @@ use std::path::{Path, PathBuf};
 
 use super::{Error, io_at};
 
+/// The name of the state directory under the platform's base directory.
+pub const DIRECTORY: &str = "airc";
+
+/// The file name of the daemon's local API socket in a state directory.
+pub const SOCKET: &str = "daemon.sock";
+
+/// A base directory that holds the default state directory on a Unix host,
+/// relative to the home directory unless an environment variable names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnixBase {
+    /// The environment variable that names the base directory when set and
+    /// not empty.
+    pub variable: Option<&'static str>,
+    /// The base directory relative to `$HOME` otherwise.
+    pub home: &'static str,
+}
+
+/// The base directories of the default state directory on Unix hosts: macOS
+/// (`~/Library/Application Support`), then the XDG state directory of other
+/// Unix systems. [`Paths::resolve`] uses the one of the platform it runs on;
+/// a client looking on a remote host of unknown platform tries each.
+pub const UNIX_BASES: [UnixBase; 2] = [
+    UnixBase {
+        variable: None,
+        home: "Library/Application Support",
+    },
+    UnixBase {
+        variable: Some("XDG_STATE_HOME"),
+        home: ".local/state",
+    },
+];
+
 /// Locations of an identity's files.
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -38,7 +70,7 @@ impl Paths {
     /// moved to the platform's directory first.
     pub fn resolve(explicit: Option<PathBuf>) -> Result<Self, Error> {
         use etcetera::BaseStrategy;
-        const NAME: &str = "airc";
+        const NAME: &str = DIRECTORY;
         let env = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
         if let Some(dir) = explicit.or_else(|| env("AIRC_STATE_DIR").map(PathBuf::from)) {
             return Ok(Self::at(dir));
@@ -106,7 +138,7 @@ impl Paths {
 
     /// `daemon.sock`.
     pub fn socket(&self) -> PathBuf {
-        self.dir.join("daemon.sock")
+        self.dir.join(SOCKET)
     }
 
     /// `profile.json`.
@@ -166,6 +198,27 @@ fn relocate(from: &Path, to: &Path) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The platform's base directory is the one [`UNIX_BASES`] names for it.
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn the_unix_bases_name_the_platform_state_base() {
+        use etcetera::BaseStrategy;
+        let native = etcetera::base_strategy::choose_native_strategy().unwrap();
+        let base = native.state_dir().unwrap_or_else(|| native.data_dir());
+        let home = etcetera::home_dir().unwrap();
+        let expected = UNIX_BASES[if cfg!(target_os = "macos") { 0 } else { 1 }];
+        let from_variable = expected
+            .variable
+            .and_then(std::env::var_os)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        assert_eq!(
+            base,
+            from_variable.unwrap_or_else(|| home.join(expected.home))
+        );
+    }
 
     /// Writes a key file of distinct content: what moves with the directory.
     fn create_keys(dir: &Path) -> String {

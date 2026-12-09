@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use airc_api::api::Message;
+use airc_api::api::{Message, MessageKind};
 use egui::{Context, Event, Modifiers, MouseWheelUnit, RawInput, Rect, pos2, vec2};
 
 use super::*;
@@ -41,7 +41,7 @@ fn fixture(count: u64) -> HistoryPage {
                 position, id: format!("message-{position}"), author: "0001:7a3a780b".to_owned(),
                 owner: "0001:4b719c24".to_owned(), sub: None,
                 author_kind: Some("agent".to_owned()), timestamp_ms: 1_785_000_000_000,
-                kind: kind.to_string(),
+                kind: serde_json::from_value(serde_json::json!(kind)).unwrap(),
                 text: if position % 5 == 0 { format!("{para}\n{}", para.repeat(6)) } else { para.to_owned() },
                 refers_to: (position > 1 && !matches!(kind, "membership" | "card" | "sealed")).then(|| format!("message-{}", position - 1)),
                 mentions: Vec::new(),
@@ -149,7 +149,7 @@ fn a_click_on_a_link_opens_its_web_address_and_nothing_else_does() {
     theme::install(&ctx);
     let mut timeline = Timeline::default();
     let mut page = fixture(1);
-    page.items[0].kind = "chat".to_owned();
+    page.items[0].kind = MessageKind::Chat;
     page.items[0].text =
         "[build](https://example.test/a) or [local](file:///etc/passwd)".to_owned();
     timeline.accept(page);
@@ -206,7 +206,7 @@ fn first_and_continued_rows_wrap_at_one_width() {
     let mut timeline = Timeline::default();
     let mut page = fixture(6);
     for item in &mut page.items {
-        item.kind = "chat".to_owned();
+        item.kind = MessageKind::Chat;
     }
     timeline.accept(page);
     frame(&ctx, &mut timeline, 0, 0.0);
@@ -412,7 +412,7 @@ fn fence_width_uses_the_messages_pane_and_respects_the_composer_edge() {
     theme::install(&ctx);
     let mut timeline = Timeline::default();
     let mut page = fixture(1);
-    page.items[0].kind = "chat".into();
+    page.items[0].kind = MessageKind::Chat;
     page.items[0].text = "Prose above the panel\n\n```\ncode line\n```".into();
     timeline.accept(page);
 
@@ -459,7 +459,7 @@ fn a_long_fence_scrolls_within_one_third_of_the_messages_pane() {
     timeline.reset(false);
     let mut page = fixture(20);
     let message = &mut page.items[0];
-    message.kind = "chat".into();
+    message.kind = MessageKind::Chat;
     message.text = format!("```\n{}```", "Scrollable text\n".repeat(100));
     timeline.accept(page);
 
@@ -568,7 +568,7 @@ fn an_arriving_message_is_drawn_at_its_final_place_from_its_first_frame() {
 fn image_page(image_index: usize) -> (HistoryPage, Message) {
     let mut page = fixture(40);
     for item in &mut page.items {
-        item.kind = "chat".into();
+        item.kind = MessageKind::Chat;
         item.text = item.id.clone();
         item.refers_to = None;
     }
@@ -792,10 +792,10 @@ fn a_profile_rename_refreshes_its_header_and_mentions_without_rebuilding_unrelat
     theme::install(&ctx);
     let mut timeline = Timeline::default();
     let mut page = fixture(2);
-    page.items[0].kind = "chat".into();
+    page.items[0].kind = MessageKind::Chat;
     page.items[0].author = "alice".into();
     page.items[0].text = "```\nfn main() {}\n```".into();
-    page.items[1].kind = "chat".into();
+    page.items[1].kind = MessageKind::Chat;
     page.items[1].author = "bob".into();
     page.items[1].text = "Review this, @Ally.".into();
     page.items[1].mentions = vec!["alice".into()];

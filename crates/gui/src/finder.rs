@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use airc_api::api::{Channel, SearchHit, SearchResults};
+use airc_api::api::{Channel, ChannelKind, SearchHit, SearchResults};
 use egui::{
     Align2, Context, FontId, Id, Key, Modal, Modifiers, Rect, RichText, Role, ScrollArea, Sense,
     Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, vec2,
@@ -264,7 +264,7 @@ pub(crate) fn location(
                 .iter()
                 .find(|item| item.channel == channel)
                 .map(|item| {
-                    if item.kind == "group" {
+                    if item.kind == ChannelKind::Group {
                         format!("#{}", panels::title(item))
                     } else {
                         panels::title(item)

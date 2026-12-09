@@ -77,7 +77,11 @@ fn is_vote(state: &airc_node::QuorumState) -> bool {
 }
 
 fn quorum_out(state: airc_node::QuorumState) -> api::Quorum {
-    let kind = if is_vote(&state) { "vote" } else { "leases" }.into();
+    let kind = if is_vote(&state) {
+        api::QuorumKind::Vote
+    } else {
+        api::QuorumKind::Leases
+    };
     let cert =
         |item: &airc_node::CertifiedDecision| candidate(&item.id, &item.proposal, &item.statements);
     api::Quorum {

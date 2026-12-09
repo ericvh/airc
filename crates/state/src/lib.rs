@@ -13,7 +13,7 @@ mod paths;
 pub mod settings;
 pub mod upgrade;
 
-pub use paths::Paths;
+pub use paths::{DIRECTORY, Paths, SOCKET, UNIX_BASES, UnixBase};
 
 /// Creates a state directory. Unix directories are created with mode 0700.
 pub fn create_state_dir(path: &Path) -> io::Result<()> {

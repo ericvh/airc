@@ -42,7 +42,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `schemars` 1 | `airc-api`, `airc-mcp` | JSON Schema of the local API; tool input schemas are derived from it | — (used from the start) |
 | `rusqlite` 0.43 (`bundled`) | `airc-store`, `airc-cli` (test) | Daemon and mailbox checkpoints, durable appends, compaction, and testing compaction blocked by a reader | The journal file format: header, length and payload checks, cutting off an interrupted record |
 | `zstd` 0.14 | `airc-store` | Compression of the checkpoint's replica state | Nothing; the state was stored uncompressed |
-| `tempfile` 3 | `airc-state`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-cli`, `airc-store`, `airc-gui` on Unix | Atomic state replacement, attachment downloads, journal backup staging, daemon registrations, and private SSH forwarding sockets | Hand-written temporary names and renames |
+| `tempfile` 3 | `airc-state`, `airc-api`, `airc-runtime`, `airc-daemon`, `airc-cli`, `airc-store` | Atomic state replacement, attachment downloads, journal backup staging, daemon registrations, and private SSH forwarding sockets | Hand-written temporary names and renames |
 | `same-file` 1 | `airc-store` | Check that a journal upgrade backup has an independent file identity | Platform-specific file identity checks |
 | `serde_yaml_ng` 0.10 | `airc-state` | Read and write the YAML settings files `daemon.yaml` and `gui.yaml` | Nothing; new settings files |
 | `etcetera` 0.11 | `airc-state`, `airc-api` | Default state and settings directories by platform convention | Hand-written `$XDG_STATE_HOME` and `$HOME` lookup |
@@ -126,7 +126,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | Diff parser | `airc-gui` `patch/parse.rs` | No maintained pure-Rust parser of multi-file git diffs; this one is bounded and fuzzed |
 | Timeline, tables, Markdown rendering | `airc-gui` | Rows are measured before layout; `egui_commonmark`, `egui_extras` tables, and virtual-list crates lay out first |
 | Icons | `airc-gui` `icons.rs` | Painter calls without a font; icon-font crates lag the pinned egui and add 0.3–1 MB |
-| SSH | `airc-gui` `ssh.rs` | Running `ssh` keeps `~/.ssh/config`, the agent, and `ProxyJump` |
+| SSH | `airc-api` `ssh.rs` | Running `ssh` keeps `~/.ssh/config`, the agent, and `ProxyJump` |
 | Path-aware I/O errors | `airc-state`, `airc-store` | `fs-err` covers only `std::fs`; most sites wrap `tempfile` and `sync_all`, and the public `Error::Io` shape would change |
 
 ## Not verified

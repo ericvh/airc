@@ -225,6 +225,21 @@ pub(crate) enum CardCommand {
     },
 }
 
+#[derive(Subcommand)]
+pub(crate) enum PersonCommand {
+    /// Show one identity as your shared channels show it.
+    ///
+    /// The command reads the group channels that you are a member of: the
+    /// latest card and status of the identity, its owner and kind, its
+    /// membership of each channel, the sub-identities it issued, and the
+    /// direct channel with it. Cards and statuses are the claims of their
+    /// authors.
+    Show {
+        /// The identity key (0001:…).
+        identity: String,
+    },
+}
+
 /// A status: what it says and how long it applies.
 #[derive(Args)]
 pub(crate) struct StatusArgs {

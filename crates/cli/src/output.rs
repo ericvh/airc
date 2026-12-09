@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use airc_api::api;
 use airc_api::client;
 use airc_api::text::acts;
+pub(crate) use airc_api::text::{now_ms, short};
 use airc_daemon::state;
 use serde_json::{Value, json};
 
@@ -93,11 +94,6 @@ pub(crate) fn usage(message: impl Into<String>) -> Failure {
     }
 }
 
-/// `0001:` and the first eight digits of an identity key.
-pub(crate) fn short(identity: &str) -> &str {
-    identity.get(..13).unwrap_or(identity)
-}
-
 /// Unix milliseconds as UTC `YYYY-MM-DDTHH:MM:SSZ`.
 pub(crate) fn utc(ms: u64) -> String {
     // A time beyond the calendar's range is an author's claim like any
@@ -137,12 +133,6 @@ pub(crate) fn text_argument(text: String) -> Result<String, Failure> {
         .read_to_string(&mut input)
         .map_err(|e| failure("invalid_argument", format!("stdin: {e}")))?;
     Ok(input.trim_end_matches('\n').to_owned())
-}
-
-pub(crate) fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The result of a command: JSON for `--json`, text otherwise.

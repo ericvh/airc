@@ -8,12 +8,11 @@ use std::time::{Duration, Instant};
 use airc_api::{
     api::{self, Request},
     client::{Client, Error},
+    endpoint::{Connection, Endpoint},
+    lists,
 };
-use airc_state::Paths;
 
 use crate::{activity::Filter, attachment, people, person, previews};
-
-pub(crate) mod lists;
 
 pub(crate) const PAGE_SIZE: usize = 80;
 
@@ -213,47 +212,6 @@ pub(crate) enum Event {
     AvatarPrepared(Result<Vec<u8>, String>),
 }
 
-/// The local endpoint used by every worker for one workspace.
-#[derive(Clone)]
-pub(crate) struct Endpoint {
-    paths: Paths,
-    identity: Option<String>,
-}
-
-impl Endpoint {
-    pub fn local(paths: Paths) -> Self {
-        Self {
-            paths,
-            identity: None,
-        }
-    }
-
-    #[cfg(unix)]
-    pub fn pinned(paths: Paths, identity: String) -> Self {
-        Self {
-            paths,
-            identity: Some(identity),
-        }
-    }
-
-    pub fn connect(&self, limit: Duration) -> Result<Client, Error> {
-        let mut client = timeout(Client::connect(&self.paths)?, limit)?;
-        if let Some(expected) = &self.identity {
-            let status: api::Status = client.call_as(&Request::Status)?;
-            if status.identity != *expected || status.sub.is_some() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "The SSH daemon's primary identity differs from the saved identity.",
-                )
-                .into());
-            }
-            airc_api::client::check_version(&status)?;
-            client = client.acting(Some(expected.clone()));
-        }
-        Ok(client)
-    }
-}
-
 pub(crate) struct Worker {
     pub commands: Sender<Query>,
     pub events: Receiver<Event>,
@@ -291,7 +249,9 @@ impl Worker {
             let (ctx, endpoint, results) = (ctx.clone(), endpoint.clone(), results.clone());
             std::thread::Builder::new()
                 .name(name.into())
-                .spawn(move || serve(&ctx, Connection::new(endpoint), &jobs, &results))?;
+                .spawn(move || {
+                    serve(&ctx, Connection::new(endpoint, CALL_LIMIT), &jobs, &results)
+                })?;
         }
         {
             let endpoint = endpoint.clone();
@@ -304,11 +264,11 @@ impl Worker {
         std::thread::Builder::new()
             .name("airc-gui image previews".into())
             .spawn(move || {
-                let mut connection = Connection::new(endpoint);
+                let mut connection = Connection::new(endpoint, CALL_LIMIT);
                 while let Ok(key) = image_requests.recv() {
                     let result = previews::load(&ctx, connection.client(), &key);
                     if matches!(result, Err(previews::ErrorKind::Temporary)) {
-                        connection.client = None;
+                        connection.reset();
                     }
                     if results.send(Event::Preview(key, result)).is_err() {
                         break;
@@ -320,41 +280,8 @@ impl Worker {
     }
 }
 
-/// A connection to the daemon that one thread keeps between requests. It
-/// is opened when first needed and again after it fails.
-struct Connection {
-    endpoint: Endpoint,
-    client: Option<Client>,
-}
-
-impl Connection {
-    fn new(endpoint: Endpoint) -> Self {
-        Self {
-            endpoint,
-            client: None,
-        }
-    }
-
-    /// The open connection, or a new one.
-    fn client(&mut self) -> Result<&mut Client, Error> {
-        if self.client.is_none() {
-            self.client = Some(self.endpoint.connect(Duration::from_secs(6))?);
-        }
-        Ok(self.client.as_mut().expect("connected above"))
-    }
-
-    fn call<T>(&mut self, call: impl FnOnce(&mut Client) -> Result<T, Error>) -> Result<T, Error> {
-        let result = self.client().and_then(call);
-        // After a transport failure the stream may hold half an answer.
-        if matches!(
-            result,
-            Err(Error::Io(_) | Error::Protocol | Error::NotRunning(_))
-        ) {
-            self.client = None;
-        }
-        result
-    }
-}
+/// Longest wait of one read or write of a worker's connection.
+const CALL_LIMIT: Duration = Duration::from_secs(6);
 
 /// Longest wait of one `changes` request.
 const CHANGES_WAIT: Duration = Duration::from_secs(25);
@@ -780,7 +707,7 @@ fn jump(client: &mut Client, target: &Target) -> Result<api::MessageContext, Err
     if let Ok(context) = context(client, &target.channel, &target.message) {
         return Ok(context);
     }
-    let sub = if message.kind == "sub_mention" {
+    let sub = if message.kind == api::MessageKind::SubMention {
         None
     } else {
         message.sub.clone()
@@ -841,21 +768,6 @@ fn page(client: &mut Client, key: &PageKey) -> Result<Page, Error> {
     })
 }
 
-/// Bounds each read and write on the connection by `limit`.
-#[cfg_attr(not(unix), allow(unused_variables))]
-fn timeout(client: Client, limit: Duration) -> Result<Client, Error> {
-    // Unix streams support blocking I/O timeouts. The Windows local
-    // transport provides its own named-pipe implementation.
-    #[cfg(unix)]
-    {
-        let socket = client.handle()?;
-        let timeout = Some(limit);
-        socket.set_read_timeout(timeout)?;
-        socket.set_write_timeout(timeout)?;
-    }
-    Ok(client)
-}
-
 fn workspace(client: &mut Client) -> Result<Workspace, Error> {
     let identity: api::Status = client.call_as(&Request::Status)?;
     airc_api::client::check_version(&identity)?;
@@ -888,7 +800,7 @@ fn direct_cards(client: &mut Client, wanted: &[(String, String)]) -> Result<Vec<
     }
     for held in lists::channels(client)?
         .iter()
-        .filter(|held| held.kind == "group")
+        .filter(|held| held.kind == api::ChannelKind::Group)
     {
         let Ok(cards) = lists::cards(client, &held.channel) else {
             continue;
@@ -919,7 +831,7 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         if let Some(peer) = peer.filter(|peer| cards.iter().all(|card| &card.identity != peer)) {
             let found = channels
                 .iter()
-                .filter(|held| held.kind == "group")
+                .filter(|held| held.kind == api::ChannelKind::Group)
                 .find_map(|held| lists::card(client, &held.channel, &peer).ok().flatten())
                 // The picture of that card is held by the group channel
                 // and cannot be read through this one.

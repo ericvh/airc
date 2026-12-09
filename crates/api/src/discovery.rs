@@ -13,9 +13,12 @@ use crate::api::{Request, Status};
 use crate::{client, text};
 use airc_state::{Paths, create_state_dir};
 
-const DIRECTORY: &str = "running-v1";
-const PREFIX: &str = "daemon-";
-const RECORD_BYTES: u64 = 16 * 1024;
+/// The registry's directory inside the platform's default state directory.
+pub const DIRECTORY: &str = "running-v1";
+/// The prefix of the file name of each record in the registry.
+pub const PREFIX: &str = "daemon-";
+/// The most bytes a record holds; a longer record is ignored.
+pub const RECORD_BYTES: u64 = 16 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(450);
 
 /// An initialized state directory whose daemon answered a local status request.
@@ -34,7 +37,7 @@ fn directory() -> io::Result<PathBuf> {
 
     let platform = etcetera::base_strategy::choose_native_strategy().map_err(io::Error::other)?;
     let state = platform.state_dir().unwrap_or_else(|| platform.data_dir());
-    Ok(state.join("airc").join(DIRECTORY))
+    Ok(state.join(airc_state::DIRECTORY).join(DIRECTORY))
 }
 
 fn private(path: &Path) -> io::Result<()> {

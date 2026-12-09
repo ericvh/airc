@@ -11,8 +11,8 @@ use egui::{Context, Id, RichText, TextEdit, Ui};
 
 use crate::SshProfile;
 use crate::picker::Pending;
-use crate::ssh::Found;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
+use airc_api::ssh::Found;
 
 use super::look;
 use super::{DaemonPane, Leave, PaneAction, Sheet};
@@ -26,7 +26,7 @@ pub(crate) const PICKER: &str = "daemon-picker";
 const MENU_LIST: f32 = 200.0;
 
 pub(crate) struct Choices<'a> {
-    pub endpoint: crate::daemon::Endpoint,
+    pub endpoint: airc_api::endpoint::Endpoint,
     /// The launcher's own state directory.
     pub home: &'a Path,
     pub alternatives: &'a [PathBuf],
@@ -199,7 +199,7 @@ impl SshSheet {
 /// socket, the host's running daemons are listed first: one is used, and
 /// several are offered.
 fn probe(profile: SshProfile) -> Probe {
-    probe_with(profile, crate::ssh::discover, crate::ssh::identify)
+    probe_with(profile, airc_api::ssh::discover, airc_api::ssh::identify)
 }
 
 fn probe_with(

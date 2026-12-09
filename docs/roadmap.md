@@ -124,11 +124,13 @@ implementation on 2026-12-09 fixed four of its five defects (R5 was
 withdrawn) and split `airc-daemon` into `airc-state`, `airc-api`,
 `airc-keys`, `airc-runtime`, and the daemon: the MCP server and the desktop
 no longer link iroh, SQLite, the credential store, or the node.
-[Findings, outcomes, and what remains](responsibility-review.md#implementation)
+Its remaining items followed the same day: the desktop's client layer and
+SSH endpoint in `airc-api`, kind enums with a fallback for newer kinds, and
+the `person_get` request.
+[Findings and outcomes](responsibility-review.md#implementation)
 
-1. Move the desktop's client layer and SSH endpoint into `airc-api`.
-2. Make `Message.kind` and `Channel.kind` enums in the API.
-3. Decide on the proposed `person_get` request.
+1. Verify the Windows cross-build: the active toolchain has no standard
+   library for the installed Windows targets.
 
 ### Updates
 

@@ -1819,6 +1819,29 @@ source: crates/cli/tests/mcp.rs
         "destructiveHint": false,
         "idempotentHint": false,
         "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "One identity as the group channels this identity is a member of show it: its latest card and status, owner, kind, issuer, memberships, sub-identities, and the direct channel with it. Cards, statuses, and names are their authors' claims.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "identity": {
+            "description": "The identity.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identity"
+        ],
+        "type": "object"
+      },
+      "name": "person"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
         "readOnlyHint": false
       },
       "description": "Declares an arbiter-mode lease contract with a fixed number of slots per token.",

@@ -67,9 +67,6 @@ futures-lite = { version = "2.6", optional = true }
 futures-channel = { version = "0.3", optional = true }
 futures-timer = { version = "3", optional = true }
 
-[target.'cfg(unix)'.dependencies]
-tempfile = "3"
-
 [dev-dependencies]
 airc-daemon.workspace = true
 airc-net = { workspace = true, features = ["iroh"] }

@@ -784,6 +784,15 @@ pub enum Request {
         /// The identity.
         identity: String,
     },
+    /// Reads what the group channels this identity is a member of hold
+    /// about one identity: its latest card and status, owner, kind, issuer,
+    /// memberships, and sub-identities, and the direct channel with it.
+    /// Result: [`Person`]. An identity no shared channel names has no
+    /// card, channels, or subs.
+    PersonGet {
+        /// The identity.
+        identity: String,
+    },
     /// Reads the avatar of an identity's latest card. Result: [`AvatarData`].
     AvatarGet {
         /// The channel.

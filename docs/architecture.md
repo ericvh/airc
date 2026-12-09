@@ -48,7 +48,7 @@ airc-daemon ┼── airc-gui   (egui)
 | `airc-state` | State directory: paths, atomic file replacement, locks, upgrade backups, settings files, and their error type. No SQLite, credential store, or transport | Implemented |
 | `airc-keys` | Key file: identity, KEM, and endpoint secret keys in clear, under a passphrase, or in the system credential store | Implemented |
 | `airc-runtime` | What drives a node in a process: the journal, recording and sending after each event, the shutdown signal | Implemented; used by the daemon and the mailbox |
-| `airc-api` | Local API contract: request and response types and schema, client, Unix socket or Windows named pipe, registry of running daemons, text forms of tokens | Implemented |
+| `airc-api` | Local API contract: request and response types and schema, client, Unix socket or Windows named pipe, registry of running daemons, text forms of tokens; blocking endpoints and reconnecting connections, typed list calls, the person assembly, and daemons on remote hosts through OpenSSH | Implemented |
 | `airc-daemon` | The daemon: node driver loop, request handlers, saved local state, sub-identities, profile, offline delegation | Implemented with one primary identity, its delegation chain, and its sub-identities |
 | `airc-cli` | The `airc` binary: daemon, mailbox, MCP server, and command-line client | Implemented |
 | `airc-mcp` | MCP server over stdio, a client of the daemon | Implemented, see [mcp.md](mcp.md) |
@@ -81,7 +81,8 @@ The node uses the protocol, crypto, and transport abstractions. The daemon
 and the mailbox drive their nodes with iroh through `airc-runtime`, which
 records them in the store. Frontends issue live operations through
 `airc_api::api` and `airc_api::client`, and reuse state paths from
-`airc-state` and token formatting from `airc_api::text`. The `airc`
+`airc-state` and token formatting, identity shortening, and relative times
+from `airc_api::text`. The `airc`
 binary runs the daemon, MCP server, or mailbox in process when invoked in
 the corresponding mode.
 
@@ -91,7 +92,7 @@ The daemon's [request dispatcher](../crates/daemon/src/server/requests.rs) owns 
 
 Outside `server`, [owner_contacts.rs](../crates/daemon/src/owner_contacts.rs) reads `owner-contacts.yaml` and builds the transportless node that offline delegation and migration voting check owner evidence with, and [check.rs](../crates/daemon/src/check.rs) runs `airc daemon check`. `airc_daemon::Error::code` and `CheckError::code` give the error codes of a failed start or check; `airc_state::Error::code` those of state-directory files.
 
-The [API module](../crates/api/src/api.rs) of `airc-api` holds the request and response types for clients. Requests are declared in [request.rs](../crates/api/src/api/request.rs). Each operation's result declaration registers the corresponding schemas in [schema.rs](../crates/api/src/api/schema.rs). [presentation.rs](../crates/api/src/presentation.rs) gives the kind and English summary of a protocol body that a `Message` carries; [attachment.rs](../crates/api/src/attachment.rs) reads a file within a limit and builds `message_attach`; [limits.rs](../crates/api/src/limits.rs) re-exports the protocol limits clients check.
+The [API module](../crates/api/src/api.rs) of `airc-api` holds the request and response types for clients. Requests are declared in [request.rs](../crates/api/src/api/request.rs). Each operation's result declaration registers the corresponding schemas in [schema.rs](../crates/api/src/api/schema.rs). [presentation.rs](../crates/api/src/presentation.rs) gives the kind and English summary of a protocol body that a `Message` carries; [attachment.rs](../crates/api/src/attachment.rs) reads a file within a limit and builds `message_attach`; [limits.rs](../crates/api/src/limits.rs) re-exports the protocol limits clients check. Message, channel, and quorum kinds are enums that serialize to their strings, with an `unknown` fallback for a kind a newer daemon adds. Blocking clients connect through [endpoint.rs](../crates/api/src/endpoint.rs): an `Endpoint` (a local state directory, or a socket pinned to an expected primary identity and API version) and a `Connection` that reopens after a transport failure. [lists.rs](../crates/api/src/lists.rs) decodes list results; [person.rs](../crates/api/src/person.rs) assembles the `Person` that `person_get` returns, which the daemon and a client of a daemon without that operation share; [ssh.rs](../crates/api/src/ssh.rs) forwards a local socket to a daemon on a remote Unix host and finds the remote user's daemons with a script built from the state directory names of `airc-state` and the registry names of [discovery.rs](../crates/api/src/discovery.rs). The desktop uses the SSH module; the CLI and the MCP server offer no SSH options.
 
 The CLI groups command grammar under [args](../crates/cli/src/args.rs) and routes commands through [commands](../crates/cli/src/commands/mod.rs), one module per command family (for example `profile.rs`, `quorum.rs`). A shared session applies the selected daemon and acting identity. Batch commands use the same reader and reporting code, while buffered commands send one result through the shared output formatter.
 
@@ -182,14 +183,14 @@ actions produced by that frame before updating its watches.
 | Composer submissions: send requests, mentions, staged images | [app/compose.rs](../crates/gui/src/app/compose.rs) |
 | Daemon watches and completed queries | [app/events.rs](../crates/gui/src/app/events.rs) |
 | Conversation selection and state shared by panels | [app/workspace.rs](../crates/gui/src/app/workspace.rs) |
-| Local API requests from worker threads and typed list results | [daemon.rs](../crates/gui/src/daemon.rs) and [daemon/lists.rs](../crates/gui/src/daemon/lists.rs) |
+| Worker threads, watches, and repaint over `airc_api::endpoint` connections | [daemon.rs](../crates/gui/src/daemon.rs) |
 | Timeline paging and row-height index | [timeline.rs](../crates/gui/src/timeline.rs) |
 | Day and author grouping, rows kept across a refreshed page | [timeline/chronology.rs](../crates/gui/src/timeline/chronology.rs) |
 | Invitation, subscription, forward, grant, and lease dialogs | [dialog.rs](../crates/gui/src/dialog.rs), [dialog/forms.rs](../crates/gui/src/dialog/forms.rs), and [dialog/administration.rs](../crates/gui/src/dialog/administration.rs) |
 | Image previews and their least-recently-used texture cache | [previews.rs](../crates/gui/src/previews.rs) |
 | Bounded decoding, downsampling, and encoding of images | [imaging.rs](../crates/gui/src/imaging.rs) |
 | Sidebar model: filter, sort, sub-channel tree, next conversation | [panels/sidebar.rs](../crates/gui/src/panels/sidebar.rs) |
-| A participant's profile and glance, assembled from shared channels | [person/model.rs](../crates/gui/src/person/model.rs) |
+| A participant's profile from `person_get`, ordered for the window, and the glance | [person/model.rs](../crates/gui/src/person/model.rs) |
 | Profile window form and status expiry | [profile/form.rs](../crates/gui/src/profile/form.rs) |
 | `@mention` matching for the composer and message text | [mention.rs](../crates/gui/src/mention.rs) |
 | Search window | [finder.rs](../crates/gui/src/finder.rs) |

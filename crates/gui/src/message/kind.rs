@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use airc_api::api::Message;
+use airc_api::api::{Message, MessageKind};
 use egui::Color32;
 
 use crate::theme::{ACCENT, MUTED, TEXT, WARNING, literal};
@@ -30,21 +30,24 @@ pub(super) enum Kind {
 
 impl Kind {
     pub(super) fn of(message: &Message) -> Self {
-        match message.kind.as_str() {
-            "chat" => Self::Chat,
-            "forward" => Self::Forward,
-            "request" => Self::Request,
-            "progress" => Self::Progress,
-            "result" => Self::Result,
-            "cancel" => Self::Cancel,
-            "card" => Self::Card,
-            "membership" => Self::Membership,
-            "contract" => Self::Contract,
-            "quorum" => Self::Quorum,
-            "subchannel" => Self::Subchannel,
-            "sub_mention" => Self::Mention,
-            "sealed" => Self::Sealed,
-            _ => Self::Unknown,
+        match message.kind {
+            MessageKind::Chat => Self::Chat,
+            MessageKind::Forward => Self::Forward,
+            MessageKind::Request => Self::Request,
+            MessageKind::Progress => Self::Progress,
+            MessageKind::Result => Self::Result,
+            MessageKind::Cancel => Self::Cancel,
+            MessageKind::Card => Self::Card,
+            MessageKind::Membership => Self::Membership,
+            MessageKind::Contract => Self::Contract,
+            MessageKind::Quorum => Self::Quorum,
+            MessageKind::Subchannel => Self::Subchannel,
+            MessageKind::SubMention => Self::Mention,
+            MessageKind::Sealed => Self::Sealed,
+            MessageKind::Status
+            | MessageKind::AttachmentPiece
+            | MessageKind::Reaction
+            | MessageKind::Unknown => Self::Unknown,
         }
     }
 

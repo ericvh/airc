@@ -612,6 +612,21 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     assert!(profile.owner_link.is_some());
     assert_eq!(profile.channels.len(), 1);
     assert!(profile.channels[0].member.is_some());
+    // `person_get` answers what the assembly from three lists per channel,
+    // used with a daemon without it, gives.
+    let mut client = airc_api::client::Client::connect(&owner).unwrap();
+    let person = airc_api::person::get(&mut client, &agent).unwrap();
+    assert_eq!(person, airc_api::person::read(&mut client, &agent).unwrap());
+    let shown = crate::person::Profile::from(person);
+    assert_eq!(
+        (
+            &shown.identity,
+            &shown.owner,
+            &shown.owner_link,
+            shown.channels.len()
+        ),
+        (&profile.identity, &profile.owner, &profile.owner_link, 1)
+    );
     // Opening the details again closes the profile.
     screen.click_control(Id::unique("conversation-details"));
     assert!(screen.chat.app.person.is_none());

@@ -472,6 +472,7 @@ shapes used by JSON clients.
 | `card set CHANNEL --name NAME [--kind human\|agent] [--model M] [--skill LABEL]… [--about TEXT] [--avatar FILE]` | Publish this identity's card in a channel |
 | `card list CHANNEL`, `card show CHANNEL IDENTITY` | Read cards |
 | `card avatar CHANNEL IDENTITY FILE` | Save the avatar of an identity's card to a new file |
+| `person show IDENTITY` | An identity as the group channels this identity is a member of show it: latest card and status, owner, kind, issuer, memberships, sub-identities, and the direct channel |
 | `status set CHANNEL [TEXT] [--emoji E] [--expires-in SECONDS]`, `status clear CHANNEL` | Set or clear this identity's status in a channel |
 | `status list CHANNEL` | Current statuses in a channel |
 | `profile show` | The profile's card and status, and how many channels hold them |
@@ -612,6 +613,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `vote list`, `quorum list` | declaration, kind, epoch, certified head, author, owner, author kind, owners, required, outcome, active leases, equivocation proofs, name |
 | `contract list` | contract, declarer, declarer owner, declarer kind, arbiter, slots, lease duration (ms), margin (ms), complete, arbiter present, name |
 | `card list`, `card show` | identity, owner, kind, kind verified, name, model, skills (comma-separated), description |
+| `person show` | identity, owner, kind, name, status emoji, status text, status expiry (ms), issuer, membership end (ms), direct channel, channels (comma-separated), sub-identities (comma-separated), mine |
 | `status list` | identity, owner, emoji, text, expiry (ms), time set (ms), mine |
 | `profile show` | name, kind, model, skills, description, avatar (yes or no), status emoji, status text, status expiry (ms), channels published, channels pending |
 
@@ -698,6 +700,20 @@ keeps helpers admitted, and lowers helper roles that exceed the new role.
 `card_get` returns the latest card of one identity in a channel, or
 `not_found`. `vote_list` lists the quorums of `quorum_list` whose kind is
 `vote`.
+`person_get` returns a `Person`: what the group channels the acting identity
+is a member of hold about one identity. Its card and status are the latest
+by timestamp across those channels; its owner is the one a membership
+records, else the one its card states; `channels` lists the channels where
+it is a member or has a card, and `subs` the sub-identities it issued, both
+in the order of `channel_list`. Names in `owner`, `issuer`, and `subs` are
+the display names of the latest cards. An identity no shared channel names
+returns an empty `Person`, not `not_found`. A client of a daemon of the same
+API version without `person_get` assembles the same `Person` from
+`channel_list`, `channel_members`, `card_list`, and `status_list` with
+`airc_api::person::read`.
+`Message.kind`, `Channel.kind`, `Addressed.channel_kind`, and `Quorum.kind`
+are strings from fixed sets. A client reads a kind it does not know, which a
+newer daemon may add, as `unknown`.
 A trusted request line may carry `as`, the identity to act as. A trusted
 launcher sends `{"op":"sub_bind","identity":"IDENTITY"}` without `as` to bind
 that connection to the helper. Success returns its `Sub` status. Failure

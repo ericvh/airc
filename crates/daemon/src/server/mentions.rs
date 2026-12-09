@@ -52,7 +52,7 @@ impl Shared {
             .map(|addressed| {
                 let channel = super::channel(&addressed.channel)?;
                 let notice = addressed.message;
-                let is_notice = notice.kind == "sub_mention";
+                let is_notice = notice.kind == api::MessageKind::SubMention;
                 let sub = is_notice.then_some(notice.sub).flatten();
                 let sub_path = super::optional_message(sub.as_deref())?
                     .and_then(|sub| core.node.subchannel(&self.me, &channel, &sub).ok())

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use airc_api::api::{Forwarded, Message};
+use airc_api::api::{Forwarded, Message, MessageKind};
 use egui::{Context, RawInput};
 use jiff::tz::TimeZone;
 
@@ -19,7 +19,7 @@ fn a_forward_shows_its_original_once_it_is_read() {
         owner: "0001:aa".into(),
         author_kind: None,
         timestamp_ms: 1_785_000_000_000,
-        kind: "forward".into(),
+        kind: MessageKind::Forward,
         text: "for review".into(),
         refers_to: None,
         mentions: Vec::new(),
@@ -110,7 +110,7 @@ fn a_saved_message_says_so_above_its_author() {
         owner: "0001:aa".into(),
         author_kind: None,
         timestamp_ms: 1_785_000_000_000,
-        kind: "chat".into(),
+        kind: MessageKind::Chat,
         text: "hello".into(),
         refers_to: None,
         mentions: Vec::new(),

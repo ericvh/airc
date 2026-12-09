@@ -127,7 +127,7 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 |c| {
                     vec![
                         c.channel.clone(),
-                        c.kind.clone(),
+                        api::name(&c.kind),
                         yes(c.member).to_owned(),
                         c.unread.to_string(),
                         c.cursor.to_string(),
@@ -287,9 +287,9 @@ fn evidence(path: &std::path::Path) -> Result<String, Failure> {
 }
 
 fn channel_line(channel: &api::Channel) -> String {
-    let name = match (&channel.name, channel.kind.as_str()) {
+    let name = match (&channel.name, channel.kind) {
         (Some(name), _) => label(name),
-        (None, "direct") => "(direct)".to_owned(),
+        (None, api::ChannelKind::Direct) => "(direct)".to_owned(),
         (None, _) => "(not synced)".to_owned(),
     };
     let member = if channel.member { "" } else { "  not a member" };

@@ -259,6 +259,75 @@ pub fn parse_idem(text: &str) -> Option<IdemKey> {
     Some(IdemKey(unhex(text)?.try_into().ok()?))
 }
 
+/// The prefix of every token this module writes. An identity's prefix is
+/// its suite, four hexadecimal digits.
+pub const PREFIXES: [&str; 11] = [
+    "ch",
+    "msg",
+    "blob",
+    "peer",
+    "contact",
+    "invite",
+    "delegation",
+    "rotation",
+    "quorum",
+    "quorum-proposal",
+    "owner",
+];
+
+/// Whether `word` has the shape of a token this module writes, whole or
+/// shortened by [`short`]: a prefix of [`PREFIXES`] or an identity's suite,
+/// a colon, and at least eight hexadecimal digits. It need not parse.
+pub fn is_token(word: &str) -> bool {
+    let hex = |value: &str| value.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let Some((prefix, value)) = word.split_once(':') else {
+        return false;
+    };
+    value.len() >= 8
+        && hex(value)
+        && ((prefix.len() == 4 && hex(prefix)) || PREFIXES.contains(&prefix))
+}
+
+/// The short form of a key or token shown where its full form does not
+/// fit: its first 13 characters; for a channel or message token, its
+/// prefix and the 13 characters after it. Anything shorter is returned
+/// whole.
+pub fn short(key: &str) -> &str {
+    let end = match key.split_once(':') {
+        Some(("msg" | "ch", _)) => key.find(':').unwrap_or(0) + 13,
+        _ => 13,
+    };
+    key.get(..end).unwrap_or(key)
+}
+
+/// The current time in Unix milliseconds; 0 before 1970.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+/// A span of whole minutes in its largest whole unit: "5 min", "1 hour",
+/// "3 days".
+pub fn span(minutes: u64) -> String {
+    let (count, unit) = match minutes {
+        0..60 => return format!("{minutes} min"),
+        60..1440 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+/// How long before `now` the time `ms` was, both Unix milliseconds: "just
+/// now" within a minute, else "5 min ago", "1 hour ago", "3 days ago". A
+/// time after `now` is "just now".
+pub fn ago(ms: u64, now: u64) -> String {
+    match now.saturating_sub(ms) / 60_000 {
+        0 => "just now".to_owned(),
+        minutes => format!("{} ago", span(minutes)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -285,6 +354,72 @@ mod tests {
                 "[::1]:4433".parse().unwrap(),
             ],
         }
+    }
+
+    #[test]
+    fn every_token_written_has_a_listed_prefix_and_the_shape_of_a_token() {
+        let suite = SuiteId(1);
+        let key = PublicKey::new(suite, vec![5; 32]);
+        let digest = Digest::new(suite, vec![3; 32]);
+        let written = [
+            identity(&key),
+            channel(&ChannelId::Group(digest.clone())),
+            blob(&digest),
+            message(&MsgId(digest.clone())),
+            peer_addr(&addr()),
+        ];
+        for text in &written {
+            let (prefix, _) = text.split_once(':').unwrap();
+            assert!(PREFIXES.contains(&prefix) || prefix == "0001", "{text}");
+            assert!(is_token(text), "{text}");
+            assert!(is_token(short(text)), "{text}");
+        }
+        for text in [
+            "0001:89abcdef",
+            "ch:0123456789ab",
+            "quorum-proposal:abcdef01",
+            "owner:00000000",
+        ] {
+            assert!(is_token(text), "{text}");
+        }
+        for text in [
+            "0001:89abcde",
+            "sha256:0123456789abcdef",
+            "0x89abcdef",
+            "chan:0123456789",
+            "000g:89abcdef",
+            "ch:0123456z",
+            "89abcdef0123",
+            "ch:",
+        ] {
+            assert!(!is_token(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn short_keeps_thirteen_characters_after_a_channel_or_message_prefix() {
+        let identity = format!("0001:{}", "ab".repeat(32));
+        assert_eq!(short(&identity), "0001:abababab");
+        assert_eq!(short(&format!("ch:{}", "cd".repeat(40))), "ch:cdcdcdcdcdcd");
+        assert_eq!(
+            short(&format!("msg:{}", "ef".repeat(40))),
+            "msg:efefefefefef"
+        );
+        assert_eq!(short("0001:ab"), "0001:ab");
+        assert_eq!(short("é".repeat(10).as_str()), "é".repeat(10));
+    }
+
+    #[test]
+    fn spans_use_their_largest_whole_unit() {
+        let now = 10_000_000_000;
+        assert_eq!(ago(now, now), "just now");
+        assert_eq!(ago(now + 60_000, now), "just now");
+        assert_eq!(ago(now - 59_999, now), "just now");
+        assert_eq!(ago(now - 120_000, now), "2 min ago");
+        assert_eq!(ago(now - 3_600_000, now), "1 hour ago");
+        assert_eq!(ago(now - 3 * 86_400_000, now), "3 days ago");
+        assert_eq!(span(1439), "23 hours");
+        assert_eq!(span(1440), "1 day");
     }
 
     #[test]

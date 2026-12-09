@@ -84,13 +84,46 @@ Done on 2026-12-09, after the commit of the split:
   daemon the reverse; the command grammar refuses the two together, so no
   definition held both.
 
-### Remaining
+### Remaining items
 
-- Move the desktop's blocking client layer and SSH endpoint (`daemon.rs` `Endpoint`, `ssh.rs`, `daemon/lists.rs`) into `airc-api`, and generate the SSH discovery script from `Paths`.
-- One identity shortening (`theme::short`, `output::short`) and one relative-time formatter in `airc-api`; `identifiers.rs` to recognize tokens through `airc_api::text`.
-- `Message.kind` and `Channel.kind` as enums in the API, serialized as the same strings, with the desktop's and the CLI's comparisons.
-- The person request (above).
-- Run every emoji the picker offers through `proto::is_reaction_emoji` in a test (G4 overlap row).
+Done on 2026-12-09:
+
+- **Client layer.** `airc_api::endpoint` (local or pinned endpoint with
+  identity and API-version checks, connect with timeout, reconnecting
+  `Connection`), `airc_api::lists` (typed list calls), and `airc_api::ssh`
+  (forwarding, remote discovery). The discovery script is built from
+  `airc_state::{DIRECTORY, SOCKET, UNIX_BASES}` and
+  `airc_api::discovery::{DIRECTORY, PREFIX}`; a test checks that it names
+  exactly those. The desktop keeps its worker threads, watches, and
+  textures. The CLI and the MCP server have no SSH option yet; the library
+  allows one.
+- **Formatting.** `airc_api::text::short` for both clients (the CLI's
+  13-character form agreed on every identity it shortens), `now_ms`,
+  `span`, and `ago`, and `PREFIXES` with `is_token`, which the desktop's
+  `identifiers.rs` uses. Not merged, because their output differs: the
+  head-and-tail forms in `profile.rs` and `message/details.rs` and the
+  grouped form in `service/connections.rs`. `owner:`, `quorum:`, and
+  `quorum-proposal:` tokens are now set in monospace; `peer-id:`, which
+  nothing writes, no longer is.
+- **Kinds.** `MessageKind`, `ChannelKind` (also `Addressed.channel_kind`),
+  and `QuorumKind`, serialized as the same strings, each with an `Unknown`
+  fallback for a kind a newer daemon adds; the CLI prints `[unknown]`.
+  Left as strings: the human-or-agent fields (`Member.kind`, `author_kind`,
+  `participant_kind`, `declared_kind`, `Status.kind`), because `api::Kind`
+  is also a request parameter and has no fallback.
+- **`person_get`.** `Request::PersonGet {identity}` returns `Person`, with
+  `PersonLink {identity, name, shared}` for owner and issuer. One assembly,
+  `airc_api::person::assemble`, serves the daemon and the client fallback
+  (`person::read` for a daemon without the operation). CLI `airc person
+  show`, MCP tool `person` (read-only, peer text). The desktop makes one
+  request instead of three per shared channel. An identity no shared
+  channel names gives an empty `Person`.
+- **Emoji.** Test `every_emoji_offered_for_reactions_and_statuses_is_a_reaction_emoji`:
+  every emoji the picker offers up to Unicode 17.0, skin tones included,
+  passes `proto::is_reaction_emoji`; none failed.
+
+Not verified: the Windows cross-build. The targets are installed, but the
+active toolchain has no standard library for them.
 
 ## Summary
 

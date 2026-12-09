@@ -318,7 +318,7 @@ pub(super) fn execute(
                 .collect();
             Ok(Output {
                 plain: records(items.iter().map(|item| {
-                    let mut row = vec![item.channel.clone(), item.channel_kind.clone()];
+                    let mut row = vec![item.channel.clone(), api::name(&item.channel_kind)];
                     row.extend(message_fields(&item.message));
                     row
                 })),
@@ -508,15 +508,15 @@ fn later_line(item: &api::LaterItem) -> String {
 fn message_line(message: &api::Message) -> String {
     use std::fmt::Write as _;
     let marker = if message.addressed { " @you" } else { "" };
-    let text = match (message.kind.as_str(), &message.forwarded) {
-        ("chat", _) => printable(&message.text),
+    let text = match (message.kind, &message.forwarded) {
+        (api::MessageKind::Chat, _) => printable(&message.text),
         (_, Some(original)) => format!(
             "[forward of {} in {}] {}",
             original.message,
             original.channel,
             printable(&message.text)
         ),
-        (kind, None) => format!("[{kind}] {}", printable(&message.text)),
+        (kind, None) => format!("[{}] {}", api::name(&kind), printable(&message.text)),
     };
     let mut line = format!(
         "{:>5}  {}  {}{marker}  {text}",
@@ -546,7 +546,7 @@ fn message_fields(m: &api::Message) -> Vec<String> {
         m.owner.clone(),
         optional(m.author_kind.as_deref()),
         m.timestamp_ms.to_string(),
-        m.kind.clone(),
+        api::name(&m.kind),
         m.hops.to_string(),
         yes(m.addressed).to_owned(),
         optional(m.refers_to.as_deref()),

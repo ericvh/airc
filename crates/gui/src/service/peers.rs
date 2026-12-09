@@ -4,14 +4,15 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
+use airc_api::text::{ago, now_ms, span};
 use airc_api::{api, text};
 use airc_net::PeerAddr;
 use egui::{Context, Id, RichText, TextEdit, Ui};
 use serde::Deserialize;
 
-use crate::daemon::Endpoint;
 use crate::icons::Icon;
 use crate::theme::{self, ERROR, MUTED, TEXT, caption, literal};
+use airc_api::endpoint::Endpoint;
 
 use super::{Choices, DaemonPane, Failure, PaneAction};
 use crate::widgets::{self, Health};
@@ -401,31 +402,6 @@ fn order(peer: &api::Peer) -> u8 {
         api::PeerState::Waiting => 1,
         api::PeerState::Connected => 2,
         api::PeerState::Offline => 3,
-    }
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
-
-/// A span of whole minutes in its largest whole unit: "5 min",
-/// "1 hour", "3 days".
-fn span(minutes: u64) -> String {
-    let (count, unit) = match minutes {
-        0..60 => return format!("{minutes} min"),
-        60..1440 => (minutes / 60, "hour"),
-        _ => (minutes / 1440, "day"),
-    };
-    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
-}
-
-/// How long ago `ms` was.
-fn ago(ms: u64, now: u64) -> String {
-    match now.saturating_sub(ms) / 60_000 {
-        0 => "just now".to_owned(),
-        minutes => format!("{} ago", span(minutes)),
     }
 }
 

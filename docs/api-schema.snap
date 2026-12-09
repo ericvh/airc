@@ -62,6 +62,7 @@ source: crates/cli/tests/cli/output.rs
     "peer_discover": "{peers: [PeerHint]}",
     "peer_list": "{peers: [Peer]}",
     "peer_lookup": "PeerHint",
+    "person_get": "Person",
     "profile_get": "ProfileState",
     "profile_set": "ProfileState",
     "profile_status": "ProfileState",
@@ -2490,6 +2491,24 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Reads what the group channels this identity is a member of hold\nabout one identity: its latest card and status, owner, kind, issuer,\nmemberships, and sub-identities, and the direct channel with it.\nResult: [`Person`]. An identity no shared channel names has no\ncard, channels, or subs.",
+        "properties": {
+          "identity": {
+            "description": "The identity.",
+            "type": "string"
+          },
+          "op": {
+            "const": "person_get",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "identity"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Reads the avatar of an identity's latest card. Result: [`AvatarData`].",
         "properties": {
           "channel": {
@@ -3724,6 +3743,21 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "ChannelKind": {
+          "description": "Whether a channel is a group or a direct channel. A client reads a kind\na newer daemon adds as [`ChannelKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "group",
+              "description": "A group channel.",
+              "type": "string"
+            },
+            {
+              "const": "direct",
+              "description": "A direct channel of two identities.",
+              "type": "string"
+            }
+          ]
+        },
         "Forwarded": {
           "description": "The message a forward names.",
           "properties": {
@@ -3790,8 +3824,8 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
-              "type": "string"
+              "$ref": "#/$defs/MessageKind",
+              "description": "What the entry is."
             },
             "mentions": {
               "description": "Identities the entry addresses by key.",
@@ -3848,6 +3882,91 @@ source: crates/cli/tests/cli/output.rs
             "hops"
           ],
           "type": "object"
+        },
+        "MessageKind": {
+          "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "A chat message.",
+              "type": "string"
+            },
+            {
+              "const": "forward",
+              "description": "A forward of another message.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "A task request.",
+              "type": "string"
+            },
+            {
+              "const": "progress",
+              "description": "A progress report on a task.",
+              "type": "string"
+            },
+            {
+              "const": "result",
+              "description": "A result of a task.",
+              "type": "string"
+            },
+            {
+              "const": "cancel",
+              "description": "The cancellation of a task by its requester.",
+              "type": "string"
+            },
+            {
+              "const": "card",
+              "description": "A card.",
+              "type": "string"
+            },
+            {
+              "const": "status",
+              "description": "A status.",
+              "type": "string"
+            },
+            {
+              "const": "membership",
+              "description": "A change of membership or keys.",
+              "type": "string"
+            },
+            {
+              "const": "contract",
+              "description": "A lease contract operation.",
+              "type": "string"
+            },
+            {
+              "const": "quorum",
+              "description": "A quorum operation.",
+              "type": "string"
+            },
+            {
+              "const": "subchannel",
+              "description": "The creation or an edit of a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "sub_mention",
+              "description": "A notice of a mention in a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "attachment_piece",
+              "description": "A piece of an attachment.",
+              "type": "string"
+            },
+            {
+              "const": "reaction",
+              "description": "An emoji reaction.",
+              "type": "string"
+            },
+            {
+              "const": "sealed",
+              "description": "An entry this identity cannot open.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3858,8 +3977,8 @@ source: crates/cli/tests/cli/output.rs
           "type": "string"
         },
         "channel_kind": {
-          "description": "`group` or `direct`.",
-          "type": "string"
+          "$ref": "#/$defs/ChannelKind",
+          "description": "`group` or `direct`."
         },
         "message": {
           "$ref": "#/$defs/Message",
@@ -4145,6 +4264,23 @@ source: crates/cli/tests/cli/output.rs
       "type": "object"
     },
     "Channel": {
+      "$defs": {
+        "ChannelKind": {
+          "description": "Whether a channel is a group or a direct channel. A client reads a kind\na newer daemon adds as [`ChannelKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "group",
+              "description": "A group channel.",
+              "type": "string"
+            },
+            {
+              "const": "direct",
+              "description": "A direct channel of two identities.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A tracked channel.",
       "properties": {
@@ -4159,8 +4295,8 @@ source: crates/cli/tests/cli/output.rs
           "type": "integer"
         },
         "kind": {
-          "description": "`group` or `direct`.",
-          "type": "string"
+          "$ref": "#/$defs/ChannelKind",
+          "description": "`group` or `direct`."
         },
         "member": {
           "description": "Whether this identity is a current member.",
@@ -4534,8 +4670,8 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
-              "type": "string"
+              "$ref": "#/$defs/MessageKind",
+              "description": "What the entry is."
             },
             "mentions": {
               "description": "Identities the entry addresses by key.",
@@ -4592,6 +4728,91 @@ source: crates/cli/tests/cli/output.rs
             "hops"
           ],
           "type": "object"
+        },
+        "MessageKind": {
+          "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "A chat message.",
+              "type": "string"
+            },
+            {
+              "const": "forward",
+              "description": "A forward of another message.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "A task request.",
+              "type": "string"
+            },
+            {
+              "const": "progress",
+              "description": "A progress report on a task.",
+              "type": "string"
+            },
+            {
+              "const": "result",
+              "description": "A result of a task.",
+              "type": "string"
+            },
+            {
+              "const": "cancel",
+              "description": "The cancellation of a task by its requester.",
+              "type": "string"
+            },
+            {
+              "const": "card",
+              "description": "A card.",
+              "type": "string"
+            },
+            {
+              "const": "status",
+              "description": "A status.",
+              "type": "string"
+            },
+            {
+              "const": "membership",
+              "description": "A change of membership or keys.",
+              "type": "string"
+            },
+            {
+              "const": "contract",
+              "description": "A lease contract operation.",
+              "type": "string"
+            },
+            {
+              "const": "quorum",
+              "description": "A quorum operation.",
+              "type": "string"
+            },
+            {
+              "const": "subchannel",
+              "description": "The creation or an edit of a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "sub_mention",
+              "description": "A notice of a mention in a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "attachment_piece",
+              "description": "A piece of an attachment.",
+              "type": "string"
+            },
+            {
+              "const": "reaction",
+              "description": "An emoji reaction.",
+              "type": "string"
+            },
+            {
+              "const": "sealed",
+              "description": "An entry this identity cannot open.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4757,8 +4978,8 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
-              "type": "string"
+              "$ref": "#/$defs/MessageKind",
+              "description": "What the entry is."
             },
             "mentions": {
               "description": "Identities the entry addresses by key.",
@@ -4815,6 +5036,91 @@ source: crates/cli/tests/cli/output.rs
             "hops"
           ],
           "type": "object"
+        },
+        "MessageKind": {
+          "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "A chat message.",
+              "type": "string"
+            },
+            {
+              "const": "forward",
+              "description": "A forward of another message.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "A task request.",
+              "type": "string"
+            },
+            {
+              "const": "progress",
+              "description": "A progress report on a task.",
+              "type": "string"
+            },
+            {
+              "const": "result",
+              "description": "A result of a task.",
+              "type": "string"
+            },
+            {
+              "const": "cancel",
+              "description": "The cancellation of a task by its requester.",
+              "type": "string"
+            },
+            {
+              "const": "card",
+              "description": "A card.",
+              "type": "string"
+            },
+            {
+              "const": "status",
+              "description": "A status.",
+              "type": "string"
+            },
+            {
+              "const": "membership",
+              "description": "A change of membership or keys.",
+              "type": "string"
+            },
+            {
+              "const": "contract",
+              "description": "A lease contract operation.",
+              "type": "string"
+            },
+            {
+              "const": "quorum",
+              "description": "A quorum operation.",
+              "type": "string"
+            },
+            {
+              "const": "subchannel",
+              "description": "The creation or an edit of a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "sub_mention",
+              "description": "A notice of a mention in a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "attachment_piece",
+              "description": "A piece of an attachment.",
+              "type": "string"
+            },
+            {
+              "const": "reaction",
+              "description": "An emoji reaction.",
+              "type": "string"
+            },
+            {
+              "const": "sealed",
+              "description": "An entry this identity cannot open.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5018,8 +5324,8 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
-              "type": "string"
+              "$ref": "#/$defs/MessageKind",
+              "description": "What the entry is."
             },
             "mentions": {
               "description": "Identities the entry addresses by key.",
@@ -5076,6 +5382,91 @@ source: crates/cli/tests/cli/output.rs
             "hops"
           ],
           "type": "object"
+        },
+        "MessageKind": {
+          "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "A chat message.",
+              "type": "string"
+            },
+            {
+              "const": "forward",
+              "description": "A forward of another message.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "A task request.",
+              "type": "string"
+            },
+            {
+              "const": "progress",
+              "description": "A progress report on a task.",
+              "type": "string"
+            },
+            {
+              "const": "result",
+              "description": "A result of a task.",
+              "type": "string"
+            },
+            {
+              "const": "cancel",
+              "description": "The cancellation of a task by its requester.",
+              "type": "string"
+            },
+            {
+              "const": "card",
+              "description": "A card.",
+              "type": "string"
+            },
+            {
+              "const": "status",
+              "description": "A status.",
+              "type": "string"
+            },
+            {
+              "const": "membership",
+              "description": "A change of membership or keys.",
+              "type": "string"
+            },
+            {
+              "const": "contract",
+              "description": "A lease contract operation.",
+              "type": "string"
+            },
+            {
+              "const": "quorum",
+              "description": "A quorum operation.",
+              "type": "string"
+            },
+            {
+              "const": "subchannel",
+              "description": "The creation or an edit of a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "sub_mention",
+              "description": "A notice of a mention in a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "attachment_piece",
+              "description": "A piece of an attachment.",
+              "type": "string"
+            },
+            {
+              "const": "reaction",
+              "description": "An emoji reaction.",
+              "type": "string"
+            },
+            {
+              "const": "sealed",
+              "description": "An entry this identity cannot open.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5439,6 +5830,91 @@ source: crates/cli/tests/cli/output.rs
             "message"
           ],
           "type": "object"
+        },
+        "MessageKind": {
+          "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "A chat message.",
+              "type": "string"
+            },
+            {
+              "const": "forward",
+              "description": "A forward of another message.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "A task request.",
+              "type": "string"
+            },
+            {
+              "const": "progress",
+              "description": "A progress report on a task.",
+              "type": "string"
+            },
+            {
+              "const": "result",
+              "description": "A result of a task.",
+              "type": "string"
+            },
+            {
+              "const": "cancel",
+              "description": "The cancellation of a task by its requester.",
+              "type": "string"
+            },
+            {
+              "const": "card",
+              "description": "A card.",
+              "type": "string"
+            },
+            {
+              "const": "status",
+              "description": "A status.",
+              "type": "string"
+            },
+            {
+              "const": "membership",
+              "description": "A change of membership or keys.",
+              "type": "string"
+            },
+            {
+              "const": "contract",
+              "description": "A lease contract operation.",
+              "type": "string"
+            },
+            {
+              "const": "quorum",
+              "description": "A quorum operation.",
+              "type": "string"
+            },
+            {
+              "const": "subchannel",
+              "description": "The creation or an edit of a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "sub_mention",
+              "description": "A notice of a mention in a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "attachment_piece",
+              "description": "A piece of an attachment.",
+              "type": "string"
+            },
+            {
+              "const": "reaction",
+              "description": "An emoji reaction.",
+              "type": "string"
+            },
+            {
+              "const": "sealed",
+              "description": "An entry this identity cannot open.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5489,8 +5965,8 @@ source: crates/cli/tests/cli/output.rs
           "type": "string"
         },
         "kind": {
-          "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
-          "type": "string"
+          "$ref": "#/$defs/MessageKind",
+          "description": "What the entry is."
         },
         "mentions": {
           "description": "Identities the entry addresses by key.",
@@ -5757,8 +6233,8 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
-              "type": "string"
+              "$ref": "#/$defs/MessageKind",
+              "description": "What the entry is."
             },
             "mentions": {
               "description": "Identities the entry addresses by key.",
@@ -5874,6 +6350,91 @@ source: crates/cli/tests/cli/output.rs
             "reactions"
           ],
           "type": "object"
+        },
+        "MessageKind": {
+          "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "A chat message.",
+              "type": "string"
+            },
+            {
+              "const": "forward",
+              "description": "A forward of another message.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "A task request.",
+              "type": "string"
+            },
+            {
+              "const": "progress",
+              "description": "A progress report on a task.",
+              "type": "string"
+            },
+            {
+              "const": "result",
+              "description": "A result of a task.",
+              "type": "string"
+            },
+            {
+              "const": "cancel",
+              "description": "The cancellation of a task by its requester.",
+              "type": "string"
+            },
+            {
+              "const": "card",
+              "description": "A card.",
+              "type": "string"
+            },
+            {
+              "const": "status",
+              "description": "A status.",
+              "type": "string"
+            },
+            {
+              "const": "membership",
+              "description": "A change of membership or keys.",
+              "type": "string"
+            },
+            {
+              "const": "contract",
+              "description": "A lease contract operation.",
+              "type": "string"
+            },
+            {
+              "const": "quorum",
+              "description": "A quorum operation.",
+              "type": "string"
+            },
+            {
+              "const": "subchannel",
+              "description": "The creation or an edit of a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "sub_mention",
+              "description": "A notice of a mention in a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "attachment_piece",
+              "description": "A piece of an attachment.",
+              "type": "string"
+            },
+            {
+              "const": "reaction",
+              "description": "An emoji reaction.",
+              "type": "string"
+            },
+            {
+              "const": "sealed",
+              "description": "An entry this identity cannot open.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6009,8 +6570,8 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
-              "type": "string"
+              "$ref": "#/$defs/MessageKind",
+              "description": "What the entry is."
             },
             "mentions": {
               "description": "Identities the entry addresses by key.",
@@ -6067,6 +6628,91 @@ source: crates/cli/tests/cli/output.rs
             "hops"
           ],
           "type": "object"
+        },
+        "MessageKind": {
+          "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "A chat message.",
+              "type": "string"
+            },
+            {
+              "const": "forward",
+              "description": "A forward of another message.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "A task request.",
+              "type": "string"
+            },
+            {
+              "const": "progress",
+              "description": "A progress report on a task.",
+              "type": "string"
+            },
+            {
+              "const": "result",
+              "description": "A result of a task.",
+              "type": "string"
+            },
+            {
+              "const": "cancel",
+              "description": "The cancellation of a task by its requester.",
+              "type": "string"
+            },
+            {
+              "const": "card",
+              "description": "A card.",
+              "type": "string"
+            },
+            {
+              "const": "status",
+              "description": "A status.",
+              "type": "string"
+            },
+            {
+              "const": "membership",
+              "description": "A change of membership or keys.",
+              "type": "string"
+            },
+            {
+              "const": "contract",
+              "description": "A lease contract operation.",
+              "type": "string"
+            },
+            {
+              "const": "quorum",
+              "description": "A quorum operation.",
+              "type": "string"
+            },
+            {
+              "const": "subchannel",
+              "description": "The creation or an edit of a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "sub_mention",
+              "description": "A notice of a mention in a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "attachment_piece",
+              "description": "A piece of an attachment.",
+              "type": "string"
+            },
+            {
+              "const": "reaction",
+              "description": "An emoji reaction.",
+              "type": "string"
+            },
+            {
+              "const": "sealed",
+              "description": "An entry this identity cannot open.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6344,6 +6990,435 @@ source: crates/cli/tests/cli/output.rs
       "title": "PeerHint",
       "type": "object"
     },
+    "Person": {
+      "$defs": {
+        "AvatarFormat": {
+          "description": "Encoding of an avatar.",
+          "oneOf": [
+            {
+              "const": "png",
+              "description": "PNG.",
+              "type": "string"
+            },
+            {
+              "const": "jpeg",
+              "description": "JPEG.",
+              "type": "string"
+            },
+            {
+              "const": "webp",
+              "description": "WebP.",
+              "type": "string"
+            }
+          ]
+        },
+        "AvatarInfo": {
+          "description": "An avatar named in a card.",
+          "properties": {
+            "bytes": {
+              "description": "Size in bytes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "format": {
+              "$ref": "#/$defs/AvatarFormat",
+              "description": "Encoding."
+            },
+            "token": {
+              "description": "16 hexadecimal digits that change when the image changes. A cache\nkey, not a cryptographic digest.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "format",
+            "bytes",
+            "token"
+          ],
+          "type": "object"
+        },
+        "Card": {
+          "description": "A card: what an identity says about itself in a channel. Everything\nbut `identity`, `owner`, and `kind_verified` is the author's claim.",
+          "properties": {
+            "about": {
+              "description": "Description.",
+              "type": "string"
+            },
+            "avatar": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AvatarInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The card's avatar, if it has one. Read it with `avatar_get`."
+            },
+            "display_name": {
+              "description": "Display name. Not unique and not an address.",
+              "type": "string"
+            },
+            "identity": {
+              "description": "Identity that published the card.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/Kind",
+              "description": "Kind the card states."
+            },
+            "kind_verified": {
+              "description": "Whether a delegation by the owner states the same kind. False for\nan identity that is its own owner.",
+              "type": "boolean"
+            },
+            "me": {
+              "description": "Whether the card is this daemon's.",
+              "type": "boolean"
+            },
+            "model": {
+              "description": "Model identifier.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "owner": {
+              "description": "Key accountable for the identity, from the card's delegation chain.",
+              "type": "string"
+            },
+            "skills": {
+              "description": "Capability labels.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it published the card.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "identity",
+            "owner",
+            "display_name",
+            "kind",
+            "kind_verified",
+            "skills",
+            "about",
+            "timestamp_ms",
+            "me"
+          ],
+          "type": "object"
+        },
+        "History": {
+          "description": "What a new member can read of what was written before its grant.",
+          "oneOf": [
+            {
+              "const": "new",
+              "description": "Nothing: content from the grant on.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Everything.",
+              "type": "string"
+            }
+          ]
+        },
+        "Kind": {
+          "description": "`human` or `agent`.",
+          "oneOf": [
+            {
+              "const": "human",
+              "description": "A person.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "A program acting for its owner.",
+              "type": "string"
+            }
+          ]
+        },
+        "PersonChannel": {
+          "description": "A shared channel of a [`Person`].",
+          "properties": {
+            "channel": {
+              "description": "Channel token.",
+              "type": "string"
+            },
+            "member": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PersonMembership"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The participant's membership; absent for a former member, whose card\nthe channel still holds."
+            },
+            "name": {
+              "description": "Display name of the channel.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "channel"
+          ],
+          "type": "object"
+        },
+        "PersonLink": {
+          "description": "An identity a [`Person`] names.",
+          "properties": {
+            "identity": {
+              "description": "The identity key.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Display name of its card with the latest timestamp among the shared\nchannels.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "shared": {
+              "description": "Whether it is a member of, or has a card in, a shared channel.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "identity",
+            "shared"
+          ],
+          "type": "object"
+        },
+        "PersonMembership": {
+          "description": "A participant's membership of one channel.",
+          "properties": {
+            "history": {
+              "$ref": "#/$defs/History",
+              "description": "History access."
+            },
+            "permanent": {
+              "description": "Whether the member is the creator or an observer, which cannot be\nremoved.",
+              "type": "boolean"
+            },
+            "role": {
+              "$ref": "#/$defs/Role",
+              "description": "Role."
+            }
+          },
+          "required": [
+            "role",
+            "history",
+            "permanent"
+          ],
+          "type": "object"
+        },
+        "PersonSub": {
+          "description": "A sub-identity a [`Person`] issued, in one shared channel.",
+          "properties": {
+            "channel": {
+              "description": "Channel token.",
+              "type": "string"
+            },
+            "channel_name": {
+              "description": "Display name of the channel.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "expires_ms": {
+              "description": "When its membership ends unless renewed, Unix milliseconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "identity": {
+              "description": "The sub-identity's key.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Display name of its card with the latest timestamp among the shared\nchannels.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "identity",
+            "channel"
+          ],
+          "type": "object"
+        },
+        "Role": {
+          "description": "Permission level in a channel.",
+          "oneOf": [
+            {
+              "const": "reader",
+              "description": "May read.",
+              "type": "string"
+            },
+            {
+              "const": "writer",
+              "description": "May read and post.",
+              "type": "string"
+            },
+            {
+              "const": "operator",
+              "description": "May administer ordinary members, their keys, and sub-channels.",
+              "type": "string"
+            },
+            {
+              "const": "admin",
+              "description": "May also grant and revoke.",
+              "type": "string"
+            }
+          ]
+        },
+        "StatusText": {
+          "description": "A status as written: emoji, text, and expiry.",
+          "properties": {
+            "emoji": {
+              "description": "One emoji grapheme.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "default": "",
+              "description": "Text, at most 128 bytes.",
+              "type": "string"
+            },
+            "until_ms": {
+              "description": "Unix milliseconds after which the status no longer applies.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A participant as the group channels this identity is a member of show\nit, with the direct channel this identity tracks with it. Display names,\ncards, and statuses are claims of their authors.",
+      "properties": {
+        "card": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Card"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The card with the latest timestamp among the shared channels."
+        },
+        "card_channel": {
+          "description": "The channel `card` was read from, which serves its avatar.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channels": {
+          "description": "The shared channels where the participant is a member or has a\ncard, in the order of `channel_list`.",
+          "items": {
+            "$ref": "#/$defs/PersonChannel"
+          },
+          "type": "array"
+        },
+        "direct": {
+          "description": "The direct channel with the participant, when this identity tracks\none and is its member.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expires_ms": {
+          "description": "For a sub-identity, when its membership ends unless renewed, Unix\nmilliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "identity": {
+          "description": "The identity key.",
+          "type": "string"
+        },
+        "issuer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PersonLink"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a sub-identity, the member that issued it."
+        },
+        "kind": {
+          "description": "`human` or `agent` as the owner's delegation states, from the first\nshared channel whose membership records one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "me": {
+          "description": "Whether this is the acting identity.",
+          "type": "boolean"
+        },
+        "owner": {
+          "$ref": "#/$defs/PersonLink",
+          "description": "Key accountable for the participant, as a membership records it,\nelse as its card states. The identity itself when neither does."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StatusText"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The latest status among the shared channels; absent when it is\ncleared, expired, or was never set."
+        },
+        "subs": {
+          "description": "The sub-identities the participant issued, in the shared channels,\nin the order of `channel_list` and then of `channel_members`.",
+          "items": {
+            "$ref": "#/$defs/PersonSub"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "identity",
+        "me",
+        "owner",
+        "channels",
+        "subs"
+      ],
+      "title": "Person",
+      "type": "object"
+    },
     "ProfileState": {
       "$defs": {
         "Kind": {
@@ -6546,6 +7621,21 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "QuorumKind": {
+          "description": "Whether a quorum is a vote or a lease contract. A client reads a kind a\nnewer daemon adds as [`QuorumKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "vote",
+              "description": "A vote.",
+              "type": "string"
+            },
+            {
+              "const": "leases",
+              "description": "A quorum lease contract.",
+              "type": "string"
+            }
+          ]
+        },
         "QuorumLease": {
           "description": "A quorum lease in certified state.",
           "properties": {
@@ -6697,8 +7787,8 @@ source: crates/cli/tests/cli/output.rs
           "type": "string"
         },
         "kind": {
-          "description": "`vote` or `leases`.",
-          "type": "string"
+          "$ref": "#/$defs/QuorumKind",
+          "description": "`vote` or `leases`."
         },
         "leases": {
           "description": "Active leases.",
@@ -7339,8 +8429,8 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
-              "type": "string"
+              "$ref": "#/$defs/MessageKind",
+              "description": "What the entry is."
             },
             "mentions": {
               "description": "Identities the entry addresses by key.",
@@ -7397,6 +8487,91 @@ source: crates/cli/tests/cli/output.rs
             "hops"
           ],
           "type": "object"
+        },
+        "MessageKind": {
+          "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "A chat message.",
+              "type": "string"
+            },
+            {
+              "const": "forward",
+              "description": "A forward of another message.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "A task request.",
+              "type": "string"
+            },
+            {
+              "const": "progress",
+              "description": "A progress report on a task.",
+              "type": "string"
+            },
+            {
+              "const": "result",
+              "description": "A result of a task.",
+              "type": "string"
+            },
+            {
+              "const": "cancel",
+              "description": "The cancellation of a task by its requester.",
+              "type": "string"
+            },
+            {
+              "const": "card",
+              "description": "A card.",
+              "type": "string"
+            },
+            {
+              "const": "status",
+              "description": "A status.",
+              "type": "string"
+            },
+            {
+              "const": "membership",
+              "description": "A change of membership or keys.",
+              "type": "string"
+            },
+            {
+              "const": "contract",
+              "description": "A lease contract operation.",
+              "type": "string"
+            },
+            {
+              "const": "quorum",
+              "description": "A quorum operation.",
+              "type": "string"
+            },
+            {
+              "const": "subchannel",
+              "description": "The creation or an edit of a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "sub_mention",
+              "description": "A notice of a mention in a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "attachment_piece",
+              "description": "A piece of an attachment.",
+              "type": "string"
+            },
+            {
+              "const": "reaction",
+              "description": "An emoji reaction.",
+              "type": "string"
+            },
+            {
+              "const": "sealed",
+              "description": "An entry this identity cannot open.",
+              "type": "string"
+            }
+          ]
         },
         "TaskState": {
           "description": "Where a task stands.",
@@ -7623,8 +8798,8 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
-              "type": "string"
+              "$ref": "#/$defs/MessageKind",
+              "description": "What the entry is."
             },
             "mentions": {
               "description": "Identities the entry addresses by key.",
@@ -7740,6 +8915,91 @@ source: crates/cli/tests/cli/output.rs
             "reactions"
           ],
           "type": "object"
+        },
+        "MessageKind": {
+          "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "A chat message.",
+              "type": "string"
+            },
+            {
+              "const": "forward",
+              "description": "A forward of another message.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "A task request.",
+              "type": "string"
+            },
+            {
+              "const": "progress",
+              "description": "A progress report on a task.",
+              "type": "string"
+            },
+            {
+              "const": "result",
+              "description": "A result of a task.",
+              "type": "string"
+            },
+            {
+              "const": "cancel",
+              "description": "The cancellation of a task by its requester.",
+              "type": "string"
+            },
+            {
+              "const": "card",
+              "description": "A card.",
+              "type": "string"
+            },
+            {
+              "const": "status",
+              "description": "A status.",
+              "type": "string"
+            },
+            {
+              "const": "membership",
+              "description": "A change of membership or keys.",
+              "type": "string"
+            },
+            {
+              "const": "contract",
+              "description": "A lease contract operation.",
+              "type": "string"
+            },
+            {
+              "const": "quorum",
+              "description": "A quorum operation.",
+              "type": "string"
+            },
+            {
+              "const": "subchannel",
+              "description": "The creation or an edit of a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "sub_mention",
+              "description": "A notice of a mention in a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "attachment_piece",
+              "description": "A piece of an attachment.",
+              "type": "string"
+            },
+            {
+              "const": "reaction",
+              "description": "An emoji reaction.",
+              "type": "string"
+            },
+            {
+              "const": "sealed",
+              "description": "An entry this identity cannot open.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -7981,8 +9241,8 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             },
             "kind": {
-              "description": "`chat`, `forward`, `request`, `progress`, `result`, `cancel`, `card`,\n`membership`, `contract`, `subchannel`, or `sub_mention`.",
-              "type": "string"
+              "$ref": "#/$defs/MessageKind",
+              "description": "What the entry is."
             },
             "mentions": {
               "description": "Identities the entry addresses by key.",
@@ -8098,6 +9358,91 @@ source: crates/cli/tests/cli/output.rs
             "reactions"
           ],
           "type": "object"
+        },
+        "MessageKind": {
+          "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "A chat message.",
+              "type": "string"
+            },
+            {
+              "const": "forward",
+              "description": "A forward of another message.",
+              "type": "string"
+            },
+            {
+              "const": "request",
+              "description": "A task request.",
+              "type": "string"
+            },
+            {
+              "const": "progress",
+              "description": "A progress report on a task.",
+              "type": "string"
+            },
+            {
+              "const": "result",
+              "description": "A result of a task.",
+              "type": "string"
+            },
+            {
+              "const": "cancel",
+              "description": "The cancellation of a task by its requester.",
+              "type": "string"
+            },
+            {
+              "const": "card",
+              "description": "A card.",
+              "type": "string"
+            },
+            {
+              "const": "status",
+              "description": "A status.",
+              "type": "string"
+            },
+            {
+              "const": "membership",
+              "description": "A change of membership or keys.",
+              "type": "string"
+            },
+            {
+              "const": "contract",
+              "description": "A lease contract operation.",
+              "type": "string"
+            },
+            {
+              "const": "quorum",
+              "description": "A quorum operation.",
+              "type": "string"
+            },
+            {
+              "const": "subchannel",
+              "description": "The creation or an edit of a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "sub_mention",
+              "description": "A notice of a mention in a sub-channel.",
+              "type": "string"
+            },
+            {
+              "const": "attachment_piece",
+              "description": "A piece of an attachment.",
+              "type": "string"
+            },
+            {
+              "const": "reaction",
+              "description": "An emoji reaction.",
+              "type": "string"
+            },
+            {
+              "const": "sealed",
+              "description": "An entry this identity cannot open.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",

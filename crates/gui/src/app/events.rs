@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use airc_api::api::ChannelKind;
+
 use crate::daemon::{Anchor, Detail, Event, PageKey, Query, Slot, Stream, Watch};
 use crate::panels::{self, Scope};
 use crate::theme::{literal, short};
@@ -170,7 +172,7 @@ impl Chat {
         let direct: Vec<_> = workspace
             .channels
             .iter()
-            .filter(|channel| channel.kind == "direct")
+            .filter(|channel| channel.kind == ChannelKind::Direct)
             .filter_map(|channel| Some((channel.channel.clone(), channel.peer.clone()?)))
             .collect();
         let held: Vec<String> = direct.iter().map(|(channel, _)| channel.clone()).collect();
@@ -536,7 +538,7 @@ impl Chat {
                                         .iter()
                                         .find(|channel| channel.channel == key.0)
                                         .map(|channel| {
-                                            if channel.kind == "group" {
+                                            if channel.kind == ChannelKind::Group {
                                                 format!("#{}", panels::title(channel))
                                             } else {
                                                 panels::title(channel)

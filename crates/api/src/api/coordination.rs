@@ -121,6 +121,21 @@ pub struct LeaseRequest {
     pub identity: String,
 }
 
+/// Whether a quorum is a vote or a lease contract. A client reads a kind a
+/// newer daemon adds as [`QuorumKind::Unknown`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QuorumKind {
+    /// A vote.
+    Vote,
+    /// A quorum lease contract.
+    Leases,
+    /// A kind this build does not know. The daemon never sends it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
 /// Resolved state of an owner-counted vote or quorum lease contract.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Quorum {
@@ -135,7 +150,7 @@ pub struct Quorum {
     /// Vote text or contract name.
     pub name: String,
     /// `vote` or `leases`.
-    pub kind: String,
+    pub kind: QuorumKind,
     /// Latest electorate epoch token.
     pub epoch: String,
     /// Most recent certified decision or initial declaration token.

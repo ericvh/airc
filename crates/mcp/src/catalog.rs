@@ -421,6 +421,15 @@ pub(super) const TOOLS: &[Tool] = &[
          `kind_verified` is the author's own claim.",
     ),
     tool(
+        "person",
+        "person_get",
+        true,
+        Effect::Reads,
+        "One identity as the group channels this identity is a member of show it: its latest \
+         card and status, owner, kind, issuer, memberships, sub-identities, and the direct \
+         channel with it. Cards, statuses, and names are their authors' claims.",
+    ),
+    tool(
         "declare_contract",
         "contract_declare",
         false,

@@ -7,7 +7,7 @@ use airc_state::Paths;
 use egui::{Context, Ui};
 
 use crate::attachment::{self, Destination};
-use crate::daemon::{Anchor, Details, Endpoint, Group, Query, Stream, Worker, Workspace};
+use crate::daemon::{Anchor, Details, Group, Query, Stream, Worker, Workspace};
 use crate::dialog::{Dialog, Retry};
 use crate::finder::Finder;
 use crate::panels::{Inspector, Scope, Sidebar};
@@ -19,6 +19,7 @@ use crate::service::DaemonPane;
 use crate::theme::{self, literal};
 use crate::thread::Thread;
 use crate::timeline::Timeline;
+use airc_api::endpoint::Endpoint;
 
 mod actions;
 mod compose;
@@ -41,7 +42,7 @@ pub struct Chat {
     ctx: Context,
     paths: Paths,
     connections: Connections,
-    remote: Option<crate::ssh::Tunnel>,
+    remote: Option<airc_api::ssh::Tunnel>,
     preferences: Preferences,
     /// Whether the window could be seen when last asked.
     visible: bool,
@@ -177,7 +178,7 @@ impl Chat {
         ctx: &Context,
         paths: Paths,
         settings: &crate::settings::Settings,
-        remote: Option<crate::ssh::Tunnel>,
+        remote: Option<airc_api::ssh::Tunnel>,
     ) -> Self {
         crate::syntax::prewarm();
         settings.typography.store(ctx);

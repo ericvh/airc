@@ -1,10 +1,14 @@
-//! Named SSH targets for the daemon's local API.
+//! Daemons on remote Unix hosts reached through OpenSSH: named targets,
+//! discovery of the remote user's daemon sockets, and a forwarded local
+//! socket pinned to the expected primary identity.
+//!
+//! OpenSSH is started as `ssh` with batch mode and strict host key
+//! checking: it never prompts, and a host it does not know is refused.
 
-#[cfg(unix)]
 use airc_state::Paths;
 use serde::{Deserialize, Serialize};
 
-use crate::daemon::Endpoint;
+use crate::endpoint::Endpoint;
 
 /// A saved desktop connection to a daemon on a remote Unix host.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -22,9 +26,9 @@ pub struct Profile {
 
 impl Profile {
     /// The profile with its identity checked as well as its target.
-    pub(crate) fn checked(self) -> Result<Self, String> {
+    pub fn checked(self) -> Result<Self, String> {
         let mut profile = self.target()?;
-        profile.identity = airc_api::text::parse_identity(profile.identity.trim())
+        profile.identity = crate::text::parse_identity(profile.identity.trim())
             .ok_or("Enter the remote daemon's full AiRC identity key.")?
             .to_string();
         Ok(profile)
@@ -32,7 +36,7 @@ impl Profile {
 
     /// The profile with its name, host, and socket checked: what is needed
     /// to reach the daemon before its identity is known.
-    pub(crate) fn target(self) -> Result<Self, String> {
+    pub fn target(self) -> Result<Self, String> {
         let profile = self.host()?;
         if !socket_path(&profile.socket) {
             return Err("Enter the absolute Unix socket path on the remote machine.".into());
@@ -42,7 +46,7 @@ impl Profile {
 
     /// The profile with its name and host checked: what is needed to look
     /// for daemons on the host.
-    pub(crate) fn host(mut self) -> Result<Self, String> {
+    pub fn host(mut self) -> Result<Self, String> {
         self.name = self.name.trim().to_owned();
         self.host = self.host.trim().to_owned();
         self.socket = self.socket.trim().to_owned();
@@ -67,7 +71,7 @@ fn socket_path(path: &str) -> bool {
 
 /// A daemon socket found on a remote host.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Found {
+pub struct Found {
     /// Absolute path of the socket on the host.
     pub socket: String,
     /// The identity the host's discovery registry gives for it; none for a
@@ -78,29 +82,52 @@ pub(crate) struct Found {
 /// The POSIX shell script that lists the daemon sockets of the remote
 /// user: the records of the running daemons' discovery registry, then the
 /// sockets in the default state directories. It reads files and writes
-/// nothing; the remote login shell only starts `sh -s`.
-const DISCOVERY: &str = r#"for base in "$HOME/Library/Application Support/airc" "${XDG_STATE_HOME:-$HOME/.local/state}/airc"; do
-  for record in "$base"/running-v1/daemon-*; do
+/// nothing; the remote login shell only starts `sh -s`. The directory and
+/// file names come from [`airc_state::UNIX_BASES`],
+/// [`airc_state::DIRECTORY`], [`crate::discovery::DIRECTORY`],
+/// [`crate::discovery::PREFIX`], and [`airc_state::SOCKET`].
+pub fn discovery_script() -> String {
+    let registry = crate::discovery::DIRECTORY;
+    let prefix = crate::discovery::PREFIX;
+    let socket = airc_state::SOCKET;
+    let bases: Vec<String> = airc_state::UNIX_BASES
+        .iter()
+        .map(|base| {
+            let home = format!("$HOME/{}", base.home);
+            let base = match base.variable {
+                Some(variable) => format!("${{{variable}:-{home}}}"),
+                None => home,
+            };
+            format!("\"{base}/{}\"", airc_state::DIRECTORY)
+        })
+        .collect();
+    format!(
+        r#"for base in {bases}; do
+  for record in "$base"/{registry}/{prefix}*; do
     [ -f "$record" ] || continue
     printf 'record '
-    head -c 16384 "$record"
-    printf '
-'
+    head -c {record_bytes} "$record"
+    printf '\n'
   done
-  if [ -S "$base/daemon.sock" ]; then
-    printf 'socket %s
-' "$base/daemon.sock"
+  if [ -S "$base/{socket}" ]; then
+    printf 'socket %s\n' "$base/{socket}"
   fi
 done
 exit 0
-"#;
+"#,
+        bases = bases.join(" "),
+        record_bytes = crate::discovery::RECORD_BYTES,
+    )
+}
 
 /// The most the discovery script's output is read.
+#[cfg(unix)]
 const DISCOVERY_BYTES: u64 = 256 * 1024;
 
-/// The daemon sockets in the output of [`DISCOVERY`]: those of registry
+/// The daemon sockets in the output of [`discovery_script`]: those of registry
 /// records first, each once. The output is the remote host's: a line that
 /// does not parse or names no usable socket is left out.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn found(output: &str) -> Vec<Found> {
     let mut found: Vec<Found> = Vec::new();
     let mut add = |entry: Found| {
@@ -111,14 +138,13 @@ fn found(output: &str) -> Vec<Found> {
     let mut defaults = Vec::new();
     for line in output.lines() {
         if let Some(record) = line.strip_prefix("record ") {
-            let Ok(daemon) = serde_json::from_str::<airc_api::discovery::LocalDaemon>(record)
-            else {
+            let Ok(daemon) = serde_json::from_str::<crate::discovery::LocalDaemon>(record) else {
                 continue;
             };
-            let Some(identity) = airc_api::text::parse_identity(&daemon.identity) else {
+            let Some(identity) = crate::text::parse_identity(&daemon.identity) else {
                 continue;
             };
-            let socket = daemon.directory.join("daemon.sock");
+            let socket = Paths::at(&daemon.directory).socket();
             let Some(socket) = socket.to_str().filter(|socket| socket_path(socket)) else {
                 continue;
             };
@@ -143,21 +169,19 @@ fn found(output: &str) -> Vec<Found> {
 
 /// The daemon sockets of the remote user on the profile's host.
 #[cfg(not(unix))]
-pub(crate) fn discover(_: &Profile) -> Result<Vec<Found>, String> {
+pub fn discover(_: &Profile) -> Result<Vec<Found>, String> {
     Err("SSH daemon connections are available on Unix desktops.".into())
 }
 
 /// The daemon sockets of the remote user on the profile's host.
 #[cfg(unix)]
-pub(crate) fn discover(profile: &Profile) -> Result<Vec<Found>, String> {
+pub fn discover(profile: &Profile) -> Result<Vec<Found>, String> {
     discover_with(profile, std::path::Path::new("ssh"))
 }
 
+/// [`discover`] with the OpenSSH program at `program`.
 #[cfg(unix)]
-pub(super) fn discover_with(
-    profile: &Profile,
-    program: &std::path::Path,
-) -> Result<Vec<Found>, String> {
+pub fn discover_with(profile: &Profile, program: &std::path::Path) -> Result<Vec<Found>, String> {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
@@ -184,7 +208,7 @@ pub(super) fn discover_with(
         .map_err(|error| format!("Could not start OpenSSH: {error}"))?;
     // The script is far smaller than a pipe's buffer.
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(DISCOVERY.as_bytes());
+        let _ = stdin.write_all(discovery_script().as_bytes());
     }
     let read = |pipe: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
@@ -222,8 +246,12 @@ pub(super) fn discover_with(
     Ok(found(&output))
 }
 
-pub(crate) struct Tunnel {
+/// An OpenSSH process forwarding a private local socket to a profile's
+/// remote socket. Dropping it ends the process.
+pub struct Tunnel {
+    /// The profile reached.
     pub profile: Profile,
+    /// The forwarded socket, pinned to the profile's identity.
     pub endpoint: Endpoint,
     #[cfg(unix)]
     child: std::process::Child,
@@ -240,18 +268,23 @@ impl Drop for Tunnel {
 }
 
 impl Tunnel {
+    /// Forwards a local socket to the profile's remote socket and checks
+    /// that the daemon there answers as the profile's identity.
     #[cfg(not(unix))]
     pub fn open(_: Profile) -> Result<Self, String> {
         Err("SSH daemon connections are available on Unix desktops.".into())
     }
 
+    /// Forwards a local socket to the profile's remote socket and checks
+    /// that the daemon there answers as the profile's identity.
     #[cfg(unix)]
     pub fn open(profile: Profile) -> Result<Self, String> {
         Self::start(profile, std::path::Path::new("ssh"))
     }
 
+    /// [`Tunnel::open`] with the OpenSSH program at `program`.
     #[cfg(unix)]
-    pub(super) fn start(profile: Profile, program: &std::path::Path) -> Result<Self, String> {
+    pub fn start(profile: Profile, program: &std::path::Path) -> Result<Self, String> {
         use std::time::Duration;
 
         let (paths, child, directory) = forward(&profile, program)?;
@@ -273,7 +306,7 @@ impl Tunnel {
 /// compare with the one the remote host shows before it is saved. The
 /// connection is closed afterwards.
 #[cfg(not(unix))]
-pub(crate) fn identify(_: &Profile) -> Result<String, String> {
+pub fn identify(_: &Profile) -> Result<String, String> {
     Err("SSH daemon connections are available on Unix desktops.".into())
 }
 
@@ -281,16 +314,14 @@ pub(crate) fn identify(_: &Profile) -> Result<String, String> {
 /// compare with the one the remote host shows before it is saved. The
 /// connection is closed afterwards.
 #[cfg(unix)]
-pub(crate) fn identify(profile: &Profile) -> Result<String, String> {
+pub fn identify(profile: &Profile) -> Result<String, String> {
     identify_with(profile, std::path::Path::new("ssh"))
 }
 
+/// [`identify`] with the OpenSSH program at `program`.
 #[cfg(unix)]
-pub(super) fn identify_with(
-    profile: &Profile,
-    program: &std::path::Path,
-) -> Result<String, String> {
-    use airc_api::api;
+pub fn identify_with(profile: &Profile, program: &std::path::Path) -> Result<String, String> {
+    use crate::api;
     use std::time::Duration;
 
     let (paths, mut child, _directory) = forward(profile, program)?;
@@ -301,7 +332,7 @@ pub(super) fn identify_with(
     let _ = child.kill();
     let _ = child.wait();
     let status = status?;
-    airc_api::client::check_version(&status).map_err(|error| error.to_string())?;
+    crate::client::check_version(&status).map_err(|error| error.to_string())?;
     Ok(status.identity)
 }
 
@@ -386,6 +417,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_discovery_script_names_exactly_the_state_and_registry_locations() {
+        let script = discovery_script();
+        let bases: Vec<&str> = script
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("for base in "))
+            .and_then(|line| line.strip_suffix("; do"))
+            .unwrap()
+            .split('"')
+            .filter(|part| !part.trim().is_empty())
+            .collect();
+        assert_eq!(
+            bases,
+            [
+                "$HOME/Library/Application Support/airc",
+                "${XDG_STATE_HOME:-$HOME/.local/state}/airc",
+            ]
+        );
+        assert_eq!(bases.len(), airc_state::UNIX_BASES.len());
+        for (quoted, base) in bases.iter().zip(airc_state::UNIX_BASES) {
+            assert!(quoted.contains(base.home));
+            assert!(base.variable.is_none_or(|name| quoted.contains(name)));
+            assert!(quoted.ends_with(&format!("/{}", airc_state::DIRECTORY)));
+            // Each part is placed inside double quotes unescaped.
+            assert!(!base.home.contains(['"', '`', '\\', '$']));
+        }
+        let registry = format!(
+            "\"$base\"/{}/{}*",
+            crate::discovery::DIRECTORY,
+            crate::discovery::PREFIX
+        );
+        assert!(script.contains(&registry), "{script}");
+        assert!(script.contains(&format!("head -c {} ", crate::discovery::RECORD_BYTES)));
+        let socket = format!("\"$base/{}\"", airc_state::SOCKET);
+        assert_eq!(script.matches(&socket).count(), 2, "{script}");
+        assert_eq!(
+            airc_state::Paths::at("/x").socket(),
+            std::path::Path::new("/x").join(airc_state::SOCKET)
+        );
+    }
+
+    #[test]
     fn registry_records_come_before_default_sockets_and_bad_lines_are_left_out() {
         let identity = "0001:".to_owned() + &"ab".repeat(32);
         let record = |directory: &str| {
@@ -407,7 +480,7 @@ mod tests {
         ]
         .join("\n");
         let found = found(&output);
-        let identity = airc_api::text::parse_identity(&identity).map(|key| key.to_string());
+        let identity = crate::text::parse_identity(&identity).map(|key| key.to_string());
         assert_eq!(
             found,
             [

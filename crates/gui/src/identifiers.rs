@@ -45,6 +45,8 @@ pub(crate) fn append(job: &mut LayoutJob, text: &str, format: &TextFormat) {
     }
 }
 
+/// Whether `word` is set in monospace: a token of `airc_api::text`, whole
+/// or shortened, or a digest, address, or hash of another notation.
 fn is_identifier(word: &str) -> bool {
     let hex = |value: &str| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_hexdigit());
     let word = word.trim_end_matches(':');
@@ -58,21 +60,7 @@ fn is_identifier(word: &str) -> bool {
                     byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=' | b'-' | b'_')
                 });
         }
-        if hex(value)
-            && value.len() >= 8
-            && ((kind.len() == 4 && hex(kind))
-                || matches!(
-                    kind,
-                    "ch" | "msg"
-                        | "blob"
-                        | "peer"
-                        | "peer-id"
-                        | "contact"
-                        | "invite"
-                        | "delegation"
-                        | "rotation"
-                ))
-        {
+        if airc_api::text::is_token(word) {
             return true;
         }
         let mut parts = word.split(':');
@@ -105,5 +93,49 @@ mod tests {
             .map(|section| &job.text[section.byte_range.start.0..section.byte_range.end.0])
             .collect();
         assert_eq!(mono, ["0001:89abcdef", "3ab4c5d"]);
+    }
+
+    #[test]
+    fn tokens_digests_and_hashes_are_identifiers_and_words_are_not() {
+        let identity = format!("0001:{}", "ab".repeat(32));
+        let channel = format!("ch:{}", "cd".repeat(34));
+        for word in [
+            identity.as_str(),
+            airc_api::text::short(&identity),
+            channel.as_str(),
+            airc_api::text::short(&channel),
+            "msg:0123456789abcdef",
+            "blob:0123456789abcdef",
+            "peer:0123456789",
+            "contact:0123456789",
+            "invite:0123456789",
+            "delegation:0123456789",
+            "rotation:0123456789",
+            "owner:0123456789",
+            "quorum:0123456789",
+            "0001:89abcdef:",
+            "sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+            "SHA512:0123456789abcdef",
+            "0x1f",
+            "00:1a:2b:3c:4d:5e:6f:70",
+            "0123456789abcdef",
+            "3ab4c5d",
+        ] {
+            assert!(is_identifier(word), "{word}");
+        }
+        for word in [
+            "0001:89abcde",
+            "ch:0123456",
+            "chan:0123456789",
+            "sha256:short",
+            "0x1",
+            "1234567",
+            "abcdefa",
+            "deadbeef",
+            "hello",
+            "re:0123456789",
+        ] {
+            assert!(!is_identifier(word), "{word}");
+        }
     }
 }

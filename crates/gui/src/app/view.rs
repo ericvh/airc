@@ -5,7 +5,7 @@ use egui::{Align, Context, Id, Layout, Panel, RichText, Ui};
 
 use crate::attachment::Destination;
 use crate::composer;
-use crate::daemon::{Anchor, Detail, Endpoint, Stream};
+use crate::daemon::{Anchor, Detail, Stream};
 use crate::dialog::{Content, GrantForm, InviteForm, SubEdit};
 use crate::icons::Icon;
 use crate::identifiers;
@@ -17,6 +17,7 @@ use crate::service::{Choices, PaneAction};
 use crate::theme::{
     self, ACCENT, BACKGROUND, BORDER, RAIL, SIDEBAR, TOOLBAR, WARNING, caption, literal,
 };
+use airc_api::endpoint::Endpoint;
 
 use super::{Chat, JumpSource, actions::Action};
 

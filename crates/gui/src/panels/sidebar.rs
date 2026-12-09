@@ -29,7 +29,7 @@ impl Scope {
     fn includes(self, channel: &api::Channel) -> bool {
         match self {
             Self::Home => true,
-            Self::Direct => channel.kind == "direct",
+            Self::Direct => channel.kind == api::ChannelKind::Direct,
             Self::Unread => channel.unread > 0,
         }
     }
@@ -66,7 +66,7 @@ pub(crate) fn title(channel: &api::Channel) -> String {
         || {
             if let Some(peer) = &channel.peer {
                 literal(short(peer), false)
-            } else if channel.kind == "direct" {
+            } else if channel.kind == api::ChannelKind::Direct {
                 format!("DM {}", short(&channel.channel).trim_start_matches("ch:"))
             } else {
                 format!(
@@ -114,7 +114,7 @@ impl Sidebar {
                 if !scope.includes(channel) {
                     continue;
                 }
-                if (channel.kind == "direct") != direct {
+                if (channel.kind == api::ChannelKind::Direct) != direct {
                     continue;
                 }
                 let subs = selected

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, hash_map::Entry};
 use std::ops::Range;
 
-use airc_api::api::{HistoryPage, Message, MessageActivity};
+use airc_api::api::{HistoryPage, Message, MessageActivity, MessageKind};
 use egui::{Align2, FontId, Rect, ScrollArea, Stroke, Ui, vec2};
 use jiff::tz::TimeZone;
 
@@ -186,15 +186,23 @@ impl Timeline {
             .and_then(|id| page.items.iter().find(|item| &item.id == id))
             .filter(|item| {
                 matches!(
-                    item.kind.as_str(),
-                    "chat" | "forward" | "request" | "progress" | "result"
+                    item.kind,
+                    MessageKind::Chat
+                        | MessageKind::Forward
+                        | MessageKind::Request
+                        | MessageKind::Progress
+                        | MessageKind::Result
                 )
             })
             .or_else(|| {
                 page.items.iter().rev().find(|item| {
                     matches!(
-                        item.kind.as_str(),
-                        "chat" | "forward" | "request" | "progress" | "result"
+                        item.kind,
+                        MessageKind::Chat
+                            | MessageKind::Forward
+                            | MessageKind::Request
+                            | MessageKind::Progress
+                            | MessageKind::Result
                     )
                 })
             })

@@ -51,20 +51,22 @@ mod schema;
 pub use activity::{
     ActivityCursor, ActivityItem, ActivityKind, ActivityPage, ActivityReaction, ActivityRead,
 };
-pub use channels::{Channel, History, Invite, Member, Retention, Role, Subchannel, Subscriptions};
+pub use channels::{
+    Channel, ChannelKind, History, Invite, Member, Retention, Role, Subchannel, Subscriptions,
+};
 pub use coordination::{
-    Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumLease, QuorumOptions,
-    QuorumProof, ReleaseReason, Threshold,
+    Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,
+    QuorumOptions, QuorumProof, ReleaseReason, Threshold,
 };
 pub use messages::{
     Addressed, AttachmentData, AttachmentRef, EmojiReaction, Forwarded, HistoryPage, LaterItem,
     LaterList, LaterState, MentionHit, MentionResults, Message, MessageActivity, MessageAnchor,
-    MessageAt, MessageContext, Messages, SearchHit, SearchResults, Task, TaskState, ThreadPage,
-    ThreadWatch, TimelinePage, Written,
+    MessageAt, MessageContext, MessageKind, Messages, SearchHit, SearchResults, Task, TaskState,
+    ThreadPage, ThreadWatch, TimelinePage, Written,
 };
 pub use profiles::{
-    AvatarData, AvatarFormat, AvatarInfo, Card, Kind, MemberStatus, ProfileCard, ProfileState,
-    StatusText,
+    AvatarData, AvatarFormat, AvatarInfo, Card, Kind, MemberStatus, Person, PersonChannel,
+    PersonLink, PersonMembership, PersonSub, ProfileCard, ProfileState, StatusText,
 };
 pub use request::{Call, DEFAULT_FETCH_WAIT_MS, MAX_WAIT_MS, Request};
 pub use runtime::{
@@ -200,5 +202,47 @@ mod name_tests {
         assert_eq!(name(&History::Full), "full");
         assert_eq!(name(&PeerState::Unreachable), "unreachable");
         assert_eq!(name(&Kind::Agent), "agent");
+    }
+
+    #[test]
+    fn kinds_keep_their_strings_and_read_a_newer_kind_as_unknown() {
+        fn read<T: serde::de::DeserializeOwned>(text: &str) -> T {
+            serde_json::from_value(serde_json::json!(text)).unwrap()
+        }
+        for (kind, text) in [
+            (MessageKind::Chat, "chat"),
+            (MessageKind::Forward, "forward"),
+            (MessageKind::Request, "request"),
+            (MessageKind::Progress, "progress"),
+            (MessageKind::Result, "result"),
+            (MessageKind::Cancel, "cancel"),
+            (MessageKind::Card, "card"),
+            (MessageKind::Status, "status"),
+            (MessageKind::Membership, "membership"),
+            (MessageKind::Contract, "contract"),
+            (MessageKind::Quorum, "quorum"),
+            (MessageKind::Subchannel, "subchannel"),
+            (MessageKind::SubMention, "sub_mention"),
+            (MessageKind::AttachmentPiece, "attachment_piece"),
+            (MessageKind::Reaction, "reaction"),
+            (MessageKind::Sealed, "sealed"),
+        ] {
+            assert_eq!(name(&kind), text);
+            assert_eq!(read::<MessageKind>(text), kind);
+        }
+        assert_eq!(read::<MessageKind>("edit"), MessageKind::Unknown);
+        for (kind, text) in [
+            (ChannelKind::Group, "group"),
+            (ChannelKind::Direct, "direct"),
+        ] {
+            assert_eq!(name(&kind), text);
+            assert_eq!(read::<ChannelKind>(text), kind);
+        }
+        assert_eq!(read::<ChannelKind>("broadcast"), ChannelKind::Unknown);
+        for (kind, text) in [(QuorumKind::Vote, "vote"), (QuorumKind::Leases, "leases")] {
+            assert_eq!(name(&kind), text);
+            assert_eq!(read::<QuorumKind>(text), kind);
+        }
+        assert_eq!(read::<QuorumKind>("poll"), QuorumKind::Unknown);
     }
 }

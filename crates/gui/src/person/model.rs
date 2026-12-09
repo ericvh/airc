@@ -5,20 +5,9 @@
 use std::collections::HashMap;
 
 use airc_api::{
-    api::{self, Request},
+    api,
     client::{Client, Error},
 };
-
-use crate::daemon::lists;
-
-/// What one shared group channel holds about its participants.
-#[derive(Clone, Debug)]
-struct Snapshot {
-    pub channel: api::Channel,
-    pub members: Vec<api::Member>,
-    pub cards: Vec<api::Card>,
-    pub statuses: Vec<api::MemberStatus>,
-}
 
 /// A participant, from the channels this identity shares with it.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -94,167 +83,72 @@ impl Profile {
     }
 }
 
-/// Builds the profile of `identity` from the channels this identity (`me`)
-/// tracks. Only group channels of which `me` is a current member count;
-/// `channels` names the direct channel, if any.
-fn assemble(
-    identity: &str,
-    me: &str,
-    channels: &[api::Channel],
-    snapshots: &[Snapshot],
-) -> Profile {
-    let shared: Vec<&Snapshot> = snapshots
-        .iter()
-        .filter(|snapshot| snapshot.channel.member && snapshot.channel.kind == "group")
-        .collect();
-
-    // Display names by identity, the latest card of each across the shared
-    // channels.
-    let mut names: HashMap<&str, (u64, &str)> = HashMap::new();
-    for card in shared.iter().flat_map(|snapshot| &snapshot.cards) {
-        let entry = names
-            .entry(card.identity.as_str())
-            .or_insert((card.timestamp_ms, card.display_name.as_str()));
-        if card.timestamp_ms > entry.0 {
-            *entry = (card.timestamp_ms, card.display_name.as_str());
-        }
-    }
-    let name = |key: &str| names.get(key).map(|(_, name)| (*name).to_owned());
-    let present = |key: &str| {
-        shared.iter().any(|snapshot| {
-            snapshot.members.iter().any(|member| member.identity == key)
-                || snapshot.cards.iter().any(|card| card.identity == key)
-        })
-    };
-
-    let mut profile = Profile {
-        identity: identity.to_owned(),
-        me: identity == me,
-        card: None,
-        card_channel: None,
-        status: None,
-        owner: identity.to_owned(),
-        owner_link: None,
-        kind: None,
-        issuer: None,
-        expires_ms: None,
-        channels: Vec::new(),
-        subs: Vec::new(),
-        direct: channels
-            .iter()
-            .find(|held| {
-                held.member && held.kind == "direct" && held.peer.as_deref() == Some(identity)
-            })
-            .map(|held| held.channel.clone()),
-    };
-    let mut status_at = 0;
-    for snapshot in &shared {
-        let member = snapshot
-            .members
-            .iter()
-            .find(|member| member.identity == identity);
-        let card = snapshot.cards.iter().find(|card| card.identity == identity);
-        if let Some(member) = member {
-            profile.owner = member.owner.clone();
-            profile.kind = profile.kind.take().or_else(|| member.kind.clone());
-            if let Some(issuer) = &member.issuer {
-                profile.issuer = Some(Link {
-                    identity: issuer.clone(),
-                    name: name(issuer),
-                });
-                profile.expires_ms = member.expires_ms;
-            }
-        }
-        if let Some(card) = card {
-            if member.is_none()
-                && profile
-                    .channels
-                    .iter()
-                    .all(|shared| shared.member.is_none())
-            {
-                profile.owner = card.owner.clone();
-            }
-            if profile
-                .card
-                .as_ref()
-                .is_none_or(|held| card.timestamp_ms > held.timestamp_ms)
-            {
-                profile.card = Some(card.clone());
-                profile.card_channel = Some(snapshot.channel.channel.clone());
-            }
-        }
-        if member.is_some() || card.is_some() {
-            profile.channels.push(Shared {
-                channel: snapshot.channel.channel.clone(),
-                name: snapshot.channel.name.clone(),
-                member: member.map(|member| Membership {
+impl From<api::Person> for Profile {
+    /// The profile the window shows: current memberships first, then
+    /// former ones, each by name; sub-identities by name; the owner linked
+    /// when it is another participant of a shared channel.
+    fn from(person: api::Person) -> Self {
+        let link = |link: api::PersonLink| Link {
+            identity: link.identity,
+            name: link.name,
+        };
+        let mut channels: Vec<Shared> = person
+            .channels
+            .into_iter()
+            .map(|shared| Shared {
+                channel: shared.channel,
+                name: shared.name,
+                member: shared.member.map(|member| Membership {
                     role: member.role,
                     history: member.history,
                     permanent: member.permanent,
                 }),
-            });
-        }
-        if let Some(status) = snapshot
-            .statuses
-            .iter()
-            .find(|status| status.identity == identity)
-            .filter(|status| status.timestamp_ms >= status_at)
-        {
-            status_at = status.timestamp_ms;
-            profile.status = (!status.status.is_clear()).then(|| status.status.clone());
-        }
-        for sub in snapshot
-            .members
-            .iter()
-            .filter(|member| member.issuer.as_deref() == Some(identity))
-        {
-            profile.subs.push(SubIdentity {
-                identity: sub.identity.clone(),
-                name: name(&sub.identity),
-                channel: snapshot.channel.channel.clone(),
-                channel_name: snapshot.channel.name.clone(),
-                expires_ms: sub.expires_ms,
-            });
-        }
-    }
-    // Current memberships first, then former ones, each by name.
-    profile.channels.sort_by(|a, b| {
-        (a.member.is_none(), &a.name, &a.channel).cmp(&(b.member.is_none(), &b.name, &b.channel))
-    });
-    profile
-        .subs
-        .sort_by(|a, b| (&a.name, &a.identity).cmp(&(&b.name, &b.identity)));
-    if profile.owner != identity && present(&profile.owner) {
-        profile.owner_link = Some(Link {
-            identity: profile.owner.clone(),
-            name: name(&profile.owner),
+            })
+            .collect();
+        channels.sort_by(|a, b| {
+            (a.member.is_none(), &a.name, &a.channel).cmp(&(
+                b.member.is_none(),
+                &b.name,
+                &b.channel,
+            ))
         });
+        let mut subs: Vec<SubIdentity> = person
+            .subs
+            .into_iter()
+            .map(|sub| SubIdentity {
+                identity: sub.identity,
+                name: sub.name,
+                channel: sub.channel,
+                channel_name: sub.channel_name,
+                expires_ms: sub.expires_ms,
+            })
+            .collect();
+        subs.sort_by(|a, b| (&a.name, &a.identity).cmp(&(&b.name, &b.identity)));
+        let owner = person.owner.identity.clone();
+        let owner_link =
+            (owner != person.identity && person.owner.shared).then(|| link(person.owner));
+        Self {
+            identity: person.identity,
+            me: person.me,
+            card: person.card,
+            card_channel: person.card_channel,
+            status: person.status,
+            owner,
+            owner_link,
+            kind: person.kind,
+            issuer: person.issuer.map(link),
+            expires_ms: person.expires_ms,
+            channels,
+            subs,
+            direct: person.direct,
+        }
     }
-    profile
 }
 
-/// Reads the profile of `identity` from the daemon.
+/// Reads the profile of `identity` from the daemon: with `person_get`, or
+/// from its channels and their rosters when the daemon lacks it.
 pub(crate) fn read(client: &mut Client, identity: &str) -> Result<Profile, Error> {
-    let me: api::Status = client.call_as(&Request::Status)?;
-    let channels = lists::channels(client)?;
-    let mut snapshots = Vec::new();
-    for held in channels
-        .iter()
-        .filter(|held| held.member && held.kind == "group")
-    {
-        let lists::Roster {
-            members,
-            cards,
-            statuses,
-        } = lists::roster(client, &held.channel)?;
-        snapshots.push(Snapshot {
-            channel: held.clone(),
-            members,
-            cards,
-            statuses,
-        });
-    }
-    Ok(assemble(identity, &me.identity, &channels, &snapshots))
+    airc_api::person::get(client, identity).map(Profile::from)
 }
 
 /// What the hover glance shows beyond the picture and the status, for the
@@ -309,6 +203,7 @@ pub(crate) fn glances(cards: &[api::Card]) -> HashMap<String, Glance> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use airc_api::person::Snapshot;
 
     const ME: &str = "0001:me";
     const MAYA: &str = "0001:maya";
@@ -318,7 +213,7 @@ mod tests {
     fn channel(token: &str, name: &str, member: bool) -> api::Channel {
         api::Channel {
             channel: token.into(),
-            kind: "group".into(),
+            kind: api::ChannelKind::Group,
             name: Some(name.into()),
             peer: None,
             member,
@@ -368,10 +263,24 @@ mod tests {
     fn snapshot(held: api::Channel, members: Vec<api::Member>, cards: Vec<api::Card>) -> Snapshot {
         Snapshot {
             channel: held,
-            members,
-            cards,
-            statuses: Vec::new(),
+            roster: airc_api::lists::Roster {
+                members,
+                cards,
+                statuses: Vec::new(),
+            },
         }
+    }
+
+    /// The profile the window shows of `identity`, from these channels.
+    fn assemble(
+        identity: &str,
+        me: &str,
+        channels: &[api::Channel],
+        snapshots: &[Snapshot],
+    ) -> Profile {
+        Profile::from(airc_api::person::assemble(
+            identity, me, channels, snapshots,
+        ))
     }
 
     #[test]
@@ -498,7 +407,7 @@ mod tests {
             vec![card(MAYA, MAYA, "Maya S.", 7)],
         );
         let mut direct = channel("ch:d", "", true);
-        direct.kind = "direct".into();
+        direct.kind = api::ChannelKind::Direct;
         direct.name = None;
         direct.peer = Some(MAYA.into());
         let channels = vec![first.channel.clone(), second.channel.clone(), direct];
