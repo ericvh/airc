@@ -13,6 +13,7 @@ use airc_node::{
     QuorumLeaseRequest, Quota, ReactionUpdate, Reject, Stored, SubIdentityAdmission,
     SubchannelDraft,
 };
+use airc_proto::owner::OwnerKeys;
 use airc_proto::{
     AclOp, Body, Chain, ChannelId, ChannelScope, Content, ContractOp, Declaration, Delegation,
     Envelope, EpochKeys, Grant, HistoryAccess, IdemKey, KeyBundle, KeyUpdate, Mention,
@@ -26,6 +27,8 @@ use common::{Identity, chat_texts};
 
 #[path = "sim/attachments.rs"]
 mod attachments;
+#[path = "sim/bare_headers.rs"]
+mod bare_headers;
 #[path = "sim/benchmark.rs"]
 mod benchmark;
 #[path = "sim/checkpoints.rs"]
@@ -59,20 +62,16 @@ mod suite_migration;
 
 const NOW: u64 = 1_000_000;
 
+/// The classic signing key pair of [`Identity::named`] `seed`.
 fn key(seed: &str) -> (SecretKey, PublicKey) {
-    Registry::default()
-        .get(Classic::ID)
-        .unwrap()
-        .sig_keygen(&mut SeededEntropy::new(seed.as_bytes()))
-        .unwrap()
+    let identity = Identity::named(&Registry::default(), Classic::ID, seed);
+    (identity.secret, identity.keys.signing)
 }
 
+/// The classic KEM key pair of [`Identity::named`] `seed`.
 fn kem(seed: &str) -> (KemSecretKey, KemPublicKey) {
-    Registry::default()
-        .get(Classic::ID)
-        .unwrap()
-        .kem_keygen(&mut SeededEntropy::new(format!("kem {seed}").as_bytes()))
-        .unwrap()
+    let identity = Identity::named(&Registry::default(), Classic::ID, seed);
+    (identity.kem, identity.keys.encapsulation)
 }
 
 /// Distinct retry key per call site.
@@ -131,12 +130,20 @@ impl World {
     /// Adds a node named `device` holding the identity derived from `name`.
     fn add_device(&mut self, device: &str, name: &str) -> (PeerId, PublicKey) {
         let peer = PeerId(device.as_bytes().to_vec());
-        let keys = Identity::named(&self.registry, self.suite, name);
-        let mut node = common::node(self.registry.clone(), device.as_bytes(), device.as_bytes());
-        let identity = node.add_identity(keys.secret, keys.kem, &[], NOW).unwrap();
-        self.kems.insert(identity.clone(), keys.keys.encapsulation);
+        let (node, keys) = self.detached_node(device, name, device);
+        self.kems.insert(keys.signing.clone(), keys.encapsulation);
         self.nodes.insert(peer.clone(), node);
-        (peer, identity)
+        (peer, keys.signing)
+    }
+
+    /// A node at endpoint `device` with entropy seeded by `seed`, holding
+    /// the identity derived from `name`, outside the world: a new device,
+    /// or a restarted or restored one. Returns the identity's public keys.
+    fn detached_node(&self, device: &str, name: &str, seed: &str) -> (Node, OwnerKeys) {
+        let keys = Identity::named(&self.registry, self.suite, name);
+        let mut node = common::node(self.registry.clone(), device.as_bytes(), seed.as_bytes());
+        node.add_identity(keys.secret, keys.kem, &[], NOW).unwrap();
+        (node, keys.keys)
     }
 
     fn node(&mut self, peer: &PeerId) -> &mut Node {
@@ -244,6 +251,38 @@ impl World {
 
     fn valid(&mut self, peer: &PeerId, channel: &ChannelId) -> BTreeSet<MsgId> {
         self.node(peer).valid_ids(channel).unwrap()
+    }
+
+    /// Runs rounds until `peer` holds every valid entry `source` holds, and
+    /// fails after 20 rounds without progress. Returns the rounds run.
+    fn catch_up(&mut self, source: &PeerId, peer: &PeerId, channel: &ChannelId) -> usize {
+        let target = self.valid(source, channel);
+        self.catch_up_to(&target, peer, channel)
+    }
+
+    /// Runs rounds until `peer` holds every entry of `target` as valid, and
+    /// fails after 20 rounds without progress. Returns the rounds run.
+    fn catch_up_to(
+        &mut self,
+        target: &BTreeSet<MsgId>,
+        peer: &PeerId,
+        channel: &ChannelId,
+    ) -> usize {
+        let (mut rounds, mut idle) = (0, 0);
+        let mut held = self.valid(peer, channel).len();
+        while !target.is_subset(&self.valid(peer, channel)) {
+            self.round();
+            rounds += 1;
+            let now = self.valid(peer, channel).len();
+            idle = if now == held { idle + 1 } else { 0 };
+            held = now;
+            assert!(
+                idle < 20,
+                "catch-up stalls at {held} of {} valid entries",
+                target.len()
+            );
+        }
+        rounds
     }
 
     fn inject(&mut self, from: &PeerId, to: &PeerId, wire: &Wire) {

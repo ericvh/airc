@@ -251,22 +251,9 @@ fn retractions_in(label: &str, pattern: Retractions, world: &mut World, count: u
     // The simulation's clock stands still, so the default quota, refilled
     // over time, would admit only its burst.
     world.node(&late_peer).set_quota(None);
-    let target = world.valid(&a, &channel).len();
-    let begin = Instant::now();
-    let mut rounds = 0;
-    let (mut valid, mut idle) = (0, 0);
-    while valid < target {
-        world.round();
-        rounds += 1;
-        let now = world.valid(&late_peer, &channel).len();
-        idle = if now == valid { idle + 1 } else { 0 };
-        valid = now;
-        assert!(
-            idle < 20,
-            "catch-up stalls at {valid} of {target} valid entries"
-        );
-    }
-    let catch_up = begin.elapsed();
+    let valid = world.valid(&a, &channel);
+    let target = valid.len();
+    let (rounds, catch_up) = timed(|| world.catch_up_to(&valid, &late_peer, &channel));
     let (items, read) = timed(|| {
         world
             .node(&late_peer)
@@ -277,11 +264,7 @@ fn retractions_in(label: &str, pattern: Retractions, world: &mut World, count: u
 
     let journal = world.node(&late_peer).take_stored();
     let records = journal.len();
-    let keys = common::Identity::named(&world.registry, world.suite, "dave");
-    let mut restored = common::node(world.registry.clone(), b"dave", b"restored");
-    restored
-        .add_identity(keys.secret, keys.kem, &[], NOW)
-        .unwrap();
+    let (mut restored, _) = world.detached_node("dave", "dave", "restored");
     let ((), replay) = timed(|| {
         for stored in journal {
             restored.restore(stored).unwrap();
@@ -294,11 +277,7 @@ fn retractions_in(label: &str, pattern: Retractions, world: &mut World, count: u
 
     let (checkpoint, encode) = timed(|| restored.checkpoint().unwrap());
     let row_bytes: usize = checkpoint.rows.values().map(Vec::len).sum();
-    let keys = common::Identity::named(&world.registry, world.suite, "dave");
-    let mut reopened = common::node(world.registry.clone(), b"dave", b"reopened");
-    reopened
-        .add_identity(keys.secret, keys.kem, &[], NOW)
-        .unwrap();
+    let (mut reopened, _) = world.detached_node("dave", "dave", "reopened");
     let ((), reopen) = timed(|| {
         reopened.restore_checkpoint(&checkpoint).unwrap();
         reopened.restored();

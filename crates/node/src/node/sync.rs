@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use airc_crypto::PublicKey;
+use airc_crypto::{PublicKey, Registry};
 use airc_net::{Datagram, MAX_DATAGRAM_BYTES, PeerId};
 use airc_proto::NameAdvertisement;
 use airc_proto::migration::MigrationExchange;
@@ -25,6 +25,37 @@ const _: () = assert!(
     2 + 2 * (limits::MAX_ENVELOPE_BYTES + SIGNED_FRAMING_BYTES) <= MAX_DATAGRAM_BYTES,
     "a datagram cannot carry a fork proof of two envelopes of the largest size"
 );
+
+/// Transport bindings whose signature verified, by their exact bytes,
+/// least recently received dropped first. Holds no binding that failed to
+/// verify.
+pub(super) struct OpenedBindings(hashlink::LruCache<Signed<TransportBinding>, TransportBinding>);
+
+/// Verified transport bindings [`OpenedBindings`] keeps.
+const OPENED_BINDINGS: usize = 256;
+
+impl Default for OpenedBindings {
+    fn default() -> Self {
+        Self(hashlink::LruCache::new(OPENED_BINDINGS))
+    }
+}
+
+impl OpenedBindings {
+    /// The binding `signed` carries when its signature verifies. The same
+    /// bytes verify alike: a binding seen before is not verified again.
+    fn open(
+        &mut self,
+        signed: &Signed<TransportBinding>,
+        registry: &Registry,
+    ) -> Option<TransportBinding> {
+        if let Some(binding) = self.0.get(signed) {
+            return Some(binding.clone());
+        }
+        let binding = signed.open(registry).ok()?.value;
+        self.0.insert(signed.clone(), binding.clone());
+        Some(binding)
+    }
+}
 
 const PAGE_RANGES: usize = 128;
 const PAGE_SUBSCRIPTIONS: usize = 128;
@@ -210,18 +241,9 @@ impl Node {
         now_ms: u64,
     ) -> crate::Result<()> {
         for signed in bindings {
-            // The same bytes verify alike: a binding seen before is not
-            // verified again. Expiry and the endpoint are checked below.
-            let binding = match self.opened_bindings.get(signed) {
-                Some(binding) => binding.clone(),
-                None => {
-                    let Ok(opened) = signed.open(&self.registry) else {
-                        continue;
-                    };
-                    self.opened_bindings
-                        .insert(signed.clone(), opened.value.clone());
-                    opened.value
-                }
+            // Expiry and the endpoint are checked here, not by the cache.
+            let Some(binding) = self.opened_bindings.open(signed, &self.registry) else {
+                continue;
             };
             if binding.transport == self.transport
                 && binding.node_id == from.0
