@@ -9,7 +9,12 @@ replica checkpoint 10. Returned messages carry `edited`, `retraction`, and
 design first named envelope 20, which channel forge settings took before
 it was built; it uses envelope 21. The ACL operation is `ChannelPolicy`,
 named apart from the migration policy. The rules as built are in the
-[protocol reference](../protocol.md#edits-and-retractions).
+[protocol reference](../protocol.md#edits-and-retractions). Sync 10 adds
+bare positions to summaries, so that headers held without a body the
+replica still wants, such as retracted headers a keyed member received
+alone, are not sent again and do not stall catch-up; it reads and writes
+sync 9 for peers that use it.
+[Detachable bodies](../protocol.md#detachable-bodies)
 
 ## Context
 

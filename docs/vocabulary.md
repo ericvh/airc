@@ -100,6 +100,7 @@ The documents that state the rules are linked from each section.
 | Retry key | The key that makes a write idempotent: a retry with the same key writes once | `idem`, `IdemKey` |
 | Detachable body, body commitment | A sealed body of envelope version 21, which travels beside the signed header; and the suite hash of its ciphertext that the header signs in its place | `Detachable`, `commitment`, `Envelope::detach` |
 | Held position | A log position held as a signed header without its body: it verifies, keeps its place, and forms fork proofs | `Envelope::has_body`, `Entry::holds_body` |
+| Bare position | A held position whose body the replica still wants, because no retraction that holds removed it. A sync 10 summary reports it apart from the held positions | `BareLog`, `Summary::bare` |
 | Edit | An entry by a chat message's author that replaces the message's text and mentions within the edit window | `Body::Edit`, `message_edit`, `airc message edit` |
 | Effective revision | A chat message's text and mentions as its valid edit with the highest log position sets them; the original without one | `Edited`, `Revision`, `message_revisions` |
 | Retraction | A control entry that makes honest replicas discard one chat message's content: its body, edits, attachment pieces, and reactions. It recalls no copy already read | `Body::Retract`, `Retraction`, `message_retract`, `airc message retract`; API kind `retracted` |
