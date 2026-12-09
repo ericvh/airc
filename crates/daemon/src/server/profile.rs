@@ -308,6 +308,7 @@ impl Shared {
             core.profile.card = Some(card);
             core.profile.card_revision += 1;
             core.profile.store(&self.paths)?;
+            core.advertise_name(&self.main, self.advertise_name);
         }
         result(self.publish_profile(&mut core, true))
     }

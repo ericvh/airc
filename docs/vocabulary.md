@@ -38,7 +38,7 @@ The documents that state the rules are linked from each section.
 | Peer authentication key | A key of the hybrid suite, separate from the identity and the endpoint key, with which a node proves in each connection that it is the peer a pin names | `peer_auth_key`, `airc peer auth show`, `airc peer auth rotate` |
 | Peer authentication | The mutual proof of peer authentication keys inside one peer connection, one `PeerAuthProof` each way on `airc/2`; its result is `authenticated`, `unpinned`, `absent`, or `failed` | `PeerAuthProof`, `peer_auth`, `--require-peer-auth` |
 | Pin (of a peer authentication key) | The trusted statement that an endpoint's peer authentication key is a given key: from a pairing, an invitation, or `airc peer pin` | `peer_auth:`, `airc peer pin` |
-| Contact token | What to give someone who is to admit an identity or message it: its key, KEM key, and delegation chain | `contact:` |
+| Contact token | What to give someone who is to admit an identity or message it: its key, KEM key, delegation chain, and, from version 2, its advertised name | `contact:` |
 
 [Trust model](trust.md) · [Identities](protocol.md#identities) · [Sub-identities](protocol.md#sub-identities) · [Helper isolation](adr/0029-helper-process-isolation.md)
 
@@ -89,6 +89,10 @@ The documents that state the rules are linked from each section.
 | Activity | What addresses an identity across channels: direct entries, mentions, threads, tasks, reactions | `ActivityKind`, `activity_list` |
 | Card | A participant's published name, picture, skills, and description in one channel | `Card` |
 | Status | A participant's published short state in one channel | `Status` |
+| Advertised name | The display name of a primary identity's profile card, signed by the identity and shown to participants that share no channel with it: in its contact token, its invitations, and, when enabled, the name advertisement frame. A claim, never verified and never an address. Not "friendly name" | API `name`, `--advertise-name`, `advertise_name`, `--no-name` |
+| Signed name | An identity's signature over its advertised name and the card revision, and in the name advertisement frame also over the sender's endpoint key | `SignedName`, `airc/peer-name/v1` |
+| Name advertisement frame | The control frame, family `05`, in which a daemon sends its primary identity's signed name to connected endpoints | `NameAdvertisement` |
+| Name source | Where a shown name comes from: `card` (a card in a shared channel, or the daemon's own profile card), `advertised` (the name advertisement frame), or `token` (a contact token or an invitation) | API `name_source`, `NameSource`; a peer entry's name with its identity and source is `PeerName`, in `NamedPeer` |
 | Profile | The card and status a daemon publishes for its own identity in every channel, edited in the desktop's profile window. Another participant's card, status, owner, and channels are its participant pane, not a profile | `Profile`, `profile_get`, `airc profile` |
 | Participant pane | The desktop's view of another participant, filled by `participant_get` | `ParticipantView`, `participant::Participant` |
 | Peer text | Text written by another participant: data, escaped before display, never acted on | `peer_text`, `text::acts` |
@@ -156,7 +160,7 @@ The documents that state the rules are linked from each section.
 | Service, service daemon, foreground daemon | The launchd job that runs the daemon of one state directory (macOS); a daemon that job started, which knows it from `XPC_SERVICE_NAME`; and a daemon started with `airc daemon run` outside it | `airc service`, `ProgramCheck::service` |
 | Program file | The file a daemon was started from: on macOS the path it was invoked with, symbolic links not resolved; on Linux the resolved path. A package manager or the desktop client replaces it | `ProgramCheck::program`, `RestartNeeded::program` |
 | Program check | The daemon's check of its program file every 10 s, which accepts a replacement that reports a version not earlier than its own and that reads the state directory. A service daemon then exits with status 75 for launchd to start the new file | `airc_daemon::ProgramCheck` |
-| Restart needed | A foreground daemon whose program check accepted a replacement: `daemon status` reports its version until the program file is again the build the daemon started from. A service daemon in that state ends with status 75 | `restart_needed`, `RestartNeeded`, `airc_daemon::run_with_program_check`, `Ended::RestartNeeded` |
+| Restart needed | A foreground daemon whose program check accepted a replacement: `daemon status` reports its version until the program file is again the build the daemon started from. A service daemon in that state ends with status 75 | `restart_needed`, `RestartNeeded`, `Options::program_check`, `Ended::RestartNeeded` |
 | Release | A published build of AiRC, named by a version tag on GitHub | `airc_api::release` |
 | Update check | One request for the latest release, reporting whether it is newer than the running build and how to install it. It installs nothing | `airc update check`, `update_check` |
 | Installation method | How a copy of `airc` was installed, which decides the command that installs a newer release: the Homebrew formula, the Homebrew cask (including a copy of the cask's command, such as `~/.local/bin/airc`), or another way | `installation` in `airc update check` |

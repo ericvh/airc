@@ -39,6 +39,7 @@ mod leases;
 mod membership;
 mod migration;
 mod migration_bootstrap;
+mod names;
 mod owner_exchange;
 mod quorum;
 mod quota;
@@ -170,6 +171,7 @@ pub struct Node {
     peer_interest: BTreeMap<PeerId, BTreeMap<ChannelId, sync::PeerInterest>>,
     sync_offsets: BTreeMap<PeerId, [usize; 2]>,
     versions: versions::Observations,
+    names: names::Names,
     retention_retries: BTreeMap<(ChannelId, IdemKey), Retention>,
     history: BTreeMap<(ChannelId, MsgId), history::Fetch>,
     outbox: Vec<Datagram>,
@@ -226,6 +228,7 @@ impl Node {
             peer_interest: BTreeMap::new(),
             sync_offsets: BTreeMap::new(),
             versions: versions::Observations::default(),
+            names: names::Names::default(),
             retention_retries: BTreeMap::new(),
             history: BTreeMap::new(),
             outbox: Vec::new(),
@@ -742,6 +745,7 @@ impl Node {
     /// Creates missing key epochs and advances coordination contracts.
     pub fn tick(&mut self, now_ms: u64) {
         self.expire_version_observations(now_ms);
+        self.expire_names(now_ms);
         self.owner_exchanges.expire(now_ms);
         self.cutover_pulls.expire(now_ms);
         self.maintain(now_ms);

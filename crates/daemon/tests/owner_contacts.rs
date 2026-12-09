@@ -26,7 +26,7 @@ use tokio::{sync::oneshot, task::JoinHandle, time};
 const DEADLINE: Duration = Duration::from_secs(15);
 
 struct Daemon {
-    task: JoinHandle<Result<(), airc_daemon::Error>>,
+    task: JoinHandle<Result<airc_daemon::Ended, airc_daemon::Error>>,
     paths: Paths,
 }
 
@@ -91,6 +91,8 @@ fn options(paths: &Paths) -> Options {
         dns_discovery: None,
         passphrase: None,
         loopback: true,
+        advertise_name: false,
+        program_check: None,
     }
 }
 

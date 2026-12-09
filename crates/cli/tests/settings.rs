@@ -120,13 +120,13 @@ fn the_daemon_runs_with_its_settings_unless_an_option_replaces_them() {
     let file = party.dir.join("daemon.yaml");
 
     // The file alone keeps the daemon off the public relays.
-    std::fs::write(&file, "version: 1\nrelays: none\n").unwrap();
+    std::fs::write(&file, "version: 2\nrelays: none\n").unwrap();
     assert_eq!(status_of(&mut party, &[])["relays"], serde_json::json!([]));
 
     // An option takes the place of its setting.
     std::fs::write(
         &file,
-        "version: 1\nrelays:\n  - https://relay.invalid\ndirect: false\n",
+        "version: 2\nrelays:\n  - https://relay.invalid\ndirect: false\n",
     )
     .unwrap();
     assert_eq!(
@@ -136,16 +136,16 @@ fn the_daemon_runs_with_its_settings_unless_an_option_replaces_them() {
 
     // What cannot be read or combined stops the daemon before it starts.
     for (text, options, reason) in [
-        ("version: 2\n", &[][..], "version 2 is not supported"),
-        ("relays: none\n", &[], "'version: 1' is missing"),
-        ("version: 1\nrelay: none\n", &[], "unknown field"),
+        ("version: 3\n", &[][..], "version 3 is not supported"),
+        ("relays: none\n", &[], "'version: 2' is missing"),
+        ("version: 2\nrelay: none\n", &[], "unknown field"),
         (
-            "version: 1\nrelays: none\n",
+            "version: 2\nrelays: none\n",
             &["--relay-only"],
             "do not combine",
         ),
         (
-            "version: 1\ndirect: false\n",
+            "version: 2\ndirect: false\n",
             &["--discover-lan"],
             "do not combine",
         ),
@@ -168,7 +168,7 @@ fn the_daemon_runs_with_its_settings_unless_an_option_replaces_them() {
     }
     // Other commands do not read the file.
     assert!(party.json(&["identity", "show"])["identity"].is_string());
-    std::fs::write(&file, "version: 1\nrelays: none\n").unwrap();
+    std::fs::write(&file, "version: 2\nrelays: none\n").unwrap();
     let output = party.run(&["daemon", "run", "--relay-only"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());

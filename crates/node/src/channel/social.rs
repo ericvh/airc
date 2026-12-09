@@ -412,7 +412,7 @@ impl Channel {
         reader: Reader<'_>,
         author: &PublicKey,
         registry: &Registry,
-    ) -> Option<Card> {
+    ) -> Option<(Card, u64)> {
         let view = self.views.get(reader.identity)?;
         let entries: Vec<_> = self
             .slots
@@ -439,7 +439,7 @@ impl Channel {
             let (_, kind) = self.principal_for(envelope.clone(), &id);
             self.visible_hops(&reader, &envelope, &body, kind, registry)?;
             match body {
-                Body::Card(card) => Some(card),
+                Body::Card(card) => Some((card, envelope.timestamp_ms)),
                 _ => unreachable!("filtered to a card"),
             }
         })

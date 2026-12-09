@@ -62,7 +62,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction. If a step fails, the daemon stops and the journal stays at the version it had before that step. Before the first step the daemon writes `journal.db.vN` with mode 0600 on Unix, where N is the original version. A retry checks that an existing copy is private and matches the journal's contents. A conflicting file blocks startup. Move it aside to let the daemon create a new copy. Delete the copy after verifying the upgraded journal if you no longer need it. A journal older than 17 or newer than this build's version is refused. Version 20 keeps the earlier records and records the local time at which a new entry becomes admissible. Entries written before the upgrade have no local arrival time. An older build needs the copy.
 - Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–4 `state.json` to version 5. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v4`, respectively. Version 4 of `state.json` adds the peer history; peers saved by an earlier version have none until the daemon sees them connect. Version 5 adds peer authentication pins, of which earlier versions have none.
 - Version 3 of `keys.json` adds the peer authentication key. Its upgrade generates a fresh key and writes the file under the protection it had: in clear, sealed under the same passphrase and Argon2id cost, or as a new credential-store entry, after which the former entry is deleted on Unix. A file whose secrets are in clear is upgraded at startup; a sealed one needs the passphrase that `daemon run` reads, and a credential-store one the credential store. Reading public keys (`identity show`, `daemon check`) writes nothing. Earlier builds refuse version 3 and need `keys.json.v2`.
-- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `daemon.yaml` have only had version 1. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
+- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json` and `profile.json` have only had version 1. Version 2 of `daemon.yaml` adds `advertise_name`; startup upgrades version 1 without key changes and keeps the original bytes as `daemon.yaml.v1`. Earlier builds refuse version 2. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
 - Upgrade copies are private on Unix (mode 0600). `keys.json.v1` holds the original plaintext keys even if `keys.json` is protected later. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
 - `airc daemon check` reads the public keys, saved state, sub-identity records, local profile, daemon settings, and journal version without upgrading the originals. A journal that needs an upgrade is copied to a private temporary directory. The copy is upgraded, read, and removed. The check needs no passphrase and can run while the daemon serves the directory. The JSON result has `journal_version` (null without a journal), `reads_version`, `upgrade`, and `backup` (the name of the journal copy the next start keeps, or null). `--plain` prints `upgrade` when the journal needs an upgrade and `ok` otherwise. Failures use `not_initialized`, `invalid_settings`, or `state_directory`.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
@@ -71,21 +71,23 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 
 ## Settings
 
-`airc daemon run` reads `daemon.yaml`. The file requires `version: 1`.
-An absent or different version or an unknown key gives `invalid_settings`.
+`airc daemon run` reads `daemon.yaml`. The file requires `version: 2`;
+version 1 is upgraded on start.
+An absent or newer version or an unknown key gives `invalid_settings`.
 An absent file or omitted setting uses the defaults below. Edit the file
 directly or use the desktop client's [daemon window](gui.md#daemon-window).
 
 ```yaml
-version: 1
+version: 2
 relays: public            # public, none, or a list of relay URLs
 direct: true              # false: all traffic through relays
 share_known_peers: false
 discover_lan: false
 dns_discovery: null       # DNS zone for endpoint lookups
+advertise_name: false     # send the profile name to connected endpoints
 ```
 
-- An option of `daemon run` takes the place of its setting: `--relay` and `--no-relay` replace `relays`, `--relay-only` sets `direct: false`, `--share-known-peers` and `--discover-lan` set theirs to true, `--dns-discovery` replaces `dns_discovery`. `--no-relay` also sets `direct: true`. No option turns a true setting off.
+- An option of `daemon run` takes the place of its setting: `--relay` and `--no-relay` replace `relays`, `--relay-only` sets `direct: false`, `--share-known-peers`, `--discover-lan`, and `--advertise-name` set theirs to true, `--dns-discovery` replaces `dns_discovery`. `--no-relay` also sets `direct: true`. No option turns a true setting off.
 - A relay URL list must contain at least one URL. An entry that is not an `http` or `https` URL with a host, in the file or in `--relay`, is reported on standard error and used as earlier builds used it; the desktop refuses such an entry in what it saves. A configuration with
   `direct: false` requires a relay and disallows `discover_lan: true`.
   The daemon validates the file and the settings after applying command-line options.
@@ -272,6 +274,7 @@ airc daemon run --require-hybrid     # require X25519MLKEM768 in peer QUIC
 airc daemon run --require-peer-auth  # use only peers with a pinned peer authentication key
 airc daemon run --no-relay --share-known-peers
 airc daemon run --no-relay --discover-lan
+airc daemon run --advertise-name     # send the profile name to connected endpoints
 airc daemon run --dns-discovery discovery.example.org
 airc daemon run --no-relay --loopback # 127.0.0.1 only: daemons on one machine
 airc daemon check                    # can this build start the daemon?
@@ -395,7 +398,7 @@ airc service info
 - `restart` unloads the job and loads the recorded definition again. With none recorded it acts as `start` without options.
 - `stop` and `kill` unload the job, which ends the daemon with SIGTERM, and return once launchd no longer holds it. `stop` also removes both definitions. Both succeed when there is nothing to stop.
 - The JSON result of every verb holds `label`, `state_dir`, `registered` (a definition is in `~/Library/LaunchAgents`), `loaded`, `running`, `pid`, `last_exit`, `plist`, and `log`; every verb but `info` adds `changed`.
-- It also holds `program`, `run_options`, and `network`, read from the definition in `plist`; all are null without a definition. `program` is the program the definition runs; the desktop compares it with the files present to find a moved application. `run_options` is null when the definition does not run `daemon run`. `run_options` holds the `daemon run` options the definition records: `relay` (a list), `no_relay`, `relay_only`, `require_hybrid`, `share_known_peers`, `discover_lan`, `dns_discovery`, and `loopback`. `network` holds the settings a daemon started from the definition runs with: `daemon.yaml` with those options applied, as `relays` (`"public"`, `"none"`, or a list of URLs), `direct`, `share_known_peers`, `discover_lan`, and `dns_discovery`, with `require_hybrid` and `loopback` from the options. It is null when `daemon.yaml` cannot be read or the settings do not combine.
+- It also holds `program`, `run_options`, and `network`, read from the definition in `plist`; all are null without a definition. `program` is the program the definition runs; the desktop compares it with the files present to find a moved application. `run_options` is null when the definition does not run `daemon run`. `run_options` holds the `daemon run` options the definition records: `relay` (a list), `no_relay`, `relay_only`, `require_hybrid`, `share_known_peers`, `discover_lan`, `dns_discovery`, `loopback`, and `advertise_name`. `network` holds the settings a daemon started from the definition runs with: `daemon.yaml` with those options applied, as `relays` (`"public"`, `"none"`, or a list of URLs), `direct`, `share_known_peers`, `discover_lan`, `dns_discovery`, and `advertise_name`, with `require_hybrid` and `loopback` from the options. It is null when `daemon.yaml` cannot be read or the settings do not combine.
 - On other systems every verb fails with `service_unsupported`.
 
 ## Update check
@@ -415,9 +418,9 @@ airc service info
 | Value | Form |
 |---|---|
 | Identity | `<suite>:<hex>`, for example `0001:630a…` |
-| Contact | `contact:<hex>`: an identity, its KEM key, and its delegation chain. Needed to admit the identity to a channel or to send it a first direct message |
+| Contact | `contact:<hex>`: an identity, its KEM key, its delegation chain, and from version 2 its [advertised name](#advertised-names). Needed to admit the identity to a channel or to send it a first direct message |
 | Delegation | `delegation:<hex>`: a delegation chain, root first |
-| Invitation | `invite:<hex>`: channel, inviter, the inviter's peer address, a secret, and the inviter's peer authentication key; see [Invitations](protocol.md#invitations) for the token versions |
+| Invitation | `invite:<hex>`: channel, inviter, the inviter's peer address, a secret, the inviter's peer authentication key, and from version 3 the inviter's advertised name; see [Invitations](protocol.md#invitations) for the token versions |
 | Peer authentication key | `0003:<hex>`, the form of an identity of suite `0x0003` |
 | Channel | `ch:<hex>`, or the channel's name |
 | Message | `msg:<hex>` |
@@ -434,6 +437,54 @@ A `CHANNEL` argument takes a token or the name of a tracked channel.
 - A name that no tracked channel has is refused with `unknown_channel`. A channel whose first entry this identity cannot read has no name here.
 - `channel join`, `mailbox run --channel`, and `identity delegate --channel` take tokens only.
 - Results, `--plain`, and `--json` hold tokens. A script keeps the token that `channel create` or `channel join` printed.
+
+## Advertised names
+
+A participant that shares no channel with you sees your keys only, unless
+it holds a token with your advertised name or your daemon advertises it.
+The advertised name is the display name of the profile card
+(`profile set --name NAME`), signed by the identity. It is a claim: not
+unique, never verified, and never an address. No argument resolves it.
+
+```
+alice$ airc profile set --name Alice
+alice$ airc identity show                      # Identity: 0001:…  Alice; a contact token of version 2
+alice$ airc identity show --no-name            # a contact token of version 1
+alice$ airc channel invite ops --no-name       # an invitation of version 2
+alice$ airc daemon run --advertise-name        # or advertise_name: true in daemon.yaml
+bob$   airc peer list                          # …  Alice (advertised by 0001:…)
+```
+
+- Contact tokens and invitations carry the name by default. Builds before
+  advertised names refuse them; `--no-name` writes the earlier version.
+  `daemon status` also returns `unnamed_contact` and `channel_invite` returns
+  `unnamed_invite`, the tokens without the name, whenever the named token
+  carries one.
+  Parsing refuses a token whose name the token's identity did not sign.
+- `identity show` takes the named token from the daemon serving the state
+  directory, which holds the signing key; without a running daemon it
+  prints version 1 and no name.
+- With `advertise_name`, the daemon sends its primary identity's name to
+  each connected endpoint at most once every five seconds. The receiver
+  keeps it for 60 seconds after the last frame, for at most 256 endpoints.
+  Off by default: any endpoint that completes a connection receives it.
+  A rename reaches connected endpoints within five seconds. A mailbox never
+  sets an advertised name.
+  [Frame](protocol.md#name-advertisement-frames)
+- A sub-identity advertises nothing: its `daemon status` has no name and
+  its contact token is of version 1. Its card name stays in its channel.
+- A peer entry shows a card before an advertised name: the latest card,
+  in a channel the acting identity reads, of the identity the endpoint
+  advertised a name for or proved a binding for. Sub-identities are left
+  out: their endpoint is their issuer's daemon.
+- JSON adds `name` and `name_source` (`card`, `advertised`, or `token`):
+  `daemon status` for the daemon's own name (`card`), peer entries with the
+  `identity` the name belongs to, and `identity delegate` for the name in
+  the contact token (`token`). `channel join` prints the inviter's name
+  from a named invitation. Text output prints a name after the key it
+  belongs to.
+- The desktop client does not show advertised names yet.
+  [ADR 0036](adr/0036-advertised-peer-names.md)
 
 ## Bringing two parties together
 
@@ -484,7 +535,7 @@ shapes used by JSON clients.
 | `update check` | Report the latest release, whether it is newer, and how to install it; see [Update check](#update-check) |
 | `sub create CHANNEL`, `sub renew CHANNEL IDENTITY`, `sub remove CHANNEL IDENTITY`, `sub list` | Create, extend, remove, and list sub-identities |
 | `sub connect IDENTITY` | Relay JSON lines over a connection bound to one helper |
-| `peer add ADDR`, `peer list` | Peers to sync with, their negotiated QUIC key exchange groups, and their peer authentication results |
+| `peer add ADDR`, `peer list` | Peers to sync with, their negotiated QUIC key exchange groups, their peer authentication results, and the names shown for them |
 | `peer pin ENDPOINT KEY`, `peer unpin ENDPOINT` | Trust a peer authentication key for an endpoint, or stop |
 | `peer auth show`, `peer auth rotate` | Print or replace this daemon's peer authentication key |
 | `peer discover ADDR` | Request direct address hints from a bootstrap endpoint |
@@ -793,7 +844,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `claude init`, `codex init` | Absolute path to the installed skill |
 | `service info` | label, registered, loaded, running, PID, last exit status, definition path, log path |
 | `update check` | latest version, newer, installation method, install command, release page |
-| `peer list` | peer, connected, address, state (`connected`, `waiting`, `unreachable`, `offline`, or empty from an earlier daemon) |
+| `peer list` | peer, connected, address, state (`connected`, `waiting`, `unreachable`, `offline`, or empty from an earlier daemon), identity, name, name source (`card` or `advertised`); `-` without a name |
 | `peer discover` | peer, address |
 | `peer lookup` | address |
 | `channel list` | channel, kind, member, unread, cursor, name |

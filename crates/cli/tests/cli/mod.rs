@@ -12,6 +12,7 @@ mod helper_connections;
 mod identities;
 mod later;
 mod mailbox;
+mod names;
 mod output;
 mod peer_auth;
 mod post_quantum;

@@ -37,6 +37,7 @@ mod leases;
 mod mentions;
 mod messages;
 mod migration;
+mod names;
 mod owners;
 mod peers;
 mod presentation;
@@ -100,6 +101,13 @@ pub struct Options {
     pub passphrase: Option<secrecy::SecretString>,
     /// Listen for direct paths on `127.0.0.1` only.
     pub loopback: bool,
+    /// Send the name advertisement frame with the profile card's display
+    /// name to each connected endpoint: `advertise_name` in `daemon.yaml`
+    /// or `--advertise-name`.
+    pub advertise_name: bool,
+    /// Follow the program file and restart when it is replaced. `None`
+    /// for a daemon embedded in another process.
+    pub program_check: Option<crate::program::ProgramCheck>,
 }
 
 /// Why the daemon could not start or had to stop.
@@ -184,6 +192,8 @@ struct Core {
     owner_pins: Vec<(PeerId, PublicKey)>,
     /// The card and status published in every channel.
     profile: Profile,
+    /// The profile name as last signed for tokens.
+    token_name: Option<airc_proto::SignedName>,
     journal: Journal,
     /// Set when a journal write failed. Nothing is sent afterwards.
     journal_failed: bool,
@@ -240,6 +250,8 @@ struct Inner {
     passphrase: Option<secrecy::SecretString>,
     /// The daemon's own identity.
     main: PublicKey,
+    /// Whether to send the name advertisement frame to connected endpoints.
+    advertise_name: bool,
     /// Counts changes of what clients read: stored entries and local state
     /// such as read cursors. Reported by `changes`.
     changed: watch::Sender<u64>,
@@ -673,6 +685,7 @@ fn prepare_core(
             owner_routes,
             owner_pins,
             profile,
+            token_name: None,
             journal,
             journal_failed: false,
         },
@@ -723,7 +736,7 @@ fn restore_reads(
     }
 }
 
-/// Why [`run_with_program_check`] returned.
+/// Why [`run`] returned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ended {
     /// `stop` on the API, SIGINT, or SIGTERM.
@@ -735,23 +748,15 @@ pub enum Ended {
 
 /// Runs a daemon until it is asked to stop, by `stop` on the API or by
 /// SIGINT or SIGTERM. `ready` is called once the socket accepts requests.
-/// The daemon does not follow its program file.
-pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
-    run_with_program_check(options, None, ready)
-        .await
-        .map(|_| ())
-}
-
-/// As [`run`], and with `program` the daemon follows its program file as
-/// ADR 0032 decides. A service daemon then also returns once it accepted a
-/// replacement: it stops accepting connections, lets requests in progress
-/// finish for at most `program.drain`, and ends pending waits as `stop`
-/// does.
-pub async fn run_with_program_check(
-    options: Options,
-    program: Option<crate::program::ProgramCheck>,
-    ready: impl FnOnce(),
-) -> Result<Ended, Error> {
+/// With [`Options::program_check`] the daemon follows its program file as
+/// ADR 0032 decides: a service daemon also returns once it accepted a
+/// replacement, after it stopped accepting connections, let requests in
+/// progress finish for at most the check's drain time, and ended pending
+/// waits as `stop` does. With [`Options::advertise_name`] it sends the
+/// name advertisement frame of ADR 0036 to each connected endpoint.
+pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error> {
+    let program = options.program_check;
+    let advertise_name = options.advertise_name;
     let paths = options.paths;
     let keys = Keys::load(&paths, options.passphrase.as_ref())?;
     let passphrase = options.passphrase;
@@ -796,13 +801,14 @@ pub async fn run_with_program_check(
         &loaded.pairings.peer_auth_pins(),
         &loaded.saved.current().peer_pins,
     ));
-    let (me, core) = match prepare_core(&paths, &transport, registry, keys, loaded) {
+    let (me, mut core) = match prepare_core(&paths, &transport, registry, keys, loaded) {
         Ok(ready) => ready,
         Err(error) => {
             transport.close().await;
             return Err(error);
         }
     };
+    core.advertise_name(&me, advertise_name);
     let _ = tokio::time::timeout(driver::ONLINE_WAIT, transport.online()).await;
     let (accepted, mut restart_needed) = watch::channel(None);
     let shared = Arc::new(Shared {
@@ -813,6 +819,7 @@ pub async fn run_with_program_check(
             paths,
             passphrase,
             main: me,
+            advertise_name,
             changed: watch::Sender::new(1),
             stream_watches: Mutex::new(waiting::Watches::default()),
             address_watches: Mutex::new(waiting::Watches::default()),
@@ -875,6 +882,11 @@ pub async fn run_with_program_check(
                 core.node.tick(now());
                 if core.node.version_revision() != revision {
                     shared.touch();
+                }
+                // At most one frame every five seconds per endpoint: a new
+                // connection gets the name within a tick.
+                for peer in shared.transport.connected() {
+                    core.node.announce_name(&peer, now());
                 }
                 ticks += 1;
                 if ticks.is_multiple_of(SYNC_EVERY) {

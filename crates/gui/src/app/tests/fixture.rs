@@ -62,6 +62,8 @@ impl Fixture {
             dns_discovery: None,
             passphrase: None,
             loopback: true,
+            advertise_name: false,
+            program_check: None,
         };
         let (ready, wait) = oneshot::channel();
         let daemon = self.runtime.spawn(airc_daemon::run(options, move || {

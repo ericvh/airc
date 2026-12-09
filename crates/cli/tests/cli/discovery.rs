@@ -88,7 +88,7 @@ fn one_bootstrap_address_leads_to_a_direct_connection() {
     assert!(
         stdout
             .lines()
-            .any(|line| line == format!("{id}\tyes\t{hint}\tconnected"))
+            .any(|line| line == format!("{id}\tyes\t{hint}\tconnected\t-\t-\t-"))
     );
 }
 
@@ -148,7 +148,7 @@ fn a_peer_that_never_connected_is_waiting_and_one_seen_before_stays_known() {
     assert!(
         stdout
             .lines()
-            .any(|line| line == format!("{id}\tno\t{addr}\twaiting"))
+            .any(|line| line == format!("{id}\tno\t{addr}\twaiting\t-\t-\t-"))
     );
 
     // When it was added survives a restart of the daemon.

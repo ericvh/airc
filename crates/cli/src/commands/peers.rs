@@ -6,34 +6,46 @@ use airc_api::api::{self, Request};
 
 use super::Session;
 use crate::args::{PeerAuthCommand, PeerCommand};
-use crate::output::{Failure, Output, label, list, optional, printable, typed, utc, yes};
+use crate::output::{
+    Failure, Output, field, label, list, optional, printable, short, typed, utc, yes,
+};
 
 pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output, Failure> {
     match command {
         PeerCommand::Add { addr } => {
             let value = session.call(Request::PeerAdd { addr })?;
-            let peer: api::Peer = typed(&value)?;
+            let peer: api::NamedPeer = typed(&value)?;
+            let mut text = format!("Added peer {}", peer.peer.peer);
+            if let Some(name) = &peer.name {
+                let _ = write!(text, "  {}", name_text(name));
+            }
             Ok(Output {
                 plain: None,
-                text: format!("Added peer {}", peer.peer),
+                text,
                 value,
             })
         }
         PeerCommand::List => {
             let value = session.call(Request::PeerList)?;
-            let peers: Vec<api::Peer> = list(&value, "peers")?;
+            let peers: Vec<api::NamedPeer> = list(&value, "peers")?;
             Ok(Output::listing(
                 value,
                 &peers,
-                |p| {
+                |named| {
+                    let p = &named.peer;
+                    let name = named.name.as_ref();
                     vec![
                         p.peer.clone(),
                         yes(p.connected).to_owned(),
                         optional(p.addr.as_deref()),
                         p.state.as_ref().map_or_default(api::name),
+                        optional(name.map(|name| name.identity.as_str())),
+                        name.map_or_else(|| "-".to_owned(), |name| field(&name.name)),
+                        name.map_or_else(|| "-".to_owned(), |name| api::name(&name.name_source)),
                     ]
                 },
-                |p| {
+                |named| {
+                    let p = &named.peer;
                     let mut line = format!("{}  {}", p.peer, state_text(p));
                     if let Some(group) = &p.key_exchange {
                         let _ = write!(line, " ({})", label(group));
@@ -51,6 +63,9 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                         );
                     } else if let Some(sync) = p.observed_sync {
                         let _ = write!(line, "  sync {sync} observed  release unreported");
+                    }
+                    if let Some(name) = &named.name {
+                        let _ = write!(line, "  {}", name_text(name));
                     }
                     for notice in &p.version_notices {
                         let _ = write!(
@@ -126,6 +141,21 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
             })
         }
     }
+}
+
+/// A name shown for a peer, beside the identity it belongs to and where it
+/// comes from: `Ada (card of 0001:0123abcd)`.
+fn name_text(name: &api::PeerName) -> String {
+    let source = match name.name_source {
+        api::NameSource::Card => "card of",
+        api::NameSource::Advertised => "advertised by",
+        api::NameSource::Token => "in a token of",
+    };
+    format!(
+        "{} ({source} {})",
+        printable(&name.name),
+        short(&name.identity)
+    )
 }
 
 /// The state of a peer in words, with when it began.

@@ -24,8 +24,22 @@ pub struct Status {
     /// delegation.
     pub kind: Option<String>,
     /// Contact token: what to give someone who is to admit this identity
-    /// or message it directly.
+    /// or message it directly. Of version 2, carrying the advertised name,
+    /// when `name` is set.
     pub contact: String,
+    /// The identity's advertised name: the display name of its profile
+    /// card. Absent without one, for a sub-identity, and from daemons that
+    /// predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Where `name` comes from: `card` for the profile card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_source: Option<NameSource>,
+    /// The contact token of version 1, without the name, for recipients on
+    /// builds before advertised names. Present when `contact` carries a
+    /// name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed_contact: Option<String>,
     /// Address token: what to give a peer that is to connect here.
     pub addr: String,
     /// Relays the endpoint listens on.
@@ -196,6 +210,50 @@ pub struct Peer {
     /// Why the last attempt to connect failed, in the transport's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
+}
+
+/// Where a shown name comes from. Every name is a claim, shown beside the
+/// key that signed it and never used as an address.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NameSource {
+    /// The display name of a card in a channel this daemon's identity
+    /// shares with the named identity, or of the daemon's own profile
+    /// card.
+    Card,
+    /// A signed name that the endpoint advertised in the name
+    /// advertisement frame. Unverified.
+    Advertised,
+    /// A signed name carried in a contact token or an invitation.
+    /// Unverified.
+    Token,
+}
+
+/// A name shown for a peer: the identity it belongs to, the name, and
+/// where it comes from.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PeerName {
+    /// The identity the name belongs to, which signed it or authored the
+    /// card.
+    pub identity: String,
+    /// The name. Text written by another participant: escape it before
+    /// display.
+    pub name: String,
+    /// Where the name comes from: `card` or `advertised`.
+    pub name_source: NameSource,
+}
+
+/// A peer entry of `peer_list` and `peer_add`: a [`Peer`] and the name
+/// shown for it, if any. A card in a shared channel takes precedence over
+/// an advertised name.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct NamedPeer {
+    /// The peer.
+    #[serde(flatten)]
+    pub peer: Peer,
+    /// The name shown for it. Absent from daemons that predate it.
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<PeerName>,
 }
 
 /// How a peer stands, from what a daemon saw of it.

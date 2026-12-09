@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::{Passphrases, Session};
 use crate::args::{DaemonCommand, DaemonRunArgs};
-use crate::output::{CommandOutput, Failure, Output, failure, label, typed, utc};
+use crate::output::{CommandOutput, Failure, Output, failure, label, printable, typed, utc};
 
 /// Exit status of a service daemon that accepted a replaced program file
 /// (`EX_TEMPFAIL`): launchd starts the program file again.
@@ -124,8 +124,12 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
             Ok(Output {
                 plain: None,
                 text: format!(
-                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}\nBuild:     {build}{restart}{}{notices}",
+                    "Identity:  {}{}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}\nBuild:     {build}{restart}{}{notices}",
                     status.identity,
+                    status
+                        .name
+                        .as_deref()
+                        .map_or_else(String::new, |name| format!("  {}", printable(name))),
                     status.contact,
                     status.endpoint,
                     status.addr,
@@ -190,13 +194,17 @@ fn run_daemon(
     let loopback = args.loopback;
     let require_hybrid = args.transport.require_hybrid;
     let require_peer_auth = args.require_peer_auth;
-    let settings::Daemon {
-        version: _,
-        relays,
-        direct,
-        share_known_peers,
-        discover_lan,
-        dns_discovery,
+    let settings::DaemonFile {
+        network:
+            settings::Daemon {
+                version: _,
+                relays,
+                direct,
+                share_known_peers,
+                discover_lan,
+                dns_discovery,
+            },
+        advertise_name,
     } = daemon_settings(paths, args)?;
     let options = Options {
         paths: paths.clone(),
@@ -209,6 +217,8 @@ fn run_daemon(
         dns_discovery,
         passphrase,
         loopback,
+        advertise_name,
+        program_check: program,
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -216,13 +226,9 @@ fn run_daemon(
         .map_err(|e| failure("daemon_failed", e.to_string()))?;
     let dir = paths.dir.display().to_string();
     let ended = runtime
-        .block_on(airc_daemon::run_with_program_check(
-            options,
-            program,
-            || {
-                eprintln!("airc: daemon running for {dir}");
-            },
-        ))
+        .block_on(airc_daemon::run(options, || {
+            eprintln!("airc: daemon running for {dir}");
+        }))
         .map_err(|e| failure(e.code(), e.to_string()))?;
     match ended {
         Ended::Stopped => Ok(CommandOutput::Buffered(Output {
@@ -279,10 +285,10 @@ fn test_times(mut check: ProgramCheck) -> ProgramCheck {
 
 /// The settings of `daemon.yaml` with each option given taking the place
 /// of its setting.
-fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemon, Failure> {
-    let mut settings = settings::Daemon::open(paths).map_err(settings_failure)?;
-    args.apply(&mut settings);
-    settings.check().map_err(|reason| {
+fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::DaemonFile, Failure> {
+    let mut file = settings::DaemonFile::open(paths).map_err(settings_failure)?;
+    args.apply(&mut file);
+    file.network.check().map_err(|reason| {
         failure(
             "invalid_settings",
             format!(
@@ -291,8 +297,8 @@ fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemo
             ),
         )
     })?;
-    super::warn_unusual_relays(&settings);
-    Ok(settings)
+    super::warn_unusual_relays(&file.network);
+    Ok(file)
 }
 
 fn settings_failure(error: state::Error) -> Failure {

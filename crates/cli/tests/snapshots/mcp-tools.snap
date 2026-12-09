@@ -10,7 +10,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "This identity, its owner and kind, and its contact and address tokens. For a helper, includes its group, issuer, and expiry.",
+      "description": "This identity, its owner and kind, its advertised name, and its contact and address tokens. For a helper, includes its group, issuer, and expiry.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},

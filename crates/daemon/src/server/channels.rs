@@ -188,18 +188,27 @@ impl Shared {
                 uses,
             });
         })?;
+        let token = text::Invite {
+            channel: id.clone(),
+            inviter: me.clone(),
+            addr,
+            secret,
+            expires_ms,
+            peer_auth: Some(self.transport.peer_auth_key()),
+            name: core.token_name(me, &self.main),
+        };
+        let unnamed_invite = token.name.is_some().then(|| {
+            text::invite(&text::Invite {
+                name: None,
+                ..token.clone()
+            })
+        });
         result(api::Invite {
-            invite: text::invite(&text::Invite {
-                channel: id.clone(),
-                inviter: me.clone(),
-                addr,
-                secret,
-                expires_ms,
-                peer_auth: Some(self.transport.peer_auth_key()),
-            }),
+            invite: text::invite(&token),
             channel: text::channel(&id),
             expires_ms,
             uses,
+            unnamed_invite,
         })
     }
 

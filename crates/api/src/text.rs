@@ -4,37 +4,18 @@
 //! encoding of the value. An identity alone is printed as `<suite>:<hex>`.
 
 use airc_crypto::suites::Hybrid;
-use airc_crypto::{Digest, KemPublicKey, PublicKey, Suite, SuiteId};
+use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry, Suite, SuiteId};
 use airc_net::PeerAddr;
 use airc_net::PeerId;
 use airc_proto::owner::OwnerId;
 use airc_proto::{
-    ChannelId, Delegation, IdemKey, MsgId, QuorumProposal, QuorumStatement, Signed, decode_strict,
-    encode,
+    ChannelId, Delegation, IdemKey, MsgId, QuorumProposal, QuorumStatement, Signed, SignedName,
+    decode_strict, encode,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// Whether a display would act on the character in text written by another
-/// participant instead of showing it: control characters, line and
-/// paragraph separators, characters that change the direction of text, and
-/// invisible characters that hide or join others (soft hyphen, zero-width
-/// space, word joiner and the invisible operators, byte order mark). Every
-/// client replaces these before showing peer text.
-pub fn acts(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{00ad}'
-                | '\u{061c}'
-                | '\u{200b}'
-                | '\u{200e}'
-                | '\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{feff}'
-        )
-}
+pub use airc_proto::text::acts;
 
 /// Lowercase hexadecimal.
 #[allow(clippy::disallowed_methods, reason = "the one hexadecimal encoder")]
@@ -92,21 +73,66 @@ pub struct Contact {
     /// Delegation chain, root first. Empty for an identity that is its own
     /// owner. Not verified by parsing.
     pub chain: Vec<Signed<Delegation>>,
+    /// The identity's advertised name, from a token of version 2. Parsing
+    /// verifies its signature by the identity; the name remains a claim.
+    pub name: Option<SignedName>,
 }
 
-/// A contact token.
+/// Version of contact tokens that carry the identity's advertised name. A
+/// token of version 1 ends after the delegation chain.
+pub const CONTACT_VERSION: u8 = 2;
+
+/// A contact token of version 1, without a name.
 pub fn contact(identity: &PublicKey, kem: &KemPublicKey, chain: &[Signed<Delegation>]) -> String {
-    token("contact", &(identity, kem, chain))
+    token(CONTACT, &(identity, kem, chain))
 }
 
-/// Parses [`contact`].
+/// A contact token: of version 2 when `name` is given, which appends the
+/// version byte `02` and the name to the fields of version 1. Builds that
+/// read only version 1 refuse it.
+pub fn named_contact(
+    identity: &PublicKey,
+    kem: &KemPublicKey,
+    chain: &[Signed<Delegation>],
+    name: Option<&SignedName>,
+) -> String {
+    match name {
+        None => contact(identity, kem, chain),
+        Some(name) => token(CONTACT, &((identity, kem, chain), CONTACT_VERSION, name)),
+    }
+}
+
+/// The prefix of a contact token.
+const CONTACT: &str = "contact";
+
+/// The fields of a contact token of version 1.
+type ContactV1 = (PublicKey, KemPublicKey, Vec<Signed<Delegation>>);
+
+/// Parses [`named_contact`], of version 1 or 2. Version 1 is a strict
+/// prefix of version 2, so a token parses as one version only. A name that
+/// another identity signed, or whose signature does not verify, is refused.
 pub fn parse_contact(text: &str) -> Option<Contact> {
-    let (identity, kem, chain) = parse("contact", text)?;
+    let ((identity, kem, chain), name) = match parse::<(ContactV1, u8, SignedName)>(CONTACT, text) {
+        Some((v1, CONTACT_VERSION, name)) => (v1, Some(name)),
+        Some(_) => return None,
+        None => (parse::<ContactV1>(CONTACT, text)?, None),
+    };
+    if let Some(name) = &name
+        && !verified_name(name, &identity)
+    {
+        return None;
+    }
     Some(Contact {
         identity,
         kem,
         chain,
+        name,
     })
+}
+
+/// Whether `name` is signed by `identity`, without an endpoint key.
+fn verified_name(name: &SignedName, identity: &PublicKey) -> bool {
+    name.identity == *identity && name.verify(None, &Registry::default()).is_ok()
 }
 
 /// A delegation chain, root first.
@@ -246,15 +272,25 @@ pub struct Invite {
     /// The peer authentication key of the inviter's endpoint, which the
     /// invitee pins for it. Absent from tokens of version 1.
     pub peer_auth: Option<PublicKey>,
+    /// The inviter's advertised name, from a token of version 3. Parsing
+    /// verifies its signature by the inviter; the name remains a claim.
+    pub name: Option<SignedName>,
 }
 
 /// Version of invitation tokens that carry the inviter's peer
 /// authentication key. A token of version 1 ends after `expires_ms`.
 pub const INVITE_VERSION: u8 = 2;
 
+/// Version of invitation tokens that also carry the inviter's advertised
+/// name.
+pub const NAMED_INVITE_VERSION: u8 = 3;
+
 /// An invitation. Whoever holds the token can use it. The token is of
-/// version 2 when it carries a peer authentication key; builds that read
-/// only version 1 refuse it.
+/// version 2 when it carries a peer authentication key, and of version 3
+/// when it also carries a name: the version byte `03`, the key, and the
+/// name follow the fields of version 1. A name without a peer
+/// authentication key is left out. Builds that read only earlier versions
+/// refuse a later one.
 pub fn invite(invite: &Invite) -> String {
     let v1 = (
         &invite.channel,
@@ -263,9 +299,10 @@ pub fn invite(invite: &Invite) -> String {
         invite.secret,
         invite.expires_ms,
     );
-    match &invite.peer_auth {
-        None => token(INVITE, &v1),
-        Some(key) => token(INVITE, &(v1, INVITE_VERSION, key)),
+    match (&invite.peer_auth, &invite.name) {
+        (None, _) => token(INVITE, &v1),
+        (Some(key), None) => token(INVITE, &(v1, INVITE_VERSION, key)),
+        (Some(key), Some(name)) => token(INVITE, &(v1, NAMED_INVITE_VERSION, key, name)),
     }
 }
 
@@ -282,15 +319,30 @@ const INVITE: &str = "invite";
 /// The fields of an invitation token of version 1.
 type InviteV1 = (ChannelId, PublicKey, AddrWire, [u8; 16], u64);
 
-/// Parses [`invite`], of version 1 or 2. Version 1 is a strict prefix of
-/// version 2, so a token parses as one version only.
+/// Parses [`invite`], of version 1, 2, or 3. Each version decodes as that
+/// version only. A name that another identity than the inviter signed, or
+/// whose signature does not verify, is refused.
 pub fn parse_invite(text: &str) -> Option<Invite> {
-    let ((channel, inviter, addr, secret, expires_ms), peer_auth) =
-        match parse::<(InviteV1, u8, PublicKey)>(INVITE, text) {
-            Some((v1, INVITE_VERSION, key)) => (v1, Some(parse_peer_auth_key(&key.to_string())?)),
-            Some(_) => return None,
-            None => (parse::<InviteV1>(INVITE, text)?, None),
-        };
+    let (v1, peer_auth, name) = if let Some((v1, version, key, name)) =
+        parse::<(InviteV1, u8, PublicKey, SignedName)>(INVITE, text)
+    {
+        if version != NAMED_INVITE_VERSION || !verified_name(&name, &v1.1) {
+            return None;
+        }
+        (v1, Some(key), Some(name))
+    } else if let Some((v1, version, key)) = parse::<(InviteV1, u8, PublicKey)>(INVITE, text) {
+        if version != INVITE_VERSION {
+            return None;
+        }
+        (v1, Some(key), None)
+    } else {
+        (parse::<InviteV1>(INVITE, text)?, None, None)
+    };
+    let (channel, inviter, addr, secret, expires_ms) = v1;
+    let peer_auth = match peer_auth {
+        Some(key) => Some(parse_peer_auth_key(&key.to_string())?),
+        None => None,
+    };
     Some(Invite {
         channel,
         inviter,
@@ -298,6 +350,7 @@ pub fn parse_invite(text: &str) -> Option<Invite> {
         secret,
         expires_ms,
         peer_auth,
+        name,
     })
 }
 
@@ -383,19 +436,6 @@ pub fn ago(ms: u64, now: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn invisible_and_direction_characters_act_and_letters_do_not() {
-        for c in [
-            '\u{0}', '\u{1b}', '\n', '\u{00ad}', '\u{061c}', '\u{200b}', '\u{200e}', '\u{2028}',
-            '\u{202e}', '\u{2060}', '\u{2066}', '\u{2069}', '\u{206f}', '\u{feff}',
-        ] {
-            assert!(super::acts(c), "{c:?}");
-        }
-        for c in ['a', ' ', 'é', '\u{200d}', '\u{fe0f}', '😀'] {
-            assert!(!super::acts(c), "{c:?}");
-        }
-    }
-
     use super::*;
 
     fn addr() -> PeerAddr {
@@ -494,6 +534,7 @@ mod tests {
             secret: [9; 16],
             expires_ms: 1_700_000_000_000,
             peer_auth: None,
+            name: None,
         };
         let direct: Vec<String> = invite.addr.direct.iter().map(ToString::to_string).collect();
         let owned = (
@@ -549,6 +590,131 @@ mod tests {
         let classic = PublicKey::new(SuiteId(1), vec![5; 32]);
         assert_eq!(
             parse_invite(&token(INVITE, &(&owned_again, INVITE_VERSION, &classic))),
+            None
+        );
+    }
+
+    fn signed_name(secret: &airc_crypto::SecretKey, identity: &PublicKey) -> SignedName {
+        SignedName::sign(secret, identity, "Ada", 4, None, &Registry::default()).unwrap()
+    }
+
+    #[test]
+    fn a_contact_token_of_version_1_parses_unchanged_and_version_2_round_trips() {
+        use airc_crypto::suites::Classic;
+        let mut entropy = airc_crypto::OsEntropy;
+        let (secret, identity) = Classic.sig_keygen(&mut entropy).unwrap();
+        let (_, kem) = Classic.kem_keygen(&mut entropy).unwrap();
+
+        let v1 = contact(&identity, &kem, &[]);
+        assert_eq!(
+            v1,
+            token(
+                CONTACT,
+                &(&identity, &kem, Vec::<Signed<Delegation>>::new())
+            )
+        );
+        assert_eq!(named_contact(&identity, &kem, &[], None), v1);
+        let parsed = parse_contact(&v1).unwrap();
+        assert_eq!(
+            (&parsed.identity, &parsed.kem, parsed.name),
+            (&identity, &kem, None)
+        );
+
+        let name = signed_name(&secret, &identity);
+        let v2 = named_contact(&identity, &kem, &[], Some(&name));
+        let chain: &[Signed<Delegation>] = &[];
+        assert_eq!(
+            v2,
+            token(CONTACT, &((&identity, &kem, chain), CONTACT_VERSION, &name))
+        );
+        assert!(is_token(&v2));
+        assert_eq!(parse_contact(&v2).unwrap().name, Some(name.clone()));
+
+        // A name with a broken signature, signed by another identity, or a
+        // token of another version is refused.
+        let broken = SignedName {
+            name: "Eve".into(),
+            ..name.clone()
+        };
+        assert_eq!(
+            parse_contact(&named_contact(&identity, &kem, &[], Some(&broken))),
+            None
+        );
+        let (other_secret, other) = Classic.sig_keygen(&mut entropy).unwrap();
+        let foreign = signed_name(&other_secret, &other);
+        assert_eq!(
+            parse_contact(&named_contact(&identity, &kem, &[], Some(&foreign))),
+            None
+        );
+        assert_eq!(
+            parse_contact(&token(CONTACT, &((&identity, &kem, chain), 3u8, &name))),
+            None
+        );
+    }
+
+    #[test]
+    fn an_invitation_of_version_3_carries_the_inviter_s_name() {
+        use airc_crypto::suites::Classic;
+        let mut entropy = airc_crypto::OsEntropy;
+        let (secret, inviter) = Classic.sig_keygen(&mut entropy).unwrap();
+        let (_, key) = Hybrid.sig_keygen(&mut entropy).unwrap();
+        let name = signed_name(&secret, &inviter);
+        let unnamed = Invite {
+            channel: ChannelId::Group(Digest::new(SuiteId(1), vec![3; 32])),
+            inviter,
+            addr: addr(),
+            secret: [9; 16],
+            expires_ms: 1_700_000_000_000,
+            peer_auth: Some(key.clone()),
+            name: None,
+        };
+        let named = Invite {
+            name: Some(name.clone()),
+            ..unnamed.clone()
+        };
+        let v2 = invite(&unnamed);
+        let v3 = invite(&named);
+        let v1 = (
+            &named.channel,
+            &named.inviter,
+            addr_wire(&named.addr),
+            named.secret,
+            named.expires_ms,
+        );
+        assert_eq!(v3, token(INVITE, &(&v1, NAMED_INVITE_VERSION, &key, &name)));
+        assert_eq!(parse_invite(&v3), Some(named.clone()));
+        assert_eq!(parse_invite(&v2), Some(unnamed));
+        // Without the name, the token is the version 2 token.
+        let mut dropped = parse_invite(&v3).unwrap();
+        dropped.name = None;
+        assert_eq!(invite(&dropped), v2);
+        // A name needs a peer authentication key to be written.
+        assert_eq!(
+            parse_invite(&invite(&Invite {
+                peer_auth: None,
+                ..named.clone()
+            }))
+            .unwrap()
+            .name,
+            None
+        );
+
+        let broken = SignedName {
+            revision: 5,
+            ..name.clone()
+        };
+        assert_eq!(
+            parse_invite(&token(INVITE, &(&v1, NAMED_INVITE_VERSION, &key, &broken))),
+            None
+        );
+        assert_eq!(
+            parse_invite(&token(INVITE, &(&v1, INVITE_VERSION, &key, &name))),
+            None
+        );
+        let (other_secret, other) = Classic.sig_keygen(&mut entropy).unwrap();
+        let foreign = signed_name(&other_secret, &other);
+        assert_eq!(
+            parse_invite(&token(INVITE, &(&v1, NAMED_INVITE_VERSION, &key, &foreign))),
             None
         );
     }

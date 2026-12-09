@@ -1,12 +1,13 @@
 //! Channel lifecycle, membership, and retention commands.
 
 use airc_api::api::{self, Request};
+use airc_api::text;
 use serde_json::Value;
 
 use super::Session;
 use crate::args::{ChannelCommand, HistoryCommand};
 use crate::output::{
-    Failure, Output, label, list, optional, records, short, typed, utc, written, yes,
+    Failure, Output, label, list, optional, printable, records, short, typed, utc, written, yes,
 };
 
 pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Output, Failure> {
@@ -130,11 +131,24 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
             })
         }
         ChannelCommand::Join { channel } => {
+            let inviter = text::parse_invite(&channel)
+                .and_then(|invite| invite.name)
+                .map(|name| {
+                    format!(
+                        ", invited by {} (in a token of {})",
+                        printable(&name.name),
+                        short(&text::identity(&name.identity))
+                    )
+                });
             let value = session.call(Request::ChannelJoin { channel })?;
             let channel: api::Channel = typed(&value)?;
             Ok(Output {
                 plain: Some(channel.channel.clone()),
-                text: format!("Tracking channel {}", channel.channel),
+                text: format!(
+                    "Tracking channel {}{}",
+                    channel.channel,
+                    inviter.unwrap_or_default()
+                ),
                 value,
             })
         }
@@ -174,15 +188,23 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
             history,
             ttl,
             uses,
+            no_name,
         } => {
-            let value = session.call(Request::ChannelInvite {
+            let mut value = session.call(Request::ChannelInvite {
                 channel,
                 role: role.into(),
                 history: history.into(),
                 ttl_ms: ttl.saturating_mul(1000),
                 uses,
             })?;
-            let invite: api::Invite = typed(&value)?;
+            let mut invite: api::Invite = typed(&value)?;
+            if no_name && let Some(unnamed) = invite.unnamed_invite.take() {
+                invite.invite = unnamed;
+                value["invite"] = invite.invite.clone().into();
+                if let Some(object) = value.as_object_mut() {
+                    object.remove("unnamed_invite");
+                }
+            }
             Ok(Output {
                 plain: None,
                 text: invite.invite,
