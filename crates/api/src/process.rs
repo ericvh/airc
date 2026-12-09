@@ -10,8 +10,13 @@ use std::time::{Duration, Instant};
 /// Pause between checks of whether the child ended.
 const POLL: Duration = Duration::from_millis(20);
 
+/// How long the pipes are still read after the child ended, when its limit
+/// has passed or is about to: the child's last output may still be in them.
+const DRAIN: Duration = Duration::from_millis(100);
+
 /// The bytes read from one pipe, shared with the thread that reads it.
-type Collected = Arc<Mutex<Vec<u8>>>;
+/// `None` once taken: a thread still reading then discards what it reads.
+type Collected = Arc<Mutex<Option<Vec<u8>>>>;
 
 /// Reads at most `max_bytes` of `pipe` on a new thread into the returned
 /// buffer, and sends on `done` once the pipe ends or fails.
@@ -20,7 +25,7 @@ fn spawn_reader(
     max_bytes: u64,
     done: mpsc::Sender<()>,
 ) -> Collected {
-    let bytes = Collected::default();
+    let bytes = Collected::new(Mutex::new(Some(Vec::new())));
     let filled = Arc::clone(&bytes);
     std::thread::spawn(move || {
         if let Some(pipe) = pipe {
@@ -29,10 +34,17 @@ fn spawn_reader(
             loop {
                 match pipe.read(&mut chunk) {
                     Ok(0) => break,
-                    Ok(read) => filled
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .extend_from_slice(&chunk[..read]),
+                    Ok(read) => {
+                        // Read on after the result was taken, so that a
+                        // process holding the pipe does not block on it.
+                        if let Some(bytes) = filled
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .as_mut()
+                        {
+                            bytes.extend_from_slice(&chunk[..read]);
+                        }
+                    }
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                     Err(_) => break,
                 }
@@ -43,6 +55,15 @@ fn spawn_reader(
     bytes
 }
 
+/// The bytes read so far. Later reads are discarded.
+fn take(bytes: &Collected) -> Vec<u8> {
+    bytes
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .unwrap_or_default()
+}
+
 /// Waits for `child`, whose standard output and error are piped, and
 /// collects at most `max_bytes` of each. The pipes are read beside the
 /// wait, so a full pipe cannot stall it. With a `limit`, kills the child
@@ -50,8 +71,9 @@ fn spawn_reader(
 /// time counts as none.
 ///
 /// A process the child started may keep the pipes open after the child
-/// ended. The reading then stops at the limit, and the output is what was
-/// read by then.
+/// ended. The reading then stops at the limit, or 100 ms after the child
+/// ended if that is later, and the output is what was read by then. Without
+/// a limit it waits until the pipes close, which can be never.
 pub fn collect_within(
     mut child: Child,
     limit: Option<Duration>,
@@ -72,7 +94,12 @@ pub fn collect_within(
         }
         std::thread::sleep(POLL);
     };
-    // Both readers end, or the deadline passes.
+    // Both readers end, or the deadline passes. The readers have at least
+    // `DRAIN` after the child ended to read what it wrote last.
+    let deadline = deadline.map(|deadline| {
+        let drained = Instant::now().checked_add(DRAIN).unwrap_or(deadline);
+        deadline.max(drained)
+    });
     for _ in 0..2 {
         let received = match deadline {
             Some(deadline) => {
@@ -84,19 +111,22 @@ pub fn collect_within(
             break;
         }
     }
-    let take = |bytes: Collected| {
-        std::mem::take(&mut *bytes.lock().unwrap_or_else(PoisonError::into_inner))
-    };
     Ok(Some(Output {
         status,
-        stdout: take(stdout),
-        stderr: take(stderr),
+        stdout: take(&stdout),
+        stderr: take(&stderr),
     }))
 }
 
 /// Runs `command` without input, with its output collected, and kills it
 /// after `limit` if one is given. The error is a phrase that follows the
 /// program's name.
+///
+/// Without a limit the call returns only once the pipes close. A process
+/// the command started and left running with the pipes, such as a helper
+/// of a credential store, then holds it for as long as that process runs,
+/// possibly forever. That is the cost of not killing a command that waits
+/// on a credential prompt.
 pub fn output_within(command: &mut Command, limit: Option<Duration>) -> Result<Output, String> {
     let child = command
         .stdin(Stdio::null())
@@ -138,5 +168,63 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(output.status.success());
         assert_eq!(output.stdout, b"x\n");
+    }
+
+    #[test]
+    fn output_of_a_child_that_ended_after_the_limit_is_read_in_full() {
+        // The output fits in the pipe, so the child ends before it is read.
+        let child = Command::new("/bin/sh")
+            .args(["-c", "head -c 60000 /dev/zero"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let output = collect_within(child, Some(Duration::ZERO), u64::MAX)
+            .unwrap()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout.len(), 60000);
+    }
+
+    /// A pipe that yields a byte every millisecond until `stop` is set.
+    struct Endless {
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        reads: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Read for Endless {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            use std::sync::atomic::Ordering;
+            if self.stop.load(Ordering::SeqCst) {
+                return Ok(0);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            buf[0] = b'y';
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn a_reader_left_running_discards_what_it_reads_after_the_result_is_taken() {
+        use std::sync::atomic::Ordering;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (done, finished) = mpsc::channel();
+        let pipe = Endless {
+            stop: Arc::clone(&stop),
+            reads: Arc::clone(&reads),
+        };
+        let bytes = spawn_reader(Some(pipe), u64::MAX, done);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!take(&bytes).is_empty());
+        let before = reads.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(reads.load(Ordering::SeqCst) > before, "the reader reads on");
+        assert!(bytes.lock().unwrap().is_none(), "and keeps nothing");
+        stop.store(true, Ordering::SeqCst);
+        finished.recv_timeout(Duration::from_secs(5)).unwrap();
     }
 }

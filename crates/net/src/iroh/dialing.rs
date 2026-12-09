@@ -9,6 +9,9 @@ use tokio::sync::watch;
 
 use super::{ALPN, ALPN_V1, CONNECT_TIMEOUT, Error, Shared};
 
+/// The result of a dial: `None` until it ends.
+type Outcome = watch::Receiver<Option<Result<Connection, Error>>>;
+
 impl Shared {
     /// The connection held for `remote`, else the result of a dial to its
     /// route or, without one, to its endpoint ID alone.
@@ -26,8 +29,10 @@ impl Shared {
     }
 
     /// The connection held for `addr`'s endpoint, else the result of a
-    /// dial. Concurrent callers share one dial, so they take one place of
-    /// [`crate::Limits::max_connections_per_peer`].
+    /// dial. Concurrent callers with the same address share one dial, so
+    /// they take one place of [`crate::Limits::max_connections_per_peer`].
+    /// A caller with another address, such as a corrected route, starts its
+    /// own dial and does not wait for the one in progress.
     pub(super) async fn dial(self: &Arc<Self>, addr: EndpointAddr) -> Result<Connection, Error> {
         let remote = addr.id;
         let mut result = {
@@ -38,29 +43,45 @@ impl Shared {
                 return Ok(held.connection.clone());
             }
             match dialing.get(&remote) {
-                Some(result) => result.clone(),
-                None => {
+                Some(dial) if dial.addr == addr => dial.result.clone(),
+                _ => {
                     let (send, result) = watch::channel(None);
-                    dialing.insert(remote, result.clone());
+                    dialing.insert(
+                        remote,
+                        Dial {
+                            addr: addr.clone(),
+                            result: result.clone(),
+                        },
+                    );
+                    // Built before the task starts: a task dropped before
+                    // its first poll still removes the entry.
+                    let entry = Dialing {
+                        shared: Arc::clone(self),
+                        result: result.clone(),
+                        remote,
+                    };
                     // Admission runs in its own task: a caller that stops
                     // waiting leaves it to end, so the connection is either
-                    // served or released and closed.
+                    // served or released and closed. It runs in a task of
+                    // its own so that a panic is recorded as a failure.
                     let shared = Arc::clone(self);
                     tokio::spawn(async move {
-                        let dial = Dialing {
-                            shared: Arc::clone(&shared),
-                            remote,
-                        };
-                        let connected = async {
-                            let connection = shared.connect(addr).await?;
-                            shared.adopt(connection.clone(), true).await?;
-                            Ok(connection)
-                        }
-                        .await;
+                        let entry = entry;
+                        let admission = tokio::spawn({
+                            let shared = Arc::clone(&shared);
+                            async move {
+                                let connection = shared.connect(addr).await?;
+                                shared.adopt(connection.clone(), true).await?;
+                                Ok(connection)
+                            }
+                        });
+                        let connected = admission
+                            .await
+                            .unwrap_or_else(|error| Err(Error::Connect(error.to_string())));
                         if let Err(error) = &connected {
                             shared.failed(remote, error);
                         }
-                        drop(dial);
+                        drop(entry);
                         send.send_replace(Some(connected));
                     });
                     result
@@ -72,6 +93,12 @@ impl Shared {
             Ok(Some(connected)) => connected.clone(),
             _ => Err(Error::Connect("the dial ended without a result".to_owned())),
         }
+    }
+
+    /// Whether a dial to `remote` is in progress. Tests only.
+    #[cfg(feature = "test-utils")]
+    pub(super) fn is_dialing(&self, remote: &EndpointId) -> bool {
+        self.dialing.lock().expect("lock").contains_key(remote)
     }
 
     /// Opens a QUIC connection offering `airc/2` and `airc/1`, within
@@ -102,22 +129,28 @@ impl Shared {
     }
 }
 
-/// The result of a dial in progress: `None` until it ends.
-pub(super) type Dial = watch::Receiver<Option<Result<Connection, Error>>>;
+/// A dial in progress: the address it uses and its result.
+pub(super) struct Dial {
+    addr: EndpointAddr,
+    result: Outcome,
+}
 
 /// A dial's entry in [`Shared::dialing`], removed when the dial ends or its
-/// task stops.
+/// task stops, unless a dial to another address has replaced it.
 struct Dialing {
     shared: Arc<Shared>,
+    result: Outcome,
     remote: EndpointId,
 }
 
 impl Drop for Dialing {
     fn drop(&mut self) {
-        self.shared
-            .dialing
-            .lock()
-            .expect("lock")
-            .remove(&self.remote);
+        let mut dialing = self.shared.dialing.lock().expect("lock");
+        if dialing
+            .get(&self.remote)
+            .is_some_and(|dial| dial.result.same_channel(&self.result))
+        {
+            dialing.remove(&self.remote);
+        }
     }
 }

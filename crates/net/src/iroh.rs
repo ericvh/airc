@@ -192,8 +192,8 @@ struct Shared {
     /// One admitted connection per peer, used for sending. Datagrams are
     /// received on every connection, including ones not listed here.
     connections: Mutex<HashMap<EndpointId, Arc<Admitted>>>,
-    /// Dials in progress, by peer. Locked before `connections` when both
-    /// are held.
+    /// The latest dial in progress to each peer. Locked before
+    /// `connections` when both are held.
     dialing: Mutex<HashMap<EndpointId, Dial>>,
     /// Addresses given by the application.
     addresses: Mutex<AddressBook>,
@@ -690,6 +690,12 @@ impl Transport {
     /// Whether this endpoint was explicitly added by address.
     pub fn has_address(&self, peer: &PeerId) -> bool {
         endpoint_id(peer).is_ok_and(|id| self.shared.addresses.lock().expect("lock").contains(&id))
+    }
+
+    /// Whether a dial to `peer` is in progress. For tests only.
+    #[cfg(feature = "test-utils")]
+    pub fn is_dialing(&self, peer: &PeerId) -> bool {
+        endpoint_id(peer).is_ok_and(|id| self.shared.is_dialing(&id))
     }
 
     /// Endpoints with an open connection.
