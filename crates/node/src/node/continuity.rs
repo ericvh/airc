@@ -5,10 +5,8 @@
 use airc_crypto::PublicKey;
 use airc_proto::{Body, ChannelId, MsgId};
 
-use super::authoring::derived_idem;
+use super::authoring::{RESEND_CONTEXT, derived_idem};
 use super::{Item, Node};
-
-const RESEND_CONTEXT: &[u8] = b"airc pending resend v1";
 
 impl Node {
     /// The chat entries of `me` that `source` holds outside an applied
@@ -37,20 +35,7 @@ impl Node {
                 continue;
             };
             let envelope = entry.envelope.clone();
-            let arrived_ms = entry.arrived_ms;
-            let (owner, kind) = replica.principal(&id).unwrap_or_else(|| (me.clone(), None));
-            items.push(Item {
-                position: 0,
-                hops: envelope.hops,
-                id,
-                envelope,
-                arrived_ms,
-                body,
-                owner,
-                kind,
-                addressed: false,
-                revision: crate::Revision::default(),
-            });
+            items.push(replica.item(id, envelope, body, false));
         }
         Ok(items)
     }

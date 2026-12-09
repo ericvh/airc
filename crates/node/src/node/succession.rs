@@ -15,7 +15,7 @@ use airc_proto::migration::{
 use airc_proto::{ChannelId, IdemKey};
 use serde::{Deserialize, Serialize};
 
-use super::authoring::derived_idem;
+use super::authoring::{SUCCESSOR_GRANT_DOMAIN, derived_idem};
 use super::{ChannelTerms, MemberAdmission, Node, Stored};
 use crate::channel::MigrationStage;
 
@@ -401,11 +401,7 @@ impl Node {
         derived_idem(
             &self.registry,
             migration.0.suite,
-            &[
-                b"airc/successor-grant/v1",
-                &migration.0.bytes,
-                &identity.bytes,
-            ],
+            &[SUCCESSOR_GRANT_DOMAIN, &migration.0.bytes, &identity.bytes],
         )
     }
 

@@ -3,7 +3,7 @@
 use airc_crypto::PublicKey;
 use airc_proto::{AclOp, Body, ChannelId, IdemKey, MsgId, QuorumKind, Rotation, Signed};
 
-use super::authoring::derived_idem;
+use super::authoring::{ROTATION_HISTORY_DOMAIN, derived_idem};
 use super::epochs::KEYS_PER_ENTRY;
 use super::{DraftKind, Error, KeyUpdateKind, Node, Recipient, Reject, recipients_of};
 
@@ -122,7 +122,7 @@ impl Node {
             let retry = derived_idem(
                 &self.registry,
                 channel.suite(),
-                &[b"airc/rotation-history-retry/v1".as_slice(), &material],
+                &[ROTATION_HISTORY_DOMAIN, &material],
             )?;
             if self.existing(me, channel, Some(retry))?.is_some() {
                 continue;

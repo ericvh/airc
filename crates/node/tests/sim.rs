@@ -20,6 +20,10 @@ use airc_proto::{
     Wire, Wrap,
 };
 
+mod common;
+
+use common::{Identity, chat_texts};
+
 #[path = "sim/attachments.rs"]
 mod attachments;
 #[path = "sim/benchmark.rs"]
@@ -119,21 +123,10 @@ impl World {
     /// Adds a node named `device` holding the identity derived from `name`.
     fn add_device(&mut self, device: &str, name: &str) -> (PeerId, PublicKey) {
         let peer = PeerId(device.as_bytes().to_vec());
-        let suite = self.registry.get(self.suite).unwrap();
-        let (secret, _) = suite
-            .sig_keygen(&mut SeededEntropy::new(name.as_bytes()))
-            .unwrap();
-        let (kem_secret, kem_public) = suite
-            .kem_keygen(&mut SeededEntropy::new(format!("kem {name}").as_bytes()))
-            .unwrap();
-        let mut node = Node::new(
-            self.registry.clone(),
-            peer.clone(),
-            TransportKind::InMemory,
-            Box::new(SeededEntropy::new(device.as_bytes())),
-        );
-        let identity = node.add_identity(secret, kem_secret, &[], NOW).unwrap();
-        self.kems.insert(identity.clone(), kem_public);
+        let keys = Identity::named(&self.registry, self.suite, name);
+        let mut node = common::node(self.registry.clone(), device.as_bytes(), device.as_bytes());
+        let identity = node.add_identity(keys.secret, keys.kem, &[], NOW).unwrap();
+        self.kems.insert(identity.clone(), keys.keys.encapsulation);
         self.nodes.insert(peer.clone(), node);
         (peer, identity)
     }
@@ -223,15 +216,7 @@ impl World {
 
     /// Chat texts `me` can read on `peer`, in read order.
     fn chats(&mut self, peer: &PeerId, me: &PublicKey, channel: &ChannelId) -> Vec<String> {
-        self.node(peer)
-            .read(me, channel, 0, usize::MAX)
-            .unwrap()
-            .into_iter()
-            .filter_map(|item| match item.body {
-                Body::Chat { content, .. } => Some(content.text),
-                _ => None,
-            })
-            .collect()
+        chat_texts(self.node(peer).read(me, channel, 0, usize::MAX).unwrap())
     }
 
     fn valid(&mut self, peer: &PeerId, channel: &ChannelId) -> BTreeSet<MsgId> {

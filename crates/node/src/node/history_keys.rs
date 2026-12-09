@@ -20,7 +20,7 @@ use airc_proto::{Body, Chain, ChannelId, EpochKeys, IdemKey, KeyBundle, MsgId, W
 
 use super::Node;
 use super::authoring::DraftKind;
-use super::authoring::derived_idem;
+use super::authoring::{HISTORY_DELIVERY_DOMAIN, derived_idem};
 use super::succession::CutoverParts;
 
 /// Most epochs one delivery carries.
@@ -343,7 +343,7 @@ impl Node {
         chunk: &[(MsgId, EpochKeys)],
     ) -> crate::Result<IdemKey> {
         let mut parts: Vec<&[u8]> = vec![
-            b"airc/history-delivery/v1",
+            HISTORY_DELIVERY_DOMAIN,
             &migration.0.bytes,
             &recipient.bytes,
         ];

@@ -86,6 +86,10 @@ pub const MAX_HISTORY_ARCHIVE_ENVELOPES: usize = 64 * 1024;
 pub const MAX_RECOVERY_SIGNERS: usize = 8;
 /// Maximum size of a detached owner record, including its proofs.
 pub const MAX_OWNER_RECORD_BYTES: usize = 128 * 1024;
+/// Most endorsements on one owner record: every signer of the two recovery
+/// policies a [`crate::OwnerChange::SetRecovery`] involves, and the two
+/// operational signing keys.
+pub const MAX_OWNER_ENDORSEMENTS: usize = 2 * MAX_RECOVERY_SIGNERS + 2;
 /// Maximum number of records in one owner history page.
 pub const MAX_OWNER_PAGE_RECORDS: usize = 4;
 /// Maximum number of prior verified record IDs offered as transfer prefixes.
@@ -108,6 +112,10 @@ pub const DEFAULT_MAX_SUBS: u8 = 8;
 pub const MAX_SUBS: u8 = 32;
 /// Maximum channel or display name, in bytes.
 pub const MAX_NAME_BYTES: usize = 64;
+/// Largest name advertisement frame, prefix included.
+pub const MAX_NAME_FRAME_BYTES: usize = 8 * 1024;
+/// Largest encoded peer authentication proof.
+pub const MAX_PEER_AUTH_PROOF_BYTES: usize = 8 * 1024;
 /// Maximum concurrent holders of one token of a contract.
 pub const MAX_SLOTS: u16 = 256;
 

@@ -36,6 +36,44 @@ const VERSION_WITH_NOTICES: u8 = 10;
 /// Earlier versions read as if no pin kept one.
 const VERSION: u8 = 11;
 
+/// A check that fails when the node holds state an earlier version cannot
+/// store.
+#[cfg(any(test, feature = "test-utils"))]
+type Guard = fn(&Node) -> crate::Result<()>;
+
+/// The earlier versions [`Node::checkpoint_at_version`] writes, each with
+/// its guard.
+#[cfg(any(test, feature = "test-utils"))]
+const EARLIER_VERSIONS: [(u8, Guard); 6] = [
+    (
+        VERSION_WITH_OWNERS,
+        Node::ensure_migration_restore_at_startup,
+    ),
+    (VERSION_WITH_MIGRATION_VOTES, |node| {
+        refuse(
+            !node.migrations.bootstrap_snapshot().is_empty(),
+            "version 6 cannot store bootstrap locks",
+        )
+    }),
+    (VERSION_WITH_BOOTSTRAP_LOCKS, |node| {
+        refuse(!node.cutovers.is_empty(), "version 7 cannot store cutovers")
+    }),
+    (VERSION_WITH_CUTOVERS, |_| Ok(())),
+    (VERSION_WITHOUT_ANCESTRY, |node| {
+        refuse(!node.notices.is_empty(), "version 9 cannot store notices")
+    }),
+    (VERSION_WITH_NOTICES, |_| Ok(())),
+];
+
+/// Fails with `reason` when the version `cannot` store the node's state.
+#[cfg(any(test, feature = "test-utils"))]
+fn refuse(cannot: bool, reason: &'static str) -> crate::Result<()> {
+    if cannot {
+        return Err(airc_proto::Error::Invalid(reason).into());
+    }
+    Ok(())
+}
+
 /// Saved replica state of a node, from [`Node::checkpoint`] or
 /// [`Node::checkpoint_changes`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -222,52 +260,27 @@ impl Node {
         })?)
     }
 
-    /// Encodes the previous checkpoint format for upgrade fixtures.
+    /// Encodes the layout of the earlier checkpoint `version`, 5 to 10, for
+    /// a journal upgrade fixture. Fails when the node holds state that
+    /// version cannot store.
     #[cfg(any(test, feature = "test-utils"))]
-    pub fn checkpoint_version_5(&self) -> crate::Result<Checkpoint> {
-        self.ensure_migration_restore_at_startup()?;
-        self.encode_checkpoint(true, VERSION_WITH_OWNERS)
+    pub fn checkpoint_at_version(&self, version: u8) -> crate::Result<Checkpoint> {
+        let guard = EARLIER_VERSIONS
+            .iter()
+            .find(|(earlier, _)| *earlier == version)
+            .map(|(_, guard)| guard)
+            .ok_or(airc_proto::Error::Invalid(
+                "no fixture for this checkpoint version",
+            ))?;
+        guard(self)?;
+        self.encode_checkpoint(true, version)
     }
 
-    /// Encodes the version 10 layout for a journal upgrade fixture.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn checkpoint_version_10(&self) -> crate::Result<Checkpoint> {
-        self.encode_checkpoint(true, VERSION_WITH_NOTICES)
-    }
-
-    /// Encodes the version 9 layout for a journal upgrade fixture.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn checkpoint_version_9(&self) -> crate::Result<Checkpoint> {
-        if !self.notices.is_empty() {
-            return Err(airc_proto::Error::Invalid("version 9 cannot store notices").into());
-        }
-        self.encode_checkpoint(true, VERSION_WITHOUT_ANCESTRY)
-    }
-
-    /// Encodes the version 8 layout for a journal upgrade fixture.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn checkpoint_version_8(&self) -> crate::Result<Checkpoint> {
-        self.encode_checkpoint(true, VERSION_WITH_CUTOVERS)
-    }
-
-    /// Encodes the version 7 layout for a journal upgrade fixture.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn checkpoint_version_7(&self) -> crate::Result<Checkpoint> {
-        if !self.cutovers.is_empty() {
-            return Err(airc_proto::Error::Invalid("version 7 cannot store cutovers").into());
-        }
-        self.encode_checkpoint(true, VERSION_WITH_BOOTSTRAP_LOCKS)
-    }
-
-    /// Encodes the version 6 layout for a journal upgrade fixture.
+    /// [`Node::checkpoint_at_version`] of version 6. Kept for the daemon's
+    /// tests until they call that method.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn checkpoint_version_6(&self) -> crate::Result<Checkpoint> {
-        if !self.migrations.bootstrap_snapshot().is_empty() {
-            return Err(
-                airc_proto::Error::Invalid("version 6 cannot store bootstrap locks").into(),
-            );
-        }
-        self.encode_checkpoint(true, VERSION_WITH_MIGRATION_VOTES)
+        self.checkpoint_at_version(VERSION_WITH_MIGRATION_VOTES)
     }
 
     fn encode_checkpoint(&self, all: bool, version: u8) -> crate::Result<Checkpoint> {

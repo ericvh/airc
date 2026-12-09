@@ -47,10 +47,10 @@ pub use envelope::{
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
 pub use keys::{Chain, Detachable, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
-pub use name::{MAX_NAME_FRAME_BYTES, NAME_DOMAIN, NameAdvertisement, SignedName};
+pub use limits::MAX_PEER_AUTH_PROOF_BYTES;
+pub use name::{NameAdvertisement, SignedName};
 pub use peer_auth::{
-    MAX_PEER_AUTH_PROOF_BYTES, PEER_AUTH_DOMAIN, PEER_AUTH_EXPORTER_BYTES,
-    PEER_AUTH_EXPORTER_LABEL, PEER_AUTH_VERSION, PeerAuthProof, PeerAuthStatement, PeerRole,
+    PEER_AUTH_EXPORTER_BYTES, PEER_AUTH_EXPORTER_LABEL, PeerAuthProof, PeerAuthStatement, PeerRole,
 };
 pub use quorum::{
     Consistency, Decision, EVIDENCE_BATCH, Electorate, QuorumClaim, QuorumDeclaration, QuorumKind,

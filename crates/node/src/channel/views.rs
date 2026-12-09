@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{Body, Envelope, MsgId, ParticipantKind, Role, Verified, verify_chain};
+use airc_proto::{
+    Body, Envelope, EpochKeys, MsgId, ParticipantKind, Role, Sealed, Verified, verify_chain,
+};
 
 use super::{Channel, Locals, View};
 
@@ -211,7 +213,7 @@ impl Channel {
         registry: &Registry,
     ) -> Option<Body> {
         if !self.entries.get(id)?.holds_body()
-            || (self.retractions.contains_key(id) && self.is_retracted(id, registry))
+            || (self.revisions.holds_retraction_of(id) && self.is_retracted(id, registry))
         {
             return None;
         }
@@ -226,16 +228,11 @@ impl Channel {
             };
             return takes_part.then(|| self.entries[id].envelope.body.clone());
         };
-        let keys = self.keyring.get(reader)?.get(&sealed.epoch)?;
-        keys.key(sealed.chain)?;
+        self.sealing_keys(reader, sealed)?;
         if let Some(body) = self.opened.get(id) {
             return Some(body.clone());
         }
-        let slot = envelope.slot();
-        let body = sealed.open(slot, keys, registry).ok()?;
-        if !self.valid_decrypted(envelope, &body, registry) {
-            return None;
-        }
+        let body = self.open_sealed_valid(reader, envelope, registry)?;
         if self.note_body(id, &body, registry) {
             return None;
         }
@@ -243,6 +240,57 @@ impl Channel {
             self.opened.insert(id.clone(), body.clone());
         }
         Some(body)
+    }
+
+    /// The keys of `reader` for the epoch of `sealed`, if they include the
+    /// key of its chain.
+    pub(super) fn sealing_keys(&self, reader: &PublicKey, sealed: &Sealed) -> Option<&EpochKeys> {
+        let keys = self.keyring.get(reader)?.get(&sealed.epoch)?;
+        keys.key(sealed.chain)?;
+        Some(keys)
+    }
+
+    /// The body of sealed `envelope`, decrypted with the key of `reader`.
+    /// Checked for nothing but decryption: the callers below add their
+    /// checks.
+    fn decrypt(
+        &self,
+        reader: &PublicKey,
+        envelope: &Envelope,
+        registry: &Registry,
+    ) -> Option<Body> {
+        let sealed = envelope.body.sealed()?;
+        let keys = self.sealing_keys(reader, sealed)?;
+        sealed.open(envelope.slot(), keys, registry).ok()
+    }
+
+    /// The body of sealed `envelope`, decrypted with the key of `reader`,
+    /// that [`Envelope::opened`] accepts: of a kind the envelope's version
+    /// allows. Not checked against channel state; see
+    /// [`Channel::open_sealed_valid`].
+    pub(super) fn open_sealed(
+        &self,
+        reader: &PublicKey,
+        envelope: &Envelope,
+        registry: &Registry,
+    ) -> Option<Body> {
+        let body = self.decrypt(reader, envelope, registry)?;
+        envelope.opened(&body).is_ok().then_some(body)
+    }
+
+    /// The body of sealed `envelope`, decrypted with the key of `reader`,
+    /// that a reader may see: [`Envelope::opened`] accepts it, a card's
+    /// delegation chain verifies, and a sub-channel mention follows its
+    /// source.
+    pub(super) fn open_sealed_valid(
+        &self,
+        reader: &PublicKey,
+        envelope: &Envelope,
+        registry: &Registry,
+    ) -> Option<Body> {
+        let body = self.decrypt(reader, envelope, registry)?;
+        self.valid_decrypted(envelope, &body, registry)
+            .then_some(body)
     }
 
     fn valid_decrypted(&self, envelope: &Envelope, body: &Body, registry: &Registry) -> bool {
@@ -340,31 +388,19 @@ impl Channel {
         {
             return None;
         }
-        let body = match &envelope.body {
-            body if let Some(sealed) = body.sealed() => {
-                let keys = self.keyring.get(reader.identity)?.get(&sealed.epoch)?;
-                let slot = envelope.slot();
-                sealed.open(slot, keys, registry).ok()?
+        let body = if envelope.body.sealed().is_some() {
+            self.open_sealed_valid(reader.identity, &envelope, registry)?
+        } else {
+            let body = self.body_for(reader.identity, &id, registry)?;
+            if !self.valid_decrypted(&envelope, &body, registry) {
+                return None;
             }
-            _ => self.body_for(reader.identity, &id, registry)?,
+            body
         };
-        if !self.valid_decrypted(&envelope, &body, registry) {
-            return None;
-        }
-        let (owner, kind) = self.principal_for(envelope.clone(), &id);
-        let hops = self.visible_hops(&reader, &envelope, &body, kind, registry)?;
-        Some(crate::Item {
-            position: 0,
-            arrived_ms: self.entries.get(&id).and_then(|entry| entry.arrived_ms),
-            id,
-            addressed: envelope.addresses(&body, reader.identity, reader.owner),
-            envelope,
-            body,
-            owner,
-            kind,
-            hops,
-            revision: crate::Revision::default(),
-        })
+        let addressed = envelope.addresses(&body, reader.identity, reader.owner);
+        let mut item = self.item(id, envelope, body, addressed);
+        item.hops = self.visible_hops(&reader, &item.envelope, &item.body, item.kind, registry)?;
+        Some(item)
     }
 
     /// The number of positions in a stream of `reader`.

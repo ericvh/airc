@@ -800,7 +800,7 @@ fn a_notice_waits_until_its_direct_channel_can_be_written() {
         .unwrap();
     restored.restore_checkpoint(&checkpoint).unwrap();
     assert_eq!(restored.pending_notices(), world.node(a).pending_notices());
-    assert!(world.node(a).checkpoint_version_9().is_err());
+    assert!(world.node(a).checkpoint_at_version(9).is_err());
 
     // Bob is admitted again and writes: the notice goes out on the next tick.
     world.grant(a, admin, &channel, bob, Role::Writer, HistoryAccess::Full);

@@ -159,30 +159,19 @@ impl Journal {
 
     /// Holds the lock that orders making rehearsal directories with
     /// removing stale ones, until the returned file is dropped.
-    fn lock_rehearsals(dir: &Path) -> std::io::Result<std::fs::File> {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join(REHEARSALS_LOCK))?;
-        file.lock()?;
-        Ok(file)
+    fn lock_rehearsals(dir: &Path) -> Result<std::fs::File, Error> {
+        airc_state::upgrade::lock(&dir.join(REHEARSALS_LOCK))
     }
 
     /// A new rehearsal directory in `dir` and its lock file, held locked.
     fn rehearsal_dir(dir: &Path) -> Result<(tempfile::TempDir, std::fs::File), Error> {
-        let _guard = Self::lock_rehearsals(dir).map_err(io_at(dir))?;
+        let _guard = Self::lock_rehearsals(dir)?;
         let scratch = tempfile::Builder::new()
             .prefix(REHEARSAL_PREFIX)
             .tempdir_in(dir)
             .map_err(io_at(dir))?;
         let path = scratch.path().join(REHEARSAL_LOCK);
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .and_then(|file| file.lock().map(|()| file))
-            .map_err(io_at(&path))?;
+        let file = airc_state::upgrade::lock(&path)?;
         Ok((scratch, file))
     }
 
@@ -432,14 +421,7 @@ mod tests {
         journal.append(&node.take_stored()).unwrap();
         let previous_vote =
             (checkpoint_version >= 6).then(|| legacy_vote(&mut node, &channel, &me));
-        let old_checkpoint = match checkpoint_version {
-            5 => node.checkpoint_version_5().unwrap(),
-            6 => node.checkpoint_version_6().unwrap(),
-            7 => node.checkpoint_version_7().unwrap(),
-            8 => node.checkpoint_version_8().unwrap(),
-            9 => node.checkpoint_version_9().unwrap(),
-            _ => node.checkpoint_version_10().unwrap(),
-        };
+        let old_checkpoint = node.checkpoint_at_version(checkpoint_version).unwrap();
         assert_eq!(old_checkpoint.state.first(), Some(&checkpoint_version));
         journal
             .write_checkpoint(&mut node, &old_checkpoint)
@@ -897,7 +879,7 @@ mod tests {
             )
             .unwrap();
         journal.append(&original.take_stored()).unwrap();
-        let old_checkpoint = original.checkpoint_version_5().unwrap();
+        let old_checkpoint = original.checkpoint_at_version(5).unwrap();
         journal
             .write_checkpoint(&mut original, &old_checkpoint)
             .unwrap();

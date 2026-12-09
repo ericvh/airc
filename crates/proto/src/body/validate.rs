@@ -1,10 +1,11 @@
 //! Stateless checks for clear envelope bodies.
 
 use crate::encoding::check_max;
-use crate::{ChannelId, Error, MentionTarget, Result, TransportKind, limits};
-use airc_crypto::{PublicKey, Registry};
+use crate::migration::MigrationId;
+use crate::{ChannelId, Error, Mention, MentionTarget, MsgId, Result, TransportKind, Wrap, limits};
+use airc_crypto::{PublicKey, Registry, SuiteId};
 
-use super::{AclOp, AvatarFormat, Body, ContractOp, Dependent, check_ref};
+use super::{AclOp, AvatarFormat, BlobChunk, Body, ContractOp, Dependent, check_ref};
 
 fn check_acl_subject(
     subject: &PublicKey,
@@ -36,6 +37,8 @@ fn check_name(what: &'static str, name: &str) -> Result<()> {
 }
 
 impl Body {
+    /// The stateless checks of a body in `channel`, written by `author` at
+    /// `seq`. Each family's checks are a function of their own.
     pub(crate) fn validate(
         &self,
         channel: &ChannelId,
@@ -51,19 +54,7 @@ impl Body {
             check_ref(task, suite)?;
         }
         match self {
-            Self::BlobChunk(chunk) => {
-                if chunk.hash.suite != suite
-                    || usize::from(chunk.index) >= limits::MAX_BLOB_BYTES / limits::BLOB_CHUNK_BYTES
-                    || chunk.bytes.is_empty()
-                {
-                    return Err(Error::Invalid("invalid attachment piece"));
-                }
-                check_max(
-                    "attachment piece",
-                    limits::BLOB_CHUNK_BYTES,
-                    chunk.bytes.len(),
-                )?;
-            }
+            Self::BlobChunk(chunk) => chunk.validate(suite)?,
             Self::Chat {
                 reply_to: Some(id), ..
             } => check_ref(id, suite)?,
@@ -88,21 +79,7 @@ impl Body {
                 source,
                 cutover,
                 wrap,
-            } => {
-                if source == channel
-                    || cutover.0.suite != source.suite()
-                    || wrap.recipient.suite != suite
-                    || wrap.encapsulation.suite != suite
-                    || wrap.ciphertext.is_empty()
-                {
-                    return Err(Error::Invalid("invalid history key delivery"));
-                }
-                check_max(
-                    "migration ID digest",
-                    limits::MAX_DIGEST_BYTES,
-                    cutover.0.bytes.len(),
-                )?;
-            }
+            } => validate_history_keys(channel, source, cutover, wrap)?,
             Self::Sealed(sealed) => {
                 check_ref(&sealed.epoch, suite)?;
                 if sealed.ciphertext.is_empty() {
@@ -116,12 +93,7 @@ impl Body {
                 mentions,
             } => {
                 check_ref(target, suite)?;
-                super::Content {
-                    text: text.clone(),
-                    mentions: mentions.clone(),
-                    attachments: Vec::new(),
-                }
-                .validate(suite)?;
+                validate_text(suite, text, mentions)?;
             }
             Self::Retract { target, reason, .. } => {
                 check_ref(target, suite)?;
@@ -144,114 +116,7 @@ impl Body {
                 }
                 reason.check()?;
             }
-            Self::Acl(op) => {
-                if let Some(keys) = op.keys() {
-                    keys.validate(suite)?;
-                }
-                if channel.is_direct() {
-                    // A direct channel has no membership to change. Its two
-                    // members exchange keys.
-                    let AclOp::Rekey(keys) = op else {
-                        return Err(Error::Invalid("ACL operation in a direct channel"));
-                    };
-                    if !keys.fresh
-                        || keys.wraps.len() != 2
-                        || !keys.recipients().any(|r| r == author)
-                    {
-                        return Err(Error::Invalid(
-                            "direct channel epoch must be wrapped to its two members",
-                        ));
-                    }
-                    return Ok(());
-                }
-                match op {
-                    AclOp::Rotate { consent, keys } => {
-                        let rotation = consent.open(registry)?.value;
-                        if rotation.channel != *channel
-                            || rotation.former != *author
-                            || keys.recipients().any(|recipient| recipient == author)
-                            || !keys
-                                .recipients()
-                                .any(|recipient| recipient == &rotation.replacement)
-                            || (!keys.fresh && keys.wraps.len() != 1)
-                        {
-                            return Err(Error::Invalid("invalid identity rotation delivery"));
-                        }
-                    }
-                    AclOp::Create(genesis, keys) => {
-                        if seq != 0 || genesis.creator != *author {
-                            return Err(Error::Invalid("genesis is not the creator's entry 0"));
-                        }
-                        genesis.check(suite)?;
-                        if genesis.channel_id(registry)? != *channel {
-                            return Err(Error::Invalid("genesis does not hash to the channel ID"));
-                        }
-                        let mut expected: Vec<&PublicKey> = genesis
-                            .observers
-                            .iter()
-                            .map(|o| &o.identity)
-                            .chain([&genesis.creator])
-                            .collect();
-                        expected.sort();
-                        if !keys.fresh || !keys.recipients().eq(expected) {
-                            return Err(Error::Invalid(
-                                "first epoch must be wrapped to the creator and every observer",
-                            ));
-                        }
-                    }
-                    AclOp::Grant(grant) => {
-                        if grant.subject.suite != suite || grant.kem_key.suite != suite {
-                            return Err(Error::Invalid("grant subject uses another suite"));
-                        }
-                        check_max(
-                            "delegation chain",
-                            limits::MAX_CHAIN_LINKS,
-                            grant.chain.len(),
-                        )?;
-                    }
-                    AclOp::Revoke {
-                        subject,
-                        keys,
-                        dependents,
-                        ..
-                    } => {
-                        check_acl_subject(subject, dependents, suite)?;
-                        if !keys.fresh {
-                            return Err(Error::Invalid("revoke must create an epoch"));
-                        }
-                    }
-                    AclOp::Demote {
-                        subject,
-                        admission,
-                        role,
-                        dependents,
-                        ..
-                    } => {
-                        check_acl_subject(subject, dependents, suite)?;
-                        check_ref(admission, suite)?;
-                        if subject == author || *role == crate::Role::Admin {
-                            return Err(Error::Invalid("invalid role demotion"));
-                        }
-                    }
-                    AclOp::Mailbox {
-                        transport,
-                        endpoint,
-                        ..
-                    } => {
-                        if endpoint.is_empty()
-                            || (*transport == TransportKind::Iroh && endpoint.len() != 32)
-                        {
-                            return Err(Error::Invalid("invalid mailbox endpoint"));
-                        }
-                        check_max(
-                            "mailbox endpoint",
-                            limits::MAX_NODE_ID_BYTES,
-                            endpoint.len(),
-                        )?;
-                    }
-                    AclOp::Leave | AclOp::Rekey(_) | AclOp::ChannelPolicy { .. } => {}
-                }
-            }
+            Self::Acl(op) => op.validate(channel, author, seq, registry)?,
             Self::Quorum(op) => op.validate(channel)?,
             Self::Subchannel(op) => {
                 if channel.is_direct() {
@@ -263,57 +128,259 @@ impl Body {
                 sub,
                 source,
                 targets,
-            } => {
-                if channel.is_direct() || targets.is_empty() {
-                    return Err(Error::Invalid("invalid sub-channel mention notice"));
-                }
-                check_ref(sub, suite)?;
-                check_ref(source, suite)?;
-                check_max("mentions", limits::MAX_MENTIONS, targets.len())?;
-                for target in targets {
-                    match target {
-                        MentionTarget::Identity(key) | MentionTarget::Owner(key)
-                            if key.suite != suite =>
-                        {
-                            return Err(Error::Invalid("mention target uses another suite"));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Self::Contract(op) => {
-                for id in op.references() {
-                    check_ref(id, suite)?;
-                }
-                match op {
-                    ContractOp::Declare(declaration) => {
-                        check_name("contract name", &declaration.name)?;
-                        if declaration.arbiter.suite != suite {
-                            return Err(Error::Invalid("arbiter uses another suite"));
-                        }
-                        if !(1..=limits::MAX_SLOTS).contains(&declaration.slots) {
-                            return Err(Error::Invalid("slots out of range"));
-                        }
-                        if !limits::lease_in_range(
-                            declaration.slots,
-                            declaration.lease_ms,
-                            declaration.margin_ms,
-                        ) {
-                            return Err(Error::Invalid("lease duration or margin out of range"));
-                        }
-                    }
-                    ContractOp::Request { token, .. } => check_name("token", token)?,
-                    ContractOp::Grant { request: entry, .. }
-                    | ContractOp::Extend { renew: entry, .. }
-                        if entry.author.suite != suite || entry.seq == u64::MAX =>
-                    {
-                        return Err(Error::Invalid("invalid contract entry position"));
-                    }
-                    _ => {}
-                }
-            }
+            } => validate_sub_mention(channel, sub, source, targets)?,
+            Self::Contract(op) => op.validate(suite)?,
             Self::Card(card) => card.check()?,
             Self::Status(status) => status.check()?,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Checks text and its mentions in `suite`: sizes, spans, and suite tags.
+/// A chat's content and an edit's new text share these checks.
+pub(crate) fn validate_text(suite: SuiteId, text: &str, mentions: &[Mention]) -> Result<()> {
+    check_max("text", limits::MAX_TEXT_BYTES, text.len())?;
+    check_max("mentions", limits::MAX_MENTIONS, mentions.len())?;
+    let mut cursor = 0usize;
+    for mention in mentions {
+        match &mention.target {
+            MentionTarget::Identity(key) | MentionTarget::Owner(key) if key.suite != suite => {
+                return Err(Error::Invalid("mention target uses another suite"));
+            }
+            _ => {}
+        }
+        if let Some(span) = mention.span {
+            let (start, end) = (span.start as usize, span.end as usize);
+            if start >= end || end > text.len() {
+                return Err(Error::Invalid("mention span out of range"));
+            }
+            if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+                return Err(Error::Invalid("mention span splits a character"));
+            }
+            if start < cursor {
+                return Err(Error::Invalid("mention spans overlap or are unordered"));
+            }
+            cursor = end;
+        }
+    }
+    Ok(())
+}
+
+impl BlobChunk {
+    /// The piece's hash suite, index, and size.
+    fn validate(&self, suite: SuiteId) -> Result<()> {
+        if self.hash.suite != suite
+            || usize::from(self.index) >= limits::MAX_BLOB_BYTES / limits::BLOB_CHUNK_BYTES
+            || self.bytes.is_empty()
+        {
+            return Err(Error::Invalid("invalid attachment piece"));
+        }
+        check_max(
+            "attachment piece",
+            limits::BLOB_CHUNK_BYTES,
+            self.bytes.len(),
+        )
+    }
+}
+
+/// A history key delivery: another source, and a wrap in `channel`'s suite.
+fn validate_history_keys(
+    channel: &ChannelId,
+    source: &ChannelId,
+    cutover: &MigrationId,
+    wrap: &Wrap,
+) -> Result<()> {
+    let suite = channel.suite();
+    if source == channel
+        || cutover.0.suite != source.suite()
+        || wrap.recipient.suite != suite
+        || wrap.encapsulation.suite != suite
+        || wrap.ciphertext.is_empty()
+    {
+        return Err(Error::Invalid("invalid history key delivery"));
+    }
+    check_max(
+        "migration ID digest",
+        limits::MAX_DIGEST_BYTES,
+        cutover.0.bytes.len(),
+    )
+}
+
+/// A sub-channel mention notice: a group channel, and targets in its suite.
+fn validate_sub_mention(
+    channel: &ChannelId,
+    sub: &MsgId,
+    source: &MsgId,
+    targets: &[MentionTarget],
+) -> Result<()> {
+    let suite = channel.suite();
+    if channel.is_direct() || targets.is_empty() {
+        return Err(Error::Invalid("invalid sub-channel mention notice"));
+    }
+    check_ref(sub, suite)?;
+    check_ref(source, suite)?;
+    check_max("mentions", limits::MAX_MENTIONS, targets.len())?;
+    for target in targets {
+        match target {
+            MentionTarget::Identity(key) | MentionTarget::Owner(key) if key.suite != suite => {
+                return Err(Error::Invalid("mention target uses another suite"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+impl AclOp {
+    /// The checks of a membership operation in `channel` by `author` at
+    /// `seq`. A direct channel allows only a rekey to its two members.
+    fn validate(
+        &self,
+        channel: &ChannelId,
+        author: &PublicKey,
+        seq: u64,
+        registry: &Registry,
+    ) -> Result<()> {
+        let suite = channel.suite();
+        if let Some(keys) = self.keys() {
+            keys.validate(suite)?;
+        }
+        if channel.is_direct() {
+            // A direct channel has no membership to change. Its two
+            // members exchange keys.
+            let Self::Rekey(keys) = self else {
+                return Err(Error::Invalid("ACL operation in a direct channel"));
+            };
+            if !keys.fresh || keys.wraps.len() != 2 || !keys.recipients().any(|r| r == author) {
+                return Err(Error::Invalid(
+                    "direct channel epoch must be wrapped to its two members",
+                ));
+            }
+            return Ok(());
+        }
+        match self {
+            Self::Rotate { consent, keys } => {
+                let rotation = consent.open(registry)?.value;
+                if rotation.channel != *channel
+                    || rotation.former != *author
+                    || keys.recipients().any(|recipient| recipient == author)
+                    || !keys
+                        .recipients()
+                        .any(|recipient| recipient == &rotation.replacement)
+                    || (!keys.fresh && keys.wraps.len() != 1)
+                {
+                    return Err(Error::Invalid("invalid identity rotation delivery"));
+                }
+            }
+            Self::Create(genesis, keys) => {
+                if seq != 0 || genesis.creator != *author {
+                    return Err(Error::Invalid("genesis is not the creator's entry 0"));
+                }
+                genesis.check(suite)?;
+                if genesis.channel_id(registry)? != *channel {
+                    return Err(Error::Invalid("genesis does not hash to the channel ID"));
+                }
+                let mut expected: Vec<&PublicKey> = genesis
+                    .observers
+                    .iter()
+                    .map(|o| &o.identity)
+                    .chain([&genesis.creator])
+                    .collect();
+                expected.sort();
+                if !keys.fresh || !keys.recipients().eq(expected) {
+                    return Err(Error::Invalid(
+                        "first epoch must be wrapped to the creator and every observer",
+                    ));
+                }
+            }
+            Self::Grant(grant) => {
+                if grant.subject.suite != suite || grant.kem_key.suite != suite {
+                    return Err(Error::Invalid("grant subject uses another suite"));
+                }
+                check_max(
+                    "delegation chain",
+                    limits::MAX_CHAIN_LINKS,
+                    grant.chain.len(),
+                )?;
+            }
+            Self::Revoke {
+                subject,
+                keys,
+                dependents,
+                ..
+            } => {
+                check_acl_subject(subject, dependents, suite)?;
+                if !keys.fresh {
+                    return Err(Error::Invalid("revoke must create an epoch"));
+                }
+            }
+            Self::Demote {
+                subject,
+                admission,
+                role,
+                dependents,
+                ..
+            } => {
+                check_acl_subject(subject, dependents, suite)?;
+                check_ref(admission, suite)?;
+                if subject == author || *role == crate::Role::Admin {
+                    return Err(Error::Invalid("invalid role demotion"));
+                }
+            }
+            Self::Mailbox {
+                transport,
+                endpoint,
+                ..
+            } => {
+                if endpoint.is_empty()
+                    || (*transport == TransportKind::Iroh && endpoint.len() != 32)
+                {
+                    return Err(Error::Invalid("invalid mailbox endpoint"));
+                }
+                check_max(
+                    "mailbox endpoint",
+                    limits::MAX_NODE_ID_BYTES,
+                    endpoint.len(),
+                )?;
+            }
+            Self::Leave | Self::Rekey(_) | Self::ChannelPolicy { .. } => {}
+        }
+        Ok(())
+    }
+}
+
+impl ContractOp {
+    /// The checks of a contract operation in `suite`: references, names,
+    /// slots, lease, and entry positions.
+    fn validate(&self, suite: SuiteId) -> Result<()> {
+        for id in self.references() {
+            check_ref(id, suite)?;
+        }
+        match self {
+            Self::Declare(declaration) => {
+                check_name("contract name", &declaration.name)?;
+                if declaration.arbiter.suite != suite {
+                    return Err(Error::Invalid("arbiter uses another suite"));
+                }
+                if !(1..=limits::MAX_SLOTS).contains(&declaration.slots) {
+                    return Err(Error::Invalid("slots out of range"));
+                }
+                if !limits::lease_in_range(
+                    declaration.slots,
+                    declaration.lease_ms,
+                    declaration.margin_ms,
+                ) {
+                    return Err(Error::Invalid("lease duration or margin out of range"));
+                }
+            }
+            Self::Request { token, .. } => check_name("token", token)?,
+            Self::Grant { request: entry, .. } | Self::Extend { renew: entry, .. }
+                if entry.author.suite != suite || entry.seq == u64::MAX =>
+            {
+                return Err(Error::Invalid("invalid contract entry position"));
+            }
             _ => {}
         }
         Ok(())

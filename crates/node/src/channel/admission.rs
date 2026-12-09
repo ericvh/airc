@@ -339,13 +339,13 @@ impl Channel {
         self.note_stored(id, registry);
         if let Some(target) = envelope.body.retracts() {
             self.enforce_retraction(&target.clone(), registry);
-        } else if self.retractions.contains_key(id) {
+        } else if self.revisions.holds_retraction_of(id) {
             self.enforce_retraction(id, registry);
         }
         if op.is_some() {
             // A policy or membership change can change which edits and
             // retractions hold, and make one hold or stop holding.
-            self.recheck_retractions = true;
+            self.revisions.mark_recheck();
         }
         self.recheck_retractions(registry);
         if op.is_some() {

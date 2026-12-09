@@ -66,11 +66,9 @@ impl Channel {
             .entries
             .get(id)
             .is_some_and(|entry| match &entry.envelope.body {
-                body if let Some(sealed) = body.sealed() => self
-                    .keyring
-                    .get(reader)
-                    .and_then(|ring| ring.get(&sealed.epoch))
-                    .is_some_and(|keys| keys.key(sealed.chain).is_some()),
+                body if let Some(sealed) = body.sealed() => {
+                    self.sealing_keys(reader, sealed).is_some()
+                }
                 _ => true,
             });
         if readable { Known::Settled } else { Known::Not }

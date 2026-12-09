@@ -20,17 +20,7 @@ fn terms(name: &str) -> SuccessorTerms {
 use super::*;
 
 fn held_head(world: &World, peer: &PeerId, channel: &ChannelId, id: &MsgId) -> MigrationHead {
-    let envelope = world.nodes[peer]
-        .export(channel, id)
-        .unwrap()
-        .open(&world.registry)
-        .unwrap()
-        .value;
-    MigrationHead {
-        author: envelope.author,
-        seq: envelope.seq,
-        id: id.clone(),
-    }
+    super::common::head_of(&world.nodes[peer], channel, id, &world.registry)
 }
 
 fn electorate(world: &World, source: &ChannelId, owners: &[&PublicKey]) -> MigrationPolicy {
@@ -78,13 +68,8 @@ fn proposal(
 }
 
 fn pin(world: &mut World, peer: &PeerId, policy: &MigrationPolicy) {
-    let expected = policy.id(&world.registry).unwrap();
-    let node = world.node(peer);
-    let record = node
-        .prepare_migration_policy(&expected, policy)
-        .unwrap()
-        .unwrap();
-    node.restore(record).unwrap();
+    let node = world.nodes.get_mut(peer).unwrap();
+    super::common::pin_policy(node, policy, &world.registry);
 }
 
 #[test]
@@ -971,15 +956,9 @@ fn certify_group(
     let mut proposal = proposal(world, policy, history, acl);
     proposal.successor = roster.successor().clone();
     proposal.roster = roster.commitment(&world.registry).unwrap();
-    let votes = voters
-        .iter()
-        .map(|name| {
-            proposal
-                .endorse(&proposal.policy, policy, &key(name).0, &world.registry)
-                .unwrap()
-        })
-        .collect();
-    (MigrationCertificate::new(proposal, votes).unwrap(), roster)
+    let secrets: Vec<SecretKey> = voters.iter().map(|name| key(name).0).collect();
+    let certificate = super::common::certify(proposal, policy, &secrets, &world.registry);
+    (certificate, roster)
 }
 
 fn apply(
@@ -990,13 +969,7 @@ fn apply(
     roster: &MigrationRoster,
     bootstrap: Option<&airc_proto::migration::MigrationBootstrap>,
 ) {
-    let records = world
-        .node(peer)
-        .apply_migration(certificate, history, roster, bootstrap)
-        .unwrap();
-    for record in records {
-        world.node(peer).restore(record).unwrap();
-    }
+    super::common::apply(world.node(peer), certificate, history, roster, bootstrap);
 }
 
 #[test]
@@ -1491,7 +1464,7 @@ fn a_bootstrap_kept_with_the_pin_reaches_a_peer_without_one() {
         Ok(None)
     );
     let checkpoint = world.node(&a).checkpoint().unwrap();
-    assert!(world.node(&a).checkpoint_version_10().is_err());
+    assert!(world.node(&a).checkpoint_at_version(10).is_err());
     let mut restarted = Node::new(
         Registry::default(),
         a.clone(),

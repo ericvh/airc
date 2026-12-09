@@ -176,6 +176,30 @@ impl Detached {
     }
 }
 
+/// An unversioned format: the canonical encoding of a value, bounded in
+/// size. Decoding refuses an oversized input before decoding it.
+pub(crate) struct Bounded {
+    /// What the format holds, as an oversized input names it.
+    pub what: &'static str,
+    /// The largest encoding.
+    pub max: usize,
+}
+
+impl Bounded {
+    /// Encodes `value`, refusing an encoding over the bound.
+    pub(crate) fn encode<T: Serialize>(&self, value: &T) -> Result<Vec<u8>> {
+        let bytes = encode(value)?;
+        check_max(self.what, self.max, bytes.len())?;
+        Ok(bytes)
+    }
+
+    /// Decodes a whole value within the bound with [`decode_strict`].
+    pub(crate) fn decode<T: Serialize + DeserializeOwned>(&self, bytes: &[u8]) -> Result<T> {
+        check_max(self.what, self.max, bytes.len())?;
+        decode_strict(bytes)
+    }
+}
+
 /// A control frame family of the peer transport: a fixed prefix that the
 /// sync format cannot start with, a version byte, and the canonical
 /// encoding of one frame, bounded in size.

@@ -84,8 +84,13 @@ fn check_approvals(count: usize) -> Result<()> {
     if count == 0 {
         return Err(Error::Invalid("a migration approvals file holds none"));
     }
-    check_max("migration approvals", limits::MAX_OBSERVERS + 1, count)
+    check_max("migration approvals", MAX_ANCHORS, count)
 }
+
+/// Most original anchors of a source, and so most owners and approvals of
+/// its bootstrap evidence: every observer and the creator. A direct source
+/// has at most two.
+const MAX_ANCHORS: usize = limits::MAX_OBSERVERS + 1;
 
 fn approval_input(
     source: &ChannelId,
@@ -231,10 +236,6 @@ impl MigrationBootstrap {
 }
 
 fn check_count(source: &ChannelId, field: &'static str, count: usize) -> Result<()> {
-    let max = if source.is_direct() {
-        2
-    } else {
-        limits::MAX_OBSERVERS + 1
-    };
+    let max = if source.is_direct() { 2 } else { MAX_ANCHORS };
     check_max(field, max, count)
 }

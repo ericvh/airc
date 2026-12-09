@@ -379,6 +379,21 @@ impl Node {
     }
 }
 
+/// Domain of the retry key of the moderation notice for one retraction.
+pub(super) const NOTICE_DOMAIN: &[u8] = b"airc/moderation-notice/v1";
+/// Domain of a pending message's resend retry key.
+pub(super) const RESEND_CONTEXT: &[u8] = b"airc pending resend v1";
+/// Domain of a history key delivery's retry key.
+pub(super) const HISTORY_DELIVERY_DOMAIN: &[u8] = b"airc/history-delivery/v1";
+/// Domain of a successor grant's retry key.
+pub(super) const SUCCESSOR_GRANT_DOMAIN: &[u8] = b"airc/successor-grant/v1";
+/// Domain of an automatic quorum lease renewal's retry key.
+pub(super) const QUORUM_RENEW_DOMAIN: &[u8] = b"airc/quorum-auto-renew/v1";
+/// Domain of a rotation's history delivery retry key.
+pub(super) const ROTATION_HISTORY_DOMAIN: &[u8] = b"airc/rotation-history-retry/v1";
+/// Domain of an attachment piece's retry key.
+pub(super) const ATTACHMENT_PIECE_DOMAIN: &[u8] = b"airc/attachment-piece-retry/v1";
+
 /// The retry key a node derives for a write it may repeat: the first 16
 /// bytes of the `suite` hash of `parts`, the first of which is the domain.
 pub(super) fn derived_idem(
