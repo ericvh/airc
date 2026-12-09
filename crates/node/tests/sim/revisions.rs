@@ -785,7 +785,7 @@ fn a_notice_waits_until_its_direct_channel_can_be_written() {
             .node(a)
             .take_stored()
             .iter()
-            .any(|record| matches!(record, Stored::ModerationNotice(_)))
+            .any(|record| matches!(record, Stored::SealedModerationNotice(_)))
     );
 
     // The notice survives a checkpoint, and an earlier checkpoint version
@@ -802,7 +802,41 @@ fn a_notice_waits_until_its_direct_channel_can_be_written() {
         .unwrap();
     restored.restore_checkpoint(&checkpoint).unwrap();
     assert_eq!(restored.pending_notices(), world.node(a).pending_notices());
+    assert!(!restored.holds_clear_notices());
     assert!(world.node(a).checkpoint_at_version(9).is_err());
+
+    // A version 11 checkpoint, as journal 28 kept it, holds the notice in
+    // clear: restoring it seals the notice and asks the driver for a new
+    // checkpoint, which keeps it sealed.
+    let clear = world.node(a).checkpoint_at_version(11).unwrap();
+    let mut upgraded = Node::new(
+        world.registry.clone(),
+        PeerId(b"admin upgraded".to_vec()),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(b"admin upgraded")),
+    );
+    upgraded
+        .add_identity(super::key("admin").0, kem("admin").0, &[], NOW)
+        .unwrap();
+    upgraded.restore_checkpoint(&clear).unwrap();
+    assert!(upgraded.holds_clear_notices());
+    assert_eq!(upgraded.pending_notices(), world.node(a).pending_notices());
+    let sealed = upgraded.checkpoint().unwrap();
+    assert_eq!(sealed.state.first(), Some(&12));
+    upgraded.checkpoint_written();
+    assert!(!upgraded.holds_clear_notices());
+    // Another identity's node cannot open the sealed notice.
+    let mut other = Node::new(
+        world.registry.clone(),
+        PeerId(b"other".to_vec()),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(b"other")),
+    );
+    other
+        .add_identity(super::key("bob").0, kem("bob").0, &[], NOW)
+        .unwrap();
+    other.restore_checkpoint(&sealed).unwrap();
+    assert!(other.pending_notices().is_empty());
 
     // Bob is admitted again and writes: the notice goes out on the next tick.
     world.grant(a, admin, &channel, bob, Role::Writer, HistoryAccess::Full);

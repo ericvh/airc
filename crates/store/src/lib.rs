@@ -22,7 +22,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 28;
+pub const VERSION: u32 = 29;
 
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
@@ -303,6 +303,12 @@ fn step(
         // verified from. Version 10 checkpoints stay readable and the next
         // one writes 11.
         27 => Ok(()),
+        // 29 seals queued moderation notices and adds the signing hold.
+        // Records and version 10 and 11 checkpoints that hold notices in
+        // clear stay readable: the node seals them as it restores them, and
+        // the driver then writes a version 12 checkpoint, which replaces
+        // them, and compacts the journal.
+        28 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }

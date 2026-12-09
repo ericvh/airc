@@ -34,7 +34,9 @@ pub use node::{
     SubIdentityAdmission, SubchannelDraft, Succession, SuccessorDraft, Thread, ThreadWatch,
     UnsupportedSuccessor, VersionKind, VersionObservation,
 };
-pub use node::{EditMessage, PendingNotice, RetractMessage, Retracted};
+pub use node::{
+    EditMessage, HoldReason, PendingNotice, RetractMessage, Retracted, SealedNotice, SigningHold,
+};
 pub use owner::{OwnerConflict, OwnerResolution, resolve_owner};
 pub use quorum::{CertifiedDecision, Equivocation, QuorumLease, QuorumState};
 pub use subchannel::{ChannelSettings, Subchannel, Subscription};

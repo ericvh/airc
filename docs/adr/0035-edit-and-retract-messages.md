@@ -14,7 +14,9 @@ bare positions to summaries, so that headers held without a body the
 replica still wants, such as retracted headers a keyed member received
 alone, are not sent again and do not stall catch-up; it reads and writes
 sync 9 for peers that use it.
-[Detachable bodies](../protocol.md#detachable-bodies)
+[Detachable bodies](../protocol.md#detachable-bodies) Amended on
+2026-12-09: journal 29 and checkpoint 12 seal waiting moderation notices at
+rest ([Visibility and reasons](#visibility-and-reasons)).
 
 ## Context
 
@@ -187,6 +189,15 @@ Effects on a replica that holds the retraction:
   author's KEM key is unconfirmed under
   [ADR 0019](0019-confirm-member-kem-keys.md), the notice waits in the
   moderator's journal. The retraction does not wait.
+- A waiting notice is sealed at rest: the journal, replica checkpoints,
+  and journal copies hold it encrypted with the suite AEAD under a key
+  derived from the moderator's identity secret key, with the moderator in
+  clear. Reading the reason, a reason withheld from the public retraction
+  included, needs the moderator's secret key, as reading `subs.json` does.
+  Journal 29 and checkpoint 12 store it so; a notice journal 27 or 28 kept
+  in clear is sealed when restored, and the daemon writes a checkpoint and
+  compacts the journal. `journal.db.v28` keeps it as the earlier build
+  wrote it.
 - Reason codes in envelope 21: `spam`, `harassment`, `personal-data`,
   `credentials`, `illegal`, `off-topic`, `legal-request`, and `other`. A
   later envelope version can add codes. Custom text is limited to 512 bytes
@@ -236,7 +247,9 @@ Required:
   retracting an admin is refused. A `ChannelPolicy` change concurrent with an
   edit resolves the same way on every peer.
 - Store: the journal upgrade preserves existing bodies, and a retracted
-  body is absent from the database file after a checkpoint.
+  body is absent from the database file after a checkpoint. A waiting
+  notice's reason is absent from the journal, its write-ahead log, its
+  checkpoint, and a consistent copy.
 - CLI process tests: a moderation notice reaches the author's direct
   channel. Hidden retraction of a thread head shows a placeholder. A
   mailbox discards the target body.
@@ -303,3 +316,12 @@ Recorded on 2026-12-09:
   tests.
 
 [Protocol](../protocol.md) · [Trust](../trust.md) · [Retention](0008-per-peer-retention.md) · [Operators](0018-channel-operators.md) · [Sub-identities](0014-channel-scoped-sub-identities.md)
+
+Recorded on 2026-12-09 for sealed notices: `crates/runtime/src/journal.rs`
+(`queued_moderation_reasons_are_sealed_in_the_journal_its_checkpoints_and_copies`)
+writes a version 28 journal with a synthetic reason in clear, upgrades it,
+and finds the reason in neither `journal.db`, `journal.db-wal`, the
+version 12 checkpoint, nor a copy by `airc_store::copy`; it is found in
+`journal.db.v28`. `crates/node/tests/sim/revisions.rs` restores a version 11
+checkpoint with a clear notice, seals it, and checks that another
+identity's node cannot open it.

@@ -106,7 +106,7 @@ The documents that state the rules are linked from each section.
 | Retraction | A control entry that makes honest replicas discard one chat message's content: its body, edits, attachment pieces, and reactions. It recalls no copy already read | `Body::Retract`, `Retraction`, `message_retract`, `airc message retract`; API kind `retracted` |
 | Self retraction, moderation retraction | A retraction by the author, an issuer of its delegation, or its seat's successor; and one by an admin, or by an operator where the channel policy permits | `RetractionKind::SelfRetraction`, `RetractionKind::Moderation`; API `self`, `moderation` |
 | Reason code | Why a moderator retracted: `spam`, `harassment`, `personal-data`, `credentials`, `illegal`, `off-topic`, `legal-request`, or `other`, with optional text | `ReasonCode`, `Reason` |
-| Moderation notice | The entry in a direct channel that tells the author of a retracted message, or the issuer of a sub-identity author, which message was retracted and why | `Body::ModerationNotice`, `PendingNotice`, API `notice` and kind `moderation_notice` |
+| Moderation notice | The entry in a direct channel that tells the author of a retracted message, or the issuer of a sub-identity author, which message was retracted and why. One that waits for its direct channel is kept sealed under the moderator's key | `Body::ModerationNotice`, `PendingNotice`, `SealedNotice`, API `notice` and kind `moderation_notice` |
 
 [Envelope](protocol.md#envelope) · [Bodies](protocol.md) · [Edits and retractions](protocol.md#edits-and-retractions)
 
@@ -136,6 +136,8 @@ The documents that state the rules are linked from each section.
 | Relay | A server that forwards encrypted traffic between endpoints | `Relays` |
 | Peer | Another node, by its endpoint, that this one syncs with | `Peer` |
 | Journal, checkpoint | The record of what a node stored, and the compacted state it is replayed from | `Journal`, `Checkpoint` |
+| Signing hold | A node's refusal to write entries in a channel, and to sign new migration votes and approvals, while its state may be an older copy; it ends by a peer's evidence of the identity's latest entry or by the owner's release | `SigningHold`, `HoldReason`, `signing_hold`, `signing_held`, `signing_release`, `airc daemon release-signing` |
+| Signing marker | `signing.json`: which file the journal was and the highest own positions, recorded outside the journal to detect a restored copy | `state::signing`, `Paths::signing` |
 | Retention | The point before which a node no longer keeps a channel's content | `channel retain` |
 | State directory | A daemon's files: keys, journal, saved state, settings | `Paths`, `airc-state` |
 | Settings file | A YAML file of a state directory that the user may edit, with the `version` of its format: `daemon.yaml` and the desktop client's `gui.yaml` | `airc_state::settings::SettingsFile` |

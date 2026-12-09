@@ -24,5 +24,6 @@ mod recovery;
 mod revisions;
 mod rotation;
 mod runtime;
+mod signing;
 mod update;
 mod versions;

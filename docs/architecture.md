@@ -99,7 +99,7 @@ The CLI groups command grammar under [args](../crates/cli/src/args.rs) and route
 
 The [MCP tool catalogue](../crates/mcp/src/catalog.rs) maps tool names to daemon operations and declares their descriptions, effects, and peer-text flags. The MCP server derives argument fields from the daemon's request schema and checks them before dispatch.
 
-[`airc-state`](../crates/state/src/lib.rs) owns file paths, atomic replacement, locks, and upgrade backups. Its [settings](../crates/state/src/settings.rs) module holds the versioned YAML engine and the `SettingsFile` trait that `daemon.yaml` and the desktop's `gui.yaml` implement, and [settings/daemon.rs](../crates/state/src/settings/daemon.rs) the `daemon.yaml` schema with the relay options of `daemon run` and `mailbox run`. `check_version` is the version check of the JSON state files `keys.json` and `state.json`. [`airc-keys`](../crates/keys/src/lib.rs) owns the key file, whose format and upgrades are in [file.rs](../crates/keys/src/file.rs), and [`airc-runtime`](../crates/runtime/src/journal.rs) the journal. The daemon's [state module](../crates/daemon/src/state.rs) owns the encoding and lifecycle of the saved state, sub-identities, and profile, and `finish_upgrades` completes the upgrades of those files and the key file once the node is restored.
+[`airc-state`](../crates/state/src/lib.rs) owns file paths, atomic replacement, locks, and upgrade backups. Its [settings](../crates/state/src/settings.rs) module holds the versioned YAML engine and the `SettingsFile` trait that `daemon.yaml` and the desktop's `gui.yaml` implement, and [settings/daemon.rs](../crates/state/src/settings/daemon.rs) the `daemon.yaml` schema with the relay options of `daemon run` and `mailbox run`. `check_version` is the version check of the JSON state files `keys.json` and `state.json`. [`airc-keys`](../crates/keys/src/lib.rs) owns the key file, whose format and upgrades are in [file.rs](../crates/keys/src/file.rs), and [`airc-runtime`](../crates/runtime/src/journal.rs) the journal. The daemon's [state module](../crates/daemon/src/state.rs) owns the encoding and lifecycle of the saved state, sub-identities, profile, and signing marker, and `finish_upgrades` completes the upgrades of those files and the key file once the node is restored.
 
 ## Node and replica
 
@@ -129,11 +129,13 @@ The [MCP tool catalogue](../crates/mcp/src/catalog.rs) maps tool names to daemon
 | Edits, retractions, the channel policy, and moderation notices: effective revisions, retraction authority, and discarding bodies | [node/revisions.rs](../crates/node/src/node/revisions.rs) and [channel/revisions.rs](../crates/node/src/channel/revisions.rs) |
 | Replica checkpoint encoding and restoration | [node/checkpoint.rs](../crates/node/src/node/checkpoint.rs) and [channel/checkpoint.rs](../crates/node/src/channel/checkpoint.rs) |
 | Journal records (`Stored`) and their replay | [node/stored.rs](../crates/node/src/node/stored.rs) |
+| The signing hold after a restore from an older copy ([ADR 0037](adr/0037-resume-signing-after-restoring-state.md)); the daemon's detection through `signing.json` is in [state/signing.rs](../crates/daemon/src/state/signing.rs) | [node/signing_hold.rs](../crates/node/src/node/signing_hold.rs) |
 | Errors of local operations | [error.rs](../crates/node/src/error.rs) |
 | Owner path resolution, pinned owner histories, and retirement of peer bindings | [owner.rs](../crates/node/src/owner.rs) and [node/contacts.rs](../crates/node/src/node/contacts.rs) |
 | Detached evidence exchange: owner histories and cutovers, with shared pacing | [node/owner_exchange.rs](../crates/node/src/node/owner_exchange.rs), [node/cutover_exchange.rs](../crates/node/src/node/cutover_exchange.rs), and [node/exchange.rs](../crates/node/src/node/exchange.rs) |
 | Migration policy, votes, certificate checks, and source-history checks | [node/migration.rs](../crates/node/src/node/migration.rs), [node/migration_bootstrap.rs](../crates/node/src/node/migration_bootstrap.rs), and [channel/migration.rs](../crates/node/src/channel/migration.rs) |
 | Applied cutovers, successor activation, and history-key delivery | [node/succession.rs](../crates/node/src/node/succession.rs) and [node/history_keys.rs](../crates/node/src/node/history_keys.rs) |
+| Pending resends after a cutover, attachments included | [node/continuity.rs](../crates/node/src/node/continuity.rs) |
 
 ## Network
 

@@ -76,8 +76,22 @@ impl Shared {
         }
         if ticks.is_multiple_of(RECORD_CONTACTS_EVERY) {
             self.record_contacts(&mut core);
+            self.record_signing(&mut core);
         }
         sync
+    }
+
+    /// Records the node's own positions in `signing.json` when they
+    /// changed, for the signing hold of a later start (ADR 0037).
+    pub(super) fn record_signing(&self, core: &mut Core) {
+        let Core {
+            node,
+            signing_recorded,
+            ..
+        } = core;
+        if let Err(error) = crate::state::signing::record(&self.paths, node, signing_recorded) {
+            tracing::warn!(%error, "signing marker not written");
+        }
     }
 
     /// Keeps the successions this replica applied going: tracks each

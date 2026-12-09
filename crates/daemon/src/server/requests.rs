@@ -72,7 +72,8 @@ pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
         | Request::MigrationPin { .. }
         | Request::ChannelDirect { .. }
         | Request::ProfileSet { .. }
-        | Request::ProfileStatus { .. } => (Daemon, true),
+        | Request::ProfileStatus { .. }
+        | Request::SigningRelease { .. } => (Daemon, true),
 
         // These handlers use only the acting identity and its channel view.
         Request::Status
@@ -293,7 +294,28 @@ impl Shared {
             version_notices,
             suite_notices,
             restart_needed: self.restart_needed.borrow().clone(),
+            signing_hold: sub
+                .is_none()
+                .then(|| signing_hold_out(&core.node))
+                .flatten(),
             sub,
+        })
+    }
+
+    /// Releases the signing hold for one channel or as a whole.
+    fn release_signing(&self, given: Option<String>) -> Result<Value, api::Error> {
+        let channel = match given {
+            Some(mut given) => {
+                self.resolve_channel(&mut given)?;
+                Some(super::channel(&given)?)
+            }
+            None => None,
+        };
+        let mut core = self.core();
+        let released = core.node.release_signing(channel.as_ref());
+        result(api::SigningRelease {
+            released: released.iter().map(held_out).collect(),
+            ended: core.node.signing_hold().is_none(),
         })
     }
 
@@ -323,6 +345,7 @@ impl Shared {
             }
             Request::Status => self.status(),
             Request::Stop => Ok(json!({})),
+            Request::SigningRelease { channel } => self.release_signing(channel),
             Request::SubBind { .. } => Err(api::Error::new(
                 "invalid_request",
                 "a helper can only be bound on a trusted connection",
@@ -436,4 +459,22 @@ impl Shared {
             | Request::ProfileStatus { .. }) => self.handle_profile(request),
         }
     }
+}
+
+/// An identity and a channel as the local API reports them.
+fn held_out((identity, channel): &(airc_crypto::PublicKey, ChannelId)) -> api::HeldStream {
+    api::HeldStream {
+        identity: text::identity(identity),
+        channel: text::channel(channel),
+    }
+}
+
+/// The signing hold in effect, if any, as the local API reports it.
+fn signing_hold_out(node: &airc_node::Node) -> Option<api::SigningHold> {
+    let hold = node.signing_hold()?;
+    Some(api::SigningHold {
+        reason: hold.reason.as_str().to_owned(),
+        since_ms: hold.since_ms,
+        held: node.held_streams().iter().map(held_out).collect(),
+    })
 }

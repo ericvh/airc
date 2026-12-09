@@ -212,7 +212,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `later` | `message_later` | messages saved for later |
 | `send` | `message_send` | entry; a closed channel refuses with `channel_succeeded` |
 | `pending` | `message_pending` | this identity's entries a closed channel holds outside its boundary |
-| `resend` | `message_resend` | entry in the successor |
+| `resend` | `message_resend` | entry in the successor, with its attachments published again there |
 | `owner_show` | `owner_show` | pinned owner key histories |
 | `migration_status` | `migration_status` | pinned policy, cutover, successor or dispute, predecessor, missing history, pending resends |
 | `forward` | `message_forward` | entry that names the original |

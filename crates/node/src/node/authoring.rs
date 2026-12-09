@@ -222,6 +222,10 @@ impl Node {
         if replica.is_closed() {
             return Err(self.closed_channel(channel));
         }
+        // A new group channel has no earlier positions to collide with.
+        if matches!(kind, DraftKind::Next) {
+            self.check_signing_hold(me, channel)?;
+        }
         let last = replica.last_seq(me);
         let control_prev = last.and_then(|(_, id)| {
             let envelope = &replica.entry(id)?.envelope;

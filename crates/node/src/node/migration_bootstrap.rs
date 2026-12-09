@@ -73,6 +73,13 @@ impl Node {
         secret: &SecretKey,
     ) -> crate::Result<Option<Stored>> {
         let id = self.migration_approval_context(policy, anchor, secret)?;
+        if !self
+            .migrations
+            .bootstrap_snapshot()
+            .contains_key(policy.source())
+        {
+            self.check_vote_hold()?;
+        }
         Ok(self
             .migrations
             .reserve_bootstrap(policy.source(), &id, &self.registry)?

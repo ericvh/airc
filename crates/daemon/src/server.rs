@@ -192,6 +192,8 @@ struct Core {
     journal: Journal,
     /// Set when a journal write failed. Nothing is sent afterwards.
     journal_failed: bool,
+    /// The own positions last written to `signing.json`.
+    signing_recorded: Option<Vec<u8>>,
 }
 
 impl Core {
@@ -308,6 +310,10 @@ fn node_error(error: airc_node::Error) -> api::Error {
         E::NotEditable(_) => ("not_editable", false),
         E::NotRetractable(_) => ("not_retractable", false),
         E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
+        // Clears once a peer shows the identity's latest entry, or after
+        // `daemon release-signing`.
+        E::SigningHeld => ("signing_held", true),
+        E::MissingAttachment(_) => ("missing_attachment", false),
     };
     let message = match &error {
         E::Succeeded(successor) => format!(
@@ -779,6 +785,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
     }
     connections.shutdown().await;
     shared.record_contacts(&mut shared.core());
+    shared.record_signing(&mut shared.core());
     shared.flush();
     shared.transport.close().await;
     drop(shared);

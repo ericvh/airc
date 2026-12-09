@@ -47,6 +47,7 @@ mod quota;
 mod reading;
 mod revisions;
 mod rotation;
+mod signing_hold;
 mod social;
 mod stored;
 mod subchannels;
@@ -63,7 +64,8 @@ pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use migration::{MigrationDraft, SuccessorDraft};
 pub use quorum::QuorumLeaseRequest;
 pub use reading::{SearchMatch, SearchPage};
-pub use revisions::{EditMessage, PendingNotice, RetractMessage, Retracted};
+pub use revisions::{EditMessage, PendingNotice, RetractMessage, Retracted, SealedNotice};
+pub use signing_hold::{HoldReason, SigningHold};
 pub use social::{Activity, ForwardMessage, Reaction, ReactionUpdate, Thread, ThreadWatch};
 pub use stored::Stored;
 pub use subchannels::SubchannelDraft;
@@ -155,7 +157,13 @@ pub struct Node {
     migrations: migration::Migrations,
     cutovers: succession::Cutovers,
     /// Moderation notices that wait for their direct channel.
-    notices: Vec<revisions::PendingNotice>,
+    notices: Vec<revisions::QueuedNotice>,
+    /// Whether a restored record or checkpoint held a notice in clear.
+    clear_notices: bool,
+    /// The signing hold in effect, if any.
+    hold: Option<signing_hold::SigningHold>,
+    /// What peers claimed about held logs.
+    hold_claims: signing_hold::Claims,
     cutover_pulls: cutover_exchange::EvidencePulls,
     /// Deliveries of history keys fully installed or found unusable.
     history_absorbed: BTreeSet<MsgId>,
@@ -222,6 +230,9 @@ impl Node {
             migrations: migration::Migrations::default(),
             cutovers: succession::Cutovers::default(),
             notices: Vec::new(),
+            clear_notices: false,
+            hold: None,
+            hold_claims: BTreeMap::new(),
             cutover_pulls: cutover_exchange::EvidencePulls::default(),
             history_absorbed: BTreeSet::new(),
             awaited_direct: BTreeSet::new(),

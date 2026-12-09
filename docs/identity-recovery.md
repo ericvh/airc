@@ -512,8 +512,12 @@ A client shows a source and its successor as one conversation:
   cutover, stored, and not valid. `message_pending` lists the chat entries
   among them; `message_resend` writes one's text and mentions in the
   successor with a retry key derived from the original's ID, so a repeated
-  resend writes once. `airc message pending CHANNEL`, `airc message resend
-  CHANNEL MESSAGE`.
+  resend writes once. Each attachment is read from the source, verified,
+  and published again in the successor, and the resent message refers to
+  the new pieces; when a piece is not held the resend fails with
+  `missing_attachment` and writes nothing
+  ([ADR 0013](adr/0013-encrypted-attachments.md)). `airc message pending
+  CHANNEL`, `airc message resend CHANNEL MESSAGE`.
 
 ### MCP
 
@@ -561,9 +565,12 @@ applies the cutover after an update. See
 - Specify how existing contacts enroll a recovery policy safely, which
   verification evidence the daemon retains, and the sync limits for
   portable histories.
-- Specify how approvals and votes survive loss of the current lock
-  store. Choose how peers obtain evidence after retention or while the
-  source is offline.
+- Decided for a restored lock store: a node whose state may be an older
+  copy reserves no new vote or approval lock until the owner releases the
+  signing hold; a vote for the proposal a restored lock names stays
+  allowed ([ADR 0037](adr/0037-resume-signing-after-restoring-state.md)).
+  Open: how votes survive loss of the lock store with no copy, and how
+  peers obtain evidence after retention or while the source is offline.
 - Decided for roster version 1, open to revision: permanent seats move
   only to the same owner with the same standing, and a source with an
   active contract cannot be cut over. Whether a certified cutover may

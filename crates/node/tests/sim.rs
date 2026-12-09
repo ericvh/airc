@@ -51,6 +51,8 @@ mod restart;
 mod revisions;
 #[path = "sim/rotation.rs"]
 mod rotation;
+#[path = "sim/signing_hold.rs"]
+mod signing_hold;
 #[path = "sim/social.rs"]
 mod social;
 #[path = "sim/subchannels.rs"]

@@ -121,10 +121,24 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
                         label(&restart.program)
                     )
                 });
+            let signing = status
+                .signing_hold
+                .as_ref()
+                .map_or_else(String::new, |hold| {
+                    format!(
+                        "\nSigning:   held ({}) in {} channels until peers show the latest entries; see `airc daemon release-signing`",
+                        hold.reason,
+                        hold.held
+                            .iter()
+                            .map(|held| &held.channel)
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .len()
+                    )
+                });
             Ok(Output {
                 plain: None,
                 text: format!(
-                    "Identity:  {}{}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}\nBuild:     {build}{restart}{}{notices}",
+                    "Identity:  {}{}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}\nBuild:     {build}{restart}{signing}{}{notices}",
                     status.identity,
                     status
                         .name
@@ -174,6 +188,26 @@ fn report(command: DaemonCommand, session: &Session) -> Result<Output, Failure> 
                     "upgrade": journal.backup.is_some(),
                     "backup": journal.backup,
                 }),
+            })
+        }
+        DaemonCommand::ReleaseSigning { channel } => {
+            let value = session.call(Request::SigningRelease { channel })?;
+            let release: api::SigningRelease = typed(&value)?;
+            let mut text = if release.ended {
+                "Signing hold ended".to_owned()
+            } else {
+                "Signing hold continues for other channels and migration votes".to_owned()
+            };
+            for held in &release.released {
+                text.push_str(&format!(
+                    "\nReleased:  {} in {}",
+                    held.identity, held.channel
+                ));
+            }
+            Ok(Output {
+                plain: Some(if release.ended { "ended" } else { "held" }.to_owned()),
+                text,
+                value,
             })
         }
         DaemonCommand::Stop => Ok(Output {

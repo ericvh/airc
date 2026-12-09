@@ -29,6 +29,19 @@ pub(crate) enum DaemonCommand {
     },
     /// Stop the daemon.
     Stop,
+    /// Release the signing hold after a restore.
+    ///
+    /// When the journal may be an older copy, the daemon writes no entry in
+    /// a channel until a peer shows its latest entry there, and signs no
+    /// new migration vote. Release the hold only after making sure that
+    /// this state directory holds the latest entries and votes its
+    /// identities signed. Without --channel, the whole hold ends, migration
+    /// votes included.
+    ReleaseSigning {
+        /// Release this channel only.
+        #[arg(long, value_name = "CHANNEL")]
+        channel: Option<String>,
+    },
     /// Check the local file formats and do a test of pending journal
     /// upgrades.
     ///
