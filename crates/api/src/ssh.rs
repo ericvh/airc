@@ -213,9 +213,10 @@ pub fn discover_with(
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(discovery_script().as_bytes());
     }
-    let output = crate::process::collect_within(child, Duration::from_secs(10), DISCOVERY_BYTES)
-        .map_err(|error| error.to_string())?
-        .ok_or("SSH did not answer in time.")?;
+    let output =
+        crate::process::collect_within(child, Some(Duration::from_secs(10)), DISCOVERY_BYTES)
+            .map_err(|error| error.to_string())?
+            .ok_or("SSH did not answer in time.")?;
     // Text that is not UTF-8 counts as no text.
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap_or_default();
     let status = output.status;

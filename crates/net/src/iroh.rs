@@ -30,16 +30,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ::iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream, presets};
-use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
+use ::iroh::endpoint::{Connection, RecvStream, SendStream, presets};
+use ::iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
 use airc_crypto::suites::Hybrid;
 use airc_crypto::{OsEntropy, PublicKey, Registry, Suite};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
 use crate::{Config, Contact, Datagram, Limits, PeerAddr, PeerId, Relays};
 
 mod addresses;
 mod admission;
+mod dialing;
 mod discovery;
 mod lookup;
 mod pacing;
@@ -48,6 +49,7 @@ mod tls;
 
 use addresses::{AddressBook, endpoint_id, peer_id, relay_url, usable};
 use admission::{Admission, Admitted, Live};
+use dialing::Dial;
 use pacing::ReadPacer;
 
 /// Protocol identifier of connections that begin with peer authentication.
@@ -199,6 +201,16 @@ struct Shared {
     live: Mutex<Live>,
     /// What this endpoint saw of each peer since it was bound.
     contacts: Mutex<HashMap<EndpointId, Contact>>,
+}
+
+/// [`Error::PeerAuthKey`] unless `secret` is a signing key of suite
+/// `0x0003`.
+fn check_peer_auth_key(secret: &airc_crypto::SecretKey) -> Result<(), Error> {
+    if secret.suite == Hybrid::ID && Hybrid.sig_public(secret).is_ok() {
+        Ok(())
+    } else {
+        Err(Error::PeerAuthKey)
+    }
 }
 
 /// When a contact changed: Unix milliseconds.
@@ -472,116 +484,11 @@ impl Shared {
         });
     }
 
-    async fn connection(self: &Arc<Self>, remote: EndpointId) -> Result<Connection, Error> {
-        let addr = self
-            .addresses
-            .lock()
-            .expect("lock")
-            .route(&remote)
-            .unwrap_or_else(|| EndpointAddr::new(remote));
-        self.dial(addr).await
-    }
-
-    /// The connection held for `addr`'s endpoint, else the result of a
-    /// dial. Concurrent callers share one dial, so they take one place of
-    /// [`Limits::max_connections_per_peer`].
-    async fn dial(self: &Arc<Self>, addr: EndpointAddr) -> Result<Connection, Error> {
-        let remote = addr.id;
-        let mut result = {
-            let mut dialing = self.dialing.lock().expect("lock");
-            // Checked under the dial lock: a dial that ends meanwhile has
-            // served its connection before it leaves `dialing`.
-            if let Some(held) = self.connections.lock().expect("lock").get(&remote) {
-                return Ok(held.connection.clone());
-            }
-            match dialing.get(&remote) {
-                Some(result) => result.clone(),
-                None => {
-                    let (send, result) = watch::channel(None);
-                    dialing.insert(remote, result.clone());
-                    // Admission runs in its own task: a caller that stops
-                    // waiting leaves it to end, so the connection is either
-                    // served or released and closed.
-                    let shared = Arc::clone(self);
-                    tokio::spawn(async move {
-                        let dial = Dialing {
-                            shared: Arc::clone(&shared),
-                            remote,
-                        };
-                        let connected = async {
-                            let connection = shared.connect(addr).await?;
-                            shared.adopt(connection.clone(), true).await?;
-                            Ok(connection)
-                        }
-                        .await;
-                        if let Err(error) = &connected {
-                            shared.failed(remote, error);
-                        }
-                        drop(dial);
-                        send.send_replace(Some(connected));
-                    });
-                    result
-                }
-            }
-        };
-        let ended = result.wait_for(Option::is_some).await;
-        match ended.as_deref() {
-            Ok(Some(connected)) => connected.clone(),
-            _ => Err(Error::Connect("the dial ended without a result".to_owned())),
-        }
-    }
-
-    /// Opens a QUIC connection offering `airc/2` and `airc/1`, within
-    /// [`CONNECT_TIMEOUT`].
-    async fn connect(&self, addr: EndpointAddr) -> Result<Connection, Error> {
-        tokio::time::timeout(CONNECT_TIMEOUT, self.handshake(addr))
-            .await
-            .map_err(|_| Error::Connect("no handshake within 10 s".to_owned()))?
-    }
-
-    async fn handshake(&self, addr: EndpointAddr) -> Result<Connection, Error> {
-        let failed = |error: &dyn std::fmt::Display| Error::Connect(error.to_string());
-        if self.v1_only {
-            return self
-                .endpoint
-                .connect(addr, ALPN_V1)
-                .await
-                .map_err(|e| failed(&e));
-        }
-        let options = ConnectOptions::new().with_additional_alpns(vec![ALPN_V1.to_vec()]);
-        self.endpoint
-            .connect_with_opts(addr, ALPN, options)
-            .await
-            .map_err(|e| failed(&e))?
-            .await
-            .map_err(|e| failed(&e))
-    }
-
     async fn send_on(connection: &Connection, bytes: &[u8]) -> Result<(), Error> {
         let failed = |e: &dyn std::fmt::Display| Error::Send(e.to_string());
         let mut stream = connection.open_uni().await.map_err(|e| failed(&e))?;
         stream.write_all(bytes).await.map_err(|e| failed(&e))?;
         stream.finish().map_err(|e| failed(&e))
-    }
-}
-
-/// The result of a dial in progress: `None` until it ends.
-type Dial = watch::Receiver<Option<Result<Connection, Error>>>;
-
-/// A dial's entry in [`Shared::dialing`], removed when the dial ends or its
-/// task stops.
-struct Dialing {
-    shared: Arc<Shared>,
-    remote: EndpointId,
-}
-
-impl Drop for Dialing {
-    fn drop(&mut self) {
-        self.shared
-            .dialing
-            .lock()
-            .expect("lock")
-            .remove(&self.remote);
     }
 }
 
@@ -629,9 +536,7 @@ impl Transport {
                     .0
             }
         };
-        if peer_auth_key.suite != Hybrid::ID || Hybrid.sig_public(&peer_auth_key).is_err() {
-            return Err(Error::PeerAuthKey);
-        }
+        check_peer_auth_key(&peer_auth_key)?;
         // An acceptor selects the first of its protocols that the dialer
         // offers.
         let alpns = if v1_only {
@@ -838,9 +743,7 @@ impl Transport {
     /// Signs later proofs with `secret`, a signing key of suite `0x0003`.
     /// Connections already authenticated keep their result.
     pub fn set_peer_auth_key(&self, secret: airc_crypto::SecretKey) -> Result<(), Error> {
-        if secret.suite != Hybrid::ID || Hybrid.sig_public(&secret).is_err() {
-            return Err(Error::PeerAuthKey);
-        }
+        check_peer_auth_key(&secret)?;
         *self.shared.peer_auth_key.lock().expect("lock") = secret;
         Ok(())
     }

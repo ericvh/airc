@@ -1,5 +1,7 @@
 //! Daemon reconfiguration and journal replay for detached contact histories.
 
+mod common;
+
 use std::time::Duration;
 
 use airc_api::{
@@ -19,40 +21,13 @@ use airc_proto::owner::{
     RecoveryPolicy,
 };
 use airc_state::Paths;
+use common::{Daemon, options};
 use serde_json::json;
-use tempfile::TempDir;
-use tokio::{sync::oneshot, task::JoinHandle, time};
+use tokio::time;
 
 const DEADLINE: Duration = Duration::from_secs(15);
 
-struct Daemon {
-    task: JoinHandle<Result<airc_daemon::Ended, airc_daemon::Error>>,
-    paths: Paths,
-}
-
 impl Daemon {
-    async fn start(paths: &Paths) -> Self {
-        Self::start_with(options(paths)).await
-    }
-
-    async fn start_with(options: Options) -> Self {
-        let paths = options.paths.clone();
-        let (ready, started) = oneshot::channel();
-        let task = tokio::spawn(run(options, move || {
-            let _ = ready.send(());
-        }));
-        if !matches!(time::timeout(DEADLINE, started).await, Ok(Ok(()))) {
-            assert!(
-                !task.is_finished(),
-                "daemon failed to start: {:?}",
-                task.await
-            );
-            task.abort();
-            panic!("daemon startup timed out");
-        }
-        Self { task, paths }
-    }
-
     async fn status(&self) -> Status {
         let result = client::call(&self.paths, &Request::Status).await.unwrap();
         serde_json::from_value(result).unwrap()
@@ -73,40 +48,8 @@ impl Daemon {
     }
 }
 
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-fn options(paths: &Paths) -> Options {
-    Options {
-        paths: paths.clone(),
-        relays: Relays::Disabled,
-        direct: true,
-        require_hybrid: false,
-        require_peer_auth: false,
-        share_known_peers: false,
-        discover_lan: false,
-        dns_discovery: None,
-        passphrase: None,
-        loopback: true,
-        advertise_name: false,
-        program_check: None,
-    }
-}
-
-fn directory() -> TempDir {
-    let mut dir = tempfile::Builder::new();
-    dir.prefix("airc-owner-");
-    #[cfg(unix)]
-    {
-        dir.tempdir_in("/tmp").unwrap()
-    }
-    #[cfg(not(unix))]
-    {
-        dir.tempdir().unwrap()
-    }
+fn directory() -> tempfile::TempDir {
+    common::directory("airc-owner-")
 }
 
 fn enroll(paths: &Paths) -> (OwnerId, [OwnerRecord; 2]) {

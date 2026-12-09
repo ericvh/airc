@@ -9,9 +9,7 @@ use airc_net::PeerId;
 use airc_net::iroh::Transport;
 use airc_net::{Config, Relays};
 use airc_node::{Item, Node, ReadableStream};
-use airc_proto::{
-    Body, ChannelId, Content, IdemKey, Mention, MentionTarget, ParticipantKind, TransportKind,
-};
+use airc_proto::{Body, ChannelId, Content, IdemKey, Mention, MentionTarget, ParticipantKind};
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
@@ -23,6 +21,7 @@ use crate::identity::Identity;
 use crate::local;
 use crate::state::{self, Journal, Keys, Paths, Profile, Saved, SubStore};
 use crate::text;
+use startup::{Loaded, prepare_core};
 
 mod activity;
 mod attachments;
@@ -48,6 +47,7 @@ mod requests;
 mod rotation;
 mod search;
 mod social;
+mod startup;
 mod subchannels;
 mod subs;
 mod tasks;
@@ -570,167 +570,6 @@ impl Shared {
             .author(&self.me, id, body, Some(key), now())
             .map_err(node_error)?;
         Self::written(&written, id)
-    }
-}
-
-/// What `run` reads from the state directory before the node exists.
-struct Loaded {
-    profile: Profile,
-    store: SubStore,
-    identity: Identity,
-    saved: state::PreparedSaved,
-    journal: (Journal, state::JournalContents),
-    pairings: crate::owner_contacts::Pairings,
-}
-
-/// Builds the node from the keys and the journal, restores the
-/// sub-identities still admitted and the saved local state, and finishes
-/// the upgrades of the state files.
-fn prepare_core(
-    paths: &Paths,
-    transport: &Transport,
-    registry: Registry,
-    keys: Keys,
-    loaded: Loaded,
-) -> Result<(PublicKey, Core), Error> {
-    let Loaded {
-        profile,
-        mut store,
-        identity,
-        saved,
-        journal: (mut journal, contents),
-        pairings,
-    } = loaded;
-    let mut node = Node::new(
-        registry,
-        transport.peer_id(),
-        TransportKind::Iroh,
-        Box::new(OsEntropy),
-    );
-    let me = node.add_identity(keys.identity, keys.kem, &identity.chain, now())?;
-    // The sub-identities held: those whose keys open and whose
-    // sub-delegation has not ended. The others are dropped from the file;
-    // the node removes from its channel what it issued and has ended.
-    let mut held = BTreeMap::new();
-    for record in &store.records {
-        let Some((secret, kem)) = store.keys(record) else {
-            continue;
-        };
-        let Some((public, sub)) = subs::held(record, &secret, &kem, now()) else {
-            continue;
-        };
-        if node
-            .add_identity(secret, kem, &sub.identity.chain, now())
-            .is_ok()
-        {
-            held.insert(public, sub);
-        }
-    }
-    for token in &saved.current().channels {
-        if let Some(id) = text::parse_channel(token) {
-            node.join(&id);
-        }
-    }
-    if let Some(checkpoint) = contents.checkpoint {
-        node.restore_checkpoint(&checkpoint)?;
-    }
-    for record in contents.records {
-        node.restore(record)?;
-    }
-    node.restored();
-    channels::restore_history_archives(paths, &mut node);
-    held.retain(|identity, helper| {
-        if let Some((generation, end)) = helper.effective_admission(&mut node, identity)
-            && end > now()
-        {
-            helper.generation = Some(generation);
-            helper.admission.send_replace(end);
-            return true;
-        }
-        node.remove_identity(identity);
-        false
-    });
-    let owner_routes = pairings
-        .install(&mut node, transport)
-        .map_err(Error::OwnerContacts)?;
-    let owner_pins = pairings.peer_auth_pins();
-    let saved = state::finish_upgrades(paths, saved, &mut store, |identity| {
-        held.contains_key(identity)
-    })?;
-    restore_thread_watches(&mut node, &saved.thread_watches);
-    restore_reads(&mut node, &me, &saved.cursors, &saved.sub_cursors);
-    for (identity, reads) in &saved.subs {
-        if let Some(identity) = text::parse_identity(identity).filter(|i| held.contains_key(i)) {
-            restore_reads(&mut node, &identity, &reads.cursors, &reads.sub_cursors);
-        }
-    }
-    for token in &saved.peers {
-        if let Some(addr) = text::parse_peer_addr(token) {
-            let _ = transport.add_peer(&addr);
-        }
-    }
-
-    journal.append(&node.take_stored())?;
-    node.prepare_addressing();
-    Ok((
-        me,
-        Core {
-            node,
-            identity,
-            subs: held,
-            store,
-            saved,
-            owner_routes,
-            owner_pins,
-            profile,
-            token_name: None,
-            journal,
-            journal_failed: false,
-        },
-    ))
-}
-
-/// Restores the thread choices saved by identity, channel, and thread.
-fn restore_thread_watches(node: &mut Node, watches: &BTreeMap<String, state::ThreadWatches>) {
-    for (identity, channels) in watches {
-        let Some(identity) = text::parse_identity(identity) else {
-            continue;
-        };
-        for (token, threads) in channels {
-            let Some(id) = text::parse_channel(token) else {
-                continue;
-            };
-            for (root, choice) in threads {
-                if let Some(root) = text::parse_message(root) {
-                    node.restore_thread_choice(&identity, &id, root, *choice);
-                }
-            }
-        }
-    }
-}
-
-/// Restores the read cursors of `identity`: per channel, and per
-/// sub-channel stream.
-fn restore_reads(
-    node: &mut Node,
-    identity: &PublicKey,
-    cursors: &BTreeMap<String, u64>,
-    sub_cursors: &BTreeMap<String, BTreeMap<String, u64>>,
-) {
-    for (token, position) in cursors {
-        if let Some(id) = text::parse_channel(token) {
-            node.ack(identity, &id, *position);
-        }
-    }
-    for (token, cursors) in sub_cursors {
-        let Some(id) = text::parse_channel(token) else {
-            continue;
-        };
-        for (sub, position) in cursors {
-            if let Some(sub) = text::parse_message(sub) {
-                node.ack_in(identity, &id, Some(&sub), *position);
-            }
-        }
     }
 }
 

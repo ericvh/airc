@@ -169,7 +169,7 @@ impl Updates {
 fn check(command: &std::path::Path) -> Result<Release, String> {
     let output = airc_api::process::output_within(
         std::process::Command::new(command).args(["--json", "--no-input", "update", "check"]),
-        LIMIT,
+        Some(LIMIT),
     )
     .map_err(|error| format!("{} {error}", command.display()))?;
     parse(&output.stdout)

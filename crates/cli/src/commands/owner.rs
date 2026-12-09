@@ -16,10 +16,6 @@ use crate::args::OwnerCommand;
 use crate::files::{read_limited, save_new};
 use crate::output::{Failure, Output, failure, optional, records, typed, yes};
 
-pub(super) fn api_failure(error: api::Error) -> Failure {
-    Failure { exit: 1, error }
-}
-
 /// The refusal of a malformed `what`.
 pub(super) fn invalid(what: &str) -> impl FnOnce(airc_proto::Error) -> Failure + '_ {
     move |error| failure("invalid_argument", format!("{what}: {error}"))
@@ -95,6 +91,27 @@ fn drafted(statement: &OwnerStatement, to: &Path) -> Result<Output, Failure> {
     Ok(Output::single(value, owner, text))
 }
 
+/// Writes to `to` the statement of a transition of the owner `owner`, or of
+/// the owner whose active key is this identity, to the keys of the contact
+/// token `replacement`. `transition` is read after both arguments.
+fn draft_transition(
+    session: &Session,
+    owner: Option<&str>,
+    replacement: &str,
+    to: &Path,
+    transition: impl FnOnce() -> Result<Transition, Failure>,
+) -> Result<Output, Failure> {
+    let owner = owner_arg(owner)?;
+    let replacement = self::replacement(replacement)?;
+    let statement = owner_history::draft_transition(
+        &session.paths,
+        owner.as_ref(),
+        replacement,
+        transition()?,
+    )?;
+    drafted(&statement, to)
+}
+
 pub(super) fn owner(
     command: OwnerCommand,
     session: &Session,
@@ -108,59 +125,36 @@ pub(super) fn owner(
             to,
         } => {
             let statement =
-                owner_history::draft_enrollment(paths, identities(&recovery)?, threshold)
-                    .map_err(api_failure)?;
+                owner_history::draft_enrollment(paths, identities(&recovery)?, threshold)?;
             drafted(&statement, &to)
         }
         OwnerCommand::Rotate {
-            replacement: contact,
+            replacement,
             owner,
             to,
-        } => {
-            let statement = owner_history::draft_transition(
-                paths,
-                owner_arg(owner.as_deref())?.as_ref(),
-                replacement(&contact)?,
-                Transition::Rotate,
-            )
-            .map_err(api_failure)?;
-            drafted(&statement, &to)
-        }
+        } => draft_transition(session, owner.as_deref(), &replacement, &to, || {
+            Ok(Transition::Rotate)
+        }),
         OwnerCommand::Recover {
             owner,
-            replacement: contact,
+            replacement,
             to,
-        } => {
-            let statement = owner_history::draft_transition(
-                paths,
-                owner_arg(Some(&owner))?.as_ref(),
-                replacement(&contact)?,
-                Transition::Recover,
-            )
-            .map_err(api_failure)?;
-            drafted(&statement, &to)
-        }
+        } => draft_transition(session, Some(&owner), &replacement, &to, || {
+            Ok(Transition::Recover)
+        }),
         OwnerCommand::SetRecovery {
-            replacement: contact,
+            replacement,
             recovery,
             threshold,
             owner,
             to,
-        } => {
-            let statement = owner_history::draft_transition(
-                paths,
-                owner_arg(owner.as_deref())?.as_ref(),
-                replacement(&contact)?,
-                Transition::SetRecovery(identities(&recovery)?, threshold),
-            )
-            .map_err(api_failure)?;
-            drafted(&statement, &to)
-        }
+        } => draft_transition(session, owner.as_deref(), &replacement, &to, || {
+            Ok(Transition::SetRecovery(identities(&recovery)?, threshold))
+        }),
         OwnerCommand::Endorse { statement, to } => {
             let statement = read_statement(&statement)?;
             let passphrase = input.unlock(paths)?;
-            let endorsement = owner_history::endorse(paths, passphrase.as_ref(), &statement)
-                .map_err(api_failure)?;
+            let endorsement = owner_history::endorse(paths, passphrase.as_ref(), &statement)?;
             let bytes = endorsement.to_bytes().map_err(invalid("endorsement"))?;
             let file = save_new(&to, &bytes, "endorsement")?;
             let mut value = statement_value(&statement)?;
@@ -195,7 +189,7 @@ pub(super) fn owner(
                             OwnerEndorsement::from_bytes(bytes).map_err(invalid("endorsement"))
                         })
                         .collect::<Result<Vec<_>, _>>()?;
-                    owner_history::submit(paths, &statement, endorsements).map_err(api_failure)?
+                    owner_history::submit(paths, &statement, endorsements)?
                 }
             };
             let text = format!(

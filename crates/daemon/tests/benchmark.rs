@@ -3,15 +3,17 @@
 //! peers, unconnected peers, and many channels. Each prints one line per
 //! request with the mean, median, and 99th percentile in microseconds.
 
+mod common;
+
 use std::time::{Duration, Instant};
 
 use airc_api::{api::Request, client, text};
-use airc_daemon::{Options, run, state::Keys};
-use airc_net::{PeerAddr, PeerId, Relays};
+use airc_daemon::{Options, state::Keys};
+use airc_net::{PeerAddr, PeerId};
 use airc_state::Paths;
+use common::{Daemon, directory};
 use serde_json::{Value, json};
-use tempfile::TempDir;
-use tokio::{sync::oneshot, task::JoinHandle, time};
+use tokio::time;
 
 const DEADLINE: Duration = Duration::from_secs(60);
 
@@ -22,61 +24,30 @@ fn count(name: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
-struct Daemon {
-    task: JoinHandle<Result<airc_daemon::Ended, airc_daemon::Error>>,
-    paths: Paths,
+/// Whether the switch `name` is on: unset or anything but `0`.
+fn switch(name: &str) -> bool {
+    std::env::var(name).map_or(true, |value| value != "0")
 }
 
 impl Daemon {
-    async fn start(paths: &Paths, advertise_name: bool) -> Self {
+    /// Creates keys at `paths` and starts a daemon there.
+    async fn create(paths: &Paths, advertise_name: bool) -> Self {
         Keys::create(paths, None).unwrap();
-        let options = Options {
-            paths: paths.clone(),
-            relays: Relays::Disabled,
-            direct: true,
-            require_hybrid: false,
-            require_peer_auth: false,
-            share_known_peers: false,
-            discover_lan: false,
-            dns_discovery: None,
-            passphrase: None,
-            loopback: true,
+        Self::start_with(Options {
             advertise_name,
-            program_check: None,
-        };
-        let (ready, started) = oneshot::channel();
-        let task = tokio::spawn(run(options, move || {
-            let _ = ready.send(());
-        }));
-        time::timeout(DEADLINE, started).await.unwrap().unwrap();
-        Self {
-            task,
-            paths: paths.clone(),
-        }
+            ..common::options(paths)
+        })
+        .await
+    }
+
+    async fn try_call(&self, request: Value) -> Result<Value, client::Error> {
+        let request: Request = serde_json::from_value(request).unwrap();
+        client::call(&self.paths, &request).await
     }
 
     async fn call(&self, request: Value) -> Value {
-        let request: Request = serde_json::from_value(request).unwrap();
-        client::call(&self.paths, &request).await.unwrap()
+        self.try_call(request).await.unwrap()
     }
-
-    async fn try_call(&self, request: Value) -> Option<Value> {
-        let request: Request = serde_json::from_value(request).unwrap();
-        client::call(&self.paths, &request).await.ok()
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-fn directory() -> TempDir {
-    tempfile::Builder::new()
-        .prefix("airc-bench-")
-        .tempdir_in("/tmp")
-        .unwrap()
 }
 
 /// Runs `request` `samples` times and prints its latency.
@@ -105,10 +76,10 @@ async fn measure(daemon: &Daemon, label: &str, samples: usize, request: Value) -
 #[ignore = "release benchmark of reading edited and retracted messages"]
 async fn benchmark_reads() {
     let messages = count("AIRC_BENCH_MESSAGES", 800);
-    let edits = std::env::var("AIRC_BENCH_EDITS").map_or(true, |value| value != "0");
+    let edits = switch("AIRC_BENCH_EDITS");
     let samples = count("AIRC_BENCH_SAMPLES", 300);
-    let root = directory();
-    let daemon = Daemon::start(&Paths::at(root.path().join("reader")), false).await;
+    let root = directory("airc-bench-");
+    let daemon = Daemon::create(&Paths::at(root.path().join("reader")), false).await;
     let channel = daemon
         .call(json!({ "op": "channel_create", "name": "reads" }))
         .await["channel"]
@@ -199,9 +170,9 @@ async fn benchmark_peer_list() {
     let unconnected = count("AIRC_BENCH_UNCONNECTED_PEERS", 200);
     let traffic = count("AIRC_BENCH_MESSAGES", 50);
     let samples = count("AIRC_BENCH_SAMPLES", 200);
-    let root = directory();
-    let advertise = std::env::var("AIRC_BENCH_ADVERTISE").map_or(true, |value| value != "0");
-    let hub = Daemon::start(&Paths::at(root.path().join("hub")), advertise).await;
+    let root = directory("airc-bench-");
+    let advertise = switch("AIRC_BENCH_ADVERTISE");
+    let hub = Daemon::create(&Paths::at(root.path().join("hub")), advertise).await;
     hub.call(json!({ "op": "profile_set", "display_name": "hub" }))
         .await;
     let mut tokens = Vec::with_capacity(channels);
@@ -216,7 +187,7 @@ async fn benchmark_peer_list() {
     }
     let mut peers = Vec::with_capacity(named);
     for number in 0..named {
-        let daemon = Daemon::start(
+        let daemon = Daemon::create(
             &Paths::at(root.path().join(format!("peer{number}"))),
             advertise,
         )
@@ -271,7 +242,7 @@ async fn benchmark_peer_list() {
         if hub
             .try_call(json!({ "op": "peer_add", "addr": text::peer_addr(&addr) }))
             .await
-            .is_some()
+            .is_ok()
         {
             added += 1;
         }

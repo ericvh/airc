@@ -14,7 +14,7 @@ use airc_proto::migration::{
 };
 use serde_json::{Value, json};
 
-use super::owner::{api_failure, invalid};
+use super::owner::invalid;
 use super::{Passphrases, Session};
 use crate::args::{MigrationCommand, SuiteArg};
 use crate::files::{read_limited, read_limited_hex, save_new, save_new_hex, to_file};
@@ -309,8 +309,7 @@ pub(super) fn migration(
                 MigrationRoster::from_bytes(&bytes, &registry).map_err(invalid("roster"))?;
             let passphrase = input.unlock(paths)?;
             let keys = Keys::load(paths, passphrase.as_ref())?;
-            let mut authority = MigrationAuthority::open(paths, registry.clone())
-                .map_err(|error| api_failure(error.api()))?;
+            let mut authority = MigrationAuthority::open(paths, registry.clone())?;
             if let (Some(policy), Some(expected)) = (policy, policy_id) {
                 let bytes = read_limited(&policy, limits::MAX_MIGRATION_POLICY_BYTES, "policy")?;
                 let policy =
@@ -322,13 +321,9 @@ pub(super) fn migration(
                         "the policy file does not have the given policy ID",
                     ));
                 }
-                authority
-                    .pin_policy(&id, &policy)
-                    .map_err(|error| api_failure(error.api()))?;
+                authority.pin_policy(&id, &policy)?;
             }
-            let vote = authority
-                .vote(&proposal, &history, &roster, &keys.identity)
-                .map_err(|error| api_failure(error.api()))?;
+            let vote = authority.vote(&proposal, &history, &roster, &keys.identity)?;
             let bytes = vote.to_bytes().map_err(invalid("vote"))?;
             let file = save_new(&to, &bytes, "vote")?;
             let migration =
