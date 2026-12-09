@@ -63,7 +63,17 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
     screen.chat.select(quiet_stream.clone());
     assert_eq!(Recording::of(&screen.ctx).lock().unwrap().authorized, 1);
 
-    // The first answer marks where new Activity starts.
+    // The first answer marks where new Activity starts: a mention that
+    // arrives before it is part of the baseline and raises nothing.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !screen.chat.alerts.answered() {
+        assert!(Instant::now() < deadline, "the window read no Activity");
+        screen.paint_input(RawInput {
+            focused: true,
+            ..RawInput::default()
+        });
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let first = mention(&friend_api, &owner_api, &owner_key, &shared, "first");
     let shown = shown_after(&mut screen, &first, true);
     assert_eq!(shown.len(), 1, "{shown:?}");

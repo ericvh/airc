@@ -302,6 +302,13 @@ impl Alerts {
         (!clicks.is_empty(), targets)
     }
 
+    /// Whether the first Activity answer, which only marks where new rows
+    /// start, has been read.
+    #[cfg(test)]
+    pub(crate) fn answered(&self) -> bool {
+        self.newest.is_some()
+    }
+
     /// The event of the newest Activity row read so far.
     #[cfg(test)]
     pub(crate) fn newest(&self) -> Option<&str> {
