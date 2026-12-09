@@ -125,7 +125,7 @@ impl Channel {
     fn peer_logs<'a>(&self, theirs: &'a Summary, own_bare: bool) -> PeerLogs<'a> {
         let have: BTreeMap<&PublicKey, &AuthorLog> =
             theirs.have.iter().map(|log| (&log.author, log)).collect();
-        let disputed: BTreeMap<&PublicKey, MsgId> = have
+        let mut disputed: BTreeMap<&PublicKey, MsgId> = have
             .iter()
             .filter_map(|(&author, log)| {
                 let (_, end) = log.ranges.last()?;
@@ -133,6 +133,25 @@ impl Channel {
                 (*held != log.head).then(|| (author, held.clone()))
             })
             .collect();
+        // A bare range's head that differs from the entry held at its
+        // position is a fork as well: neither peer would send the other a
+        // header there otherwise.
+        for log in &theirs.bare {
+            if disputed.contains_key(&log.author) {
+                continue;
+            }
+            let differing = log
+                .ranges
+                .iter()
+                .zip(&log.heads)
+                .find_map(|(&(_, end), head)| {
+                    let held = self.slots.get(&(log.author.clone(), end))?;
+                    (held != head && self.entries[held].signed.is_some()).then(|| held.clone())
+                });
+            if let Some(held) = differing {
+                disputed.insert(&log.author, held);
+            }
+        }
         let bare = theirs
             .bare
             .iter()
@@ -188,6 +207,12 @@ impl Channel {
         self.slots
             .range((author.clone(), from)..=(author.clone(), to))
             .any(|(_, id)| self.entries[id].holds_body())
+    }
+
+    /// Whether the held entry `id` is a header without the body this
+    /// replica still wants: no retraction that holds removed the body.
+    fn is_bare(&self, id: &MsgId) -> bool {
+        !self.entries[id].envelope.has_body() && !self.revisions.is_withheld(id)
     }
 
     /// Forgets the cached summary after a change of what it describes.
@@ -277,7 +302,7 @@ impl Channel {
             // A header held without its body is reported as held once its
             // body is not wanted: while a retraction that holds removed it.
             // Until then it is bare.
-            if entry.envelope.has_body() || self.revisions.is_withheld(id) {
+            if !self.is_bare(id) {
                 let log = last_log(&mut have, author, || AuthorLog {
                     author: author.clone(),
                     ranges: Vec::new(),
@@ -289,8 +314,11 @@ impl Channel {
                 let log = last_log(&mut bare, author, || BareLog {
                     author: author.clone(),
                     ranges: Vec::new(),
+                    heads: Vec::new(),
                 });
                 append_position(&mut log.ranges, *seq);
+                log.heads.truncate(log.ranges.len() - 1);
+                log.heads.push(id.clone());
             }
         }
         Summary {
@@ -367,8 +395,11 @@ impl Channel {
                 let new = || BareLog {
                     author: author.clone(),
                     ranges: Vec::new(),
+                    heads: Vec::new(),
                 };
-                &mut last_log(&mut page.bare, author, new).ranges
+                let log = last_log(&mut page.bare, author, new);
+                log.heads.push(head(author, end));
+                &mut log.ranges
             } else {
                 let new = || AuthorLog {
                     author: author.clone(),
@@ -424,9 +455,10 @@ impl Channel {
     /// given, in arrival order. `sync` is the version the peer sent
     /// `theirs` in.
     ///
-    /// Where the peer's head for an author differs from the entry held at
-    /// that position, the author's whole held log is included, so that the
-    /// peer finds the lowest position at which the logs diverge. At a
+    /// Where the peer's head for an author, or the head of one of its bare
+    /// ranges, differs from the entry held at that position, the author's
+    /// whole held log is included, so that the peer finds the lowest
+    /// position at which the logs diverge. At a
     /// position `theirs` reports bare, only an entry with its body is sent.
     pub fn missing_for(
         &mut self,
@@ -541,11 +573,16 @@ impl Channel {
         }
         // Otherwise the log is walked from its start twice: first for
         // entries held with their body, then for headers held alone, which
-        // a peer may hold already. A full batch ends the walk early.
+        // a peer may hold already. A peer that does not count this
+        // replica's bare headers as held is not offered them, as in
+        // `lacking`. A full batch ends the walk early.
         for bodies in [true, false] {
             for index in 0..self.order.len() {
                 let id = &self.order[index];
-                if self.entries[id].holds_body() != bodies || heads.contains(id) {
+                if self.entries[id].holds_body() != bodies
+                    || heads.contains(id)
+                    || (!bodies && !peer.own_bare && self.is_bare(id))
+                {
                     continue;
                 }
                 let id = id.clone();
@@ -566,8 +603,9 @@ struct PeerLogs<'a> {
     theirs: &'a Summary,
     /// The log `theirs` reports for each author.
     have: BTreeMap<&'a PublicKey, &'a AuthorLog>,
-    /// Authors whose head `theirs` reports differently from the entry held
-    /// at that position, with the held entry.
+    /// Authors whose head, or the head of one of whose bare ranges,
+    /// `theirs` reports differently from the entry held at that position,
+    /// with the held entry.
     disputed: BTreeMap<&'a PublicKey, MsgId>,
     /// The bare positions of every author not disputed.
     bare: Positions<'a>,

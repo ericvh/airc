@@ -82,6 +82,9 @@ fn idem(n: u64) -> IdemKey {
     IdemKey(key)
 }
 
+/// The bytes before the sync version in a release advertisement.
+const RELEASE_PREFIX: &[u8] = b"\0AIRC\x03\x01";
+
 struct World {
     net: SimNet,
     registry: Registry,
@@ -91,8 +94,9 @@ struct World {
     kems: BTreeMap<PublicKey, KemPublicKey>,
     /// Every datagram put on the network.
     sent: Vec<Vec<u8>>,
-    /// Nodes whose datagrams travel as sync 9 and that drop sync 10, as a
-    /// build of that version would.
+    /// Nodes whose datagrams travel as sync 9, that drop sync 10, and whose
+    /// release advertisements report sync 9, as a build of that version
+    /// would.
     sync9: BTreeSet<PeerId>,
     next_idem: u64,
 }
@@ -147,6 +151,10 @@ impl World {
     fn flush(&mut self) {
         for node in self.nodes.values_mut() {
             for mut datagram in node.take_outbox() {
+                if self.sync9.contains(&datagram.from) && datagram.bytes.starts_with(RELEASE_PREFIX)
+                {
+                    datagram.bytes[RELEASE_PREFIX.len()] = airc_proto::MIN_WIRE_VERSION;
+                }
                 if datagram.bytes.first() == Some(&airc_proto::WIRE_VERSION) {
                     if self.sync9.contains(&datagram.to) {
                         continue;
@@ -173,12 +181,14 @@ impl World {
         }
     }
 
-    /// Every node starts a round with every other node.
+    /// Every node advertises its release to every other node, as daemons
+    /// do periodically, and starts a round with it.
     fn round(&mut self) {
         let peers: Vec<PeerId> = self.nodes.keys().cloned().collect();
         for a in &peers {
             for b in &peers {
                 if a != b {
+                    self.node(a).announce_release(b);
                     self.node(a).sync(b, NOW).unwrap();
                 }
             }

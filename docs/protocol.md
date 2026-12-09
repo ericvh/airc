@@ -16,14 +16,17 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 | Sync version | Change | This build |
 |---|---|---|
 | 9 | Envelopes of version 21, and a header of version 21 without its body | Reads; writes to a peer that sends sync 9 or advertises it |
-| 10 | A summary reports bare positions: headers held without the body the replica still wants. Not breaking: envelopes, entries, and channels are unchanged | Writes |
+| 10 | A summary reports bare positions, headers held without the body the replica still wants, with the ID at the end of each range. Not breaking: envelopes, entries, and channels are unchanged | Writes |
 
-A node writes to a peer the supported sync version that peer last sent,
-else the one its [release advertisement](#version-notices) reports, else
-sync 10. Sync 9 is sync 10 without the summaries' bare positions; every
-other message encodes the same. A peer on sync 9 is served as before: it
-reports no bare positions, and its own headers held without a body are
-not offered to it. [Wire definitions](../crates/proto/src/sync.rs)
+A node writes to a peer the higher of the supported sync version that
+peer last sent and the one its [release advertisement](#version-notices)
+reports, at most sync 10, and sync 10 when it knows neither. Each peer of
+a pair writes the version it last received, so the advertisement is what
+returns a pair to sync 10 after one of them upgrades from sync 9. Sync 9
+is sync 10 without the summaries' bare positions; every other message
+encodes the same. A peer on sync 9 is served as before: it reports no
+bare positions, and this node's own headers held without a body it still
+wants are not offered to it. [Wire definitions](../crates/proto/src/sync.rs)
 
 - Signatures and IDs cover the payload bytes as received, except for an
   envelope of version 21 that holds its body: they cover its header, the
@@ -649,10 +652,18 @@ byte comes first, followed by the canonical encoding.
   use signed epoch creation times to skip content below the floor.
 - A summary lists the sub-channel announcement IDs the sender wants to receive and, per author, the held positions as ranges and the ID at the highest held position. It lists the earliest proven fork position for each forked author. Peers send an earlier proof or one the recipient lacks.
 - Since sync 10, a summary also lists, per author, its bare positions as
-  ranges: headers held without a body that the sender still wants (see
+  ranges, with the ID of the header at the end of each range: headers held
+  without a body that the sender still wants (see
   [Detachable bodies](#detachable-bodies)). Bare positions are not among
   the held positions and do not set the head. A page holds at most 128
   ranges, held and bare together.
+- Since no header is sent to a peer at a position it reports bare, two
+  replicas holding different headers there would never exchange them. The
+  ID at the end of each bare range closes this gap as the head does for
+  held positions: a replica that holds a different entry at that position
+  treats the author as disputed and sends the entry it holds there first,
+  which proves the fork. A sync 9 summary carries no bare positions, so a
+  fork between two bare headers is proven only between sync 10 peers.
 - At a position the summary reports as held, nothing is sent. At a bare
   position, the entry is sent only by a replica that holds its body. A
   replica's own bare positions count as held for headers: one is sent, as
@@ -667,7 +678,7 @@ byte comes first, followed by the canonical encoding.
   The peer sends the envelopes the sender lacks and may read and answers
   with its own `Sync` unless `reply` is set. One exchange brings two peers
   that know each other's identities up to date. First contact takes two.
-- If an advertised head differs from the envelope held at that position, the response prioritizes the conflicting envelope before backfill so that a shared prefix cannot delay fork evidence.
+- If an advertised head, or the ID at the end of an advertised bare range, differs from the envelope held at that position, the response prioritizes the conflicting envelope before backfill so that a shared prefix cannot delay fork evidence.
 - A newly stored envelope is forwarded at once to connected endpoints that may read it. A tagged envelope goes only to endpoints that requested its sub-channel.
 - What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. Of a channel closed by an applied cutover, an identity seated in the successor whose owner is entitled to the source's history is also sent the entries inside the boundary that its owner's keys open, and entries outside the boundary go to no one. This saves transfer and is not a confidentiality mechanism. [Source ciphertext for successor seats](succession.md#source-ciphertext-for-successor-seats)
 - A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node, and so is a joined direct channel that no local identity is a party to and of which the node holds no key operation yet. This reveals interest in the channel ID.
@@ -687,7 +698,8 @@ byte comes first, followed by the canonical encoding.
   response is full: first for entries it holds with their body, then for
   headers it holds alone. A sync 9 peer does not report bare positions,
   and the first pass keeps headers it may already hold from filling every
-  response.
+  response. The second pass skips, for a sync 9 peer, headers whose body
+  this replica still wants, as the lookup by position does.
 
 ### Owner history control frames
 
@@ -773,7 +785,8 @@ read is recorded against the sending endpoint. A supported `Sync`
 message, of sync 9 or 10, clears that endpoint's sync warning. The node
 keeps its version for 60 seconds in a cache of up to 256 endpoints, including
 when the endpoint sends no release advertisement, and writes to the
-endpoint in that version. In a
+endpoint in that version unless its release advertisement reports a
+higher one this build writes (see [Encoding](#encoding)). In a
 supported sync frame, the receiver also checks the first byte of signed
 envelope payloads for newer versions before verification. This records
 what the endpoint sent and confers no authority on the envelope.

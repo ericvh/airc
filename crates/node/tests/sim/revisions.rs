@@ -842,6 +842,49 @@ fn a_fork_proof_between_two_headers_without_bodies_is_accepted() {
     assert!(world.node(c).forked(&channel).contains(bob));
 }
 
+/// Two members hold different headers without bodies at one position,
+/// each as a bare position, and the author is gone. Summaries alone must
+/// bring the two headers together.
+#[test]
+fn a_fork_of_two_bare_headers_is_proven_through_summaries() {
+    let mut world = World::new(3513);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol"]);
+    let [(a, _), (b, bob), (c, _)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let message = world.say(b, bob, &channel, "one");
+    world.settle();
+    let signed = world.node(b).export(&channel, &message).unwrap();
+    world.nodes.remove(b);
+    let header = |offset: u64| {
+        let mut next = Envelope::open(&signed, &world.registry).unwrap().envelope;
+        next.seq += 1;
+        next.prev = Some(message.clone());
+        next.idem = None;
+        next.timestamp_ms += offset;
+        let Body::Detachable(held) = &next.body else {
+            panic!("version 21 seals detachable bodies")
+        };
+        next.body = Body::Detachable(held.header());
+        next.seal(&key("bob").0, &world.registry).unwrap()
+    };
+    let (x, y) = (header(1), header(2));
+    world.inject(b, a, &Wire::Envelopes(vec![x]));
+    world.inject(b, c, &Wire::Envelopes(vec![y]));
+    // Neither forwards its header: only summaries can show the fork.
+    for peer in [a, c] {
+        world.node(peer).take_outbox();
+    }
+    world.settle();
+    for peer in [a, c] {
+        assert_eq!(
+            world.node(peer).forked(&channel),
+            BTreeSet::from([bob.clone()]),
+            "{peer:?}"
+        );
+    }
+}
+
 /// Writes a retraction of `target` by `me` without the local checks of
 /// [`Node::retract`]: what a modified node can send.
 fn crafted_retraction(
@@ -1967,4 +2010,83 @@ fn sync_9_and_sync_10_peers_converge_past_retracted_headers() {
     assert_eq!(node.peer_sync_version(&erin), Some(WIRE_VERSION));
     assert_eq!(node.version_observations().count(), 0);
     assert!(world.sent.iter().any(|bytes| bytes[0] == MIN_WIRE_VERSION));
+}
+
+/// A peer that sent sync 9 and then upgraded is written sync 10 again once
+/// its release advertisement reports sync 10, and writes sync 10 back.
+#[test]
+fn an_upgraded_peer_pair_returns_to_sync_10() {
+    use airc_proto::{MIN_WIRE_VERSION, WIRE_VERSION};
+
+    let mut world = World::new(3545);
+    let b = PeerId(b"bob".to_vec());
+    world.sync9.insert(b.clone());
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let ((a, alice), (_, bob)) = (parties[0].clone(), parties[1].clone());
+    world.say(&b, &bob, &channel, "on sync 9");
+    world.settle();
+    assert_eq!(world.node(&a).peer_sync_version(&b), Some(MIN_WIRE_VERSION));
+    assert_eq!(world.chats(&a, &alice, &channel), ["on sync 9"]);
+
+    world.sync9.remove(&b);
+    world.settle();
+    assert_eq!(
+        (
+            world.node(&a).peer_sync_version(&b),
+            world.node(&b).peer_sync_version(&a)
+        ),
+        (Some(WIRE_VERSION), Some(WIRE_VERSION))
+    );
+    world.say(&a, &alice, &channel, "on sync 10");
+    world.settle();
+    assert_eq!(world.chats(&b, &bob, &channel), ["on sync 9", "on sync 10"]);
+}
+
+/// A sync 9 peer reports no bare positions, so a header this replica holds
+/// without the body it still wants is not offered to it, also when the
+/// sender walks its log.
+#[test]
+fn a_sync_9_peer_is_not_sent_bare_headers_in_a_log_walk() {
+    let mut world = World::new(3546);
+    let d = PeerId(b"dave".to_vec());
+    world.sync9.insert(d.clone());
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
+    let [(a, alice), (b, bob)] = parties.as_slice() else {
+        unreachable!()
+    };
+    let message = world.say(b, bob, &channel, "one");
+    world.settle();
+    let signed = world.node(b).export(&channel, &message).unwrap();
+    world.nodes.remove(b);
+    let mut next = Envelope::open(&signed, &world.registry).unwrap().envelope;
+    next.seq += 1;
+    next.prev = Some(message);
+    next.idem = None;
+    let Body::Detachable(held) = &next.body else {
+        panic!("version 21 seals detachable bodies")
+    };
+    next.body = Body::Detachable(held.header());
+    let header = next.seal(&key("bob").0, &world.registry).unwrap();
+    let bare = Envelope::open(&header, &world.registry).unwrap().id;
+    world.inject(b, a, &Wire::Envelopes(vec![header]));
+    world.node(a).take_outbox();
+    // More lacking positions than one lookup covers, while fewer bodies
+    // than a response holds remain: the sender walks its log for headers
+    // held alone. The retracted headers fit in one response, which a sync
+    // 9 peer that holds them without reporting them needs.
+    retract_a_block(&mut world, (a, alice), &channel, 550, 100..350, 400);
+    world.settle();
+
+    late_reader(&mut world, (a, alice), &channel, "dave");
+    let mut target = world.valid(a, &channel);
+    assert!(target.remove(&bare));
+    let (mut held, mut idle) = (0, 0);
+    while !target.is_subset(&world.valid(&d, &channel)) {
+        world.round();
+        let now = world.valid(&d, &channel).len();
+        idle = if now == held { idle + 1 } else { 0 };
+        held = now;
+        assert!(idle < 20, "catch-up stalls at {held} of {}", target.len());
+    }
+    assert!(world.node(&d).export(&channel, &bare).is_none());
 }

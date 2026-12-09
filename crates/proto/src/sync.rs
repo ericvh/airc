@@ -117,6 +117,10 @@ pub struct BareLog {
     pub author: PublicKey,
     /// The positions as inclusive ranges, ascending. Never empty.
     pub ranges: Vec<(u64, u64)>,
+    /// ID of the header at the highest position of each range, in the
+    /// order of `ranges`. A peer that holds a different entry there has
+    /// evidence of a fork.
+    pub heads: Vec<MsgId>,
 }
 
 /// Inclusive upper bound and exclusive lower bound for a sync page.
