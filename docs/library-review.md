@@ -111,8 +111,65 @@ through other dependencies and add no compile cost.
   version 25 with checkpoint 8 and expects checkpoint 9 after the upgrade;
   `databases_with_rows_are_read_as_they_were` includes 25; a simulation
   test restores a version 8 checkpoint and re-encodes it identically.
-- **Not measured:** memory and speed with `roaring`; the delivery and
+- **Not measured:** memory with `roaring` alone; the delivery and
   journal benchmarks were not re-run.
+- **Measured (2026-12-09, base `63973df`):** `benchmark_membership_history`
+  in `crates/node/tests/sim/acl_benchmark.rs`. One node writes a valid
+  history in one channel in cycles of 20 operations: a member admitted and
+  removed, a sub-identity admitted and removed, and 16 promotions and
+  demotions of 8 standing members; every admission also delivers the
+  control keys of each earlier epoch, 128 per rekey. A second node
+  receives it and shares an unrelated channel with the first. Apple M1
+  Pro, 16 GB, macOS, rustc 1.100.1, release profile, classic suite, seed
+  17, simulated network, one thread. Times are means over the last 100
+  operations, largest in brackets; replay restores the receiver's journal
+  into a new node; restore reads its checkpoint, followed by the first
+  membership query. An unrelated message in an empty node took 89 µs
+  after the change and 159 µs before it, which shows run-to-run noise.
+
+  | ACL operations (rekeys) | Build | Author, ms | Receiver, ms | Unrelated message, µs | Journal replay | Checkpoint restore + first query |
+  |---|---|---|---|---|---|---|
+  | 1,000 (36) | before | 2.0 [5.5] | 1.8 [3.9] | 109 | 0.81 s | 13 + 1.6 ms |
+  | 1,000 (36) | after | 0.42 [2.6] | 0.25 [0.69] | 108 | 0.12 s | 14 + 1.7 ms |
+  | 5,003 (1,050) | before | 21.7 [105] | 21.2 [96] | 197 | 28.8 s | 65 + 13 ms |
+  | 5,003 (1,050) | after | 2.3 [16] | 1.7 [7.9] | 229 | 2.1 s | 61 + 14 ms |
+  | 10,000 (3,260) | before | 77 [424] | 76 [703] | 307 | 158.7 s | 124 + 32 ms |
+  | 10,000 (3,260) | after | 6.3 [49] | 4.6 [25] | 307 | 8.6 s | 122 + 33 ms |
+
+  The 10,000-operation history is 36 MB of ACL envelopes and 4.5 MB of
+  checkpoint state; the whole run peaks at 1.36 GB resident, with four
+  nodes and every datagram kept by the harness. Before the change, every
+  ACL operation resolved every operation again when membership was next
+  read (`AclGraph::current` from `recheck_retractions`): 81% of samples
+  were in `AclGraph::resolve`, so each operation cost O(A) and a journal
+  replay O(A²).
+- **Fix:** the graph keeps the completed resolution pass of its current
+  heads. An operation that cites every head of that pass and only
+  operations it resolved is linearized after all of them, so it is placed
+  on the kept pass instead of resolving every operation again; when it
+  would void operations already applied, resolution starts over as
+  before. Nothing is saved, so no format changes. Test: proptest
+  `acl::tests::extension::extending_the_kept_pass_matches_a_full_resolution`
+  (grants, removals with and without cutoffs, demotions, leaves, and
+  rekeys by three authors, extending and concurrent; after each arrival
+  the incremental result equals a full resolution, at the heads and at a
+  random operation). Removing the placement or ignoring a restart in the
+  extension makes it fail.
+- **Remaining cost:** after the change, resolution is not the largest cost
+  of an operation. Each ACL operation still clones the resolution
+  (O(valid operations)), marks every local identity's view for a rescan of
+  every held entry (`Channel::refresh`), and an admission delivers the
+  control keys of every earlier epoch: at 10,000 operations about 2,700
+  epochs, 21 rekeys per admission, and 33% of the operations are rekeys.
+  The largest stall is an admission on its author (49 ms at 10,000
+  operations); a receiver stalls other channels for at most 25 ms per
+  operation. An unrelated channel's message costs 3.4 times more at 10,000
+  operations than in an empty node. The numbers suggest no work limit up to
+  10,000 operations. Beyond it, the next steps are, in order: a view
+  rescan limited to identities whose membership or keys changed, key
+  delivery to a new member that does not grow with the epoch count, and
+  replay that resolves once per batch of journal records. None is
+  implemented.
 
 ### N3. The ACL resolution cache is unbounded
 
@@ -459,6 +516,10 @@ the same lower median the sort gave; it has no dedicated test.
 - D1: the Windows named-pipe `Drop` in `server/connection.rs` changed and
   was not compiled for Windows.
 - G4: binary-size change from `emojis` and `phf` is not measured.
-- N2: memory at 10,000 ACL operations is an estimate from the data
-  structure, not a measurement; the effect of `roaring` is not measured.
+- N2: the ancestry's own memory at 10,000 ACL operations is not measured
+  apart from the whole benchmark (1.36 GB peak resident for four nodes and
+  the harness); the effect of `roaring` alone is not measured. The
+  benchmark uses one writer, so every operation extends the kept pass;
+  concurrent ACL branches fall back to full resolution and are not
+  measured at this scale. The hybrid suite is not measured.
 - N4: the median change has no dedicated test.

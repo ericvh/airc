@@ -372,7 +372,7 @@ Membership is a deterministic function of a set of ACL operations:
 
 Consequences: an admin removed concurrently with its own grants loses those grants; of two admins removing each other, the one whose removal has the lower ID prevails. Peers holding the same operations compute the same membership.
 
-Known limits: an envelope cites at most 8 ACL heads, so a channel with more concurrent ACL branches than that needs an admin entry to merge them before all are acknowledged. Resolution cost grows quadratically with the number of ACL operations. Rule 4 reads only the applied operations of the removed authors, so one resolution does not grow with the product of operations and removals.
+Known limits: an envelope cites at most 8 ACL heads, so a channel with more concurrent ACL branches than that needs an admin entry to merge them before all are acknowledged. One resolution is linear in the number of ACL operations, up to the ordering. A node keeps the completed resolution of its current heads, and an operation citing all of them and nothing outside them is placed on it, so a history written without concurrent operations costs one placement per operation; a concurrent operation resolves every operation again. Measured at 10,000 operations, 3,260 of them key deliveries, on an Apple M1 Pro: 6.3 ms per operation on its author, 4.6 ms on a receiver, 8.6 s to replay the journal, and 155 ms to restore a checkpoint and resolve once ([library review N2](library-review.md#n2-acl-ancestor-sets-grow-with-the-square-of-the-operation-count)). Rule 4 reads only the applied operations of the removed authors, so one resolution does not grow with the product of operations and removals.
 
 ### History access for a new member
 
@@ -753,7 +753,13 @@ the sender's endpoint key and a `SignedName`. A frame is at most 8 KiB.
   a lower revision than one it holds for the same identity.
 - A frame identical to the one last accepted from the endpoint refreshes
   the entry without a signature check. Another frame from it less than
-  2.5 seconds after the accepted one is dropped unchecked.
+  2.5 seconds after the last signature check of a frame from that
+  endpoint, failed checks included, is dropped unchecked. The last check is
+  recorded per endpoint for 2.5 seconds, apart from the names held, for at
+  most 256 endpoints; when the record is full, a frame from an endpoint
+  added by address or holding an unexpired binding replaces the oldest
+  check of an endpoint that had neither, and one from any other new
+  endpoint is dropped unchecked.
 - When 256 endpoints are held, a frame from an endpoint added by address
   or holding an unexpired binding replaces the least recently seen entry of
   an endpoint that had neither when accepted. A frame from any other
