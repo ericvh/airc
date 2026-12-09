@@ -372,15 +372,15 @@ pub(super) fn migration(
             Ok(Output::single(value, certificate.migration, text))
         }
         MigrationCommand::PrepareActivation {
-            proposal,
+            certificate,
             roster,
             to,
         } => {
             let mut value = session.call(Request::MigrationActivation {
-                proposal: read_limited_hex(
-                    &proposal,
-                    limits::MAX_MIGRATION_PROPOSAL_BYTES,
-                    "proposal",
+                certificate: read_limited_hex(
+                    &certificate,
+                    limits::MAX_MIGRATION_CERTIFICATE_BYTES,
+                    "certificate",
                 )?,
                 roster: read_limited_hex(&roster, limits::MAX_MIGRATION_ROSTER_BYTES, "roster")?,
             })?;
@@ -470,6 +470,7 @@ pub(super) fn migration(
                 "channel": channel,
                 "abandoned": ids,
                 "position": signature.position(),
+                "locked": signature.locked().map(|id| text::hex(&id.0.bytes)),
                 "file": file,
             });
             Ok(Output::single(value, channel, text))

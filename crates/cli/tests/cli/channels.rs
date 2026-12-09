@@ -634,7 +634,7 @@ fn a_history_archive_carries_the_keys_of_a_channel_to_another_identity() {
     assert_eq!(
         (stdout, exit),
         (
-            format!("{channel}\t{epochs}\t{envelopes}\t{plain_file}\n"),
+            format!("{channel}\t{epochs}\t{envelopes}\t{plain_file}\t0\n"),
             0
         )
     );
@@ -697,7 +697,7 @@ fn a_history_archive_carries_the_keys_of_a_channel_to_another_identity() {
         ],
         None,
     );
-    assert_eq!(stdout, format!("{channel}\t0\t{unchecked}\t0\n"));
+    assert_eq!(stdout, format!("{channel}\t0\t{unchecked}\t0\t0\n"));
 
     // The daemon keeps the archive and installs its keys again on start.
     carol.stop();
@@ -756,6 +756,22 @@ fn a_history_archive_in_parts_resumes_an_interrupted_import() {
         assert_eq!(part, &format!("{archive}.part{index}"));
         assert!(std::fs::metadata(part).unwrap().len() <= 4 * 1024 * 1024);
     }
+    // The daemon releases the parts once the last one is fetched.
+    let manifest = std::fs::read(&archive).unwrap();
+    let suite = airc_crypto::Registry::default();
+    let channel_id = airc_api::text::parse_channel(&channel).unwrap();
+    let export = airc_api::text::hex(
+        &suite
+            .get(channel_id.suite())
+            .unwrap()
+            .hash(&[&manifest])
+            .bytes,
+    );
+    assert!(
+        alice
+            .call_result(&airc_api::api::Request::HistoryExportPart { export, index: 0 })
+            .is_err()
+    );
     let epochs = exported["epochs"].as_u64().unwrap();
     let envelopes = exported["envelopes"].as_u64().unwrap();
     let (stdout, _, exit) = alice.plain(

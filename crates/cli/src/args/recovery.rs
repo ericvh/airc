@@ -286,18 +286,18 @@ pub(crate) enum MigrationCommand {
         #[arg(long, value_name = "FILE")]
         to: PathBuf,
     },
-    /// Write a group successor's first entries ahead of its cutover.
+    /// Write a group successor's first entries before its cutover applies.
     ///
     /// Run it on the daemon whose identity holds the creator seat of the
-    /// proposal's roster, before the vote. It writes the successor's genesis
-    /// and the grants of its member seats, and saves them to a file. Once
-    /// the cutover applies, any daemon that applied it starts the successor
-    /// from the file with 'airc migration activate', also while the creator
-    /// seat's daemon is offline.
+    /// roster, once the migration is certified. It writes the successor's
+    /// genesis and the grants of its member seats, and saves them to a
+    /// file. Once the cutover applies, any daemon that applied it starts
+    /// the successor from the file with 'airc migration activate', also
+    /// while the creator seat's daemon is offline.
     PrepareActivation {
-        /// The proposal file.
+        /// The certificate file.
         #[arg(long, value_name = "FILE")]
-        proposal: PathBuf,
+        certificate: PathBuf,
         /// The roster file.
         #[arg(long, value_name = "FILE")]
         roster: PathBuf,

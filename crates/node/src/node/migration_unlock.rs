@@ -4,10 +4,13 @@
 //! then on refuses to vote for an abandoned proposal. A node that holds an
 //! unlock, an abandonment every voter of the pinned policy signed, frees
 //! each vote lock that names an abandoned proposal and refuses every
-//! certificate of one. No certificate of an abandoned proposal can then
-//! form while every voter keeps its store: each further vote for it would
-//! come from a signer of the abandonment. See
-//! `docs/identity-recovery.md`, "Split votes".
+//! certificate of one. Each signer also declares the proposal its store is
+//! locked to, and an unlock in which an abandoned proposal's declared votes
+//! and the fault bound reach its threshold is refused: such a proposal may
+//! already be certifiable from earlier votes. Given that check, no
+//! certificate of an abandoned proposal forms while every honest voter
+//! keeps its store: each further vote for it would come from a signer of
+//! the abandonment. See `docs/identity-recovery.md`, "Split votes".
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,8 +18,8 @@ use airc_crypto::{Registry, SecretKey};
 use airc_proto::ChannelId;
 use airc_proto::Error as ProtocolError;
 use airc_proto::migration::{
-    MigrationAbandonment, MigrationId, MigrationOwner, MigrationPolicy, MigrationUnlock,
-    MigrationVote,
+    AbandonmentSignature, MigrationAbandonment, MigrationId, MigrationOwner, MigrationPolicy,
+    MigrationUnlock,
 };
 use serde::{Deserialize, Serialize};
 
@@ -180,7 +183,7 @@ impl Node {
         &self,
         abandonment: &MigrationAbandonment,
         secret: &SecretKey,
-    ) -> crate::Result<MigrationVote> {
+    ) -> crate::Result<AbandonmentSignature> {
         let (policy, slot) = self.abandonment_context(abandonment, secret)?;
         if !self.migrations.abandonments.covers(&slot, abandonment) {
             return Err(ProtocolError::Invalid(
@@ -188,7 +191,10 @@ impl Node {
             )
             .into());
         }
-        Ok(abandonment.endorse(abandonment.policy(), policy, secret, &self.registry)?)
+        // The signature declares the proposal this store is locked to, so
+        // that an unlock can refuse to abandon one that may be certified.
+        let locked = self.migrations.durable_lock(&slot).cloned();
+        Ok(abandonment.endorse(abandonment.policy(), policy, locked, secret, &self.registry)?)
     }
 
     /// Verifies an unlock against the source's pinned policy and returns

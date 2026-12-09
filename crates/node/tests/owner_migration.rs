@@ -1560,6 +1560,11 @@ fn a_small_archive_in_parts_is_checked_part_by_part() {
     }
     assert!(last.missing_parts.is_empty());
     assert_eq!(readable(&mut device, &reader, &source).len(), 3);
+    // A complete import is dropped from memory: a part alone has no
+    // manifest left, and the manifest imported again starts over.
+    assert!(device.history_import_part(&parts.parts[0]).is_err());
+    let again = device.history_import(&parts.archive).unwrap();
+    assert_eq!(again.missing_parts.len(), parts.parts.len());
 }
 
 /// Release benchmark of history archive export and import: a source with

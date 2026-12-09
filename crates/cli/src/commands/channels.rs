@@ -403,10 +403,8 @@ fn history(command: HistoryCommand, session: &Session) -> Result<Output, Failure
                 export.envelopes.to_string(),
                 file,
             ];
-            // A multi-part archive adds the number of its parts.
-            if !part_files.is_empty() {
-                record.push(part_files.len().to_string());
-            }
+            // The number of parts: 0 for a single file.
+            record.push(part_files.len().to_string());
             Ok(Output {
                 plain: records([record]),
                 text,
@@ -479,10 +477,8 @@ fn history(command: HistoryCommand, session: &Session) -> Result<Output, Failure
                 imported.unchecked.to_string(),
                 missing.to_string(),
             ];
-            // A multi-part archive adds the number of parts still missing.
-            if imported.parts.is_some() {
-                record.push(imported.missing_parts.len().to_string());
-            }
+            // The number of parts still missing: 0 for a single file.
+            record.push(imported.missing_parts.len().to_string());
             Ok(Output {
                 plain: records([record]),
                 text,

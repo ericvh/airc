@@ -1196,58 +1196,8 @@ fn a_member_starts_the_successor_from_the_creators_activation_while_it_is_offlin
     ]);
     let successor = text(&proposed, "successor");
 
-    // Only the creator seat prepares the activation.
-    let activation = path("activation");
-    assert_eq!(
-        bob.error(&[
-            "migration",
-            "prepare-activation",
-            "--proposal",
-            &proposal,
-            "--roster",
-            &roster,
-            "--to",
-            &activation,
-        ])
-        .0,
-        "invalid_argument"
-    );
-    let prepared = alice.json(&[
-        "migration",
-        "prepare-activation",
-        "--proposal",
-        &proposal,
-        "--roster",
-        &roster,
-        "--to",
-        &activation,
-    ]);
-    assert_eq!(prepared["successor"], successor.as_str());
-    assert_eq!(prepared["entries"], 2);
-    assert_eq!(prepared["file"], activation.as_str());
-    assert!(prepared.get("activation").is_none(), "{prepared}");
-    let (stdout, _, exit) = alice.plain(
-        &[
-            "migration",
-            "prepare-activation",
-            "--proposal",
-            &proposal,
-            "--roster",
-            &roster,
-            "--to",
-            &path("activation-text"),
-        ],
-        None,
-    );
-    assert_eq!(exit, 0);
-    assert!(
-        stdout.starts_with(&format!(
-            "Wrote the genesis and 1 grants of {successor}, the successor of {channel}, to "
-        )),
-        "{stdout}"
-    );
-
-    // The creator votes and certifies, then goes offline for good.
+    // The creator votes and certifies, prepares the activation, and goes
+    // offline for good.
     alice.stop();
     alice.json(&[
         "migration",
@@ -1273,6 +1223,57 @@ fn a_member_starts_the_successor_from_the_creators_activation_while_it_is_offlin
         "--to",
         &certificate,
     ]);
+    // Only the creator seat prepares the activation.
+    let activation = path("activation");
+    assert_eq!(
+        bob.error(&[
+            "migration",
+            "prepare-activation",
+            "--certificate",
+            &certificate,
+            "--roster",
+            &roster,
+            "--to",
+            &activation,
+        ])
+        .0,
+        "invalid_argument"
+    );
+    let prepared = alice.json(&[
+        "migration",
+        "prepare-activation",
+        "--certificate",
+        &certificate,
+        "--roster",
+        &roster,
+        "--to",
+        &activation,
+    ]);
+    assert_eq!(prepared["successor"], successor.as_str());
+    assert_eq!(prepared["entries"], 2);
+    assert_eq!(prepared["file"], activation.as_str());
+    assert!(prepared.get("activation").is_none(), "{prepared}");
+    let (stdout, _, exit) = alice.plain(
+        &[
+            "migration",
+            "prepare-activation",
+            "--certificate",
+            &certificate,
+            "--roster",
+            &roster,
+            "--to",
+            &path("activation-text"),
+        ],
+        None,
+    );
+    assert_eq!(exit, 0);
+    assert!(
+        stdout.starts_with(&format!(
+            "Wrote the genesis and 1 grants of {successor}, the successor of {channel}, to "
+        )),
+        "{stdout}"
+    );
+
     alice.stop();
 
     // Bob cannot start a successor of a cutover it has not applied.

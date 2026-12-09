@@ -125,7 +125,13 @@ impl MigrationAuthority {
         source: &airc_proto::ChannelId,
         abandoned: Vec<MigrationId>,
         secret: &SecretKey,
-    ) -> Result<(MigrationAbandonment, MigrationVote), Error> {
+    ) -> Result<
+        (
+            MigrationAbandonment,
+            airc_proto::migration::AbandonmentSignature,
+        ),
+        Error,
+    > {
         let registry = self.node.registry().clone();
         let invalid = |error: airc_proto::Error| Error::Node(error.into());
         let policy = self.node.migration_policy(source).ok_or_else(|| {

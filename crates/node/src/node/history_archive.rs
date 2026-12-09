@@ -66,11 +66,31 @@ pub(super) struct ArchiveImport {
     identity: PublicKey,
     keys: Vec<(MsgId, EpochKeys)>,
     held: BTreeSet<usize>,
+    /// The byte length of the parts held.
+    bytes: u64,
 }
 
-/// Imports of multi-part archives in progress or complete, by manifest ID.
-/// Kept in memory: the caller keeps the manifest and the parts it imported
-/// and imports them again after a restart.
+/// What the import `import` of the manifest `id` has done so far, with no
+/// envelopes or keys counted.
+fn progress_of(id: &Digest, import: &ArchiveImport) -> HistoryImport {
+    let count = import.manifest.parts().len();
+    HistoryImport {
+        source: import.manifest.source().clone(),
+        identity: import.identity.clone(),
+        stored: 0,
+        installed: 0,
+        unchecked: 0,
+        manifest: Some((id.clone(), count)),
+        missing_parts: (0..count)
+            .filter(|index| !import.held.contains(index))
+            .collect(),
+    }
+}
+
+/// Imports of multi-part archives in progress, by manifest ID. Kept in
+/// memory and dropped once every part is held: the caller keeps the
+/// manifest and the parts it imported and imports them again after a
+/// restart.
 pub(super) type ArchiveImports = BTreeMap<Digest, ArchiveImport>;
 
 impl Node {
@@ -222,59 +242,100 @@ impl Node {
     }
 
     /// Imports one part of a multi-part archive whose manifest this node
-    /// imported: checks it against the manifest's commitment, stores its
-    /// envelopes, and installs the manifest's keys that held envelopes can
-    /// now check. Importing a part twice changes nothing more.
+    /// imported: checks it once against the commitments of every manifest
+    /// imported, stores its envelopes, and installs the keys of each
+    /// matching manifest that held envelopes can now check. Importing a
+    /// part twice changes nothing more. A part that would make the parts of
+    /// a manifest exceed, or once complete differ from, the total the
+    /// manifest names is refused. An import whose parts are all held is
+    /// dropped from memory: its envelopes are journaled, and the caller
+    /// keeps the files for a restart.
     pub fn history_import_part(&mut self, bytes: &[u8]) -> crate::Result<HistoryImport> {
         if self.mailbox {
             return Err(airc_proto::Error::Invalid("a mailbox holds no channel keys").into());
         }
-        let found = self.archive_imports.iter().find_map(|(id, import)| {
-            import
-                .manifest
-                .check_part(bytes, &self.registry)
-                .ok()
-                .map(|part| (id.clone(), part))
-        });
-        let Some((id, part)) = found else {
-            // Report a damaged part as such, and an intact one as having no
-            // manifest here.
-            HistoryArchivePart::from_bytes(bytes, &self.registry)?;
+        let part = HistoryArchivePart::from_bytes(bytes, &self.registry)?;
+        let commitment = HistoryArchivePart::commitment(part.source(), bytes, &self.registry)?;
+        let length = bytes.len() as u64;
+        let matching: Vec<Digest> = self
+            .archive_imports
+            .iter()
+            .filter(|(_, import)| import.manifest.commits_to(&part, &commitment))
+            .map(|(id, _)| id.clone())
+            .collect();
+        if matching.is_empty() {
             return Err(airc_proto::Error::Invalid(
                 "no imported history archive manifest commits to this part",
             )
             .into());
-        };
-        let import = &self.archive_imports[&id];
-        let (source, identity, keys) = (
-            import.manifest.source().clone(),
-            import.identity.clone(),
-            import.keys.clone(),
-        );
-        let (stored, installed, unchecked) =
-            self.import_archived(&source, &identity, part.envelopes(), &keys)?;
-        let import = self
-            .archive_imports
-            .get_mut(&id)
-            .expect("the import was found above");
-        import.held.insert(part.index());
-        Ok(self.manifest_progress(&id, stored, installed, unchecked))
+        }
+        for id in &matching {
+            let import = &self.archive_imports[id];
+            if import.held.contains(&part.index()) {
+                continue;
+            }
+            let bytes = import.bytes + length;
+            let complete = import.held.len() + 1 == import.manifest.parts().len();
+            if bytes > import.manifest.total() || (complete && bytes != import.manifest.total()) {
+                return Err(airc_proto::Error::Invalid(
+                    "history archive parts do not add up to the manifest's total",
+                )
+                .into());
+            }
+        }
+        let mut envelopes = part.envelopes();
+        let (mut stored, mut installed, mut unchecked) = (0, 0, 0);
+        let mut progress = None;
+        for id in matching {
+            let import = &self.archive_imports[&id];
+            let (source, identity, keys) = (
+                import.manifest.source().clone(),
+                import.identity.clone(),
+                import.keys.clone(),
+            );
+            // The envelopes are stored once; each manifest's keys are
+            // installed for its own recipient.
+            let (newly, done, waiting) =
+                self.import_archived(&source, &identity, envelopes, &keys)?;
+            envelopes = &[];
+            stored += newly;
+            installed += done;
+            unchecked = unchecked.max(waiting);
+            let import = self
+                .archive_imports
+                .get_mut(&id)
+                .expect("the import was found above");
+            if import.held.insert(part.index()) {
+                import.bytes += length;
+            }
+            let report = progress_of(&id, import);
+            if report.missing_parts.is_empty() {
+                self.archive_imports.remove(&id);
+            }
+            progress.get_or_insert(report);
+        }
+        let mut report = progress.expect("a matching import was found above");
+        (report.stored, report.installed, report.unchecked) = (stored, installed, unchecked);
+        Ok(report)
     }
 
     /// Opens a manifest's keys, keeps it for its parts, and installs the
-    /// keys that envelopes already held check.
+    /// keys that envelopes already held check. A manifest that names a
+    /// boundary is refused when this node holds cutovers of the source,
+    /// applied or disputed, and none of them is that boundary; a manifest
+    /// without one, or a node without a cutover of the source, accepts it,
+    /// since each key is checked against the envelopes it opens.
     fn import_manifest(&mut self, bytes: &[u8]) -> crate::Result<HistoryImport> {
         let manifest = HistoryManifest::from_bytes(bytes, &self.registry)?;
         let source = manifest.source().clone();
-        if let (Some(boundary), Some(succession)) =
-            (manifest.boundary(), self.cutovers.succession(&source))
-            && !succession.disputed
-            && succession.migration != *boundary
-        {
-            return Err(airc_proto::Error::Invalid(
-                "the archive was exported under another cutover of the channel",
-            )
-            .into());
+        if let Some(boundary) = manifest.boundary() {
+            let mut known = self.cutovers.known(&source).peekable();
+            if known.peek().is_some() && !known.any(|id| id == boundary) {
+                return Err(airc_proto::Error::Invalid(
+                    "the archive was exported under another cutover of the channel",
+                )
+                .into());
+            }
         }
         let identity = self.archive_recipient(manifest.recipient())?;
         let secret = self
@@ -285,38 +346,22 @@ impl Node {
         let id = self.registry.get(source.suite())?.hash(&[bytes]);
         let (stored, installed, unchecked) =
             self.import_archived(&source, &identity, &[], &keys)?;
-        self.archive_imports
+        let import = self
+            .archive_imports
             .entry(id.clone())
             .or_insert_with(|| ArchiveImport {
                 manifest,
                 identity,
                 keys,
                 held: BTreeSet::new(),
+                bytes: 0,
             });
-        Ok(self.manifest_progress(&id, stored, installed, unchecked))
-    }
-
-    /// What an import of the manifest `id` has done so far.
-    fn manifest_progress(
-        &self,
-        id: &Digest,
-        stored: usize,
-        installed: usize,
-        unchecked: usize,
-    ) -> HistoryImport {
-        let import = &self.archive_imports[id];
-        let count = import.manifest.parts().len();
-        HistoryImport {
-            source: import.manifest.source().clone(),
-            identity: import.identity.clone(),
+        Ok(HistoryImport {
             stored,
             installed,
             unchecked,
-            manifest: Some((id.clone(), count)),
-            missing_parts: (0..count)
-                .filter(|index| !import.held.contains(index))
-                .collect(),
-        }
+            ..progress_of(&id, import)
+        })
     }
 
     /// The local identity whose KEM key is `recipient`.

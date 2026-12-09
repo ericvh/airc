@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::migration::{
-    MigrationBootstrap, MigrationCertificate, MigrationHistory, MigrationId, MigrationProposal,
-    MigrationRoster, MigrationStanding, SuccessorActivation,
+    MigrationBootstrap, MigrationCertificate, MigrationHistory, MigrationId, MigrationRoster,
+    MigrationStanding, SuccessorActivation,
 };
 use airc_proto::{ChannelId, IdemKey};
 use serde::{Deserialize, Serialize};
@@ -186,6 +186,71 @@ impl Cutovers {
             .filter(|_| !self.disputed.contains_key(source))
             .map(|applied| &applied.parts)
     }
+}
+
+/// Checks that an activation holds exactly the roster's genesis, signed by
+/// its creator seat, and one grant per member seat, with the seat's
+/// identity, KEM key, role, and history access, and no delegation chain.
+fn check_activation(
+    activation: &SuccessorActivation,
+    roster: &MigrationRoster,
+    registry: &Registry,
+) -> crate::Result<()> {
+    use airc_proto::{AclOp, Body, Envelope};
+
+    let refused = |reason| crate::Error::from(airc_proto::Error::Invalid(reason));
+    let genesis = roster
+        .genesis()
+        .ok_or_else(|| refused("only a group successor has an activation"))?;
+    let mut members: BTreeMap<&PublicKey, &airc_proto::migration::MigrationSeat> = roster
+        .seats()
+        .iter()
+        .filter(|seat| matches!(seat.standing, MigrationStanding::Member { .. }))
+        .map(|seat| (&seat.identity, seat))
+        .collect();
+    let [first, grants @ ..] = activation.envelopes() else {
+        return Err(refused("a successor activation holds its genesis"));
+    };
+    if grants.len() != members.len() {
+        return Err(refused(
+            "a successor activation holds one grant per member seat",
+        ));
+    }
+    let first = Envelope::open(first, registry)?.envelope;
+    match &first.body {
+        Body::Acl(AclOp::Create(held, _))
+            if *held == genesis && first.author == genesis.creator => {}
+        _ => {
+            return Err(refused(
+                "a successor activation starts with the roster's genesis",
+            ));
+        }
+    }
+    for signed in grants {
+        let envelope = Envelope::open(signed, registry)?.envelope;
+        let Body::Acl(AclOp::Grant(grant)) = &envelope.body else {
+            return Err(refused("a successor activation holds only member grants"));
+        };
+        let seat = members
+            .remove(&grant.subject)
+            .ok_or_else(|| refused("a successor activation grants a seat the roster lacks"))?;
+        let MigrationStanding::Member { role, history } = seat.standing else {
+            return Err(refused(
+                "a successor activation grants a seat the roster lacks",
+            ));
+        };
+        if envelope.author != genesis.creator
+            || grant.kem_key != seat.kem_key
+            || grant.role != role
+            || grant.history != history
+            || !grant.chain.is_empty()
+        {
+            return Err(refused(
+                "a successor activation grant does not match its roster seat",
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl Node {
@@ -423,10 +488,12 @@ impl Node {
         Ok(Some((successor, written)))
     }
 
-    /// Writes the genesis and first grants of the group successor that
-    /// `proposal` and its `roster` name, as the creator seat `me`, ahead of
-    /// the cutover, and returns them as an encoded
-    /// [`SuccessorActivation`]. The entries are journaled as any local
+    /// Writes the genesis and first grants of the group successor that the
+    /// certified proposal of `certificate` and its `roster` name, as the
+    /// creator seat `me`, before the cutover applies, and returns them as an
+    /// encoded [`SuccessorActivation`]. The certificate must verify against
+    /// the source's pinned policy, so that no uncertified or abandoned
+    /// proposal leaves a started successor. The entries are journaled as any local
     /// write; once the cutover applies, [`Node::activate_successor`] finds
     /// them by their retry keys and writes nothing more. Any node that
     /// applied the cutover starts the successor from the activation with
@@ -434,10 +501,12 @@ impl Node {
     pub fn prepare_successor_activation(
         &mut self,
         me: &PublicKey,
-        proposal: &MigrationProposal,
+        certificate: &MigrationCertificate,
         roster: &MigrationRoster,
         now_ms: u64,
     ) -> crate::Result<Vec<u8>> {
+        let migration = self.verify_migration_certificate(certificate)?;
+        let proposal = certificate.proposal();
         if roster.successor() != &proposal.successor
             || roster.commitment(&self.registry)? != proposal.roster
         {
@@ -445,7 +514,6 @@ impl Node {
                 airc_proto::Error::Invalid("migration roster does not match the proposal").into(),
             );
         }
-        let migration = proposal.id(&self.registry)?;
         if self
             .cutovers
             .succession(&proposal.source)
@@ -481,17 +549,20 @@ impl Node {
         self.require_migration_authority()?;
         let activation = SuccessorActivation::from_bytes(bytes, &self.registry)?;
         let successor = activation.successor().clone();
-        let named = self.cutovers.applied.keys().any(|source| {
-            self.cutovers.undisputed(source).is_some_and(|parts| {
-                parts.id == *activation.migration() && parts.roster.successor() == &successor
+        let roster = self
+            .cutovers
+            .applied
+            .keys()
+            .find_map(|source| {
+                self.cutovers.undisputed(source).filter(|parts| {
+                    parts.id == *activation.migration() && parts.roster.successor() == &successor
+                })
             })
-        });
-        if !named {
-            return Err(airc_proto::Error::Invalid(
+            .map(|parts| parts.roster.clone())
+            .ok_or(airc_proto::Error::Invalid(
                 "no undisputed applied cutover names this successor",
-            )
-            .into());
-        }
+            ))?;
+        check_activation(&activation, &roster, &self.registry)?;
         self.join(&successor);
         let before = self.held(&successor);
         for signed in activation.envelopes() {

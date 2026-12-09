@@ -2505,21 +2505,37 @@ fn a_successor_activation_prepared_by_the_creator_starts_the_successor_without_i
         .unwrap();
     let successor = drafted.roster.successor().clone();
 
+    let certificate = super::common::certify(
+        drafted.proposal.clone(),
+        &policy,
+        &[key("alice").0],
+        &world.registry,
+    );
+    // An uncertified proposal starts nothing.
+    let unsigned = MigrationCertificate::new(drafted.proposal.clone(), Vec::new()).unwrap();
+    assert!(
+        world
+            .node(&a)
+            .prepare_successor_activation(&alice, &unsigned, &drafted.roster, NOW)
+            .is_err()
+    );
+    assert_eq!(world.node(&a).held(&successor), 0);
+
     // Only the creator seat prepares the activation; it writes the genesis
-    // and the grants of the two member seats ahead of the cutover.
+    // and the grants of the two member seats before the cutover applies.
     assert!(
         world
             .node(&b)
-            .prepare_successor_activation(&bob, &drafted.proposal, &drafted.roster, NOW)
+            .prepare_successor_activation(&bob, &certificate, &drafted.roster, NOW)
             .is_err()
     );
     let activation = world
         .node(&a)
-        .prepare_successor_activation(&alice, &drafted.proposal, &drafted.roster, NOW)
+        .prepare_successor_activation(&alice, &certificate, &drafted.roster, NOW)
         .unwrap();
     let again = world
         .node(&a)
-        .prepare_successor_activation(&alice, &drafted.proposal, &drafted.roster, NOW)
+        .prepare_successor_activation(&alice, &certificate, &drafted.roster, NOW)
         .unwrap();
     assert_eq!(again, activation);
     let decoded =
@@ -2527,13 +2543,29 @@ fn a_successor_activation_prepared_by_the_creator_starts_the_successor_without_i
             .unwrap();
     assert_eq!(decoded.successor(), &successor);
     assert_eq!(decoded.envelopes().len(), 3);
-    let held = world.node(&a).held(&successor);
-    let certificate = super::common::certify(
-        drafted.proposal.clone(),
-        &policy,
-        &[key("alice").0],
-        &world.registry,
+    // A file that carries a further grant of the creator seat is no
+    // activation of the roster.
+    let (_, dave) = world.add("dave");
+    let extra = world.grant(
+        &a,
+        &alice,
+        &successor,
+        &dave,
+        Role::Writer,
+        HistoryAccess::Full,
     );
+    let mut envelopes = decoded.envelopes().to_vec();
+    envelopes.push(world.node(&a).export(&successor, &extra).unwrap());
+    let padded = airc_proto::migration::SuccessorActivation::new(
+        successor.clone(),
+        decoded.migration().clone(),
+        envelopes,
+        &world.registry,
+    )
+    .unwrap()
+    .to_bytes()
+    .unwrap();
+    let held = world.node(&a).held(&successor);
 
     // The creator's node goes away before the cutover applies anywhere.
     let away = world.nodes.remove(&a).unwrap();
@@ -2550,6 +2582,12 @@ fn a_successor_activation_prepared_by_the_creator_starts_the_successor_without_i
         &drafted.history,
         &drafted.roster,
         None,
+    );
+    assert_eq!(
+        world.node(&b).import_successor_activation(&padded),
+        Err(Error::Proto(airc_proto::Error::Invalid(
+            "a successor activation holds one grant per member seat"
+        )))
     );
     let (started, stored) = world
         .node(&b)
@@ -2584,5 +2622,92 @@ fn a_successor_activation_prepared_by_the_creator_starts_the_successor_without_i
     assert_eq!(
         world.chats(&a, &alice, &successor),
         ["Started without the creator"]
+    );
+}
+
+#[test]
+fn an_unlock_refuses_to_abandon_a_proposal_that_reached_its_threshold() {
+    use airc_proto::migration::{MigrationAbandonment, MigrationUnlock};
+
+    let mut world = World::new(53);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let (c, carol) = world.add("carol");
+    let suite = world
+        .registry
+        .get(airc_crypto::suites::Classic::ID)
+        .unwrap();
+    let source = ChannelId::Group(suite.hash(&[b"two of three source"]));
+    // Two of three votes certify.
+    let voters = [&alice, &bob, &carol]
+        .into_iter()
+        .map(|owner| MigrationVoter {
+            owner: MigrationOwner::Legacy(owner.clone()),
+            authority: owner.clone(),
+        })
+        .collect();
+    let policy = MigrationPolicy::new(source.clone(), 2, 0, voters, &world.registry).unwrap();
+    let candidate = |label: &[u8]| MigrationProposal {
+        source: source.clone(),
+        policy: policy.id(&world.registry).unwrap(),
+        previous: None,
+        acl: vec![MsgId(suite.hash(&[b"acl"]))],
+        history: suite.hash(&[label]),
+        successor: ChannelId::Group(suite.hash(&[b"successor", label])),
+        successor_version: PROTOCOL_VERSION,
+        roster: suite.hash(&[b"roster", label]),
+    };
+    let (first, second) = (candidate(b"first"), candidate(b"second"));
+    let vote = |world: &mut World, peer: &PeerId, name: &str, proposal: &MigrationProposal| {
+        let secret = key(name).0;
+        let node = world.node(peer);
+        if let Some(lock) = node.prepare_migration_vote(proposal, &secret).unwrap() {
+            node.restore(lock).unwrap();
+        }
+        node.endorse_migration(proposal, &secret).unwrap()
+    };
+    for peer in [&a, &b, &c] {
+        pin(&mut world, peer, &policy);
+    }
+    // Alice and bob vote for the first proposal, carol for the second: the
+    // first one has its threshold, and its certificate can be assembled.
+    vote(&mut world, &a, "alice", &first);
+    vote(&mut world, &b, "bob", &first);
+    vote(&mut world, &c, "carol", &second);
+    let abandonment = MigrationAbandonment::new(
+        source.clone(),
+        policy.id(&world.registry).unwrap(),
+        vec![
+            first.id(&world.registry).unwrap(),
+            second.id(&world.registry).unwrap(),
+        ],
+        &world.registry,
+    )
+    .unwrap();
+    let signatures: Vec<_> = [(&a, "alice"), (&b, "bob"), (&c, "carol")]
+        .into_iter()
+        .map(|(peer, name)| {
+            let secret = key(name).0;
+            let node = world.node(peer);
+            let record = node
+                .prepare_migration_abandonment(&abandonment, &secret)
+                .unwrap()
+                .unwrap();
+            node.restore(record).unwrap();
+            node.endorse_migration_abandonment(&abandonment, &secret)
+                .unwrap()
+        })
+        .collect();
+    // Each signature declares its signer's lock.
+    assert_eq!(
+        signatures[0].locked(),
+        Some(&first.id(&world.registry).unwrap())
+    );
+    let unlock = MigrationUnlock::new(abandonment, signatures).unwrap();
+    assert_eq!(
+        world.node(&a).prepare_migration_unlock(&unlock),
+        Err(Error::Proto(airc_proto::Error::Invalid(
+            "an abandoned migration proposal may already have its threshold of votes"
+        )))
     );
 }

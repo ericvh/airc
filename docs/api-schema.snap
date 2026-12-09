@@ -1100,14 +1100,14 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
-        "description": "Writes, as the creator seat of a group successor, the successor's\ngenesis and the grants of its member seats ahead of the cutover, and\nreturns them as an activation file that any daemon which applied the\ncutover can start the successor from. Needs the primary identity.\nResult: [`MigrationActivation`].",
+        "description": "Writes, as the creator seat of a group successor, the successor's\ngenesis and the grants of its member seats once its migration is\ncertified, before the cutover applies, and returns them as an\nactivation file that any daemon which applied the cutover can start\nthe successor from. The certificate must verify against the pinned\npolicy. Needs the primary identity. Result: [`MigrationActivation`].",
         "properties": {
-          "op": {
-            "const": "migration_activation",
+          "certificate": {
+            "description": "The certificate file, in hexadecimal.",
             "type": "string"
           },
-          "proposal": {
-            "description": "The proposal file, in hexadecimal.",
+          "op": {
+            "const": "migration_activation",
             "type": "string"
           },
           "roster": {
@@ -1117,7 +1117,7 @@ source: crates/cli/tests/cli/output.rs
         },
         "required": [
           "op",
-          "proposal",
+          "certificate",
           "roster"
         ],
         "type": "object"

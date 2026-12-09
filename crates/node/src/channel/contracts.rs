@@ -124,9 +124,10 @@ impl Channel {
 
     /// Whether a contract `reader` can read is unsettled: an arbiter
     /// contract with a lease or a waiting request, or a state `reader`
-    /// cannot complete; or a quorum contract with a lease, a request
+    /// cannot complete; or a quorum lease contract with a lease, a request
     /// waiting for one, a candidate not yet certified, or conflicting
-    /// certificates.
+    /// certificates. A quorum vote holds no resource and does not count,
+    /// decided or not.
     pub(crate) fn has_unsettled_contracts(
         &mut self,
         reader: &PublicKey,
@@ -145,10 +146,13 @@ impl Channel {
                 .iter()
                 .any(|evaluation| {
                     let state = &evaluation.state;
-                    evaluation.waiting_for_lease
+                    matches!(
+                        state.declaration.kind,
+                        airc_proto::QuorumKind::Leases { .. }
+                    ) && (evaluation.waiting_for_lease
                         || !state.leases.is_empty()
                         || !state.pending.is_empty()
-                        || !state.conflicting.is_empty()
+                        || !state.conflicting.is_empty())
                 })
     }
 

@@ -153,6 +153,13 @@ impl HistoryManifest {
         decode_keys(&header.source, &plaintext, registry)
     }
 
+    /// Whether this manifest commits to `part`, whose encoding has the
+    /// commitment `commitment` ([`HistoryArchivePart::commitment`]), at the
+    /// part's index.
+    pub fn commits_to(&self, part: &HistoryArchivePart, commitment: &Digest) -> bool {
+        part.source == self.header.source && self.parts.get(part.index()) == Some(commitment)
+    }
+
     /// Decodes the encoded part `bytes` and checks it against the
     /// commitment at its index.
     pub fn check_part(&self, bytes: &[u8], registry: &Registry) -> Result<HistoryArchivePart> {
@@ -283,6 +290,12 @@ impl HistoryArchivePart {
     /// The source channel.
     pub fn source(&self) -> &ChannelId {
         &self.source
+    }
+
+    /// The commitment a manifest holds for the encoded part `bytes` of
+    /// `source`.
+    pub fn commitment(source: &ChannelId, bytes: &[u8], registry: &Registry) -> Result<Digest> {
+        part_commitment(source, bytes, registry)
     }
 
     /// The part's position in its manifest.

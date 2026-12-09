@@ -75,12 +75,16 @@ Decided on 2026-12-09, by the triage of the
    The bounds are 256 parts and 256 MiB. See
    [Multi-part archives](../succession.md#multi-part-archives).
 2. **Unlock of split votes.** An abandonment of migration proposals,
-   signed by every voter of the pinned policy, is a migration unlock. A
-   voter's store commits its abandonment before signing it and never votes
-   for an abandoned proposal again. A node that holds the unlock refuses
-   every certificate of an abandoned proposal and frees each vote lock that
-   names one. Every vote such a certificate could contain comes from a
-   signer of the abandonment, so none forms while each voter keeps its
+   signed by every voter of the pinned policy, is a migration unlock. Each
+   signature also covers the proposal the signer's store is locked to, and
+   an unlock is refused when an abandoned proposal's declared votes and the
+   policy's fault bound reach its threshold: that proposal may already be
+   certifiable from earlier votes. A voter's store commits its abandonment
+   before signing it and never votes for an abandoned proposal again. A
+   node that holds the unlock refuses every certificate of an abandoned
+   proposal and frees each vote lock that names one. Given the threshold
+   check, every further vote such a certificate needs comes from a signer
+   of the abandonment, so none forms while each honest voter keeps its
    store. A compromised voting key or a restored store can still complete
    one at a node that lacks the unlock; the unlock is therefore distributed
    before voting again. See [Split votes](../identity-recovery.md#split-votes).
@@ -94,10 +98,12 @@ Decided on 2026-12-09, by the triage of the
    [ADR 0010](0010-owner-quorum.md).
 4. **Activation without the creator seat.** The creator seat alone signs
    a group successor's genesis, whose hash is the successor ID the roster
-   determines. Its node may write the genesis and the member grants ahead
-   of the cutover, under the retry keys activation uses, and export them as
-   a successor activation; any node that applied the cutover starts the
-   successor from it. No roster version is needed and version 1 rosters
+   determines. Once the migration is certified, its node may write the
+   genesis and the member grants before the cutover applies, under the
+   retry keys activation uses, and export them as a successor activation;
+   any node that applied the cutover starts the successor from it, if the
+   file holds exactly the genesis and one grant per member seat as the
+   roster certifies. No roster version is needed and version 1 rosters
    are unchanged. See
    [Activation without the creator seat](../succession.md#activation-without-the-creator-seat).
 5. **Disputed successions.** Two valid certificates for one source keep
@@ -195,14 +201,18 @@ and imports it again on restart. A simulation splits the votes of a
 two-owner policy, refuses one vote and a lone certificate, unlocks both
 locks with both abandonments, refuses a forged certificate of an abandoned
 proposal, certifies and applies a third proposal once, refuses a late
-unlock, and keeps the unlock through a checkpoint; a daemon test keeps an
+unlock, and keeps the unlock through a checkpoint; another refuses an
+unlock of a two-of-three policy whose abandoned proposal had two votes; a
+daemon test keeps an
 offline abandonment through restart and compaction; a process test runs
 `migration abandon` and `migration unlock` between two daemons and
 certifies once. Simulations refuse a proposal over an arbiter lease whose
 arbiter is gone and over a waiting quorum request, and apply the cutover
 with the contract left in the source. A simulation and a process test start
 a group successor from the creator seat's activation while its node is
-offline, and the creator seat writes nothing more when it returns. The
+offline, and the creator seat writes nothing more when it returns; the
+simulation refuses an activation without a valid certificate and a file
+with a further grant. The
 journal upgrade test reads a version 29 journal with a version 12
 checkpoint.
 [Archive tests](../../crates/node/tests/owner_migration.rs) · [Unlock, contract, and activation simulations](../../crates/node/tests/sim/migration.rs) · [Process tests](../../crates/cli/tests/cli/recovery.rs)

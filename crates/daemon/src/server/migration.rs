@@ -172,9 +172,10 @@ impl Shared {
                 migrations,
                 signatures,
             } => result(self.migration_unlock(&channel(&token)?, &migrations, &signatures)?),
-            Request::MigrationActivation { proposal, roster } => {
-                result(self.migration_activation(&proposal, &roster)?)
-            }
+            Request::MigrationActivation {
+                certificate,
+                roster,
+            } => result(self.migration_activation(&certificate, &roster)?),
             Request::MigrationActivate { activation } => {
                 result(self.migration_activate(&activation)?)
             }
@@ -416,20 +417,19 @@ impl Shared {
     /// them as an activation file.
     fn migration_activation(
         &self,
-        proposal: &str,
+        certificate: &str,
         roster: &str,
     ) -> Result<api::MigrationActivation, api::Error> {
         let mut core = self.core();
         let registry = core.node.registry().clone();
-        let proposal = file("proposal", proposal, |bytes| {
-            MigrationProposal::from_bytes(bytes, &registry)
-        })?;
+        let certificate = file("certificate", certificate, MigrationCertificate::from_bytes)?;
+        let proposal = certificate.proposal().clone();
         let roster = file("roster", roster, |bytes| {
             MigrationRoster::from_bytes(bytes, &registry)
         })?;
         let activation = core
             .node
-            .prepare_successor_activation(&self.me, &proposal, &roster, super::now())
+            .prepare_successor_activation(&self.me, &certificate, &roster, super::now())
             .map_err(super::node_error)?;
         let entries =
             airc_proto::migration::SuccessorActivation::from_bytes(&activation, &registry)
@@ -473,7 +473,13 @@ impl Shared {
             .collect::<Result<Vec<_>, _>>()?;
         let votes = signatures
             .iter()
-            .map(|vote| file("signature", vote, MigrationVote::from_bytes))
+            .map(|vote| {
+                file(
+                    "signature",
+                    vote,
+                    airc_proto::migration::AbandonmentSignature::from_bytes,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let pin = core
             .node

@@ -535,8 +535,9 @@ impl Shared {
 
 impl Shared {
     /// Seals the source epoch keys this identity holds to `recipient`, or
-    /// to its owner's successor seat. A multi-part archive's parts are
-    /// kept until the next export, for `history_export_part`.
+    /// to its owner's successor seat. A multi-part archive's parts are held
+    /// for `history_export_part` until the last is fetched, the next export,
+    /// or ten minutes pass.
     fn history_export(
         &self,
         token: &str,
@@ -578,9 +579,11 @@ impl Shared {
             let manifest = text::hex(&suite.hash(&[&export.archive]).bytes);
             (manifest, export.parts.len())
         });
-        core.history_export = multi
-            .as_ref()
-            .map(|(manifest, _)| (manifest.clone(), export.parts));
+        core.history_export = multi.as_ref().map(|(manifest, _)| super::HeldExport {
+            id: manifest.clone(),
+            parts: export.parts,
+            at_ms: super::now(),
+        });
         Ok(api::HistoryExport {
             channel: text::channel(&id),
             archive: text::hex(&export.archive),
@@ -597,24 +600,37 @@ impl Shared {
         export: &str,
         index: usize,
     ) -> Result<api::HistoryArchivePart, api::Error> {
-        let core = self.core();
-        let part = core
+        let mut core = self.core();
+        if core
             .history_export
             .as_ref()
-            .filter(|(manifest, _)| manifest.eq_ignore_ascii_case(export))
+            .is_some_and(|held| held.expired(super::now()))
+        {
+            core.history_export = None;
+        }
+        let held = core
+            .history_export
+            .as_ref()
+            .filter(|held| held.id.eq_ignore_ascii_case(export))
             .ok_or_else(|| {
                 api::Error::invalid(
-                    "export: not the latest multi-part archive this daemon exported; export it again",
+                    "export: not a multi-part archive this daemon still holds; export it again",
                 )
-            })?
-            .1
+            })?;
+        let part = held
+            .parts
             .get(index)
             .ok_or_else(|| api::Error::argument("index"))?;
-        Ok(api::HistoryArchivePart {
+        let result = api::HistoryArchivePart {
             export: export.to_ascii_lowercase(),
             index,
             part: text::hex(part),
-        })
+        };
+        // The last part fetched releases them all.
+        if index + 1 == held.parts.len() {
+            core.history_export = None;
+        }
+        Ok(result)
     }
 
     /// Imports a history archive or manifest, tracks its source, and keeps

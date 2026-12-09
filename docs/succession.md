@@ -214,10 +214,12 @@ and that genesis names the creator seat, whose identity alone signs it
 (`Create`, with the first epoch). Until that identity writes the genesis
 and the member grants, nobody else can: after the cutover the source is
 closed and the successor has not started. The creator seat's node can
-write both ahead of the cutover:
+write both once the migration is certified, before the cutover applies:
 
-- `Node::prepare_successor_activation(me, proposal, roster)` checks that
-  the roster matches the proposal and that `me` holds its creator seat,
+- `Node::prepare_successor_activation(me, certificate, roster)` verifies
+  the certificate against the source's pinned policy, so that an
+  uncertified or abandoned proposal starts nothing, checks that the roster
+  matches the certified proposal and that `me` holds its creator seat,
   writes the genesis and one grant per member seat with the retry keys
   `activate_successor` uses for that migration, and returns them as a
   successor activation. The entries are ordinary local writes, journaled
@@ -226,9 +228,12 @@ write both ahead of the cutover:
   signs a second entry at a used position.
 - `Node::import_successor_activation(bytes)` stores the entries on a node
   that applied an undisputed cutover naming that successor and migration,
-  and joins the successor. The entries authenticate themselves: the
-  genesis hashes to the successor ID and the grants carry the creator
-  seat's signature. Sync then passes the successor to the other seats.
+  and joins the successor. The file must hold exactly the roster's
+  genesis, signed by the creator seat, and one grant per member seat, by
+  the creator seat, with that seat's identity, KEM key, role, and history
+  access and no delegation chain; any other entry, such as a further grant,
+  refuses the whole file. Sync then passes the successor to the other
+  seats.
 
 | Field | Content |
 |---|---|
@@ -241,17 +246,21 @@ most 4 MiB, so that it travels in one local API request: about 800 member
 grants of the hybrid suite, or about 10,000 of the classic one. A larger
 roster needs the creator seat online. The daemon's operations are
 `migration_activation` and `migration_activate`, and the command line's
-`airc migration prepare-activation --proposal FILE --roster FILE --to FILE`
-and `airc migration activate FILE`.
+`airc migration prepare-activation --certificate FILE --roster FILE --to
+FILE` and `airc migration activate FILE`.
 
 The successor ID stays derived from the roster and no format of a channel
 changes. The activation does not help when the creator seat prepared none
 before it became unavailable: a creator seat whose key was retired after
 the votes, or whose node is lost, leaves the successor unstarted. Prepare
-the activation when the proposal is drafted, before the vote. Before the
-cutover the successor exists on the creator seat's node with its genesis
-and grants; when the proposal is never certified it stays an unused channel
-there.
+the activation as soon as the certificate exists, on the creator seat's
+daemon, and hand the file to the other seats. From then on the successor
+exists on the creator seat's node with its genesis and grants, and that
+node tracks it once it applies the cutover. A certified cutover that no
+node can apply, because its history does not verify there or a second
+certificate disputes it, leaves that successor unused on the creator
+seat's node; other nodes refuse its activation, since no undisputed
+applied cutover names it.
 
 ### Activation by the daemon
 
@@ -429,11 +438,20 @@ file's are, and installs each of the manifest's keys that a held envelope
 now checks, by the rules of [checks](#checks). Each result reports the
 indices of the parts not yet imported. An import that stops after some
 parts resumes with the rest: the envelopes stored are journaled, and the
-daemon keeps the manifest and each part imported. A manifest whose boundary
-names another cutover than the one this node applied is refused.
+daemon keeps the manifest and each part imported. A manifest that names a
+boundary is refused when this node holds certified cutovers of the source,
+applied or disputed, and none of them is that boundary; a manifest without
+a boundary, or a node with no cutover of the source, accepts it, since each
+key is checked against the envelopes it opens. A part is checked once
+against every manifest imported and counts for each that commits to it. A
+part that would make the parts of a manifest exceed its total, or differ
+from it once all are held, is refused. An import whose parts are all held
+is dropped from memory; importing the manifest again starts it over, and
+its parts change nothing more.
 
 The daemon returns a manifest from `history_export` with the export's ID
-and part count, and each part from `history_export_part`; the command line
+and part count, and each part from `history_export_part`, holding the parts
+until the last is fetched, the next export, or ten minutes pass; the command line
 writes the manifest to `FILE` and the parts to `FILE.part0`, `FILE.part1`,
 … `airc channel history import --from FILE` imports the manifest, then each
 part the daemon still lacks from its file, and reports the parts still
@@ -578,8 +596,9 @@ Added on 2026-12-09, by the triage of the architecture decision review
 
 - A history archive larger than one local API request travels as a
   manifest and parts ([Multi-part archives](#multi-part-archives)).
-- Decision 5 stays: only the creator seat signs the genesis. Its node can
-  write the genesis and grants ahead of the cutover, and any node that
+- Decision 5 stays: only the creator seat signs the genesis. Once the
+  migration is certified its node can write the genesis and grants before
+  the cutover applies, and any node that
   applied the cutover starts the successor from them
   ([Activation without the creator seat](#activation-without-the-creator-seat)).
 - Disputed successions have an operator procedure and no automatic

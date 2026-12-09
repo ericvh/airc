@@ -30,7 +30,7 @@ advancing the contract.
 
 A permanently split slot has no view change, and an arbiter lease ends
 only by its arbiter, so either can stay unsettled for good. A migration's
-roster check reports arbiter and quorum contracts that are not settled, and
+roster check reports arbiter and quorum lease contracts that are not settled, and
 the voters may accept that they stay in the source, so that such a contract
 does not stop the migration of the whole channel away from a compromised
 key. The certified boundary then ends them: no grant, extension,

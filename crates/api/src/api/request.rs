@@ -313,13 +313,14 @@ pub enum Request {
         votes: Vec<String>,
     },
     /// Writes, as the creator seat of a group successor, the successor's
-    /// genesis and the grants of its member seats ahead of the cutover, and
-    /// returns them as an activation file that any daemon which applied the
-    /// cutover can start the successor from. Needs the primary identity.
-    /// Result: [`MigrationActivation`].
+    /// genesis and the grants of its member seats once its migration is
+    /// certified, before the cutover applies, and returns them as an
+    /// activation file that any daemon which applied the cutover can start
+    /// the successor from. The certificate must verify against the pinned
+    /// policy. Needs the primary identity. Result: [`MigrationActivation`].
     MigrationActivation {
-        /// The proposal file, in hexadecimal.
-        proposal: String,
+        /// The certificate file, in hexadecimal.
+        certificate: String,
         /// The roster file, in hexadecimal.
         roster: String,
     },

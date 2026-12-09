@@ -19,7 +19,7 @@ mod exchange;
 mod history;
 mod roster;
 
-pub use abandonment::{MigrationAbandonment, MigrationUnlock};
+pub use abandonment::{AbandonmentSignature, MigrationAbandonment, MigrationUnlock};
 pub use activation::SuccessorActivation;
 pub use archive::{HistoryArchive, HistoryArchivePart, HistoryManifest, history_archive_version};
 pub use bootstrap::{MigrationApproval, MigrationBootstrap};

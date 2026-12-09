@@ -326,6 +326,11 @@ impl Migrations {
         Ok(())
     }
 
+    /// The proposal the voter of `slot` is durably locked to.
+    pub(super) fn durable_lock(&self, slot: &VoteSlot) -> Option<&MigrationId> {
+        self.locks.durable(slot)
+    }
+
     /// Refuses a vote for an abandoned proposal.
     fn check_not_abandoned(&self, slot: &VoteSlot, proposal: &MigrationId) -> crate::Result<()> {
         if self.abandonments.barred(slot, proposal) {
@@ -784,8 +789,10 @@ impl Node {
     }
 
     /// Checks a certificate, its source history, and its successor roster
-    /// against this replica, as `me` reads the source. A cutover is applied
-    /// only after all three hold.
+    /// against this replica, as `me` reads the source, with the contract
+    /// precondition of voting. [`Node::apply_migration`] applies a cutover
+    /// with the same certificate, history, and roster checks and no
+    /// contract check.
     pub fn verify_migration(
         &mut self,
         me: &PublicKey,

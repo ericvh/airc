@@ -200,9 +200,9 @@ struct Core {
     /// Identities and channels the owner released, whose recorded
     /// positions the next successful flush lowers to the node's.
     signing_released: Vec<(PublicKey, ChannelId)>,
-    /// The manifest ID and parts of the latest multi-part history archive
-    /// exported, for `history_export_part`.
-    history_export: Option<(String, Vec<Vec<u8>>)>,
+    /// The latest multi-part history archive exported, for
+    /// `history_export_part`, until its last part is fetched or it expires.
+    history_export: Option<HeldExport>,
 }
 
 impl Core {
@@ -287,6 +287,27 @@ impl std::ops::Deref for Shared {
 
     fn deref(&self) -> &Inner {
         &self.inner
+    }
+}
+
+/// The parts of a multi-part history archive, held for
+/// `history_export_part`.
+struct HeldExport {
+    /// The manifest ID.
+    id: String,
+    /// The encoded parts, in order.
+    parts: Vec<Vec<u8>>,
+    /// When it was exported, Unix milliseconds.
+    at_ms: u64,
+}
+
+/// How long the parts of an export are held without being fetched to the
+/// last.
+const HELD_EXPORT_MS: u64 = 10 * 60 * 1000;
+
+impl HeldExport {
+    fn expired(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.at_ms) > HELD_EXPORT_MS
     }
 }
 

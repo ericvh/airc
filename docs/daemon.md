@@ -935,7 +935,7 @@ anchor$ airc migration approve policy --to anchor.ap        # each original anch
 any$    airc migration bootstrap policy --approval anchor.ap… --to bootstrap
 any$    airc migration pin bootstrap                         # or --policy policy --id ID
 any$    airc migration propose CHANNEL [--suite SUITE] [--name NAME] [--leave-contracts] --proposal p --history h --roster r
-creator$ airc migration prepare-activation --proposal p --roster r --to activation   # group successor, before the vote
+creator$ airc migration prepare-activation --certificate certificate --roster r --to activation   # group successor
 voter$  airc migration check --proposal p --history h --roster r [--leave-contracts]
 voter$  airc daemon stop; airc migration vote --proposal p --history h --roster r --to vote [--policy policy --policy-id ID]
 any$    airc migration certify --proposal p --vote vote… --to certificate
@@ -961,24 +961,28 @@ any$    airc migration unlock CHANNEL --migration ID… --signature abandon.sig�
 - `migration abandon` refuses a running daemon with
   `daemon_already_running`, as `vote` does. It records the abandonment of
   the named proposals for this owner before it signs, so that this owner
-  never votes for them again, and writes the signature (the vote file
-  format, over the abandonment). The channel is a `ch:` token, since the
+  never votes for them again, and writes the signature, which also covers
+  the proposal this owner's store is locked to; the JSON result reports it
+  as `locked`. The channel is a `ch:` token, since the
   daemon is stopped. Signing again writes the same signature.
 - `migration unlock` combines the abandonment signatures of every voter of
   the pinned policy and journals the unlock: the daemon then refuses every
   certificate of an abandoned proposal, and a vote lock that names one no
   longer holds its owner. Fewer signatures than voters, a signature of
-  another statement, or an abandoned proposal whose cutover this daemon
-  already applied are refused with `invalid_argument`. See
+  another statement, an abandoned proposal whose declared votes and the
+  policy's fault bound reach its threshold, or an abandoned proposal whose
+  cutover this daemon already applied are refused with
+  `invalid_argument`. See
   [Split votes](identity-recovery.md#split-votes).
 - `migration propose` and `migration check` refuse a source with an
   unsettled contract unless `--leave-contracts` accepts that the contract
   stays in the source and ends at the boundary
   ([Successor roster](identity-recovery.md#successor-roster)).
 - `migration prepare-activation` runs on the daemon whose identity holds the
-  creator seat of a group roster. It writes the successor's genesis and
-  member grants, journaled as any write, and saves them as an activation
-  file; `migration activate` starts the successor from it on a daemon that
+  creator seat of a group roster, with the migration's certificate, which
+  must verify against the pinned policy. It writes the successor's genesis
+  and member grants, journaled as any write, and saves them as an
+  activation file; `migration activate` starts the successor from it on a daemon that
   applied the cutover, and then tracks it. See
   [Activation without the creator seat](succession.md#activation-without-the-creator-seat).
 - `migration approve` and `migration pin` journal the bootstrap lock and the
@@ -1060,8 +1064,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `migration abandon` | channel |
 | `migration prepare-activation`, `migration activate` | successor |
 | `message pending` | the fields of `message read`, with position 0 |
-| `channel history export` | channel, epochs, envelopes, file; and the number of parts for a multi-part archive |
-| `channel history import` | channel, epochs installed, epochs unchecked, history epochs still missing; and the number of parts still missing for a multi-part archive |
+| `channel history export` | channel, epochs, envelopes, file, parts (0 for a single file) |
+| `channel history import` | channel, epochs installed, epochs unchecked, history epochs still missing, parts still missing (0 for a single file) |
 | `channel members` | identity, owner, kind, role, history, permanent, me, issuer, end of the sub-delegation (ms) |
 | `sub create`, `sub renew` | identity |
 | `sub list` | identity, channel, issuer, end (ms), remaining (ms), member |
@@ -1175,7 +1179,8 @@ It needs the primary identity. An archive over 4 MiB, or any export with
 `part_bytes`, is a [multi-part archive](succession.md#multi-part-archives):
 `archive` is its manifest, `export` its ID and `parts` the number of parts,
 and `history_export_part` returns each part of the latest multi-part export
-by `export` and `index`. `history_import` takes an archive or a manifest in
+by `export` and `index`, until the last part is fetched, the next export, or
+ten minutes pass. `history_import` takes an archive or a manifest in
 hexadecimal, at most 4 MiB before encoding, sealed to the KEM key of an
 identity the daemon holds, and `history_import_part` one part of a manifest
 it imported; each reports the envelopes stored, the epochs whose keys it
