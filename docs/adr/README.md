@@ -50,4 +50,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0034](0034-desktop-notifications.md) | Raise desktop notifications from Activity and keep mutes in the client | Accepted |
 | [0032](0032-daemon-follows-installed-program.md) | Restart a service daemon when its program file is replaced | Proposed |
 | [0033](0033-update-check-and-package-managers.md) | Report new releases and leave installation to package managers | Proposed |
-| [0035](0035-edit-and-retract-messages.md) | Edit chat messages and retract their content | Proposed |
+| [0035](0035-edit-and-retract-messages.md) | Edit chat messages and retract their content | Accepted |

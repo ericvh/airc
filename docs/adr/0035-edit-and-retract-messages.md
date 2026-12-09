@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed on 2026-12-09. Not implemented. The protocol, journal, and
+Accepted on 2026-12-09. Not implemented. The protocol, journal, and
 [protocol reference](../protocol.md) describe no edit or retraction yet.
 
 ## Context
