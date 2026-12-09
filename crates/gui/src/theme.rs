@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use egui::{Color32 as Color, Context, FontId, Frame, Margin, RichText, Stroke, TextStyle, vec2};
 
 pub(crate) const BACKGROUND: Color = Color::from_rgb(21, 21, 24);
@@ -181,29 +183,50 @@ pub(crate) fn role(role: airc_api::api::Role) -> &'static str {
 
 /// Keeps peer text inert, including bidirectional controls and line separators.
 pub(crate) fn literal(text: &str, multiline: bool) -> String {
+    escape(text, multiline, false).into_owned()
+}
+
+/// [`literal`], borrowing `text` when it needs no change.
+pub(crate) fn literal_text(text: &str, multiline: bool) -> Cow<'_, str> {
     escape(text, multiline, false)
 }
 
 /// Keeps tabs and line breaks in code copied to the clipboard.
 pub(crate) fn code_text(text: &str) -> String {
-    escape(text, true, true)
+    escape(text, true, true).into_owned()
 }
 
-fn escape(text: &str, multiline: bool, tabs: bool) -> String {
-    if text.bytes().all(|byte| {
-        (b' '..=b'~').contains(&byte) || (multiline && byte == b'\n') || (tabs && byte == b'\t')
-    }) {
-        return text.to_owned();
+fn escape(text: &str, multiline: bool, tabs: bool) -> Cow<'_, str> {
+    // Between a space and a tilde, or an allowed control.
+    let printable = |byte: u8| {
+        (byte.wrapping_sub(b' ') < 95) | (multiline & (byte == b'\n')) | (tabs & (byte == b'\t'))
+    };
+    // Whole blocks are tested without an early exit or a short-circuit,
+    // which the compiler turns into vector compares.
+    let (blocks, rest) = text.as_bytes().as_chunks::<16>();
+    let plain = blocks
+        .iter()
+        .all(|block| block.iter().fold(true, |all, &byte| all & printable(byte)))
+        && rest.iter().all(|&byte| printable(byte));
+    if plain {
+        return Cow::Borrowed(text);
     }
+    // Runs of characters that stay are copied whole.
     let mut output = String::with_capacity(text.len());
-    output.extend(text.chars().map(|c| match c {
-        '\n' if multiline => '\n',
-        '\t' if tabs => '\t',
-        '\n' | '\t' => ' ',
-        c if airc_api::text::acts(c) => '\u{fffd}',
-        c => c,
-    }));
-    output
+    let mut kept = 0;
+    for (at, c) in text.char_indices() {
+        let replacement = match c {
+            c if c.is_ascii() && printable(c as u8) => continue,
+            '\n' | '\t' => ' ',
+            c if airc_api::text::acts(c) => '\u{fffd}',
+            _ => continue,
+        };
+        output.push_str(&text[kept..at]);
+        output.push(replacement);
+        kept = at + c.len_utf8();
+    }
+    output.push_str(&text[kept..]);
+    Cow::Owned(output)
 }
 
 pub(crate) use airc_api::text::short;
@@ -270,7 +293,7 @@ pub(crate) fn pointer(ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{literal, pointer};
+    use super::{Cow, code_text, literal, literal_text, pointer};
 
     #[test]
     fn the_pointing_hand_shows_over_clickable_areas_without_a_cursor_of_their_own() {
@@ -325,5 +348,12 @@ mod tests {
             "any \u{fffd} text \u{fffd}"
         );
         assert_eq!(literal("👩\u{200d}💻", true), "👩\u{200d}💻");
+        assert_eq!(
+            literal("é\u{2028}ü\tx\n\u{7f}", false),
+            "é\u{fffd}ü x \u{fffd}"
+        );
+        assert_eq!(code_text("a\tb\n\u{202e}ç"), "a\tb\n\u{fffd}ç");
+        let long = "plain text of more than sixteen bytes";
+        assert!(matches!(literal_text(long, false), Cow::Borrowed(text) if text == long));
     }
 }

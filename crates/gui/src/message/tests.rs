@@ -153,6 +153,55 @@ fn a_saved_message_says_so_above_its_author() {
 }
 
 #[test]
+fn a_body_laid_out_again_from_kept_parts_matches_a_fresh_layout() {
+    let message = Message {
+        text: "Ask @Bob about **0001:89abcdef** at https://example.com/a_b\n\nThen *go*.".into(),
+        mentions: vec!["0001:bb".into()],
+        ..chat_message("msg:a", "0001:aa")
+    };
+    let body = |ctx: &Context, width: f32, names: &HashMap<String, String>| {
+        let mut out = None;
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            let row = Row::layout(
+                ui,
+                &message,
+                Some("Alice"),
+                names,
+                RowLayout {
+                    width,
+                    fence_width: 480.0,
+                    max_fence_height: 200.0,
+                    continued: false,
+                    zone: &TimeZone::UTC,
+                    prior_syntax: None,
+                    channel: None,
+                },
+            );
+            let galley = row.body_galley();
+            out = Some(((*galley.job).clone(), galley.rect, row.height));
+        });
+        output.textures_delta.clear();
+        out.unwrap()
+    };
+    let context = || {
+        let ctx = Context::default();
+        crate::theme::install(&ctx);
+        ctx
+    };
+    let names = HashMap::from([("0001:bb".to_owned(), "Bob".to_owned())]);
+    let warm = context();
+    body(&warm, 600.0, &names);
+    for width in [300.0, 600.0] {
+        assert_eq!(body(&warm, width, &names), body(&context(), width, &names));
+    }
+    // A participant's new name is a different source.
+    let renamed = HashMap::from([("0001:bb".to_owned(), "Robert".to_owned())]);
+    let (job, _, _) = body(&warm, 600.0, &renamed);
+    assert_eq!(job, body(&context(), 600.0, &renamed).0);
+    assert_ne!(job, body(&warm, 600.0, &names).0);
+}
+
+#[test]
 fn revising_follows_the_channel_kind_policy_and_role() {
     use airc_api::api::{ChannelPolicy, Role};
 
