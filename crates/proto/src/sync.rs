@@ -15,6 +15,9 @@ pub const WIRE_VERSION: u8 = 10;
 /// Oldest sync version this build reads, and writes to a peer that sends it.
 pub const MIN_WIRE_VERSION: u8 = 9;
 
+/// First sync version whose summaries report bare positions.
+pub const BARE_WIRE_VERSION: u8 = 10;
+
 /// Whether this build reads sync datagrams of `version` and can write them.
 pub const fn supports_wire_version(version: u8) -> bool {
     MIN_WIRE_VERSION <= version && version <= WIRE_VERSION
@@ -61,6 +64,8 @@ pub struct PeerRelease {
 
 impl PeerRelease {
     const PREFIX: &[u8] = b"\0AIRC\x03\x01";
+    /// Longest package version an advertisement carries.
+    const MAX_VERSION_BYTES: usize = 64;
 
     /// Advertises the versions of this build in a separate control frame.
     pub fn current_frame() -> Vec<u8> {
@@ -77,7 +82,7 @@ impl PeerRelease {
         };
         if *sync == 0
             || *envelope == 0
-            || !(1..=64).contains(&version.len())
+            || !(1..=Self::MAX_VERSION_BYTES).contains(&version.len())
             || !version
                 .iter()
                 .all(|byte| byte.is_ascii_alphanumeric() || b".+-".contains(byte))
@@ -179,6 +184,24 @@ pub struct Summary {
     pub bare: Vec<BareLog>,
 }
 
+impl Summary {
+    /// The summary of a peer that holds nothing of `channel` and asks for
+    /// its main stream.
+    pub fn empty(channel: ChannelId) -> Self {
+        Self {
+            channel,
+            have: Vec::new(),
+            forks: std::collections::BTreeMap::new(),
+            subscribed: std::collections::BTreeSet::new(),
+            retain_since_ms: None,
+            retain_from_ms: None,
+            window: LogWindow::default(),
+            main: true,
+            bare: Vec::new(),
+        }
+    }
+}
+
 /// Request to be admitted to a group channel, sent to the endpoint of a
 /// member that issued an invitation.
 ///
@@ -269,29 +292,28 @@ impl Wire {
     }
 
     /// Encodes the message as a datagram of sync `version`, one that
-    /// [`supports_wire_version`] accepts. Sync 9 leaves out the summaries'
-    /// `bare` positions; every other message encodes as in sync 10.
+    /// [`supports_wire_version`] accepts. A version before
+    /// [`BARE_WIRE_VERSION`] leaves out the summaries' `bare` positions;
+    /// every other message encodes as in sync 10.
     pub fn to_bytes_as(&self, version: u8) -> Result<Vec<u8>> {
         use crate::encoding::encode_after;
-        match (version, self) {
-            (WIRE_VERSION, _) => encode_after(vec![WIRE_VERSION], self),
-            (
-                9,
-                Self::Sync {
-                    bindings,
-                    summaries,
-                    reply,
-                },
-            ) => encode_after(
-                vec![9],
-                &v9::Wire::Sync {
+        if !supports_wire_version(version) {
+            return Err(Error::Encode(format!("unsupported wire version {version}")));
+        }
+        match self {
+            Self::Sync {
+                bindings,
+                summaries,
+                reply,
+            } if version < BARE_WIRE_VERSION => encode_after(
+                vec![version, v9::SYNC_TAG],
+                &v9::Sync {
                     bindings: bindings.clone(),
                     summaries: summaries.iter().map(v9::Summary::from).collect(),
                     reply: *reply,
                 },
             ),
-            (9, _) => encode_after(vec![9], self),
-            _ => Err(Error::Encode(format!("unsupported wire version {version}"))),
+            _ => encode_after(vec![version], self),
         }
     }
 
@@ -301,8 +323,12 @@ impl Wire {
     /// [`crate::limits::MAX_BATCH`] envelopes is refused.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let wire = match bytes.split_first() {
-            Some((&WIRE_VERSION, rest)) => decode_strict(rest)?,
-            Some((&9, rest)) => decode_strict::<v9::Wire>(rest)?.into(),
+            Some((&version, rest)) if supports_wire_version(version) => match rest {
+                [v9::SYNC_TAG, fields @ ..] if version < BARE_WIRE_VERSION => {
+                    decode_strict::<v9::Sync>(fields)?.into()
+                }
+                _ => decode_strict(rest)?,
+            },
             Some(_) => return Err(Error::Invalid("unsupported wire version")),
             None => return Err(Error::Invalid("empty datagram")),
         };
@@ -313,13 +339,36 @@ impl Wire {
     }
 }
 
-/// Sync 9 forms of the messages sync 10 changed: a summary without `bare`.
-/// Every other message encodes as in sync 10.
+/// Sync 9 form of [`Wire::Sync`]: summaries without `bare`. Every other
+/// message encodes as in sync 10, so only this variant has a mirror.
 mod v9 {
     use serde::{Deserialize, Serialize};
 
-    use crate::{ChannelId, Envelope, MsgId, Signed, TransportBinding};
+    use crate::{ChannelId, MsgId, Signed, TransportBinding};
 
+    /// The postcard tag of [`super::Wire::Sync`]: the varint of its variant
+    /// index, 0.
+    pub(super) const SYNC_TAG: u8 = 0;
+
+    /// The fields of [`super::Wire::Sync`], after its tag.
+    #[derive(Serialize, Deserialize)]
+    pub(super) struct Sync {
+        pub(super) bindings: Vec<Signed<TransportBinding>>,
+        pub(super) summaries: Vec<Summary>,
+        pub(super) reply: bool,
+    }
+
+    impl From<Sync> for super::Wire {
+        fn from(sync: Sync) -> Self {
+            Self::Sync {
+                bindings: sync.bindings,
+                summaries: sync.summaries.into_iter().map(Into::into).collect(),
+                reply: sync.reply,
+            }
+        }
+    }
+
+    /// [`super::Summary`] without its last field, `bare`.
     #[derive(Serialize, Deserialize)]
     pub(super) struct Summary {
         channel: ChannelId,
@@ -362,48 +411,6 @@ mod v9 {
             }
         }
     }
-
-    /// The variants of [`super::Wire`], in the same order.
-    #[derive(Serialize, Deserialize)]
-    pub(super) enum Wire {
-        Sync {
-            bindings: Vec<Signed<TransportBinding>>,
-            summaries: Vec<Summary>,
-            reply: bool,
-        },
-        Envelopes(Vec<Signed<Envelope>>),
-        Fork {
-            first: Signed<Envelope>,
-            second: Signed<Envelope>,
-        },
-        Join(Signed<super::JoinRequest>),
-        Fetch {
-            channel: ChannelId,
-            message: MsgId,
-        },
-        History(Signed<Envelope>),
-    }
-
-    impl From<Wire> for super::Wire {
-        fn from(wire: Wire) -> Self {
-            match wire {
-                Wire::Sync {
-                    bindings,
-                    summaries,
-                    reply,
-                } => Self::Sync {
-                    bindings,
-                    summaries: summaries.into_iter().map(Into::into).collect(),
-                    reply,
-                },
-                Wire::Envelopes(batch) => Self::Envelopes(batch),
-                Wire::Fork { first, second } => Self::Fork { first, second },
-                Wire::Join(request) => Self::Join(request),
-                Wire::Fetch { channel, message } => Self::Fetch { channel, message },
-                Wire::History(signed) => Self::History(signed),
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -434,6 +441,25 @@ mod tests {
     }
 
     #[test]
+    fn the_sync_9_mirror_follows_the_sync_tag() {
+        let channel = crate::ChannelId::Group(airc_crypto::Digest::new(
+            airc_crypto::SuiteId(1),
+            vec![0; 32],
+        ));
+        let sync = Wire::Sync {
+            bindings: Vec::new(),
+            summaries: vec![Summary::empty(channel)],
+            reply: true,
+        };
+        let current = sync.to_bytes().unwrap();
+        let old = sync.to_bytes_as(MIN_WIRE_VERSION).unwrap();
+        assert_eq!(current[1], v9::SYNC_TAG);
+        // The summary's empty `bare` is the byte before `reply`, the last.
+        let bare = current.len() - 2;
+        assert_eq!(old[1..], [&current[1..bare], &current[bare + 1..]].concat());
+    }
+
+    #[test]
     fn peer_release_is_bounded_and_outside_the_sync_codec() {
         let bytes = PeerRelease::current_frame();
         let release = PeerRelease::from_bytes(&bytes).unwrap();
@@ -453,7 +479,7 @@ mod tests {
             assert!(PeerRelease::from_bytes(bytes).is_none());
         }
         let mut long = PeerRelease::current_frame();
-        long.extend([b'a'; 64]);
+        long.extend([b'a'; PeerRelease::MAX_VERSION_BYTES]);
         assert!(PeerRelease::from_bytes(&long).is_none());
     }
 

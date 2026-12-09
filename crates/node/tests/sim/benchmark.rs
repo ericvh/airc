@@ -1,13 +1,33 @@
-//! Release benchmark of live delivery and catch-up sync between replicas.
+//! Release benchmarks of live delivery, catch-up sync, reading, and
+//! revisions between replicas.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use airc_node::RetractMessage;
+use airc_proto::Visibility;
+use common::bench::{micros_per, setting, timed};
 
 use super::*;
 
-fn messages() -> usize {
-    std::env::var("AIRC_SYNC_MESSAGES").map_or(2_000, |value| {
-        value.parse().expect("positive AIRC_SYNC_MESSAGES")
-    })
+/// Retracts `target` as `me` on `peer`, shown, without a reason.
+fn retract_shown(
+    world: &mut World,
+    peer: &PeerId,
+    me: &PublicKey,
+    channel: &ChannelId,
+    target: MsgId,
+) {
+    let key = world.fresh();
+    let retraction = RetractMessage {
+        target,
+        visibility: Visibility::Shown,
+        reason: None,
+        public: true,
+    };
+    world
+        .node(peer)
+        .retract(me, channel, retraction, key, NOW)
+        .unwrap();
 }
 
 /// Three writers exchange messages that are forwarded as they are written;
@@ -15,7 +35,7 @@ fn messages() -> usize {
 #[test]
 #[ignore = "release benchmark of live delivery and catch-up sync"]
 fn benchmark_delivery_and_catch_up() {
-    let count = messages();
+    let count = setting("AIRC_SYNC_MESSAGES", 2_000);
     let mut world = World::new(7);
     let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol"]);
 
@@ -53,29 +73,25 @@ fn benchmark_delivery_and_catch_up() {
         assert!(rounds < 10_000, "catch-up does not converge");
     }
     let catch_up = start.elapsed();
-    let start = Instant::now();
-    let read = world.chats(&late_peer, &late, &channel).len();
-    let first_read = start.elapsed();
+    let (read, first_read) = timed(|| world.chats(&late_peer, &late, &channel).len());
     assert_eq!(read, count);
-    let start = Instant::now();
-    let unread = world.node(&late_peer).unread(&late, &channel);
-    let unread_count = start.elapsed();
-    let start = Instant::now();
-    let items = world
-        .node(&late_peer)
-        .read_in(&late, &channel, None, 0, usize::MAX)
-        .unwrap()
-        .len();
-    let read_items = start.elapsed();
+    let (unread, unread_count) = timed(|| world.node(&late_peer).unread(&late, &channel));
+    let (items, read_items) = timed(|| {
+        world
+            .node(&late_peer)
+            .read_in(&late, &channel, None, 0, usize::MAX)
+            .unwrap()
+            .len()
+    });
     assert!(unread >= count && items >= unread);
 
     println!(
         "messages={count} live_us_per_message={:.1} catch_up_us_per_message={:.1} first_read_us_per_message={:.1} catch_up_rounds={rounds} unread_count_us={:.0} read_all_items_us={:.0} datagrams={}",
-        live.as_secs_f64() * 1e6 / count as f64,
-        catch_up.as_secs_f64() * 1e6 / count as f64,
-        first_read.as_secs_f64() * 1e6 / count as f64,
-        unread_count.as_secs_f64() * 1e6,
-        read_items.as_secs_f64() * 1e6,
+        micros_per(live, count),
+        micros_per(catch_up, count),
+        micros_per(first_read, count),
+        micros_per(unread_count, 1),
+        micros_per(read_items, 1),
         world.sent.len(),
     );
 }
@@ -87,11 +103,7 @@ fn benchmark_delivery_and_catch_up() {
 #[test]
 #[ignore = "release benchmark of reading pages with edits and retractions"]
 fn benchmark_read_pages() {
-    use airc_node::{EditMessage, RetractMessage};
-    use airc_proto::Visibility;
-
-    let rounds: usize = std::env::var("AIRC_READ_ROUNDS")
-        .map_or(50, |value| value.parse().expect("AIRC_READ_ROUNDS"));
+    let rounds: usize = setting("AIRC_READ_ROUNDS", 50);
     let mut world = World::new(13);
     let (channel, parties) = shared_channel(&mut world, &["alice", "bob"]);
     let (a, alice) = parties[0].clone();
@@ -103,32 +115,11 @@ fn benchmark_read_pages() {
             &channel,
             &format!("message {index} {}", "x".repeat(40)),
         );
-        let key = world.fresh();
         if index % 8 == 7 {
-            world
-                .node(&a)
-                .retract(
-                    &alice,
-                    &channel,
-                    RetractMessage {
-                        target: id,
-                        visibility: Visibility::Shown,
-                        reason: None,
-                        public: true,
-                    },
-                    key,
-                    NOW,
-                )
-                .unwrap();
+            retract_shown(&mut world, &a, &alice, &channel, id);
         } else if index % 4 == 1 {
-            let edit = EditMessage {
-                target: id,
-                text: format!("edited {index}"),
-                mentions: Vec::new(),
-            };
-            world
-                .node(&a)
-                .edit(&alice, &channel, edit, key, NOW)
+            let text = format!("edited {index}");
+            super::revisions::edit(&mut world, &a, &alice, &channel, &id, &text, Vec::new())
                 .unwrap();
         }
     }
@@ -152,15 +143,9 @@ fn benchmark_read_pages() {
     let elapsed = start.elapsed();
     println!(
         "messages=800 pages={pages} items={items} page_us={:.0} item_us={:.2}",
-        elapsed.as_secs_f64() * 1e6 / pages as f64,
-        elapsed.as_secs_f64() * 1e6 / items as f64,
+        micros_per(elapsed, pages),
+        micros_per(elapsed, items),
     );
-}
-
-fn revision_messages() -> usize {
-    std::env::var("AIRC_REVISION_MESSAGES").map_or(2_000, |value| {
-        value.parse().expect("positive AIRC_REVISION_MESSAGES")
-    })
 }
 
 /// How the benchmark's writer retracts.
@@ -184,7 +169,7 @@ enum Retractions {
 #[test]
 #[ignore = "release benchmark of retractions, edits, recheck, replay, and checkpoints"]
 fn benchmark_retractions() {
-    let count = revision_messages();
+    let count = setting("AIRC_REVISION_MESSAGES", 2_000);
     let suite = std::env::var("AIRC_SUITE").ok();
     let pattern = std::env::var("AIRC_RETRACTIONS").ok();
     type NewWorld = fn(u64) -> World;
@@ -204,63 +189,31 @@ fn benchmark_retractions() {
 }
 
 fn retractions_in(label: &str, pattern: Retractions, world: &mut World, count: usize) {
-    use airc_node::{EditMessage, RetractMessage};
-    use airc_proto::Visibility;
-    use std::time::Duration;
-
     let (channel, parties) = shared_channel(world, &["alice", "bob"]);
     let (a, alice) = parties[0].clone();
     let (mut retract_time, mut edit_time, mut say_time) =
         (Duration::ZERO, Duration::ZERO, Duration::ZERO);
     let (mut retractions, mut edits) = (0, 0);
     let mut retract = |world: &mut World, target: MsgId| {
-        let key = world.fresh();
-        let begin = Instant::now();
-        world
-            .node(&a)
-            .retract(
-                &alice,
-                &channel,
-                RetractMessage {
-                    target,
-                    visibility: Visibility::Shown,
-                    reason: None,
-                    public: true,
-                },
-                key,
-                NOW,
-            )
-            .unwrap();
-        retract_time += begin.elapsed();
+        let ((), elapsed) = timed(|| retract_shown(world, &a, &alice, &channel, target));
+        retract_time += elapsed;
         retractions += 1;
     };
     let block = count / 20..count / 4;
     let mut pending = Vec::new();
     let start = Instant::now();
     for index in 0..count {
-        let begin = Instant::now();
-        let id = world.say(&a, &alice, &channel, &format!("message {index}"));
-        say_time += begin.elapsed();
+        let (id, elapsed) = timed(|| world.say(&a, &alice, &channel, &format!("message {index}")));
+        say_time += elapsed;
         match pattern {
             Retractions::Spread if index % 4 == 3 => retract(world, id),
             Retractions::Spread if index % 8 == 1 => {
-                let key = world.fresh();
-                let begin = Instant::now();
-                world
-                    .node(&a)
-                    .edit(
-                        &alice,
-                        &channel,
-                        EditMessage {
-                            target: id,
-                            text: format!("edited {index}"),
-                            mentions: Vec::new(),
-                        },
-                        key,
-                        NOW,
-                    )
-                    .unwrap();
-                edit_time += begin.elapsed();
+                let text = format!("edited {index}");
+                let (edited, elapsed) = timed(|| {
+                    super::revisions::edit(world, &a, &alice, &channel, &id, &text, Vec::new())
+                });
+                edited.unwrap();
+                edit_time += elapsed;
                 edits += 1;
             }
             Retractions::Spread => {}
@@ -314,13 +267,13 @@ fn retractions_in(label: &str, pattern: Retractions, world: &mut World, count: u
         );
     }
     let catch_up = begin.elapsed();
-    let begin = Instant::now();
-    let items = world
-        .node(&late_peer)
-        .read(&late, &channel, 0, usize::MAX)
-        .unwrap()
-        .len();
-    let read = begin.elapsed();
+    let (items, read) = timed(|| {
+        world
+            .node(&late_peer)
+            .read(&late, &channel, 0, usize::MAX)
+            .unwrap()
+            .len()
+    });
 
     let journal = world.node(&late_peer).take_stored();
     let records = journal.len();
@@ -329,36 +282,32 @@ fn retractions_in(label: &str, pattern: Retractions, world: &mut World, count: u
     restored
         .add_identity(keys.secret, keys.kem, &[], NOW)
         .unwrap();
-    let begin = Instant::now();
-    for stored in journal {
-        restored.restore(stored).unwrap();
-    }
-    restored.restored();
-    let replay = begin.elapsed();
-    let begin = Instant::now();
-    let replayed = restored.read(&late, &channel, 0, usize::MAX).unwrap().len();
-    let replay_read = begin.elapsed();
+    let ((), replay) = timed(|| {
+        for stored in journal {
+            restored.restore(stored).unwrap();
+        }
+        restored.restored();
+    });
+    let (replayed, replay_read) =
+        timed(|| restored.read(&late, &channel, 0, usize::MAX).unwrap().len());
     assert_eq!(replayed, items);
 
-    let begin = Instant::now();
-    let checkpoint = restored.checkpoint().unwrap();
-    let encode = begin.elapsed();
+    let (checkpoint, encode) = timed(|| restored.checkpoint().unwrap());
     let row_bytes: usize = checkpoint.rows.values().map(Vec::len).sum();
     let keys = common::Identity::named(&world.registry, world.suite, "dave");
     let mut reopened = common::node(world.registry.clone(), b"dave", b"reopened");
     reopened
         .add_identity(keys.secret, keys.kem, &[], NOW)
         .unwrap();
-    let begin = Instant::now();
-    reopened.restore_checkpoint(&checkpoint).unwrap();
-    reopened.restored();
-    let reopen = begin.elapsed();
-    let begin = Instant::now();
-    let reread = reopened.read(&late, &channel, 0, usize::MAX).unwrap().len();
-    let reopen_read = begin.elapsed();
+    let ((), reopen) = timed(|| {
+        reopened.restore_checkpoint(&checkpoint).unwrap();
+        reopened.restored();
+    });
+    let (reread, reopen_read) =
+        timed(|| reopened.read(&late, &channel, 0, usize::MAX).unwrap().len());
     assert_eq!(reread, items);
 
-    let us = |d: Duration, n: usize| d.as_secs_f64() * 1e6 / n.max(1) as f64;
+    let us = micros_per;
     println!(
         "suite={label} pattern={pattern:?} messages={count} retractions={retractions} edits={edits} items={items} \
          say_us={:.1} retract_us={:.1} edit_us={:.1} live_us_per_message={:.1} \

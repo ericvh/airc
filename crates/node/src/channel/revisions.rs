@@ -123,6 +123,14 @@ impl State {
     pub(super) fn is_withheld(&self, id: &MsgId) -> bool {
         self.withheld.contains_key(id)
     }
+
+    /// Whether the index of references is built and no edit in it names
+    /// `id`: the message has no effective revision to look up.
+    fn unedited(&self, id: &MsgId) -> bool {
+        self.refs
+            .as_ref()
+            .is_some_and(|refs| !refs.edits.contains_key(id))
+    }
 }
 
 /// Why this replica holds a header without its body.
@@ -493,12 +501,7 @@ impl Channel {
         let Body::Chat { content, reply_to } = &body else {
             return body;
         };
-        if self
-            .revisions
-            .refs
-            .as_ref()
-            .is_some_and(|refs| !refs.edits.contains_key(id))
-        {
+        if self.revisions.unedited(id) {
             return body;
         }
         let Some((_, _, Body::Edit { text, mentions, .. })) = self
@@ -562,14 +565,7 @@ impl Channel {
                 retraction: Some(retraction),
             };
         }
-        // As in `effective`: once the index of references is built, a
-        // message no edit names has no effective revision to look up.
-        if self
-            .revisions
-            .refs
-            .as_ref()
-            .is_some_and(|refs| !refs.edits.contains_key(id))
-        {
+        if self.revisions.unedited(id) {
             return Revision::default();
         }
         let edited = self.raw_body(reader, id, registry).and_then(|body| {
