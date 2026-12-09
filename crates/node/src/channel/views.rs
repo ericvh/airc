@@ -7,7 +7,7 @@ use airc_proto::{
     Body, Envelope, EpochKeys, MsgId, ParticipantKind, Role, Sealed, Verified, verify_chain,
 };
 
-use super::{Channel, Locals, View};
+use super::{Channel, Locals, Revision, View};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Reader<'a> {
@@ -16,11 +16,31 @@ pub(crate) struct Reader<'a> {
     pub agent: bool,
 }
 
+/// An entry as a read returns it.
+pub(crate) struct Positioned {
+    /// Position in the reader's stream, from 1.
+    pub position: u64,
+    pub id: MsgId,
+    /// The readable body with the text of its effective revision, or the
+    /// placeholder of a retracted entry.
+    pub body: Body,
+    pub hops: u8,
+    /// How edits and a retraction changed the entry for the reader.
+    pub revision: Revision,
+}
+
 pub(crate) enum ReadOrder {
     After(u64),
     Before(Option<u64>),
     TopAfter(u64),
     TopBefore(Option<u64>),
+}
+
+/// Whether the hop count of an entry with `body`, by an author of `kind`,
+/// is its author's claim: [`Channel::visible_hops`] reads no other entry.
+fn claimed_hops(body: &Body, kind: Option<ParticipantKind>) -> bool {
+    !matches!(body, Body::Subchannel(_) | Body::SubMention { .. })
+        && kind != Some(ParticipantKind::Agent)
 }
 
 impl View {
@@ -202,7 +222,7 @@ impl Channel {
         registry: &Registry,
     ) -> Option<Body> {
         let body = self.raw_body(reader, id, registry)?;
-        Some(self.effective(reader, id, body, registry))
+        Some(self.revised(reader, id, body, registry).0)
     }
 
     /// [`Channel::body_for`] without edits applied.
@@ -366,7 +386,7 @@ impl Channel {
             }
             _ => envelope.hops,
         };
-        (!reader.agent || hops <= self.max_hops).then_some(hops)
+        self.within_hops(reader, hops)
     }
 
     /// Validates and reads an explicitly requested entry without inserting it.
@@ -423,7 +443,7 @@ impl Channel {
         after: u64,
         through: u64,
         registry: &Registry,
-    ) -> Vec<(u64, MsgId, Body, u8)> {
+    ) -> Vec<Positioned> {
         let Some(view) = self.views.get(reader.identity) else {
             return Vec::new();
         };
@@ -469,8 +489,15 @@ impl Channel {
             {
                 // A hidden retraction shows no placeholder, but a reader
                 // that read the message is still told of it.
+                let revision = self.revision(reader.identity, &target, registry);
                 let envelope = &self.entries[&target].envelope;
-                out.push((position, target, envelope.body.clone(), envelope.hops));
+                out.push(Positioned {
+                    position,
+                    body: envelope.body.clone(),
+                    hops: envelope.hops,
+                    id: target,
+                    revision,
+                });
             }
         }
         out
@@ -499,7 +526,7 @@ impl Channel {
         order: ReadOrder,
         limit: usize,
         registry: &Registry,
-    ) -> Vec<(u64, MsgId, Body, u8)> {
+    ) -> Vec<Positioned> {
         let Some(view) = self.views.get(reader.identity) else {
             return Vec::new();
         };
@@ -527,7 +554,7 @@ impl Channel {
         sub: Option<&MsgId>,
         at_ms: Option<u64>,
         registry: &Registry,
-    ) -> Option<(u64, MsgId, Body, u8)> {
+    ) -> Option<Positioned> {
         let Some(wanted) = at_ms else {
             return self
                 .read(reader, sub, ReadOrder::TopAfter(0), 1, registry)
@@ -567,7 +594,7 @@ impl Channel {
         limit: usize,
         registry: &Registry,
         top_level: bool,
-    ) -> Vec<(u64, MsgId, Body, u8)> {
+    ) -> Vec<Positioned> {
         let mut out = Vec::new();
         for index in positions {
             if out.len() == limit {
@@ -581,17 +608,26 @@ impl Channel {
             else {
                 break;
             };
-            if let Some((body, hops)) = self.readable(&reader, sub, &id, registry, top_level) {
-                out.push((index as u64 + 1, id, body, hops));
+            if let Some((body, hops, revision)) =
+                self.readable(&reader, sub, &id, registry, top_level)
+            {
+                out.push(Positioned {
+                    position: index as u64 + 1,
+                    id,
+                    body,
+                    hops,
+                    revision,
+                });
             }
         }
         out
     }
 
-    /// The body and hop count of the stream entry `id` as a read returns
-    /// it, or `None` when a read skips it: an invalid entry, one the reader
-    /// cannot open, a reaction or status, a reply shown under a visible
-    /// parent in a top-level read, or one past the reader's hop limit.
+    /// The body, hop count, and revision of the stream entry `id` as a read
+    /// returns it, or `None` when a read skips it: an invalid entry, one
+    /// the reader cannot open, a reaction or status, a reply shown under a
+    /// visible parent in a top-level read, or one past the reader's hop
+    /// limit.
     fn readable(
         &mut self,
         reader: &Reader<'_>,
@@ -599,21 +635,28 @@ impl Channel {
         id: &MsgId,
         registry: &Registry,
         top_level: bool,
-    ) -> Option<(Body, u8)> {
+    ) -> Option<(Body, u8, Revision)> {
         if !self.is_valid(id) {
             return None;
         }
-        let Some(body) = self.body_for(reader.identity, id, registry) else {
-            let body = self.placeholder(reader, sub, id, registry)?;
-            let hops = self.entries[id].envelope.hops;
-            return (!reader.agent || hops <= self.max_hops).then_some((body, hops));
+        let Some(body) = self.raw_body(reader.identity, id, registry) else {
+            let (body, retraction) = self.placeholder(reader, sub, id, registry)?;
+            let hops = self.within_hops(reader, self.entries[id].envelope.hops)?;
+            let revision = Revision {
+                edited: None,
+                retraction: Some(retraction),
+            };
+            return Some((body, hops, revision));
         };
+        // Edits change the text and mentions of a chat message, not its kind.
         if matches!(
             body,
             Body::Reaction { .. } | Body::Status(_) | Body::Edit { .. } | Body::Retract { .. }
         ) {
             return None;
         }
+        // A readable body has no retraction that holds.
+        let (body, edited) = self.revised(reader.identity, id, body, registry);
         if top_level
             && let Body::Chat {
                 reply_to: Some(parent),
@@ -623,10 +666,38 @@ impl Channel {
         {
             return None;
         }
-        let envelope = self.entries[id].envelope.clone();
-        let (_, kind) = self.principal_for(&envelope, id);
-        let hops = self.visible_hops(reader, &envelope, &body, kind, registry)?;
-        Some((body, hops))
+        // Borrows the envelope: cloning it, ciphertext included, cost more
+        // than the lookups, and only hops other entries imply need it.
+        let (kind, claimed) = {
+            let Self {
+                entries,
+                acl,
+                direct,
+                ..
+            } = &mut *self;
+            let envelope = &entries[id].envelope;
+            (
+                super::principal_in(acl, direct, envelope, id).1,
+                envelope.hops,
+            )
+        };
+        let hops = if claimed_hops(&body, kind) {
+            self.within_hops(reader, claimed)?
+        } else {
+            let envelope = self.entries[id].envelope.clone();
+            self.visible_hops(reader, &envelope, &body, kind, registry)?
+        };
+        let revision = Revision {
+            edited,
+            retraction: None,
+        };
+        Some((body, hops, revision))
+    }
+
+    /// `hops`, unless the reader is an agent and they exceed the channel's
+    /// hop limit.
+    fn within_hops(&self, reader: &Reader<'_>, hops: u8) -> Option<u8> {
+        (!reader.agent || hops <= self.max_hops).then_some(hops)
     }
 
     /// How many entries a read of the stream from position `after` returns

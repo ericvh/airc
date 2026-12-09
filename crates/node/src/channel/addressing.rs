@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use airc_crypto::Registry;
-use airc_proto::{Body, MsgId};
+use airc_proto::MsgId;
 
-use super::{Channel, Reader};
+use super::{Channel, Positioned, Reader};
 
 #[derive(Default)]
 pub(super) struct Index {
@@ -135,7 +135,9 @@ impl Channel {
             if batch.is_empty() {
                 return matching;
             }
-            for (position, id, body, _) in self.read_positions(
+            for Positioned {
+                position, id, body, ..
+            } in self.read_positions(
                 reader,
                 None,
                 batch.into_iter(),
@@ -162,7 +164,7 @@ impl Channel {
         after: u64,
         limit: usize,
         registry: &Registry,
-    ) -> Vec<(u64, MsgId, Body, u8)> {
+    ) -> Vec<Positioned> {
         self.refresh_addressed(reader, registry);
         let mut start = usize::try_from(after).unwrap_or(usize::MAX);
         let mut items = Vec::new();

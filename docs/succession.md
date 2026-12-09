@@ -361,6 +361,30 @@ more than 64 distinct cited memberships the resolution cache misses on
 every message. A cache of 512 makes that read take 0.8 ms; it was not
 changed, because each cached resolution holds the set of valid operations.
 
+With the capacity varied, one run each on the same machine (peak resident
+memory of the benchmark process, which holds the exporting and the
+importing node):
+
+| Resolutions kept | First read | Peak resident memory |
+|---|---|---|
+| 16 | 93 ms | 54 MB |
+| 64 | 94 ms | 69 MB |
+| 128 | 99 ms | 88 MB |
+| 256 | 34 ms | 118 MB |
+| 384 | 14 ms | 139 MB |
+| 512 | 0.5 ms | 149 MB |
+
+A resolution late in this history holds 529 valid operations, 180 removals,
+and their removed members: about 90 KB by the memory difference, 119 KB by
+counting its elements. The read needs the resolutions for all 180 messages,
+cached since the import, so the gain begins only past 128 and costs 80 MB
+at 512. A bound by memory of a few megabytes would keep fewer than 64 of
+these resolutions and give none of it: the read visits them in the order
+the import cached them, which a least-recently-used cache too small for
+all of them misses every time. The bound stays at 64. What the read needs
+of each resolution is the cited member of one author; keeping only that
+would need a cache of its own.
+
 #### Checks
 
 1. Decoding checks every envelope's signature and that it belongs to

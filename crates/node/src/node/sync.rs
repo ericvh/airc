@@ -209,11 +209,20 @@ impl Node {
         reply: bool,
         now_ms: u64,
     ) -> crate::Result<()> {
-        for binding in bindings {
-            let Ok(opened) = binding.open(&self.registry) else {
-                continue;
+        for signed in bindings {
+            // The same bytes verify alike: a binding seen before is not
+            // verified again. Expiry and the endpoint are checked below.
+            let binding = match self.opened_bindings.get(signed) {
+                Some(binding) => binding.clone(),
+                None => {
+                    let Ok(opened) = signed.open(&self.registry) else {
+                        continue;
+                    };
+                    self.opened_bindings
+                        .insert(signed.clone(), opened.value.clone());
+                    opened.value
+                }
             };
-            let binding = opened.value;
             if binding.transport == self.transport
                 && binding.node_id == from.0
                 && now_ms < binding.not_after_ms

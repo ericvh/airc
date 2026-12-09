@@ -22,7 +22,7 @@ Rule: code that implements a published standard, a platform convention, or a com
 | `linkify` 0.12 | `airc-gui` | Find bare `http` and `https` addresses in message text | Hand-written address scanner |
 | `emojis` 0.9 ((MIT or Apache-2.0) and Unicode-3.0; Unicode 18.0 data) | `airc-gui` | Emoji picker catalog, groups, order, and name lookup. The picker offers emoji up to Unicode 17.0 | Bundled Unicode 17.0 `catalog.txt` and its licence |
 | `roaring` 0.12 | `airc-node` | Ancestor sets of ACL operations by local index, rebuilt on load | `BTreeMap<MsgId, BTreeSet<MsgId>>` stored in the checkpoint |
-| `hashlink` 0.12 | `airc-gui`, `airc-node` | Least-recently-used caches: image previews, highlighted code, emoji textures, ACL resolutions | A hand-written LRU map; two caches that evicted the oldest entry; an unbounded resolution map |
+| `hashlink` 0.12 | `airc-gui`, `airc-node` | Least-recently-used caches: image previews, highlighted code, emoji textures, ACL resolutions, verified transport bindings. Its randomly seeded default hasher keys a replica's maps by entry ID | A hand-written LRU map; two caches that evicted the oldest entry; an unbounded resolution map; B-tree maps by entry ID, whose searches were most of a read |
 | `muda` 0.22.2 (Apache-2.0 or MIT, without GTK features) | `airc-gui` on macOS | Build the native menu bar | winit's default application menu |
 | `winit` 0.30 and `arboard` 3.7 | `airc-gui` on macOS | Disable winit's default menu and route native Paste to egui. The direct dependencies share versions with eframe | eframe's transitive access only |
 | Lato 2.015 (font files, OFL 1.1) | `airc-gui` | Proportional text of the desktop client | The system Arial Bold and egui's Ubuntu Light |

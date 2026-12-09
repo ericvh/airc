@@ -1,10 +1,10 @@
 //! Local stream reads, read positions, and per-identity cursors.
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{Body, ChannelId, MsgId};
+use airc_proto::{ChannelId, MsgId};
 
 use super::{Error, Item, Node};
-use crate::channel::{Channel, ReadOrder, Reader};
+use crate::channel::{Channel, Positioned, ReadOrder, Reader};
 
 /// An entry whose message text contains a search query.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -229,10 +229,15 @@ impl Node {
         replica: &mut Channel,
         reader: &Reader<'_>,
         registry: &Registry,
-        (position, id, body, hops): (u64, MsgId, Body, u8),
+        Positioned {
+            position,
+            id,
+            body,
+            hops,
+            revision,
+        }: Positioned,
     ) -> Item {
         let watched = replica.thread_addresses(reader, &id, &body, registry);
-        let revision = replica.revision(reader.identity, &id, registry);
         let envelope = replica
             .entry(&id)
             .expect("read returns held entries")
