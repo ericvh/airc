@@ -133,6 +133,7 @@ pub(super) fn prepare_core(
             signing_recorded: None,
             signing_due: false,
             signing_released: Vec::new(),
+            history_export: None,
         },
     ))
 }

@@ -24,7 +24,13 @@ publishes its attachments again in the successor
 ([ADR 0013](0013-encrypted-attachments.md)), and a node whose state may be
 an older copy holds new votes and entries until it has evidence of its
 latest position or the owner releases the hold
-([ADR 0037](0037-resume-signing-after-restoring-state.md)).
+([ADR 0037](0037-resume-signing-after-restoring-state.md)). Amended again
+on 2026-12-09 for the recovery blockers of the architecture decision
+review (tier 2), as recorded under [Amendments](#amendments): multi-part
+history archives, the unlock of split votes, contracts left in the source,
+successor activation without the creator seat, the dispute procedure, and
+the recovery prerequisites. No change makes an entry of an existing
+channel unreadable or invalid.
 
 ## Context
 
@@ -51,14 +57,72 @@ ciphertext stay intact. Source epoch keys are restored from a history
 archive the owner trusts or from a peer that the source channel's history
 access authorizes.
 
+### Amendments
+
+Decided on 2026-12-09, by the triage of the
+[architecture decision review](../adr-review.md#blockers-to-recovery):
+
+1. **History archives in parts.** A history archive whose evidence does
+   not fit the 4 MiB of one local API request is a manifest and ordered
+   parts. The manifest, archive format version 2, seals the epoch keys to
+   the recipient and binds the source, the recovery boundary (the applied
+   cutover, if any), the recipient, the total size of the parts, and each
+   part's commitment, in order, as the associated data of that sealing.
+   Each part, at most 4 MiB, is checked on its own against its commitment,
+   so an interrupted import resumes with the missing parts and reports
+   them. A key is installed only once it opens a held source envelope of its
+   epoch, as before. Single files keep format version 1 and stay readable.
+   The bounds are 256 parts and 256 MiB. See
+   [Multi-part archives](../succession.md#multi-part-archives).
+2. **Unlock of split votes.** An abandonment of migration proposals,
+   signed by every voter of the pinned policy, is a migration unlock. A
+   voter's store commits its abandonment before signing it and never votes
+   for an abandoned proposal again. A node that holds the unlock refuses
+   every certificate of an abandoned proposal and frees each vote lock that
+   names one. Every vote such a certificate could contain comes from a
+   signer of the abandonment, so none forms while each voter keeps its
+   store. A compromised voting key or a restored store can still complete
+   one at a node that lacks the unlock; the unlock is therefore distributed
+   before voting again. See [Split votes](../identity-recovery.md#split-votes).
+3. **Contracts left in the source.** The roster check's contract rule
+   covers arbiter and quorum contracts. Arbiter leases whose arbiter is
+   gone, arbiter contracts with lost control entries, and split quorum
+   slots have no path to a settled state, so a voter may accept that the
+   source's contracts end at the boundary instead (`--leave-contracts`).
+   Applying a cutover checks no contract, as before. See
+   [Successor roster](../identity-recovery.md#successor-roster) and
+   [ADR 0010](0010-owner-quorum.md).
+4. **Activation without the creator seat.** The creator seat alone signs
+   a group successor's genesis, whose hash is the successor ID the roster
+   determines. Its node may write the genesis and the member grants ahead
+   of the cutover, under the retry keys activation uses, and export them as
+   a successor activation; any node that applied the cutover starts the
+   successor from it. No roster version is needed and version 1 rosters
+   are unchanged. See
+   [Activation without the creator seat](../succession.md#activation-without-the-creator-seat).
+5. **Disputed successions.** Two valid certificates for one source keep
+   the source closed and start no successor. The operator procedure is in
+   [Durable application](../succession.md#durable-application). Future
+   work, not implemented: a later certificate from a strict superset of the
+   electorates of both, under a policy that names both disputed cutovers,
+   could select one successor. It needs a new certificate field and a
+   policy succession rule, and is not safe while the fault bound that
+   allowed the dispute is exceeded.
+6. **Prerequisites.** The conditions that recovery depends on are one
+   checklist: [Recovery prerequisites](../identity-recovery.md#recovery-prerequisites).
+
 ## Consequences
 
 An offline node applies retirement and cutover when it learns the evidence.
-An unavailable quorum stalls the migration. Two different valid
-certificates for one source stop the succession. New successor members need
-separate history access in the source to receive its epoch keys. Keys that
-are lost and plaintext that was exposed are neither recovered nor revoked
-by a migration.
+An unavailable quorum stalls the migration. Split votes stay locked until
+every voter signs an abandonment. Two different valid certificates for one
+source stop the succession; resolving them needs the operator procedure,
+and automatic resolution is future work. A group successor starts only
+from its creator seat, live or through an activation it prepared. New
+successor members need separate history access in the source to receive
+its epoch keys. Keys that are lost and plaintext that was exposed are
+neither recovered nor revoked by a migration. Contracts are never
+transferred to a successor.
 
 ## Verification
 
@@ -122,11 +186,33 @@ update. A substitute-suite roster or successor is refused. A process test
 migrates a classic channel to `--suite hybrid` through the daemon.
 [Suite migration tests](../../crates/node/tests/sim/suite_migration.rs)
 
+Amendment tests: a node test exports a source whose evidence exceeds
+4 MiB as a manifest and parts, stops the import after the first part,
+restarts from the stored records, and completes it; codec tests bind the
+manifest to its parts and refuse other versions; a process test writes an
+archive in parts, imports it with a part missing, reports the gap, resumes,
+and imports it again on restart. A simulation splits the votes of a
+two-owner policy, refuses one vote and a lone certificate, unlocks both
+locks with both abandonments, refuses a forged certificate of an abandoned
+proposal, certifies and applies a third proposal once, refuses a late
+unlock, and keeps the unlock through a checkpoint; a daemon test keeps an
+offline abandonment through restart and compaction; a process test runs
+`migration abandon` and `migration unlock` between two daemons and
+certifies once. Simulations refuse a proposal over an arbiter lease whose
+arbiter is gone and over a waiting quorum request, and apply the cutover
+with the contract left in the source. A simulation and a process test start
+a group successor from the creator seat's activation while its node is
+offline, and the creator seat writes nothing more when it returns. The
+journal upgrade test reads a version 29 journal with a version 12
+checkpoint.
+[Archive tests](../../crates/node/tests/owner_migration.rs) · [Unlock, contract, and activation simulations](../../crates/node/tests/sim/migration.rs) · [Process tests](../../crates/cli/tests/cli/recovery.rs)
+
 Known limits: a device whose only peer in the source is its owner's retired
 key does not learn the cutover from offers and applies the evidence files;
 that retired key cannot deliver history keys to the new key, so a history
 archive is needed; a direct channel whose two parties both rotated their
-owner root keys stops syncing the source. See
+owner root keys stops syncing the source. An activation larger than 4 MiB
+(about 800 hybrid member seats) needs the creator seat online. See
 [succession limits](../succession.md#limits).
 [Succession tests](../../crates/node/tests/sim/migration.rs) · [Archive codec tests](../../crates/proto/tests/migration.rs) · [Archive process test](../../crates/cli/tests/cli/channels.rs) · [Recovery process test](../../crates/cli/tests/cli/recovery.rs)
 [Detached history and peer binding tests](../../crates/node/tests/owner_history.rs) · [Frozen v1 records](../../crates/node/tests/fixtures/owner-v1)

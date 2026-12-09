@@ -20,7 +20,8 @@ use crate::subchannel::Subscription;
 /// locks, and bootstrap locks are journaled first and applied after: a
 /// `prepare_*` method reserves the value and returns the record, and the
 /// node acts on it only once the driver has written it and replayed it with
-/// [`Node::restore`]. A signature is therefore never released for a lock
+/// [`Node::restore`]. Abandonments and unlocks are journaled first too.
+/// A signature is therefore never released for a lock
 /// that storage did not confirm. A cutover is journaled first when the
 /// driver applies it, and applied first when the node learns its evidence
 /// from a peer, as a learned owner history is: either way it releases no
@@ -119,6 +120,23 @@ pub enum Stored {
     /// The signing hold as it now is; `None` once released. Journal
     /// version 29.
     SigningHold(Option<super::SigningHold>),
+    /// Durable decision of one voter of this store to abandon migration
+    /// proposals: it never votes for them again. Journal version 30.
+    MigrationAbandonment {
+        /// Channel whose succession is being decided.
+        source: ChannelId,
+        /// Stable owner recorded in the pinned policy.
+        owner: MigrationOwner,
+        /// The abandoned proposals.
+        abandoned: Vec<MigrationId>,
+    },
+    /// An abandonment every voter of the pinned policy signed, in
+    /// [`airc_proto::migration::MigrationUnlock::to_bytes`] form. Journal
+    /// version 30.
+    MigrationUnlock {
+        /// The encoded unlock.
+        unlock: Vec<u8>,
+    },
 }
 
 impl Stored {
@@ -196,6 +214,18 @@ impl Node {
             Stored::ModerationNotice(notice) => self.restore_clear_notice(notice)?,
             Stored::SealedModerationNotice(sealed) => self.restore_sealed_notice(sealed),
             Stored::SigningHold(hold) => self.restore_signing_hold(hold),
+            Stored::MigrationAbandonment {
+                source,
+                owner,
+                abandoned,
+            } => {
+                self.require_migration_authority()?;
+                self.restore_abandonment(source, owner, abandoned)?;
+            }
+            Stored::MigrationUnlock { unlock } => {
+                self.require_migration_authority()?;
+                self.restore_unlock(unlock)?;
+            }
             Stored::MigrationBootstrapPin { bootstrap } => {
                 self.require_migration_authority()?;
                 self.migrations

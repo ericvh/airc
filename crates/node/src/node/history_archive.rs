@@ -2,15 +2,23 @@
 //! peer.
 //!
 //! [`Node::history_export`] seals the source epoch keys one local identity
-//! holds to a recipient KEM key, with the source envelopes that check them.
-//! [`Node::history_import`] stores those envelopes as the replica would
-//! from a peer, and installs a key for the recipient's local identity only
-//! once it opens a held source envelope of its epoch, as a delivery of
-//! history keys is checked. See `docs/succession.md`, "History archive".
+//! holds to a recipient KEM key, with the source envelopes that check them:
+//! one file when it fits a local API request, or else a manifest and
+//! ordered parts. [`Node::history_import`] reads a file or a manifest and
+//! [`Node::history_import_part`] a part; each stores the envelopes it
+//! carries as the replica would from a peer, and installs a key for the
+//! recipient's local identity only once it opens a held source envelope of
+//! its epoch, as a delivery of history keys is checked. An import of a
+//! manifest and some of its parts reports the parts still missing, and the
+//! next part continues it. See `docs/succession.md`, "History archive".
 
-use airc_crypto::{KemPublicKey, PublicKey};
-use airc_proto::ChannelId;
-use airc_proto::migration::HistoryArchive;
+use std::collections::{BTreeMap, BTreeSet};
+
+use airc_crypto::{Digest, KemPublicKey, PublicKey};
+use airc_proto::migration::{
+    HistoryArchive, HistoryArchivePart, HistoryManifest, history_archive_version,
+};
+use airc_proto::{ChannelId, EpochKeys, MsgId, Signed};
 
 use super::Node;
 use super::history_keys::checked;
@@ -19,15 +27,19 @@ use super::ingest::Arrival;
 /// What [`Node::history_export`] made.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct HistoryExport {
-    /// The encoded archive, [`HistoryArchive::to_bytes`].
+    /// The encoded archive, [`HistoryArchive::to_bytes`], or the manifest
+    /// of a multi-part archive, [`HistoryManifest::to_bytes`].
     pub archive: Vec<u8>,
+    /// The encoded parts of a multi-part archive, in order; empty for a
+    /// single file.
+    pub parts: Vec<Vec<u8>>,
     /// Epochs whose keys it carries.
     pub epochs: usize,
     /// Source envelopes it carries.
     pub envelopes: usize,
 }
 
-/// What [`Node::history_import`] did.
+/// What [`Node::history_import`] or [`Node::history_import_part`] did.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct HistoryImport {
     /// The source channel.
@@ -41,18 +53,53 @@ pub struct HistoryImport {
     pub installed: usize,
     /// Epochs whose keys no held envelope can check yet.
     pub unchecked: usize,
+    /// For a multi-part archive, its manifest's ID and the number of its
+    /// parts; `None` for a single file.
+    pub manifest: Option<(Digest, usize)>,
+    /// Indices of the parts of a multi-part archive not yet imported.
+    pub missing_parts: Vec<usize>,
 }
+
+/// A manifest whose keys were opened, and the parts imported so far.
+pub(super) struct ArchiveImport {
+    manifest: HistoryManifest,
+    identity: PublicKey,
+    keys: Vec<(MsgId, EpochKeys)>,
+    held: BTreeSet<usize>,
+}
+
+/// Imports of multi-part archives in progress or complete, by manifest ID.
+/// Kept in memory: the caller keeps the manifest and the parts it imported
+/// and imports them again after a restart.
+pub(super) type ArchiveImports = BTreeMap<Digest, ArchiveImport>;
 
 impl Node {
     /// Seals the `source` epoch keys local identity `me` holds to
     /// `recipient`, a KEM key of any suite, with the source envelopes that
     /// check them: every ACL operation inside any cutover boundary and, for
-    /// each epoch and chain, the smallest sealed entry held.
+    /// each epoch and chain, the smallest sealed entry held. One file when
+    /// it fits [`airc_proto::limits::MAX_HISTORY_ARCHIVE_BYTES`], or else a
+    /// manifest and parts of at most that size.
     pub fn history_export(
         &mut self,
         me: &PublicKey,
         source: &ChannelId,
         recipient: &KemPublicKey,
+    ) -> crate::Result<HistoryExport> {
+        self.history_export_in(me, source, recipient, None)
+    }
+
+    /// As [`Node::history_export`]. With `part_bytes`, always a manifest
+    /// and parts of at most that many bytes, within
+    /// [`airc_proto::limits::MIN_HISTORY_ARCHIVE_PART_BYTES`] and
+    /// [`airc_proto::limits::MAX_HISTORY_ARCHIVE_PART_BYTES`]; an envelope
+    /// larger than `part_bytes` takes a part of its own.
+    pub fn history_export_in(
+        &mut self,
+        me: &PublicKey,
+        source: &ChannelId,
+        recipient: &KemPublicKey,
+        part_bytes: Option<usize>,
     ) -> crate::Result<HistoryExport> {
         if !self.locals.contains_key(me) {
             return Err(crate::Error::UnknownIdentity);
@@ -69,16 +116,53 @@ impl Node {
         }
         let envelopes = replica.key_evidence(&keys);
         let (epochs, count) = (keys.len(), envelopes.len());
-        let archive = HistoryArchive::seal(
+        if part_bytes.is_none() {
+            let single = HistoryArchive::seal(
+                source.clone(),
+                recipient,
+                &keys,
+                envelopes.clone(),
+                &self.registry,
+                &mut *self.entropy,
+            );
+            match single {
+                Ok(archive) => {
+                    return Ok(HistoryExport {
+                        archive: archive.to_bytes()?,
+                        parts: Vec::new(),
+                        epochs,
+                        envelopes: count,
+                    });
+                }
+                Err(airc_proto::Error::TooLarge { .. }) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let parts = HistoryArchivePart::split(
+            source,
+            envelopes,
+            part_bytes.unwrap_or(airc_proto::limits::MAX_HISTORY_ARCHIVE_PART_BYTES),
+            &self.registry,
+        )?
+        .iter()
+        .map(HistoryArchivePart::to_bytes)
+        .collect::<airc_proto::Result<Vec<_>>>()?;
+        let boundary = self
+            .cutovers
+            .succession(source)
+            .map(|succession| succession.migration);
+        let manifest = HistoryManifest::seal(
             source.clone(),
+            boundary,
             recipient,
             &keys,
-            envelopes,
+            &parts,
             &self.registry,
             &mut *self.entropy,
         )?;
         Ok(HistoryExport {
-            archive: archive.to_bytes()?,
+            archive: manifest.to_bytes()?,
+            parts,
             epochs,
             envelopes: count,
         })
@@ -98,61 +182,187 @@ impl Node {
         })
     }
 
-    /// Imports an archive sealed to the KEM key of a local identity: stores
-    /// its source envelopes, joining the source if needed, and installs for
-    /// that identity each key that opens a held source envelope of its
-    /// epoch. A key no held envelope can check is not installed; importing
-    /// again once more of the source is held installs it. Importing twice
-    /// changes nothing more. The stored envelopes are journaled like any
-    /// others; the keys are not, so the caller keeps the archive and
-    /// imports it again after a restart.
+    /// Imports an archive file sealed to the KEM key of a local identity:
+    /// a single file, which carries its envelopes, or the manifest of a
+    /// multi-part archive, whose parts follow with
+    /// [`Node::history_import_part`]. Stores the envelopes, joining the
+    /// source if needed, and installs for that identity each key that opens
+    /// a held source envelope of its epoch. A key no held envelope can
+    /// check is not installed; importing again once more of the source is
+    /// held installs it. Importing twice changes nothing more. The stored
+    /// envelopes are journaled like any others; the keys are not, so the
+    /// caller keeps the archive, and the parts it imported, and imports
+    /// them again after a restart.
     pub fn history_import(&mut self, bytes: &[u8]) -> crate::Result<HistoryImport> {
         if self.mailbox {
             return Err(airc_proto::Error::Invalid("a mailbox holds no channel keys").into());
         }
+        if history_archive_version(bytes) == Some(2) {
+            return self.import_manifest(bytes);
+        }
         let archive = HistoryArchive::from_bytes(bytes, &self.registry)?;
-        let identity = self
-            .locals
-            .iter()
-            .find(|(_, local)| local.kem_public == *archive.recipient())
-            .map(|(identity, _)| identity.clone())
-            .ok_or(crate::Error::UnknownIdentity)?;
+        let identity = self.archive_recipient(archive.recipient())?;
         let secret = self
             .kem_secrets
             .get(&identity)
             .ok_or(crate::Error::UnknownIdentity)?;
         let keys = archive.open_keys(secret, &self.registry)?;
         let source = archive.source().clone();
-        self.join(&source);
-        let before = self.held(&source);
-        for signed in archive.envelopes() {
-            self.on_envelope(signed.clone(), Arrival::Journal(None));
-        }
-        let stored = self.held(&source).saturating_sub(before);
-        let registry = self.registry.clone();
-        let replica = self
-            .channels
-            .get_mut(&source)
-            .ok_or(crate::Error::UnknownChannel)?;
-        let (mut installed, mut unchecked) = (0, 0);
-        for (epoch, keys) in &keys {
-            let (install, wait) = checked(replica, epoch, keys, &registry);
-            if let Some(keys) = install
-                && replica.install_keys(&identity, epoch, keys)
-            {
-                installed += 1;
-            }
-            unchecked += usize::from(wait);
-        }
-        let readable = replica.refresh_dirty(&self.kem_secrets, &registry);
-        self.record_readable_streams(&source, readable);
-        self.absorb_history_around(&source);
+        let (stored, installed, unchecked) =
+            self.import_archived(&source, &identity, archive.envelopes(), &keys)?;
         Ok(HistoryImport {
             source,
             identity,
             stored,
             installed,
             unchecked,
+            manifest: None,
+            missing_parts: Vec::new(),
         })
+    }
+
+    /// Imports one part of a multi-part archive whose manifest this node
+    /// imported: checks it against the manifest's commitment, stores its
+    /// envelopes, and installs the manifest's keys that held envelopes can
+    /// now check. Importing a part twice changes nothing more.
+    pub fn history_import_part(&mut self, bytes: &[u8]) -> crate::Result<HistoryImport> {
+        if self.mailbox {
+            return Err(airc_proto::Error::Invalid("a mailbox holds no channel keys").into());
+        }
+        let found = self.archive_imports.iter().find_map(|(id, import)| {
+            import
+                .manifest
+                .check_part(bytes, &self.registry)
+                .ok()
+                .map(|part| (id.clone(), part))
+        });
+        let Some((id, part)) = found else {
+            // Report a damaged part as such, and an intact one as having no
+            // manifest here.
+            HistoryArchivePart::from_bytes(bytes, &self.registry)?;
+            return Err(airc_proto::Error::Invalid(
+                "no imported history archive manifest commits to this part",
+            )
+            .into());
+        };
+        let import = &self.archive_imports[&id];
+        let (source, identity, keys) = (
+            import.manifest.source().clone(),
+            import.identity.clone(),
+            import.keys.clone(),
+        );
+        let (stored, installed, unchecked) =
+            self.import_archived(&source, &identity, part.envelopes(), &keys)?;
+        let import = self
+            .archive_imports
+            .get_mut(&id)
+            .expect("the import was found above");
+        import.held.insert(part.index());
+        Ok(self.manifest_progress(&id, stored, installed, unchecked))
+    }
+
+    /// Opens a manifest's keys, keeps it for its parts, and installs the
+    /// keys that envelopes already held check.
+    fn import_manifest(&mut self, bytes: &[u8]) -> crate::Result<HistoryImport> {
+        let manifest = HistoryManifest::from_bytes(bytes, &self.registry)?;
+        let source = manifest.source().clone();
+        if let (Some(boundary), Some(succession)) =
+            (manifest.boundary(), self.cutovers.succession(&source))
+            && !succession.disputed
+            && succession.migration != *boundary
+        {
+            return Err(airc_proto::Error::Invalid(
+                "the archive was exported under another cutover of the channel",
+            )
+            .into());
+        }
+        let identity = self.archive_recipient(manifest.recipient())?;
+        let secret = self
+            .kem_secrets
+            .get(&identity)
+            .ok_or(crate::Error::UnknownIdentity)?;
+        let keys = manifest.open_keys(secret, &self.registry)?;
+        let id = self.registry.get(source.suite())?.hash(&[bytes]);
+        let (stored, installed, unchecked) =
+            self.import_archived(&source, &identity, &[], &keys)?;
+        self.archive_imports
+            .entry(id.clone())
+            .or_insert_with(|| ArchiveImport {
+                manifest,
+                identity,
+                keys,
+                held: BTreeSet::new(),
+            });
+        Ok(self.manifest_progress(&id, stored, installed, unchecked))
+    }
+
+    /// What an import of the manifest `id` has done so far.
+    fn manifest_progress(
+        &self,
+        id: &Digest,
+        stored: usize,
+        installed: usize,
+        unchecked: usize,
+    ) -> HistoryImport {
+        let import = &self.archive_imports[id];
+        let count = import.manifest.parts().len();
+        HistoryImport {
+            source: import.manifest.source().clone(),
+            identity: import.identity.clone(),
+            stored,
+            installed,
+            unchecked,
+            manifest: Some((id.clone(), count)),
+            missing_parts: (0..count)
+                .filter(|index| !import.held.contains(index))
+                .collect(),
+        }
+    }
+
+    /// The local identity whose KEM key is `recipient`.
+    fn archive_recipient(&self, recipient: &KemPublicKey) -> crate::Result<PublicKey> {
+        self.locals
+            .iter()
+            .find(|(_, local)| local.kem_public == *recipient)
+            .map(|(identity, _)| identity.clone())
+            .ok_or(crate::Error::UnknownIdentity)
+    }
+
+    /// Stores `envelopes` of `source` and installs for `identity` each of
+    /// `keys` that a held envelope checks. Returns the envelopes newly
+    /// held, the epochs installed or completed, and the epochs no held
+    /// envelope can check yet.
+    fn import_archived(
+        &mut self,
+        source: &ChannelId,
+        identity: &PublicKey,
+        envelopes: &[Signed<airc_proto::Envelope>],
+        keys: &[(MsgId, EpochKeys)],
+    ) -> crate::Result<(usize, usize, usize)> {
+        self.join(source);
+        let before = self.held(source);
+        for signed in envelopes {
+            self.on_envelope(signed.clone(), Arrival::Journal(None));
+        }
+        let stored = self.held(source).saturating_sub(before);
+        let registry = self.registry.clone();
+        let replica = self
+            .channels
+            .get_mut(source)
+            .ok_or(crate::Error::UnknownChannel)?;
+        let (mut installed, mut unchecked) = (0, 0);
+        for (epoch, keys) in keys {
+            let (install, wait) = checked(replica, epoch, keys, &registry);
+            if let Some(keys) = install
+                && replica.install_keys(identity, epoch, keys)
+            {
+                installed += 1;
+            }
+            unchecked += usize::from(wait);
+        }
+        let readable = replica.refresh_dirty(&self.kem_secrets, &registry);
+        self.record_readable_streams(source, readable);
+        self.absorb_history_around(source);
+        Ok((stored, installed, unchecked))
     }
 }

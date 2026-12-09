@@ -337,35 +337,80 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
     }
 }
 
+/// The file of part `index` of the multi-part archive whose manifest is
+/// at `manifest`: the manifest's path with `.part` and the index appended.
+fn part_path(manifest: &std::path::Path, index: usize) -> std::path::PathBuf {
+    let mut name = manifest.as_os_str().to_owned();
+    name.push(format!(".part{index}"));
+    std::path::PathBuf::from(name)
+}
+
 fn history(command: HistoryCommand, session: &Session) -> Result<Output, Failure> {
     match command {
         HistoryCommand::Export {
             channel,
             to,
             recipient,
+            part_size,
         } => {
-            let value = session.call(Request::HistoryExport { channel, recipient })?;
+            let value = session.call(Request::HistoryExport {
+                channel,
+                recipient,
+                part_bytes: part_size,
+            })?;
             let export: api::HistoryExport = typed(&value)?;
             let size = export.archive.len() as u64 / 2;
             crate::files::save_hex(&to, &export.archive, size, "history archive")?;
             let file = to.display().to_string();
+            let mut part_files = Vec::new();
+            if let (Some(id), Some(count)) = (&export.export, export.parts) {
+                for index in 0..count {
+                    let value = session.call(Request::HistoryExportPart {
+                        export: id.clone(),
+                        index,
+                    })?;
+                    let part: api::HistoryArchivePart = typed(&value)?;
+                    let path = part_path(&to, index);
+                    let size = part.part.len() as u64 / 2;
+                    crate::files::save_hex(&path, &part.part, size, "history archive part")?;
+                    part_files.push(path.display().to_string());
+                }
+            }
+            let mut text = format!(
+                "Wrote the keys of {} epochs of {} to {file}",
+                export.epochs, export.channel
+            );
+            match part_files.as_slice() {
+                [] => {}
+                [only] => text.push_str(&format!(" and its entries to {only}")),
+                [first, .., last] => text.push_str(&format!(
+                    " and its entries to {} parts, {first} to {last}",
+                    part_files.len()
+                )),
+            }
+            let mut json = serde_json::json!({
+                "channel": export.channel,
+                "epochs": export.epochs,
+                "envelopes": export.envelopes,
+                "file": file,
+            });
+            if !part_files.is_empty() {
+                json["parts"] = serde_json::json!(part_files);
+            }
+            let mut record = vec![
+                export.channel.clone(),
+                export.epochs.to_string(),
+                export.envelopes.to_string(),
+                file,
+            ];
+            // A multi-part archive adds the number of its parts.
+            if !part_files.is_empty() {
+                record.push(part_files.len().to_string());
+            }
             Ok(Output {
-                plain: records([vec![
-                    export.channel.clone(),
-                    export.epochs.to_string(),
-                    export.envelopes.to_string(),
-                    file.clone(),
-                ]]),
-                text: format!(
-                    "Wrote the keys of {} epochs of {} to {file}",
-                    export.epochs, export.channel
-                ),
-                value: serde_json::json!({
-                    "channel": export.channel,
-                    "epochs": export.epochs,
-                    "envelopes": export.envelopes,
-                    "file": file,
-                }),
+                plain: records([record]),
+                text,
+                value: json,
             })
         }
         HistoryCommand::Import { from } => {
@@ -375,14 +420,37 @@ fn history(command: HistoryCommand, session: &Session) -> Result<Output, Failure
                 "history archive",
                 "history archive exceeds 4 MiB",
             )?;
-            let value = session.call(Request::HistoryImport {
+            let mut value = session.call(Request::HistoryImport {
                 archive: airc_api::text::hex(&bytes),
             })?;
-            let imported: api::HistoryImport = typed(&value)?;
+            let mut imported: api::HistoryImport = typed(&value)?;
+            let (mut stored, mut installed) = (imported.stored, imported.installed);
+            // Each part the daemon still lacks, from its file beside the
+            // manifest when there is one.
+            for index in imported.missing_parts.clone() {
+                let path = part_path(&from, index);
+                if !path.exists() {
+                    continue;
+                }
+                let bytes = crate::files::read_bounded(
+                    &path,
+                    airc_api::limits::MAX_HISTORY_ARCHIVE_PART_BYTES,
+                    "history archive part",
+                    "history archive part exceeds 4 MiB",
+                )?;
+                value = session.call(Request::HistoryImportPart {
+                    part: airc_api::text::hex(&bytes),
+                })?;
+                imported = typed(&value)?;
+                stored += imported.stored;
+                installed += imported.installed;
+            }
+            value["stored"] = serde_json::json!(stored);
+            value["installed"] = serde_json::json!(installed);
             let missing = imported.missing_history.unwrap_or(0);
             let mut text = format!(
-                "Installed the keys of {} epochs of {} for {}",
-                imported.installed, imported.channel, imported.identity
+                "Installed the keys of {installed} epochs of {} for {}",
+                imported.channel, imported.identity
             );
             if imported.unchecked > 0 {
                 text.push_str(&format!(
@@ -393,13 +461,30 @@ fn history(command: HistoryCommand, session: &Session) -> Result<Output, Failure
             if missing > 0 {
                 text.push_str(&format!("; {missing} history epochs still missing"));
             }
+            if !imported.missing_parts.is_empty() {
+                let files: Vec<String> = imported
+                    .missing_parts
+                    .iter()
+                    .map(|index| part_path(&from, *index).display().to_string())
+                    .collect();
+                text.push_str(&format!(
+                    "; {} parts still missing: {}",
+                    files.len(),
+                    files.join(", ")
+                ));
+            }
+            let mut record = vec![
+                imported.channel.clone(),
+                installed.to_string(),
+                imported.unchecked.to_string(),
+                missing.to_string(),
+            ];
+            // A multi-part archive adds the number of parts still missing.
+            if imported.parts.is_some() {
+                record.push(imported.missing_parts.len().to_string());
+            }
             Ok(Output {
-                plain: records([vec![
-                    imported.channel.clone(),
-                    imported.installed.to_string(),
-                    imported.unchecked.to_string(),
-                    missing.to_string(),
-                ]]),
+                plain: records([record]),
                 text,
                 value,
             })

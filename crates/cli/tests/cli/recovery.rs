@@ -915,3 +915,386 @@ fn a_classic_channel_moves_to_the_hybrid_suite_through_a_certified_migration() {
     );
     assert_eq!(read["predecessor"]["channel"], channel.as_str());
 }
+
+#[test]
+fn split_migration_votes_are_unlocked_by_both_owners_and_then_certified_once() {
+    let files = tempfile::tempdir().unwrap();
+    let path = |name: &str| file(files.path(), name);
+    let mut alice = Party::new("split-creator");
+    let mut bob = Party::new("split-observer");
+    let contact = |party: &Party| text(&party.json(&["identity", "show"]), "contact");
+    alice.start();
+    bob.start();
+    let alice_addr = text(&alice.json(&["daemon", "status"]), "addr");
+    let bob_addr = text(&bob.json(&["daemon", "status"]), "addr");
+    alice.json(&["peer", "add", &bob_addr]);
+    bob.json(&["peer", "add", &alice_addr]);
+
+    // The creator and the observer anchor the group; both votes are needed.
+    let channel = text(
+        &alice.json(&["channel", "create", "pair", "--observer", &contact(&bob)]),
+        "channel",
+    );
+    bob.json(&["channel", "join", &channel]);
+    alice.json(&["message", "send", &channel, "Before the split"]);
+    bob.sees(&channel, &["Before the split"]);
+    let policy = path("policy");
+    let drafted = alice.json(&["migration", "policy", &channel, "--to", &policy]);
+    assert_eq!(drafted["threshold"], 2);
+    let approvals: Vec<String> = [(&alice, "a-alice"), (&bob, "a-bob")]
+        .into_iter()
+        .map(|(party, name)| {
+            party.json(&["migration", "approve", &policy, "--to", &path(name)]);
+            path(name)
+        })
+        .collect();
+    let bootstrap = path("bootstrap");
+    alice.json(&[
+        "migration",
+        "bootstrap",
+        &policy,
+        "--approval",
+        &approvals[0],
+        "--approval",
+        &approvals[1],
+        "--to",
+        &bootstrap,
+    ]);
+    for party in [&alice, &bob] {
+        party.json(&["migration", "pin", &bootstrap]);
+    }
+
+    // Two proposals of the same source: each owner votes for another one.
+    let propose = |alice: &Party, name: &str| {
+        let files = [
+            path(&format!("{name}-proposal")),
+            path(&format!("{name}-history")),
+            path(&format!("{name}-roster")),
+        ];
+        let proposed = alice.json(&[
+            "migration",
+            "propose",
+            &channel,
+            "--proposal",
+            &files[0],
+            "--history",
+            &files[1],
+            "--roster",
+            &files[2],
+        ]);
+        (text(&proposed, "migration"), files)
+    };
+    let vote = |party: &mut Party, files: &[String; 3], to: &str| {
+        party.stop();
+        let (value, exit) = party.raw(&[
+            "migration",
+            "vote",
+            "--proposal",
+            &files[0],
+            "--history",
+            &files[1],
+            "--roster",
+            &files[2],
+            "--to",
+            to,
+        ]);
+        party.start();
+        match value["ok"].as_bool() {
+            Some(true) => Ok(value["result"].clone()),
+            _ => Err((
+                value["error"]["code"].as_str().unwrap_or("").to_owned(),
+                exit,
+            )),
+        }
+    };
+    let (first, first_files) = propose(&alice, "first");
+    let (second, second_files) = propose(&alice, "second");
+    assert_ne!(first, second);
+    vote(&mut alice, &first_files, &path("alice-first")).unwrap();
+    vote(&mut bob, &second_files, &path("bob-second")).unwrap();
+    // Neither owner can vote for the other proposal, and one vote does not
+    // certify.
+    assert_eq!(
+        vote(&mut bob, &first_files, &path("bob-first"))
+            .unwrap_err()
+            .0,
+        "invalid_argument"
+    );
+    assert_eq!(
+        alice
+            .error(&[
+                "migration",
+                "certify",
+                "--proposal",
+                &first_files[0],
+                "--vote",
+                &path("alice-first"),
+                "--to",
+                &path("lone-certificate"),
+            ])
+            .0,
+        "invalid_argument"
+    );
+
+    // Each owner abandons both proposals with its daemon stopped.
+    let abandon = |party: &mut Party, to: &str| {
+        party.stop();
+        let abandoned = party.json(&[
+            "migration",
+            "abandon",
+            &channel,
+            "--migration",
+            &first,
+            "--migration",
+            &second,
+            "--to",
+            to,
+        ]);
+        party.start();
+        abandoned
+    };
+    let abandoned = abandon(&mut alice, &path("alice-abandons"));
+    let mut both = vec![first.clone(), second.clone()];
+    both.sort();
+    assert_eq!(abandoned["abandoned"], serde_json::json!(both));
+    abandon(&mut bob, &path("bob-abandons"));
+    // One signature unlocks nothing.
+    assert_eq!(
+        alice
+            .error(&[
+                "migration",
+                "unlock",
+                &channel,
+                "--migration",
+                &first,
+                "--migration",
+                &second,
+                "--signature",
+                &path("alice-abandons"),
+            ])
+            .0,
+        "invalid_argument"
+    );
+    for party in [&alice, &bob] {
+        let status = party.json(&[
+            "migration",
+            "unlock",
+            &channel,
+            "--migration",
+            &first,
+            "--migration",
+            &second,
+            "--signature",
+            &path("alice-abandons"),
+            "--signature",
+            &path("bob-abandons"),
+        ]);
+        assert_eq!(status["abandoned"], serde_json::json!(both), "{status}");
+    }
+    let (stdout, _, exit) = alice.plain(&["migration", "status", &channel], None);
+    assert_eq!(exit, 0);
+    assert!(
+        stdout.contains(&format!("Abandoned: {}\n", both[0])),
+        "{stdout}"
+    );
+
+    // An abandoned proposal takes no vote; a third one certifies once.
+    assert_eq!(
+        vote(&mut bob, &first_files, &path("bob-first-again"))
+            .unwrap_err()
+            .0,
+        "invalid_argument"
+    );
+    let (third, third_files) = propose(&alice, "third");
+    vote(&mut alice, &third_files, &path("alice-third")).unwrap();
+    vote(&mut bob, &third_files, &path("bob-third")).unwrap();
+    let certificate = path("certificate");
+    let certified = alice.json(&[
+        "migration",
+        "certify",
+        "--proposal",
+        &third_files[0],
+        "--vote",
+        &path("alice-third"),
+        "--vote",
+        &path("bob-third"),
+        "--to",
+        &certificate,
+    ]);
+    assert_eq!(certified["migration"], third.as_str());
+    let applied = alice.json(&[
+        "channel",
+        "migrate",
+        "--certificate",
+        &certificate,
+        "--history",
+        &third_files[1],
+        "--roster",
+        &third_files[2],
+    ]);
+    let successor = text(&applied, "successor");
+    // The restarts gave each daemon a new address: bob applies the same
+    // files.
+    let applied = bob.json(&[
+        "channel",
+        "migrate",
+        "--certificate",
+        &certificate,
+        "--history",
+        &third_files[1],
+        "--roster",
+        &third_files[2],
+    ]);
+    assert_eq!(applied["successor"], successor.as_str());
+    let status = bob.json(&["migration", "status", &channel]);
+    assert_eq!(status["migration"], third.as_str());
+    assert!(status.get("succession_disputed").is_none(), "{status}");
+}
+
+#[test]
+fn a_member_starts_the_successor_from_the_creators_activation_while_it_is_offline() {
+    let files = tempfile::tempdir().unwrap();
+    let path = |name: &str| file(files.path(), name);
+    let mut alice = Party::new("activation-creator");
+    let mut bob = Party::new("activation-member");
+    alice.start();
+    bob.start();
+    let bob_addr = text(&bob.json(&["daemon", "status"]), "addr");
+    alice.json(&["peer", "add", &bob_addr]);
+    let channel = text(&alice.json(&["channel", "create", "work"]), "channel");
+    invite_writer(&alice, &bob, &channel);
+    bob.json(&["message", "send", &channel, "Before the cutover"]);
+    alice.sees(&channel, &["Before the cutover"]);
+
+    let policy = path("policy");
+    alice.json(&["migration", "policy", &channel, "--to", &policy]);
+    alice.json(&["migration", "approve", &policy, "--to", &path("approval")]);
+    let bootstrap = path("bootstrap");
+    alice.json(&[
+        "migration",
+        "bootstrap",
+        &policy,
+        "--approval",
+        &path("approval"),
+        "--to",
+        &bootstrap,
+    ]);
+    for party in [&alice, &bob] {
+        party.json(&["migration", "pin", &bootstrap]);
+    }
+    let (proposal, history, roster) = (path("proposal"), path("history"), path("roster"));
+    let proposed = alice.json(&[
+        "migration",
+        "propose",
+        &channel,
+        "--proposal",
+        &proposal,
+        "--history",
+        &history,
+        "--roster",
+        &roster,
+    ]);
+    let successor = text(&proposed, "successor");
+
+    // Only the creator seat prepares the activation.
+    let activation = path("activation");
+    assert_eq!(
+        bob.error(&[
+            "migration",
+            "prepare-activation",
+            "--proposal",
+            &proposal,
+            "--roster",
+            &roster,
+            "--to",
+            &activation,
+        ])
+        .0,
+        "invalid_argument"
+    );
+    let prepared = alice.json(&[
+        "migration",
+        "prepare-activation",
+        "--proposal",
+        &proposal,
+        "--roster",
+        &roster,
+        "--to",
+        &activation,
+    ]);
+    assert_eq!(prepared["successor"], successor.as_str());
+    assert_eq!(prepared["entries"], 2);
+    assert_eq!(prepared["file"], activation.as_str());
+    assert!(prepared.get("activation").is_none(), "{prepared}");
+    let (stdout, _, exit) = alice.plain(
+        &[
+            "migration",
+            "prepare-activation",
+            "--proposal",
+            &proposal,
+            "--roster",
+            &roster,
+            "--to",
+            &path("activation-text"),
+        ],
+        None,
+    );
+    assert_eq!(exit, 0);
+    assert!(
+        stdout.starts_with(&format!(
+            "Wrote the genesis and 1 grants of {successor}, the successor of {channel}, to "
+        )),
+        "{stdout}"
+    );
+
+    // The creator votes and certifies, then goes offline for good.
+    alice.stop();
+    alice.json(&[
+        "migration",
+        "vote",
+        "--proposal",
+        &proposal,
+        "--history",
+        &history,
+        "--roster",
+        &roster,
+        "--to",
+        &path("vote"),
+    ]);
+    alice.start();
+    let certificate = path("certificate");
+    alice.json(&[
+        "migration",
+        "certify",
+        "--proposal",
+        &proposal,
+        "--vote",
+        &path("vote"),
+        "--to",
+        &certificate,
+    ]);
+    alice.stop();
+
+    // Bob cannot start a successor of a cutover it has not applied.
+    assert_eq!(
+        bob.error(&["migration", "activate", &activation]).0,
+        "invalid_argument"
+    );
+    bob.json(&[
+        "channel",
+        "migrate",
+        "--certificate",
+        &certificate,
+        "--history",
+        &history,
+        "--roster",
+        &roster,
+    ]);
+    let started = bob.json(&["migration", "activate", &activation]);
+    assert_eq!(started["channel"], successor.as_str());
+    assert_eq!(started["member"], true, "{started}");
+    let (stdout, _, exit) = bob.plain(&["migration", "activate", &activation], None);
+    assert_eq!((stdout, exit), (format!("Started {successor}\n"), 0));
+    bob.json(&["message", "send", &successor, "Started without the creator"]);
+    bob.sees(&successor, &["Started without the creator"]);
+}

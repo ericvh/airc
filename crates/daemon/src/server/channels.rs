@@ -107,10 +107,16 @@ impl Shared {
                     .map_err(super::node_error)?;
                 retention_out(retention)
             }
-            Request::HistoryExport { channel, recipient } => {
-                result(self.history_export(&channel, recipient.as_deref())?)
+            Request::HistoryExport {
+                channel,
+                recipient,
+                part_bytes,
+            } => result(self.history_export(&channel, recipient.as_deref(), part_bytes)?),
+            Request::HistoryExportPart { export, index } => {
+                result(self.history_export_part(&export, index)?)
             }
             Request::HistoryImport { archive } => result(self.history_import(&archive)?),
+            Request::HistoryImportPart { part } => result(self.history_import_part(&part)?),
             _ => unreachable!("request belongs to the channel dispatcher"),
         }
     }
@@ -529,13 +535,24 @@ impl Shared {
 
 impl Shared {
     /// Seals the source epoch keys this identity holds to `recipient`, or
-    /// to its owner's successor seat.
+    /// to its owner's successor seat. A multi-part archive's parts are
+    /// kept until the next export, for `history_export_part`.
     fn history_export(
         &self,
         token: &str,
         recipient: Option<&str>,
+        part_bytes: Option<usize>,
     ) -> Result<api::HistoryExport, api::Error> {
         let id = channel(token)?;
+        if part_bytes.is_some_and(|bytes| {
+            !(airc_proto::limits::MIN_HISTORY_ARCHIVE_PART_BYTES
+                ..=airc_proto::limits::MAX_HISTORY_ARCHIVE_PART_BYTES)
+                .contains(&bytes)
+        }) {
+            return Err(api::Error::invalid(
+                "part_bytes: a part holds from 1024 bytes to 4 MiB",
+            ));
+        }
         let mut core = self.core();
         let kem = match recipient {
             Some(token) => contact(token)?.kem,
@@ -548,18 +565,60 @@ impl Shared {
         };
         let export = core
             .node
-            .history_export(&self.me, &id, &kem)
+            .history_export_in(&self.me, &id, &kem, part_bytes)
             .map_err(super::node_error)?;
+        // The manifest ID is the source-suite hash of the manifest, as the
+        // importing node names it.
+        let suite = core
+            .node
+            .registry()
+            .get(id.suite())
+            .map_err(api::Error::internal)?;
+        let multi = (!export.parts.is_empty()).then(|| {
+            let manifest = text::hex(&suite.hash(&[&export.archive]).bytes);
+            (manifest, export.parts.len())
+        });
+        core.history_export = multi
+            .as_ref()
+            .map(|(manifest, _)| (manifest.clone(), export.parts));
         Ok(api::HistoryExport {
             channel: text::channel(&id),
             archive: text::hex(&export.archive),
             epochs: export.epochs,
             envelopes: export.envelopes,
+            export: multi.as_ref().map(|(manifest, _)| manifest.clone()),
+            parts: multi.map(|(_, count)| count),
         })
     }
 
-    /// Imports a history archive, tracks its source, and keeps the archive
-    /// in the state directory, so that the next start installs its keys
+    /// One part of the latest multi-part export.
+    fn history_export_part(
+        &self,
+        export: &str,
+        index: usize,
+    ) -> Result<api::HistoryArchivePart, api::Error> {
+        let core = self.core();
+        let part = core
+            .history_export
+            .as_ref()
+            .filter(|(manifest, _)| manifest.eq_ignore_ascii_case(export))
+            .ok_or_else(|| {
+                api::Error::invalid(
+                    "export: not the latest multi-part archive this daemon exported; export it again",
+                )
+            })?
+            .1
+            .get(index)
+            .ok_or_else(|| api::Error::argument("index"))?;
+        Ok(api::HistoryArchivePart {
+            export: export.to_ascii_lowercase(),
+            index,
+            part: text::hex(part),
+        })
+    }
+
+    /// Imports a history archive or manifest, tracks its source, and keeps
+    /// it in the state directory, so that the next start installs its keys
     /// again.
     fn history_import(&self, archive: &str) -> Result<api::HistoryImport, api::Error> {
         let bytes = text::unhex(archive).ok_or_else(|| api::Error::argument("archive"))?;
@@ -573,7 +632,29 @@ impl Shared {
                 ),
                 error => super::node_error(error),
             })?;
-        keep_history_archive(&self.paths, &bytes, core.node.registry())?;
+        keep_history_file(&self.paths, &bytes, ARCHIVE_EXTENSION)?;
+        self.history_imported(&mut core, imported)
+    }
+
+    /// Imports a part of a multi-part archive whose manifest was imported,
+    /// and keeps it in the state directory beside the manifest.
+    fn history_import_part(&self, part: &str) -> Result<api::HistoryImport, api::Error> {
+        let bytes = text::unhex(part).ok_or_else(|| api::Error::argument("part"))?;
+        let mut core = self.core();
+        let imported = core
+            .node
+            .history_import_part(&bytes)
+            .map_err(super::node_error)?;
+        keep_history_file(&self.paths, &bytes, PART_EXTENSION)?;
+        self.history_imported(&mut core, imported)
+    }
+
+    /// Tracks the source of an import and reports it.
+    fn history_imported(
+        &self,
+        core: &mut Core,
+        imported: airc_node::HistoryImport,
+    ) -> Result<api::HistoryImport, api::Error> {
         let token = text::channel(&imported.source);
         if !core.saved.channels.contains(&token) {
             core.update_saved(&self.paths, |saved| saved.channels.push(token))?;
@@ -591,48 +672,73 @@ impl Shared {
             installed: imported.installed,
             unchecked: imported.unchecked,
             missing_history,
+            manifest: imported
+                .manifest
+                .as_ref()
+                .map(|(id, _)| text::hex(&id.bytes)),
+            parts: imported.manifest.map(|(_, count)| count),
+            missing_parts: imported.missing_parts,
         })
     }
 }
 
-/// Writes an imported archive to the state directory's `history`, named by
-/// its hash. The same archive imported again replaces its own copy.
-fn keep_history_archive(
+/// The extension of a kept archive or manifest.
+const ARCHIVE_EXTENSION: &str = "archive";
+/// The extension of a kept part of a multi-part archive.
+const PART_EXTENSION: &str = "part";
+
+/// The name a kept history file has: the hexadecimal classic hash of its
+/// bytes.
+fn archive_name(bytes: &[u8]) -> String {
+    let suite = airc_crypto::Registry::default();
+    let classic = suite
+        .get(airc_crypto::suites::Classic::ID)
+        .expect("the classic suite is built in");
+    text::hex(&classic.hash(&[bytes]).bytes)
+}
+
+/// Writes an imported archive, manifest, or part to the state directory's
+/// `history`, named by its hash. The same file imported again replaces its
+/// own copy.
+fn keep_history_file(
     paths: &airc_state::Paths,
     bytes: &[u8],
-    registry: &airc_crypto::Registry,
+    extension: &str,
 ) -> Result<(), api::Error> {
     let dir = paths.history_archives();
     std::fs::create_dir_all(&dir).map_err(api::Error::internal)?;
-    let suite = registry
-        .get(airc_crypto::suites::Classic::ID)
-        .map_err(api::Error::internal)?;
-    let name = text::hex(&suite.hash(&[bytes]).bytes);
-    airc_state::replace(&dir.join(format!("{name}.archive")), bytes).map_err(api::Error::internal)
+    let name = archive_name(bytes);
+    airc_state::replace(&dir.join(format!("{name}.{extension}")), bytes)
+        .map_err(api::Error::internal)
 }
 
-/// Imports again the archives kept in the state directory, after the
-/// journal is replayed. One that no longer imports is reported and left.
+/// Imports again the archives and manifests kept in the state directory,
+/// after the journal is replayed, then the parts kept beside them. One that
+/// no longer imports is reported and left.
 pub(crate) fn restore_history_archives(paths: &airc_state::Paths, node: &mut airc_node::Node) {
     let Ok(entries) = std::fs::read_dir(paths.history_archives()) else {
         return;
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path
-            .extension()
-            .is_none_or(|extension| extension != "archive")
+    let mut files: Vec<std::path::PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    files.sort();
+    for extension in [ARCHIVE_EXTENSION, PART_EXTENSION] {
+        for path in files
+            .iter()
+            .filter(|path| path.extension().is_some_and(|found| found == extension))
         {
-            continue;
-        }
-        let imported = std::fs::read(&path)
-            .map_err(|error| error.to_string())
-            .and_then(|bytes| {
-                node.history_import(&bytes)
+            let imported = std::fs::read(path)
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| {
+                    if extension == PART_EXTENSION {
+                        node.history_import_part(&bytes)
+                    } else {
+                        node.history_import(&bytes)
+                    }
                     .map_err(|error| error.to_string())
-            });
-        if let Err(error) = imported {
-            tracing::warn!(path = %path.display(), %error, "history archive not imported");
+                });
+            if let Err(error) = imported {
+                tracing::warn!(path = %path.display(), %error, "history archive not imported");
+            }
         }
     }
 }

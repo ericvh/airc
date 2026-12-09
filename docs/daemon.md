@@ -22,7 +22,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 3. The identity, KEM, and peer authentication public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, endpoint, and peer authentication keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 29 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 30 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, [abandoned migration proposals and migration unlocks](identity-recovery.md#split-votes), applied cutovers, moderation notices that wait for their direct channel, sealed under a key derived from the moderator's identity secret key, and the [signing hold](#signing-hold). SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
 | `state.json` | Format version 5. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
@@ -30,7 +30,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `signing.json` | Format version 1. The device and inode of `journal.db` (Unix) and the highest own position of each local identity in each tracked channel, for the [signing hold](#signing-hold). Replaced atomically, mode 0600 |
 | `owner-contacts.yaml` | Optional owner pins and endpoint pairings, format version 2 |
 | `daemon.yaml`, `gui.yaml` | Optional [daemon settings](#settings), format version 2, and [desktop settings](gui.md#versions-of-guiyaml), format version 9. In the settings directory, which on Linux is apart from the state directory |
-| `history/` | The [history archives](succession.md#history-archive) this daemon imported, each as imported (format version 1), named by its hash. The daemon imports each again on start, after replaying the journal; one that no longer imports is reported in the diagnostics and left in place. Mode 0600 |
+| `history/` | The [history archives](succession.md#history-archive) this daemon imported, each as imported, named by its hash: a single file (format version 1) or the manifest of a [multi-part archive](succession.md#multi-part-archives) (format version 2) as `HASH.archive`, and each part imported as `HASH.part`. The daemon imports the archives and manifests again on start, after replaying the journal, then the parts; one that no longer imports is reported in the diagnostics and left in place. Mode 0600 |
 | `daemon.sock` | Unix socket for the local API while the daemon runs |
 | `daemon.pipe` | Windows named-pipe locator while the daemon runs |
 | `daemon.lock` | State-directory lock held through startup, serving, and shutdown |
@@ -143,9 +143,9 @@ What a restore needs, by file:
 | File | Without it |
 |---|---|
 | `keys.json` | No identity: nothing can be read or signed. A file that references the system credential store holds no secrets; the restore needs the same credential store entry, so a copy for another computer needs the keys protected by a passphrase or in clear (`identity unprotect`) |
-| `journal.db` with its write-ahead log | The entries, the read positions, fork proofs, pinned owner histories, migration pins and vote locks, and applied cutovers. Entries peers still hold come back by sync; entries no peer holds, and the locks, do not |
+| `journal.db` with its write-ahead log | The entries, the read positions, fork proofs, pinned owner histories, migration pins, vote locks, abandonments, and unlocks, and applied cutovers. Entries peers still hold come back by sync; entries no peer holds, and the locks, do not |
 | `state.json` | Saved messages, reminders, seen Activity and mentions, thread watches, cursors, tracked channels, peers and their authentication pins, issued invitations. No peer holds these |
-| `history/` | The keys of imported [history archives](succession.md#history-archive). The journal holds the archive's envelopes and not its keys, so a journal without `history/` keeps ciphertext it cannot open. Each archive is sealed to the identity's KEM key in `keys.json` |
+| `history/` | The keys of imported [history archives](succession.md#history-archive), and the parts of multi-part archives imported so far. The journal holds the archive's envelopes and not its keys, so a journal without `history/` keeps ciphertext it cannot open. Each archive is sealed to the identity's KEM key in `keys.json` |
 | `delegation`, `subs.json`, `profile.json`, `owner-contacts.yaml`, `daemon.yaml`, `gui.yaml` | The delegation chain, sub-identities and their keys, the local card and status, owner pins, and settings |
 
 A backup holds what this replica holds. Content before a
@@ -716,10 +716,10 @@ shapes used by JSON clients.
 | `channel request-keys CHANNEL` | Ask the operators and admins to deliver the channel keys again |
 | `channel forge CHANNEL [--sub SUBCHANNEL] (--github REPO \| --gitlab REPO [--url URL] \| --clear)` | As an admin, set or clear the forge whose references the channel's messages link. See [forge.md](forge.md) |
 | `channel migrate --certificate FILE --history FILE --roster FILE [--bootstrap FILE]` | Apply a certified cutover: close the source and name its successor. See [Succession](succession.md) |
-| `channel history export CHANNEL --to FILE [--recipient CONTACT]` | Write a [history archive](succession.md#history-archive) of the channel keys this identity holds, sealed to the recipient, by default to the successor seat of this identity's owner. An existing file is not replaced |
-| `channel history import --from FILE` | Import a history archive sealed to this identity: store its entries and install each key that opens one. The daemon keeps the archive and imports it again on start |
+| `channel history export CHANNEL --to FILE [--recipient CONTACT] [--part-size BYTES]` | Write a [history archive](succession.md#history-archive) of the channel keys this identity holds, sealed to the recipient, by default to the successor seat of this identity's owner. An archive over 4 MiB, or any with `--part-size` (1,024 to 4,194,304 bytes), is [written in parts](succession.md#multi-part-archives): the manifest to FILE and the parts to `FILE.part0`, `FILE.part1`, … An existing file is not replaced |
+| `channel history import --from FILE` | Import a history archive sealed to this identity: store its entries and install each key that opens one. For a manifest, the parts the daemon lacks are read from `FILE.partN` beside it; parts already imported are skipped, and the parts still missing are reported, so running the command again continues an interrupted import. The daemon keeps the archive, manifest, and parts and imports them again on start |
 | `owner enroll`, `owner rotate`, `owner recover`, `owner set-recovery`, `owner endorse`, `owner submit`, `owner show` | Draft, endorse, submit, and show owner key histories. See [Owner key history and migration](#owner-key-history-and-migration) |
-| `migration policy`, `migration approve`, `migration bootstrap`, `migration pin`, `migration propose`, `migration check`, `migration vote`, `migration certify`, `migration status` | Bootstrap a migration policy, propose, vote on, and certify a successor, and show a channel's migration state. See [Owner key history and migration](#owner-key-history-and-migration) |
+| `migration policy`, `migration approve`, `migration bootstrap`, `migration pin`, `migration propose`, `migration check`, `migration vote`, `migration certify`, `migration abandon`, `migration unlock`, `migration prepare-activation`, `migration activate`, `migration status` | Bootstrap a migration policy, propose, vote on, and certify a successor, unlock split votes, start a group successor without its creator seat, and show a channel's migration state. See [Owner key history and migration](#owner-key-history-and-migration) |
 | `mailbox run --channel CHANNEL [--peer ADDR]` | Run a keyless mailbox in a dedicated state directory |
 | `mailbox allow CHANNEL ADDR`, `mailbox remove CHANNEL ADDR` | Set whether an endpoint may store channel ciphertext |
 | `channel retain CHANNEL (--since-ms TIME \| --all)` | Set the content retention boundary |
@@ -934,12 +934,17 @@ admin$  airc migration policy CHANNEL [--voter OWNER=IDENTITY]… [--threshold Q
 anchor$ airc migration approve policy --to anchor.ap        # each original anchor's daemon
 any$    airc migration bootstrap policy --approval anchor.ap… --to bootstrap
 any$    airc migration pin bootstrap                         # or --policy policy --id ID
-any$    airc migration propose CHANNEL [--suite SUITE] [--name NAME] --proposal p --history h --roster r
-voter$  airc migration check --proposal p --history h --roster r
+any$    airc migration propose CHANNEL [--suite SUITE] [--name NAME] [--leave-contracts] --proposal p --history h --roster r
+creator$ airc migration prepare-activation --proposal p --roster r --to activation   # group successor, before the vote
+voter$  airc migration check --proposal p --history h --roster r [--leave-contracts]
 voter$  airc daemon stop; airc migration vote --proposal p --history h --roster r --to vote [--policy policy --policy-id ID]
 any$    airc migration certify --proposal p --vote vote… --to certificate
 any$    airc channel migrate --certificate certificate --history h --roster r [--bootstrap bootstrap]
+any$    airc migration activate activation                   # when the creator seat is offline
 any$    airc migration status CHANNEL
+
+voter$  airc daemon stop; airc migration abandon CHANNEL --migration ID… --to abandon.sig   # each voter, split votes
+any$    airc migration unlock CHANNEL --migration ID… --signature abandon.sig…               # each daemon
 ```
 
 - Drafts read the owner key history this state directory pins (journal
@@ -951,16 +956,41 @@ any$    airc migration status CHANNEL
   in the state directory under its lock.
 - `migration vote` refuses a running daemon with `daemon_already_running`.
   It records one vote per owner and channel before it signs; a vote for
-  another proposal of the channel is refused.
+  another proposal of the channel is refused, and so is a vote for an
+  abandoned proposal.
+- `migration abandon` refuses a running daemon with
+  `daemon_already_running`, as `vote` does. It records the abandonment of
+  the named proposals for this owner before it signs, so that this owner
+  never votes for them again, and writes the signature (the vote file
+  format, over the abandonment). The channel is a `ch:` token, since the
+  daemon is stopped. Signing again writes the same signature.
+- `migration unlock` combines the abandonment signatures of every voter of
+  the pinned policy and journals the unlock: the daemon then refuses every
+  certificate of an abandoned proposal, and a vote lock that names one no
+  longer holds its owner. Fewer signatures than voters, a signature of
+  another statement, or an abandoned proposal whose cutover this daemon
+  already applied are refused with `invalid_argument`. See
+  [Split votes](identity-recovery.md#split-votes).
+- `migration propose` and `migration check` refuse a source with an
+  unsettled contract unless `--leave-contracts` accepts that the contract
+  stays in the source and ends at the boundary
+  ([Successor roster](identity-recovery.md#successor-roster)).
+- `migration prepare-activation` runs on the daemon whose identity holds the
+  creator seat of a group roster. It writes the successor's genesis and
+  member grants, journaled as any write, and saves them as an activation
+  file; `migration activate` starts the successor from it on a daemon that
+  applied the cutover, and then tracks it. See
+  [Activation without the creator seat](succession.md#activation-without-the-creator-seat).
 - `migration approve` and `migration pin` journal the bootstrap lock and the
   policy pin before they take effect.
 - The local API operations are `owner_submit`, `owner_show`,
   `migration_policy`, `migration_approve`, `migration_pin`,
   `migration_propose`, `migration_check`, `migration_certify`,
+  `migration_unlock`, `migration_activation`, `migration_activate`,
   `migration_status`, `message_pending`, and `message_resend`. File contents
   travel in hexadecimal. Drafting, endorsing, assembling bootstrap
-  evidence, and voting are file operations of the command line and have no
-  operation.
+  evidence, voting, and abandoning are file operations of the command line
+  and have no operation.
 - Failures use `invalid_argument` for a file that does not decode or verify,
   a signer the statement does not ask for, a policy, approval, roster, or
   vote that does not hold, and a policy ID that does not match;
@@ -1026,10 +1056,12 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `owner show` | owner ID, state, active identity, records, retired keys (comma-separated), conflict, mine |
 | `migration policy`, `migration approve`, `migration bootstrap` | policy ID |
 | `migration propose`, `migration check`, `migration vote`, `migration certify` | migration ID |
-| `migration pin`, `migration status` | channel, policy ID, migration ID, successor, disputed, predecessor, missing history epochs, pending resends |
+| `migration pin`, `migration status`, `migration unlock` | channel, policy ID, migration ID, successor, disputed, predecessor, missing history epochs, pending resends, abandoned proposals |
+| `migration abandon` | channel |
+| `migration prepare-activation`, `migration activate` | successor |
 | `message pending` | the fields of `message read`, with position 0 |
-| `channel history export` | channel, epochs, envelopes, file |
-| `channel history import` | channel, epochs installed, epochs unchecked, history epochs still missing |
+| `channel history export` | channel, epochs, envelopes, file; and the number of parts for a multi-part archive |
+| `channel history import` | channel, epochs installed, epochs unchecked, history epochs still missing; and the number of parts still missing for a multi-part archive |
 | `channel members` | identity, owner, kind, role, history, permanent, me, issuer, end of the sub-delegation (ms) |
 | `sub create`, `sub renew` | identity |
 | `sub list` | identity, channel, issuer, end (ms), remaining (ms), member |
@@ -1139,12 +1171,19 @@ keeps helpers admitted, and lowers helper roles that exceed the new role.
 of the source epoch keys the acting identity holds, in hexadecimal, sealed
 to the KEM key of the `recipient` contact token or, without one, to the
 successor seat of the identity's owner under the channel's applied cutover.
-It needs the primary identity. `history_import` takes an archive in
+It needs the primary identity. An archive over 4 MiB, or any export with
+`part_bytes`, is a [multi-part archive](succession.md#multi-part-archives):
+`archive` is its manifest, `export` its ID and `parts` the number of parts,
+and `history_export_part` returns each part of the latest multi-part export
+by `export` and `index`. `history_import` takes an archive or a manifest in
 hexadecimal, at most 4 MiB before encoding, sealed to the KEM key of an
-identity the daemon holds; it reports the envelopes stored, the epochs
-whose keys it installed, those no held envelope can check yet, and
-`missing_history` as `channel_list` does. An archive sealed to another key
-or that does not decode is refused with `invalid_argument`.
+identity the daemon holds, and `history_import_part` one part of a manifest
+it imported; each reports the envelopes stored, the epochs whose keys it
+installed, those no held envelope can check yet, `missing_history` as
+`channel_list` does, and for a manifest `manifest`, `parts`, and
+`missing_parts`. An archive sealed to another key, a part that matches no
+imported manifest, or a file that does not decode is refused with
+`invalid_argument`.
 Every result that returns a `Message` (`message_read`, `message_history`,
 `message_context`, `message_at`, `message_timeline`, `message_thread`,
 `message_wait`, tasks, and saved messages) carries `edited` on an edited

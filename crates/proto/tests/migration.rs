@@ -1065,3 +1065,111 @@ fn benchmark_largest_migration_evidence() {
         );
     }
 }
+
+#[test]
+fn a_history_manifest_binds_its_parts_and_refuses_other_versions() {
+    use airc_proto::EpochKeys;
+    use airc_proto::migration::{
+        HistoryArchive, HistoryArchivePart, HistoryManifest, history_archive_version,
+    };
+
+    let registry = Registry::default();
+    let classic = registry.get(Classic::ID).unwrap();
+    let mut entropy = SeededEntropy::new(b"history manifest");
+    let source = ChannelId::Group(digest(&registry, Classic::ID, b"manifest source"));
+    let epoch = MsgId(digest(&registry, Classic::ID, b"manifest epoch"));
+    let keys = EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap();
+    let envelopes: Vec<_> = (0..6)
+        .map(|_| {
+            let (secret, author) = classic.sig_keygen(&mut entropy).unwrap();
+            sealed_entry(&registry, &source, &secret, &author, 0, &epoch, &keys)
+        })
+        .collect();
+    let (kem_secret, kem_public) = classic.kem_keygen(&mut entropy).unwrap();
+    let held = vec![(epoch, keys)];
+    let boundary = MigrationId(digest(&registry, Classic::ID, b"cutover"));
+
+    let parts: Vec<Vec<u8>> =
+        HistoryArchivePart::split(&source, envelopes.clone(), 1024, &registry)
+            .unwrap()
+            .iter()
+            .map(|part| part.to_bytes().unwrap())
+            .collect();
+    assert!(parts.len() > 1);
+    let manifest = HistoryManifest::seal(
+        source.clone(),
+        Some(boundary.clone()),
+        &kem_public,
+        &held,
+        &parts,
+        &registry,
+        &mut entropy,
+    )
+    .unwrap();
+    let bytes = manifest.to_bytes().unwrap();
+    assert_eq!(history_archive_version(&bytes), Some(2));
+    let decoded = HistoryManifest::from_bytes(&bytes, &registry).unwrap();
+    assert_eq!(decoded, manifest);
+    assert_eq!(decoded.boundary(), Some(&boundary));
+    assert_eq!(
+        decoded.total(),
+        parts.iter().map(|part| part.len() as u64).sum::<u64>()
+    );
+    assert_eq!(decoded.open_keys(&kem_secret, &registry).unwrap(), held);
+    // The parts carry every envelope, in order, each checked on its own.
+    let mut carried = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        let checked = decoded.check_part(part, &registry).unwrap();
+        assert_eq!(checked.index(), index);
+        carried.extend(checked.envelopes().iter().cloned());
+    }
+    assert_eq!(carried, envelopes);
+    // Neither format reads the other: a manifest is no single file, and a
+    // single file no manifest.
+    assert!(HistoryArchive::from_bytes(&bytes, &registry).is_err());
+    let single = HistoryArchive::seal(
+        source.clone(),
+        &kem_public,
+        &held,
+        envelopes,
+        &registry,
+        &mut entropy,
+    )
+    .unwrap()
+    .to_bytes()
+    .unwrap();
+    assert!(HistoryManifest::from_bytes(&single, &registry).is_err());
+    // Another version and trailing bytes are refused.
+    let mut newer = bytes.clone();
+    newer[0] = 3;
+    assert!(HistoryManifest::from_bytes(&newer, &registry).is_err());
+    let mut trailing = bytes;
+    trailing.push(0);
+    assert!(HistoryManifest::from_bytes(&trailing, &registry).is_err());
+    // A part of another manifest does not match.
+    let other = HistoryManifest::seal(
+        source,
+        None,
+        &kem_public,
+        &held,
+        &parts[..1],
+        &registry,
+        &mut entropy,
+    )
+    .unwrap();
+    assert!(other.check_part(&parts[1], &registry).is_err());
+    assert!(other.check_part(&parts[0], &registry).is_ok());
+    // No part at all is no manifest.
+    assert!(
+        HistoryManifest::seal(
+            other.source().clone(),
+            None,
+            &kem_public,
+            &held,
+            &[],
+            &registry,
+            &mut entropy,
+        )
+        .is_err()
+    );
+}

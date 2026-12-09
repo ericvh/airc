@@ -27,10 +27,10 @@ pub use node::activity_feed::{
     ActivityEntry, ActivityKind, ActivityOrder, ActivityPreview, ActivityReaction,
 };
 pub use node::{
-    Activity, Attachment, AttachmentUpload, ChannelTerms, Checkpoint, CutoverEvidence,
-    ForwardMessage, HistoryExport, HistoryImport, Item, LeaseRequest, MemberAdmission,
-    MemberRoleChange, MemberRoleUpdate, MigrationDraft, Node, QuorumLeaseRequest, Quota, Reaction,
-    ReactionUpdate, ReadableStream, SearchMatch, SearchPage, Stored, SubGrant,
+    Activity, Attachment, AttachmentUpload, ChannelTerms, Checkpoint, ContractPrecondition,
+    CutoverEvidence, ForwardMessage, HistoryExport, HistoryImport, Item, LeaseRequest,
+    MemberAdmission, MemberRoleChange, MemberRoleUpdate, MigrationDraft, Node, QuorumLeaseRequest,
+    Quota, Reaction, ReactionUpdate, ReadableStream, SearchMatch, SearchPage, Stored, SubGrant,
     SubIdentityAdmission, SubchannelDraft, Succession, SuccessorDraft, Thread, ThreadWatch,
     UnsupportedSuccessor, VersionKind, VersionObservation,
 };

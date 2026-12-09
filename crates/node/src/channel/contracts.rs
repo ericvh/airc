@@ -122,20 +122,34 @@ impl Channel {
             .collect()
     }
 
-    /// Whether a contract `reader` can read has a lease or a waiting
-    /// request, or a state `reader` cannot complete.
+    /// Whether a contract `reader` can read is unsettled: an arbiter
+    /// contract with a lease or a waiting request, or a state `reader`
+    /// cannot complete; or a quorum contract with a lease, a request
+    /// waiting for one, a candidate not yet certified, or conflicting
+    /// certificates.
     pub(crate) fn has_unsettled_contracts(
         &mut self,
         reader: &PublicKey,
         registry: &Registry,
     ) -> bool {
-        self.contracts(reader, registry).iter().any(|contract| {
+        let arbiter = self.contracts(reader, registry).iter().any(|contract| {
             !contract.complete
                 || contract
                     .tokens
                     .values()
                     .any(|token| !token.leases.is_empty() || !token.waiting.is_empty())
-        })
+        });
+        arbiter
+            || self
+                .quorum_state(reader, registry)
+                .iter()
+                .any(|evaluation| {
+                    let state = &evaluation.state;
+                    evaluation.waiting_for_lease
+                        || !state.leases.is_empty()
+                        || !state.pending.is_empty()
+                        || !state.conflicting.is_empty()
+                })
     }
 
     /// Derived state of every contract `reader` can read, by declaration ID.

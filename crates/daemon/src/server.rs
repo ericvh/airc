@@ -200,6 +200,9 @@ struct Core {
     /// Identities and channels the owner released, whose recorded
     /// positions the next successful flush lowers to the node's.
     signing_released: Vec<(PublicKey, ChannelId)>,
+    /// The manifest ID and parts of the latest multi-part history archive
+    /// exported, for `history_export_part`.
+    history_export: Option<(String, Vec<Vec<u8>>)>,
 }
 
 impl Core {

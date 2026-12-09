@@ -6,6 +6,11 @@
 //! daemon imports them and installs each key only once it opens a held
 //! source envelope of its epoch. The keys are sealed; the envelopes are the
 //! signed source entries as any replica or mailbox holds them.
+//!
+//! Version 1 is one file, [`HistoryArchive`]. Version 2 is a
+//! [`HistoryManifest`] with the sealed keys and the commitments of ordered
+//! [`HistoryArchivePart`]s, which carry the envelopes: an archive larger
+//! than one local API request travels in parts, each checked on its own.
 
 use airc_crypto::{Entropy, KemCiphertext, KemPublicKey, KemSecretKey, Registry};
 use serde::{Deserialize, Serialize};
@@ -14,6 +19,16 @@ use super::validate_digest;
 use crate::encoding::{Detached, check_max, encode, take, take_seq};
 use crate::keys::{open_once, seal_once};
 use crate::{ChannelId, Envelope, EpochKeys, Error, MsgId, Result, Signed, limits};
+
+mod parts;
+
+pub use parts::{HistoryArchivePart, HistoryManifest};
+
+/// The format version of an archive file: 1 for a [`HistoryArchive`], 2
+/// for a [`HistoryManifest`]. `None` for an empty input.
+pub fn history_archive_version(bytes: &[u8]) -> Option<u8> {
+    bytes.first().copied()
+}
 
 const VERSION: u8 = 1;
 const CODEC: Detached = Detached {
@@ -113,18 +128,7 @@ impl HistoryArchive {
             &aad,
             &self.keys,
         )?;
-        let (count, rest): (usize, _) = take(&plaintext)?;
-        check_max(
-            "history archive epochs",
-            limits::MAX_HISTORY_ARCHIVE_EPOCHS,
-            count,
-        )?;
-        let (keys, rest): (Vec<(MsgId, EpochKeys)>, _) = take_seq(rest, count)?;
-        if !rest.is_empty() || encode(&keys)? != plaintext {
-            return Err(Error::Invalid("history archive keys are not canonical"));
-        }
-        validate_keys(&self.source, &keys, registry)?;
-        Ok(keys)
+        decode_keys(&self.source, &plaintext, registry)
     }
 
     /// Encodes the archive behind its version byte.
@@ -207,6 +211,27 @@ struct HeaderRef<'a> {
 /// the recipient.
 fn associated(source: &ChannelId, recipient: &KemPublicKey) -> Result<Vec<u8>> {
     encode(&(VERSION, source, recipient))
+}
+
+/// Decodes the canonical list of epoch keys an archive sealed, and checks
+/// it against the source.
+fn decode_keys(
+    source: &ChannelId,
+    plaintext: &[u8],
+    registry: &Registry,
+) -> Result<Vec<(MsgId, EpochKeys)>> {
+    let (count, rest): (usize, _) = take(plaintext)?;
+    check_max(
+        "history archive epochs",
+        limits::MAX_HISTORY_ARCHIVE_EPOCHS,
+        count,
+    )?;
+    let (keys, rest): (Vec<(MsgId, EpochKeys)>, _) = take_seq(rest, count)?;
+    if !rest.is_empty() || encode(&keys)? != plaintext {
+        return Err(Error::Invalid("history archive keys are not canonical"));
+    }
+    validate_keys(source, &keys, registry)?;
+    Ok(keys)
 }
 
 fn validate_keys(

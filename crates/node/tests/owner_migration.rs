@@ -1364,27 +1364,21 @@ fn a_certified_cutover_applies_after_a_seat_and_voter_owner_rotates() {
     assert_eq!(z.succession(&source), y.succession(&source));
 }
 
-/// Release benchmark of history archive export and import: a source with
-/// `AIRC_ARCHIVE_EPOCHS` epochs, each opened by a revoke and holding one
-/// message, exported by its creator to another device's KEM key.
-#[test]
-#[ignore = "release benchmark"]
-fn benchmark_history_archive() {
-    use common::bench::{millis, setting, timed};
-
-    let epochs: u32 = setting("AIRC_ARCHIVE_EPOCHS", 1_000);
+/// A source of `rounds` epochs, each opened by a revoke and holding one
+/// message, written by one creator on `holder`.
+fn source_of_rounds(
+    holder: &mut Node,
+    creator: Identity,
+    rounds: u32,
+) -> (airc_crypto::PublicKey, airc_proto::ChannelId) {
     let registry = airc_crypto::Registry::default();
-    let creator = Identity::named(&registry, suites::Classic::ID, "creator");
-    let recipient = Identity::named(&registry, suites::Classic::ID, "recipient");
-    let mut holder = device(b"holder");
     let me = holder
         .add_identity(creator.secret, creator.kem, &[], 1)
         .unwrap();
     let source = holder
         .create_channel(&me, "source", &[], IdemKey([1; 16]), 1)
         .unwrap();
-    let start = std::time::Instant::now();
-    for epoch in 0..epochs {
+    for epoch in 0..rounds {
         let member = Identity::named(&registry, suites::Classic::ID, &format!("member {epoch}"));
         let idem = |kind: u8| {
             let mut key = [kind; 16];
@@ -1420,6 +1414,169 @@ fn benchmark_history_archive() {
             .revoke(&me, &source, &member.keys.signing, idem(4), 2)
             .unwrap();
     }
+    (me, source)
+}
+
+#[test]
+fn a_multi_part_archive_carries_more_than_four_mib_and_resumes_an_interrupted_import() {
+    use airc_proto::migration::{HistoryManifest, history_archive_version};
+
+    // Each removal delivers the earlier keys again, so 200 rounds need
+    // more than 4 MiB of evidence: more than one archive file can hold.
+    let registry = airc_crypto::Registry::default();
+    let recipient = Identity::named(&registry, suites::Classic::ID, "large recipient");
+    let mut holder = device(b"large holder");
+    let creator = Identity::named(&registry, suites::Classic::ID, "large creator");
+    let (me, source) = source_of_rounds(&mut holder, creator, 200);
+    let export = holder
+        .history_export(&me, &source, &recipient.keys.encapsulation)
+        .unwrap();
+    let total: usize = export.parts.iter().map(Vec::len).sum();
+    assert!(total > limits::MAX_HISTORY_ARCHIVE_BYTES, "{total} bytes");
+    assert_eq!(history_archive_version(&export.archive), Some(2));
+    assert!(export.parts.len() >= 2);
+    assert!(
+        export
+            .parts
+            .iter()
+            .all(|part| part.len() <= limits::MAX_HISTORY_ARCHIVE_PART_BYTES)
+    );
+    assert!(export.archive.len() <= limits::MAX_HISTORY_ARCHIVE_PART_BYTES);
+    let manifest = HistoryManifest::from_bytes(&export.archive, &registry).unwrap();
+    assert_eq!(manifest.total(), total as u64);
+    assert_eq!(manifest.parts().len(), export.parts.len());
+    assert_eq!(manifest.boundary(), None);
+
+    let (mut device, reader) = device_with(b"large recipient device", recipient);
+    // A part before its manifest has nothing to be checked against.
+    assert!(device.history_import_part(&export.parts[0]).is_err());
+    let opened = device.history_import(&export.archive).unwrap();
+    assert_eq!(opened.source, source);
+    assert_eq!(opened.identity, reader);
+    assert_eq!((opened.stored, opened.installed), (0, 0));
+    assert_eq!(opened.unchecked, export.epochs);
+    let all: Vec<usize> = (0..export.parts.len()).collect();
+    assert_eq!(opened.missing_parts, all);
+
+    // The import stops after the first part: the parts after it are
+    // reported missing, and the keys their entries check stay unchecked.
+    let first = device.history_import_part(&export.parts[0]).unwrap();
+    assert_eq!(first.missing_parts, all[1..]);
+    assert!(first.stored > 0);
+    assert!(first.unchecked > 0);
+    // A damaged part, or a part of another archive, is refused.
+    let mut damaged = export.parts[1].clone();
+    let last = damaged.len() - 1;
+    damaged[last] ^= 1;
+    assert!(device.history_import_part(&damaged).is_err());
+
+    // A restart keeps the stored entries, as the journal does, and loses
+    // the keys: the manifest and the part kept are imported again, and the
+    // import continues with the missing parts.
+    let mut restarted = device_with(
+        b"large recipient device",
+        Identity::named(&registry, suites::Classic::ID, "large recipient"),
+    )
+    .0;
+    for record in device.take_stored() {
+        restarted.restore(record).unwrap();
+    }
+    restarted.restored();
+    let again = restarted.history_import(&export.archive).unwrap();
+    assert_eq!(again.missing_parts, all);
+    let repeat = restarted.history_import_part(&export.parts[0]).unwrap();
+    assert_eq!(
+        (repeat.stored, repeat.missing_parts.clone()),
+        (0, all[1..].to_vec())
+    );
+    let mut done = repeat;
+    for part in &export.parts[1..] {
+        done = restarted.history_import_part(part).unwrap();
+    }
+    assert!(done.missing_parts.is_empty());
+    // Epochs with no held control entry keep their control key unchecked.
+    assert!(done.unchecked < first.unchecked);
+    assert_eq!(restarted.held(&source), export.envelopes);
+    let texts = readable(&mut restarted, &reader, &source);
+    assert_eq!(texts.len(), 200);
+    assert!(texts.contains(&"epoch 0".to_owned()));
+    assert!(texts.contains(&"epoch 199".to_owned()));
+}
+
+#[test]
+fn a_small_archive_in_parts_is_checked_part_by_part() {
+    use airc_proto::migration::{HistoryArchivePart, HistoryManifest};
+
+    let registry = airc_crypto::Registry::default();
+    let recipient = Identity::named(&registry, suites::Classic::ID, "parts recipient");
+    let mut holder = device(b"parts holder");
+    let creator = Identity::named(&registry, suites::Classic::ID, "parts creator");
+    let (me, source) = source_of_rounds(&mut holder, creator, 3);
+    // Without a part size the archive is one file of version 1.
+    let single = holder
+        .history_export(&me, &source, &recipient.keys.encapsulation)
+        .unwrap();
+    assert_eq!(single.archive[0], 1);
+    assert!(single.parts.is_empty());
+    let parts = holder
+        .history_export_in(
+            &me,
+            &source,
+            &recipient.keys.encapsulation,
+            Some(limits::MIN_HISTORY_ARCHIVE_PART_BYTES),
+        )
+        .unwrap();
+    assert!(parts.parts.len() > 1);
+    assert_eq!(parts.envelopes, single.envelopes);
+    let manifest = HistoryManifest::from_bytes(&parts.archive, &registry).unwrap();
+    for (index, bytes) in parts.parts.iter().enumerate() {
+        let part = manifest.check_part(bytes, &registry).unwrap();
+        assert_eq!(part.index(), index);
+        assert_eq!(part.source(), &source);
+        assert_eq!(
+            HistoryArchivePart::from_bytes(bytes, &registry).unwrap(),
+            part
+        );
+    }
+    // Swapping two parts' bytes breaks their commitments.
+    let mut wrong = parts.parts[1].clone();
+    wrong[2] ^= 1;
+    assert!(manifest.check_part(&wrong, &registry).is_err());
+    // Altering the manifest breaks the sealing of its keys.
+    let mut altered = parts.archive.clone();
+    let last = altered.len() - 1;
+    altered[last] ^= 1;
+    let (mut device, reader) = device_with(b"parts device", recipient);
+    if let Ok(manifest) = HistoryManifest::from_bytes(&altered, &registry) {
+        assert!(
+            device
+                .history_import(&manifest.to_bytes().unwrap())
+                .is_err()
+        );
+    }
+    let mut last = device.history_import(&parts.archive).unwrap();
+    for part in parts.parts.iter().rev() {
+        last = device.history_import_part(part).unwrap();
+    }
+    assert!(last.missing_parts.is_empty());
+    assert_eq!(readable(&mut device, &reader, &source).len(), 3);
+}
+
+/// Release benchmark of history archive export and import: a source with
+/// `AIRC_ARCHIVE_EPOCHS` epochs, each opened by a revoke and holding one
+/// message, exported by its creator to another device's KEM key.
+#[test]
+#[ignore = "release benchmark"]
+fn benchmark_history_archive() {
+    use common::bench::{millis, setting, timed};
+
+    let epochs: u32 = setting("AIRC_ARCHIVE_EPOCHS", 1_000);
+    let registry = airc_crypto::Registry::default();
+    let creator = Identity::named(&registry, suites::Classic::ID, "creator");
+    let recipient = Identity::named(&registry, suites::Classic::ID, "recipient");
+    let mut holder = device(b"holder");
+    let start = std::time::Instant::now();
+    let (me, source) = source_of_rounds(&mut holder, creator, epochs);
     let build = start.elapsed();
     let (export, exported) = timed(|| {
         holder

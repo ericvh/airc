@@ -432,6 +432,7 @@ mod tests {
             (26, 9),
             (27, 10),
             (28, 11),
+            (29, 12),
         ] {
             check_migration_journal_upgrade(version, checkpoint_version);
         }
@@ -507,7 +508,7 @@ mod tests {
         upgraded.checkpoint(&mut restored).unwrap();
         drop(upgraded);
         let (_, contents) = Journal::open(&paths).unwrap();
-        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&12));
+        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&13));
         assert!(contents.records.is_empty());
         assert_eq!(
             airc_store::inspect(&path).unwrap(),
@@ -881,7 +882,7 @@ mod tests {
         let (journal, contents) = Journal::open(&paths).unwrap();
         assert!(contents.records.is_empty());
         let checkpoint = contents.checkpoint.unwrap();
-        assert_eq!(checkpoint.state.first(), Some(&12));
+        assert_eq!(checkpoint.state.first(), Some(&13));
         assert!(
             !checkpoint
                 .state
@@ -1148,7 +1149,7 @@ mod tests {
         let (_, contents) = Journal::open(&paths).unwrap();
         assert_eq!(
             contents.checkpoint.as_ref().unwrap().state.first(),
-            Some(&12)
+            Some(&13)
         );
         let restarted = load(contents);
         assert!(
