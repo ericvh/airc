@@ -51,6 +51,19 @@ pub(crate) fn install(ctx: &Context) {
     visuals.window_fill = SURFACE;
     visuals.window_stroke = Stroke::new(1.0_f32, BORDER);
     visuals.window_corner_radius = 12.into();
+    // egui's default shadows are too faint to see against BACKGROUND.
+    visuals.popup_shadow = egui::Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 2,
+        color: Color::from_black_alpha(160),
+    };
+    visuals.window_shadow = egui::Shadow {
+        offset: [0, 12],
+        blur: 28,
+        spread: 4,
+        color: Color::from_black_alpha(170),
+    };
     visuals.faint_bg_color = SURFACE;
     visuals.extreme_bg_color = BACKGROUND;
     visuals.text_edit_bg_color = Some(BACKGROUND);
