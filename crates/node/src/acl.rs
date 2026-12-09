@@ -643,27 +643,6 @@ impl AclGraph {
         order
     }
 
-    /// Operations among `applied` written past the cutoff that `cutoff`
-    /// gives their author: `Some(None)` cuts every operation of the author,
-    /// `Some(Some(seq))` those after `seq`. They were placed earlier only by
-    /// tie-break.
-    fn past_cutoffs(
-        &self,
-        applied: &[&MsgId],
-        historical: bool,
-        cutoff: impl Fn(&PublicKey) -> Option<Option<u64>>,
-    ) -> Vec<MsgId> {
-        applied
-            .iter()
-            .filter(|earlier| {
-                let other = self.operation(earlier, historical);
-                cutoff(&other.author)
-                    .is_some_and(|through| through.is_none_or(|seq| other.seq > seq))
-            })
-            .map(|earlier| (*earlier).clone())
-            .collect()
-    }
-
     fn resolve(&self, set: &BTreeSet<MsgId>, historical: bool) -> Resolution {
         let order = self.linearize(set, historical);
         let mut banned: BTreeSet<MsgId> = BTreeSet::new();
@@ -686,10 +665,8 @@ impl AclGraph {
         historical: bool,
     ) -> Result<Resolution, Vec<MsgId>> {
         let mut pass = Pass {
-            graph: self,
-            historical,
             state: Resolution::default(),
-            applied: Vec::new(),
+            applied: BTreeMap::new(),
             prior_roles: BTreeMap::new(),
             removed_mailboxes: BTreeMap::new(),
         };
@@ -726,7 +703,10 @@ impl AclGraph {
                 pass.remove(&at, subject, through)?;
             }
             pass.state.valid.insert(id.clone());
-            pass.applied.push(id);
+            pass.applied
+                .entry(&entry.author)
+                .or_default()
+                .push((entry.seq, id));
         }
         Ok(pass.state)
     }
@@ -754,10 +734,12 @@ struct Placing<'a> {
 
 /// One pass of [`AclGraph::resolve`] over the linearized operations.
 struct Pass<'a> {
-    graph: &'a AclGraph,
-    historical: bool,
     state: Resolution,
-    applied: Vec<&'a MsgId>,
+    /// Operations applied so far, by author, with their log positions. A
+    /// cutoff names its authors, so finding the operations past it reads
+    /// only theirs: scanning every applied operation made a resolution
+    /// O(operations × removals).
+    applied: BTreeMap<&'a PublicKey, Vec<(u64, &'a MsgId)>>,
     /// Roles members held before each demotion, by member.
     prior_roles: BTreeMap<PublicKey, Vec<(&'a MsgId, Role)>>,
     /// Removals of each mailbox endpoint.
@@ -765,6 +747,25 @@ struct Pass<'a> {
 }
 
 impl<'a> Pass<'a> {
+    /// Applied operations written past the cutoff that `cutoffs` give
+    /// their authors: `None` cuts every operation of the author, `Some(seq)`
+    /// those after `seq`. They were placed earlier only by tie-break.
+    fn past_cutoffs<'c>(
+        &self,
+        cutoffs: impl IntoIterator<Item = (&'c PublicKey, Option<u64>)>,
+    ) -> Vec<MsgId> {
+        cutoffs
+            .into_iter()
+            .filter_map(|(author, through)| Some((self.applied.get(author)?, through)))
+            .flat_map(|(applied, through)| {
+                applied
+                    .iter()
+                    .filter(move |(seq, _)| through.is_none_or(|cut| *seq > cut))
+                    .map(|(_, id)| (*id).clone())
+            })
+            .collect()
+    }
+
     /// The role `entry`'s author acts with. Acknowledged changes use the
     /// new role. A concurrent operation within the signed cutoff retains
     /// its earlier authority.
@@ -973,11 +974,7 @@ impl<'a> Pass<'a> {
                 (helper.clone(), through)
             }))
             .collect();
-        let late = self
-            .graph
-            .past_cutoffs(&self.applied, self.historical, |author| {
-                cutoffs.get(author).copied()
-            });
+        let late = self.past_cutoffs(cutoffs.iter().map(|(author, through)| (author, *through)));
         if !late.is_empty() {
             return Step::Restart(late);
         }
@@ -1094,11 +1091,7 @@ impl<'a> Pass<'a> {
         subject: &PublicKey,
         through: Option<u64>,
     ) -> Result<(), Vec<MsgId>> {
-        let late = self
-            .graph
-            .past_cutoffs(&self.applied, self.historical, |author| {
-                (author == subject).then_some(through)
-            });
+        let late = self.past_cutoffs([(subject, through)]);
         if !late.is_empty() {
             return Err(late);
         }

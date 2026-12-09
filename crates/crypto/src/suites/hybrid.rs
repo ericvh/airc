@@ -26,9 +26,11 @@ impl Hybrid {
     /// Suite ID.
     pub const ID: SuiteId = SuiteId(0x0003);
 
-    fn signing_key(secret: &SecretKey) -> Result<composite::Secret> {
+    /// The decoded key pair of `secret`, derived on the key's first use and
+    /// kept with it: decoding costs about as much as an ML-DSA signature.
+    fn signing_key(secret: &SecretKey) -> Result<&composite::Secret> {
         check_suite(Self::ID, secret.suite)?;
-        composite::Secret::decode(secret.expose())
+        secret.prepared(composite::Secret::decode)
     }
 
     fn verifying_key(public: &PublicKey) -> Result<composite::Public> {
@@ -70,12 +72,13 @@ impl Suite for Hybrid {
     fn sig_public(&self, secret: &SecretKey) -> Result<PublicKey> {
         Ok(PublicKey::new(
             Self::ID,
-            Self::signing_key(secret)?.public(),
+            Self::signing_key(secret)?.public().to_vec(),
         ))
     }
 
     fn validate_signing_key(&self, public: &PublicKey) -> Result<()> {
-        Self::verifying_key(public).map(drop)
+        check_suite(Self::ID, public.suite)?;
+        composite::Public::validate(&public.bytes)
     }
 
     fn sign(&self, secret: &SecretKey, message: &[u8]) -> Result<Signature> {
@@ -83,6 +86,19 @@ impl Suite for Hybrid {
             Self::ID,
             Self::signing_key(secret)?.sign(message)?,
         ))
+    }
+
+    fn sign_as(
+        &self,
+        secret: &SecretKey,
+        signer: &PublicKey,
+        message: &[u8],
+    ) -> Result<Option<Signature>> {
+        let key = Self::signing_key(secret)?;
+        if signer.suite != Self::ID || key.public() != &signer.bytes[..] {
+            return Ok(None);
+        }
+        Ok(Some(Signature::new(Self::ID, key.sign(message)?)))
     }
 
     fn verify(&self, public: &PublicKey, message: &[u8], signature: &Signature) -> Result<()> {

@@ -155,6 +155,22 @@ fn the_default_registry_serves_the_hybrid_suite() {
     );
 }
 
+#[test]
+fn a_kept_key_pair_signs_as_the_derived_one() {
+    let mut entropy = CountingEntropy(b"hybrid kept key", 0);
+    let (secret, key) = Hybrid.sig_keygen(&mut entropy).unwrap();
+    let fresh = SecretKey::new(secret.suite, secret.expose().to_vec());
+    let first = Hybrid.sign_as(&secret, &key, b"m").unwrap().unwrap();
+    // The decoded key pair is kept with the secret key.
+    assert_eq!(secret.prepared(|_| Ok(0u8)), Err(Error::InvalidKey));
+    assert_eq!(Hybrid.sign(&secret, b"m").unwrap(), first);
+    assert_eq!(Hybrid.sign(&fresh, b"m").unwrap(), first);
+    assert_eq!(Hybrid.sig_public(&fresh).unwrap(), key);
+    Hybrid.verify(&key, b"m", &first).unwrap();
+    let (_, other) = Hybrid.sig_keygen(&mut entropy).unwrap();
+    assert_eq!(Hybrid.sign_as(&secret, &other, b"m").unwrap(), None);
+}
+
 /// Length of the ML-DSA-65 component at the start of a composite signature.
 const ML_DSA_SIGNATURE_BYTES: usize = 3309;
 

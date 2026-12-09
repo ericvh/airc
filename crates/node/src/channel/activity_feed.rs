@@ -321,7 +321,7 @@ impl Channel {
             return None;
         }
         let body = self.body_for(reader.identity, id, registry)?;
-        let (_, kind) = self.principal_for(envelope.clone(), id);
+        let (_, kind) = self.principal_for(&envelope, id);
         self.visible_hops(&reader, &envelope, &body, kind, registry)?;
         Some(body)
     }
@@ -346,7 +346,7 @@ impl Channel {
             timestamp_ms: entry.arrived_ms.unwrap_or(envelope.timestamp_ms),
             event: event.clone(),
         };
-        let (owner, participant_kind) = self.principal_for(envelope.clone(), event);
+        let (owner, participant_kind) = self.principal_for(&envelope, event);
         ActivityEntry {
             order,
             kind,

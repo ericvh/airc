@@ -93,6 +93,38 @@ The suite matches all ten CFRG -04 Appendix B.2 X-Wing vectors and a CIRCL
 1.6.3 fixture, and verifies the RFC 10073 Appendix E signature.
 [Interoperability fixtures](../crates/crypto/tests/fixtures/hybrid/README.md) · [Suite tests](../crates/crypto/tests/hybrid.rs) · [Protocol tests](../crates/proto/tests/hybrid.rs)
 
+Per-operation cost, from `cargo test --release -p airc-crypto --test
+suite_costs -- --ignored --nocapture` (600-byte message; Apple M1 Pro,
+macOS 27, rustc 1.100.1, release profile; mean of 200 calls, fastest of
+five). Before is master at `b4dbe4c`, after is this change:
+
+| Operation, µs | Classic | Post-quantum | Hybrid |
+|---|---|---|---|
+| Sign, before / after | 14 / 14 | 1,138 / 567 | 3,408 / 938 |
+| `sign_as` (what `Signed::sign` calls), before / after | 14 / 14 | 1,334 / 567 | 4,235 / 938 |
+| Verify | 38 | 141 | 814 |
+| Validate a signing key, before / after | 4 / 4 | 0 / 0 | 65 / 0.5 |
+| Encapsulate / decapsulate | 48 / 47 | 41 / 84 | 87 / 177 |
+
+- Signing keeps the decoded key pair and its encoded public key with the
+  `SecretKey` (`SecretKey::prepared`), as the classic suite keeps its
+  Ed25519 key pair; the decoded form zeroizes on drop. Each hybrid
+  signature decoded the key twice before: once to compare the public key in
+  `sign_as`, once to sign. Decoding expands the ML-DSA seed and multiplies
+  the P-384 base point.
+- Validating a hybrid signing key checks the length of the ML-DSA key and
+  the P-384 point without expanding the ML-DSA matrix: every encoding of the
+  right length decodes.
+- P-384 ECDSA verification (`p384` 0.14) is about 80% of a hybrid
+  verification in a CPU profile; the ML-DSA-65 verification and key decoding
+  are under 20%.
+- Other processes shared the machine for part of the measurements. The
+  sign figures of interleaved runs varied up to twofold; the sync
+  simulation's per-message write time (below) varied under 5%.
+- `Display` of a key or digest writes 64 bytes of hexadecimal per call:
+  1.7 µs for a hybrid key, against 24.5 µs with one formatting call per
+  byte.
+
 ## Transport keys
 
 Iroh uses Ed25519 endpoint IDs and TLS 1.3 for peer QUIC. Its AWS-LC

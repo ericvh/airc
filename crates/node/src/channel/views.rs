@@ -212,12 +212,14 @@ impl Channel {
         id: &MsgId,
         registry: &Registry,
     ) -> Option<Body> {
-        if !self.entries.get(id)?.holds_body()
-            || (self.revisions.holds_retraction_of(id) && self.is_retracted(id, registry))
-        {
+        if self.revisions.holds_retraction_of(id) && self.is_retracted(id, registry) {
             return None;
         }
-        let envelope = &self.entries[id].envelope;
+        let entry = self.entries.get(id)?;
+        if !entry.holds_body() {
+            return None;
+        }
+        let envelope = &entry.envelope;
         let Some(sealed) = envelope.body.sealed() else {
             let takes_part = match &self.direct {
                 Some((a, b)) => reader == a || reader == b,
@@ -622,7 +624,7 @@ impl Channel {
             return None;
         }
         let envelope = self.entries[id].envelope.clone();
-        let (_, kind) = self.principal_for(envelope.clone(), id);
+        let (_, kind) = self.principal_for(&envelope, id);
         let hops = self.visible_hops(reader, &envelope, &body, kind, registry)?;
         Some((body, hops))
     }

@@ -99,7 +99,7 @@ impl Channel {
         let body = self.body_for(reader.identity, id, registry)?;
         if reader.agent {
             let envelope = self.entries[id].envelope.clone();
-            let (_, kind) = self.principal_for(envelope.clone(), id);
+            let (_, kind) = self.principal_for(&envelope, id);
             self.visible_hops(reader, &envelope, &body, kind, registry)?;
         }
         Some(body)
@@ -436,7 +436,7 @@ impl Channel {
                 return None;
             };
             let envelope = self.entries[&id].envelope.clone();
-            let (_, kind) = self.principal_for(envelope.clone(), &id);
+            let (_, kind) = self.principal_for(&envelope, &id);
             self.visible_hops(&reader, &envelope, &body, kind, registry)?;
             match body {
                 Body::Card(card) => Some((card, envelope.timestamp_ms)),
