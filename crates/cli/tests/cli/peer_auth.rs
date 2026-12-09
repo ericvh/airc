@@ -9,20 +9,7 @@ use crate::common::*;
 /// The peer list entry of `endpoint` once it reports a peer authentication
 /// result.
 fn authenticated_as(party: &Party, endpoint: &str, result: &str) -> Value {
-    let list = party.until(&["peer", "list"], |value| {
-        value["peers"].as_array().is_some_and(|peers| {
-            peers
-                .iter()
-                .any(|peer| peer["peer"] == endpoint && peer["peer_auth"] == result)
-        })
-    });
-    list["peers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|peer| peer["peer"] == endpoint)
-        .unwrap()
-        .clone()
+    peer_entry(party, endpoint, |peer| peer["peer_auth"] == result)
 }
 
 #[test]

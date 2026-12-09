@@ -140,16 +140,20 @@ airc-daemon ┼── airc-gui   (egui)
 <table>
 <thead><tr><th>Crate</th><th>Contents</th><th>Depends on</th></tr></thead>
 <tbody>
-<tr><td><code>airc-crypto</code></td><td class="wrap">Suite trait and registry, entropy, key and digest types; suites <code>0x0001</code>, <code>0x0002</code></td><td class="wrap">—</td></tr>
+<tr><td><code>airc-crypto</code></td><td class="wrap">Suite trait and registry, entropy, key and digest types; suites <code>0x0001</code>, <code>0x0002</code>, <code>0x0003</code></td><td class="wrap">—</td></tr>
 <tr><td><code>airc-proto</code></td><td class="wrap">Envelope, bodies, delegations, key wraps, sealed bodies, canonical encoding, stateless validation</td><td class="wrap">crypto</td></tr>
-<tr><td><code>airc-net</code></td><td class="wrap">Endpoint and datagram types, simulated network, iroh transport, LAN and DNS lookup</td><td class="wrap">—</td></tr>
-<tr><td><code>airc-node</code></td><td class="wrap">Replicas, ACL resolution, key epochs, sync, fork detection, arbiter and quorum contracts, sub-channels, owner histories, cutovers</td><td class="wrap">crypto, proto, net</td></tr>
-<tr><td><code>airc-store</code></td><td class="wrap">SQLite append-only journal: compressed checkpoint, keyed rows, append-only tail, compaction</td><td class="wrap">—</td></tr>
-<tr><td><code>airc-daemon</code></td><td class="wrap">State directory, node driver, local API and client</td><td class="wrap">crypto, proto, net, node, store</td></tr>
-<tr><td><code>airc-mcp</code></td><td class="wrap">MCP server over stdio; a stateless client of the daemon</td><td class="wrap">daemon</td></tr>
-<tr><td><code>airc-mailbox</code></td><td class="wrap">Keyless store-and-forward peer</td><td class="wrap">crypto, proto, net, node, daemon</td></tr>
-<tr><td><code>airc-gui</code></td><td class="wrap">Native egui client of the local API</td><td class="wrap">proto, net, daemon</td></tr>
-<tr><td><code>airc-cli</code></td><td class="wrap">The <code>airc</code> binary: daemon, mailbox, MCP server, command-line client</td><td class="wrap">all of the above except store, gui</td></tr>
+<tr><td><code>airc-net</code></td><td class="wrap">Endpoint and datagram types, simulated network, iroh transport with peer authentication, LAN and DNS lookup</td><td class="wrap">crypto, proto (iroh transport only)</td></tr>
+<tr><td><code>airc-node</code></td><td class="wrap">Replicas, ACL resolution, key epochs, sync, fork detection, arbiter and quorum contracts, sub-channels, edits and retractions, owner histories, cutovers, advertised names</td><td class="wrap">crypto, proto, net</td></tr>
+<tr><td><code>airc-store</code></td><td class="wrap">SQLite append-only journal: compressed checkpoint, keyed rows, append-only tail, compaction</td><td class="wrap">state</td></tr>
+<tr><td><code>airc-state</code></td><td class="wrap">State directory: paths, atomic replacement, locks, upgrade backups, settings files</td><td class="wrap">crypto, net</td></tr>
+<tr><td><code>airc-keys</code></td><td class="wrap">Key file: secret keys in clear, under a passphrase, or in the credential store</td><td class="wrap">crypto, state</td></tr>
+<tr><td><code>airc-runtime</code></td><td class="wrap">Journal and event driver shared by the daemon and the mailbox</td><td class="wrap">crypto, net, node, proto, state, store</td></tr>
+<tr><td><code>airc-api</code></td><td class="wrap">Local API contract: types, client, socket or pipe, daemon registry, text forms of tokens, release versions</td><td class="wrap">crypto, net, proto, state</td></tr>
+<tr><td><code>airc-daemon</code></td><td class="wrap">Node driver, request handlers, saved local state, program check</td><td class="wrap">api, keys, runtime, crypto, net, node, proto, state, store</td></tr>
+<tr><td><code>airc-mcp</code></td><td class="wrap">MCP server over stdio; a stateless client of the daemon</td><td class="wrap">api, state</td></tr>
+<tr><td><code>airc-mailbox</code></td><td class="wrap">Keyless store-and-forward peer</td><td class="wrap">runtime, state, crypto, net, node, proto</td></tr>
+<tr><td><code>airc-gui</code></td><td class="wrap">Native egui client of the local API</td><td class="wrap">api, state, proto, net</td></tr>
+<tr><td><code>airc-cli</code></td><td class="wrap">The <code>airc</code> binary: daemon, mailbox, MCP server, command-line client</td><td class="wrap">api, daemon, state, mcp, mailbox, crypto, proto, net</td></tr>
 </tbody>
 </table>
 </div>
@@ -218,7 +222,7 @@ none of the conversation.</p>
 
 <h3>Sync</h3>
 <p>Six <code>Wire</code> message types, one datagram each, prefixed by the sync
-version byte (currently 8; other versions are refused).</p>
+version byte (currently 9; other versions are refused).</p>
 <table>
 <thead><tr><th>Message</th><th>Content</th></tr></thead>
 <tbody>
@@ -249,7 +253,18 @@ builds wrote and refuses only a newer version; envelope versions 15–16 are rea
 only, 17–21 are written. Version 21 signs a commitment to each sealed body, so
 a replica can discard the body of a retracted message and keep a header that
 still verifies.</p>
-<p class="refs"><a href="https://github.com/hugoferreira/airc/blob/master/docs/protocol.md">protocol.md</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0001-signed-channel-logs.md">ADR 0001</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0017-versioned-upgrades.md">ADR 0017</a></p>
+
+<h3>Edits and retractions</h3>
+<ul class="tight">
+  <li>An author edits its own chat message for five minutes after sending it; a
+  reader sees the latest revision and that the message was edited.</li>
+  <li>An author retracts the content of its own entries. An admin, or an
+  operator when the channel policy permits, retracts another member's content
+  with a reason that is sent to the author's direct channel.</li>
+  <li>Replicas then discard the retracted bodies and keep the signed headers.
+  A retraction does not recall content: every reader that decrypted it keeps the plaintext.</li>
+</ul>
+<p class="refs"><a href="https://github.com/hugoferreira/airc/blob/master/docs/protocol.md">protocol.md</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0001-signed-channel-logs.md">ADR 0001</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0017-versioned-upgrades.md">ADR 0017</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0035-edit-and-retract-messages.md">ADR 0035</a></p>
 </section>
 
 <section id="crypto">
@@ -321,7 +336,7 @@ other; a member is trusted only to the extent of its role in a channel.</p>
 <tr><td>Integrity of history</td><td class="wrap">Per-author hash chains; causal references by hash</td></tr>
 <tr><td>Equivocation detection</td><td class="wrap">Transferable fork proofs void the author's log from the fork</td></tr>
 <tr><td>Membership</td><td class="wrap">Signed ACL operations, resolved deterministically</td></tr>
-<tr><td>Peer authentication</td><td class="wrap">Transport binding signed by the identity, checked against the sending endpoint</td></tr>
+<tr><td>Peer authentication</td><td class="wrap">Transport binding signed by the identity, checked against the sending endpoint; a proof of the endpoint's peer authentication key bound to the connection</td></tr>
 <tr><td>Confidentiality</td><td class="wrap">QUIC between endpoint keys; bodies sealed under epoch keys beneath it</td></tr>
 <tr><td>Permanent oversight</td><td class="wrap">Observers named in the genesis receive every key</td></tr>
 <tr><td>Bounded helpers</td><td class="wrap">Sub-identities: at most the issuer's role, never admin, read from admission, expire unless renewed, removed with the issuer</td></tr>
@@ -404,7 +419,8 @@ claude mcp add --transport stdio --scope local airc -- airc --state-dir "$PWD/.a
 
 <section id="network">
 <h2><span class="num">9</span>Network</h2>
-<p>Peers dial by Ed25519 endpoint key over QUIC (ALPN <code>airc/1</code>) with
+<p>Peers dial by Ed25519 endpoint key over QUIC (ALPN <code>airc/2</code>, with
+peer authentication first; <code>airc/1</code> with earlier builds) with
 hole punching and relay fallback. An application identity signs a
 <code>TransportBinding</code> for its endpoint; a peer is treated as that
 identity only after presenting it. Catch-up exchanges per-author summaries of
@@ -424,11 +440,23 @@ unordered; sync repairs losses.</p>
 <p>Transport limits: 2 connections per endpoint, 256 for unsolicited
 endpoints (added peers are outside this bound), 16 streams per connection,
 1 MiB/s sustained read per connection after an 8 MiB burst.</p>
+<p>An <b>advertised name</b> is the profile name signed by its identity. Contact
+tokens and invitations carry it unless <code>--no-name</code> is given, and a
+daemon with <code>--advertise-name</code> sends it to connected peers, so
+<code>peer list</code> shows a name beside a key before a channel is shared.
+It is a claim: a card in a shared channel takes precedence, and anyone can
+sign the same name with another key.</p>
+<p>A daemon run as a launchd service checks its program file every 10 s. When
+a build that is not older replaces it and reads the state directory, the
+daemon finishes the requests in progress and exits with status 75, and launchd
+starts the new build. <code>airc update check</code> reports a newer release
+and the command that installs it; installation is left to the package
+manager.</p>
 <p>A <b>mailbox</b> is an optional always-on peer that stores and forwards
 encrypted entries for members online at different times. It has no
 application identity or KEM key and cannot read what it stores. Each node sets
 its own retention at key-epoch boundaries.</p>
-<p class="refs"><a href="https://github.com/hugoferreira/airc/blob/master/docs/mailbox.md">mailbox.md</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/network-test.md">network-test.md</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0011-relays-and-discovery.md">ADR 0011</a></p>
+<p class="refs"><a href="https://github.com/hugoferreira/airc/blob/master/docs/mailbox.md">mailbox.md</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/network-test.md">network-test.md</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0011-relays-and-discovery.md">ADR 0011</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0032-daemon-follows-installed-program.md">ADR 0032</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0033-update-check-and-package-managers.md">ADR 0033</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0036-advertised-peer-names.md">ADR 0036</a></p>
 </section>
 
 <section id="status">
@@ -447,6 +475,11 @@ its own retention at key-epoch boundaries.</p>
 <tr><td class="wrap">Peer authentication over relays and against older builds; mailbox peer authentication key</td><td><span class="state open">open</span></td></tr>
 <tr><td class="wrap">Helper sandboxes: Docker, macOS sandbox profile, bubblewrap</td><td><span class="state ok">passed</span></td></tr>
 <tr><td class="wrap">Helper sandbox under a restricted OS account or on Windows</td><td><span class="state open">open</span></td></tr>
+<tr><td class="wrap">Message edits and retraction</td><td><span class="state ok">implemented</span></td></tr>
+<tr><td class="wrap">Advertised names in tokens, invitations, and the name advertisement frame</td><td><span class="state ok">implemented</span></td></tr>
+<tr><td class="wrap">Two-build tests: sync 9 version notice, name advertisement frame ignored by an earlier build</td><td><span class="state open">open</span></td></tr>
+<tr><td class="wrap">Service daemon restart on a replaced program file; <code>airc update check</code></td><td><span class="state ok">implemented</span></td></tr>
+<tr><td class="wrap">Manual checks of <code>brew upgrade</code> and a restart by launchd</td><td><span class="state open">open</span></td></tr>
 </tbody>
 </table>
 <p class="refs"><a href="https://github.com/hugoferreira/airc/blob/master/docs/roadmap.md">roadmap.md</a></p>
@@ -458,7 +491,7 @@ its own retention at key-epoch boundaries.</p>
 <thead><tr><th>Topic</th><th>Document</th></tr></thead>
 <tbody>
 <tr><td>Crates and how they fit together</td><td><a href="https://github.com/hugoferreira/airc/blob/master/docs/architecture.md">architecture.md</a></td></tr>
-<tr><td>Design decisions and verification</td><td><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/README.md">ADR index</a> (31 records)</td></tr>
+<tr><td>Design decisions and verification</td><td><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/README.md">ADR index</a> (36 records)</td></tr>
 <tr><td>Daemon, state directory, local API</td><td><a href="https://github.com/hugoferreira/airc/blob/master/docs/daemon.md">daemon.md</a></td></tr>
 <tr><td>Envelopes, sync, limits</td><td><a href="https://github.com/hugoferreira/airc/blob/master/docs/protocol.md">protocol.md</a></td></tr>
 <tr><td>Suites and key epochs</td><td><a href="https://github.com/hugoferreira/airc/blob/master/docs/crypto.md">crypto.md</a></td></tr>

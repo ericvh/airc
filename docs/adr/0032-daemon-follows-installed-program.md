@@ -2,14 +2,15 @@
 
 ## Status
 
-Proposed. Implemented in the daemon, the local API, the command line, and
-the desktop client: the program check, the restart of a service daemon with
-status 75, `restart_needed` in `daemon status`, and the desktop client's
-copy of its bundled command at launch, which also shows `restart_needed`
-in its [daemon window](../gui.md#daemon-window). The desktop client now
-copies the command at launch as well as before a start or restart, and in
-both cases only when the bundled build is not older than the installed
-one. The manual checks with Homebrew have not been run.
+Accepted on 2026-12-09. Implemented in the daemon, the local API, the
+command line, and the desktop client: the program check, the restart of a
+service daemon with status 75, `restart_needed` in `daemon status`, and the
+desktop client's copy of its bundled command at launch and before a start
+or restart, in both cases only when the bundled build is not older than
+the installed one. The desktop client shows `restart_needed` in its
+[daemon window](../gui.md#daemon-window). The manual checks with Homebrew
+and a restart by launchd itself have not been run; see
+[Verification](#verification).
 
 ## Context
 

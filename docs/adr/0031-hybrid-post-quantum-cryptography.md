@@ -37,7 +37,7 @@ classical negotiation in compatibility mode and label those connections
 accordingly. `--require-hybrid` admits a peer after its QUIC handshake only if the
 negotiated key exchange group is `X25519MLKEM768`. The check covers both dialing and
 accepting endpoints before AiRC opens or reads protocol streams, including
-mailbox connections. The provider retains classical groups for iroh's relay
+mailbox connections. The provider retains classical key exchange groups for iroh's relay
 HTTPS and DNS clients. This phase can ship independently of channel
 migration. Iroh continues to authenticate endpoint keys with Ed25519. [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html#section-4) · [AiRC transport](../architecture.md#iroh-transport)
 
@@ -62,8 +62,8 @@ hybrid suite with its own signing domain. An endpoint key and a replayable
 
 Trust anchored in an owner key history is not implemented: owner key
 histories carry no peer authentication key. `--require-peer-auth` implies `--require-hybrid`.
-Invitation tokens are version 2 and carry the inviter's key; earlier builds
-refuse them. An inviter in required mode admits an invitee only if it pinned
+Invitation tokens of versions 2 and 3 carry the inviter's key; earlier
+builds refuse them. An inviter in required mode admits an invitee only if it pinned
 the invitee's key itself. The mailbox has no persistent peer authentication
 key, so a node in required mode cannot pin it.
 [TLS 1.3 channel binding](https://www.rfc-editor.org/rfc/rfc9266.html#section-2) · [Exporters](https://www.rfc-editor.org/rfc/rfc8446.html#section-7.5) · [Current identity binding](../../crates/proto/src/binding.rs)

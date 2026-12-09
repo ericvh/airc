@@ -19,6 +19,12 @@ confirms, changes, or withdraws a finding below, is in
 rows below already reflect it. Defects here are numbered R1 to R5, apart
 from the library review's D1 to D4.
 
+2026-12-09, after the review: the `hybrid-preview` feature no longer exists
+(suite `0x0003` is in the default registry), and `airc-net` depends on
+`airc-crypto` and `airc-proto` with its `iroh` feature, for peer
+authentication. Current crate boundaries are in
+[architecture.md](architecture.md#crates).
+
 ## Implementation
 
 Implemented on 2026-12-09, after the library review was committed. The

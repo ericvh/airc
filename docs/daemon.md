@@ -28,6 +28,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
 | `owner-contacts.yaml` | Optional owner pins and endpoint pairings, format version 2 |
+| `daemon.yaml`, `gui.yaml` | Optional [daemon settings](#settings), format version 2, and [desktop settings](gui.md#versions-of-guiyaml), format version 8. In the settings directory, which on Linux is apart from the state directory |
 | `history/` | The [history archives](succession.md#history-archive) this daemon imported, each as imported (format version 1), named by its hash. The daemon imports each again on start, after replaying the journal; one that no longer imports is reported in the diagnostics and left in place. Mode 0600 |
 | `daemon.sock` | Unix socket for the local API while the daemon runs |
 | `daemon.pipe` | Windows named-pipe locator while the daemon runs |
@@ -55,7 +56,8 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   detachable, and records moderation notices that wait for their direct
   channel, which replica checkpoint version 10 keeps. Its upgrade changes
   no stored entry and rewrites no body; a version 9 checkpoint restores
-  with no waiting notice. Offline authority checks can read owner history from journals 21
+  with no waiting notice. Checks of owner evidence on a stopped daemon's state directory, such as
+  migration votes, can read owner history from journals 21
   through 23 before startup upgrades them.
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
 - An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.
@@ -294,7 +296,7 @@ account-private state directory.
 
 `daemon run`, `service start`, `service run`, and `mailbox run` accept
 `--require-hybrid`, which admits only peer connections that negotiated
-`X25519MLKEM768`. Group negotiation and `key_exchange` in `airc peer list`
+`X25519MLKEM768`. Key exchange group negotiation and `key_exchange` in `airc peer list`
 are described in [Transport keys](crypto.md#transport-keys).
 
 ### Peer authentication
@@ -347,7 +349,7 @@ airc peer auth rotate                # replace this daemon's key
 - For a peer added by address, the daemon keeps in `state.json` when it was first added (`added_ms`) and when a connection was last seen open (`connected_ms`). It writes `connected_ms` at most once a minute and at shutdown. Adding the same address again keeps `added_ms`.
 - `failing_since_ms` and `failure` (the transport's reason) describe the current run of failed attempts. They are kept in memory only, so a restart begins a new run, and a connection or adding the address again clears them. Adding the address again is how a client retries an unreachable peer.
 - A daemon of an earlier version reports no `state`; a client then has only `connected`.
-Set `AIRC_LOG=debug` at startup to see the peer and negotiated group when
+Set `AIRC_LOG=debug` at startup to see the peer and negotiated key exchange group when
 required mode rejects a connection.
 [Transport keys](crypto.md#transport-keys)
 
@@ -523,7 +525,7 @@ shapes used by JSON clients.
 | `init [--suite SUITE] [--protect\|--credential-store]` | Create the state directory and keys |
 | `claude init` | Install the project's `airc-cooperate` skill with its selected state directory |
 | `codex init` | Install the skill and register airc MCP with the same state directory |
-| `identity show` | Print identity, owner, and contact; needs no daemon |
+| `identity show [--no-name]` | Print identity, owner, and contact; needs no daemon. `--no-name` prints a contact token without the [advertised name](#advertised-names) |
 | `identity delegate CONTACT`, `identity adopt DELEGATION` | Issue and adopt a delegation |
 | `identity protect`, `identity unprotect` | Encrypt the stored keys under a passphrase, or stop doing so |
 | `identity store` | Move the private keys to the system credential store |
@@ -541,7 +543,7 @@ shapes used by JSON clients.
 | `peer discover ADDR` | Request direct address hints from a bootstrap endpoint |
 | `peer lookup ENDPOINT` | Look up an endpoint through the configured address services |
 | `channel create NAME [--observer CONTACT]… [--max-hops N] [--sub-ttl SECONDS] [--max-subs N]` | Create a group with optional permanent observers and sub-identity limits |
-| `channel invite CHANNEL [--role reader\|writer] [--history new\|full] [--ttl SECONDS] [--uses N]` | Issue an invitation |
+| `channel invite CHANNEL [--role reader\|writer] [--history new\|full] [--ttl SECONDS] [--uses N] [--no-name]` | Issue an invitation; `--no-name` leaves out the [advertised name](#advertised-names) |
 | `channel join CHANNEL\|INVITE` | Track a channel; with an invitation, also ask to be admitted. A direct channel this identity is no party to, such as the source of a migration that seats it, starts with the first key operation a peer serves |
 | `channel list`, `channel members CHANNEL` | Inspect |
 | `channel direct IDENTITY` | Open the direct channel with a member of a channel you are in |
@@ -549,6 +551,7 @@ shapes used by JSON clients.
 | `channel demote CHANNEL IDENTITY --role ROLE --previous ROLE` | Lower a member's role in place and cap helper roles at the new role |
 | `channel revoke CHANNEL IDENTITY`, `channel leave CHANNEL` | Remove a member; leave |
 | `channel request-keys CHANNEL` | Ask the operators and admins to deliver the channel keys again |
+| `channel forge CHANNEL [--sub SUBCHANNEL] (--github REPO \| --gitlab REPO [--url URL] \| --clear)` | As an admin, set or clear the forge whose references the channel's messages link. See [forge.md](forge.md) |
 | `channel migrate --certificate FILE --history FILE --roster FILE [--bootstrap FILE]` | Apply a certified cutover: close the source and name its successor. See [Succession](succession.md) |
 | `channel history export CHANNEL --to FILE [--recipient CONTACT]` | Write a [history archive](succession.md#history-archive) of the channel keys this identity holds, sealed to the recipient, by default to the successor seat of this identity's owner. An existing file is not replaced |
 | `channel history import --from FILE` | Import a history archive sealed to this identity: store its entries and install each key that opens one. The daemon keeps the archive and imports it again on start |
@@ -888,7 +891,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 |---|---|---|
 | `invalid_argument` | A token, key, or text is malformed or over a limit | No |
 | `peer_sharing_disabled` | The bootstrap endpoint has sharing disabled | No |
-| `peer_hybrid_required` | The bootstrap peer negotiated a group other than the required `X25519MLKEM768` or the group was unavailable | No |
+| `peer_hybrid_required` | The bootstrap peer negotiated a key exchange group other than the required `X25519MLKEM768`, or none was available | No |
 | `peer_auth_absent` | Peer authentication is required and the bootstrap peer negotiated `airc/1` | No |
 | `peer_auth_unpinned` | Peer authentication is required and no pin names the bootstrap peer's key | No |
 | `peer_auth_failed` | Peer authentication is required and the bootstrap peer's proof failed or did not arrive within 10 s | No |

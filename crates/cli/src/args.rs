@@ -248,7 +248,7 @@ pub(crate) enum Command {
     /// --json, --plain, and --quiet have no effect.
     Mcp {
         /// Connect each tool call to this local helper identity. Run this
-        /// command from the trusted launcher, and give the worker only the
+        /// command from the trusted launcher, and give the helper process only the
         /// MCP pipes. Do not use --as with this option.
         #[arg(long, value_name = "IDENTITY")]
         helper: Option<String>,

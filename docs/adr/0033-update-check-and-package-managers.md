@@ -2,9 +2,11 @@
 
 ## Status
 
-Proposed. The update check, `airc update check`, and the desktop client's
-part (the question, the `gui.yaml` setting, the daily check, and the
-notice in the daemon window) are implemented.
+Accepted on 2026-12-09. The update check, `airc update check`, and the
+desktop client's part (the question, the `gui.yaml` setting, the daily
+check, and the notice in the daemon window) are implemented. The desktop
+client's check against GitHub, the notice for a cask install, and checks
+on Linux and Windows have not been run; see [Verification](#verification).
 
 ## Context
 

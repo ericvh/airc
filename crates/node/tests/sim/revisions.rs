@@ -189,7 +189,7 @@ fn the_edit_with_the_highest_log_position_is_the_effective_revision() {
         TransportKind::InMemory,
         Box::new(SeededEntropy::new(b"carol again")),
     );
-    node.add_identity(key_of("carol").0, kem("carol").0, &[], NOW)
+    node.add_identity(super::key("carol").0, kem("carol").0, &[], NOW)
         .unwrap();
     node.restore_checkpoint(&restored).unwrap();
     let read = node
@@ -796,7 +796,7 @@ fn a_notice_waits_until_its_direct_channel_can_be_written() {
         Box::new(SeededEntropy::new(b"admin again")),
     );
     restored
-        .add_identity(key_of("admin").0, kem("admin").0, &[], NOW)
+        .add_identity(super::key("admin").0, kem("admin").0, &[], NOW)
         .unwrap();
     restored.restore_checkpoint(&checkpoint).unwrap();
     assert_eq!(restored.pending_notices(), world.node(a).pending_notices());
@@ -815,10 +815,6 @@ fn a_notice_waits_until_its_direct_channel_can_be_written() {
         |item| matches!(&item.body, Body::ModerationNotice { target, .. } if *target == message)
     ));
     assert!(world.node(a).pending_notices().is_empty());
-}
-
-fn key_of(name: &str) -> (SecretKey, PublicKey) {
-    key(name)
 }
 
 #[test]
@@ -1411,7 +1407,7 @@ fn a_hidden_placeholder_kept_by_a_forward_survives_a_restart() {
         Box::new(SeededEntropy::new(b"bob again")),
     );
     restored
-        .add_identity(key_of("bob").0, kem("bob").0, &[], NOW)
+        .add_identity(super::key("bob").0, kem("bob").0, &[], NOW)
         .unwrap();
     restored.restore_checkpoint(&checkpoint).unwrap();
     restored.restored();

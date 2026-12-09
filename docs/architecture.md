@@ -59,13 +59,14 @@ Dependencies between workspace crates, from each crate's `Cargo.toml`:
 
 | Crate | Depends on |
 |---|---|
-| `airc-crypto`, `airc-net` | No workspace crate |
+| `airc-crypto` | No workspace crate |
 | `airc-proto` | `airc-crypto` |
+| `airc-net` | No workspace crate; `airc-crypto` and `airc-proto` with the `iroh` feature, for peer authentication |
 | `airc-state` | `airc-crypto`, `airc-net` |
 | `airc-store` | `airc-state` |
 | `airc-node` | `airc-crypto`, `airc-proto`, `airc-net` |
 | `airc-keys` | `airc-crypto`, `airc-state` |
-| `airc-runtime` | `airc-net`, `airc-node`, `airc-proto`, `airc-state`, `airc-store` |
+| `airc-runtime` | `airc-crypto`, `airc-net`, `airc-node`, `airc-proto`, `airc-state`, `airc-store` |
 | `airc-api` | `airc-crypto`, `airc-net`, `airc-proto`, `airc-state` |
 | `airc-daemon` | `airc-api`, `airc-keys`, `airc-runtime`, `airc-crypto`, `airc-net` (iroh), `airc-node`, `airc-proto`, `airc-state`, `airc-store` |
 | `airc-mcp` | `airc-api`, `airc-state` |
@@ -113,7 +114,7 @@ The [MCP tool catalogue](../crates/mcp/src/catalog.rs) maps tool names to daemon
 | Per-owner and per-channel quotas for incoming envelopes | [node/quota.rs](../crates/node/src/node/quota.rs) |
 | Member admission, revocation, and leaving a channel | [node/membership.rs](../crates/node/src/node/membership.rs) |
 | Sub-identities | [node/subs.rs](../crates/node/src/node/subs.rs) |
-| Consensual group seat rotation | [node/rotation.rs](../crates/node/src/node/rotation.rs) |
+| Consensual seat rotation | [node/rotation.rs](../crates/node/src/node/rotation.rs) |
 | ACL resolution and content or control key epochs, key requests, and key entitlement | [acl.rs](../crates/node/src/acl.rs), [acl/ancestry.rs](../crates/node/src/acl/ancestry.rs), [node/epochs.rs](../crates/node/src/node/epochs.rs), and [channel/epochs.rs](../crates/node/src/channel/epochs.rs) |
 | Sync, history requests, and replication by author log | [node/sync.rs](../crates/node/src/node/sync.rs), [node/history.rs](../crates/node/src/node/history.rs), and [channel/replication.rs](../crates/node/src/channel/replication.rs) |
 | Peer release advertisements and version mismatches | [node/versions.rs](../crates/node/src/node/versions.rs) |
@@ -154,7 +155,7 @@ The [MCP tool catalogue](../crates/mcp/src/catalog.rs) maps tool names to daemon
 `airc_net::iroh::Transport` moves the node's datagrams between endpoints.
 
 - **Endpoint**: an Ed25519 key, generated or supplied. Its public key is the `PeerId`. Keeping the key keeps the ID across restarts.
-- **Connections**: QUIC with ALPN `airc/1`, one per pair of endpoints in normal operation. The sender of a received datagram is the endpoint key the connection authenticated. TLS prefers `X25519MLKEM768`, and required mode checks the negotiated group before opening or reading application streams. [Transport keys](crypto.md#transport-keys)
+- **Connections**: QUIC, one per pair of endpoints in normal operation. A dialer offers ALPN `airc/2` and `airc/1`; on `airc/2` each end first proves possession of its peer authentication key, bound to the connection's TLS exporter. Earlier builds offer only `airc/1`, which carries no proof. [Peer authentication](protocol.md#peer-authentication) The sender of a received datagram is the endpoint key the connection authenticated. TLS prefers `X25519MLKEM768`, and required mode checks the negotiated key exchange group before opening or reading application streams. [Transport keys](crypto.md#transport-keys)
 - **Datagrams**: one unidirectional stream each, at most 2 MiB. Delivery is at most once and unordered. A datagram in transit when a connection fails is lost, and the sync exchange repairs it. Sending retries once on a new connection.
 - **Relays** (`Relays`): the iroh project's public relays, a custom list of URLs, or none. With `direct` off, all traffic goes through relays.
 - **Addresses**: a `PeerAddr` holds an endpoint's ID, relay URLs, and socket addresses. A peer is reachable by an address given to `add_peer`, or by answering on a connection it opened. A daemon that opts into peer sharing serves direct addresses of explicitly added peers through a versioned QUIC request. The caller chooses which suggested addresses to add.
@@ -197,6 +198,10 @@ actions produced by that frame before updating its watches.
 | `@mention` matching for the composer and message text | [mention.rs](../crates/gui/src/mention.rs) |
 | Search window | [finder.rs](../crates/gui/src/finder.rs) |
 | Daemon window: attached daemon, service, peers, network settings, setup | [service.rs](../crates/gui/src/service.rs) |
+| Installing the bundled command and running the CLI from the daemon window | [service/command.rs](../crates/gui/src/service/command.rs) |
+| Update check: the question, the daily check, and the notice | [update_check.rs](../crates/gui/src/update_check.rs) |
+| A source channel and its successor shown as one conversation | [succession.rs](../crates/gui/src/succession.rs) |
+| Edit, retraction, and revision dialogs | [dialog/revisions.rs](../crates/gui/src/dialog/revisions.rs) |
 
 The conversation timeline and thread pane share a message row renderer. One
 ordered control list determines the toolbar's geometry, keyboard focus, and

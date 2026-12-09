@@ -4,24 +4,9 @@
 use std::fs;
 
 use airc_api::text;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::common::*;
-
-/// The peer list entry of `endpoint` once `done` accepts it.
-fn peer_entry(party: &Party, endpoint: &str, done: impl Fn(&Value) -> bool) -> Value {
-    let list = party.until(&["peer", "list"], |value| {
-        value["peers"].as_array().is_some_and(|peers| {
-            peers
-                .iter()
-                .any(|peer| peer["peer"] == endpoint && done(peer))
-        })
-    });
-    items(&list, "peers")
-        .into_iter()
-        .find(|peer| peer["peer"] == endpoint)
-        .unwrap()
-}
 
 fn set_name(party: &Party, name: &str) {
     party.json(&["profile", "set", "--name", name]);

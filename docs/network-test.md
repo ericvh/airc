@@ -34,14 +34,14 @@ position on each response and waits for the exact chat message.
    stays online briefly after the connection closes so a reconnect can
    deliver the confirmation. The two results together verify the exchange.
    The peer report lists each abbreviated endpoint ID, its connection
-   flag, and the negotiated TLS group when available, for example
+   flag, and the negotiated key exchange group when available, for example
    `[('abcd1234', True, 'X25519MLKEM768')]`.
 5. Repeat with `--relay-only` on both sides to force the relay path, and with `--relay URL` to use a relay of your own.
 
 A direct path and a relayed path are not told apart in the output; `--relay-only` is how the relayed path is tested in isolation.
 
 To verify hybrid-only operation, add `--require-hybrid` on both ends.
-Check that the reported peer group is `X25519MLKEM768`. Run with direct
+Check that the reported key exchange group is `X25519MLKEM768`. Run with direct
 paths disabled to check end-to-end peer QUIC over a relay.
 [Transport keys](crypto.md#transport-keys)
 

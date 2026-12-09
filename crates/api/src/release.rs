@@ -5,9 +5,24 @@
 //! `0.1.0+g0123456789ab.dirty`. Build metadata does not count in the order.
 
 use std::cmp::Ordering;
+use std::time::Duration;
 
 /// The release list of the project on GitHub.
 pub const RELEASES: &str = "https://github.com/hugoferreira/airc/releases";
+
+/// Longest run of `airc --version` when a program file is checked: by the
+/// daemon's program check and by the desktop client before it installs its
+/// bundled command.
+pub const VERSION_LIMIT: Duration = Duration::from_secs(10);
+
+/// The version in what `airc --version` printed on standard output,
+/// `airc VERSION`. `None` when it names no version.
+#[must_use]
+pub fn reported_version(stdout: &str) -> Option<&str> {
+    let version = stdout.trim().strip_prefix("airc ")?.trim();
+    semver::Version::parse(version).ok()?;
+    Some(version)
+}
 
 /// The order of two versions by Semantic Versioning precedence. `None`
 /// when either is not a version.
@@ -74,6 +89,19 @@ mod tests {
         assert_eq!(compare("0.10.0", "0.9.0"), Some(Ordering::Greater));
         assert_eq!(compare("airc", "0.1.0"), None);
         assert_eq!(compare("0.1", "0.1.0"), None);
+    }
+
+    #[test]
+    fn version_output_names_a_version() {
+        assert_eq!(reported_version("airc 0.2.0+g0123\n"), Some("0.2.0+g0123"));
+        assert_eq!(
+            reported_version("  airc  1.0.0-rc.1 \n"),
+            Some("1.0.0-rc.1")
+        );
+        assert_eq!(reported_version("airc\n"), None);
+        assert_eq!(reported_version("airc \n"), None);
+        assert_eq!(reported_version("other 0.3.0\n"), None);
+        assert_eq!(reported_version("airc next\n"), None);
     }
 
     #[test]

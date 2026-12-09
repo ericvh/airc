@@ -56,7 +56,7 @@ pub const MAX_MIGRATION_ACL_HEADS: usize = 256;
 /// Maximum length of a digest that names a record or channel in another
 /// suite: a cutover, an owner record, or a successor link.
 pub const MAX_DIGEST_BYTES: usize = 64;
-/// Maximum byte length of a detached cutover certificate.
+/// Maximum byte length of a detached migration certificate.
 pub const MAX_MIGRATION_CERTIFICATE_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum byte length of detached evidence for a first migration policy.
 pub const MAX_MIGRATION_BOOTSTRAP_BYTES: usize = 2 * 1024 * 1024;

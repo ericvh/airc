@@ -87,7 +87,7 @@ pub enum Error {
     /// The peer could not be reached.
     #[error("connect: {0}")]
     Connect(String),
-    /// The peer QUIC handshake did not establish the required hybrid group.
+    /// The peer QUIC handshake did not establish the required hybrid key exchange group.
     #[error("peer QUIC requires X25519MLKEM768")]
     HybridRequired,
     /// Peer authentication is required and the connection negotiated

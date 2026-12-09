@@ -52,8 +52,10 @@ struct NameStatement<'a> {
 
 impl SignedName {
     /// Checks a name as a card's display name is checked, at most
-    /// [`crate::limits::MAX_NAME_BYTES`] bytes and not empty, and refuses
-    /// characters for which [`crate::text::acts`] is true.
+    /// [`crate::limits::MAX_NAME_BYTES`] bytes and not empty, and also
+    /// refuses characters for which [`crate::text::acts`] is true, which a
+    /// card accepts. A card whose display name fails this check is not
+    /// advertised.
     pub fn check_name(name: &str) -> Result<()> {
         check_name("name", "name is empty", name)?;
         if name.chars().any(crate::text::acts) {

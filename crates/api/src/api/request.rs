@@ -137,7 +137,7 @@ pub enum Request {
     /// part is the hexadecimal encoding of its detached format. Result:
     /// [`Channel`], the source.
     ChannelMigrate {
-        /// Cutover certificate.
+        /// Migration certificate.
         certificate: String,
         /// History evidence of the certified boundary.
         history: String,

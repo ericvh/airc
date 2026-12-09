@@ -1,4 +1,4 @@
-//! Blocking connections to a daemon: the local endpoint of a state
+//! Blocking connections to a daemon: the local socket or pipe of a state
 //! directory, or one pinned to an expected primary identity, and a
 //! connection kept between requests that reopens after a transport
 //! failure.

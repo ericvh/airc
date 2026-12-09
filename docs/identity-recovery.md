@@ -7,7 +7,7 @@ through the daemon API, the command line, and MCP: see
 [Commands and client surfaces](#commands-and-client-surfaces). The node
 persists pinned histories and enforces retirement on peer bindings and
 fresh delegation checks. Paired daemon endpoints exchange owner histories.
-Nodes verify detached cutover certificates against a durably pinned
+Nodes verify detached migration certificates against a durably pinned
 migration policy, and check the certified source history and successor
 roster against their replica. The offline signer records one proposal per
 voter and source channel. Nodes apply certified cutovers, pass their
@@ -161,7 +161,7 @@ A migration policy is fixed for its source channel. It pins a voting key
 for each owner and fixes the quorum before proposals are considered. A
 proposal's ACL frontier supplies evidence about history and roster changes.
 Electorate membership comes from an independently authenticated policy
-pin. The offline authority takes an expected policy ID authenticated by a
+pin. The migration authority takes an expected policy ID authenticated by a
 trusted caller and persists the matching policy. A new pin requires
 voting keys that the replica has no retirement or dispute evidence for.
 The pin is immutable once installed.
@@ -203,22 +203,22 @@ A policy counts distinct owners and distinct voting keys. For `n` owners
 and a bound of `f` dishonest or compromised voting authorities, the threshold
 `q` must satisfy `2q > n + f`. Direct channels require two owners and both
 votes. The node reserves each owner to one proposal ID per source
-channel. The offline authority holds the daemon directory lock from
+channel. The migration authority holds the daemon directory lock from
 replay through signing. It commits the vote lock to the journal before
 returning a signature. An identical attempt is retryable. The checkpoint
 preserves committed pins and locks, and pending decisions block a
 checkpoint until the journal confirms them.
 
 Fresh votes require a pinned authority that the node's owner histories
-allow to sign. The offline authority also imports configured owner
+allow to sign. The migration authority also imports configured owner
 proofs before signing. Already issued certificates verify against the
 original pinned electorate. Each voting authority needs one current
 lock store. Restoring an older backup or copying the authority key to
 a separate writer bypasses that store's earlier approvals and votes.
 
 A replica can verify a candidate's source history and successor roster
-before a caller asks the offline authority to vote, and can verify both
-together with a signed certificate. The offline authority holds no
+before a caller asks the migration authority to vote, and can verify both
+together with a signed certificate. The migration authority holds no
 channel replica: it relies on a trusted caller to run those checks.
 Application and activation are described in [succession.md](succession.md).
 An unavailable quorum stalls the cutover.
@@ -274,7 +274,7 @@ electorate suites are supported. [Certificate codec and verifier](../crates/prot
 
 AiRC pins a suite at channel creation, and sealed entries authenticate their
 original channel and epoch. For a suite change, prepare a successor channel
-with a new ID and bind both IDs in the detached cutover certificate. Keep the
+with a new ID and bind both IDs in the detached migration certificate. Keep the
 old channel ID and original records. Clients can display the two channels as
 one conversation, with a visible migration boundary and new sends routed to
 the successor. A successor admits fresh delegations under its roster; the
@@ -442,7 +442,7 @@ bootstrap approval, by the daemon that holds the source replica.
   refuses a policy the bootstrap rules would refuse.
 - `approve` derives the anchors from the replica, commits the source's
   bootstrap lock to the journal, and only then signs: the lock covers every
-  approval of that state directory, as for an offline authority. Approving
+  approval of that state directory, as for a migration authority. Approving
   the same policy again returns the same approvals.
 - `pin` verifies the bootstrap against the original anchors of this replica
   and journals the policy pin. A replica that has since learned an owner key
@@ -534,11 +534,12 @@ bounded before decoding; a newer version is refused.
 
 ## Suite selection and compatibility
 
-The shipped suites and the proposed hybrid successor suite are listed in
-[Cryptography](crypto.md#suites) and [Planned hybrid channel suite](crypto.md#planned-hybrid-channel-suite).
+The suites, including the hybrid suite `0x0003` that migration moves
+channels to, are listed in [Cryptography](crypto.md#suites) and
+[Hybrid suite](crypto.md#hybrid-suite).
 Peer transport negotiates its key exchange independently of channel succession.
 
-The cutover certificate pins the exact successor suite. Each predecessor
+The migration certificate pins the exact successor suite. Each predecessor
 entry keeps its original suite for verification and decryption. A peer
 that can authenticate the cutover but lacks the successor suite reports an
 [unsupported successor suite](protocol.md#unsupported-successor-suites) and

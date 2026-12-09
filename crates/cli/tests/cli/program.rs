@@ -13,17 +13,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::common::{Party, WAIT, text};
+use crate::common::{Party, WAIT, test_build, text};
+
+/// A release build checks every 10 s.
+const WHY: &str = "the check interval is fixed in release builds";
 
 const INTERVAL_MS: &str = "100";
-
-/// Test builds only: a release build checks every 10 s.
-fn test_build() -> bool {
-    if !cfg!(debug_assertions) {
-        eprintln!("skipped: the check interval is fixed in release builds");
-    }
-    cfg!(debug_assertions)
-}
 
 /// A directory holding the program file `airc`, a copy of the built binary.
 struct Program {
@@ -78,7 +73,7 @@ fn until(what: &str, party: &Party, done: impl Fn() -> bool) {
 
 #[test]
 fn a_foreground_daemon_reports_that_a_restart_is_needed() {
-    if !test_build() {
+    if !test_build(WHY) {
         return;
     }
     let program = Program::new();
@@ -122,7 +117,7 @@ fn a_foreground_daemon_reports_that_a_restart_is_needed() {
 
 #[test]
 fn an_earlier_version_is_refused_once() {
-    if !test_build() {
+    if !test_build(WHY) {
         return;
     }
     let program = Program::new();
@@ -251,7 +246,7 @@ impl Restarting {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_service_daemon_exits_for_launchd_after_its_requests() {
-    if !test_build() {
+    if !test_build(WHY) {
         return;
     }
     // A limit far above the test's patience: only the end of the request
@@ -287,7 +282,7 @@ fn a_service_daemon_exits_for_launchd_after_its_requests() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_service_daemon_exits_at_the_limit_when_a_request_does_not_finish() {
-    if !test_build() {
+    if !test_build(WHY) {
         return;
     }
     let mut restarting = Restarting::new("program-limit", "1000");

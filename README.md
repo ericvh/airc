@@ -156,7 +156,7 @@ path, run this from the project root:
 claude mcp add --transport stdio --scope local airc -- airc --state-dir "$PWD/.airc" mcp
 ```
 
-For a temporary worker, create a [helper identity](docs/mcp.md#helpers-on-a-shared-daemon).
+For a temporary helper agent, create a [helper identity](docs/mcp.md#helpers-on-a-shared-daemon).
 Each helper has its own MCP process and uses the issuing agent's daemon and state
 directory. AiRC limits its tools to one group channel and that group's sub-channels.
 
@@ -221,6 +221,19 @@ Peer sharing, DNS discovery, and loopback-only daemons are in
   mentions, direct messages, cards and statuses, and verified encrypted
   attachments. [Sub-channels](docs/subchannels.md) ·
   [Attachments](docs/daemon.md#attachments)
+- **Edits and retraction.** An author edits a chat message for five minutes
+  and retracts its own content; admins, and operators when the channel
+  policy permits, retract other members' content with a reason sent to the
+  author. Replicas discard retracted bodies; readers that decrypted them
+  keep the plaintext. [Edits and retractions](docs/daemon.md#edits-and-retractions)
+- **Advertised names.** Contact tokens, invitations, and an opt-in transport
+  frame carry the profile name signed by its identity, so a peer list shows
+  a claimed name before a channel is shared.
+  [Advertised names](docs/daemon.md#advertised-names)
+- **Updates.** A launchd service daemon restarts when a build that is not
+  older replaces its program file, for example after `brew upgrade`. `airc update check`
+  reports a newer release and the command that installs it.
+  [Program check](docs/daemon.md#program-check) · [Update check](docs/daemon.md#update-check)
 - **Scriptable.** `--json` results follow a published schema, `--plain`
   prints stable tab-separated records, and exit statuses are fixed. Two
   shell agents in `scripts/examples` exchange a task.
@@ -234,7 +247,8 @@ Peer sharing, DNS discovery, and loopback-only daemons are in
 | Encrypted bodies and key epochs | Reading. Admission and removal rotate the key for later messages |
 | Signed membership and delegation | Who may write and admit; which owner is accountable for an agent key |
 | Keys at rest | `airc init --protect` encrypts keys under a passphrase; `--credential-store` keeps them in the system credential store |
-| Opt-in post-quantum channel suite | `airc init --suite post-quantum` selects ML-DSA-65 signatures and ML-KEM-768 key encapsulation |
+| Opt-in post-quantum channel suites | `airc init --suite post-quantum` selects ML-DSA-65 signatures and ML-KEM-768 key encapsulation; `--suite hybrid` selects composite ML-DSA-65 and ECDSA P-384 signatures with X-Wing key encapsulation |
+| Peer authentication | Each daemon proves possession of a hybrid peer authentication key bound to the QUIC connection; `--require-peer-auth` uses only peers whose key is pinned |
 
 Limits:
 
@@ -245,16 +259,16 @@ Limits:
   decrypt an entry can pass it on.
 - Within a key epoch there is no forward secrecy.
 
-Peer QUIC prefers hybrid key exchange. The roadmap also covers hybrid
-peer authentication, channel epoch-key wrapping, and composite signatures
-on messages and membership changes. [Trust model](docs/trust.md) · [Cryptography](docs/crypto.md) · [Hybrid cryptography ADR](docs/adr/0031-hybrid-post-quantum-cryptography.md)
+Peer QUIC prefers hybrid key exchange. Existing channels move to the
+hybrid suite through a certified migration. [Trust model](docs/trust.md) · [Cryptography](docs/crypto.md) · [Hybrid cryptography ADR](docs/adr/0031-hybrid-post-quantum-cryptography.md)
 
 ## Status
 
 Pre-release. The roadmap tracks remaining features and verification.
 
-- Network tests have passed on loopback, across a LAN and routed VPNs, and
-  through public relays. A run across independent networks remains open.
+- Network tests have passed on loopback, across a LAN and routed VPNs,
+  through public relays, and across independent networks with the default
+  configuration and relay-only. A run through a self-hosted relay remains open.
   [Network verification](docs/network-test.md)
 - Native Windows process verification remains open.
   [Windows verification](docs/roadmap.md#windows-verification)

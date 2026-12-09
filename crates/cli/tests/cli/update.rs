@@ -8,7 +8,10 @@ use std::process::{Command, Output};
 use airc_proto::BUILD_VERSION;
 use serde_json::{Value, json};
 
-use crate::common::{command_output, parse_answer};
+use crate::common::{command_output, parse_answer, test_build};
+
+/// A release build ignores `AIRC_TEST_UPDATE_URL`.
+const WHY: &str = "the update address is fixed in release builds";
 
 /// A server on the loopback interface that gives `answer` to every
 /// request. Returns the address to request.
@@ -45,19 +48,11 @@ fn json(url: &str) -> (Value, i32) {
     parse_answer(&check(url, &["--json"]))
 }
 
-/// Test builds only: a release build ignores `AIRC_TEST_UPDATE_URL`.
-fn test_build() -> bool {
-    if !cfg!(debug_assertions) {
-        eprintln!("skipped: the update address is fixed in release builds");
-    }
-    cfg!(debug_assertions)
-}
-
 const PAGE: &str = "https://github.com/hugoferreira/airc/releases/tag";
 
 #[test]
 fn a_redirect_to_a_newer_release_is_reported() {
-    if !test_build() {
+    if !test_build(WHY) {
         return;
     }
     let url = serve(
@@ -95,7 +90,7 @@ fn a_redirect_to_a_newer_release_is_reported() {
 
 #[test]
 fn the_running_release_is_not_newer() {
-    if !test_build() {
+    if !test_build(WHY) {
         return;
     }
     // Build metadata of the running version does not count.
@@ -120,7 +115,7 @@ fn the_running_release_is_not_newer() {
 
 #[test]
 fn an_answer_without_a_release_tag_fails() {
-    if !test_build() {
+    if !test_build(WHY) {
         return;
     }
     for (answer, message) in [
@@ -159,7 +154,7 @@ fn an_answer_without_a_release_tag_fails() {
 
 #[test]
 fn a_failed_request_fails() {
-    if !test_build() {
+    if !test_build(WHY) {
         return;
     }
     // A server the test holds, which closes each connection without an

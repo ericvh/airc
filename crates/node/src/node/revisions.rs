@@ -296,6 +296,7 @@ impl Node {
     }
 
     /// Moderation notices that wait for their direct channel.
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn pending_notices(&self) -> &[PendingNotice] {
         &self.notices
     }

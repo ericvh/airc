@@ -65,7 +65,7 @@ pub(super) const TOOLS: &[Tool] = &[
         "sub_create",
         false,
         Effect::Membership,
-        "Creates a helper identity held by this daemon and admits it to one group. A trusted launcher runs 'airc --state-dir DIR mcp --helper IDENTITY' with the parent's state directory and gives the worker only the MCP pipes. The helper reads from admission onward and expires unless renewed.",
+        "Creates a helper identity held by this daemon and admits it to one group. A trusted launcher runs 'airc --state-dir DIR mcp --helper IDENTITY' with the parent's state directory and gives the helper process only the MCP pipes. The helper reads from admission onward and expires unless renewed.",
     ),
     tool(
         "renew_sub",

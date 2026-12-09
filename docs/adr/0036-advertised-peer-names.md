@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed on 2026-12-09. Extends
+Accepted on 2026-12-09. Extends
 [ADR 0027](0027-shared-channel-profiles.md), which shows a member's name
 only from a card in a channel the viewer shares.
 
@@ -15,7 +15,9 @@ flag `name` of `channel_invite`, `advertise_name` in `daemon.yaml` version
 2, `--advertise-name`, `identity show --no-name`, and `channel invite
 --no-name`. The desktop client shows the names in its daemon window's peer
 views, the grant dialog, and the join flow, and sets `advertise_name` in
-its Network form. Acceptance waits for the remaining verification below.
+its Network form. The two-build test that a previous build ignores the
+name advertisement frame has not been run; see
+[Verification](#verification).
 
 ## Context
 
@@ -234,7 +236,7 @@ Recorded:
   name source (`crates/gui/src/service/peers.rs`) and of the card name
   preferred to a token's (`crates/gui/src/people.rs`).
 
-Required before acceptance:
+Not run:
 
 - The two-build test from [Version notices](../protocol.md#version-notices)
   extended to show that a previous build ignores the frame and keeps

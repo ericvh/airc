@@ -393,12 +393,6 @@ impl Node {
             .collect()
     }
 
-    /// Whether the pinned histories allow `key` to sign new delegations,
-    /// bindings, and votes: false for a retired or disputed key.
-    pub fn is_current_signer(&self, key: &PublicKey) -> bool {
-        self.contacts.accepts_signing_key(key)
-    }
-
     /// Resolves this contact against its retained, verified evidence.
     pub fn owner_contact(&self, owner: &OwnerId) -> OwnerResolution<'_> {
         let Some(paths) = self.contacts.paths.get(owner) else {

@@ -164,6 +164,6 @@ The documents that state the rules are linked from each section.
 | Release | A published build of AiRC, named by a version tag on GitHub | `airc_api::release` |
 | Update check | One request for the latest release, reporting whether it is newer than the running build and how to install it. It installs nothing | `airc update check`, `update_check`; in `gui.yaml`, `preferences.update_check` and `update_checked_ms` |
 | Installation method | How a copy of `airc` was installed, which decides the command that installs a newer release: the Homebrew formula, the Homebrew cask (including a copy of the cask's command, such as `~/.local/bin/airc`), or another way | `installation` in `airc update check` |
-| Seat rotation, owner key rotation | Two different rotations: a member moves its seat in one group channel to a new identity (`Rotate`, whose new identity is the seat's successor); an owner replaces its root key in its key history. Not "group seat rotation" | `Rotate`, owner history |
+| Seat rotation | A member's move of its seat in one group channel to a new identity (`Rotate`, whose new identity is the seat's successor). Distinct from owner key rotation, which replaces an owner's root key in its key history. Not "group seat rotation" | `Rotate` |
 
 [Architecture](architecture.md) · [Mailbox](mailbox.md) · [Succession](succession.md) · [Program check](adr/0032-daemon-follows-installed-program.md) · [Update check](adr/0033-update-check-and-package-managers.md)

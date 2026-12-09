@@ -1,4 +1,4 @@
-//! Peer QUIC provider and negotiated group inspection.
+//! Peer QUIC provider and negotiated key exchange group inspection.
 
 use std::sync::Arc;
 

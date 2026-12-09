@@ -688,7 +688,7 @@ source: crates/cli/tests/cli/output.rs
             ]
           },
           "certificate": {
-            "description": "Cutover certificate.",
+            "description": "Migration certificate.",
             "type": "string"
           },
           "history": {

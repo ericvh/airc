@@ -170,7 +170,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 
 | Tool | Operation | Notes |
 |---|---|---|
-| `status` | `status` | |
+| `status` | `status` | this identity's own advertised name and tokens |
 | `channels` | `channel_list` | |
 | `members` | `channel_members` | |
 | `create_sub` | `sub_create` | entry; a new identity held by the daemon |

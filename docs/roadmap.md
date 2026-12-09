@@ -74,9 +74,8 @@ checkpoint interval that grows with the entries held are implemented.
 1. Measure the database, WAL, state value, and rows of a daemon and a
    mailbox after weeks of real use.
 2. If the growing interval is insufficient, evaluate per-channel index
-3. If a variable interval is insufficient, evaluate per-channel index
    rows so checkpoints write only the indexes that changed.
-4. Measure a post-quantum journal before deciding whether to store
+3. Measure a post-quantum journal before deciding whether to store
    public keys once. An ML-DSA-65 author key uses 1,952 bytes per entry.
    A storage representation must reproduce canonical envelope bytes.
 
@@ -134,32 +133,41 @@ the `participant_get` request.
 
 ### Updates
 
-Proposed, implemented: a service daemon restarts itself through launchd
-when its program file is replaced by a newer build that reads its state
-directory, so a `brew upgrade` or a new client takes effect without a
-manual restart; the desktop client installs its bundled command at launch.
-`airc update check` and an opt-in notice in the desktop client report a new
-release and the command that installs it. Self-installation is deferred.
-The manual checks with Homebrew remain.
+Implemented: a service daemon restarts itself when its program file is
+replaced by a build that is not older and reads its state directory.
+`airc update check` and an opt-in desktop notice report a new release with
+the command that installs it. Self-installation is deferred.
 [Daemon restart](adr/0032-daemon-follows-installed-program.md) · [Update check](adr/0033-update-check-and-package-managers.md)
+
+1. Run `brew upgrade airc` with a service started from
+   `/opt/homebrew/bin/airc`, and `brew upgrade --cask airc` followed by a
+   start of the desktop client; each restarts the service into the new
+   version with protected keys in the credential store.
+2. Observe a restart by launchd itself, and the desktop client's launch
+   copy against a real service.
+3. Run the desktop client's update check against GitHub, check the notice
+   for a cask install, and check on Linux and Windows.
 
 ### Message edits and retraction
 
-Accepted, implemented in every layer through the desktop: authors edit
-`Chat` entries within five minutes and retract their own content. Admins,
-and operators when the channel policy permits, retract other members'
-content with a reason sent to the author's direct channel. Envelope 21
-with detachable bodies, sync 9, and journal 27.
+Implemented in every layer through the desktop in envelope 21, sync 9,
+journal 27, and replica checkpoint 10.
 [Edits and retraction](adr/0035-edit-and-retract-messages.md)
 
-### Friendly names outside channels
+1. Show that a peer on sync 8 receives the version notice from a build of
+   sync 9.
+2. Check the desktop on screen beyond the display-free tests.
 
-Proposed, implemented through the desktop: the profile name travels,
-signed by the identity, in contact tokens, invitations, and an opt-in
-transport frame, so `peer list`, grants, and invitations show a claimed
-name beside the key before a channel is shared. Version 2 tokens are
-refused by earlier builds. Acceptance waits for the two-build test.
+### Advertised names
+
+Implemented through the desktop: contact tokens of version 2, invitations
+of version 3, and the opt-in name advertisement frame carry the profile
+name signed by the identity.
 [Advertised names](adr/0036-advertised-peer-names.md)
+
+1. Extend the two-build test of
+   [version notices](protocol.md#version-notices) to show that a previous
+   build ignores the name advertisement frame and keeps syncing.
 
 ### Open design questions
 
@@ -207,3 +215,11 @@ Sync 8, envelope 17, and journal 20 shipped
 
 Envelope 18 and journal 22 support [in-place member demotion](adr/0030-in-place-role-demotion.md)
 with continued helper admissions and channel history.
+
+Later deliveries also include [desktop notifications](adr/0034-desktop-notifications.md),
+[a service daemon that follows its installed program](adr/0032-daemon-follows-installed-program.md),
+the [update check](adr/0033-update-check-and-package-managers.md), and
+[advertised names](adr/0036-advertised-peer-names.md) in contact tokens of
+version 2, invitations of version 3, and `daemon.yaml` version 2.
+Envelope 21, sync 9, journal 27, and replica checkpoint 10 shipped
+[message edits and retraction](adr/0035-edit-and-retract-messages.md).

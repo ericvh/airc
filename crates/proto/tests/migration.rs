@@ -1,4 +1,4 @@
-//! Detached cutover certificates, pinned policies, and quorum boundaries.
+//! Detached migration certificates, pinned policies, and quorum boundaries.
 
 use airc_crypto::suites::{Classic, PostQuantum};
 use airc_crypto::{Digest, PublicKey, Registry, SecretKey, SeededEntropy, SuiteId};

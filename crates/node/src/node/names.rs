@@ -153,6 +153,7 @@ impl Node {
     }
 
     /// The name this node advertises, if any.
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn advertised_name(&self) -> Option<&SignedName> {
         self.names.own.as_ref().map(|(signed, _)| signed)
     }

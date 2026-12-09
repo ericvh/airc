@@ -19,7 +19,7 @@ negotiates its key exchange independently.
 
 A delegation chain uses one suite throughout. An owner that participates under two suites holds one root key per suite.
 
-The [proposed recovery design](identity-recovery.md#certified-channel-cutover)
+A [certified migration](identity-recovery.md#certified-channel-cutover)
 links a successor channel and preserves old ciphertext when the suite changes.
 
 ## Suites
@@ -96,7 +96,7 @@ The suite matches all ten CFRG -04 Appendix B.2 X-Wing vectors and a CIRCL
 ## Transport keys
 
 Iroh uses Ed25519 endpoint IDs and TLS 1.3 for peer QUIC. Its AWS-LC
-provider prefers `X25519MLKEM768` and can negotiate a classical group with
+provider prefers `X25519MLKEM768` and can negotiate a classical key exchange group with
 older peers. `--require-hybrid` permits AiRC traffic only on connections
 that negotiated `X25519MLKEM768`, including peer connections carried by a
 relay. `airc peer list --json` reports the selected key exchange group as

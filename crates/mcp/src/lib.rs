@@ -457,7 +457,8 @@ pub async fn serve(paths: &Paths, acting: Option<String>) -> std::io::Result<()>
 
 /// Serves MCP only through connections that the daemon binds to `identity`.
 /// A trusted launcher runs this server and provides only its MCP pipes to
-/// the worker. The worker's access to other resources is set by the host.
+/// the helper process. The helper sandbox sets the helper process's access
+/// to other resources.
 pub async fn serve_helper(paths: &Paths, identity: String) -> std::io::Result<()> {
     let server = Server {
         access: Access::Helper(identity),

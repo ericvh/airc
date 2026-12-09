@@ -18,7 +18,7 @@ use crate::state::Paths;
 /// Time between two checks of the program file.
 pub const INTERVAL: Duration = Duration::from_secs(10);
 /// Longest run of each command that validates a replaced program file.
-pub const LIMIT: Duration = Duration::from_secs(10);
+pub const LIMIT: Duration = release::VERSION_LIMIT;
 /// Longest wait for requests in progress before a service daemon exits.
 pub const DRAIN: Duration = Duration::from_secs(10);
 
@@ -175,14 +175,10 @@ impl Watch {
 /// The version that `airc --version` printed in `stdout`, if it is not
 /// earlier than `running`; else why the file is refused.
 pub(crate) fn judge_version(stdout: &str, running: &str) -> Result<String, String> {
-    let version = stdout
-        .trim()
-        .strip_prefix("airc ")
-        .map(str::trim)
-        .filter(|version| !version.is_empty())
+    let version = release::reported_version(stdout)
         .ok_or_else(|| format!("--version printed {:?}, not a version", stdout.trim()))?;
     match release::compare(version, running) {
-        None => Err(format!("--version printed {version:?}, not a version")),
+        None => Err(format!("the running version {running:?} is not a version")),
         Some(Ordering::Less) => Err(format!(
             "its version {version} is earlier than the running {running}"
         )),

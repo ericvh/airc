@@ -25,6 +25,31 @@ pub use process::command_output;
 pub const WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
 
+/// The `peer list` entry of `endpoint` at `party` once `done` accepts it.
+pub fn peer_entry(party: &Party, endpoint: &str, done: impl Fn(&Value) -> bool) -> Value {
+    let list = party.until(&["peer", "list"], |value| {
+        value["peers"].as_array().is_some_and(|peers| {
+            peers
+                .iter()
+                .any(|peer| peer["peer"] == endpoint && done(peer))
+        })
+    });
+    items(&list, "peers")
+        .into_iter()
+        .find(|peer| peer["peer"] == endpoint)
+        .unwrap()
+}
+
+/// Whether this is a build with debug assertions, which reads the test
+/// variables `AIRC_TEST_*`. A release build ignores them, so a test that
+/// needs one prints `skipped: {why}` and returns.
+pub fn test_build(why: &str) -> bool {
+    if !cfg!(debug_assertions) {
+        eprintln!("skipped: {why}");
+    }
+    cfg!(debug_assertions)
+}
+
 /// The answer of a command run with `--json`, and its exit status. Stdout
 /// must hold one JSON object on one line and stderr must be empty.
 pub fn parse_answer(output: &Output) -> (Value, i32) {

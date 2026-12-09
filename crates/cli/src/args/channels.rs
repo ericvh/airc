@@ -209,7 +209,7 @@ pub(crate) enum ChannelCommand {
     /// policy of the channel and against its own copy of the channel. Then
     /// it sends the evidence to the daemons of the other members.
     Migrate {
-        /// The file that contains the cutover certificate, in its detached
+        /// The file that contains the migration certificate, in its detached
         /// format.
         #[arg(long, value_name = "FILE")]
         certificate: std::path::PathBuf,

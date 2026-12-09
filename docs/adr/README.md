@@ -45,10 +45,10 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0027](0027-shared-channel-profiles.md) | Derive member profiles from shared channel data | Accepted |
 | [0028](0028-owner-key-recovery.md) | Recover owners independently and certify successor channels | Accepted |
 | [0029](0029-helper-process-isolation.md) | Bind a shell-enabled helper to a bound daemon connection | Accepted |
-| [0030](0030-in-place-role-demotion.md) | Demote channel members in place and preserve helper admissions | Accepted |
+| [0030](0030-in-place-role-demotion.md) | Demote channel members in place | Accepted |
 | [0031](0031-hybrid-post-quantum-cryptography.md) | Adopt hybrid post-quantum cryptography | Accepted |
+| [0032](0032-daemon-follows-installed-program.md) | Restart a service daemon when its program file is replaced | Accepted |
+| [0033](0033-update-check-and-package-managers.md) | Report new releases and leave installation to package managers | Accepted |
 | [0034](0034-desktop-notifications.md) | Raise desktop notifications from Activity and keep mutes in the client | Accepted |
-| [0032](0032-daemon-follows-installed-program.md) | Restart a service daemon when its program file is replaced | Proposed |
-| [0033](0033-update-check-and-package-managers.md) | Report new releases and leave installation to package managers | Proposed |
 | [0035](0035-edit-and-retract-messages.md) | Edit chat messages and retract their content | Accepted |
-| [0036](0036-advertised-peer-names.md) | Advertise a friendly name outside shared channels | Proposed |
+| [0036](0036-advertised-peer-names.md) | Advertise a participant's name outside shared channels | Accepted |

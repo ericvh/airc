@@ -108,9 +108,6 @@ pub(crate) fn update_command() -> Option<PathBuf> {
     bundled().or_else(tool)
 }
 
-/// Longest run of `--version`: 10 s, as the daemon's program check.
-const VERSION_LIMIT: Duration = Duration::from_secs(10);
-
 /// Runs `command` with its output collected, and kills it after `limit`.
 pub(crate) fn output_within(command: &mut Command, limit: Duration) -> Result<Output, String> {
     let mut child = command
@@ -153,11 +150,14 @@ pub(crate) fn output_within(command: &mut Command, limit: Duration) -> Result<Ou
 /// The version `program --version` reports, if it answers in time with
 /// `airc VERSION`.
 fn version(program: &Path) -> Option<String> {
-    let output = output_within(Command::new(program).arg("--version"), VERSION_LIMIT).ok()?;
+    let output = output_within(
+        Command::new(program).arg("--version"),
+        airc_api::release::VERSION_LIMIT,
+    )
+    .ok()?;
     let stdout = String::from_utf8(output.stdout).ok()?;
-    let version = stdout.trim().strip_prefix("airc ")?.trim();
-    (output.status.success() && airc_api::release::compare(version, version).is_some())
-        .then(|| version.to_owned())
+    let version = airc_api::release::reported_version(&stdout)?;
+    output.status.success().then(|| version.to_owned())
 }
 
 /// Whether the bundled command replaces the installed one: their bytes
