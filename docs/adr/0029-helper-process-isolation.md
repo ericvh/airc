@@ -91,8 +91,10 @@ docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconf
     --security-opt systempaths=unconfined airc-helper-bwrap
 ```
 
-Not verified: the work directory check in the Docker and bubblewrap
-sandboxes, where the other work directory is not mounted; a helper process
-under a restricted OS account; and any helper sandbox on Windows. The macOS profile depends on `sandbox-exec`, which Apple
+The work directory check passed on 2026-12-09 in all three helper
+sandboxes: Docker containers, the macOS profile, and bubblewrap on Debian 12.
+
+Not verified: a helper process under a restricted OS account, and any
+helper sandbox on Windows. The macOS profile depends on `sandbox-exec`, which Apple
 marks as deprecated.
 [Current local access boundary](../trust.md#local-daemon-access) · [Roadmap](../roadmap.md#helper-process-isolation)
