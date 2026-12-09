@@ -16,6 +16,12 @@ pub(crate) trait Notifier: Send {
     /// Shows `notice`. Returns at once.
     fn show(&mut self, notice: Notice);
 
+    /// Takes back the notification `id`, whose row was read. Returns at
+    /// once.
+    fn withdraw(&mut self, id: String) {
+        let _ = id;
+    }
+
     /// The ids of the notifications clicked since the last call.
     fn clicked(&mut self) -> Vec<String> {
         Vec::new()
@@ -42,12 +48,8 @@ pub(crate) fn platform(ctx: &egui::Context) -> Box<dyn Notifier> {
 
 /// `text` with `&`, `<`, and `>` written as entities. A freedesktop
 /// notification server may read a body as markup; peer text stays text.
-/// Windows toasts take plain text.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 pub(crate) fn escape_markup(text: &str) -> String {
-    if cfg!(windows) {
-        return text.to_owned();
-    }
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -69,6 +71,8 @@ pub(crate) struct Recording {
     pub shown: Vec<Notice>,
     /// Ids of notifications to report as clicked.
     pub clicks: Vec<String>,
+    /// Ids of notifications taken back, oldest first.
+    pub withdrawn: Vec<String>,
     /// Times leave to notify was asked for.
     pub authorized: usize,
 }
@@ -115,6 +119,10 @@ impl Notifier for Recorder {
         self.0.lock().unwrap().shown.push(notice);
     }
 
+    fn withdraw(&mut self, id: String) {
+        self.0.lock().unwrap().withdrawn.push(id);
+    }
+
     fn clicked(&mut self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().unwrap().clicks)
     }
@@ -139,6 +147,7 @@ mod native {
     enum Request {
         Authorize,
         Show(Notice),
+        Withdraw(String),
     }
 
     impl Notifier for System {
@@ -148,6 +157,10 @@ mod native {
 
         fn show(&mut self, notice: Notice) {
             let _ = self.requests.send(Request::Show(notice));
+        }
+
+        fn withdraw(&mut self, id: String) {
+            let _ = self.requests.send(Request::Withdraw(id));
         }
 
         fn clicked(&mut self) -> Vec<String> {
@@ -181,34 +194,77 @@ mod native {
         }
     }
 
-    /// `UNUserNotificationCenter`, through `mac-usernotifications`. It
-    /// needs a bundle identifier, which `AiRC.app` gives.
-    #[cfg(target_os = "macos")]
-    mod platform {
+    /// One thread follows every notification: it waits for a click, for
+    /// the window to withdraw it, or for [`follow::WAIT`] to pass, which
+    /// ends the wait and leaves the notification in the system's list. No
+    /// wait blocks a thread of its own.
+    #[cfg(not(windows))]
+    mod follow {
         use std::future::Future;
         use std::pin::Pin;
         use std::sync::mpsc::Receiver;
         use std::task::Poll;
+        use std::time::Duration;
 
         use futures_channel::mpsc::{UnboundedReceiver, unbounded};
+        use futures_channel::oneshot;
         use futures_lite::{StreamExt, future};
-        use mac_usernotifications::Notification;
 
         use super::{Clicked, Notice, Request};
 
-        /// Most notifications whose click is still awaited; past it the
-        /// oldest is no longer followed.
+        /// Longest wait for a click on one notification. A later click
+        /// brings the window forward and opens nothing.
+        pub(super) const WAIT: Duration = Duration::from_secs(30 * 60);
+        /// Most notifications whose click is awaited; past it the oldest
+        /// wait ends.
         const FOLLOWED: usize = 64;
 
-        type Pending = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
+        /// A future that ends with the id of a clicked notification, or
+        /// with `None`.
+        pub(super) type Pending = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
 
-        pub(super) fn available() -> bool {
-            mac_usernotifications::check_bundle().is_ok()
+        /// What one platform does with requests.
+        pub(super) trait Platform {
+            /// Asks for leave to show notifications.
+            fn authorize() -> Pending;
+            /// Shows `notice` and waits for a click on it until
+            /// `withdrawn` fires, when it takes the notification back.
+            fn show(notice: Notice, withdrawn: oneshot::Receiver<()>) -> Pending;
+            /// Takes back a notification that is no longer followed.
+            fn withdraw(id: String) -> Pending;
         }
 
-        /// Forwards requests to the system and reports clicks, until the
-        /// window is gone.
-        pub(super) fn serve(queue: Receiver<Request>, clicked: &Clicked) {
+        struct Followed {
+            /// The id of a shown notification; `None` for other requests.
+            id: Option<String>,
+            /// Fires to take the notification back.
+            withdraw: Option<oneshot::Sender<()>>,
+            future: Pending,
+        }
+
+        /// Ends after [`WAIT`] with `None`.
+        pub(super) async fn timeout() -> Option<String> {
+            futures_timer::Delay::new(WAIT).await;
+            None
+        }
+
+        /// Ends when `withdrawn` fires, after `close`; never when the
+        /// window stops following the notification without withdrawing it.
+        pub(super) async fn withdrawn<F: Future<Output = ()>>(
+            withdrawn: oneshot::Receiver<()>,
+            close: impl FnOnce() -> F,
+        ) -> Option<String> {
+            if withdrawn.await.is_ok() {
+                close().await;
+                None
+            } else {
+                future::pending().await
+            }
+        }
+
+        /// Forwards requests to `P` and reports clicks, until the window
+        /// is gone.
+        pub(super) fn serve<P: Platform>(queue: Receiver<Request>, clicked: &Clicked) {
             // The system answers on futures: requests are moved onto a
             // channel those futures can wait beside.
             let (forward, mut requests) = unbounded();
@@ -222,19 +278,19 @@ mod native {
                     }
                 });
             if bridge.is_ok() {
-                future::block_on(follow(&mut requests, clicked));
+                future::block_on(follow::<P>(&mut requests, clicked));
             }
         }
 
-        async fn follow(requests: &mut UnboundedReceiver<Request>, clicked: &Clicked) {
-            let mut pending: Vec<Pending> = Vec::new();
+        async fn follow<P: Platform>(requests: &mut UnboundedReceiver<Request>, clicked: &Clicked) {
+            let mut pending: Vec<Followed> = Vec::new();
             loop {
                 let next = future::poll_fn(|context| {
                     if let Poll::Ready(request) = requests.poll_next(context) {
                         return Poll::Ready(Ok(request));
                     }
                     for index in 0..pending.len() {
-                        if let Poll::Ready(click) = pending[index].as_mut().poll(context) {
+                        if let Poll::Ready(click) = pending[index].future.as_mut().poll(context) {
                             drop(pending.swap_remove(index));
                             return Poll::Ready(Err(click));
                         }
@@ -243,15 +299,40 @@ mod native {
                 })
                 .await;
                 match next {
-                    Ok(Some(Request::Authorize)) => pending.push(Box::pin(async {
-                        let _ = mac_usernotifications::request_auth().await;
-                        None
-                    })),
+                    Ok(Some(Request::Authorize)) => pending.push(Followed {
+                        id: None,
+                        withdraw: None,
+                        future: P::authorize(),
+                    }),
                     Ok(Some(Request::Show(notice))) => {
-                        if pending.len() == FOLLOWED {
-                            drop(pending.remove(0));
+                        let followed = pending.iter().filter(|entry| entry.id.is_some());
+                        if followed.count() >= FOLLOWED
+                            && let Some(oldest) =
+                                pending.iter().position(|entry| entry.id.is_some())
+                        {
+                            drop(pending.remove(oldest));
                         }
-                        pending.push(Box::pin(show(notice)));
+                        let (withdraw, withdrawn) = oneshot::channel();
+                        pending.push(Followed {
+                            id: Some(notice.id.clone()),
+                            withdraw: Some(withdraw),
+                            future: P::show(notice, withdrawn),
+                        });
+                    }
+                    Ok(Some(Request::Withdraw(id))) => {
+                        let entry = pending
+                            .iter_mut()
+                            .find(|entry| entry.id.as_deref() == Some(id.as_str()));
+                        match entry.and_then(|entry| entry.withdraw.take()) {
+                            Some(withdraw) => {
+                                let _ = withdraw.send(());
+                            }
+                            None => pending.push(Followed {
+                                id: None,
+                                withdraw: None,
+                                future: P::withdraw(id),
+                            }),
+                        }
                     }
                     // The window is gone.
                     Ok(None) => return,
@@ -260,24 +341,135 @@ mod native {
                 }
             }
         }
+    }
 
-        /// Shows `notice`, then waits for a click on it.
-        async fn show(notice: Notice) -> Option<String> {
-            let handle = Notification::new()
-                .id(&notice.id)
-                .title(&notice.title)
-                .message(&notice.body)
-                .send()
-                .await
-                .ok()?;
-            let response = handle.response().await.ok()?;
-            response.is_default_action().then_some(notice.id)
+    /// `UNUserNotificationCenter`, through `mac-usernotifications`. It
+    /// needs a bundle identifier, which `AiRC.app` gives.
+    #[cfg(target_os = "macos")]
+    mod platform {
+        use std::sync::mpsc::Receiver;
+
+        use futures_channel::oneshot;
+        use futures_lite::future;
+        use mac_usernotifications::{Notification, close_delivered};
+
+        use super::follow::{self, Pending, timeout, withdrawn};
+        use super::{Clicked, Notice, Request};
+
+        pub(super) fn available() -> bool {
+            mac_usernotifications::check_bundle().is_ok()
+        }
+
+        pub(super) fn serve(queue: Receiver<Request>, clicked: &Clicked) {
+            follow::serve::<User>(queue, clicked);
+        }
+
+        struct User;
+
+        impl follow::Platform for User {
+            fn authorize() -> Pending {
+                Box::pin(async {
+                    let _ = mac_usernotifications::request_auth().await;
+                    None
+                })
+            }
+
+            fn show(notice: Notice, removed: oneshot::Receiver<()>) -> Pending {
+                Box::pin(async move {
+                    let id = notice.id;
+                    let handle = Notification::new()
+                        .id(&id)
+                        .title(&notice.title)
+                        .message(&notice.body)
+                        .send()
+                        .await
+                        .ok()?;
+                    // Without action buttons the crate also polls the
+                    // delivered list until the notification is dismissed;
+                    // the wait is bounded so that the polling stops.
+                    let click = async {
+                        let response = handle.response().await.ok()?;
+                        response.is_default_action().then(|| id.clone())
+                    };
+                    let close = withdrawn(removed, || close_delivered(&id));
+                    future::or(future::or(click, close), timeout()).await
+                })
+            }
+
+            fn withdraw(id: String) -> Pending {
+                Box::pin(async move {
+                    close_delivered(&id).await;
+                    None
+                })
+            }
         }
     }
 
-    /// The freedesktop notification service over D-Bus, or Windows
-    /// toasts, through `notify-rust`.
-    #[cfg(not(target_os = "macos"))]
+    /// The freedesktop notification service over D-Bus, through
+    /// `notify-rust` and `zbus`.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    mod platform {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc::Receiver;
+
+        use futures_channel::oneshot;
+        use futures_lite::future;
+        use notify_rust::NotificationResponse;
+
+        use super::follow::{self, Pending, timeout, withdrawn};
+        use super::{Clicked, Notice, Request};
+
+        pub(super) fn available() -> bool {
+            true
+        }
+
+        pub(super) fn serve(queue: Receiver<Request>, clicked: &Clicked) {
+            follow::serve::<Freedesktop>(queue, clicked);
+        }
+
+        struct Freedesktop;
+
+        impl follow::Platform for Freedesktop {
+            fn authorize() -> Pending {
+                Box::pin(async { None })
+            }
+
+            fn show(notice: Notice, removed: oneshot::Receiver<()>) -> Pending {
+                Box::pin(async move {
+                    let mut notification = notify_rust::Notification::new();
+                    notification
+                        .appname("AiRC")
+                        .summary(&notice.title)
+                        .body(&super::super::escape_markup(&notice.body))
+                        .action("default", "Open");
+                    let handle = notification.show_async().await.ok()?;
+                    let id = notice.id;
+                    let click = async {
+                        let opened = AtomicBool::new(false);
+                        handle
+                            .wait_for_action_async(|response| {
+                                let default = matches!(response, NotificationResponse::Default);
+                                opened.store(default, Ordering::Relaxed);
+                            })
+                            .await;
+                        opened.load(Ordering::Relaxed).then(|| id.clone())
+                    };
+                    let close = withdrawn(removed, || handle.close_async());
+                    future::or(future::or(click, close), timeout()).await
+                })
+            }
+
+            /// A notification whose handle is gone stays until the
+            /// service removes it.
+            fn withdraw(_: String) -> Pending {
+                Box::pin(async { None })
+            }
+        }
+    }
+
+    /// Windows toasts, through `notify-rust`. Its toasts offer no
+    /// asynchronous wait: one thread per toast waits for its click.
+    #[cfg(windows)]
     mod platform {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -285,14 +477,16 @@ mod native {
 
         use super::{Clicked, Request};
 
-        /// Most notifications whose click is awaited, each on a thread.
-        /// Past it a notification is shown without following its click.
+        /// Most toasts whose click is awaited, each on a thread. Past it
+        /// a toast is shown without following its click.
         const FOLLOWED: usize = 16;
 
         pub(super) fn available() -> bool {
             true
         }
 
+        /// A toast is not withdrawn: the system keeps it until it expires
+        /// or is dismissed.
         pub(super) fn serve(queue: Receiver<Request>, clicked: &Clicked) {
             let following = Arc::new(AtomicUsize::new(0));
             for request in queue {
@@ -303,7 +497,7 @@ mod native {
                 notification
                     .appname("AiRC")
                     .summary(&notice.title)
-                    .body(&super::super::escape_markup(&notice.body))
+                    .body(&notice.body)
                     .action("default", "Open");
                 let Ok(handle) = notification.show() else {
                     continue;

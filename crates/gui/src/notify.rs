@@ -119,8 +119,17 @@ pub(crate) struct Alerts {
     /// The newest row of the answers read so far; `None` until the first
     /// answer, whose rows were there before the window and raise nothing.
     newest: Option<Option<ActivityCursor>>,
-    /// Shown notifications and what a click on them opens, oldest first.
-    targets: VecDeque<(String, Target)>,
+    /// Shown notifications, oldest first.
+    shown: VecDeque<Shown>,
+}
+
+/// A notification on screen or in the system's list.
+struct Shown {
+    id: String,
+    /// What a click opens; `None` for a summary of several rows.
+    target: Option<Target>,
+    /// The row it shows, or for a summary the newest row it counts.
+    cursor: ActivityCursor,
 }
 
 impl Alerts {
@@ -129,7 +138,7 @@ impl Alerts {
         Self {
             notifier,
             newest: None,
-            targets: VecDeque::new(),
+            shown: VecDeque::new(),
         }
     }
 
@@ -137,6 +146,7 @@ impl Alerts {
     /// that `scene` lets through. The first answer only marks where new
     /// rows start.
     pub(crate) fn receive(&mut self, page: &ActivityPage, scene: &Scene<'_>) {
+        self.withdraw_read(page);
         let newest = page
             .items
             .iter()
@@ -168,20 +178,29 @@ impl Alerts {
         let more = fresh.len().saturating_sub(BURST);
         for item in fresh.into_iter().skip(more) {
             let notice = notice(item, scene);
-            self.remember(
-                notice.id.clone(),
-                Target {
+            self.remember(Shown {
+                id: notice.id.clone(),
+                target: Some(Target {
                     channel: item.target.channel.clone(),
                     message: item.target.message.clone(),
                     fetch: true,
                     activity: Some(item.cursor.event.clone()),
-                },
-            );
+                }),
+                cursor: item.cursor.clone(),
+            });
             self.notifier.show(notice);
         }
-        if more > 0 {
+        if more > 0
+            && let Some(newest) = newest
+        {
+            let id = format!("more:{}", newest.event);
+            self.remember(Shown {
+                id: id.clone(),
+                target: None,
+                cursor: newest.clone(),
+            });
             self.notifier.show(Notice {
-                id: format!("more:{}", newest.map_or("", |at| at.event.as_str())),
+                id,
                 title: "AiRC".to_owned(),
                 body: format!(
                     "{more} more {} in Activity",
@@ -191,12 +210,43 @@ impl Alerts {
         }
     }
 
-    fn remember(&mut self, id: String, target: Target) {
-        self.targets.retain(|(known, _)| *known != id);
-        if self.targets.len() == REMEMBERED {
-            self.targets.pop_front();
+    fn remember(&mut self, shown: Shown) {
+        self.shown.retain(|known| known.id != shown.id);
+        if self.shown.len() == REMEMBERED {
+            self.shown.pop_front();
         }
-        self.targets.push_back((id, target));
+        self.shown.push_back(shown);
+    }
+
+    /// Takes back the notifications of rows that are no longer unread,
+    /// read here or by another client of the identity. `page` lists the
+    /// newest unread rows: a row older than its oldest may be unread still
+    /// when more rows follow. A summary goes when nothing is unread.
+    fn withdraw_read(&mut self, page: &ActivityPage) {
+        let oldest = page
+            .items
+            .iter()
+            .map(|item| &item.cursor)
+            .min_by(|a, b| key(a).cmp(&key(b)));
+        let complete = page.next.is_none();
+        let read = |shown: &Shown| {
+            if shown.target.is_none() {
+                return page.items.is_empty();
+            }
+            let listed = page.items.iter().any(|item| item.cursor.event == shown.id);
+            let covered =
+                complete || oldest.is_some_and(|oldest| key(&shown.cursor) >= key(oldest));
+            !listed && covered
+        };
+        let mut kept = VecDeque::with_capacity(self.shown.len());
+        for shown in std::mem::take(&mut self.shown) {
+            if read(&shown) {
+                self.notifier.withdraw(shown.id);
+            } else {
+                kept.push_back(shown);
+            }
+        }
+        self.shown = kept;
     }
 
     /// What the notifications clicked since the last call open, oldest
@@ -206,10 +256,10 @@ impl Alerts {
         let targets = clicks
             .iter()
             .filter_map(|id| {
-                self.targets
+                self.shown
                     .iter()
-                    .find(|(known, _)| known == id)
-                    .map(|(_, target)| target.clone())
+                    .find(|shown| shown.id == *id)
+                    .and_then(|shown| shown.target.clone())
             })
             .collect();
         (!clicks.is_empty(), targets)

@@ -12,7 +12,7 @@ workspace = true
 
 [features]
 default = ["native"]
-native = ["dep:eframe", "dep:pollster", "dep:rfd", "dep:wgpu", "dep:muda", "dep:winit", "dep:arboard", "dep:mac-usernotifications", "dep:futures-lite", "dep:futures-channel", "dep:notify-rust"]
+native = ["dep:eframe", "dep:pollster", "dep:rfd", "dep:wgpu", "dep:muda", "dep:winit", "dep:arboard", "dep:mac-usernotifications", "dep:futures-lite", "dep:futures-channel", "dep:futures-timer", "dep:notify-rust"]
 
 [dependencies]
 airc-proto.workspace = true
@@ -52,8 +52,6 @@ winit = { version = "=0.30.13", default-features = false, optional = true }
 arboard = { version = "3.7", default-features = false, optional = true }
 # UNUserNotificationCenter, without the wrappers that block on a run loop.
 mac-usernotifications = { version = "=0.3.1", default-features = false, optional = true }
-futures-lite = { version = "2.6", optional = true }
-futures-channel = { version = "0.3", optional = true }
 core-foundation = "=0.10.1"
 core-graphics = "=0.25.0"
 core-text = "=22.0.0"
@@ -62,6 +60,12 @@ core-text = "=22.0.0"
 name = "airc-gui"
 path = "src/main.rs"
 required-features = ["native"]
+
+# One thread follows every notification on macOS and Linux.
+[target.'cfg(not(windows))'.dependencies]
+futures-lite = { version = "2.6", optional = true }
+futures-channel = { version = "0.3", optional = true }
+futures-timer = { version = "3", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 tempfile = "3"

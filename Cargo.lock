@@ -307,6 +307,7 @@ dependencies = [
  "emojis",
  "futures-channel",
  "futures-lite",
+ "futures-timer",
  "getrandom 0.4.3",
  "hashlink",
  "hex",

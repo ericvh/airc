@@ -495,8 +495,10 @@ reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
   entities, since a notification server may read the body as markup.
 - A click on a notification brings the window forward and opens its message
   as a click on the Activity row does, in its thread for a reply, and marks
-  the row seen. A click on a notification left from an earlier run opens
-  the window only.
+  the row seen. A click on a notification left from an earlier run, or more
+  than 30 minutes after it was shown, opens the window only.
+- A notification whose row is read, here or in another client of the
+  identity, is taken back from the system's list on macOS and Linux.
 - On macOS notifications come from `AiRC.app` through the User Notifications
   framework, which needs the bundle's identifier; the client run outside the
   bundle shows none. The first launch asks for leave to notify, without

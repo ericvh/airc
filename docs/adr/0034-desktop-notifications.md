@@ -4,8 +4,8 @@
 
 Accepted 2026-12-08. Implemented in `airc-gui`: notifications on macOS,
 Linux, and Windows behind one interface, Do Not Disturb, and mute per
-channel and sub-channel. Delivery is verified on macOS only by the headless
-tests; Linux and Windows builds are compile-checked.
+channel and sub-channel. Delivery and clicks are verified by hand in
+`AiRC.app` on macOS; Linux and Windows builds are compile-checked.
 
 ## Context
 
@@ -70,9 +70,21 @@ Crates compared, as of December 2026:
 - **Library.** `mac-usernotifications` 0.3.1 without its blocking wrappers on
   macOS, and `notify-rust` pinned to 4.18.2 on Linux and Windows. Both are
   reached only from a thread of the client's own; clicks come back on a
-  channel that the window reads on a later frame. On macOS one thread drives
-  every notification's future with `futures-lite`; on Linux and Windows one
-  thread per notification waits for its action, at most 16 at a time.
+  channel that the window reads on a later frame. On macOS and Linux one
+  thread drives the wait of every notification with `futures-lite`; on
+  Windows, where `notify-rust` offers no asynchronous wait, one thread per
+  toast waits for its click, at most 16 at a time.
+- **Bounded wait.** A wait for a click ends after 30 minutes, and at most 64
+  notifications are followed. A buttonless macOS notification reports no
+  dismissal, so `mac-usernotifications` checks the delivered list every
+  500 ms while it waits; the bound ends that check. A later click brings
+  the window forward and opens nothing.
+- **Withdrawal.** A notification whose row is no longer unread, read here
+  or by another client of the identity, is taken back: on macOS from
+  Notification Center, on Linux by `CloseNotification`. The withdrawal also
+  ends its wait. A row is counted read when it is missing from the unread
+  page and is newer than the page's oldest row, or the page holds every
+  unread row. Windows toasts are not taken back.
 - **Text.** Titles and bodies are plain text: peer text is escaped as the
   window escapes it, white space is flattened, and the title is cut at 80
   characters and the body at 240. A freedesktop server may read the body as
@@ -88,8 +100,14 @@ Crates compared, as of December 2026:
   needs a bundle identifier, and the client shows nothing when it has none,
   as under `cargo run`. The first launch of the bundle asks for leave to
   notify; the prompt does not hold up the window.
-- Clicks on notifications left from an earlier run open nothing but the
-  application.
+- Clicks on notifications left from an earlier run, and clicks after the
+  30-minute wait, open nothing but the application. One click handler for
+  the whole application would open them; on macOS it needs a delegate that
+  `mac-usernotifications` does not expose, and defining one with `objc2`
+  needs `unsafe`. Review when the crate offers a handler for unclaimed
+  responses.
+- Notifications left from an earlier run are not taken back when their rows
+  are read.
 - On Windows a toast without a registered Application User Model ID is
   attributed to PowerShell. The client registers none.
 - A person who wants notifications in one sub-channel of a muted channel
@@ -109,7 +127,15 @@ Crates compared, as of December 2026:
   Do Not Disturb, the open conversation with and without focus, a hidden
   window that runs no frames, and a click.
 - `gui.yaml` version 7 and the upgrade from 6: `crates/gui/src/settings.rs`.
-- The backend module compiles for `x86_64-unknown-linux-gnu` and
-  `x86_64-pc-windows-msvc`. Delivery on Linux and Windows, and a click on a
-  macOS notification in `AiRC.app`, are checked by hand and not recorded
-  here yet.
+- Withdrawal and the bounded wait: `crates/gui/src/notify/tests.rs` and
+  `crates/gui/src/app/tests/notify.rs`.
+- The backend module compiles, without clippy warnings, for
+  `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc`. Delivery on Linux
+  and Windows is not verified.
+- Recorded by hand on 2026-12-08, arm64 macOS 27.2, ad hoc signed
+  `AiRC.app`, two loopback daemons, judged by `usernoted`'s log of presented
+  notifications: the authorization prompt left the window running; a
+  mention notified with another conversation open, with the window
+  minimised, and not in the open conversation of the focused window, a
+  muted channel, or under Do Not Disturb; a click restored the minimised
+  window, opened the message, and marked its row seen.

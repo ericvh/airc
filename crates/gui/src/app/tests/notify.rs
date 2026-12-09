@@ -131,6 +131,22 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
     assert!(shown[0].title.ends_with(" in #Shared"), "{shown:?}");
     assert_eq!(shown[0].body, "first");
 
+    // Read by another client of the identity: the notification goes.
+    owner_api
+        .call(&Request::ActivityRead {
+            event: Some(first.clone()),
+            through: None,
+        })
+        .unwrap();
+    screen.wait_for("the read row's notification withdrawn", |screen| {
+        Recording::of(&screen.ctx)
+            .lock()
+            .unwrap()
+            .withdrawn
+            .contains(&first)
+            .then_some(())
+    });
+
     // A muted channel stays unread and raises nothing.
     screen.chat.act(Action::Navigation(NavAction::Mute(
         shared_stream.clone(),

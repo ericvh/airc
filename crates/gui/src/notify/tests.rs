@@ -9,21 +9,37 @@ use crate::daemon::Stream;
 use crate::settings::Muted;
 
 #[derive(Clone, Default)]
-struct Shown(Arc<Mutex<(Vec<Notice>, Vec<String>)>>);
+struct Shown(Arc<Mutex<Log>>);
+
+/// Shown notifications, clicks to report, and withdrawn ids.
+#[derive(Default)]
+struct Log {
+    shown: Vec<Notice>,
+    clicks: Vec<String>,
+    withdrawn: Vec<String>,
+}
 
 impl Notifier for Shown {
     fn show(&mut self, notice: Notice) {
-        self.0.lock().unwrap().0.push(notice);
+        self.0.lock().unwrap().shown.push(notice);
+    }
+
+    fn withdraw(&mut self, id: String) {
+        self.0.lock().unwrap().withdrawn.push(id);
     }
 
     fn clicked(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.0.lock().unwrap().1)
+        std::mem::take(&mut self.0.lock().unwrap().clicks)
     }
 }
 
 impl Shown {
     fn take(&self) -> Vec<Notice> {
-        std::mem::take(&mut self.0.lock().unwrap().0)
+        std::mem::take(&mut self.0.lock().unwrap().shown)
+    }
+
+    fn withdrawn(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().unwrap().withdrawn)
     }
 }
 
@@ -241,7 +257,7 @@ fn a_click_opens_the_row_of_its_notification() {
     alerts.receive(&page(vec![row.clone()]), &scene);
     assert!(!alerts.clicked().0);
 
-    shown.0.lock().unwrap().1 = vec!["unknown".to_owned(), row.cursor.event.clone()];
+    shown.0.lock().unwrap().clicks = vec!["unknown".to_owned(), row.cursor.event.clone()];
     let (clicked, targets) = alerts.clicked();
     assert!(clicked);
     assert_eq!(targets.len(), 1);
@@ -271,12 +287,72 @@ fn peer_text_is_escaped_flattened_and_cut() {
     assert!(notice.body.chars().count() <= 240);
     assert_eq!(
         escape_markup("<a href=\"x\">&amp;</a>"),
-        if cfg!(windows) {
-            "<a href=\"x\">&amp;</a>".to_owned()
-        } else {
-            "&lt;a href=\"x\"&gt;&amp;amp;&lt;/a&gt;".to_owned()
-        }
+        "&lt;a href=\"x\"&gt;&amp;amp;&lt;/a&gt;"
     );
     assert_eq!(cut("a  b\tc", 10), "a b c");
     assert_eq!(cut("abcdef", 4), "abc…");
+}
+
+#[test]
+fn notifications_of_rows_read_since_are_withdrawn() {
+    let world = World::new();
+    let shown = Shown::default();
+    let mut alerts = Alerts::new(Box::new(shown.clone()));
+    let scene = world.scene(None, false);
+    alerts.receive(&page(Vec::new()), &scene);
+    let (two, three, four) = (
+        item(2, ActivityKind::Mention, "ch:a", None),
+        item(3, ActivityKind::Mention, "ch:a", None),
+        item(4, ActivityKind::Mention, "ch:a", None),
+    );
+    alerts.receive(
+        &page(vec![four.clone(), three.clone(), two.clone()]),
+        &scene,
+    );
+    assert_eq!(shown.take().len(), 3);
+
+    // More unread rows follow the page: a row older than its oldest may
+    // be unread still; one inside its range was read.
+    let partial = ActivityPage {
+        next: Some(three.cursor.clone()),
+        ..page(vec![four.clone(), three.clone()])
+    };
+    alerts.receive(&partial, &scene);
+    assert!(shown.withdrawn().is_empty());
+    let partial = ActivityPage {
+        next: Some(two.cursor.clone()),
+        ..page(vec![four.clone(), two.clone()])
+    };
+    alerts.receive(&partial, &scene);
+    assert_eq!(shown.withdrawn(), std::slice::from_ref(&three.cursor.event));
+
+    // The whole unread list: what it lacks was read.
+    alerts.receive(&page(vec![four.clone()]), &scene);
+    assert_eq!(shown.withdrawn(), std::slice::from_ref(&two.cursor.event));
+    alerts.receive(&page(vec![four.clone()]), &scene);
+    assert!(shown.withdrawn().is_empty());
+    assert!(shown.take().is_empty());
+}
+
+#[test]
+fn a_summary_is_withdrawn_when_nothing_is_unread() {
+    let world = World::new();
+    let shown = Shown::default();
+    let mut alerts = Alerts::new(Box::new(shown.clone()));
+    let scene = world.scene(None, false);
+    alerts.receive(&page(Vec::new()), &scene);
+    let rows: Vec<ActivityItem> = (1..=5)
+        .rev()
+        .map(|at| item(at, ActivityKind::Mention, "ch:a", None))
+        .collect();
+    alerts.receive(&page(rows.clone()), &scene);
+    let summary = shown.take().pop().unwrap();
+    assert!(summary.id.starts_with("more:"));
+    alerts.receive(&page(rows[..1].to_vec()), &scene);
+    assert!(!shown.withdrawn().contains(&summary.id));
+    alerts.receive(&page(Vec::new()), &scene);
+    assert_eq!(
+        shown.withdrawn(),
+        [rows[0].cursor.event.clone(), summary.id]
+    );
 }
