@@ -72,10 +72,15 @@ impl Shared {
                 core.node
                     .sync(&parsed.peer, now())
                     .map_err(super::node_error)?;
-                result(self.peer(&core, &parsed.peer, Some(addr), Vec::new()))
+                let peer = self.peer(&core, &parsed.peer, Some(addr), Vec::new());
+                let lookup = super::names::NameLookup::new(&mut core);
+                result(api::NamedPeer {
+                    name: self.peer_name(&mut core, &lookup, &parsed.peer),
+                    peer,
+                })
             }
             Request::PeerList => {
-                let core = self.core();
+                let mut core = self.core();
                 let mut peer_ids = self.peers(&core);
                 peer_ids.extend(core.owner_routes.iter().cloned());
                 let mut notices: BTreeMap<_, Vec<_>> = BTreeMap::new();
@@ -99,7 +104,15 @@ impl Shared {
                                 .cloned()
                         };
                         let notices = notices.remove(&peer).unwrap_or_default();
-                        self.peer(&core, &peer, addr, notices)
+                        (peer.clone(), self.peer(&core, &peer, addr, notices))
+                    })
+                    .collect::<Vec<_>>();
+                let lookup = super::names::NameLookup::new(&mut core);
+                let peers: Vec<_> = peers
+                    .into_iter()
+                    .map(|(id, peer)| api::NamedPeer {
+                        name: self.peer_name(&mut core, &lookup, &id),
+                        peer,
                     })
                     .collect();
                 Ok(json!({ "peers": peers }))

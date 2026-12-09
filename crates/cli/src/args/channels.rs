@@ -235,6 +235,10 @@ pub(crate) enum ChannelCommand {
         /// The number of identities that the token can admit.
         #[arg(long, default_value_t = 1, value_name = "N")]
         uses: u32,
+        /// Leave your advertised name out of the token. Builds before
+        /// advertised names refuse a token that carries one.
+        #[arg(long)]
+        no_name: bool,
     },
     /// List the channels that this daemon tracks.
     List,

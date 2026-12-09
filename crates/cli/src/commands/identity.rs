@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{Passphrases, Session};
 use crate::args::{IdentityCommand, KindArg, SuiteArg};
-use crate::output::{Failure, Output, failure, now_ms, typed};
+use crate::output::{Failure, Output, failure, now_ms, printable, typed};
 
 pub(super) fn init(
     protect: bool,
@@ -54,8 +54,12 @@ pub(super) fn execute(
 ) -> Result<Output, Failure> {
     let paths = &session.paths;
     match command {
-        IdentityCommand::Show => {
-            let value = identity_value(paths, &identity::load(paths, now_ms())?);
+        IdentityCommand::Show { no_name } => {
+            let identity = identity::load(paths, now_ms())?;
+            let mut value = identity_value(paths, &identity);
+            if !no_name {
+                name_from_daemon(paths, &identity, &mut value);
+            }
             Ok(Output {
                 plain: None,
                 text: identity_text(&value),
@@ -89,17 +93,23 @@ pub(super) fn execute(
             let chain =
                 identity::delegate(paths, passphrase.as_ref(), &subject.identity, terms, now)?;
             let token = text::delegation(&chain);
+            let mut value = json!({
+                "delegation": token,
+                "subject": text::identity(&subject.identity),
+                "not_after_ms": terms_end(expires_days, now),
+            });
+            let mut named = text::identity(&subject.identity);
+            if let Some(name) = &subject.name {
+                value["name"] = name.name.clone().into();
+                value["name_source"] = api::name(&api::NameSource::Token).into();
+                named.push_str(&format!("  {}", printable(&name.name)));
+            }
             Ok(Output {
                 plain: Some(token.clone()),
                 text: format!(
-                    "Delegation for {}:\n{token}\nThe identity adopts it with 'airc identity adopt DELEGATION'.",
-                    subject.identity
+                    "Delegation for {named}:\n{token}\nThe identity adopts it with 'airc identity adopt DELEGATION'."
                 ),
-                value: json!({
-                    "delegation": token,
-                    "subject": text::identity(&subject.identity),
-                    "not_after_ms": terms_end(expires_days, now),
-                }),
+                value,
             })
         }
         IdentityCommand::Adopt { delegation } => {
@@ -193,6 +203,25 @@ fn terms_end(expires_days: Option<u64>, now: u64) -> Option<u64> {
     expires_days.map(|days| now + days.saturating_mul(86_400_000))
 }
 
+/// Takes the contact token and the advertised name from the daemon serving
+/// `paths`, when one runs as `identity` and its profile card has a name.
+fn name_from_daemon(paths: &Paths, identity: &identity::Identity, value: &mut Value) {
+    let Ok(mut client) = Client::connect(paths) else {
+        return;
+    };
+    let Ok(status) = client.call_as::<api::Status>(&Request::Status) else {
+        return;
+    };
+    if status.identity != text::identity(&identity.public) || status.sub.is_some() {
+        return;
+    }
+    if let (Some(name), Some(source)) = (status.name, status.name_source) {
+        value["contact"] = status.contact.into();
+        value["name"] = name.into();
+        value["name_source"] = api::name(&source).into();
+    }
+}
+
 fn identity_value(paths: &Paths, identity: &identity::Identity) -> Value {
     json!({
         "identity": text::identity(&identity.public),
@@ -209,9 +238,12 @@ fn identity_text(value: &Value) -> String {
         Some(kind) => format!("{} ({kind})", field("owner")),
         None => "itself".to_owned(),
     };
+    let identity = match value["name"].as_str() {
+        Some(name) => format!("{}  {}", field("identity"), printable(name)),
+        None => field("identity"),
+    };
     format!(
-        "Identity: {}\nOwner:    {owner}\nContact:  {}",
-        field("identity"),
+        "Identity: {identity}\nOwner:    {owner}\nContact:  {}",
         field("contact")
     )
 }

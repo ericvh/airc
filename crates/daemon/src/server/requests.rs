@@ -246,7 +246,14 @@ impl Shared {
         let me = &self.me;
         let addr = self.transport.addr();
         let sub = self.sub_out(core, me);
+        let name = core.token_name(me, &self.main);
         let identity = self.acting(core)?;
+        let contact = text::named_contact(
+            &identity.public,
+            &identity.kem,
+            &identity.chain,
+            name.as_ref(),
+        );
         let (connected, channels, version_notices, suite_notices) = if let Some(sub) = &sub {
             (0, usize::from(sub.member), Vec::new(), Vec::new())
         } else {
@@ -267,7 +274,12 @@ impl Shared {
             identity: text::identity(me),
             owner: text::identity(&identity.owner),
             kind: kind_out(identity.kind),
-            contact: identity.contact(),
+            contact,
+            unnamed_contact: name
+                .as_ref()
+                .map(|_| text::contact(&identity.public, &identity.kem, &identity.chain)),
+            name: name.as_ref().map(|name| name.name.clone()),
+            name_source: name.as_ref().map(|_| api::NameSource::Card),
             addr: text::peer_addr(&addr),
             relays: addr.relays,
             connected,

@@ -93,6 +93,12 @@ pub(crate) struct DaemonRunArgs {
     /// also requires X25519MLKEM768, as --require-hybrid does.
     #[arg(long)]
     pub(crate) require_peer_auth: bool,
+    /// Send the display name of the profile card, signed by the identity,
+    /// to each connected endpoint. Endpoints that share no channel with you
+    /// then see the name beside your key. The name is a claim and is never
+    /// an address.
+    #[arg(long)]
+    pub(crate) advertise_name: bool,
 }
 
 #[derive(Subcommand)]
@@ -151,7 +157,7 @@ pub(crate) struct RunArgs {
 impl DaemonRunArgs {
     /// The options as structured fields: `relay`, `no_relay`, `relay_only`,
     /// `require_hybrid`, `require_peer_auth`, `share_known_peers`,
-    /// `discover_lan`, `dns_discovery`, and `loopback`.
+    /// `discover_lan`, `dns_discovery`, `loopback`, and `advertise_name`.
     pub(crate) fn fields(&self) -> serde_json::Value {
         serde_json::json!({
             "relay": self.transport.relay,
@@ -163,12 +169,13 @@ impl DaemonRunArgs {
             "discover_lan": self.discover_lan,
             "dns_discovery": self.dns_discovery,
             "loopback": self.loopback,
+            "advertise_name": self.advertise_name,
         })
     }
 
     /// Applies the options over `settings`, each option given taking the
     /// place of its setting.
-    pub(crate) fn apply(self, settings: &mut airc_state::settings::Daemon) {
+    pub(crate) fn apply(self, file: &mut airc_state::settings::DaemonFile) {
         let Self {
             transport,
             share_known_peers,
@@ -176,7 +183,10 @@ impl DaemonRunArgs {
             dns_discovery,
             loopback: _,
             require_peer_auth: _,
+            advertise_name,
         } = self;
+        file.advertise_name |= advertise_name;
+        let settings = &mut file.network;
         settings.apply_relay_flags(transport.relay_flags());
         settings.share_known_peers |= share_known_peers;
         settings.discover_lan |= discover_lan;

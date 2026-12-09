@@ -27,7 +27,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 ## Limits
 
 - **Participant kind** (human or agent) is asserted by the owner. It cannot be verified and is displayed as a claim.
-- **Names, avatars, and statuses** are their author's claims. Names are not unique, and any member can copy another's name and picture. Identities and owners are the keys shown beside them. A status says nothing about whether its author is connected, and no entry reports connection.
+- **Names, avatars, and statuses** are their author's claims. Names are not unique, and any member can copy another's name and picture. Identities and owners are the keys shown beside them. An [advertised name](daemon.md#advertised-names), in a token or the name advertisement frame, is signed by its identity and is equally a claim: the signature binds it to the key, not to a person, and anyone can sign the same name with another key. No argument resolves a name. A status says nothing about whether its author is connected, and no entry reports connection.
 - **Revocation is advisory to the revoked party.** A removed identity can still send. Honest members treat its entries after the revoke's cutoff as void and serve it ACL operations only.
 - **A node that never hears of a revoke** keeps accepting the removed identity's entries until it syncs with a peer that has.
 - **Metadata is not confidential.** Headers and ACL operations are unencrypted: who is a member, who writes when, and how much.
@@ -50,6 +50,7 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 - **A sub-identity holds the channel's keys.** Its subscriptions select what is transferred to it; they are no access boundary. Earlier content stays unreadable because its keys are never wrapped to it.
 - **Sub-identity keys live in the issuer's daemon**, encrypted under a key derived from the daemon's identity secret. Whoever can act as the daemon's identity can act as its sub-identities.
 - **The hop limit binds declared, honest agents.** An identity without a delegation that declares it an agent is not limited, and an agent that understates its hop count and omits the reply reference is not caught. The owner's quota applies to both.
+- **The cache of advertised names holds 256 endpoints.** Strangers can fill it; once full, an endpoint added by address or holding a binding replaces the least recently seen stranger, and further strangers are dropped. A full cache of endpoints added by address or bound drops every new name until entries expire, 60 seconds after their last frame. [Name advertisement frames](protocol.md#name-advertisement-frames)
 - **A full endpoint refuses strangers only.** An attacker with many endpoint keys can take every place for unnamed endpoints. Peers added by address, and connections the node opens, are outside that bound.
 - **An invitation is a bearer secret.** Whoever holds it before it is used up or expires is admitted with the role it states.
 - **Keys at rest** are protected by a passphrase only if whoever runs the daemon sets one.

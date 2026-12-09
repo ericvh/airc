@@ -512,17 +512,21 @@ impl Service {
     /// them, and the options that have no setting. `None` when
     /// `daemon.yaml` cannot be read or the result does not combine.
     fn network(&self, options: &DaemonRunArgs) -> Option<Value> {
-        let mut settings = airc_state::settings::Daemon::load(&self.paths).ok()?;
-        options.clone().apply(&mut settings);
-        settings.check().ok()?;
-        let airc_state::settings::Daemon {
-            version: _,
-            relays,
-            direct,
-            share_known_peers,
-            discover_lan,
-            dns_discovery,
-        } = settings;
+        let mut file = airc_state::settings::DaemonFile::load(&self.paths).ok()?;
+        options.clone().apply(&mut file);
+        file.network.check().ok()?;
+        let airc_state::settings::DaemonFile {
+            network:
+                airc_state::settings::Daemon {
+                    version: _,
+                    relays,
+                    direct,
+                    share_known_peers,
+                    discover_lan,
+                    dns_discovery,
+                },
+            advertise_name,
+        } = file;
         let relays = match relays {
             airc_net::Relays::Public => json!("public"),
             airc_net::Relays::Disabled => json!("none"),
@@ -537,6 +541,7 @@ impl Service {
             "require_hybrid": options.transport.require_hybrid,
             "require_peer_auth": options.require_peer_auth,
             "loopback": options.loopback,
+            "advertise_name": advertise_name,
         }))
     }
 
@@ -606,6 +611,7 @@ fn run_arguments(args: DaemonRunArgs) -> Vec<String> {
         dns_discovery,
         loopback,
         require_peer_auth,
+        advertise_name,
     } = args;
     let mut arguments = Vec::new();
     for url in relay {
@@ -619,6 +625,7 @@ fn run_arguments(args: DaemonRunArgs) -> Vec<String> {
         (share_known_peers, "--share-known-peers"),
         (discover_lan, "--discover-lan"),
         (loopback, "--loopback"),
+        (advertise_name, "--advertise-name"),
     ] {
         if set {
             arguments.push(flag.to_owned());
@@ -765,6 +772,7 @@ mod tests {
             dns_discovery: Some("zone.example".to_owned()),
             loopback: true,
             require_peer_auth: true,
+            advertise_name: true,
         };
         assert_eq!(
             run_arguments(args),
@@ -778,6 +786,7 @@ mod tests {
                 "--require-peer-auth",
                 "--share-known-peers",
                 "--loopback",
+                "--advertise-name",
                 "--dns-discovery",
                 "zone.example",
             ]

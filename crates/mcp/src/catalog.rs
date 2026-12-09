@@ -49,7 +49,7 @@ pub(super) const TOOLS: &[Tool] = &[
         "status",
         false,
         Effect::Reads,
-        "This identity, its owner and kind, and its contact and address tokens. For a helper, includes its group, issuer, and expiry.",
+        "This identity, its owner and kind, its advertised name, and its contact and address tokens. For a helper, includes its group, issuer, and expiry.",
     ),
     tool(
         "channels",

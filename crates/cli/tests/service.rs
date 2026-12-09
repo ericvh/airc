@@ -245,6 +245,7 @@ mod launchd {
                 "discover_lan": false,
                 "dns_discovery": null,
                 "loopback": false,
+                "advertise_name": false,
             })
         );
         assert_eq!(
@@ -258,6 +259,7 @@ mod launchd {
                 "require_hybrid": false,
                 "require_peer_auth": false,
                 "loopback": false,
+                "advertise_name": false,
             })
         );
 

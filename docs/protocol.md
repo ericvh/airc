@@ -474,6 +474,40 @@ family during channel sync. Frame contents, limits, and pacing are in
 [Succession](succession.md#distribution).
 [Frame codec](../crates/proto/src/migration/exchange.rs)
 
+### Name advertisement frames
+
+A daemon with `advertise_name` sends its primary identity's
+[advertised name](daemon.md#advertised-names) in its own family:
+`00 41 49 52 43 05 01` precedes a canonical version 1 postcard payload of
+the sender's endpoint key and a `SignedName`. A frame is at most 8 KiB.
+
+- A `SignedName` is the identity, the name, the profile card's revision,
+  and the identity's signature. The signature covers the signing input of
+  the domain `airc/peer-name/v1` and the canonical encoding of the
+  identity, name, revision, and an optional endpoint key, which is not
+  transmitted: the frame's endpoint key in a frame, none in a token. The
+  endpoint key itself signs nothing.
+- The name is checked as a card's display name is, at most 64 bytes, and
+  must hold no character for which `airc_proto::text::acts` is true.
+- The receiver accepts a frame only when its endpoint key is the endpoint
+  QUIC authenticated and the signature verifies. It keeps the name for
+  60 seconds after the last frame, for at most 256 endpoints, and ignores
+  a lower revision than one it holds for the same identity.
+- A frame identical to the one last accepted from the endpoint refreshes
+  the entry without a signature check. Another frame from it less than
+  2.5 seconds after the accepted one is dropped unchecked.
+- When 256 endpoints are held, a frame from an endpoint added by address
+  or holding an unexpired binding replaces the least recently seen entry of
+  an endpoint that had neither when accepted. A frame from any other
+  endpoint is dropped.
+- The sender sends at most one frame every five seconds to each connected
+  endpoint. Nodes neither reply to it nor forward it. A mailbox sends none.
+- Builds that predate the family ignore it and continue syncing.
+
+Contact tokens of version 2 and invitations of version 3 carry a
+`SignedName` signed without an endpoint key.
+[Signed name](../crates/proto/src/name.rs) · [Name cache](../crates/node/src/node/names.rs)
+
 ### Version notices
 
 A version notice is seven bytes: `00 41 49 52 43 01` followed by the
@@ -563,9 +597,13 @@ An invitation is a secret an operator or admin's node issues for one channel, wi
 - An invitation token of version 2 appends the version byte `02` and the
   issuer's peer authentication key to the fields of version 1 (channel,
   issuer, address, secret, expiry). Version 1 is a strict prefix of
-  version 2, so a token decodes as one version only. This build reads
-  both and writes version 2. Builds that read only version 1 refuse a
-  version 2 token as an invalid invitation.
+  version 2, so a token decodes as one version only. Version 3 appends the
+  version byte `03`, the peer authentication key, and the issuer's
+  [signed name](#name-advertisement-frames) instead. This build reads all
+  three and writes version 3, or version 2 when the issuer has no
+  advertised name or asks for none (`channel invite --no-name`). Builds
+  that read only earlier versions refuse a later token as an invalid
+  invitation. A name the issuer did not sign makes the token invalid.
 - The holder's node pins the issuer's key for the issuer's endpoint before
   it sends `Join`. With `--require-peer-auth` at the holder, the secret is
   sent only once the issuer's endpoint has proved possession of that key.

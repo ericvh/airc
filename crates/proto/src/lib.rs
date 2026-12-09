@@ -16,6 +16,7 @@ mod ids;
 mod keys;
 pub mod limits;
 pub mod migration;
+mod name;
 pub mod owner;
 mod peer_auth;
 mod quorum;
@@ -23,6 +24,7 @@ mod rotation;
 mod signed;
 mod subchannel;
 mod sync;
+pub mod text;
 
 pub use binding::{TransportBinding, TransportKind};
 pub use body::{
@@ -43,6 +45,7 @@ pub use envelope::{
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
 pub use keys::{Chain, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
+pub use name::{MAX_NAME_FRAME_BYTES, NAME_DOMAIN, NameAdvertisement, SignedName};
 pub use peer_auth::{
     MAX_PEER_AUTH_PROOF_BYTES, PEER_AUTH_DOMAIN, PEER_AUTH_EXPORTER_BYTES,
     PEER_AUTH_EXPORTER_LABEL, PEER_AUTH_VERSION, PeerAuthProof, PeerAuthStatement, PeerRole,

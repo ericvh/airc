@@ -73,11 +73,11 @@ source: crates/cli/tests/cli/output.rs
     "owner_show": "{owners: [OwnerHistory]}",
     "owner_submit": "OwnerHistory",
     "participant_get": "Participant",
-    "peer_add": "Peer",
+    "peer_add": "NamedPeer",
     "peer_auth_rotate": "PeerAuthKey",
     "peer_auth_show": "PeerAuthKey",
     "peer_discover": "{peers: [PeerHint]}",
-    "peer_list": "{peers: [Peer]}",
+    "peer_list": "{peers: [NamedPeer]}",
     "peer_lookup": "PeerHint",
     "peer_pin": "PeerPin",
     "peer_unpin": "{peer: string, removed: boolean}",
@@ -5545,6 +5545,13 @@ source: crates/cli/tests/cli/output.rs
           "description": "The token to hand over. It is a secret until it expires.",
           "type": "string"
         },
+        "unnamed_invite": {
+          "description": "The same invitation as a token of version 2, without the inviter's\nadvertised name, for recipients on builds before advertised names.\nPresent when `invite` carries a name. Equally a secret.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "uses": {
           "description": "Number of identities it admits.",
           "format": "uint32",
@@ -7882,6 +7889,300 @@ source: crates/cli/tests/cli/output.rs
       "title": "MigrationStatus",
       "type": "object"
     },
+    "NamedPeer": {
+      "$defs": {
+        "NameSource": {
+          "description": "Where a shown name comes from. Every name is a claim, shown beside the\nkey that signed it and never used as an address.",
+          "oneOf": [
+            {
+              "const": "card",
+              "description": "The display name of a card in a channel this daemon's identity\nshares with the named identity, or of the daemon's own profile\ncard.",
+              "type": "string"
+            },
+            {
+              "const": "advertised",
+              "description": "A signed name that the endpoint advertised in the name\nadvertisement frame. Unverified.",
+              "type": "string"
+            },
+            {
+              "const": "token",
+              "description": "A signed name carried in a contact token or an invitation.\nUnverified.",
+              "type": "string"
+            }
+          ]
+        },
+        "PeerAuth": {
+          "description": "The result of peer authentication on a connection.",
+          "oneOf": [
+            {
+              "const": "authenticated",
+              "description": "The peer proved possession of a key that a pin names for its\nendpoint.",
+              "type": "string"
+            },
+            {
+              "const": "unpinned",
+              "description": "The peer proved possession of a key that no pin names for its\nendpoint.",
+              "type": "string"
+            },
+            {
+              "const": "absent",
+              "description": "The connection negotiated `airc/1`: the peer gives no proof.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "The peer's proof did not verify, or none arrived in time.",
+              "type": "string"
+            }
+          ]
+        },
+        "PeerRelease": {
+          "description": "Release and protocol versions reported by a peer daemon.",
+          "properties": {
+            "envelope": {
+              "description": "Highest envelope version the peer reads.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sync": {
+              "description": "Sync version the peer sends.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "version": {
+              "description": "AiRC build version, including commit metadata when available.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "version",
+            "sync",
+            "envelope"
+          ],
+          "type": "object"
+        },
+        "PeerState": {
+          "description": "How a peer stands, from what a daemon saw of it.",
+          "oneOf": [
+            {
+              "const": "connected",
+              "description": "A connection is open.",
+              "type": "string"
+            },
+            {
+              "const": "waiting",
+              "description": "No connection was ever seen, and attempts have not failed for five\nminutes.",
+              "type": "string"
+            },
+            {
+              "const": "unreachable",
+              "description": "Attempts to connect have failed for at least five minutes.",
+              "type": "string"
+            },
+            {
+              "const": "offline",
+              "description": "A connection was seen before and none is open now.",
+              "type": "string"
+            }
+          ]
+        },
+        "PeerVersion": {
+          "description": "A recent incompatible version observed from a known endpoint.",
+          "properties": {
+            "count": {
+              "description": "How often the current version has been observed while active.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "layer": {
+              "$ref": "#/$defs/VersionLayer",
+              "description": "Where the version appeared."
+            },
+            "peer": {
+              "description": "The sending endpoint in hexadecimal.",
+              "type": "string"
+            },
+            "supported": {
+              "description": "The highest version of this layer supported locally.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "version": {
+              "description": "The version observed.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "peer",
+            "layer",
+            "version",
+            "supported",
+            "count"
+          ],
+          "type": "object"
+        },
+        "VersionLayer": {
+          "description": "Where an incompatible version was seen.",
+          "oneOf": [
+            {
+              "const": "sync",
+              "description": "Sync datagram or explicit version notice.",
+              "type": "string"
+            },
+            {
+              "const": "envelope",
+              "description": "Signed envelope payload header.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A peer entry of `peer_list` and `peer_add`: a [`Peer`] and the name\nshown for it, if any. A card in a shared channel takes precedence over\nan advertised name.",
+      "properties": {
+        "added_ms": {
+          "description": "When the peer was added by address, Unix milliseconds by the\ndaemon's clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "addr": {
+          "description": "Address token, for peers that were added by address.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connected": {
+          "description": "Whether a connection is open.",
+          "type": "boolean"
+        },
+        "connected_ms": {
+          "description": "When a connection with the peer was last seen open, Unix\nmilliseconds by the daemon's clock.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "failing_since_ms": {
+          "description": "When the daemon's attempts to connect to the peer began failing,\nUnix milliseconds by the daemon's clock. Cleared by a connection or\na new address, and not kept across restarts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "failure": {
+          "description": "Why the last attempt to connect failed, in the transport's words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identity": {
+          "description": "The identity the name belongs to, which signed it or authored the\ncard.",
+          "type": "string"
+        },
+        "key_exchange": {
+          "description": "TLS key exchange group negotiated on peer QUIC, when connected and\nreported.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The name. Text written by another participant: escape it before\ndisplay.",
+          "type": "string"
+        },
+        "name_source": {
+          "$ref": "#/$defs/NameSource",
+          "description": "Where the name comes from: `card` or `advertised`."
+        },
+        "observed_sync": {
+          "description": "Sync version recently observed in this endpoint's traffic or notices.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "peer": {
+          "description": "Endpoint ID.",
+          "type": "string"
+        },
+        "peer_auth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeerAuth"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The result of peer authentication on the open connection; absent\nwhile proofs are exchanged and when not connected."
+        },
+        "peer_auth_key": {
+          "description": "The peer authentication key the peer proved possession of, as\n`0003:<hex>`, when `peer_auth` is `authenticated` or `unpinned`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "release": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeerRelease"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The versions recently advertised by this endpoint, when available."
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeerState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the peer stands, from what this daemon saw. Absent from daemons\nthat predate it."
+        },
+        "version_notices": {
+          "description": "Recent incompatible versions observed from this endpoint.",
+          "items": {
+            "$ref": "#/$defs/PeerVersion"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "peer",
+        "connected"
+      ],
+      "title": "NamedPeer",
+      "type": "object"
+    },
     "OwnerHistory": {
       "$defs": {
         "OwnerChangeKind": {
@@ -8505,268 +8806,6 @@ source: crates/cli/tests/cli/output.rs
         "subs"
       ],
       "title": "Participant",
-      "type": "object"
-    },
-    "Peer": {
-      "$defs": {
-        "PeerAuth": {
-          "description": "The result of peer authentication on a connection.",
-          "oneOf": [
-            {
-              "const": "authenticated",
-              "description": "The peer proved possession of a key that a pin names for its\nendpoint.",
-              "type": "string"
-            },
-            {
-              "const": "unpinned",
-              "description": "The peer proved possession of a key that no pin names for its\nendpoint.",
-              "type": "string"
-            },
-            {
-              "const": "absent",
-              "description": "The connection negotiated `airc/1`: the peer gives no proof.",
-              "type": "string"
-            },
-            {
-              "const": "failed",
-              "description": "The peer's proof did not verify, or none arrived in time.",
-              "type": "string"
-            }
-          ]
-        },
-        "PeerRelease": {
-          "description": "Release and protocol versions reported by a peer daemon.",
-          "properties": {
-            "envelope": {
-              "description": "Highest envelope version the peer reads.",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "sync": {
-              "description": "Sync version the peer sends.",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "version": {
-              "description": "AiRC build version, including commit metadata when available.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "version",
-            "sync",
-            "envelope"
-          ],
-          "type": "object"
-        },
-        "PeerState": {
-          "description": "How a peer stands, from what a daemon saw of it.",
-          "oneOf": [
-            {
-              "const": "connected",
-              "description": "A connection is open.",
-              "type": "string"
-            },
-            {
-              "const": "waiting",
-              "description": "No connection was ever seen, and attempts have not failed for five\nminutes.",
-              "type": "string"
-            },
-            {
-              "const": "unreachable",
-              "description": "Attempts to connect have failed for at least five minutes.",
-              "type": "string"
-            },
-            {
-              "const": "offline",
-              "description": "A connection was seen before and none is open now.",
-              "type": "string"
-            }
-          ]
-        },
-        "PeerVersion": {
-          "description": "A recent incompatible version observed from a known endpoint.",
-          "properties": {
-            "count": {
-              "description": "How often the current version has been observed while active.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "layer": {
-              "$ref": "#/$defs/VersionLayer",
-              "description": "Where the version appeared."
-            },
-            "peer": {
-              "description": "The sending endpoint in hexadecimal.",
-              "type": "string"
-            },
-            "supported": {
-              "description": "The highest version of this layer supported locally.",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "version": {
-              "description": "The version observed.",
-              "format": "uint8",
-              "maximum": 255,
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          "required": [
-            "peer",
-            "layer",
-            "version",
-            "supported",
-            "count"
-          ],
-          "type": "object"
-        },
-        "VersionLayer": {
-          "description": "Where an incompatible version was seen.",
-          "oneOf": [
-            {
-              "const": "sync",
-              "description": "Sync datagram or explicit version notice.",
-              "type": "string"
-            },
-            {
-              "const": "envelope",
-              "description": "Signed envelope payload header.",
-              "type": "string"
-            }
-          ]
-        }
-      },
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "A known peer.",
-      "properties": {
-        "added_ms": {
-          "description": "When the peer was added by address, Unix milliseconds by the\ndaemon's clock.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "addr": {
-          "description": "Address token, for peers that were added by address.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "connected": {
-          "description": "Whether a connection is open.",
-          "type": "boolean"
-        },
-        "connected_ms": {
-          "description": "When a connection with the peer was last seen open, Unix\nmilliseconds by the daemon's clock.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "failing_since_ms": {
-          "description": "When the daemon's attempts to connect to the peer began failing,\nUnix milliseconds by the daemon's clock. Cleared by a connection or\na new address, and not kept across restarts.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "failure": {
-          "description": "Why the last attempt to connect failed, in the transport's words.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "key_exchange": {
-          "description": "TLS key exchange group negotiated on peer QUIC, when connected and\nreported.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "observed_sync": {
-          "description": "Sync version recently observed in this endpoint's traffic or notices.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "peer": {
-          "description": "Endpoint ID.",
-          "type": "string"
-        },
-        "peer_auth": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PeerAuth"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The result of peer authentication on the open connection; absent\nwhile proofs are exchanged and when not connected."
-        },
-        "peer_auth_key": {
-          "description": "The peer authentication key the peer proved possession of, as\n`0003:<hex>`, when `peer_auth` is `authenticated` or `unpinned`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "release": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PeerRelease"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The versions recently advertised by this endpoint, when available."
-        },
-        "state": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PeerState"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "How the peer stands, from what this daemon saw. Absent from daemons\nthat predate it."
-        },
-        "version_notices": {
-          "description": "Recent incompatible versions observed from this endpoint.",
-          "items": {
-            "$ref": "#/$defs/PeerVersion"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "peer",
-        "connected"
-      ],
-      "title": "Peer",
       "type": "object"
     },
     "PeerAuthKey": {
@@ -9398,6 +9437,26 @@ source: crates/cli/tests/cli/output.rs
     },
     "Status": {
       "$defs": {
+        "NameSource": {
+          "description": "Where a shown name comes from. Every name is a claim, shown beside the\nkey that signed it and never used as an address.",
+          "oneOf": [
+            {
+              "const": "card",
+              "description": "The display name of a card in a channel this daemon's identity\nshares with the named identity, or of the daemon's own profile\ncard.",
+              "type": "string"
+            },
+            {
+              "const": "advertised",
+              "description": "A signed name that the endpoint advertised in the name\nadvertisement frame. Unverified.",
+              "type": "string"
+            },
+            {
+              "const": "token",
+              "description": "A signed name carried in a contact token or an invitation.\nUnverified.",
+              "type": "string"
+            }
+          ]
+        },
         "PeerRelease": {
           "description": "Release and protocol versions reported by a peer daemon.",
           "properties": {
@@ -9587,7 +9646,7 @@ source: crates/cli/tests/cli/output.rs
           "type": "integer"
         },
         "contact": {
-          "description": "Contact token: what to give someone who is to admit this identity\nor message it directly.",
+          "description": "Contact token: what to give someone who is to admit this identity\nor message it directly. Of version 2, carrying the advertised name,\nwhen `name` is set.",
           "type": "string"
         },
         "endpoint": {
@@ -9604,6 +9663,24 @@ source: crates/cli/tests/cli/output.rs
             "string",
             "null"
           ]
+        },
+        "name": {
+          "description": "The identity's advertised name: the display name of its profile\ncard. Absent without one, for a sub-identity, and from daemons that\npredate it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name_source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NameSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where `name` comes from: `card` for the profile card."
         },
         "owner": {
           "description": "Key accountable for the identity: the root of its delegation chain,\nor the identity itself.",
@@ -9650,6 +9727,13 @@ source: crates/cli/tests/cli/output.rs
             "$ref": "#/$defs/SuiteNotice"
           },
           "type": "array"
+        },
+        "unnamed_contact": {
+          "description": "The contact token of version 1, without the name, for recipients on\nbuilds before advertised names. Present when `contact` carries a\nname.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "version_notices": {
           "description": "Recent incompatible versions observed from known endpoints.",

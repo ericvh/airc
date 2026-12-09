@@ -697,7 +697,7 @@ across sections. Long lists and settings scroll inside the window.
   and restart** writes the file and restarts the daemon, or starts it when
   it is stopped; **Save only** writes it, and the daemon reads it at its
   next start; **Discard** returns to the file. Outside macOS the one
-  action is **Save**.
+  action is **Save**. The form keeps `advertise_name`, which it does not show.
 - A setting that an option recorded in the service definition replaces is
   shown with the option's value, cannot be edited, and says that the
   launch command sets it. The window reads the recorded options and the

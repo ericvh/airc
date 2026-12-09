@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::{Passphrases, Session};
 use crate::args::{DaemonCommand, DaemonRunArgs};
-use crate::output::{Failure, Output, failure, label, typed, utc};
+use crate::output::{Failure, Output, failure, label, printable, typed, utc};
 
 pub(super) fn execute(
     command: DaemonCommand,
@@ -98,8 +98,12 @@ pub(super) fn execute(
             Ok(Output {
                 plain: None,
                 text: format!(
-                    "Identity:  {}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}\nBuild:     {build}{}{notices}",
+                    "Identity:  {}{}\nContact:   {}\nEndpoint:  {}\nAddress:   {}\nRelays:    {relays}{connected}\nChannels:  {}\nPID:       {}\nBuild:     {build}{}{notices}",
                     status.identity,
+                    status
+                        .name
+                        .as_deref()
+                        .map_or_else(String::new, |name| format!("  {}", printable(name))),
                     status.contact,
                     status.endpoint,
                     status.addr,
@@ -163,13 +167,17 @@ fn run_daemon(
     let loopback = args.loopback;
     let require_hybrid = args.transport.require_hybrid;
     let require_peer_auth = args.require_peer_auth;
-    let settings::Daemon {
-        version: _,
-        relays,
-        direct,
-        share_known_peers,
-        discover_lan,
-        dns_discovery,
+    let settings::DaemonFile {
+        network:
+            settings::Daemon {
+                version: _,
+                relays,
+                direct,
+                share_known_peers,
+                discover_lan,
+                dns_discovery,
+            },
+        advertise_name,
     } = daemon_settings(paths, args)?;
     let options = Options {
         paths: paths.clone(),
@@ -189,9 +197,13 @@ fn run_daemon(
         .map_err(|e| failure("daemon_failed", e.to_string()))?;
     let dir = paths.dir.display().to_string();
     runtime
-        .block_on(airc_daemon::run(options, || {
-            eprintln!("airc: daemon running for {dir}");
-        }))
+        .block_on(airc_daemon::run_advertising(
+            options,
+            advertise_name,
+            || {
+                eprintln!("airc: daemon running for {dir}");
+            },
+        ))
         .map_err(|e| failure(e.code(), e.to_string()))?;
     Ok(Output {
         plain: None,
@@ -202,10 +214,10 @@ fn run_daemon(
 
 /// The settings of `daemon.yaml` with each option given taking the place
 /// of its setting.
-fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemon, Failure> {
-    let mut settings = settings::Daemon::open(paths).map_err(settings_failure)?;
-    args.apply(&mut settings);
-    settings.check().map_err(|reason| {
+fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::DaemonFile, Failure> {
+    let mut file = settings::DaemonFile::open(paths).map_err(settings_failure)?;
+    args.apply(&mut file);
+    file.network.check().map_err(|reason| {
         failure(
             "invalid_settings",
             format!(
@@ -214,8 +226,8 @@ fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemo
             ),
         )
     })?;
-    super::warn_unusual_relays(&settings);
-    Ok(settings)
+    super::warn_unusual_relays(&file.network);
+    Ok(file)
 }
 
 fn settings_failure(error: state::Error) -> Failure {

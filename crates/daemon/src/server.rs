@@ -37,6 +37,7 @@ mod leases;
 mod mentions;
 mod messages;
 mod migration;
+mod names;
 mod owners;
 mod peers;
 mod presentation;
@@ -184,6 +185,8 @@ struct Core {
     owner_pins: Vec<(PeerId, PublicKey)>,
     /// The card and status published in every channel.
     profile: Profile,
+    /// The profile name as last signed for tokens.
+    token_name: Option<airc_proto::SignedName>,
     journal: Journal,
     /// Set when a journal write failed. Nothing is sent afterwards.
     journal_failed: bool,
@@ -240,6 +243,8 @@ struct Inner {
     passphrase: Option<secrecy::SecretString>,
     /// The daemon's own identity.
     main: PublicKey,
+    /// Whether to send the name advertisement frame to connected endpoints.
+    advertise_name: bool,
     /// Counts changes of what clients read: stored entries and local state
     /// such as read cursors. Reported by `changes`.
     changed: watch::Sender<u64>,
@@ -665,6 +670,7 @@ fn prepare_core(
             owner_routes,
             owner_pins,
             profile,
+            token_name: None,
             journal,
             journal_failed: false,
         },
@@ -717,7 +723,20 @@ fn restore_reads(
 
 /// Runs a daemon until it is asked to stop, by `stop` on the API or by
 /// SIGINT or SIGTERM. `ready` is called once the socket accepts requests.
+/// The daemon advertises no name; see [`run_advertising`].
 pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
+    run_advertising(options, false, ready).await
+}
+
+/// Runs a daemon as [`run`] does. With `advertise_name`, it sends the name
+/// advertisement frame, with the display name of its profile card, to each
+/// connected endpoint: `advertise_name` in `daemon.yaml` or
+/// `--advertise-name`.
+pub async fn run_advertising(
+    options: Options,
+    advertise_name: bool,
+    ready: impl FnOnce(),
+) -> Result<(), Error> {
     let paths = options.paths;
     let keys = Keys::load(&paths, options.passphrase.as_ref())?;
     let passphrase = options.passphrase;
@@ -762,13 +781,14 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         &loaded.pairings.peer_auth_pins(),
         &loaded.saved.current().peer_pins,
     ));
-    let (me, core) = match prepare_core(&paths, &transport, registry, keys, loaded) {
+    let (me, mut core) = match prepare_core(&paths, &transport, registry, keys, loaded) {
         Ok(ready) => ready,
         Err(error) => {
             transport.close().await;
             return Err(error);
         }
     };
+    core.advertise_name(&me, advertise_name);
     let _ = tokio::time::timeout(driver::ONLINE_WAIT, transport.online()).await;
     let shared = Arc::new(Shared {
         me: me.clone(),
@@ -778,6 +798,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             paths,
             passphrase,
             main: me,
+            advertise_name,
             changed: watch::Sender::new(1),
             stream_watches: Mutex::new(waiting::Watches::default()),
             address_watches: Mutex::new(waiting::Watches::default()),
@@ -821,6 +842,11 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
                 core.node.tick(now());
                 if core.node.version_revision() != revision {
                     shared.touch();
+                }
+                // At most one frame every five seconds per endpoint: a new
+                // connection gets the name within a tick.
+                for peer in shared.transport.connected() {
+                    core.node.announce_name(&peer, now());
                 }
                 ticks += 1;
                 if ticks.is_multiple_of(SYNC_EVERY) {

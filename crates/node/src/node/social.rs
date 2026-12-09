@@ -132,6 +132,19 @@ impl Node {
         channel: &ChannelId,
         author: &PublicKey,
     ) -> crate::Result<Option<Card>> {
+        Ok(self
+            .latest_card_at(me, channel, author)?
+            .map(|(card, _)| card))
+    }
+
+    /// The latest readable main-stream card of an author, by their log,
+    /// with the timestamp its author gave it.
+    pub fn latest_card_at(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        author: &PublicKey,
+    ) -> crate::Result<Option<(Card, u64)>> {
         let (reader, replica, registry) = self.reading(me, channel)?;
         Ok(replica.latest_card(reader, author, registry))
     }

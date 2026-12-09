@@ -17,6 +17,6 @@ pub mod state;
 
 pub use check::{CheckError, check};
 pub use owner_contacts::check_owner_contacts;
-pub use server::{Error, Options, run};
+pub use server::{Error, Options, run, run_advertising};
 
 pub use airc_runtime::{driver, shutdown_signal};

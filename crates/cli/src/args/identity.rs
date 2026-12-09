@@ -24,8 +24,16 @@ pub(crate) enum SuiteArg {
 pub(crate) enum IdentityCommand {
     /// Print the identity key, its owner, and the contact token.
     ///
-    /// This does not need a daemon.
-    Show,
+    /// This does not need a daemon. If a daemon runs for the state
+    /// directory and the profile card has a display name, the contact token
+    /// carries that name, signed by the identity, and the name is printed
+    /// beside the key. Builds before advertised names refuse such a token.
+    Show {
+        /// Print a contact token without the name, which earlier builds
+        /// read.
+        #[arg(long)]
+        no_name: bool,
+    },
     /// Sign a delegation that lets another identity act for this owner.
     ///
     /// Prints a delegation token. Give it to the other identity, which
