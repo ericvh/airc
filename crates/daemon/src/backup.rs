@@ -31,8 +31,9 @@ const STATE_FILES: [&str; 7] = [
 /// that the backup used as a state directory finds them.
 const SETTINGS_FILES: [&str; 2] = ["daemon.yaml", "gui.yaml"];
 
-/// The extension of the history archives the daemon keeps.
-const ARCHIVE_EXTENSION: &str = "archive";
+/// The extensions of the history files the daemon keeps: archives and
+/// manifests, and the parts of multi-part archives.
+const ARCHIVE_EXTENSIONS: [&str; 2] = ["archive", "part"];
 
 /// What [`backup`] wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,7 +154,8 @@ fn copy_file(
     Ok(())
 }
 
-/// Copies the history archives in `from`, in name order, to `to`.
+/// Copies the history archives, manifests, and parts in `from`, in name
+/// order, to `to`.
 fn copy_archives(from: &Path, to: &Path, files: &mut Vec<String>) -> Result<(), BackupError> {
     let entries = match fs::read_dir(from) {
         Ok(entries) => entries,
@@ -165,7 +167,8 @@ fn copy_archives(from: &Path, to: &Path, files: &mut Vec<String>) -> Result<(), 
         let path = entry.map_err(io_at(from))?.path();
         if path
             .extension()
-            .is_some_and(|extension| extension == ARCHIVE_EXTENSION)
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| ARCHIVE_EXTENSIONS.contains(&extension))
             && path.is_file()
         {
             archives.push(path);
@@ -203,6 +206,7 @@ mod tests {
         fs::write(paths.settings(), b"version: 2\n").unwrap();
         fs::create_dir_all(paths.history_archives()).unwrap();
         fs::write(paths.history_archives().join("ab.archive"), b"sealed").unwrap();
+        fs::write(paths.history_archives().join("cd.part"), b"part").unwrap();
         fs::write(paths.history_archives().join("ignored.tmp"), b"x").unwrap();
         fs::write(paths.dir.join("state.json.v4"), b"old").unwrap();
         let to = dir.path().join("backup");
@@ -214,7 +218,8 @@ mod tests {
                 "keys.json",
                 "state.json",
                 "daemon.yaml",
-                "history/ab.archive"
+                "history/ab.archive",
+                "history/cd.part"
             ]
         );
         assert_eq!(made.journal_version, None);
@@ -251,7 +256,7 @@ mod tests {
         // An empty directory is taken.
         let empty = dir.path().join("empty");
         fs::create_dir(&empty).unwrap();
-        assert_eq!(backup(&paths, &empty).unwrap().files.len(), 4);
+        assert_eq!(backup(&paths, &empty).unwrap().files.len(), 5);
     }
 
     #[test]

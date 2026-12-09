@@ -70,6 +70,13 @@ impl Shared {
                 core.node.announce_release(&peer);
             }
             self.tend_successions(&mut core);
+            if core
+                .history_export
+                .as_ref()
+                .is_some_and(|held| held.expired(now()))
+            {
+                core.history_export = None;
+            }
         }
         if ticks.is_multiple_of(profile::PUBLISH_EVERY) {
             self.publish_profile(&mut core, true);

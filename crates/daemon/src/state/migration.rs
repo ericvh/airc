@@ -5,8 +5,8 @@ use std::fs::File;
 use airc_crypto::{Registry, SecretKey};
 use airc_node::{Node, Stored};
 use airc_proto::migration::{
-    MigrationHistory, MigrationPolicy, MigrationPolicyId, MigrationProposal, MigrationRoster,
-    MigrationVote,
+    MigrationAbandonment, MigrationHistory, MigrationId, MigrationPolicy, MigrationPolicyId,
+    MigrationProposal, MigrationRoster, MigrationVote,
 };
 
 use super::{Journal, Keys, Paths};
@@ -43,6 +43,8 @@ impl MigrationAuthority {
                         | Stored::MigrationBootstrapPin { .. }
                         | Stored::MigrationVoteLock { .. }
                         | Stored::MigrationBootstrapLock { .. }
+                        | Stored::MigrationAbandonment { .. }
+                        | Stored::MigrationUnlock { .. }
                         | Stored::SigningHold(_)
                 )
             },
@@ -113,6 +115,41 @@ impl MigrationAuthority {
             )));
         }
         self.endorse(proposal, secret)
+    }
+
+    /// Abandons `abandoned` proposals of `source` under its pinned policy:
+    /// commits the abandonment, so that this store votes for none of them
+    /// again, and then signs it with the voting key `secret`.
+    pub fn abandon(
+        &mut self,
+        source: &airc_proto::ChannelId,
+        abandoned: Vec<MigrationId>,
+        secret: &SecretKey,
+    ) -> Result<
+        (
+            MigrationAbandonment,
+            airc_proto::migration::AbandonmentSignature,
+        ),
+        Error,
+    > {
+        let registry = self.node.registry().clone();
+        let invalid = |error: airc_proto::Error| Error::Node(error.into());
+        let policy = self.node.migration_policy(source).ok_or_else(|| {
+            invalid(airc_proto::Error::Invalid(
+                "channel migration policy is not durably pinned",
+            ))
+        })?;
+        let pin = policy.id(&registry).map_err(invalid)?;
+        let abandonment = MigrationAbandonment::new(source.clone(), pin, abandoned, &registry)
+            .map_err(invalid)?;
+        let record = self
+            .node
+            .prepare_migration_abandonment(&abandonment, secret)?;
+        self.persist(record)?;
+        let vote = self
+            .node
+            .endorse_migration_abandonment(&abandonment, secret)?;
+        Ok((abandonment, vote))
     }
 
     /// The source's durably pinned policy.

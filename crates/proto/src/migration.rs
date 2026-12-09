@@ -11,13 +11,17 @@ use crate::{
     ChannelId, Envelope, Error, FORWARD_VERSION, MsgId, Result, encode, limits, signing_input,
 };
 
+mod abandonment;
+mod activation;
 mod archive;
 mod bootstrap;
 mod exchange;
 mod history;
 mod roster;
 
-pub use archive::HistoryArchive;
+pub use abandonment::{AbandonmentSignature, MigrationAbandonment, MigrationUnlock};
+pub use activation::SuccessorActivation;
+pub use archive::{HistoryArchive, HistoryArchivePart, HistoryManifest, history_archive_version};
 pub use bootstrap::{MigrationApproval, MigrationBootstrap};
 pub use exchange::MigrationExchange;
 

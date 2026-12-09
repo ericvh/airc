@@ -223,6 +223,11 @@ pub(crate) enum MigrationCommand {
         /// The new file to write the roster to.
         #[arg(long, value_name = "FILE")]
         roster: PathBuf,
+        /// Propose even though contracts with a lease, a waiting request,
+        /// or an undecided candidate would stay in the source, where they
+        /// end at the boundary.
+        #[arg(long)]
+        leave_contracts: bool,
     },
     /// Check a proposal against what the daemon holds, before voting.
     Check {
@@ -235,6 +240,11 @@ pub(crate) enum MigrationCommand {
         /// The roster file.
         #[arg(long, value_name = "FILE")]
         roster: PathBuf,
+        /// Accept that contracts with a lease, a waiting request, or an
+        /// undecided candidate stay in the source, where they end at the
+        /// boundary.
+        #[arg(long)]
+        leave_contracts: bool,
     },
     /// Vote for a proposal with this identity. The daemon must be stopped.
     ///
@@ -276,10 +286,79 @@ pub(crate) enum MigrationCommand {
         #[arg(long, value_name = "FILE")]
         to: PathBuf,
     },
+    /// Write a group successor's first entries before its cutover applies.
+    ///
+    /// Run it on the daemon whose identity holds the creator seat of the
+    /// roster, once the migration is certified. It writes the successor's
+    /// genesis and the grants of its member seats, and saves them to a
+    /// file. Once the cutover applies, any daemon that applied it starts
+    /// the successor from the file with 'airc migration activate', also
+    /// while the creator seat's daemon is offline.
+    PrepareActivation {
+        /// The certificate file.
+        #[arg(long, value_name = "FILE")]
+        certificate: PathBuf,
+        /// The roster file.
+        #[arg(long, value_name = "FILE")]
+        roster: PathBuf,
+        /// The new file to write the activation to.
+        #[arg(long, value_name = "FILE")]
+        to: PathBuf,
+    },
+    /// Start the successor of an applied cutover from its activation file.
+    Activate {
+        /// The activation file that 'airc migration prepare-activation'
+        /// wrote.
+        activation: PathBuf,
+    },
+    /// Abandon migration proposals with this identity's vote. The daemon
+    /// must be stopped.
+    ///
+    /// Use it when the voters locked different proposals of the channel
+    /// and none can reach its threshold. The command records the
+    /// abandonment, so that this owner never votes for those proposals,
+    /// and signs it. Every voter of the policy signs the same proposals;
+    /// 'airc migration unlock' combines the signatures. Needs the
+    /// passphrase of protected keys.
+    Abandon {
+        /// The source channel, as a ch:… token.
+        channel: String,
+        /// The migration ID of a proposal to abandon. Repeat for each.
+        #[arg(long, value_name = "ID", required = true)]
+        migration: Vec<String>,
+        /// A policy file to pin first, for a state directory that holds no
+        /// pin of the channel's policy. Needs --policy-id.
+        #[arg(long, value_name = "FILE", requires = "policy_id")]
+        policy: Option<PathBuf>,
+        /// The policy ID you obtained over a trusted route.
+        #[arg(long, value_name = "ID", requires = "policy")]
+        policy_id: Option<String>,
+        /// The new file to write the signature to.
+        #[arg(long, value_name = "FILE")]
+        to: PathBuf,
+    },
+    /// Unlock the votes of abandoned proposals.
+    ///
+    /// Combines the abandonment signatures of every voter of the channel's
+    /// policy and records them in the daemon: it then accepts no
+    /// certificate of an abandoned proposal, and each voter whose vote
+    /// named one may vote again. Run it on every daemon that votes,
+    /// certifies, or applies.
+    Unlock {
+        /// The source channel, as a ch:… token or a name.
+        channel: String,
+        /// The migration ID of an abandoned proposal. Repeat for each.
+        #[arg(long, value_name = "ID", required = true)]
+        migration: Vec<String>,
+        /// An abandonment signature file. Repeat for each voter.
+        #[arg(long, value_name = "FILE", required = true)]
+        signature: Vec<PathBuf>,
+    },
     /// Show the migration state of a channel.
     ///
     /// The pinned policy, an applied cutover and its successor or dispute,
-    /// the predecessor, missing history, and pending resends.
+    /// the predecessor, missing history, pending resends, and abandoned
+    /// proposals.
     Status {
         /// The channel, as a ch:… token or a name.
         channel: String,

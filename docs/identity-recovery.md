@@ -14,8 +14,30 @@ voter and source channel. Nodes apply certified cutovers, pass their
 evidence to peers that share the source, start the successor, and deliver
 entitled history keys there. They serve source ciphertext to entitled
 successor seats, and export and import history archives: see
-[succession.md](succession.md).
+[succession.md](succession.md). Before relying on any of it, go through the
+[recovery prerequisites](#recovery-prerequisites).
 [Recovery decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
+
+## Recovery prerequisites
+
+Recovering an owner's identity, restoring channel writes, and reading old
+messages each need preparation made before the compromise or loss. A
+missing item can block that stage; the right column names what then
+remains.
+
+| # | Prerequisite | Check | Without it |
+|---|---|---|---|
+| 1 | The owner is enrolled with a recovery policy whose signers are independent of the owner's root key, and contacts pinned the enrollment ID over a trusted route | `airc owner show OWNER` lists the policy; each contact's daemon shows the owner `active` | A notice signed by the compromised key proves nothing; contacts verify the new key out of band ([Owner key history](#owner-key-history)) |
+| 2 | The recovery signers can each sign: their state directories, keys, and passphrases are kept apart from the owner's and from each other | Each signer runs `airc owner endorse` on a test statement and discards it | Fewer signers than the threshold cannot recover the owner |
+| 3 | Each channel that must continue has a pinned migration policy, approved by all original anchors while their keys were current, and every daemon that votes, certifies, or applies keeps the pin with its bootstrap evidence | `airc migration status CHANNEL` shows the policy on each of those daemons | A bootstrap after an anchor's key is retired needs a pin by trusted policy ID on each daemon; an anchor that cannot approve stops the first policy ([Certified channel cutover](#certified-channel-cutover)) |
+| 4 | Each voting authority has one current lock store, and its signing state is backed up with it: `journal.db` and `signing.json` | `airc daemon backup --to DIR` of each voter's state directory | A restored older store holds new votes until the owner releases the signing hold ([ADR 0037](adr/0037-resume-signing-after-restoring-state.md)); a lost store cannot prove which proposal its owner voted for |
+| 5 | Backups hold `keys.json`, `journal.db` with its write-ahead log, `state.json`, `history/`, and `signing.json` | A restore with the original peers offline reads a known message and every piece of a known attachment ([Backup and restore](daemon.md#backup-and-restore)) | Entries no peer holds, saved state, and imported history keys are lost |
+| 6 | A holder of each channel's history keys exports a history archive to a key of the owner's recovery, or a second eligible holder exists | `airc channel history export` succeeds, in parts when over 4 MiB ([Multi-part archives](succession.md#multi-part-archives)) | A device whose only source peer holds the retired key cannot receive history keys from it; lost epoch keys are not recoverable |
+| 7 | Contracts in the channel are ended, or the voters agree to leave them in the source | `airc migration check` without `--leave-contracts` passes | The default check refuses the vote; with `--leave-contracts` leases run to their deadlines in the source and are not transferred ([Successor roster](#successor-roster)) |
+| 8 | The voters agree on one proposal ID before anyone votes | Each voter runs `airc migration check` on the same files and compares the migration ID | Split votes need every voter's abandonment to unlock ([Split votes](#split-votes)) |
+| 9 | For a group successor, the creator seat prepares the activation as soon as the certificate exists, and hands the file to the other seats | `airc migration prepare-activation` writes it | A creator seat that is offline or rotated after the votes leaves the successor unstarted ([Activation without the creator seat](succession.md#activation-without-the-creator-seat)) |
+| 10 | Every node that applies a cutover has a build with the successor's suite, and a device that will hold only a new key has the cutover's files | `airc --version` on each; the certificate, history, roster, and bootstrap files kept with the archive | The cutover waits as a suite notice; a device whose only peer holds the retired key applies nothing from offers ([Limits](succession.md#limits)) |
+| 11 | Each owner of a direct channel is enrolled before it moves, and at most one of the two parties has rotated its root key | `airc owner show` on both parties | A legacy party holds no KEM key in the roster; a direct channel whose two parties both rotated stops syncing the source |
 
 ## Security boundaries
 
@@ -228,6 +250,64 @@ Application and activation are described in [succession.md](succession.md).
 An unavailable quorum stalls the cutover.
 Distinct certified proposals for one source channel stop its advancement. [Quorum finality](coordination.md#finality)
 
+### Split votes
+
+Each owner of the electorate is locked to one proposal ID per source. When
+the owners lock different proposals and none can reach its threshold, as in
+a direct channel whose two owners signed different proposals, no
+certificate can form and neither owner can vote again. Retrying the same
+proposal stays allowed.
+
+Every voter of the pinned policy can sign an abandonment of the split
+proposals:
+
+1. `airc migration abandon CHANNEL --migration ID… --to FILE` opens the
+   voter's stopped state directory, commits the abandonment of the named
+   proposals for that owner to the journal, and only then signs. From then
+   on that store votes for none of them, the one it voted for included.
+   The statement binds the source, the pinned policy ID, and the proposal
+   IDs in ascending order under `airc/channel-migration-abandonment/v1`,
+   so voters who name the same proposals sign the same statement. Each
+   signature also covers the proposal the signer's store is locked to, or
+   none, which the signature file carries.
+2. `airc migration unlock CHANNEL --migration ID… --signature FILE…`
+   combines the signatures. The unlock is valid only with a signature of
+   every voter of the policy, and only when, for each abandoned proposal,
+   the signatures that declare it locked plus the policy's fault bound stay
+   below the threshold. The daemon verifies it against its pin and journals
+   it. From then on it refuses every certificate of an abandoned
+   proposal, and a vote lock that names one no longer binds its owner: the
+   owner may vote for a new proposal, once, under the usual lock.
+3. The owners agree on a new proposal, vote, and certify it.
+
+No certificate of an abandoned proposal can form while every honest voter
+keeps its lock store and at most the fault bound of voters is dishonest.
+Such a certificate needs the threshold of votes for that proposal. Every
+voter signed the abandonment, and each honest one committed it before
+signing, so no honest store signs a further vote for it. Its existing votes
+are those cast before the abandonment: the honest ones are declared, and at
+most the fault bound are not, which the threshold check keeps below the
+threshold. A proposal that already had its threshold may be certified, so
+the unlock refuses to abandon it. For a policy of two owners with a fault
+bound of 1 this refuses every split; draft such a policy with a fault bound
+of 0. A node that holds the unlock also refuses such a certificate when a
+voter ignored its store: every vote in it comes from a signer of the
+abandonment.
+
+The guarantee rests on the same assumption as the one-vote lock. A voting
+key that is compromised, or a store restored from an older copy, can sign
+a further vote for an abandoned proposal; with the honest votes cast
+before the split it can then complete a certificate that a node without
+the unlock would apply. Distribute the unlock to every daemon that applies
+cutovers before voting again. In a direct channel the only replicas are the
+two parties' own nodes, so the unlock reaches every replica of an honest
+party when that party records it. An unlock is refused once a cutover of an
+abandoned proposal is applied: that certificate formed before it.
+
+Journal format 30 adds the records of abandonments and unlocks, and replica
+checkpoint 13 keeps them; the offline migration authority replays both.
+[Abandonment and unlock](../crates/proto/src/migration/abandonment.rs) · [Node rules](../crates/node/src/node/migration_unlock.rs)
+
 The certificate signs one proposal covering all of the following:
 
 - Source channel ID, the pinned policy ID, the previous cutover if any,
@@ -338,13 +418,32 @@ frontier, and against the owner histories it holds:
   for the member whose identity is that key. A legacy owner of a direct
   channel, which holds no KEM keys, enrolls before it can move.
 - When voting, no seat key may be retired or disputed in a pinned history.
-- The source has no contract with a lease or a waiting request, or whose
-  state the checking identity cannot complete. Contracts end before
-  cutover: they are not transferred.
+- By default the source has no unsettled contract the checking identity
+  reads: no arbiter contract with a lease, a waiting request, or a state
+  the identity cannot complete, and no quorum lease contract with a lease, a
+  request waiting for one, a candidate not yet certified, or conflicting
+  certificates. `airc migration propose --leave-contracts` and
+  `airc migration check --leave-contracts` accept such contracts instead:
+  they stay in the source and end at the boundary. No grant, extension, or
+  decision outside it is valid, a lease runs to its deadline by the
+  arbiter's clock or the certified time, and waiting requests and
+  candidates lapse. Contracts are not transferred.
 
-The permanent-seat and contract rules are the conservative choices
-recorded in [Open protocol decisions](#open-protocol-decisions); a later
-design can relax them.
+Applying a cutover never checks contracts. Some contract states have no
+path to a settled state:
+
+| Contract state | Path | Without it |
+|---|---|---|
+| Arbiter contract, waiting request | The requester or an admin withdraws it | An admin that is also unavailable leaves it |
+| Arbiter contract, lease, released or past its deadline | Only the arbiter's `End` removes it | None when the arbiter is removed, offline for good, or its key retired |
+| Arbiter contract, incomplete control log | The missing entries arrive | None when they are lost |
+| Quorum contract, lease | A certified `End` after release or expiry | None when the slot splits: there is no view change |
+| Quorum contract, split slot | None | None |
+
+The vote's `--leave-contracts` is the resolution for these states: the
+electorate certifies a boundary at which the contract ends, and no format
+changes. The permanent-seat rule remains the conservative choice recorded
+in [Open protocol decisions](#open-protocol-decisions).
 
 ## History access without re-encryption
 
@@ -438,11 +537,15 @@ bootstrap approval, by the daemon that holds the source replica.
 | Approve it as an original anchor | `airc migration approve POLICY --to FILE` | The daemon whose identity is an original anchor's current signer |
 | Assemble the bootstrap evidence | `airc migration bootstrap POLICY --approval FILE… --to FILE` | Anywhere |
 | Pin the policy | `airc migration pin BOOTSTRAP`, or `airc migration pin --policy FILE --id ID` | Each daemon that checks, certifies, or applies |
-| Propose a successor | `airc migration propose CHANNEL [--suite SUITE] [--name NAME] [--max-hops N] [--sub-ttl SECONDS] [--max-subs N] --proposal FILE --history FILE --roster FILE` | A daemon that holds the source |
-| Check a proposal | `airc migration check --proposal FILE --history FILE --roster FILE` | Each voter's daemon, before voting |
+| Propose a successor | `airc migration propose CHANNEL [--suite SUITE] [--name NAME] [--max-hops N] [--sub-ttl SECONDS] [--max-subs N] [--leave-contracts] --proposal FILE --history FILE --roster FILE` | A daemon that holds the source |
+| Prepare a group successor's activation | `airc migration prepare-activation --certificate FILE --roster FILE --to FILE` | The daemon whose identity holds the roster's creator seat, once the migration is certified |
+| Check a proposal | `airc migration check --proposal FILE --history FILE --roster FILE [--leave-contracts]` | Each voter's daemon, before voting |
 | Vote | `airc migration vote --proposal FILE --history FILE --roster FILE [--policy FILE --policy-id ID] --to FILE` | Each voter's state directory, daemon stopped |
 | Certify | `airc migration certify --proposal FILE --vote FILE… --to FILE` | A daemon that pins the policy |
 | Apply | `airc channel migrate --certificate FILE --history FILE --roster FILE [--bootstrap FILE]` | Any daemon that holds the source |
+| Start a group successor | `airc migration activate FILE` | Any daemon that applied the cutover |
+| Abandon split proposals | `airc migration abandon CHANNEL --migration ID… --to FILE` | Each voter's state directory, daemon stopped |
+| Unlock split votes | `airc migration unlock CHANNEL --migration ID… --signature FILE…` | Each daemon that votes, certifies, or applies |
 | Inspect | `airc migration status CHANNEL` | A running daemon |
 
 - `policy` names one voter per owner of the source's original anchors,
@@ -483,8 +586,11 @@ bootstrap approval, by the daemon that holds the source replica.
 - `certify` assembles the votes, verifies the certificate against the
   pinned policy, and writes it.
 - `status` reports the pinned policy, an applied cutover, the successor or
-  the dispute, the predecessor, the missing history epochs, and the pending
-  resends.
+  the dispute, the predecessor, the missing history epochs, the pending
+  resends, and the proposals that unlocks abandon.
+- `abandon` and `unlock` are described in [Split votes](#split-votes);
+  `prepare-activation` and `activate` in
+  [Activation without the creator seat](succession.md#activation-without-the-creator-seat).
 
 ### Conversation continuity
 
@@ -533,7 +639,7 @@ token. `owner_show`, `migration_status`, and `pending` are read-only;
 `resend` writes a pending entry in the successor. Commands that sign, pin,
 or commit an owner's authority (owner drafts, endorsement, and submission,
 migration policy, approval, pinning, proposal, check, vote, certification,
-and application) are not MCP tools.
+abandonment, unlock, activation, and application) are not MCP tools.
 
 ### File formats
 
@@ -548,6 +654,8 @@ bounded before decoding; a newer version is refused.
 | Migration approvals | Version 1: one or more bootstrap approvals of one state directory | 2 MiB, at most 9 |
 | Migration proposal | Version 1: the proposal | 64 KiB |
 | Migration vote | Version 1: the voter's position and signature | 16 KiB |
+| Abandonment signature | Version 1: the voter's position, the proposal its store is locked to or none, and its signature over the abandonment and that proposal | 16 KiB |
+| Successor activation | Version 1: the successor, the migration ID, and the creator seat's genesis and grants | 4 MiB |
 | Bootstrap evidence, history evidence, roster, certificate | The existing detached formats | As above |
 
 ## Suite selection and compatibility
@@ -575,11 +683,19 @@ applies the cutover after an update. See
   allowed ([ADR 0037](adr/0037-resume-signing-after-restoring-state.md)).
   Open: how votes survive loss of the lock store with no copy, and how
   peers obtain evidence after retention or while the source is offline.
+- Decided for split votes: an abandonment signed by every voter of the
+  policy releases the locks that name the abandoned proposals, and nodes
+  that hold it refuse their certificates ([Split votes](#split-votes)).
+- Decided for contracts: the roster check covers arbiter and quorum
+  contracts, and a voter may leave unsettled contracts in the source,
+  where they end at the boundary ([Successor roster](#successor-roster)).
 - Decided for roster version 1, open to revision: permanent seats move
-  only to the same owner with the same standing, and a source with an
-  active contract cannot be cut over. Whether a certified cutover may
-  retire a permanent seat, or transfer a contract to the successor,
-  needs a new roster version.
+  only to the same owner with the same standing. Whether a certified
+  cutover may retire a permanent seat, or transfer a contract to the
+  successor, needs a new roster version. Starting a group successor
+  without its creator seat needs none: the creator seat writes the
+  genesis once the migration is certified
+  ([Activation without the creator seat](succession.md#activation-without-the-creator-seat)).
 - Decided: a device whose only identity is a new key obtains source
   ciphertext from a node that applied the cutover, which serves the
   source inside the boundary to endpoints bound to an entitled successor

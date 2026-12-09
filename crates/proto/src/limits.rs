@@ -73,6 +73,9 @@ pub const MAX_MIGRATION_ROSTER_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MIGRATION_TRANSFER_BYTES: usize = 40 * 1024 * 1024;
 /// Most evidence bytes in one migration exchange page.
 pub const MIGRATION_PAGE_BYTES: usize = 1024 * 1024;
+/// Maximum byte length of a successor activation: a group successor's
+/// genesis and first grants. It travels in one local API request.
+pub const MAX_SUCCESSOR_ACTIVATION_BYTES: usize = MAX_BLOB_BYTES;
 /// Most cutovers of one source offered in one frame.
 pub const MAX_OFFERED_CUTOVERS: usize = 8;
 /// Maximum byte length of a history archive. It travels in one local API
@@ -80,8 +83,18 @@ pub const MAX_OFFERED_CUTOVERS: usize = 8;
 pub const MAX_HISTORY_ARCHIVE_BYTES: usize = MAX_BLOB_BYTES;
 /// Most source epochs whose keys one history archive carries.
 pub const MAX_HISTORY_ARCHIVE_EPOCHS: usize = 16 * 1024;
-/// Most source envelopes one history archive carries.
+/// Most source envelopes one history archive carries, and one part of a
+/// multi-part archive.
 pub const MAX_HISTORY_ARCHIVE_ENVELOPES: usize = 64 * 1024;
+/// Maximum byte length of one part of a multi-part history archive, and of
+/// its manifest. Each travels in one local API request.
+pub const MAX_HISTORY_ARCHIVE_PART_BYTES: usize = MAX_BLOB_BYTES;
+/// Smallest part size an exporter may ask for.
+pub const MIN_HISTORY_ARCHIVE_PART_BYTES: usize = 1024;
+/// Most parts of one multi-part history archive.
+pub const MAX_HISTORY_ARCHIVE_PARTS: usize = 256;
+/// Maximum byte length of all parts of one multi-part history archive.
+pub const MAX_HISTORY_ARCHIVE_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 /// Maximum number of independent signers in an owner recovery policy.
 pub const MAX_RECOVERY_SIGNERS: usize = 8;
 /// Maximum size of a detached owner record, including its proofs.

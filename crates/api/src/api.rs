@@ -54,8 +54,8 @@ pub use activity::{
     ActivityCursor, ActivityItem, ActivityKind, ActivityPage, ActivityReaction, ActivityRead,
 };
 pub use channels::{
-    Channel, ChannelKind, ChannelPolicy, Forge, ForgeProvider, History, HistoryExport,
-    HistoryImport, Invite, Member, Retention, Role, Subchannel, Subscriptions,
+    Channel, ChannelKind, ChannelPolicy, Forge, ForgeProvider, History, HistoryArchivePart,
+    HistoryExport, HistoryImport, Invite, Member, Retention, Role, Subchannel, Subscriptions,
 };
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,
@@ -70,8 +70,8 @@ pub use messages::{
     Visibility, Written,
 };
 pub use migration::{
-    MigrationApprovals, MigrationCertificate, MigrationPolicy, MigrationProposal, MigrationSeat,
-    MigrationStanding, MigrationStatus, MigrationVoter,
+    MigrationActivation, MigrationApprovals, MigrationCertificate, MigrationPolicy,
+    MigrationProposal, MigrationSeat, MigrationStanding, MigrationStatus, MigrationVoter,
 };
 pub use owners::{
     OwnerChangeKind, OwnerConflict, OwnerHistory, OwnerRecord, OwnerState, RecoveryPolicy,

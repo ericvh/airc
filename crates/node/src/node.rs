@@ -40,6 +40,7 @@ mod leases;
 mod membership;
 mod migration;
 mod migration_bootstrap;
+mod migration_unlock;
 mod names;
 mod owner_exchange;
 mod quorum;
@@ -61,7 +62,7 @@ pub use attachments::{Attachment, AttachmentUpload};
 pub use history_archive::{HistoryExport, HistoryImport};
 pub use leases::LeaseRequest;
 pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
-pub use migration::{MigrationDraft, SuccessorDraft};
+pub use migration::{ContractPrecondition, MigrationDraft, SuccessorDraft};
 pub use quorum::QuorumLeaseRequest;
 pub use reading::{SearchMatch, SearchPage};
 pub use revisions::{EditMessage, PendingNotice, RetractMessage, Retracted, SealedNotice};
@@ -156,6 +157,8 @@ pub struct Node {
     contacts: contacts::Contacts,
     migrations: migration::Migrations,
     cutovers: succession::Cutovers,
+    /// Imports of multi-part history archives, by manifest ID.
+    archive_imports: history_archive::ArchiveImports,
     /// Moderation notices that wait for their direct channel.
     notices: Vec<revisions::QueuedNotice>,
     /// Whether a restored record or checkpoint held a notice in clear.
@@ -229,6 +232,7 @@ impl Node {
             contacts: contacts::Contacts::default(),
             migrations: migration::Migrations::default(),
             cutovers: succession::Cutovers::default(),
+            archive_imports: history_archive::ArchiveImports::new(),
             notices: Vec::new(),
             clear_notices: false,
             hold: None,

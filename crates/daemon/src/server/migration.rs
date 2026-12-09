@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 use airc_crypto::Registry;
 use airc_proto::ChannelId;
 use airc_proto::migration::{
-    MigrationApproval, MigrationBootstrap, MigrationCertificate, MigrationHistory, MigrationPolicy,
-    MigrationProposal, MigrationRoster, MigrationStanding, MigrationVote,
+    MigrationAbandonment, MigrationApproval, MigrationBootstrap, MigrationCertificate,
+    MigrationHistory, MigrationId, MigrationPolicy, MigrationProposal, MigrationRoster,
+    MigrationStanding, MigrationUnlock, MigrationVote,
 };
 use serde_json::Value;
 
@@ -25,6 +26,27 @@ fn file<T>(
 
 fn digest(digest: &airc_crypto::Digest) -> String {
     text::hex(&digest.bytes)
+}
+
+/// The contract rule of a proposal or check: contracts may stay in the
+/// source when the caller leaves them.
+fn contract_rule(leave_contracts: bool) -> airc_node::ContractPrecondition {
+    if leave_contracts {
+        airc_node::ContractPrecondition::LeftInSource
+    } else {
+        airc_node::ContractPrecondition::Settled
+    }
+}
+
+/// A migration ID of `source` given in hexadecimal.
+fn parse_migration(hex: &str, source: &ChannelId) -> Result<MigrationId, api::Error> {
+    let bytes = text::unhex(hex)
+        .and_then(|bytes| airc_crypto::DigestBytes::new(&bytes))
+        .ok_or_else(|| api::Error::argument("migration"))?;
+    Ok(MigrationId(airc_crypto::Digest {
+        suite: source.suite(),
+        bytes,
+    }))
 }
 
 fn encoded(bytes: airc_proto::Result<Vec<u8>>) -> Result<String, api::Error> {
@@ -135,9 +157,27 @@ impl Shared {
                 proposal,
                 history,
                 roster,
-            } => result(self.migration_check(&proposal, &history, &roster)?),
+                leave_contracts,
+            } => result(self.migration_check(
+                &proposal,
+                &history,
+                &roster,
+                contract_rule(leave_contracts),
+            )?),
             Request::MigrationCertify { proposal, votes } => {
                 result(self.migration_certify(&proposal, &votes)?)
+            }
+            Request::MigrationUnlock {
+                channel: token,
+                migrations,
+                signatures,
+            } => result(self.migration_unlock(&channel(&token)?, &migrations, &signatures)?),
+            Request::MigrationActivation {
+                certificate,
+                roster,
+            } => result(self.migration_activation(&certificate, &roster)?),
+            Request::MigrationActivate { activation } => {
+                result(self.migration_activate(&activation)?)
             }
             Request::MigrationStatus { channel: token } => {
                 let id = channel(&token)?;
@@ -260,6 +300,7 @@ impl Shared {
             max_hops,
             sub_ttl_ms,
             max_subs,
+            leave_contracts,
         } = request
         else {
             unreachable!("a proposal request");
@@ -291,7 +332,7 @@ impl Shared {
         };
         let drafted = core
             .node
-            .propose_migration(&self.me, &id, &draft)
+            .propose_migration_under(&self.me, &id, &draft, contract_rule(leave_contracts))
             .map_err(super::node_error)?;
         proposal_out(
             &drafted.proposal,
@@ -308,6 +349,7 @@ impl Shared {
         proposal: &str,
         history: &str,
         roster: &str,
+        contracts: airc_node::ContractPrecondition,
     ) -> Result<api::MigrationProposal, api::Error> {
         let mut core = self.core();
         let registry = core.node.registry().clone();
@@ -336,7 +378,7 @@ impl Shared {
             .validate_migration_source(&proposal, &history)
             .map_err(super::node_error)?;
         core.node
-            .validate_migration_roster(&self.me, &proposal, &roster)
+            .validate_migration_roster_under(&self.me, &proposal, &roster, contracts)
             .map_err(super::node_error)?;
         proposal_out(&proposal, &history, &roster, false, &registry)
     }
@@ -371,6 +413,96 @@ impl Shared {
         })
     }
 
+    /// Writes the successor's first entries as its creator seat and returns
+    /// them as an activation file.
+    fn migration_activation(
+        &self,
+        certificate: &str,
+        roster: &str,
+    ) -> Result<api::MigrationActivation, api::Error> {
+        let mut core = self.core();
+        let registry = core.node.registry().clone();
+        let certificate = file("certificate", certificate, MigrationCertificate::from_bytes)?;
+        let proposal = certificate.proposal().clone();
+        let roster = file("roster", roster, |bytes| {
+            MigrationRoster::from_bytes(bytes, &registry)
+        })?;
+        let activation = core
+            .node
+            .prepare_successor_activation(&self.me, &certificate, &roster, super::now())
+            .map_err(super::node_error)?;
+        let entries =
+            airc_proto::migration::SuccessorActivation::from_bytes(&activation, &registry)
+                .map_err(api::Error::internal)?
+                .envelopes()
+                .len();
+        Ok(api::MigrationActivation {
+            channel: text::channel(&proposal.source),
+            successor: text::channel(&proposal.successor),
+            migration: digest(&proposal.id(&registry).map_err(api::Error::internal)?.0),
+            entries,
+            activation: text::hex(&activation),
+        })
+    }
+
+    /// Starts a successor from its activation file and tracks it.
+    fn migration_activate(&self, activation: &str) -> Result<api::Channel, api::Error> {
+        let bytes = text::unhex(activation).ok_or_else(|| api::Error::argument("activation"))?;
+        let mut core = self.core();
+        let (successor, _) = core
+            .node
+            .import_successor_activation(&bytes)
+            .map_err(super::node_error)?;
+        self.tend_successions(&mut core);
+        Ok(self.channel_info(&mut core, &successor))
+    }
+
+    /// Assembles and verifies an unlock against the pinned policy, and
+    /// journals it before it takes effect.
+    fn migration_unlock(
+        &self,
+        source: &ChannelId,
+        migrations: &[String],
+        signatures: &[String],
+    ) -> Result<api::MigrationStatus, api::Error> {
+        let mut core = self.core();
+        let registry = core.node.registry().clone();
+        let abandoned = migrations
+            .iter()
+            .map(|hex| parse_migration(hex, source))
+            .collect::<Result<Vec<_>, _>>()?;
+        let votes = signatures
+            .iter()
+            .map(|vote| {
+                file(
+                    "signature",
+                    vote,
+                    airc_proto::migration::AbandonmentSignature::from_bytes,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let pin = core
+            .node
+            .migration_policy(source)
+            .ok_or_else(|| api::Error::invalid("the channel has no pinned migration policy"))?
+            .id(&registry)
+            .map_err(api::Error::internal)?;
+        let invalid =
+            |error: airc_proto::Error| api::Error::new("invalid_argument", error.to_string());
+        let abandonment = MigrationAbandonment::new(source.clone(), pin, abandoned, &registry)
+            .map_err(invalid)?;
+        let unlock = MigrationUnlock::new(abandonment, votes).map_err(invalid)?;
+        let record = core
+            .node
+            .prepare_migration_unlock(&unlock)
+            .map_err(super::node_error)?;
+        if let Some(record) = record {
+            core.journal.append(std::slice::from_ref(&record))?;
+            core.node.restore(record).map_err(super::node_error)?;
+        }
+        self.migration_status(&mut core, source)
+    }
+
     pub(super) fn migration_status(
         &self,
         core: &mut Core,
@@ -400,6 +532,12 @@ impl Shared {
                 .ok()
                 .map(|pending| pending.len())
                 .filter(|count| *count > 0),
+            abandoned: core
+                .node
+                .abandoned_migrations(id)
+                .iter()
+                .map(|id| digest(&id.0))
+                .collect(),
         })
     }
 }

@@ -34,7 +34,9 @@ source: crates/cli/tests/cli/output.rs
     "contract_declare": "Written",
     "contract_list": "{contracts: [Contract]}",
     "history_export": "HistoryExport",
+    "history_export_part": "HistoryArchivePart",
     "history_import": "HistoryImport",
+    "history_import_part": "HistoryImport",
     "identity_adopt": "Status",
     "identity_reload": "Status",
     "identity_rotation_proof": "RotationOffer",
@@ -68,6 +70,8 @@ source: crates/cli/tests/cli/output.rs
     "message_unread": "{cursor: integer, sub?: string}",
     "message_wait": "{items: [Addressed], reminders?: [LaterItem]}",
     "message_watch": "ThreadWatch",
+    "migration_activate": "Channel",
+    "migration_activation": "MigrationActivation",
     "migration_approve": "MigrationApprovals",
     "migration_certify": "MigrationCertificate",
     "migration_check": "MigrationProposal",
@@ -75,6 +79,7 @@ source: crates/cli/tests/cli/output.rs
     "migration_policy": "MigrationPolicy",
     "migration_propose": "MigrationProposal",
     "migration_status": "MigrationStatus",
+    "migration_unlock": "MigrationStatus",
     "owner_show": "{owners: [OwnerHistory]}",
     "owner_submit": "OwnerHistory",
     "participant_get": "Participant",
@@ -735,7 +740,7 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
-        "description": "Exports the source epoch keys this identity holds as a history\narchive: the keys sealed to `recipient`'s KEM key, with the source\nenvelopes that check them. Without `recipient`, the keys are sealed\nto the successor seat of this identity's owner under the channel's\napplied cutover. Needs the primary identity. Result:\n[`HistoryExport`].",
+        "description": "Exports the source epoch keys this identity holds as a history\narchive: the keys sealed to `recipient`'s KEM key, with the source\nenvelopes that check them. Without `recipient`, the keys are sealed\nto the successor seat of this identity's owner under the channel's\napplied cutover. One file when it fits 4 MiB; otherwise, or with\n`part_bytes`, a manifest whose parts `history_export_part` returns.\nNeeds the primary identity. Result: [`HistoryExport`].",
         "properties": {
           "channel": {
             "description": "The source channel.",
@@ -744,6 +749,15 @@ source: crates/cli/tests/cli/output.rs
           "op": {
             "const": "history_export",
             "type": "string"
+          },
+          "part_bytes": {
+            "description": "Largest part of a multi-part archive, from 1,024 bytes to 4 MiB.\nGiven, the archive is always a manifest and parts.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "recipient": {
             "description": "Contact token of the identity that is to import the archive.",
@@ -760,10 +774,35 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
-        "description": "Imports a history archive sealed to the KEM key of an identity this\ndaemon holds: stores its source envelopes and installs each epoch\nkey that opens a held source envelope of its epoch. The daemon keeps\nthe archive and imports it again on start. Result:\n[`HistoryImport`].",
+        "description": "One part of the latest multi-part archive this daemon exported.\nNeeds the primary identity. Result: [`HistoryArchivePart`].",
+        "properties": {
+          "export": {
+            "description": "The manifest ID the export returned.",
+            "type": "string"
+          },
+          "index": {
+            "description": "The part's index, from 0.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "op": {
+            "const": "history_export_part",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "export",
+          "index"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Imports a history archive sealed to the KEM key of an identity this\ndaemon holds: a single file, or the manifest of a multi-part\narchive, whose parts follow with `history_import_part`. Stores its\nsource envelopes and installs each epoch key that opens a held\nsource envelope of its epoch. The daemon keeps the archive and\nimports it again on start. Result: [`HistoryImport`].",
         "properties": {
           "archive": {
-            "description": "The hexadecimal encoding of the archive.",
+            "description": "The hexadecimal encoding of the archive or manifest.",
             "type": "string"
           },
           "op": {
@@ -774,6 +813,24 @@ source: crates/cli/tests/cli/output.rs
         "required": [
           "op",
           "archive"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Imports one part of a multi-part archive whose manifest this daemon\nimported: checks it against the manifest, stores its envelopes, and\ninstalls the keys they check. The daemon keeps the part and imports\nit again on start. Result: [`HistoryImport`].",
+        "properties": {
+          "op": {
+            "const": "history_import_part",
+            "type": "string"
+          },
+          "part": {
+            "description": "The hexadecimal encoding of the part.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "part"
         ],
         "type": "object"
       },
@@ -926,6 +983,10 @@ source: crates/cli/tests/cli/output.rs
             "description": "The source channel.",
             "type": "string"
           },
+          "leave_contracts": {
+            "description": "Whether contracts with a lease, a waiting request, or an\nundecided candidate may stay in the source, where they end at\nthe boundary. Refused when false and such a contract exists.",
+            "type": "boolean"
+          },
           "max_hops": {
             "description": "A group successor's hop limit. 8 when absent.",
             "format": "uint8",
@@ -987,6 +1048,10 @@ source: crates/cli/tests/cli/output.rs
             "description": "The history evidence file, in hexadecimal.",
             "type": "string"
           },
+          "leave_contracts": {
+            "description": "Whether contracts with a lease, a waiting request, or an\nundecided candidate may stay in the source, where they end at\nthe boundary.",
+            "type": "boolean"
+          },
           "op": {
             "const": "migration_check",
             "type": "string"
@@ -1031,6 +1096,81 @@ source: crates/cli/tests/cli/output.rs
           "op",
           "proposal",
           "votes"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Writes, as the creator seat of a group successor, the successor's\ngenesis and the grants of its member seats once its migration is\ncertified, before the cutover applies, and returns them as an\nactivation file that any daemon which applied the cutover can start\nthe successor from. The certificate must verify against the pinned\npolicy. Needs the primary identity. Result: [`MigrationActivation`].",
+        "properties": {
+          "certificate": {
+            "description": "The certificate file, in hexadecimal.",
+            "type": "string"
+          },
+          "op": {
+            "const": "migration_activation",
+            "type": "string"
+          },
+          "roster": {
+            "description": "The roster file, in hexadecimal.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "certificate",
+          "roster"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Starts the successor of a cutover this daemon applied from the\nactivation its creator seat wrote. Result: [`Channel`], the\nsuccessor.",
+        "properties": {
+          "activation": {
+            "description": "The activation file, in hexadecimal.",
+            "type": "string"
+          },
+          "op": {
+            "const": "migration_activate",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "activation"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Assembles the abandonment of migration proposals of a channel from\nthe signatures of every voter of its pinned policy, verifies it, and\njournals the unlock: no certificate of an abandoned proposal is\naccepted from then on, and vote locks that name one are freed.\nResult: [`MigrationStatus`].",
+        "properties": {
+          "channel": {
+            "description": "The source channel.",
+            "type": "string"
+          },
+          "migrations": {
+            "description": "Migration IDs of the abandoned proposals, in hexadecimal.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "migration_unlock",
+            "type": "string"
+          },
+          "signatures": {
+            "description": "Abandonment signature files, in hexadecimal.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "migrations",
+          "signatures"
         ],
         "type": "object"
       },
@@ -5606,12 +5746,39 @@ source: crates/cli/tests/cli/output.rs
       "title": "Contract",
       "type": "object"
     },
+    "HistoryArchivePart": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One part of a multi-part history archive.",
+      "properties": {
+        "export": {
+          "description": "The manifest ID.",
+          "type": "string"
+        },
+        "index": {
+          "description": "The part's index, from 0.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "part": {
+          "description": "The hexadecimal encoding of the part.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "export",
+        "index",
+        "part"
+      ],
+      "title": "HistoryArchivePart",
+      "type": "object"
+    },
     "HistoryExport": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A history archive of a source channel's epoch keys.",
       "properties": {
         "archive": {
-          "description": "The hexadecimal encoding of the archive.",
+          "description": "The hexadecimal encoding of the archive, or of the manifest of a\nmulti-part archive.",
           "type": "string"
         },
         "channel": {
@@ -5629,6 +5796,22 @@ source: crates/cli/tests/cli/output.rs
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "export": {
+          "description": "For a multi-part archive, the manifest ID that\n`history_export_part` takes. Absent for a single file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parts": {
+          "description": "For a multi-part archive, the number of its parts. Absent for a\nsingle file.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5658,8 +5841,33 @@ source: crates/cli/tests/cli/output.rs
           "minimum": 0,
           "type": "integer"
         },
+        "manifest": {
+          "description": "For a multi-part archive, its manifest ID. Absent for a single file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "missing_history": {
           "description": "Epochs of the source this identity is entitled to under an applied\ncutover and still does not hold. Absent without a cutover or when\nnone is missing.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "missing_parts": {
+          "description": "Indices of the parts of a multi-part archive not yet imported. An\ninterrupted import continues with them.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "parts": {
+          "description": "For a multi-part archive, the number of its parts.",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -9005,6 +9213,43 @@ source: crates/cli/tests/cli/output.rs
       "title": "Messages",
       "type": "object"
     },
+    "MigrationActivation": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The genesis and first grants of a group successor, written by its\ncreator seat ahead of the cutover.",
+      "properties": {
+        "activation": {
+          "description": "The activation file, in hexadecimal.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "The source channel.",
+          "type": "string"
+        },
+        "entries": {
+          "description": "Entries the activation carries: the genesis and one grant per member\nseat.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "migration": {
+          "description": "The migration ID in hexadecimal.",
+          "type": "string"
+        },
+        "successor": {
+          "description": "The successor channel.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "successor",
+        "migration",
+        "entries",
+        "activation"
+      ],
+      "title": "MigrationActivation",
+      "type": "object"
+    },
     "MigrationApprovals": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "Bootstrap approvals of the daemon's identity.",
@@ -9388,6 +9633,13 @@ source: crates/cli/tests/cli/output.rs
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A channel's migration state on this daemon.",
       "properties": {
+        "abandoned": {
+          "description": "Migration IDs, in hexadecimal, of the proposals that unlocks this\ndaemon holds abandon: no certificate of them is accepted, and no\nvote lock holds them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "channel": {
           "description": "The channel.",
           "type": "string"

@@ -14,6 +14,7 @@ use super::{
     Node,
     contacts::{Contacts, SavedContacts},
     migration::{BootstrapEvidence, BootstrapLocks, Migrations, SavedMigrations},
+    migration_unlock::SavedAbandonments,
     revisions::{PendingNotice, SealedNotice},
     signing_hold::SigningHold,
     subchannels::ChannelSubscriptions,
@@ -41,7 +42,10 @@ const VERSION_WITH_EVIDENCE: u8 = 11;
 /// the notices in clear: restoring them seals them and makes
 /// [`Node::holds_clear_notices`] true, so that the driver replaces that
 /// checkpoint. Earlier versions read as if no hold were in effect.
-const VERSION: u8 = 12;
+const VERSION_WITH_HOLD: u8 = 12;
+/// Version 13 adds the migration proposals this store abandoned and the
+/// unlocks it holds. Earlier versions read as if there were none.
+const VERSION: u8 = 13;
 
 /// A check that fails when the node holds state an earlier version cannot
 /// store.
@@ -51,7 +55,7 @@ type Guard = fn(&Node) -> crate::Result<()>;
 /// The earlier versions [`Node::checkpoint_at_version`] writes, each with
 /// its guard.
 #[cfg(any(test, feature = "test-utils"))]
-const EARLIER_VERSIONS: [(u8, Guard); 7] = [
+const EARLIER_VERSIONS: [(u8, Guard); 8] = [
     (
         VERSION_WITH_OWNERS,
         Node::ensure_migration_restore_at_startup,
@@ -71,6 +75,12 @@ const EARLIER_VERSIONS: [(u8, Guard); 7] = [
     }),
     (VERSION_WITH_NOTICES, |_| Ok(())),
     (VERSION_WITH_EVIDENCE, |_| Ok(())),
+    (VERSION_WITH_HOLD, |node| {
+        refuse(
+            !node.migrations.abandonments.is_empty(),
+            "version 12 cannot store abandoned migrations",
+        )
+    }),
 ];
 
 /// Fails with `reason` when the version `cannot` store the node's state.
@@ -144,6 +154,7 @@ struct Decoded {
     notices: Notices,
     evidence: BootstrapEvidence,
     hold: Option<SigningHold>,
+    abandonments: SavedAbandonments,
 }
 
 /// The waiting moderation notices of a checkpoint: in clear before
@@ -155,9 +166,13 @@ enum Notices {
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
     match state.first().copied() {
-        Some(VERSION_WITHOUT_ANCESTRY | VERSION_WITH_NOTICES | VERSION_WITH_EVIDENCE | VERSION) => {
-            decode_state(state)
-        }
+        Some(
+            VERSION_WITHOUT_ANCESTRY
+            | VERSION_WITH_NOTICES
+            | VERSION_WITH_EVIDENCE
+            | VERSION_WITH_HOLD
+            | VERSION,
+        ) => decode_state(state),
         _ => inline_ancestry(|| decode_state(state)),
     }
 }
@@ -172,6 +187,7 @@ fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
         notices: Notices::Clear(Vec::new()),
         evidence: BootstrapEvidence::new(),
         hold: None,
+        abandonments: SavedAbandonments::default(),
     };
     match state.first().copied() {
         Some(VERSION_WITH_ROWS) => Ok(decoded(
@@ -232,13 +248,33 @@ fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
                 ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
             })
         }
-        Some(VERSION) => {
+        Some(VERSION_WITH_HOLD) => {
             let (snapshot, owners, migrations, bootstraps, cutovers, notices, evidence, hold) =
                 decode_strict(state)?;
             Ok(Decoded {
                 notices: Notices::Sealed(notices),
                 evidence,
                 hold,
+                ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
+            })
+        }
+        Some(VERSION) => {
+            let (
+                snapshot,
+                owners,
+                migrations,
+                bootstraps,
+                cutovers,
+                notices,
+                evidence,
+                hold,
+                abandonments,
+            ) = decode_strict(state)?;
+            Ok(Decoded {
+                notices: Notices::Sealed(notices),
+                evidence,
+                hold,
+                abandonments,
                 ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
             })
         }
@@ -290,7 +326,7 @@ impl Node {
         })?)
     }
 
-    /// Encodes the layout of the earlier checkpoint `version`, 5 to 11, for
+    /// Encodes the layout of the earlier checkpoint `version`, 5 to 12, for
     /// a journal upgrade fixture. Fails when the node holds state that
     /// version cannot store.
     #[cfg(any(test, feature = "test-utils"))]
@@ -319,7 +355,13 @@ impl Node {
             )
             .into());
         }
-        if version < VERSION && self.hold.is_some() {
+        if version < VERSION && !self.migrations.abandonments.is_empty() {
+            return Err(airc_proto::Error::Invalid(
+                "earlier checkpoint versions cannot store abandoned migrations",
+            )
+            .into());
+        }
+        if version < VERSION_WITH_HOLD && self.hold.is_some() {
             return Err(airc_proto::Error::Invalid(
                 "earlier checkpoint versions cannot store a signing hold",
             )
@@ -370,6 +412,16 @@ impl Node {
                 &clear,
                 self.migrations.evidence_snapshot(),
             )),
+            VERSION_WITH_HOLD => encode(&(
+                snapshot,
+                owners,
+                self.migrations.snapshot(),
+                self.migrations.bootstrap_snapshot(),
+                self.cutovers.snapshot(),
+                &sealed,
+                self.migrations.evidence_snapshot(),
+                &self.hold,
+            )),
             _ => encode(&(
                 snapshot,
                 owners,
@@ -379,6 +431,7 @@ impl Node {
                 &sealed,
                 self.migrations.evidence_snapshot(),
                 &self.hold,
+                self.migrations.abandonments.snapshot(),
             )),
         };
         let state = if version >= VERSION_WITHOUT_ANCESTRY {
@@ -429,6 +482,7 @@ impl Node {
             bootstraps,
             evidence,
             hold,
+            abandonments,
             ..
         } = decode_checkpoint_state(state)?;
         self.require_migration_authority()?;
@@ -439,7 +493,13 @@ impl Node {
             .into());
         }
         let contacts = Contacts::restore(owners, &self.registry)?;
-        let migrations = Migrations::from_saved(migrations, bootstraps, evidence, &self.registry)?;
+        let migrations = Migrations::from_saved(
+            migrations,
+            bootstraps,
+            evidence,
+            abandonments,
+            &self.registry,
+        )?;
         self.contacts = contacts;
         self.migrations = migrations;
         self.restore_signing_hold(hold);
@@ -474,12 +534,19 @@ impl Node {
             notices,
             evidence,
             hold,
+            abandonments,
         } = decode_checkpoint_state(&checkpoint.state)?;
         if snapshot.mailbox != self.mailbox {
             return Err(incompatible().into());
         }
         let contacts = Contacts::restore(owners, &self.registry)?;
-        let migrations = Migrations::from_saved(migrations, bootstraps, evidence, &self.registry)?;
+        let migrations = Migrations::from_saved(
+            migrations,
+            bootstraps,
+            evidence,
+            abandonments,
+            &self.registry,
+        )?;
         if self.mailbox && (!migrations.is_empty() || !cutovers.is_empty()) {
             return Err(incompatible().into());
         }

@@ -134,6 +134,7 @@ The [MCP tool catalogue](../crates/mcp/src/catalog.rs) maps tool names to daemon
 | Owner path resolution, pinned owner histories, and retirement of peer bindings | [owner.rs](../crates/node/src/owner.rs) and [node/contacts.rs](../crates/node/src/node/contacts.rs) |
 | Detached evidence exchange: owner histories and cutovers, with shared pacing | [node/owner_exchange.rs](../crates/node/src/node/owner_exchange.rs), [node/cutover_exchange.rs](../crates/node/src/node/cutover_exchange.rs), and [node/exchange.rs](../crates/node/src/node/exchange.rs) |
 | Migration policy, votes, certificate checks, and source-history checks | [node/migration.rs](../crates/node/src/node/migration.rs), [node/migration_bootstrap.rs](../crates/node/src/node/migration_bootstrap.rs), and [channel/migration.rs](../crates/node/src/channel/migration.rs) |
+| Abandoned migration proposals and the unlock of split votes | [node/migration_unlock.rs](../crates/node/src/node/migration_unlock.rs) |
 | Applied cutovers, successor activation, and history-key delivery | [node/succession.rs](../crates/node/src/node/succession.rs) and [node/history_keys.rs](../crates/node/src/node/history_keys.rs) |
 | Pending resends after a cutover, attachments included | [node/continuity.rs](../crates/node/src/node/continuity.rs) |
 

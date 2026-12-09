@@ -351,3 +351,51 @@ fn an_offline_authority_whose_journal_is_another_file_holds_new_votes() {
         Err(Error::Node(airc_node::Error::SigningHeld))
     ));
 }
+
+#[test]
+fn an_offline_abandonment_survives_restart_and_compaction() {
+    let (_directory, paths) = initialized("abandonment");
+    let f = Fixture::new();
+    let mut authority = MigrationAuthority::open(&paths, f.registry.clone()).unwrap();
+    let source = f.proposal.source.clone();
+    let ids = vec![
+        f.proposal.id(&f.registry).unwrap(),
+        f.competing().id(&f.registry).unwrap(),
+    ];
+    // Without a pin there is no electorate to abandon for.
+    assert!(
+        authority
+            .abandon(&source, ids.clone(), &f.authority)
+            .is_err()
+    );
+    authority.pin_policy(&f.proposal.policy, &f.policy).unwrap();
+    authority.endorse(&f.proposal, &f.authority).unwrap();
+    let (abandonment, signature) = authority
+        .abandon(&source, ids.clone(), &f.authority)
+        .unwrap();
+    assert_eq!(abandonment.abandoned().len(), 2);
+    // The abandoned proposals take no vote, not even the one voted for.
+    assert!(authority.endorse(&f.proposal, &f.authority).is_err());
+    assert!(authority.endorse(&f.competing(), &f.authority).is_err());
+    drop(authority);
+
+    let (mut journal, contents) = Journal::open(&paths).unwrap();
+    assert!(contents.records.iter().any(|record| matches!(
+        record,
+        Stored::MigrationAbandonment { abandoned, .. } if abandoned.len() == 2
+    )));
+    let mut full_node = f.node();
+    for record in contents.records {
+        full_node.restore(record).unwrap();
+    }
+    journal.checkpoint(&mut full_node).unwrap();
+    journal.compact().unwrap();
+    drop(journal);
+
+    let mut restarted = MigrationAuthority::open(&paths, f.registry.clone()).unwrap();
+    assert!(restarted.endorse(&f.competing(), &f.authority).is_err());
+    // Signing the same abandonment again commits nothing new and gives the
+    // same signature.
+    let (_, again) = restarted.abandon(&source, ids, &f.authority).unwrap();
+    assert_eq!(again, signature);
+}

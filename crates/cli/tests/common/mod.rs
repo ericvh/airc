@@ -307,6 +307,11 @@ impl Party {
             .unwrap_or_else(|_| panic!("timed out waiting for local request {request:?}"))
     }
 
+    /// The result or error of one local API request.
+    pub fn call_result(&self, request: &Request) -> Result<Value, client::Error> {
+        self.call_before(request, Instant::now() + WAIT)
+    }
+
     pub fn call<T: DeserializeOwned>(&self, request: &Request) -> T {
         let value = self.call_before(request, Instant::now() + WAIT).unwrap();
         serde_json::from_value(value).unwrap()

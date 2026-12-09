@@ -214,12 +214,32 @@ pub struct Member {
 pub struct HistoryExport {
     /// The source channel token.
     pub channel: String,
-    /// The hexadecimal encoding of the archive.
+    /// The hexadecimal encoding of the archive, or of the manifest of a
+    /// multi-part archive.
     pub archive: String,
     /// Epochs whose keys the archive carries.
     pub epochs: usize,
     /// Source envelopes the archive carries to check them.
     pub envelopes: usize,
+    /// For a multi-part archive, the manifest ID that
+    /// `history_export_part` takes. Absent for a single file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export: Option<String>,
+    /// For a multi-part archive, the number of its parts. Absent for a
+    /// single file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<usize>,
+}
+
+/// One part of a multi-part history archive.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct HistoryArchivePart {
+    /// The manifest ID.
+    pub export: String,
+    /// The part's index, from 0.
+    pub index: usize,
+    /// The hexadecimal encoding of the part.
+    pub part: String,
 }
 
 /// What importing a history archive changed.
@@ -242,6 +262,16 @@ pub struct HistoryImport {
     /// none is missing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing_history: Option<usize>,
+    /// For a multi-part archive, its manifest ID. Absent for a single file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<String>,
+    /// For a multi-part archive, the number of its parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<usize>,
+    /// Indices of the parts of a multi-part archive not yet imported. An
+    /// interrupted import continues with them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_parts: Vec<usize>,
 }
 
 /// Local content retention policy and its current epoch boundary.

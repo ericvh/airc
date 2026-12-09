@@ -634,7 +634,7 @@ fn a_history_archive_carries_the_keys_of_a_channel_to_another_identity() {
     assert_eq!(
         (stdout, exit),
         (
-            format!("{channel}\t{epochs}\t{envelopes}\t{plain_file}\n"),
+            format!("{channel}\t{epochs}\t{envelopes}\t{plain_file}\t0\n"),
             0
         )
     );
@@ -697,10 +697,148 @@ fn a_history_archive_carries_the_keys_of_a_channel_to_another_identity() {
         ],
         None,
     );
-    assert_eq!(stdout, format!("{channel}\t0\t{unchecked}\t0\n"));
+    assert_eq!(stdout, format!("{channel}\t0\t{unchecked}\t0\t0\n"));
 
     // The daemon keeps the archive and installs its keys again on start.
     carol.stop();
     carol.start();
     assert_eq!(carol.chats(&channel), ["Kept in the archive"]);
+}
+
+#[test]
+fn a_history_archive_in_parts_resumes_an_interrupted_import() {
+    let (alice, _bob, channel) = pair(("parts-admin", "parts-member"));
+    alice.json(&["message", "send", &channel, "Kept in the parts"]);
+    let mut carol = Party::new("parts-recipient");
+    carol.start();
+    let status = carol.json(&["daemon", "status"]);
+    let (recipient, identity) = (text(&status, "contact"), text(&status, "identity"));
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (archive, plain_file) = (path("archive"), path("plain"));
+
+    // A part size outside 1024 bytes to 4 MiB is refused.
+    assert_eq!(
+        alice.error(&[
+            "channel",
+            "history",
+            "export",
+            &channel,
+            "--to",
+            &archive,
+            "--recipient",
+            &recipient,
+            "--part-size",
+            "100",
+        ]),
+        ("invalid_argument".to_owned(), 1)
+    );
+    let exported = alice.json(&[
+        "channel",
+        "history",
+        "export",
+        &channel,
+        "--to",
+        &archive,
+        "--recipient",
+        &recipient,
+        "--part-size",
+        "1024",
+    ]);
+    let parts: Vec<String> = exported["parts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{exported}"))
+        .iter()
+        .map(|part| part.as_str().unwrap().to_owned())
+        .collect();
+    assert!(parts.len() >= 2, "{exported}");
+    for (index, part) in parts.iter().enumerate() {
+        assert_eq!(part, &format!("{archive}.part{index}"));
+        assert!(std::fs::metadata(part).unwrap().len() <= 4 * 1024 * 1024);
+    }
+    // The daemon releases the parts once the last one is fetched.
+    let manifest = std::fs::read(&archive).unwrap();
+    let suite = airc_crypto::Registry::default();
+    let channel_id = airc_api::text::parse_channel(&channel).unwrap();
+    let export = airc_api::text::hex(
+        &suite
+            .get(channel_id.suite())
+            .unwrap()
+            .hash(&[&manifest])
+            .bytes,
+    );
+    assert!(
+        alice
+            .call_result(&airc_api::api::Request::HistoryExportPart { export, index: 0 })
+            .is_err()
+    );
+    let epochs = exported["epochs"].as_u64().unwrap();
+    let envelopes = exported["envelopes"].as_u64().unwrap();
+    let (stdout, _, exit) = alice.plain(
+        &[
+            "--plain",
+            "channel",
+            "history",
+            "export",
+            &channel,
+            "--to",
+            &plain_file,
+            "--recipient",
+            &recipient,
+            "--part-size",
+            "1024",
+        ],
+        None,
+    );
+    assert_eq!(
+        (stdout, exit),
+        (
+            format!(
+                "{channel}\t{epochs}\t{envelopes}\t{plain_file}\t{}\n",
+                parts.len()
+            ),
+            0
+        )
+    );
+
+    // The import stops short: the last part is not where it was written.
+    let last = parts.last().unwrap();
+    let moved = path("moved");
+    std::fs::rename(last, &moved).unwrap();
+    let partial = carol.json(&["channel", "history", "import", "--from", &archive]);
+    assert_eq!(partial["channel"], channel.as_str());
+    assert_eq!(partial["identity"], identity.as_str());
+    assert_eq!(partial["parts"].as_u64(), Some(parts.len() as u64));
+    assert_eq!(
+        partial["missing_parts"],
+        serde_json::json!([parts.len() - 1]),
+        "{partial}"
+    );
+    let (stdout, stderr, exit) =
+        carol.plain(&["channel", "history", "import", "--from", &archive], None);
+    assert!(
+        stdout.ends_with(&format!("; 1 parts still missing: {last}\n")),
+        "{stdout}"
+    );
+    assert_eq!((stderr, exit), (String::new(), 0));
+
+    // With the part back, the import continues with it alone.
+    std::fs::rename(&moved, last).unwrap();
+    let done = carol.json(&["channel", "history", "import", "--from", &archive]);
+    assert!(done.get("missing_parts").is_none(), "{done}");
+    assert!(done["installed"].as_u64().unwrap() >= 1, "{done}");
+    assert_eq!(carol.chats(&channel), ["Kept in the parts"]);
+    let (stdout, _, _) = carol.plain(
+        &[
+            "--plain", "channel", "history", "import", "--from", &archive,
+        ],
+        None,
+    );
+    assert!(stdout.ends_with("\t0\n"), "{stdout}");
+
+    // The daemon keeps the manifest and the parts and imports them again
+    // on start.
+    carol.stop();
+    carol.start();
+    assert_eq!(carol.chats(&channel), ["Kept in the parts"]);
 }

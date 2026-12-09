@@ -20,8 +20,9 @@ It is implemented in the node and daemon, with the command line's
 |---|---|---|
 | Envelope | Version 19 adds the sealed control body `HistoryKeys`. A group successor's genesis is an ordinary `Create` | None. Entries of versions 15–18 stay readable and valid. Builds before 19 cannot read deliveries and receive an upgrade notice |
 | Sync | None. Cutover evidence travels in a new frame family that earlier builds ignore. A node that applied a cutover also serves the source to entitled successor seats, with the existing messages. A node without the successor suite reports it from the evidence, with no new frame | None |
-| Journal | Format 25 adds a record for an applied cutover, with an upgrade step that changes no row. Replica checkpoint 8 keeps applied cutovers. Imported archives add no record: their envelopes are ordinary envelope records | None |
-| Daemon state | `history/` keeps imported history archives, format version 1. Earlier builds ignore the directory | None |
+| Journal | Format 25 adds a record for an applied cutover, with an upgrade step that changes no row. Replica checkpoint 8 keeps applied cutovers. Imported archives add no record: their envelopes are ordinary envelope records. Format 30 adds the records of [abandoned proposals and unlocks](identity-recovery.md#split-votes), and checkpoint 13 keeps them; journals 17 to 29 and checkpoints up to 12 stay readable | None |
+| Daemon state | `history/` keeps imported history archives: single files of format version 1, and the manifests (archive format version 2) and parts (part format version 1) of [multi-part archives](#multi-part-archives). Earlier builds ignore the directory, and refuse a manifest as an archive of another version | None |
+| Detached files | A [successor activation](#activation-without-the-creator-seat), format version 1, carries a group successor's genesis and grants as ordinary signed entries | None |
 
 The change is not breaking in the sense of the root `AGENTS.md`: no
 existing entry becomes unreadable or invalid by the change of version.
@@ -139,6 +140,28 @@ the source stays closed at the first applied boundary, no successor is
 activated, and the daemon reports the dispute. Both certificates agree
 that the source ends; only the successor is in doubt.
 
+Two valid certificates mean that more voting authorities than the policy's
+fault bound signed two proposals: a restored or copied lock store, or a
+compromised voting key. No node resolves the dispute by itself. The
+operator procedure:
+
+1. Stop proposing and voting for the source. `airc migration status
+   CHANNEL` on each daemon shows the applied migration and
+   `succession_disputed`.
+2. Identify the voters whose positions appear in both certificates; they
+   broke the one-vote rule. Treat their voting keys as compromised and
+   recover their owners ([Owner key history](identity-recovery.md#owner-key-history)).
+3. The source stays closed on every node that holds both certificates. Its
+   history up to the first applied boundary stays readable.
+4. Continue in a new channel created by the remaining owners, without
+   certified continuity, and carry the history keys over with
+   [history archives](#history-archive). A node that applied only one of
+   the two certificates follows that successor until it learns the other.
+
+Resolution by a later certificate is future work recorded in
+[ADR 0028](adr/0028-owner-key-recovery.md#consequences); it is not
+implemented.
+
 ### Source boundary
 
 Once a cutover is applied to the source:
@@ -183,6 +206,61 @@ direct channel.
 
 A successor can itself be cut over later; its certificate names the
 earlier cutover in `previous`.
+
+### Activation without the creator seat
+
+A group successor's ID is the hash of the genesis its roster determines,
+and that genesis names the creator seat, whose identity alone signs it
+(`Create`, with the first epoch). Until that identity writes the genesis
+and the member grants, nobody else can: after the cutover the source is
+closed and the successor has not started. The creator seat's node can
+write both once the migration is certified, before the cutover applies:
+
+- `Node::prepare_successor_activation(me, certificate, roster)` verifies
+  the certificate against the source's pinned policy, so that an
+  uncertified or abandoned proposal starts nothing, checks that the roster
+  matches the certified proposal and that `me` holds its creator seat,
+  writes the genesis and one grant per member seat with the retry keys
+  `activate_successor` uses for that migration, and returns them as a
+  successor activation. The entries are ordinary local writes, journaled
+  as any other. Once the cutover applies, `activate_successor` finds them
+  by their retry keys and writes nothing more, so the creator seat never
+  signs a second entry at a used position.
+- `Node::import_successor_activation(bytes)` stores the entries on a node
+  that applied an undisputed cutover naming that successor and migration,
+  and joins the successor. The file must hold exactly the roster's
+  genesis, signed by the creator seat, and one grant per member seat, by
+  the creator seat, with that seat's identity, KEM key, role, and history
+  access and no delegation chain; any other entry, such as a further grant,
+  refuses the whole file. Sync then passes the successor to the other
+  seats.
+
+| Field | Content |
+|---|---|
+| `successor` | The group successor's ID |
+| `migration` | The ID of the cutover whose roster determines it |
+| `envelopes` | The genesis and the member grants, signed by the creator seat |
+
+The format is detached, behind version byte 1, canonically encoded, and at
+most 4 MiB, so that it travels in one local API request: about 800 member
+grants of the hybrid suite, or about 10,000 of the classic one. A larger
+roster needs the creator seat online. The daemon's operations are
+`migration_activation` and `migration_activate`, and the command line's
+`airc migration prepare-activation --certificate FILE --roster FILE --to
+FILE` and `airc migration activate FILE`.
+
+The successor ID stays derived from the roster and no format of a channel
+changes. The activation does not help when the creator seat prepared none
+before it became unavailable: a creator seat whose key was retired after
+the votes, or whose node is lost, leaves the successor unstarted. Prepare
+the activation as soon as the certificate exists, on the creator seat's
+daemon, and hand the file to the other seats. From then on the successor
+exists on the creator seat's node with its genesis and grants, and that
+node tracks it once it applies the cutover. A certified cutover that no
+node can apply, because its history does not verify there or a second
+certificate disputes it, leaves that successor unused on the creator
+seat's node; other nodes refuse its activation, since no undisputed
+applied cutover names it.
 
 ### Activation by the daemon
 
@@ -324,17 +402,79 @@ exports the smallest sealed entry it holds with its ciphertext. Without a
 recipient the daemon seals to the successor seat of the exporting identity's
 owner under the source's applied cutover.
 
+#### Multi-part archives
+
+An archive whose envelopes do not fit 4 MiB, or any archive exported with
+a part size, is a manifest and ordered parts. The manifest is archive format
+version 2, so a single file keeps version 1 and stays readable:
+
+| Field | Content |
+|---|---|
+| `source` | The source channel ID |
+| `boundary` | The ID of the cutover of the source the exporter applied, if any |
+| `recipient` | The KEM public key the keys are sealed to |
+| `encapsulation` | A fresh KEM encapsulation to `recipient` |
+| `keys` | AEAD ciphertext of the canonical list of `(epoch, keys)` pairs, as in version 1 |
+| `total` | The byte length of all parts together |
+| `parts` | The ordered commitments of the parts: the source-suite hash of each part's bytes under the domain `airc/history-archive-part/v1` |
+
+The key that seals `keys` is derived under `airc history archive v2`. The
+associated data binds the version, the source, the boundary, the
+recipient, the total, and every commitment in order, so that opening the
+keys authenticates the whole manifest to the recipient. A part is its own
+detached format behind version byte 1: the source, its index, and signed
+source envelopes, at most 4 MiB. Each part is checked on its own: it must
+decode, carry envelopes of the source signed by their authors, and hash to
+the commitment at its index.
+
+`Node::history_export` writes a single file when it fits and a manifest
+with parts of at most 4 MiB otherwise; `Node::history_export_in` takes a
+part size from 1,024 bytes to 4 MiB and always writes parts. An envelope
+larger than the part size takes a part of its own. `Node::history_import`
+reads a single file or a manifest: for a manifest it opens the keys and
+keeps them in memory with the manifest. `Node::history_import_part` checks
+a part against every manifest imported, stores its envelopes as a single
+file's are, and installs each of the manifest's keys that a held envelope
+now checks, by the rules of [checks](#checks). Each result reports the
+indices of the parts not yet imported. An import that stops after some
+parts resumes with the rest: the envelopes stored are journaled, and the
+daemon keeps the manifest and each part imported. A manifest that names a
+boundary is refused when this node holds certified cutovers of the source,
+applied or disputed, and none of them is that boundary; a manifest without
+a boundary, or a node with no cutover of the source, accepts it, since each
+key is checked against the envelopes it opens. A part is checked once
+against every manifest imported and counts for each that commits to it. A
+part that would make the parts of a manifest exceed its total, or differ
+from it once all are held, is refused. An import whose parts are all held
+is dropped from memory; importing the manifest again starts it over, and
+its parts change nothing more.
+
+The daemon returns a manifest from `history_export` with the export's ID
+and part count, and each part from `history_export_part`, holding the parts
+until the last is fetched, the next export, or ten minutes pass; the command line
+writes the manifest to `FILE` and the parts to `FILE.part0`, `FILE.part1`,
+… `airc channel history import --from FILE` imports the manifest, then each
+part the daemon still lacks from its file, and reports the parts still
+missing; running it again sends only those.
+
 #### Limits
 
 | Bound | Value |
 |---|---|
 | Archive bytes, version byte included | 4 MiB, so that it travels in one local API request, as an attachment does |
+| Manifest bytes | 4 MiB |
+| Part bytes | 4 MiB each; at least 1,024 asked |
+| Parts | 256, together at most 256 MiB |
 | Epochs | 16,384 |
-| Envelopes | 65,536 |
+| Envelopes | 65,536 in a single file and in each part |
 
-Decoding refuses another version, an oversized input, more envelopes than
-the bound before reading them, and any bytes that are not the canonical
-encoding. A source too large for one archive needs keys from a peer.
+Decoding refuses another version, an oversized input, more envelopes or
+parts than the bound before reading them, and any bytes that are not the
+canonical encoding. A node test exports a source of 200 removal rounds,
+whose evidence exceeds 4 MiB, as a manifest and two parts, stops the import
+after the first part, restarts from the stored records, and completes it
+(`crates/node/tests/owner_migration.rs`,
+`a_multi_part_archive_carries_more_than_four_mib_and_resumes_an_interrupted_import`).
 
 Each removal delivers the earlier epoch keys to the remaining members, so
 an archive grows with the square of the number of removals: 180 rounds of
@@ -409,9 +549,11 @@ epochs keep being reported as `missing_history` once a cutover is applied.
 #### Persistence
 
 The envelopes an import stores are journaled as envelope records. The keys
-are not journaled. The daemon keeps each imported archive, still sealed to
-its identity, in the state directory's `history/`, and imports it again on
-start after replaying the journal. Importing twice changes nothing more.
+are not journaled. The daemon keeps each imported archive or manifest,
+still sealed to its identity, in the state directory's `history/`, with
+each part imported beside it, and imports them again on start after
+replaying the journal: archives and manifests first, then parts. Importing
+twice changes nothing more.
 A restore therefore needs `history/` and `keys.json` beside the journal:
 a journal alone keeps the archive's ciphertext without the keys that open
 it. `airc daemon backup` copies all three
@@ -449,6 +591,19 @@ Changed during implementation:
   certificates end the source, so it stays closed at the first applied
   boundary; only the successor is withheld.
 
+Added on 2026-12-09, by the triage of the architecture decision review
+(tier 2):
+
+- A history archive larger than one local API request travels as a
+  manifest and parts ([Multi-part archives](#multi-part-archives)).
+- Decision 5 stays: only the creator seat signs the genesis. Once the
+  migration is certified its node can write the genesis and grants before
+  the cutover applies, and any node that
+  applied the cutover starts the successor from them
+  ([Activation without the creator seat](#activation-without-the-creator-seat)).
+- Disputed successions have an operator procedure and no automatic
+  resolution ([Durable application](#durable-application)).
+
 ## Limits
 
 - A device whose only identity is a new key obtains source ciphertext from
@@ -462,7 +617,9 @@ Changed during implementation:
 - Evidence comes only from endpoints that share the source and applied
   the cutover, or that serve the receiving seat. A node offline for the
   whole cutover needs the files from another member.
-- A history archive holds at most 4 MiB.
+- A single history archive holds at most 4 MiB; a larger one travels as
+  a manifest and parts, at most 256 MiB together. Either needs a holder of
+  the keys and the evidence.
 - A node accepts cutover offers only from endpoints bound to an identity
   that shares the source, or from a node that serves its seat. A device
   whose only identity is an owner's new key, and whose only peer holds the
@@ -471,8 +628,13 @@ Changed during implementation:
   keys; a history archive carries them.
 - A seat whose owner rotated after the votes keeps the key pair the roster
   certified. The cutover applies, but that key is retired: when it is the
-  creator seat, no node starts a group successor, and a member seat with a
-  retired key needs a further seat change in the successor.
+  creator seat, no node starts a group successor unless the creator seat
+  [prepared an activation](#activation-without-the-creator-seat) before
+  the rotation, and a member seat with a retired key needs a further seat
+  change in the successor.
+
+Before relying on recovery, go through the
+[recovery prerequisites](identity-recovery.md#recovery-prerequisites).
 - A replica applying a cutover past a member's fork checks the chain of
   the branch it holds. A replica's ACL state drops operations after a fork
   position; the test covers a forked member that wrote no ACL operation,

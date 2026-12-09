@@ -11,11 +11,13 @@ use airc_proto::migration::{
 use airc_proto::{ChannelId, Error as ProtocolError, HistoryAccess, Role};
 use serde::{Deserialize, Serialize};
 
+use super::migration_unlock::{Abandonments, SavedAbandonments};
 use super::{Node, Stored};
 use crate::OwnerResolution;
 use crate::channel::{MigrationStage, SourceSeat};
 
-type VoteSlot = (ChannelId, MigrationOwner);
+/// One voter of one source: what a vote lock and an abandonment are kept by.
+pub(super) type VoteSlot = (ChannelId, MigrationOwner);
 pub(super) type BootstrapLocks = BTreeMap<ChannelId, MigrationPolicyId>;
 /// The verified bootstrap a pin was made from, by source, each in
 /// [`MigrationBootstrap::to_bytes`] form, as the checkpoint keeps them.
@@ -118,6 +120,8 @@ pub(super) struct Migrations {
     /// Kept with the pin and attached to the evidence of a cutover, so a
     /// replica without the pin can authenticate the electorate.
     evidence: BTreeMap<ChannelId, (MigrationBootstrap, Vec<u8>)>,
+    /// Proposals this store abandoned and the unlocks this node holds.
+    pub(super) abandonments: Abandonments,
 }
 
 const POLICY_CONFLICT: &str = "conflicting channel migration policy";
@@ -129,6 +133,7 @@ impl Migrations {
         saved: SavedMigrations,
         bootstraps: BootstrapLocks,
         evidence: BootstrapEvidence,
+        abandonments: SavedAbandonments,
         registry: &Registry,
     ) -> crate::Result<Self> {
         for (source, policy) in &saved.policies {
@@ -144,6 +149,7 @@ impl Migrations {
             locks: Reservations::from_saved(saved.locks),
             bootstraps: Reservations::default(),
             evidence: BTreeMap::new(),
+            abandonments: Abandonments::default(),
         };
         for (source, policy) in bootstraps {
             migrations.restore_bootstrap(source, policy, registry)?;
@@ -163,6 +169,11 @@ impl Migrations {
         for (slot, proposal) in &migrations.locks.saved {
             migrations.validate_lock(slot, proposal, registry)?;
         }
+        migrations.abandonments = Abandonments::from_saved(
+            abandonments,
+            |source| migrations.policies.durable(source),
+            registry,
+        )?;
         Ok(migrations)
     }
 
@@ -188,6 +199,7 @@ impl Migrations {
         self.policies.saved.is_empty()
             && self.bootstraps.saved.is_empty()
             && self.evidence.is_empty()
+            && self.abandonments.is_empty()
             && !self.has_pending()
     }
 
@@ -314,7 +326,42 @@ impl Migrations {
         Ok(())
     }
 
+    /// The proposal the voter of `slot` is durably locked to.
+    pub(super) fn durable_lock(&self, slot: &VoteSlot) -> Option<&MigrationId> {
+        self.locks.durable(slot)
+    }
+
+    /// Refuses a vote for an abandoned proposal.
+    fn check_not_abandoned(&self, slot: &VoteSlot, proposal: &MigrationId) -> crate::Result<()> {
+        if self.abandonments.barred(slot, proposal) {
+            return Err(ProtocolError::Invalid("the migration proposal was abandoned").into());
+        }
+        Ok(())
+    }
+
+    /// Whether the durable lock of `slot` names a proposal other than
+    /// `proposal` that an unlock released, so that `proposal` may take its
+    /// place.
+    fn released_lock(&self, slot: &VoteSlot, proposal: &MigrationId) -> bool {
+        self.locks
+            .durable(slot)
+            .is_some_and(|locked| locked != proposal && self.abandonments.released(&slot.0, locked))
+    }
+
     fn reserve_vote(&mut self, slot: &VoteSlot, proposal: &MigrationId) -> crate::Result<bool> {
+        self.check_not_abandoned(slot, proposal)?;
+        if self.released_lock(slot, proposal) {
+            return match self.locks.pending.entry(slot.clone()) {
+                Entry::Occupied(known) if known.get() != proposal => {
+                    Err(ProtocolError::Invalid(VOTE_CONFLICT).into())
+                }
+                Entry::Occupied(_) => Ok(true),
+                Entry::Vacant(entry) => {
+                    entry.insert(proposal.clone());
+                    Ok(true)
+                }
+            };
+        }
         self.locks.reserve(slot, proposal, VOTE_CONFLICT)
     }
 
@@ -327,8 +374,31 @@ impl Migrations {
     ) -> crate::Result<()> {
         let slot = (source, owner);
         self.validate_lock(&slot, &proposal, registry)?;
+        self.check_not_abandoned(&slot, &proposal)?;
+        if self.released_lock(&slot, &proposal) {
+            self.locks.pending.remove(&slot);
+            self.locks.saved.insert(slot, proposal);
+            return Ok(());
+        }
         self.locks.restore(slot, proposal, VOTE_CONFLICT)
     }
+}
+
+/// What the roster check of a proposal requires of the source's contracts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ContractPrecondition {
+    /// No contract the checking identity reads is unsettled: no arbiter
+    /// contract has a lease, a waiting request, or a state the identity
+    /// cannot complete, and no quorum contract has a lease, a request
+    /// waiting for one, a candidate not yet certified, or conflicting
+    /// certificates.
+    #[default]
+    Settled,
+    /// The voter accepts that the contracts stay in the source and end at
+    /// the boundary: no grant, extension, or decision outside it is valid,
+    /// leases run to their deadlines, and waiting requests and candidates
+    /// lapse. Contracts are not transferred to the successor.
+    LeftInSource,
 }
 
 /// The successor a proposal names, beyond what the source fixes.
@@ -481,6 +551,18 @@ impl Node {
         source: &ChannelId,
         draft: &SuccessorDraft,
     ) -> crate::Result<MigrationDraft> {
+        self.propose_migration_under(me, source, draft, ContractPrecondition::Settled)
+    }
+
+    /// As [`Node::propose_migration`], with the roster check's contract
+    /// rule `contracts`.
+    pub fn propose_migration_under(
+        &mut self,
+        me: &PublicKey,
+        source: &ChannelId,
+        draft: &SuccessorDraft,
+        contracts: ContractPrecondition,
+    ) -> crate::Result<MigrationDraft> {
         self.require_migration_authority()?;
         if !self.locals.contains_key(me) {
             return Err(crate::Error::UnknownIdentity);
@@ -567,7 +649,7 @@ impl Node {
             roster: roster.commitment(&self.registry)?,
         };
         self.validate_migration_source(&proposal, &history)?;
-        self.validate_migration_roster(me, &proposal, &roster)?;
+        self.validate_migration_roster_under(me, &proposal, &roster, contracts)?;
         Ok(MigrationDraft {
             proposal,
             history,
@@ -628,7 +710,8 @@ impl Node {
     ) -> crate::Result<Option<Stored>> {
         let (_, slot, id) = self.migration_vote_context(proposal, secret)?;
         // A restored lock store may lack a lock this authority wrote later.
-        if self.migrations.locks.durable(&slot).is_none() {
+        // A lock that replaces one an unlock released is new as well.
+        if self.migrations.locks.durable(&slot) != Some(&id) {
             self.check_vote_hold()?;
         }
         Ok(self
@@ -650,6 +733,7 @@ impl Node {
         secret: &SecretKey,
     ) -> crate::Result<MigrationVote> {
         let (policy, slot, id) = self.migration_vote_context(proposal, secret)?;
+        self.migrations.check_not_abandoned(&slot, &id)?;
         if self.migrations.locks.durable(&slot) != Some(&id) {
             return Err(ProtocolError::Invalid(
                 "channel migration vote has no matching durable lock",
@@ -676,7 +760,20 @@ impl Node {
         certificate: &MigrationCertificate,
         policy: &MigrationPolicy,
     ) -> crate::Result<MigrationId> {
-        Ok(certificate.verify(&policy.id(&self.registry)?, policy, &self.registry)?)
+        let id = certificate.verify(&policy.id(&self.registry)?, policy, &self.registry)?;
+        // Every vote of such a certificate is covered by an abandonment
+        // its voter signed.
+        if self
+            .migrations
+            .abandonments
+            .released(&certificate.proposal().source, &id)
+        {
+            return Err(ProtocolError::Invalid(
+                "the certificate names an abandoned migration proposal",
+            )
+            .into());
+        }
+        Ok(id)
     }
 
     /// Checks the authenticated certificate and its source history against
@@ -692,8 +789,10 @@ impl Node {
     }
 
     /// Checks a certificate, its source history, and its successor roster
-    /// against this replica, as `me` reads the source. A cutover is applied
-    /// only after all three hold.
+    /// against this replica, as `me` reads the source, with the contract
+    /// precondition of voting. [`Node::apply_migration`] applies a cutover
+    /// with the same certificate, history, and roster checks and no
+    /// contract check.
     pub fn verify_migration(
         &mut self,
         me: &PublicKey,
@@ -720,6 +819,20 @@ impl Node {
         proposal: &MigrationProposal,
         roster: &MigrationRoster,
     ) -> crate::Result<()> {
+        self.validate_migration_roster_under(me, proposal, roster, ContractPrecondition::Settled)
+    }
+
+    /// As [`Node::validate_migration_roster`], with the contract rule
+    /// `contracts`: [`ContractPrecondition::LeftInSource`] skips the
+    /// contract check, for a voter that accepts the source's contracts
+    /// ending at the boundary.
+    pub fn validate_migration_roster_under(
+        &mut self,
+        me: &PublicKey,
+        proposal: &MigrationProposal,
+        roster: &MigrationRoster,
+        contracts: ContractPrecondition,
+    ) -> crate::Result<()> {
         if !self.locals.contains_key(me) {
             return Err(crate::Error::UnknownIdentity);
         }
@@ -728,7 +841,9 @@ impl Node {
             .channels
             .get_mut(&proposal.source)
             .ok_or(crate::Error::UnknownChannel)?;
-        if replica.has_unsettled_contracts(me, &registry) {
+        if contracts == ContractPrecondition::Settled
+            && replica.has_unsettled_contracts(me, &registry)
+        {
             return Err(ProtocolError::Invalid(
                 "migration source has a contract with a lease or a waiting request",
             )

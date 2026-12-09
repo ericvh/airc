@@ -40,7 +40,10 @@ pub(crate) enum HistoryCommand {
     ///
     /// The keys are encrypted to the identity that is to import the
     /// archive. The archive also holds the channel entries that the
-    /// importing daemon uses to check the keys.
+    /// importing daemon uses to check the keys. An archive larger than
+    /// 4 MiB, or any archive with --part-size, is written in parts: FILE
+    /// holds the keys and the list of parts, and FILE.part0, FILE.part1, …
+    /// hold the entries.
     Export {
         /// The channel, as a ch:… token or a name.
         channel: String,
@@ -52,12 +55,19 @@ pub(crate) enum HistoryCommand {
         /// of the channel.
         #[arg(long, value_name = "CONTACT")]
         recipient: Option<String>,
+        /// Write the archive in parts of at most this many bytes, from 1024
+        /// to 4194304.
+        #[arg(long, value_name = "BYTES")]
+        part_size: Option<usize>,
     },
     /// Import a history archive that was encrypted to this identity.
     ///
     /// The daemon stores the channel entries of the archive and installs
     /// each key that opens one of them. It keeps the archive and imports it
-    /// again when it starts.
+    /// again when it starts. For an archive in parts, the parts are read
+    /// from FILE.part0, FILE.part1, … beside FILE; the parts the daemon
+    /// already imported are skipped, so an interrupted import continues
+    /// where it stopped, and the parts still missing are reported.
     Import {
         /// The file that contains the archive.
         #[arg(long, value_name = "FILE")]

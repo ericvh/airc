@@ -369,7 +369,8 @@ pub(super) const TOOLS: &[Tool] = &[
         false,
         Effect::Reads,
         "A channel's pinned migration policy, applied cutover, successor or dispute, predecessor, missing history \
-         epochs, and pending resends. Read the predecessor's entries with `history` on its token.",
+         epochs, pending resends, and `abandoned`: the migration IDs that unlocks abandon, whose certificates \
+         the daemon refuses. Read the predecessor's entries with `history` on its token.",
     ),
     tool(
         "forward",

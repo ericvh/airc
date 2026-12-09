@@ -47,7 +47,12 @@ pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
         Request::HistoryExport { channel, .. }
         | Request::MigrationPolicy { channel, .. }
         | Request::MigrationPropose { channel, .. } => (DaemonChannel(channel), false),
-        Request::MigrationCheck { .. } | Request::MigrationCertify { .. } => (Daemon, false),
+        Request::MigrationCheck { .. }
+        | Request::MigrationCertify { .. }
+        | Request::HistoryExportPart { .. } => (Daemon, false),
+        Request::MigrationUnlock { channel, .. } => (DaemonChannel(channel), true),
+        Request::MigrationActivation { .. } => (Daemon, false),
+        Request::MigrationActivate { .. } => (Daemon, true),
         Request::Changes { .. }
         | Request::Stop
         | Request::SubBind { .. }
@@ -67,6 +72,7 @@ pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
         | Request::ChannelJoin { .. }
         | Request::ChannelMigrate { .. }
         | Request::HistoryImport { .. }
+        | Request::HistoryImportPart { .. }
         | Request::OwnerSubmit { .. }
         | Request::MigrationApprove { .. }
         | Request::MigrationPin { .. }
@@ -379,7 +385,9 @@ impl Shared {
             | Request::ChannelRetention { .. }
             | Request::ChannelRetain { .. }
             | Request::HistoryExport { .. }
-            | Request::HistoryImport { .. }) => self.handle_channel(request),
+            | Request::HistoryExportPart { .. }
+            | Request::HistoryImport { .. }
+            | Request::HistoryImportPart { .. }) => self.handle_channel(request),
             request @ (Request::OwnerSubmit { .. } | Request::OwnerShow { .. }) => {
                 self.handle_owner(request)
             }
@@ -388,6 +396,9 @@ impl Shared {
             | Request::MigrationPin { .. }
             | Request::MigrationPropose { .. }
             | Request::MigrationCheck { .. }
+            | Request::MigrationUnlock { .. }
+            | Request::MigrationActivation { .. }
+            | Request::MigrationActivate { .. }
             | Request::MigrationCertify { .. }
             | Request::MigrationStatus { .. }) => self.handle_migration(request),
             request @ (Request::SubchannelCreate { .. }

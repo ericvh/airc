@@ -160,23 +160,45 @@ pub enum Request {
     /// archive: the keys sealed to `recipient`'s KEM key, with the source
     /// envelopes that check them. Without `recipient`, the keys are sealed
     /// to the successor seat of this identity's owner under the channel's
-    /// applied cutover. Needs the primary identity. Result:
-    /// [`HistoryExport`].
+    /// applied cutover. One file when it fits 4 MiB; otherwise, or with
+    /// `part_bytes`, a manifest whose parts `history_export_part` returns.
+    /// Needs the primary identity. Result: [`HistoryExport`].
     HistoryExport {
         /// The source channel.
         channel: String,
         /// Contact token of the identity that is to import the archive.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recipient: Option<String>,
+        /// Largest part of a multi-part archive, from 1,024 bytes to 4 MiB.
+        /// Given, the archive is always a manifest and parts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part_bytes: Option<usize>,
+    },
+    /// One part of the latest multi-part archive this daemon exported.
+    /// Needs the primary identity. Result: [`HistoryArchivePart`].
+    HistoryExportPart {
+        /// The manifest ID the export returned.
+        export: String,
+        /// The part's index, from 0.
+        index: usize,
     },
     /// Imports a history archive sealed to the KEM key of an identity this
-    /// daemon holds: stores its source envelopes and installs each epoch
-    /// key that opens a held source envelope of its epoch. The daemon keeps
-    /// the archive and imports it again on start. Result:
-    /// [`HistoryImport`].
+    /// daemon holds: a single file, or the manifest of a multi-part
+    /// archive, whose parts follow with `history_import_part`. Stores its
+    /// source envelopes and installs each epoch key that opens a held
+    /// source envelope of its epoch. The daemon keeps the archive and
+    /// imports it again on start. Result: [`HistoryImport`].
     HistoryImport {
-        /// The hexadecimal encoding of the archive.
+        /// The hexadecimal encoding of the archive or manifest.
         archive: String,
+    },
+    /// Imports one part of a multi-part archive whose manifest this daemon
+    /// imported: checks it against the manifest, stores its envelopes, and
+    /// installs the keys they check. The daemon keeps the part and imports
+    /// it again on start. Result: [`HistoryImport`].
+    HistoryImportPart {
+        /// The hexadecimal encoding of the part.
+        part: String,
     },
     /// Submits an owner statement with its endorsements: assembles the
     /// record, verifies the whole path against the owner ID, pins it, and
@@ -259,6 +281,11 @@ pub enum Request {
         /// A group successor's sub-identities per member. 8 when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_subs: Option<u8>,
+        /// Whether contracts with a lease, a waiting request, or an
+        /// undecided candidate may stay in the source, where they end at
+        /// the boundary. Refused when false and such a contract exists.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        leave_contracts: bool,
     },
     /// Checks a proposal's history evidence and roster against this
     /// replica, as a voter does before voting. Result:
@@ -270,6 +297,11 @@ pub enum Request {
         history: String,
         /// The roster file, in hexadecimal.
         roster: String,
+        /// Whether contracts with a lease, a waiting request, or an
+        /// undecided candidate may stay in the source, where they end at
+        /// the boundary.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        leave_contracts: bool,
     },
     /// Assembles votes into a migration certificate and verifies it
     /// against the source's pinned policy. Result:
@@ -279,6 +311,38 @@ pub enum Request {
         proposal: String,
         /// Migration vote files, in hexadecimal.
         votes: Vec<String>,
+    },
+    /// Writes, as the creator seat of a group successor, the successor's
+    /// genesis and the grants of its member seats once its migration is
+    /// certified, before the cutover applies, and returns them as an
+    /// activation file that any daemon which applied the cutover can start
+    /// the successor from. The certificate must verify against the pinned
+    /// policy. Needs the primary identity. Result: [`MigrationActivation`].
+    MigrationActivation {
+        /// The certificate file, in hexadecimal.
+        certificate: String,
+        /// The roster file, in hexadecimal.
+        roster: String,
+    },
+    /// Starts the successor of a cutover this daemon applied from the
+    /// activation its creator seat wrote. Result: [`Channel`], the
+    /// successor.
+    MigrationActivate {
+        /// The activation file, in hexadecimal.
+        activation: String,
+    },
+    /// Assembles the abandonment of migration proposals of a channel from
+    /// the signatures of every voter of its pinned policy, verifies it, and
+    /// journals the unlock: no certificate of an abandoned proposal is
+    /// accepted from then on, and vote locks that name one are freed.
+    /// Result: [`MigrationStatus`].
+    MigrationUnlock {
+        /// The source channel.
+        channel: String,
+        /// Migration IDs of the abandoned proposals, in hexadecimal.
+        migrations: Vec<String>,
+        /// Abandonment signature files, in hexadecimal.
+        signatures: Vec<String>,
     },
     /// Reports a channel's pinned migration policy, applied cutover, and
     /// continuity. Result: [`MigrationStatus`].

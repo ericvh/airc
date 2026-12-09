@@ -116,6 +116,23 @@ pub struct MigrationCertificate {
     pub certificate: String,
 }
 
+/// The genesis and first grants of a group successor, written by its
+/// creator seat ahead of the cutover.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MigrationActivation {
+    /// The source channel.
+    pub channel: String,
+    /// The successor channel.
+    pub successor: String,
+    /// The migration ID in hexadecimal.
+    pub migration: String,
+    /// Entries the activation carries: the genesis and one grant per member
+    /// seat.
+    pub entries: usize,
+    /// The activation file, in hexadecimal.
+    pub activation: String,
+}
+
 /// A channel's migration state on this daemon.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct MigrationStatus {
@@ -143,4 +160,9 @@ pub struct MigrationStatus {
     /// Entries of this identity held outside the boundary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_resends: Option<usize>,
+    /// Migration IDs, in hexadecimal, of the proposals that unlocks this
+    /// daemon holds abandon: no certificate of them is accepted, and no
+    /// vote lock holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub abandoned: Vec<String>,
 }

@@ -92,6 +92,9 @@ fn status_text(status: &api::MigrationStatus) -> String {
     if let Some(pending) = status.pending_resends {
         lines.push(format!("Pending:   {pending} messages to resend"));
     }
+    for abandoned in &status.abandoned {
+        lines.push(format!("Abandoned: {abandoned}"));
+    }
     lines.join("\n")
 }
 
@@ -107,6 +110,7 @@ fn status_output(value: Value) -> Result<Output, Failure> {
             optional(status.predecessor.as_deref()),
             status.missing_history.unwrap_or(0).to_string(),
             status.pending_resends.unwrap_or(0).to_string(),
+            status.abandoned.len().to_string(),
         ]]),
         text: status_text(&status),
         value,
@@ -239,6 +243,7 @@ pub(super) fn migration(
             proposal,
             history,
             roster,
+            leave_contracts,
         } => {
             let value = session.call(Request::MigrationPropose {
                 channel,
@@ -247,6 +252,7 @@ pub(super) fn migration(
                 max_hops,
                 sub_ttl_ms: sub_ttl.map(|seconds| seconds.saturating_mul(1000)),
                 max_subs,
+                leave_contracts,
             })?;
             let drafted: api::MigrationProposal = typed(&value)?;
             let missing = || failure("connection_failed", "unexpected answer from the daemon");
@@ -261,6 +267,7 @@ pub(super) fn migration(
             proposal,
             history,
             roster,
+            leave_contracts,
         } => {
             let value = session.call(Request::MigrationCheck {
                 proposal: read_limited_hex(
@@ -274,6 +281,7 @@ pub(super) fn migration(
                     "history evidence",
                 )?,
                 roster: read_limited_hex(&roster, limits::MAX_MIGRATION_ROSTER_BYTES, "roster")?,
+                leave_contracts,
             })?;
             let checked: api::MigrationProposal = typed(&value)?;
             let mut output = proposal_output(checked, value, Value::Null);
@@ -362,6 +370,125 @@ pub(super) fn migration(
                 certificate.votes
             );
             Ok(Output::single(value, certificate.migration, text))
+        }
+        MigrationCommand::PrepareActivation {
+            certificate,
+            roster,
+            to,
+        } => {
+            let mut value = session.call(Request::MigrationActivation {
+                certificate: read_limited_hex(
+                    &certificate,
+                    limits::MAX_MIGRATION_CERTIFICATE_BYTES,
+                    "certificate",
+                )?,
+                roster: read_limited_hex(&roster, limits::MAX_MIGRATION_ROSTER_BYTES, "roster")?,
+            })?;
+            let prepared: api::MigrationActivation = typed(&value)?;
+            let file = to_file(&mut value, "activation", &to, "activation")?;
+            let text = format!(
+                "Wrote the genesis and {} grants of {}, the successor of {}, to {file}\nOnce the cutover applies, any daemon that applied it starts the successor with 'airc migration activate {file}'.",
+                prepared.entries.saturating_sub(1),
+                prepared.successor,
+                prepared.channel
+            );
+            Ok(Output::single(value, prepared.successor, text))
+        }
+        MigrationCommand::Activate { activation } => {
+            let value = session.call(Request::MigrationActivate {
+                activation: read_limited_hex(
+                    &activation,
+                    limits::MAX_SUCCESSOR_ACTIVATION_BYTES,
+                    "activation",
+                )?,
+            })?;
+            let channel: api::Channel = typed(&value)?;
+            let text = format!("Started {}", channel.channel);
+            Ok(Output::single(value, channel.channel, text))
+        }
+        MigrationCommand::Abandon {
+            channel,
+            migration,
+            policy,
+            policy_id,
+            to,
+        } => {
+            let paths = &session.paths;
+            if Client::connect(paths).is_ok() {
+                return Err(failure(
+                    "daemon_already_running",
+                    "an abandonment needs the daemon stopped: stop it with 'airc daemon stop'",
+                ));
+            }
+            let registry = Registry::default();
+            let source = text::parse_channel(&channel)
+                .ok_or_else(|| failure("invalid_argument", "the channel is a ch:… token"))?;
+            let abandoned = migration
+                .iter()
+                .map(|hex| {
+                    text::unhex(hex)
+                        .and_then(|bytes| airc_crypto::DigestBytes::new(&bytes))
+                        .map(|bytes| {
+                            airc_proto::migration::MigrationId(airc_crypto::Digest {
+                                suite: source.suite(),
+                                bytes,
+                            })
+                        })
+                        .ok_or_else(|| failure("invalid_argument", "a migration ID is hexadecimal"))
+                })
+                .collect::<Result<Vec<_>, Failure>>()?;
+            let passphrase = input.unlock(paths)?;
+            let keys = Keys::load(paths, passphrase.as_ref())?;
+            let mut authority = MigrationAuthority::open(paths, registry.clone())?;
+            if let (Some(policy), Some(expected)) = (policy, policy_id) {
+                let bytes = read_limited(&policy, limits::MAX_MIGRATION_POLICY_BYTES, "policy")?;
+                let policy =
+                    MigrationPolicy::from_bytes(&bytes, &registry).map_err(invalid("policy"))?;
+                let id = policy.id(&registry).map_err(invalid("policy"))?;
+                if text::hex(&id.0.bytes) != expected.to_ascii_lowercase() {
+                    return Err(failure(
+                        "invalid_argument",
+                        "the policy file does not have the given policy ID",
+                    ));
+                }
+                authority.pin_policy(&id, &policy)?;
+            }
+            let (abandonment, signature) = authority.abandon(&source, abandoned, &keys.identity)?;
+            let bytes = signature.to_bytes().map_err(invalid("signature"))?;
+            let file = save_new(&to, &bytes, "abandonment signature")?;
+            let channel = text::channel(&source);
+            let ids: Vec<String> = abandonment
+                .abandoned()
+                .iter()
+                .map(|id| text::hex(&id.0.bytes))
+                .collect();
+            let text = format!(
+                "Abandoned {} migration proposals of {channel}; wrote {file}",
+                ids.len()
+            );
+            let value = json!({
+                "channel": channel,
+                "abandoned": ids,
+                "position": signature.position(),
+                "locked": signature.locked().map(|id| text::hex(&id.0.bytes)),
+                "file": file,
+            });
+            Ok(Output::single(value, channel, text))
+        }
+        MigrationCommand::Unlock {
+            channel,
+            migration,
+            signature,
+        } => {
+            let signatures = signature
+                .iter()
+                .map(|path| read_limited_hex(path, limits::MAX_MIGRATION_VOTE_BYTES, "signature"))
+                .collect::<Result<Vec<_>, _>>()?;
+            status_output(session.call(Request::MigrationUnlock {
+                channel,
+                migrations: migration,
+                signatures,
+            })?)
         }
         MigrationCommand::Status { channel } => {
             status_output(session.call(Request::MigrationStatus { channel })?)

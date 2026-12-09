@@ -96,6 +96,35 @@ The declaration selects the consistency mode. Strict transitions require a
 certificate. If honest acknowledgements split across conflicting candidates
 and neither reaches a quorum, the owner's acknowledgement remains locked.
 The contract has no view change that can recover a permanently split slot.
+The channel's migration can still end it at a certified boundary: see
+[Contracts at a channel migration](#contracts-at-a-channel-migration).
+
+## Contracts at a channel migration
+
+A [certified migration](identity-recovery.md#certified-channel-cutover)
+closes a channel at a boundary, and its contracts are not transferred. The
+roster check before a vote refuses a source with an unsettled contract the
+voter reads: an arbiter contract with a lease, a waiting request, or an
+incomplete control log, and a quorum lease contract with a lease, a request
+waiting for one, a candidate not yet certified, or conflicting
+certificates. Some of these states have no path to a settled state: an
+arbiter lease whose arbiter is removed, offline for good, or whose key is
+retired, since only the arbiter ends a lease; an arbiter log whose missing
+entries are lost; and a quorum slot that split. A voter may therefore leave
+the contracts in the source (`--leave-contracts`). The boundary ends them:
+no entry outside it is valid, a lease runs to its deadline, and waiting
+requests and candidates lapse. A quorum vote holds no resource and does
+not stop a proposal, decided or not; an undecided vote ends undecided at
+the boundary.
+
+A lease left in the source stays valid until its deadline, while a
+contract in the successor can grant the same resource at once. A successor
+contract that guards the same resource therefore grants it only after the
+latest deadline of the source's leases on it, read from `contract list` and `quorum list` on
+the source before the cutover applies. A guarded resource keys its fencing
+counters by contract ID and token: the successor contract has a new ID, and
+its counters start again from 1.
+[Successor roster](identity-recovery.md#successor-roster) · [ADR 0010](adr/0010-owner-quorum.md#contracts-at-a-channel-migration)
 
 ## Time
 

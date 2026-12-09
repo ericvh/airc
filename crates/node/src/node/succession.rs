@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use airc_crypto::{PublicKey, Registry};
 use airc_proto::migration::{
     MigrationBootstrap, MigrationCertificate, MigrationHistory, MigrationId, MigrationRoster,
-    MigrationStanding,
+    MigrationStanding, SuccessorActivation,
 };
 use airc_proto::{ChannelId, IdemKey};
 use serde::{Deserialize, Serialize};
@@ -173,6 +173,12 @@ impl Cutovers {
             .map(|(source, _)| source)
     }
 
+    /// The IDs of every certified cutover of `source` this node holds,
+    /// applied or disputed.
+    pub(super) fn known(&self, source: &ChannelId) -> impl Iterator<Item = &MigrationId> {
+        self.held(source).map(|(id, _)| id)
+    }
+
     /// The parts of an undisputed applied cutover of `source`.
     pub(super) fn undisputed(&self, source: &ChannelId) -> Option<&CutoverParts> {
         self.applied
@@ -180,6 +186,71 @@ impl Cutovers {
             .filter(|_| !self.disputed.contains_key(source))
             .map(|applied| &applied.parts)
     }
+}
+
+/// Checks that an activation holds exactly the roster's genesis, signed by
+/// its creator seat, and one grant per member seat, with the seat's
+/// identity, KEM key, role, and history access, and no delegation chain.
+fn check_activation(
+    activation: &SuccessorActivation,
+    roster: &MigrationRoster,
+    registry: &Registry,
+) -> crate::Result<()> {
+    use airc_proto::{AclOp, Body, Envelope};
+
+    let refused = |reason| crate::Error::from(airc_proto::Error::Invalid(reason));
+    let genesis = roster
+        .genesis()
+        .ok_or_else(|| refused("only a group successor has an activation"))?;
+    let mut members: BTreeMap<&PublicKey, &airc_proto::migration::MigrationSeat> = roster
+        .seats()
+        .iter()
+        .filter(|seat| matches!(seat.standing, MigrationStanding::Member { .. }))
+        .map(|seat| (&seat.identity, seat))
+        .collect();
+    let [first, grants @ ..] = activation.envelopes() else {
+        return Err(refused("a successor activation holds its genesis"));
+    };
+    if grants.len() != members.len() {
+        return Err(refused(
+            "a successor activation holds one grant per member seat",
+        ));
+    }
+    let first = Envelope::open(first, registry)?.envelope;
+    match &first.body {
+        Body::Acl(AclOp::Create(held, _))
+            if *held == genesis && first.author == genesis.creator => {}
+        _ => {
+            return Err(refused(
+                "a successor activation starts with the roster's genesis",
+            ));
+        }
+    }
+    for signed in grants {
+        let envelope = Envelope::open(signed, registry)?.envelope;
+        let Body::Acl(AclOp::Grant(grant)) = &envelope.body else {
+            return Err(refused("a successor activation holds only member grants"));
+        };
+        let seat = members
+            .remove(&grant.subject)
+            .ok_or_else(|| refused("a successor activation grants a seat the roster lacks"))?;
+        let MigrationStanding::Member { role, history } = seat.standing else {
+            return Err(refused(
+                "a successor activation grants a seat the roster lacks",
+            ));
+        };
+        if envelope.author != genesis.creator
+            || grant.kem_key != seat.kem_key
+            || grant.role != role
+            || grant.history != history
+            || !grant.chain.is_empty()
+        {
+            return Err(refused(
+                "a successor activation grant does not match its roster seat",
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl Node {
@@ -349,6 +420,23 @@ impl Node {
                 None => Ok(None),
             };
         };
+        Ok(self
+            .start_successor(me, &migration, &roster, now_ms)?
+            .map(|(successor, _)| successor))
+    }
+
+    /// Writes, as the creator seat `me`, the genesis of the group successor
+    /// `roster` determines and a grant for each member seat, with retry
+    /// keys derived from `migration`. Returns the successor and the IDs of
+    /// those entries, genesis first; nothing when `me` holds no creator
+    /// seat of `roster`.
+    fn start_successor(
+        &mut self,
+        me: &PublicKey,
+        migration: &MigrationId,
+        roster: &MigrationRoster,
+        now_ms: u64,
+    ) -> crate::Result<Option<(ChannelId, Vec<airc_proto::MsgId>)>> {
         let Some(genesis) = roster.genesis().filter(|genesis| genesis.creator == *me) else {
             return Ok(None);
         };
@@ -370,12 +458,19 @@ impl Node {
             )
             .into());
         }
+        let mut written: Vec<airc_proto::MsgId> = self
+            .channels
+            .get(&successor)
+            .and_then(|replica| replica.by_idem(me, &IdemKey(genesis.nonce)))
+            .cloned()
+            .into_iter()
+            .collect();
         for seat in roster.seats() {
             let MigrationStanding::Member { role, history } = seat.standing else {
                 continue;
             };
-            let idem = self.successor_grant_key(&migration, &seat.identity)?;
-            self.grant(
+            let idem = self.successor_grant_key(migration, &seat.identity)?;
+            let grant = self.grant(
                 me,
                 &successor,
                 MemberAdmission {
@@ -388,8 +483,95 @@ impl Node {
                 idem,
                 now_ms,
             )?;
+            written.push(grant);
         }
-        Ok(Some(successor))
+        Ok(Some((successor, written)))
+    }
+
+    /// Writes the genesis and first grants of the group successor that the
+    /// certified proposal of `certificate` and its `roster` name, as the
+    /// creator seat `me`, before the cutover applies, and returns them as an
+    /// encoded [`SuccessorActivation`]. The certificate must verify against
+    /// the source's pinned policy, so that no uncertified or abandoned
+    /// proposal leaves a started successor. The entries are journaled as any local
+    /// write; once the cutover applies, [`Node::activate_successor`] finds
+    /// them by their retry keys and writes nothing more. Any node that
+    /// applied the cutover starts the successor from the activation with
+    /// [`Node::import_successor_activation`].
+    pub fn prepare_successor_activation(
+        &mut self,
+        me: &PublicKey,
+        certificate: &MigrationCertificate,
+        roster: &MigrationRoster,
+        now_ms: u64,
+    ) -> crate::Result<Vec<u8>> {
+        let migration = self.verify_migration_certificate(certificate)?;
+        let proposal = certificate.proposal();
+        if roster.successor() != &proposal.successor
+            || roster.commitment(&self.registry)? != proposal.roster
+        {
+            return Err(
+                airc_proto::Error::Invalid("migration roster does not match the proposal").into(),
+            );
+        }
+        if self
+            .cutovers
+            .succession(&proposal.source)
+            .is_some_and(|succession| succession.disputed || succession.migration != migration)
+        {
+            return Err(self.closed_channel(&proposal.source));
+        }
+        let (successor, written) = self
+            .start_successor(me, &migration, roster, now_ms)?
+            .ok_or(airc_proto::Error::Invalid(
+                "this identity holds no creator seat of a group successor",
+            ))?;
+        let envelopes = written
+            .iter()
+            .filter_map(|id| self.export(&successor, id))
+            .collect();
+        Ok(
+            SuccessorActivation::new(successor, migration, envelopes, &self.registry)?
+                .to_bytes()?,
+        )
+    }
+
+    /// Starts the successor of an undisputed applied cutover from an
+    /// activation its creator seat prepared: stores the entries, which the
+    /// successor's genesis and grants authenticate, and joins the
+    /// successor. Returns it and the number of entries this node did not
+    /// hold. Refused unless an undisputed applied cutover names the
+    /// activation's successor and migration.
+    pub fn import_successor_activation(
+        &mut self,
+        bytes: &[u8],
+    ) -> crate::Result<(ChannelId, usize)> {
+        self.require_migration_authority()?;
+        let activation = SuccessorActivation::from_bytes(bytes, &self.registry)?;
+        let successor = activation.successor().clone();
+        let roster = self
+            .cutovers
+            .applied
+            .keys()
+            .find_map(|source| {
+                self.cutovers.undisputed(source).filter(|parts| {
+                    parts.id == *activation.migration() && parts.roster.successor() == &successor
+                })
+            })
+            .map(|parts| parts.roster.clone())
+            .ok_or(airc_proto::Error::Invalid(
+                "no undisputed applied cutover names this successor",
+            ))?;
+        check_activation(&activation, &roster, &self.registry)?;
+        self.join(&successor);
+        let before = self.held(&successor);
+        for signed in activation.envelopes() {
+            self.on_envelope(signed.clone(), super::ingest::Arrival::Journal(None));
+        }
+        Ok((
+            successor.clone(),
+            self.held(&successor).saturating_sub(before),
+        ))
     }
 
     /// The retry key of the grant that seats `identity` in a successor.
