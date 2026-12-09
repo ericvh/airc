@@ -150,6 +150,14 @@ channel. Needs envelope 20 with detachable bodies, sync 9, and a journal
 upgrade.
 [Edits and retraction](adr/0035-edit-and-retract-messages.md)
 
+### Friendly names outside channels
+
+Proposed: the profile name travels, signed by the identity, in contact
+tokens, invitations, and an opt-in transport frame, so `peer list`, grants,
+and invitations show a claimed name beside the key before a channel is
+shared. Version 2 tokens are refused by earlier builds.
+[Advertised names](adr/0036-advertised-peer-names.md)
+
 ### Open design questions
 
 - Decide whether the desktop should add controls to create sub-identities.

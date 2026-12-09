@@ -51,3 +51,4 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0032](0032-daemon-follows-installed-program.md) | Restart a service daemon when its program file is replaced | Proposed |
 | [0033](0033-update-check-and-package-managers.md) | Report new releases and leave installation to package managers | Proposed |
 | [0035](0035-edit-and-retract-messages.md) | Edit chat messages and retract their content | Accepted |
+| [0036](0036-advertised-peer-names.md) | Advertise a friendly name outside shared channels | Proposed |
