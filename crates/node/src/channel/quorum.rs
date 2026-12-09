@@ -67,7 +67,7 @@ impl Channel {
                 if envelope.channel != self.id {
                     continue;
                 }
-                let Body::Sealed(sealed) = &envelope.body else {
+                let Some(sealed) = envelope.body.sealed() else {
                     continue;
                 };
                 let Some(keys) = self

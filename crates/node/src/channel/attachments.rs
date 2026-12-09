@@ -44,7 +44,7 @@ impl Channel {
         self.visible_hops(&reader, &envelope, &body, kind, registry)
             .ok_or(Error::UnknownAttachment)?;
         let upload = envelope.idem.ok_or(Error::UnknownAttachment)?;
-        let Body::Sealed(sealed) = &envelope.body else {
+        let Some(sealed) = envelope.body.sealed() else {
             return Err(Error::UnknownAttachment);
         };
         let size = usize::try_from(reference.size).map_err(|_| Error::UnknownAttachment)?;
@@ -57,7 +57,7 @@ impl Channel {
             if piece.author != envelope.author
                 || piece.seq >= envelope.seq
                 || piece.sub != envelope.sub
-                || !matches!(&piece.body, Body::Sealed(s) if s.epoch == sealed.epoch)
+                || piece.body.sealed().is_none_or(|s| s.epoch != sealed.epoch)
                 || !self.is_valid(id)
             {
                 return Err(Error::UnknownAttachment);

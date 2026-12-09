@@ -45,15 +45,26 @@ impl Shared {
         waiting::until(changes, || {
             let mut core = self.core();
             let from = after.unwrap_or_else(|| core.node.cursor_in(me, id, sub));
-            let mut items: Vec<_> = core
+            let read = core
                 .node
                 .read_in(me, id, sub, from, limit.unwrap_or(DEFAULT_LIMIT))
-                .map_err(super::node_error)?
-                .iter()
-                .map(message_out)
-                .collect();
-            if items.is_empty() && Instant::now() < deadline {
-                return Ok(Wait::Until(deadline));
+                .map_err(super::node_error)?;
+            let mut items: Vec<_> = read.iter().map(message_out).collect();
+            // Edits and retractions inside the range revise messages read
+            // before: their targets come in `changes`.
+            let scanned = |items: &[api::Message], core: &mut Core| match items.last() {
+                Some(last) => Ok(last.position),
+                None => core.node.stream_len(me, id, sub).map_err(super::node_error),
+            };
+            if items.is_empty() {
+                let through = scanned(&items, &mut core)?;
+                let revised = core
+                    .node
+                    .revised_in(me, id, sub, from, through)
+                    .map_err(super::node_error)?;
+                if revised.is_empty() && Instant::now() < deadline {
+                    return Ok(Wait::Until(deadline));
+                }
             }
             if let Some(budget) = max_bytes {
                 // The first entry is returned whatever its size so that
@@ -69,10 +80,27 @@ impl Shared {
                 }
                 items.truncate(keep);
             }
-            let next = items.last().map_or(from, |last| last.position);
-            let cursor = match items.last() {
-                Some(last) if ack => self.ack(&mut core, id, sub, last.position)?,
-                _ => core.node.cursor_in(me, id, sub),
+            let through = scanned(&items, &mut core)?;
+            let revised = core
+                .node
+                .revised_in(me, id, sub, from, through)
+                .map_err(super::node_error)?;
+            let mut changes =
+                super::presentation::changes_out(&mut core.node, me, read.iter().take(items.len()));
+            for change in super::presentation::changes_out(&mut core.node, me, &revised) {
+                if !changes.iter().any(|held| held.message == change.message) {
+                    changes.push(change);
+                }
+            }
+            let next = match items.last() {
+                Some(last) => last.position,
+                None if !revised.is_empty() => through,
+                None => from,
+            };
+            let cursor = if ack && next > from {
+                self.ack(&mut core, id, sub, next)?
+            } else {
+                core.node.cursor_in(me, id, sub)
             };
             let more = !core
                 .node
@@ -84,6 +112,7 @@ impl Shared {
                 cursor,
                 next,
                 more,
+                changes,
             })
             .map(Wait::Ready)
         })

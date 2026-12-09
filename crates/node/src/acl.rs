@@ -132,6 +132,28 @@ pub(crate) enum Op {
         through: Option<u64>,
         dependents: Vec<(PublicKey, Option<u64>)>,
     },
+    ChannelPolicy(Policy),
+}
+
+/// The channel policy: whether edits are allowed and whether operators
+/// may retract. A channel without a policy operation allows edits and
+/// denies operator retraction.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Policy {
+    /// Whether authors may edit their chat messages.
+    pub edits: bool,
+    /// Whether operators may retract the entries of readers, writers, and
+    /// their helpers.
+    pub operator_retraction: bool,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            edits: true,
+            operator_retraction: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -173,6 +195,11 @@ pub(crate) struct Resolution {
     former: BTreeMap<PublicKey, (MsgId, Role)>,
     /// New signing roots mapped to the channel's stable owner IDs.
     rotated_owners: BTreeMap<PublicKey, PublicKey>,
+    /// The policy of the last policy operation applied.
+    pub policy: Policy,
+    /// Seat rotations that took effect: each former identity and its
+    /// successor.
+    pub successors: BTreeMap<PublicKey, PublicKey>,
 }
 
 impl Resolution {
@@ -791,6 +818,13 @@ impl<'a> Pass<'a> {
                 }
                 Step::Apply(Some((&entry.author, Some(entry.seq))))
             }
+            Op::ChannelPolicy(policy) => {
+                if at.role != Some(Role::Admin) {
+                    return Step::Skip;
+                }
+                self.state.policy = *policy;
+                Step::Apply(None)
+            }
         }
     }
 
@@ -1040,6 +1074,9 @@ impl<'a> Pass<'a> {
                 .insert(successor.clone(), previous.owner.clone());
         }
         previous.prior_identities.insert(entry.author.clone());
+        state
+            .successors
+            .insert(entry.author.clone(), successor.clone());
         previous.kem_key = kem_key.clone();
         previous.admitted_by = at.id.clone();
         previous.role_by = at.id.clone();

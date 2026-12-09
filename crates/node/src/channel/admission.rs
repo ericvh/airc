@@ -176,10 +176,15 @@ impl Channel {
         {
             return Outcome::Rejected(Reject::OutsideRetention);
         }
-        if let Some(entry) = self.entries.get_mut(id) {
-            if entry.signed.is_some() {
+        if let Some(entry) = self.entries.get(id) {
+            // A copy brings back a pruned entry, or the body of one held as
+            // a header alone, unless a retraction removed it.
+            let restores =
+                entry.signed.is_none() || (!entry.envelope.has_body() && envelope.has_body());
+            if !restores || self.refuses_body(id, envelope, registry) {
                 return Outcome::Duplicate;
             }
+            let entry = self.entries.get_mut(id).expect("held");
             entry.signed = Some(signed.clone());
             self.summary.take();
             entry.envelope = envelope.clone();
@@ -319,9 +324,29 @@ impl Channel {
             },
         );
         self.unsaved.insert(id.clone());
-        self.summary_stored(author, envelope.seq, id);
+        if envelope.has_body() {
+            self.summary_stored(author, envelope.seq, id);
+        } else {
+            self.summary_changed();
+        }
         if op.is_some() && self.retention.since_ms.is_some() {
             self.refresh_retention();
+        }
+        self.index_revision(id, envelope);
+        // A retraction removes its target, a target arriving after its
+        // retraction is kept without its body, and so is an edit, reaction,
+        // or attachment piece of a retracted message.
+        self.note_stored(id, registry);
+        if let Some(target) = envelope.body.retracts() {
+            self.enforce_retraction(&target.clone(), registry);
+        } else if self.retractions.contains_key(id) {
+            self.enforce_retraction(id, registry);
+        }
+        self.recheck_retractions(registry);
+        if op.is_some() {
+            // A policy or membership change can change which edits and
+            // retractions hold.
+            self.revision_changed();
         }
     }
 
@@ -409,6 +434,13 @@ impl Channel {
                 dependents: dependent_cutoffs(dependents),
             },
             AclOp::Leave => Op::Leave,
+            AclOp::ChannelPolicy {
+                edits,
+                operator_retraction,
+            } => Op::ChannelPolicy(crate::acl::Policy {
+                edits: *edits,
+                operator_retraction: *operator_retraction,
+            }),
             AclOp::Mailbox {
                 transport,
                 endpoint,
@@ -473,7 +505,7 @@ impl Channel {
         let op = match &envelope.body {
             Body::Acl(op) => Some(op),
             Body::KeyRequest { .. } if self.direct.is_none() => None,
-            Body::Sealed(sealed) => {
+            body if let Some(sealed) = body.sealed() => {
                 if !self.epochs.contains_key(&sealed.epoch) {
                     return Err(self.missing_reference(&sealed.epoch, Reject::BadEpoch));
                 }
@@ -624,9 +656,12 @@ impl Channel {
             {
                 Role::Reader
             }
-            Body::Acl(AclOp::Grant(_) | AclOp::Revoke { .. } | AclOp::Mailbox { .. }) => {
-                Role::Admin
-            }
+            Body::Acl(
+                AclOp::Grant(_)
+                | AclOp::Revoke { .. }
+                | AclOp::Mailbox { .. }
+                | AclOp::ChannelPolicy { .. },
+            ) => Role::Admin,
             Body::Acl(AclOp::Rekey(_)) => Role::Operator,
             body if body.is_control() => Role::Reader,
             _ => Role::Writer,

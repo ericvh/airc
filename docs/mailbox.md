@@ -31,6 +31,12 @@ Mobility, IP, timing, membership, and message sizes are visible to the
 mailbox operator. The operator can retain old ciphertext and omit or delay
 replies. Members independently verify all entries, ACL operations, and forks.
 
+A mailbox reads the target of a retraction from the envelope header. It
+checks the retractor's authority against the membership, discards the
+target's body, and keeps its signed header, as members do. An honest
+mailbox therefore stops serving retracted content; a dishonest one can keep
+it. [Edits and retractions](protocol.md#edits-and-retractions)
+
 ## Choose how much a replica keeps
 
 `airc channel retain CHANNEL --since-ms TIME`, with `TIME` in Unix

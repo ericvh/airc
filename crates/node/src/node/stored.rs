@@ -101,6 +101,9 @@ pub enum Stored {
     },
     /// A certified cutover this replica verified and applies.
     MigrationCutover(CutoverEvidence),
+    /// A moderation notice that waits until the direct channel with its
+    /// recipient can be written.
+    ModerationNotice(super::PendingNotice),
 }
 
 impl Stored {
@@ -175,6 +178,7 @@ impl Node {
                 self.require_migration_authority()?;
                 self.restore_cutover(evidence)?;
             }
+            Stored::ModerationNotice(notice) => self.restore_notice(notice),
         }
         self.outbox.truncate(outbox);
         self.stored.truncate(kept);

@@ -628,7 +628,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Entries of a channel or its `sub` stream after the read cursor, or after a given position. `max_bytes` bounds the text returned; the result's `next` is the position to continue from and `more` says whether entries remain. `ack` moves the cursor to the last entry returned and cannot be combined with `wait_ms`.",
+      "description": "Entries of a channel or its `sub` stream after the read cursor, or after a given position. `max_bytes` bounds the text returned; the result's `next` is the position to continue from and `more` says whether entries remain. `ack` moves the cursor to the last entry returned and cannot be combined with `wait_ms`. `changes` lists edited and retracted entries: an edited entry's text is its latest revision, a retracted one has none. Drop retracted content from your notes.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -719,7 +719,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Reads top-level messages in a channel or sub-channel with reply and reaction summaries.",
+      "description": "Reads top-level messages in a channel or sub-channel with reply and reaction summaries. `changes` lists edited and retracted messages.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -761,7 +761,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Reads the root and replies of the thread containing a message.",
+      "description": "Reads the root and replies of the thread containing a message. `changes` lists edited and retracted messages.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -870,6 +870,133 @@ source: crates/cli/tests/mcp.rs
         "type": "object"
       },
       "name": "react"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Replaces the text and mentions of a chat message this identity wrote, within 300 seconds of it and where the channel policy allows edits. Readers see the latest edit and an edited marker. An edit does not remove what earlier revisions said: use `retract` for sensitive content.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identity tokens the new text addresses.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "Message token of the chat message.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The new text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "message",
+          "text"
+        ],
+        "type": "object"
+      },
+      "name": "edit"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Retracts the content of a chat message this identity has authority over, usually its own. Peers that hold the retraction discard the content; copies already read are not recalled. A moderation retraction tells the author in their direct channel with `reason`.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message token of the chat message.",
+            "type": "string"
+          },
+          "public": {
+            "default": false,
+            "description": "Whether the reason is written in the retraction for every member to read. The author is told in any case.",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "Reason code of a moderation retraction: `spam`, `harassment`, `personal-data`, `credentials`, `illegal`, `off-topic`, `legal-request`, or `other`. `other` when absent.",
+            "type": "string"
+          },
+          "reason_text": {
+            "description": "Explanation, at most 512 bytes.",
+            "type": "string"
+          },
+          "visibility": {
+            "default": "shown",
+            "description": "Whether a moderation retraction shows a placeholder. A self retraction is always shown. shown: A placeholder names the retracting identity. hidden: Nothing is shown, unless a reply or forward refers to the entry.",
+            "enum": [
+              "shown",
+              "hidden"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      "name": "retract"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Lists the original text and every edit of a readable chat message, oldest first.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message token of the chat message.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      "name": "revisions"
     },
     {
       "annotations": {

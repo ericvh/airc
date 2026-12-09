@@ -2,10 +2,13 @@
 
 ## Status
 
-Accepted on 2026-12-09. Not implemented. The protocol, journal, and
-[protocol reference](../protocol.md) describe no edit or retraction yet.
-This design first named envelope 20, which channel forge settings took
-before it was built; it now uses envelope 21.
+Accepted on 2026-12-09. Implemented in the node, the daemon API, the
+command line, and MCP: envelope 21, sync 9, journal 27, and replica
+checkpoint 10. The desktop does not show edits or retractions yet. This
+design first named envelope 20, which channel forge settings took before
+it was built; it uses envelope 21. The ACL operation is `ChannelPolicy`,
+named apart from the migration policy. The rules as built are in the
+[protocol reference](../protocol.md#edits-and-retractions).
 
 ## Context
 
@@ -43,7 +46,9 @@ header. A header without its body still verifies, keeps its log position,
 and can form a fork proof. Sync transfers a header without a body when the
 sender holds none. The receiver stores it as a held position without
 content, and accepts the body later unless a retraction of the entry is
-held. Entries in earlier versions keep their format.
+held. Entries in earlier versions keep their format. Version 21 carries
+chat messages, reactions, and attachment pieces as well as the new bodies,
+so that every body a retraction removes is detachable.
 
 A retracted entry in an earlier version is discarded whole. The replica
 keeps its ID and position, as a compacted replica does under
@@ -52,31 +57,31 @@ position from it.
 
 ### Channel policy
 
-A new ACL operation, `Policy { edits, operator_retraction }`, is written
-by admins only. It is resolved with membership through `auth`, so every
-entry is judged under the policy its cited membership holds. Among
-concurrent `Policy` operations, the last applied in
+A new ACL operation, `ChannelPolicy { edits, operator_retraction }`, is
+written by admins only. It is resolved with membership through `auth`, so
+every entry is judged under the channel policy its cited membership holds.
+Among concurrent `ChannelPolicy` operations, the last applied in
 [resolution order](../protocol.md#resolution-node) holds. A channel without
-a `Policy` operation allows edits and denies operator retraction. Direct
-channels have no policy. Both members can edit and retract their own
-messages.
+a `ChannelPolicy` operation allows edits and denies operator retraction.
+Direct channels have no channel policy. Both members can edit and retract
+their own messages.
 
 ### Edits
 
 - `Edit { target, text, mentions }` replaces the text and mentions of
   one `Chat` entry. The reply target, attachments, and `sub` of the
   original stay unchanged. The edit carries the original's `sub`.
-- Only the original author's key can sign an edit. Sub-identity issuers,
-  rotation successors, and admins cannot edit.
+- Only the original author's key can sign an edit. Issuers of a
+  sub-identity, seat successors, and admins cannot edit.
 - An edit is valid when the policy allows edits and its `timestamp_ms` is
   at least the original's and at most 300 000 ms later. Both times are
   claimed by the same author, so every peer computes the same result. An
   author can misstate both times. The same author can always post a new
   message, so the window limits casual revision and is not a security
   boundary.
-- The edit with the highest log position by that author is the effective
-  revision. Every edit is a later entry of the same log, so the order is
-  total.
+- The valid edit with the highest log position by that author is the
+  effective revision. Every edit is an entry of the same author log, so the
+  order is total.
 - A retraction of the original overrides every edit, including concurrent
   ones. Edits of a retracted entry are discarded with it.
 - Earlier revisions remain in the log. The desktop shows only the
@@ -99,25 +104,44 @@ mailbox can therefore check the retractor's authority against the
 unencrypted ACL graph, and discard the target's body. A retraction is
 final. It cannot itself be edited or retracted.
 
-A retraction is valid when its author is one of the following, under the
-membership it cites:
+A retraction is valid when its author is one of the following. The
+retractor's role, the channel policy, and seat rotations are judged under
+the membership the retraction cites; the author's delegation, sub-identity
+issuer, and role when it wrote the target under the membership the target
+cites:
 
 | Retractor | Target | Kind |
 |---|---|---|
 | The target's author | Its own `Chat` entries | Self |
 | A member that issued the author's delegation, directly or earlier in its chain, including the issuer of a sub-identity | Entries of that delegated identity, also after its expiry or removal | Self |
-| The successor named in a signed [seat rotation](0012-pinned-suites-and-seat-rotation.md) by the author | Entries of the former identity | Self |
-| An `Admin` | Entries of members who are not admins and do not hold a permanent seat, and of their helpers | Moderation |
-| An `Operator`, when the policy permits | Entries of `Reader` and `Writer` members and their helpers | Moderation |
+| The seat's successor named in a signed [seat rotation](0012-pinned-suites-and-seat-rotation.md) by the author, and its successors in turn | Entries of the former identity | Self |
+| An admin | Entries of members who are not admins and do not hold a permanent seat, and of their helpers | Moderation |
+| An operator, when the channel policy permits | Entries of reader and writer members and their helpers | Moderation |
 
 Authority follows signed statements: the author's signature, a delegation
 the issuer signed, or a rotation the former key signed. Admins are equals.
 No admin retracts another admin's entries, or those of an admin's helpers.
+An author that was an admin when it wrote the target stays protected for
+that entry after a demotion.
 A removed member holds no write access and cannot retract. An admin can
 retract for it. Owner recovery under [ADR 0028](0028-owner-key-recovery.md)
 grants no retraction authority over the retired key's entries, since the
-retired key signed no statement naming the recovered one. A disabled edit
-policy does not restrict retraction.
+retired key signed no statement naming the recovered one. A channel policy
+that disables edits does not restrict retraction.
+
+A valid retraction takes effect on a replica as follows:
+
+- A replica that can decrypt the target applies the retraction only when
+  the target is a `Chat` entry, of any envelope version. A chat entry of a
+  version before 21 is discarded whole. Any other target keeps its body:
+  the retraction stays in the log with no effect.
+- A replica that cannot decrypt the target, such as a keyless mailbox,
+  discards its body only when it is a detachable content entry of envelope
+  version 21, and keeps the body of an earlier version. Members that hold
+  the retraction drop such a chat body themselves, so replicas converge.
+  One divergence remains: a mailbox withholds the body of a version 21
+  `Edit`, `Reaction`, or `BlobChunk` that a retraction names directly,
+  while members keep it.
 
 Effects on a replica that holds the retraction:
 
@@ -141,6 +165,7 @@ Effects on a replica that holds the retraction:
   displays a placeholder naming the retracting identity. Hidden displays
   nothing, unless a held reply or forward references the target. Then the
   placeholder is shown, so a thread never loses its head without notice.
+  A replica sees forwards in the same channel only.
 - Hidden is a display rule only. Every honest replica receives the
   retraction, and the target's log position stays visible.
 - `reason` in the retraction is present only when the moderator makes it
@@ -190,7 +215,7 @@ already read the content cannot be made to forget it.
 
 ## Verification
 
-Required, none recorded:
+Required:
 
 - Proto: a version 21 header without its body verifies, and a fork proof
   between two such headers is accepted. Edit timestamps outside the window
@@ -198,7 +223,7 @@ Required, none recorded:
 - Node simulation: concurrent edit and retraction converge to the
   retraction. Retraction before the target arrives keeps the target from
   surfacing. Each row of the authority table is accepted, and an admin
-  retracting an admin is refused. A `Policy` change concurrent with an
+  retracting an admin is refused. A `ChannelPolicy` change concurrent with an
   edit resolves the same way on every peer.
 - Store: the journal upgrade preserves existing bodies, and a retracted
   body is absent from the database file after a checkpoint.
@@ -207,5 +232,45 @@ Required, none recorded:
   mailbox discards the target body.
 - Manual: the desktop shows the "edited" marker, placeholders, and the
   withdrawal of a notification.
+
+Recorded on 2026-12-09:
+
+- Proto (`crates/proto/tests/revisions.rs`): a version 21 header without
+  its body verifies with the ID of the full envelope, a body that does not
+  match its commitment is refused, two headers at one position form a fork
+  proof, version 21 admits the new bodies and earlier versions refuse
+  them, the visible retraction target agrees with the sealed one, a sealed
+  body of version 21 must be detachable, and edits outside the window, of
+  another entry, by another key, or of a reaction are refused.
+- Node simulation (`crates/node/tests/sim/revisions.rs`): the edit with
+  the highest log position is the effective revision on every peer, and
+  addressing follows it, also after a restart from a checkpoint; edit
+  refusals; a channel policy concurrent with an edit resolves alike on
+  three peers; a concurrent edit and retraction converge to the
+  retraction, with the bodies of the target and the edit discarded
+  everywhere and the header kept; a retraction held before its target
+  keeps the target's body from being stored; a hidden retraction shows a
+  placeholder for a thread head only; each row of the authority table,
+  including a delegation issuer, a seat successor, an operator before and
+  after the channel policy permits it, and a helper's issuer; an admin
+  retracting an admin, an operator retracting an admin, and a removed
+  member retracting are refused; a keyless mailbox discards the body; a
+  notice waits in the journal while the direct channel cannot be opened,
+  survives a checkpoint, and is sent once it can; a fork proof between two
+  headers without bodies is accepted.
+- Store: journal 27 reads databases of versions 18 to 26 with their rows
+  and records unchanged (`airc-store` tests, and the journal upgrade from
+  26 with a version 9 checkpoint in `airc-runtime`), and a row that a
+  checkpoint replaces is absent from the database and its write-ahead log
+  after the checkpoint and compaction, with `secure_delete` on.
+- CLI process tests (`crates/cli/tests/cli/revisions.rs`,
+  `crates/cli/tests/cli/mailbox.rs`): edits, revisions, and the channel
+  policy in text, JSON, and plain output, with their error codes and
+  retries; a moderation notice reaches the author's direct channel with
+  its reason; a hidden retraction of a thread head shows a placeholder and
+  the thread keeps its head; a running mailbox discards the target body.
+- Not verified: the desktop, which shows no edited marker or placeholder
+  and offers no edit or retract action yet, and a peer on sync 8 receiving
+  the version notice from a build of this version.
 
 [Protocol](../protocol.md) · [Trust](../trust.md) · [Retention](0008-per-peer-retention.md) · [Operators](0018-channel-operators.md) · [Sub-identities](0014-channel-scoped-sub-identities.md)

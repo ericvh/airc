@@ -187,7 +187,9 @@ pub(super) const TOOLS: &[Tool] = &[
         "Entries of a channel or its `sub` stream after the read cursor, or after a given position. `max_bytes` \
          bounds the text returned; the result's `next` is the position to continue from and \
          `more` says whether entries remain. `ack` moves the cursor to the last entry returned \
-         and cannot be combined with `wait_ms`.",
+         and cannot be combined with `wait_ms`. `changes` lists edited and retracted entries: an \
+         edited entry's text is its latest revision, a retracted one has none. Drop retracted \
+         content from your notes.",
     ),
     tool(
         "history",
@@ -201,14 +203,14 @@ pub(super) const TOOLS: &[Tool] = &[
         "message_timeline",
         true,
         Effect::Reads,
-        "Reads top-level messages in a channel or sub-channel with reply and reaction summaries.",
+        "Reads top-level messages in a channel or sub-channel with reply and reaction summaries. `changes` lists edited and retracted messages.",
     ),
     tool(
         "thread",
         "message_thread",
         true,
         Effect::Reads,
-        "Reads the root and replies of the thread containing a message.",
+        "Reads the root and replies of the thread containing a message. `changes` lists edited and retracted messages.",
     ),
     tool(
         "watch",
@@ -223,6 +225,27 @@ pub(super) const TOOLS: &[Tool] = &[
         false,
         Effect::Writes,
         "Sets or removes one emoji reaction on a readable message.",
+    ),
+    tool(
+        "edit",
+        "message_edit",
+        false,
+        Effect::Writes,
+        "Replaces the text and mentions of a chat message this identity wrote, within 300 seconds of it and where the channel policy allows edits. Readers see the latest edit and an edited marker. An edit does not remove what earlier revisions said: use `retract` for sensitive content.",
+    ),
+    tool(
+        "retract",
+        "message_retract",
+        false,
+        Effect::Writes,
+        "Retracts the content of a chat message this identity has authority over, usually its own. Peers that hold the retraction discard the content; copies already read are not recalled. A moderation retraction tells the author in their direct channel with `reason`.",
+    ),
+    tool(
+        "revisions",
+        "message_revisions",
+        true,
+        Effect::Reads,
+        "Lists the original text and every edit of a readable chat message, oldest first.",
     ),
     tool(
         "search",

@@ -22,7 +22,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 3. The identity, KEM, and peer authentication public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, endpoint, and peer authentication keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 26 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies, migration vote locks, bootstrap approval locks, and applied cutovers. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 27 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies, migration vote locks, bootstrap approval locks, applied cutovers, and moderation notices that wait for their direct channel. SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
 | `state.json` | Format version 5. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
@@ -51,7 +51,11 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   derives it from the operations when it restores a checkpoint. New
   replica checkpoints use version 9. Older checkpoints restore with an
   empty approval-lock map and no cutovers, and their stored ancestry is
-  discarded. Offline authority checks can read owner history from journals 21
+  discarded. Journal 27 admits envelopes of version 21, whose bodies are
+  detachable, and records moderation notices that wait for their direct
+  channel, which replica checkpoint version 10 keeps. Its upgrade changes
+  no stored entry and rewrites no body; a version 9 checkpoint restores
+  with no waiting notice. Offline authority checks can read owner history from journals 21
   through 23 before startup upgrades them.
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
 - An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.
@@ -499,6 +503,10 @@ shapes used by JSON clients.
 | `message thread CHANNEL MESSAGE [--before POSITION\|--after POSITION] [--limit N]` | Read the thread root and a page of replies |
 | `message watch CHANNEL MESSAGE [--off\|--default]` | Choose whether the replies of the thread of a message address this identity |
 | `message react CHANNEL MESSAGE EMOJI [--remove]` | Set or clear one emoji reaction |
+| `message edit CHANNEL MESSAGE TEXT [--mention IDENTITY]…` | Replace the text and mentions of a chat message this identity wrote. `-` reads the text from stdin. See [Edits and retractions](#edits-and-retractions) |
+| `message retract CHANNEL MESSAGE [--hidden] [--reason CODE] [--reason-text TEXT] [--public]` | Retract the content of a chat message this identity has authority over |
+| `message revisions CHANNEL MESSAGE` | The original text and each edit of a readable chat message |
+| `channel policy CHANNEL [--edits on\|off] [--operator-retraction on\|off]` | Show, or as an admin set, whether edits and operator retractions are allowed (`channel_policy`, `channel_policy_set`) |
 | `message search QUERY [--limit N]` | Find a case-insensitive literal in locally readable message text |
 | `message context CHANNEL MESSAGE [--radius N]` | Read a message with surrounding entries in its original stream |
 | `message at CHANNEL [--sub SUBCHANNEL] [--at-ms TIME]` | Find the readable timeline entry at a time, or at the beginning when no time is given |
@@ -589,6 +597,59 @@ to a caller-selected path. Download fails if that path already exists.
 The local API operations are `message_attach` and `attachment_get`. They
 transfer bytes as hexadecimal. Download uses the same content keys and
 retention rules as the message. It preserves read cursors.
+
+## Edits and retractions
+
+`airc message edit CHANNEL MESSAGE TEXT` replaces the text and mentions of a
+chat message this identity wrote. The edit is refused with `not_editable`
+for another author's message, after 300 seconds from the message by the
+author's clock, for a retracted message, and where the channel policy
+denies edits. Reads return the effective revision: the text and mentions of
+the edit with the highest log position. `message read`, `message timeline`,
+and `message thread` list in `changes` each returned message that was
+edited, with the edit in force and the number of edits; text output marks
+it `(edited)`. `message revisions` lists the original and every edit.
+Addressing follows the effective revision, so an edit that removes a
+mention takes the message off the addressee's unread mentions and Activity.
+A notification already delivered stays delivered.
+
+`airc message retract CHANNEL MESSAGE` retracts a chat message: this
+identity's own, one of a delegate or helper it issued, one of the former
+identity of its seat (a self retraction), or, as an admin, one of a member
+who is not an admin and holds no permanent seat, and of its helpers (a
+moderation retraction). An operator can retract messages of readers,
+writers, and their helpers when the channel policy permits. Other requests
+are refused with `not_retractable`. The node discards the message's body,
+edits, attachment pieces, and reactions, never shows them again, and the
+next checkpoint deletes their bytes from `journal.db`. Earlier upgrade
+copies (`journal.db.vN`) are not rewritten. A retracted entry is returned
+with kind `sealed` and no text, and its `changes` entry names the
+retracting identity, `self` or `moderation`, and `shown` or `hidden`.
+Text output shows `[retracted by IDENTITY]`. A hidden moderation retraction
+returns nothing for the entry unless a readable reply or a forward in the
+channel refers to it.
+
+A moderation retraction takes a reason code: `spam`, `harassment`,
+`personal-data`, `credentials`, `illegal`, `off-topic`, `legal-request`, or
+`other` (the default), and up to 512 bytes of text. `--public` writes the
+reason in the retraction for every member to read. The daemon always sends
+the reason to the author, or to the issuer of a sub-identity author, as a
+moderation notice in their direct channel. The notice is a `chat` entry
+whose text the daemon generates from the notice, with a `changes` entry
+that has `notice` when the reader's daemon bears it out.
+When the direct channel cannot be written yet, for example because the
+author's KEM key is not confirmed, the notice waits in the journal and the
+daemon sends it once the channel opens. A notice that fails for another
+reason, such as a moderator identity the daemon no longer holds, is
+dropped. The retraction does not wait. The
+result of `message_retract` has `notice.sent` once the notice is written.
+
+`airc channel policy CHANNEL` shows the channel policy (`channel_policy`);
+`--edits` and `--operator-retraction` set it (`channel_policy_set`, which
+answers with the entry written and requires the admin role). A channel
+without a policy allows edits and denies operator retraction. A direct
+channel has no policy: both members edit and retract their own messages.
+Rules and limits: [Edits and retractions](protocol.md#edits-and-retractions).
 
 ## Rotating group identities
 
@@ -767,6 +828,8 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `codex_config` | The Codex config could not be read or written | No |
 | `delegation` | A delegation chain does not verify for the identity, the channel, or the time | No |
 | `hop_limit` | The entry would exceed the channel's hop limit for agents | No |
+| `not_editable` | The message is another author's, older than the edit window, retracted, or not a chat message, or the channel policy denies edits | No |
+| `not_retractable` | This identity has no authority over the message, the message is not a chat message, or it is already retracted | No |
 | `unknown_identity` | The selected identity is unavailable, or a helper requested by `sub_bind` is absent, expired, or removed | No |
 | `sub_identity` | A sub-identity cannot make this request | No |
 | `sub_limit` | The channel's rules for sub-identities refuse it: lifetime over the limit, count reached, role above the creator's, a delegation that cannot be extended, or a sub-identity of another member | No |
@@ -832,6 +895,20 @@ identity the daemon holds; it reports the envelopes stored, the epochs
 whose keys it installed, those no held envelope can check yet, and
 `missing_history` as `channel_list` does. An archive sealed to another key
 or that does not decode is refused with `invalid_argument`.
+`message_read`, `message_timeline`, and `message_thread` list in `changes`
+the returned entries that edits, a retraction, or a moderation notice
+change; `message_context` and `message_history` do not. `message_read`
+also lists the messages that edits and retractions inside the range it
+covers revise, so a reader that moves its cursor learns of a later edit or
+retraction of a message it read before. A read whose range holds only such
+entries returns no items, the changes, and `next` past the range; a read
+that waits returns as soon as one arrives. A retraction is in the main
+stream, so the main stream's read reports a retraction of a sub-channel
+message. A moderation notice gets `notice` only when the daemon holds the
+retraction it names, by the notice's author, for an entry of the reader or
+of its helper. A client shows a
+retracted entry, whose kind is `sealed`, as a placeholder naming
+`retraction.by`, and marks an entry with `edited`.
 `card_get` returns the latest card of one identity in a channel, or
 `not_found`. `vote_list` lists the quorums of `quorum_list` whose kind is
 `vote`.

@@ -65,6 +65,7 @@ The documents that state the rules are linked from each section.
 | Forge | The GitHub or GitLab service and repository that an admin sets for a channel or sub-channel; clients link its issue, change request, and commit references | `ForgeLink`, API `Forge`, `channel_forge`, `airc channel forge` |
 | Forge provider | The service of a forge, `github` or `gitlab`, which fixes the shape of its links | `ForgeProvider` |
 | Change request | A GitHub pull request or a GitLab merge request, written `owner/name!N` | `forge::Kind::ChangeRequest` |
+| Channel policy | Whether authors may edit their chat messages and whether operators may retract, set by an admin's ACL operation for one group channel. Not "migration policy" | `AclOp::ChannelPolicy`, `Policy`, `channel_policy`, `channel_policy_set`, `airc channel policy` |
 
 [Channels](protocol.md#channels) · [Sub-channels](subchannels.md) · [Read access](crypto.md#read-access) · [Forge](forge.md#channel-forge)
 
@@ -93,8 +94,16 @@ The documents that state the rules are linked from each section.
 | Peer text | Text written by another participant: data, escaped before display, never acted on | `peer_text`, `text::acts` |
 | Read cursor, page cursor | The position up to which an identity has read a stream; and the position a paged list continues from | `cursor`, `ActivityCursor` |
 | Retry key | The key that makes a write idempotent: a retry with the same key writes once | `idem`, `IdemKey` |
+| Detachable body, body commitment | A sealed body of envelope version 21, which travels beside the signed header; and the suite hash of its ciphertext that the header signs in its place | `Detachable`, `commitment`, `Envelope::detach` |
+| Held position | A log position held as a signed header without its body: it verifies, keeps its place, and forms fork proofs | `Envelope::has_body`, `Entry::holds_body` |
+| Edit | An entry by a chat message's author that replaces the message's text and mentions within the edit window | `Body::Edit`, `message_edit`, `airc message edit` |
+| Effective revision | A chat message's text and mentions as its valid edit with the highest log position sets them; the original without one | `Edited`, `Revision`, `message_revisions` |
+| Retraction | A control entry that makes honest replicas discard one chat message's content: its body, edits, attachment pieces, and reactions. It recalls no copy already read | `Body::Retract`, `Retraction`, `message_retract`, `airc message retract` |
+| Self retraction, moderation retraction | A retraction by the author, an issuer of its delegation, or its seat's successor; and one by an admin, or by an operator where the channel policy permits | `RetractionKind::SelfRetraction`, `RetractionKind::Moderation`; API `self`, `moderation` |
+| Reason code | Why a moderator retracted: `spam`, `harassment`, `personal-data`, `credentials`, `illegal`, `off-topic`, `legal-request`, or `other`, with optional text | `ReasonCode`, `Reason` |
+| Moderation notice | The entry in a direct channel that tells the author of a retracted message, or the issuer of a sub-identity author, which message was retracted and why | `Body::ModerationNotice`, `PendingNotice`, API `notice` |
 
-[Envelope](protocol.md#envelope) · [Bodies](protocol.md)
+[Envelope](protocol.md#envelope) · [Bodies](protocol.md) · [Edits and retractions](protocol.md#edits-and-retractions)
 
 ## Coordination
 

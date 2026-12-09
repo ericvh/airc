@@ -109,6 +109,41 @@ impl Body {
                     return Err(Error::Invalid("empty sealed body"));
                 }
             }
+            Self::Detachable(body) => body.validate(suite, registry)?,
+            Self::Edit {
+                target,
+                text,
+                mentions,
+            } => {
+                check_ref(target, suite)?;
+                super::Content {
+                    text: text.clone(),
+                    mentions: mentions.clone(),
+                    attachments: Vec::new(),
+                }
+                .validate(suite)?;
+            }
+            Self::Retract { target, reason, .. } => {
+                check_ref(target, suite)?;
+                if let Some(reason) = reason {
+                    reason.check()?;
+                }
+            }
+            Self::ModerationNotice {
+                channel: source,
+                target,
+                retraction,
+                reason,
+            } => {
+                if !channel.is_direct()
+                    || source.is_direct()
+                    || target.0.suite != source.suite()
+                    || retraction.0.suite != source.suite()
+                {
+                    return Err(Error::Invalid("invalid moderation notice"));
+                }
+                reason.check()?;
+            }
             Self::Acl(op) => {
                 if let Some(keys) = op.keys() {
                     keys.validate(suite)?;
@@ -214,7 +249,7 @@ impl Body {
                             endpoint.len(),
                         )?;
                     }
-                    AclOp::Leave | AclOp::Rekey(_) => {}
+                    AclOp::Leave | AclOp::Rekey(_) | AclOp::ChannelPolicy { .. } => {}
                 }
             }
             Self::Quorum(op) => op.validate(channel)?,

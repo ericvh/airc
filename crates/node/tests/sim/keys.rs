@@ -133,7 +133,13 @@ fn an_old_epoch_is_not_reused_when_membership_returns_to_its_recipients() {
     assert_eq!(world.chats(&a, &alice, &channel), ["carol is gone"]);
     let sealed = world.node(&b).export(&channel, &after).unwrap();
     let opened = Envelope::open(&sealed, &Registry::default()).unwrap();
-    assert!(matches!(opened.envelope.body, Body::Sealed(s) if s.epoch == revoke));
+    assert!(
+        opened
+            .envelope
+            .body
+            .sealed()
+            .is_some_and(|s| s.epoch == revoke)
+    );
     world.inject(&b, &c, &Wire::Envelopes(vec![sealed]));
     assert!(world.chats(&c, &carol, &channel).is_empty());
 }

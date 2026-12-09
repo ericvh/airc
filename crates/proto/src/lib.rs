@@ -19,6 +19,7 @@ pub mod migration;
 pub mod owner;
 mod peer_auth;
 mod quorum;
+mod revision;
 mod rotation;
 mod signed;
 mod subchannel;
@@ -36,13 +37,14 @@ pub use delegation::{
 pub use emoji::{is_reaction_emoji, normalize_reaction_emoji};
 pub use encoding::{decode_strict, encode};
 pub use envelope::{
-    DEMOTION_ENVELOPE_VERSION, Envelope, FORGE_ENVELOPE_VERSION, FORWARD_VERSION,
-    HISTORY_KEYS_ENVELOPE_VERSION, KEM_CONFIRMATION_VERSION, LEGACY_ENVELOPE_VERSION,
-    MAX_ENVELOPE_VERSION, OPERATOR_ENVELOPE_VERSION, PROTOCOL_VERSION, Verified,
+    DEMOTION_ENVELOPE_VERSION, DETACHABLE_ENVELOPE_VERSION, Envelope, FORGE_ENVELOPE_VERSION,
+    FORWARD_VERSION, HISTORY_KEYS_ENVELOPE_VERSION, KEM_CONFIRMATION_VERSION,
+    LEGACY_ENVELOPE_VERSION, MAX_ENVELOPE_VERSION, OPERATOR_ENVELOPE_VERSION, PROTOCOL_VERSION,
+    Verified,
 };
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
-pub use keys::{Chain, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
+pub use keys::{Chain, Detachable, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
 pub use peer_auth::{
     MAX_PEER_AUTH_PROOF_BYTES, PEER_AUTH_DOMAIN, PEER_AUTH_EXPORTER_BYTES,
     PEER_AUTH_EXPORTER_LABEL, PEER_AUTH_VERSION, PeerAuthProof, PeerAuthStatement, PeerRole,
@@ -51,6 +53,7 @@ pub use quorum::{
     Consistency, Decision, EVIDENCE_BATCH, Electorate, QuorumClaim, QuorumDeclaration, QuorumKind,
     QuorumOp, QuorumPosition, QuorumProposal, QuorumRequest, QuorumStatement, Threshold, roster_id,
 };
+pub use revision::{Reason, ReasonCode, Visibility, check_edit};
 pub use rotation::Rotation;
 pub use signed::{Opened, Peeked, Signable, Signed, signing_input};
 pub use subchannel::{

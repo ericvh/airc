@@ -341,7 +341,7 @@ mod tests {
 
     #[test]
     fn previous_migration_journals_keep_checkpoints_and_tail() {
-        for (version, checkpoint_version) in [(22, 5), (23, 6), (24, 7), (25, 8)] {
+        for (version, checkpoint_version) in [(22, 5), (23, 6), (24, 7), (25, 8), (26, 9)] {
             check_migration_journal_upgrade(version, checkpoint_version);
         }
     }
@@ -361,7 +361,8 @@ mod tests {
             5 => node.checkpoint_version_5().unwrap(),
             6 => node.checkpoint_version_6().unwrap(),
             7 => node.checkpoint_version_7().unwrap(),
-            _ => node.checkpoint_version_8().unwrap(),
+            8 => node.checkpoint_version_8().unwrap(),
+            _ => node.checkpoint_version_9().unwrap(),
         };
         assert_eq!(old_checkpoint.state.first(), Some(&checkpoint_version));
         journal
@@ -421,7 +422,7 @@ mod tests {
         upgraded.checkpoint(&mut restored).unwrap();
         drop(upgraded);
         let (_, contents) = Journal::open(&paths).unwrap();
-        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&9));
+        assert_eq!(contents.checkpoint.unwrap().state.first(), Some(&10));
         assert!(contents.records.is_empty());
         assert_eq!(
             airc_store::inspect(&path).unwrap(),
@@ -725,6 +726,81 @@ mod tests {
     }
 
     #[test]
+    fn a_retracted_body_leaves_the_journal_at_the_next_checkpoint() {
+        let (_temp, paths) = scratch("journal-retraction");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let seed = b"retraction journal";
+        let (mut node, me) = seeded_node(seed);
+        let (mut journal, _) = Journal::open(&paths).unwrap();
+        let channel = node
+            .create_channel(&me, "secrets", &[], retry_key(0), 1)
+            .unwrap();
+        let message = node
+            .send(
+                &me,
+                &channel,
+                Content::text("the password is hunter2"),
+                None,
+                retry_key(1),
+                2,
+            )
+            .unwrap();
+        journal.append(&node.take_stored()).unwrap();
+        journal.checkpoint(&mut node).unwrap();
+        journal.compact().unwrap();
+        let signed = node.export(&channel, &message).unwrap();
+        let opened = airc_proto::Envelope::open(&signed, node.registry()).unwrap();
+        let ciphertext = opened.envelope.body.sealed().unwrap().ciphertext.clone();
+        let on_disk = || {
+            let mut bytes = fs::read(paths.journal()).unwrap();
+            bytes.extend(fs::read(paths.dir.join("journal.db-wal")).unwrap_or_default());
+            bytes
+                .windows(ciphertext.len())
+                .any(|window| window == ciphertext.as_slice())
+        };
+        assert!(on_disk());
+
+        node.retract(
+            &me,
+            &channel,
+            airc_node::RetractMessage {
+                target: message.clone(),
+                visibility: airc_proto::Visibility::Shown,
+                reason: None,
+                public: false,
+            },
+            retry_key(2),
+            3,
+        )
+        .unwrap();
+        journal.append(&node.take_stored()).unwrap();
+        // The driver checkpoints and compacts when the node asks.
+        assert!(node.take_compaction_request());
+        journal.checkpoint(&mut node).unwrap();
+        journal.compact().unwrap();
+        assert!(!on_disk());
+        drop(journal);
+        assert!(!on_disk());
+
+        let (_, contents) = Journal::open(&paths).unwrap();
+        let (mut restored, _) = seeded_node(seed);
+        restored
+            .restore_checkpoint(&contents.checkpoint.unwrap())
+            .unwrap();
+        for record in contents.records {
+            restored.restore(record).unwrap();
+        }
+        restored.restored();
+        let header = restored.export(&channel, &message).unwrap();
+        assert!(
+            !airc_proto::Envelope::open(&header, restored.registry())
+                .unwrap()
+                .envelope
+                .has_body()
+        );
+    }
+
+    #[test]
     fn envelope_17_channel_history_survives_the_version_21_journal_upgrade() {
         let (_temp, paths) = scratch("journal-demotion-upgrade");
         fs::create_dir_all(&paths.dir).unwrap();
@@ -787,7 +863,10 @@ mod tests {
         );
         let before = original.read(&me, &channel, 0, usize::MAX).unwrap();
         assert_eq!(before.len(), 3);
-        assert!(before.iter().all(|item| item.envelope.version == 17));
+        // The genesis is of version 17; messages this build writes are of
+        // version 21, with detachable bodies.
+        let versions: Vec<u8> = before.iter().map(|item| item.envelope.version).collect();
+        assert_eq!(versions, [17, 21, 21]);
         assert_eq!(restored.read(&me, &channel, 0, usize::MAX).unwrap(), before);
     }
 
@@ -891,7 +970,7 @@ mod tests {
         let (_, contents) = Journal::open(&paths).unwrap();
         assert_eq!(
             contents.checkpoint.as_ref().unwrap().state.first(),
-            Some(&9)
+            Some(&10)
         );
         let restarted = load(contents);
         assert!(

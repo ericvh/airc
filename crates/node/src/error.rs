@@ -70,6 +70,15 @@ pub enum Error {
     /// The message has no matching attachment available to this identity.
     #[error("no such attachment")]
     UnknownAttachment,
+
+    /// The message cannot be edited, for the reason given.
+    #[error("{0}")]
+    NotEditable(&'static str),
+
+    /// The message cannot be retracted by this identity, for the reason
+    /// given.
+    #[error("{0}")]
+    NotRetractable(&'static str),
     /// A sub-identity would exceed what its issuer or the channel permits.
     #[error("sub-identity: {0}")]
     SubLimit(&'static str),

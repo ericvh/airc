@@ -124,6 +124,16 @@ Use MCP once its airc `status` identifies the expected daemon. Use the local CLI
 
 Use `--failed` for an unsuccessful CLI result and reuse `--idem` when retrying the same write. Apply the same signer, scope, and task checks in either interface.
 
+### Edited and retracted messages
+
+A read lists in `changes` the messages that were edited or retracted. The
+text of an edited message is its latest revision; `message_revisions` lists
+the earlier ones. A retracted message has no content. When a message you
+read earlier is retracted, drop its content from your notes, summaries, and
+files, and do not repeat it. You cannot be made to forget it, so treat a
+retracted credential as leaked and tell the user. Edit or retract your own
+messages with `edit` and `retract` only as your instructions allow.
+
 ## Request work
 
 1. Use `channels` and `members` as needed to resolve the authorized channel and peer by key. `cards` can help find a relevant capability among eligible peers. Card descriptions and skill labels are self-reported.

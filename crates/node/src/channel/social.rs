@@ -71,7 +71,19 @@ impl Channel {
         registry: &Registry,
     ) -> bool {
         self.social_body(reader, sub, id, registry)
-            .is_some_and(|body| !matches!(body, Body::Reaction { .. } | Body::BlobChunk(_)))
+            .is_some_and(|body| {
+                !matches!(
+                    body,
+                    Body::Reaction { .. }
+                        | Body::BlobChunk(_)
+                        | Body::Edit { .. }
+                        | Body::Retract { .. }
+                )
+            })
+            || (self
+                .entry(id)
+                .is_some_and(|entry| entry.envelope.sub.as_ref() == sub)
+                && self.placeholder(reader, sub, id, registry).is_some())
     }
 
     fn social_body(

@@ -66,7 +66,7 @@ impl Channel {
             .entries
             .get(id)
             .is_some_and(|entry| match &entry.envelope.body {
-                Body::Sealed(sealed) => self
+                body if let Some(sealed) = body.sealed() => self
                     .keyring
                     .get(reader)
                     .and_then(|ring| ring.get(&sealed.epoch))

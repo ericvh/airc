@@ -139,6 +139,25 @@ impl Shared {
                 active,
                 idem,
             } => self.message_react(&channel, &message, emoji, active, idem.as_deref()),
+            Request::MessageEdit {
+                channel,
+                message,
+                text,
+                mentions,
+                idem,
+            } => self.message_edit(&channel, &message, text, &mentions, idem.as_deref()),
+            request @ Request::MessageRetract { .. } => self.message_retract(request),
+            Request::MessageRevisions {
+                channel: token,
+                message: target,
+            } => self.message_revisions(&channel(&token)?, &message(&target)?),
+            Request::ChannelPolicy { channel: token } => self.channel_policy(&token),
+            Request::ChannelPolicySet {
+                channel,
+                edits,
+                operator_retraction,
+                idem,
+            } => self.set_channel_policy(&channel, edits, operator_retraction, idem.as_deref()),
             Request::MessageSearch { query, limit } => self.search_messages(&query, limit).await,
             Request::MessageAt {
                 channel,
@@ -243,6 +262,154 @@ impl Shared {
                 active,
             };
             node.react(me, id, update, key, at)
+                .map_err(super::node_error)
+        })
+    }
+
+    fn message_edit(
+        &self,
+        channel: &str,
+        target: &str,
+        body: String,
+        mentions: &[String],
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        self.write(channel, key, |node, me, id, key, at| {
+            let content = content(body, mentions)?;
+            let edit = airc_node::EditMessage {
+                target: message(target)?,
+                text: content.text,
+                mentions: content.mentions,
+            };
+            node.edit(me, id, edit, key, at).map_err(super::node_error)
+        })
+    }
+
+    fn message_retract(&self, request: Request) -> Result<Value, api::Error> {
+        let Request::MessageRetract {
+            channel: token,
+            message: target,
+            visibility,
+            reason,
+            reason_text,
+            public,
+            idem: key,
+        } = request
+        else {
+            unreachable!("a retraction request");
+        };
+        let id = channel(&token)?;
+        let key = super::idem(key.as_deref())?;
+        let target = message(&target)?;
+        let code = match reason.as_deref() {
+            None => airc_proto::ReasonCode::Other,
+            Some(name) => {
+                airc_proto::ReasonCode::parse(name).ok_or_else(|| api::Error::argument("reason"))?
+            }
+        };
+        let why = airc_proto::Reason {
+            code,
+            text: reason_text,
+        };
+        why.check()
+            .map_err(|_| api::Error::argument("reason_text"))?;
+        let retract = airc_node::RetractMessage {
+            target,
+            visibility: match visibility {
+                api::Visibility::Shown => airc_proto::Visibility::Shown,
+                api::Visibility::Hidden => airc_proto::Visibility::Hidden,
+            },
+            reason: Some(why),
+            public,
+        };
+        let retracted = self
+            .core()
+            .node
+            .retract(&self.me, &id, retract, key, now())
+            .map_err(super::node_error)?;
+        result(api::Retracted {
+            id: crate::text::message(&retracted.id),
+            channel: crate::text::channel(&id),
+            kind: super::presentation::retraction_kind(retracted.kind),
+            notice: retracted.notice.map(|(recipient, sent)| api::NoticeState {
+                recipient: crate::text::identity(&recipient),
+                sent: sent.as_ref().map(crate::text::message),
+            }),
+        })
+    }
+
+    fn message_revisions(
+        &self,
+        id: &airc_proto::ChannelId,
+        target: &airc_proto::MsgId,
+    ) -> Result<Value, api::Error> {
+        let revisions = self
+            .core()
+            .node
+            .revisions(&self.me, id, target)
+            .map_err(super::node_error)?
+            .ok_or_else(|| {
+                api::Error::new("not_found", "no readable chat message with that token")
+            })?;
+        result(api::Revisions {
+            message: crate::text::message(target),
+            items: revisions
+                .into_iter()
+                .map(|revision| api::Revision {
+                    id: crate::text::message(&revision.id),
+                    timestamp_ms: revision.timestamp_ms,
+                    text: revision.text,
+                    mentions: revision
+                        .mentions
+                        .iter()
+                        .filter_map(|mention| match &mention.target {
+                            airc_proto::MentionTarget::Identity(key)
+                            | airc_proto::MentionTarget::Owner(key) => {
+                                Some(crate::text::identity(key))
+                            }
+                            airc_proto::MentionTarget::Everyone => None,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        })
+    }
+
+    fn current_policy(
+        node: &mut airc_node::Node,
+        id: &airc_proto::ChannelId,
+    ) -> Result<airc_node::Policy, api::Error> {
+        node.channel_policy(id)
+            .map_err(super::node_error)?
+            .ok_or_else(|| {
+                api::Error::new("invalid_argument", "a direct channel has no channel policy")
+            })
+    }
+
+    fn channel_policy(&self, token: &str) -> Result<Value, api::Error> {
+        let id = channel(token)?;
+        let policy = Self::current_policy(&mut self.core().node, &id)?;
+        result(api::ChannelPolicy {
+            channel: crate::text::channel(&id),
+            edits: policy.edits,
+            operator_retraction: policy.operator_retraction,
+        })
+    }
+
+    fn set_channel_policy(
+        &self,
+        token: &str,
+        edits: Option<bool>,
+        operator_retraction: Option<bool>,
+        key: Option<&str>,
+    ) -> Result<Value, api::Error> {
+        self.write(token, key, |node, me, id, key, at| {
+            let current = Self::current_policy(node, id)?;
+            let policy = airc_node::Policy {
+                edits: edits.unwrap_or(current.edits),
+                operator_retraction: operator_retraction.unwrap_or(current.operator_retraction),
+            };
+            node.set_channel_policy(me, id, policy, key, at)
                 .map_err(super::node_error)
         })
     }

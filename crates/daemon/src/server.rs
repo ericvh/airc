@@ -292,6 +292,8 @@ fn node_error(error: airc_node::Error) -> api::Error {
         E::Proto(airc_proto::Error::Chain(_)) => ("delegation", false),
         E::Proto(_) => ("invalid_argument", false),
         E::UnknownIdentity | E::Crypto(_) => ("internal", false),
+        E::NotEditable(_) => ("not_editable", false),
+        E::NotRetractable(_) => ("not_retractable", false),
         E::Succeeded(_) | E::SuccessionDisputed => ("channel_succeeded", false),
     };
     let message = match &error {

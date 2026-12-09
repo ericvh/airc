@@ -1517,7 +1517,7 @@ fn forge_settings_take_envelope_version_20_and_plain_addresses() {
 }
 
 #[test]
-fn legacy_forwards_and_chat_keep_their_versions() {
+fn forwards_keep_their_version_and_chat_moves_to_version_21() {
     let registry = registry();
     let (secret, alice) = key(Classic::ID, "alice");
     let channel = group(&alice);
@@ -1532,7 +1532,7 @@ fn legacy_forwards_and_chat_keep_their_versions() {
         reply_to: None,
     };
     assert_eq!(forward.version(), airc_proto::OPERATOR_ENVELOPE_VERSION);
-    assert_eq!(chat.version(), airc_proto::OPERATOR_ENVELOPE_VERSION);
+    assert_eq!(chat.version(), airc_proto::DETACHABLE_ENVELOPE_VERSION);
     assert!(!forward.is_control());
     assert_eq!(forward.content(), Some(&Content::text("look at this")));
 

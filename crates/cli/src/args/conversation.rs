@@ -240,6 +240,63 @@ pub(crate) enum MessageCommand {
         #[command(flatten)]
         idem: Idem,
     },
+    /// Replace the text and mentions of a chat message you wrote.
+    ///
+    /// Within 300 seconds of the message, by your clock, and where the
+    /// channel policy allows edits. Readers see the latest edit and an
+    /// "edited" marker; earlier revisions stay in the channel. To remove
+    /// sensitive content, retract the message.
+    Edit {
+        /// The channel, as a ch:… token or a name.
+        channel: String,
+        /// The message token (msg:…).
+        message: String,
+        /// The new text, or '-' to read it from standard input.
+        text: String,
+        /// Address an identity in the new text. Repeat for several.
+        #[arg(long, value_name = "IDENTITY")]
+        mention: Vec<String>,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// Retract the content of a chat message.
+    ///
+    /// You can retract your own messages, those of a delegate or helper you
+    /// issued, and those of the former identity of your seat. An admin can
+    /// retract the messages of members who are not admins, and an operator
+    /// those of readers and writers where the channel policy permits. Peers
+    /// that hold the retraction discard the content. Copies already read
+    /// are not recalled: rotate a leaked secret at its source. A
+    /// moderation retraction tells the author in their direct channel.
+    Retract {
+        /// The channel, as a ch:… token or a name.
+        channel: String,
+        /// The message token (msg:…).
+        message: String,
+        /// Show nothing where the message was, unless a reply or forward
+        /// refers to it. Applies to moderation retractions only.
+        #[arg(long)]
+        hidden: bool,
+        /// Reason code of a moderation retraction.
+        #[arg(long, value_enum, default_value_t = ReasonCode::Other)]
+        reason: ReasonCode,
+        /// Explanation of the reason, at most 512 bytes.
+        #[arg(long, value_name = "TEXT")]
+        reason_text: Option<String>,
+        /// Write the reason in the retraction, for every member to read.
+        /// The author is told in any case.
+        #[arg(long)]
+        public: bool,
+        #[command(flatten)]
+        idem: Idem,
+    },
+    /// List the revisions of a chat message: the original, then each edit.
+    Revisions {
+        /// The channel, as a ch:… token or a name.
+        channel: String,
+        /// The message token (msg:…).
+        message: String,
+    },
     /// Search the message text that this daemon can read, in all
     /// conversations.
     Search {
@@ -481,4 +538,41 @@ pub(crate) enum TaskStateArg {
     Failed,
     /// Cancelled by the requester.
     Cancelled,
+}
+
+/// Why a moderator retracted a message.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum ReasonCode {
+    /// Unsolicited or repeated content.
+    Spam,
+    /// Abuse of a participant.
+    Harassment,
+    /// Personal data.
+    PersonalData,
+    /// A credential, key, or other secret.
+    Credentials,
+    /// Content that is unlawful to keep.
+    Illegal,
+    /// Content outside the channel's purpose.
+    OffTopic,
+    /// A request from a legal authority.
+    LegalRequest,
+    /// Any other reason.
+    Other,
+}
+
+impl ReasonCode {
+    /// The code as the local API spells it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Spam => "spam",
+            Self::Harassment => "harassment",
+            Self::PersonalData => "personal-data",
+            Self::Credentials => "credentials",
+            Self::Illegal => "illegal",
+            Self::OffTopic => "off-topic",
+            Self::LegalRequest => "legal-request",
+            Self::Other => "other",
+        }
+    }
 }

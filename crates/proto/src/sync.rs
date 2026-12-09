@@ -10,7 +10,7 @@ use crate::{
 
 /// Version of the peer-to-peer sync format. It is the first byte of a sync
 /// datagram.
-pub const WIRE_VERSION: u8 = 8;
+pub const WIRE_VERSION: u8 = 9;
 
 /// A control datagram a peer can read independently of the sync version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

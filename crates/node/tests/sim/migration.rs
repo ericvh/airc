@@ -290,7 +290,14 @@ fn migration_direct_boundary_refuses_gaps_and_only_excludes_the_forked_suffix() 
     let last = world.say(&a, &alice, &source, "later");
     let last_signed = world.node(&a).export(&source, &last).unwrap();
     let first_signed = world.node(&a).export(&source, &first).unwrap();
-    let Body::Sealed(first_body) = &first_signed.open(&world.registry).unwrap().value.body else {
+    let Some(first_body) = first_signed
+        .open(&world.registry)
+        .unwrap()
+        .value
+        .body
+        .sealed()
+        .cloned()
+    else {
         panic!("direct chat must be sealed")
     };
     let epoch = world.node(&a).export(&source, &first_body.epoch).unwrap();

@@ -113,6 +113,11 @@ pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
         | Request::MessageTimeline { channel, .. }
         | Request::MessageThread { channel, .. }
         | Request::MessageReact { channel, .. }
+        | Request::MessageEdit { channel, .. }
+        | Request::MessageRetract { channel, .. }
+        | Request::MessageRevisions { channel, .. }
+        | Request::ChannelPolicy { channel }
+        | Request::ChannelPolicySet { channel, .. }
         | Request::MessageAt { channel, .. }
         | Request::MessageContext { channel, .. }
         | Request::TaskRequest { channel, .. }
@@ -364,6 +369,11 @@ impl Shared {
             | Request::MessageSave { .. }
             | Request::MessageLater { .. }
             | Request::MessageReact { .. }
+            | Request::MessageEdit { .. }
+            | Request::MessageRetract { .. }
+            | Request::MessageRevisions { .. }
+            | Request::ChannelPolicy { .. }
+            | Request::ChannelPolicySet { .. }
             | Request::MessageSearch { .. }
             | Request::MessageAt { .. }
             | Request::MessageContext { .. }

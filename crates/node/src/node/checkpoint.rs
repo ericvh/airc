@@ -14,6 +14,7 @@ use super::{
     Node,
     contacts::{Contacts, SavedContacts},
     migration::{BootstrapLocks, Migrations, SavedMigrations},
+    revisions::PendingNotice,
     subchannels::ChannelSubscriptions,
     succession::CutoverEvidence,
 };
@@ -27,7 +28,10 @@ const VERSION_WITH_BOOTSTRAP_LOCKS: u8 = 7;
 const VERSION_WITH_CUTOVERS: u8 = 8;
 /// Version 9 leaves the ACL ancestry out of the state; decoding derives it.
 /// Versions 3 to 8 hold it: see [`inline_ancestry`].
-const VERSION: u8 = 9;
+const VERSION_WITHOUT_ANCESTRY: u8 = 9;
+/// Version 10 adds the moderation notices that wait for their direct
+/// channel. Version 9 reads as if none waits.
+const VERSION: u8 = 10;
 
 /// Saved replica state of a node, from [`Node::checkpoint`] or
 /// [`Node::checkpoint_changes`].
@@ -88,11 +92,12 @@ struct Decoded {
     migrations: SavedMigrations,
     bootstraps: BootstrapLocks,
     cutovers: Vec<CutoverEvidence>,
+    notices: Vec<PendingNotice>,
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
     match state.first().copied() {
-        Some(VERSION) => decode_state(state),
+        Some(VERSION_WITHOUT_ANCESTRY | VERSION) => decode_state(state),
         _ => inline_ancestry(|| decode_state(state)),
     }
 }
@@ -104,6 +109,7 @@ fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
         migrations,
         bootstraps,
         cutovers,
+        notices: Vec::new(),
     };
     match state.first().copied() {
         Some(VERSION_WITH_ROWS) => Ok(decoded(
@@ -143,9 +149,17 @@ fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
                 Vec::new(),
             ))
         }
-        Some(VERSION_WITH_CUTOVERS | VERSION) => {
+        Some(VERSION_WITH_CUTOVERS | VERSION_WITHOUT_ANCESTRY) => {
             let (snapshot, owners, migrations, bootstraps, cutovers) = decode_strict(state)?;
             Ok(decoded(snapshot, owners, migrations, bootstraps, cutovers))
+        }
+        Some(VERSION) => {
+            let (snapshot, owners, migrations, bootstraps, cutovers, notices) =
+                decode_strict(state)?;
+            Ok(Decoded {
+                notices,
+                ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
+            })
         }
         _ => Err(airc_proto::Error::Invalid("incompatible replica checkpoint").into()),
     }
@@ -201,6 +215,15 @@ impl Node {
         self.encode_checkpoint(true, VERSION_WITH_OWNERS)
     }
 
+    /// Encodes the version 9 layout for a journal upgrade fixture.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn checkpoint_version_9(&self) -> crate::Result<Checkpoint> {
+        if !self.notices.is_empty() {
+            return Err(airc_proto::Error::Invalid("version 9 cannot store notices").into());
+        }
+        self.encode_checkpoint(true, VERSION_WITHOUT_ANCESTRY)
+    }
+
     /// Encodes the version 8 layout for a journal upgrade fixture.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn checkpoint_version_8(&self) -> crate::Result<Checkpoint> {
@@ -253,15 +276,23 @@ impl Node {
                 self.migrations.snapshot(),
                 self.migrations.bootstrap_snapshot(),
             )),
-            _ => encode(&(
+            VERSION_WITH_CUTOVERS | VERSION_WITHOUT_ANCESTRY => encode(&(
                 snapshot,
                 owners,
                 self.migrations.snapshot(),
                 self.migrations.bootstrap_snapshot(),
                 self.cutovers.snapshot(),
             )),
+            _ => encode(&(
+                snapshot,
+                owners,
+                self.migrations.snapshot(),
+                self.migrations.bootstrap_snapshot(),
+                self.cutovers.snapshot(),
+                &self.notices,
+            )),
         };
-        let state = if version == VERSION {
+        let state = if version >= VERSION_WITHOUT_ANCESTRY {
             encode_state()?
         } else {
             inline_ancestry(encode_state)?
@@ -348,6 +379,7 @@ impl Node {
             migrations,
             bootstraps,
             cutovers,
+            notices,
         } = decode_checkpoint_state(&checkpoint.state)?;
         if snapshot.mailbox != self.mailbox {
             return Err(incompatible().into());
@@ -380,6 +412,7 @@ impl Node {
         for evidence in cutovers {
             self.restore_cutover(evidence)?;
         }
+        self.notices = notices;
         Ok(())
     }
 }

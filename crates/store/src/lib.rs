@@ -7,7 +7,9 @@
 //! node accepted, its replica state, and one row per held entry. SQLite
 //! supplies atomic, durable appends and the recovery of an interrupted one.
 //! The checkpoint value is stored compressed with zstd; rows and records
-//! are stored as given.
+//! are stored as given. Deleted content is overwritten with zeros
+//! (`secure_delete`), so a body a checkpoint replaces leaves the file once
+//! the checkpoint and the following compaction are written.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,7 +22,7 @@ pub use backup::copy;
 
 /// Version of the database layout and of the records in it, kept in
 /// SQLite's `user_version`.
-pub const VERSION: u32 = 26;
+pub const VERSION: u32 = 27;
 
 /// Oldest version [`Log::open_upgrading`] brings to [`VERSION`]. A change
 /// of [`VERSION`] adds a step to [`step`] and keeps this value, so that
@@ -292,6 +294,11 @@ fn step(
         // 26: the replica state leaves out the ACL ancestry. Version 8
         // checkpoints stay readable and the next one writes 9.
         25 => Ok(()),
+        // 27: records and rows may hold envelopes of version 21, whose
+        // bodies are detachable, and moderation notices. Stored entries and
+        // their bodies keep their bytes. Version 9 checkpoints stay
+        // readable and the next one writes 10.
+        26 => Ok(()),
         _ => Err("this build holds no upgrade from that version".to_owned()),
     }
 }
@@ -409,6 +416,7 @@ impl Log {
                  PRAGMA journal_mode = WAL;
                  PRAGMA journal_size_limit = {WAL_LIMIT};
                  PRAGMA synchronous = FULL;
+                 PRAGMA secure_delete = ON;
                  CREATE TABLE IF NOT EXISTS checkpoint (
                      id INTEGER PRIMARY KEY CHECK (id = 1),
                      contents BLOB NOT NULL

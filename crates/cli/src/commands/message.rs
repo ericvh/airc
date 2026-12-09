@@ -208,7 +208,7 @@ pub(super) fn execute(
                     "older": page.older,
                 });
             }
-            let mut output = message_page(value, &messages.items);
+            let mut output = changed_page(value, &messages.items, &messages.changes);
             if let Some(earlier) = &earlier {
                 // The predecessor's entries come first, then a line that
                 // marks the certified boundary. Plain output keeps one
@@ -255,7 +255,7 @@ pub(super) fn execute(
                 limit: Some(limit),
             })?;
             let timeline: api::TimelinePage = typed(&value)?;
-            Ok(message_page(value, &timeline.page.items))
+            Ok(changed_page(value, &timeline.page.items, &timeline.changes))
         }
         MessageCommand::Thread {
             channel,
@@ -275,7 +275,7 @@ pub(super) fn execute(
             let items = std::iter::once(thread.root)
                 .chain(thread.replies)
                 .collect::<Vec<_>>();
-            Ok(message_page(value, &items))
+            Ok(changed_page(value, &items, &thread.changes))
         }
         MessageCommand::Watch {
             channel,
@@ -316,6 +316,96 @@ pub(super) fn execute(
                 idem: idem.idem,
             })?,
         ),
+        MessageCommand::Edit {
+            channel,
+            message,
+            text,
+            mention,
+            idem,
+        } => written(
+            "Edited with",
+            call(Request::MessageEdit {
+                channel,
+                message,
+                text: text_argument(text)?,
+                mentions: mention,
+                idem: idem.idem,
+            })?,
+        ),
+        MessageCommand::Retract {
+            channel,
+            message,
+            hidden,
+            reason,
+            reason_text,
+            public,
+            idem,
+        } => {
+            let value = call(Request::MessageRetract {
+                channel,
+                message,
+                visibility: if hidden {
+                    api::Visibility::Hidden
+                } else {
+                    api::Visibility::Shown
+                },
+                reason: Some(reason.name().to_owned()),
+                reason_text,
+                public,
+                idem: idem.idem,
+            })?;
+            let retracted: api::Retracted = typed(&value)?;
+            let mut text = format!("Retracted with {}", retracted.id);
+            if let Some(notice) = &retracted.notice {
+                match &notice.sent {
+                    Some(sent) => {
+                        text.push_str(&format!("; told {} with {sent}", short(&notice.recipient)));
+                    }
+                    None => text.push_str(&format!(
+                        "; the notice to {} waits until their direct channel opens",
+                        short(&notice.recipient)
+                    )),
+                }
+            }
+            Ok(Output {
+                plain: Some(format!(
+                    "{}\t{}\t{}",
+                    retracted.id,
+                    api::name(&retracted.kind),
+                    retracted
+                        .notice
+                        .as_ref()
+                        .and_then(|notice| notice.sent.clone())
+                        .unwrap_or_else(|| "-".to_owned())
+                )),
+                text,
+                value,
+            })
+        }
+        MessageCommand::Revisions { channel, message } => {
+            let value = call(Request::MessageRevisions { channel, message })?;
+            let revisions: api::Revisions = typed(&value)?;
+            Ok(Output::listing(
+                value,
+                &revisions.items,
+                |revision| {
+                    vec![
+                        revision.id.clone(),
+                        revision.timestamp_ms.to_string(),
+                        field(&revision.text),
+                    ]
+                },
+                |revision| {
+                    format!(
+                        "{}  {}  {}",
+                        utc(revision.timestamp_ms),
+                        revision.id,
+                        printable(&revision.text)
+                    )
+                },
+                None,
+            ))
+        }
         MessageCommand::Search { query, limit } => {
             let value = call(Request::MessageSearch {
                 query,
@@ -539,6 +629,52 @@ fn successor_or_self(session: &Session, channel: String) -> Result<String, Failu
 
 fn message_page(value: serde_json::Value, messages: &[api::Message]) -> Output {
     Output::listing(value, messages, message_fields, message_line, None)
+}
+
+/// A page whose text marks edited messages and shows a placeholder for a
+/// retracted one.
+fn changed_page(
+    value: serde_json::Value,
+    messages: &[api::Message],
+    changes: &[api::MessageChange],
+) -> Output {
+    Output::listing(
+        value,
+        messages,
+        message_fields,
+        |message| changed_line(message, changes.iter().find(|c| c.message == message.id)),
+        None,
+    )
+}
+
+/// [`message_line`], with an "(edited)" marker for an edited message and a
+/// placeholder naming the retracting identity for a retracted one.
+fn changed_line(message: &api::Message, change: Option<&api::MessageChange>) -> String {
+    let Some(change) = change else {
+        return message_line(message);
+    };
+    if let Some(retraction) = &change.retraction {
+        let mut placeholder = format!("[retracted by {}]", short(&retraction.by));
+        if let Some(reason) = &retraction.reason {
+            placeholder.push_str(&format!(" ({}", printable(&reason.code)));
+            if let Some(text) = &reason.text {
+                placeholder.push_str(&format!(": {}", printable(text)));
+            }
+            placeholder.push(')');
+        }
+        return format!(
+            "{:>5}  {}  {}  {placeholder}",
+            message.position,
+            utc(message.timestamp_ms),
+            short(&message.author),
+        );
+    }
+    let mut line = message_line(message);
+    if change.edited.is_some() {
+        let end = line.find('\n').unwrap_or(line.len());
+        line.insert_str(end, " (edited)");
+    }
+    line
 }
 
 fn follow(

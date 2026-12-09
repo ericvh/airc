@@ -49,6 +49,7 @@ impl Node {
                 owner,
                 kind,
                 addressed: false,
+                revision: crate::Revision::default(),
             });
         }
         Ok(items)

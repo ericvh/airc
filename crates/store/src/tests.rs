@@ -143,7 +143,7 @@ fn version_with_rows(
 #[test]
 fn databases_with_rows_are_read_as_they_were() {
     let dir = tempfile::tempdir().unwrap();
-    for version in [18, 20, 21, 22, 23, 24, 25] {
+    for version in [18, 20, 21, 22, 23, 24, 25, 26] {
         let path = dir.path().join(format!("from-{version}.db"));
         version_with_rows(
             &path,
@@ -550,4 +550,34 @@ fn a_transaction_left_open_stores_nothing() {
     std::mem::forget(transaction);
     drop(log);
     assert_eq!(Log::open(&path).unwrap().1.records, [b"kept".to_vec()]);
+}
+
+#[test]
+fn a_replaced_row_leaves_the_file_after_a_checkpoint_and_compaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("secure.db");
+    let (mut log, _) = Log::open(&path).unwrap();
+    let body = b"retracted body: the credential hunter2 must not stay".repeat(64);
+    let mut held = b"header|".to_vec();
+    held.extend_from_slice(&body);
+    log.append([held.as_slice()]).unwrap();
+    log.checkpoint(b"state", [Change::Put(b"entry", &held)])
+        .unwrap();
+    log.compact().unwrap();
+    let contains = |path: &Path| {
+        let mut bytes = std::fs::read(path).unwrap_or_default();
+        let wal = path.with_extension("db-wal");
+        bytes.extend(std::fs::read(wal).unwrap_or_default());
+        bytes.windows(body.len()).any(|window| window == body)
+    };
+    assert!(contains(&path));
+    // The next checkpoint rewrites the row without the body.
+    log.checkpoint(b"state", [Change::Put(b"entry", b"header|")])
+        .unwrap();
+    log.compact().unwrap();
+    assert!(!contains(&path));
+    drop(log);
+    assert!(!contains(&path));
+    let (_, contents) = Log::open(&path).unwrap();
+    assert_eq!(contents.rows, [(b"entry".to_vec(), b"header|".to_vec())]);
 }

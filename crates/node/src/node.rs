@@ -43,6 +43,7 @@ mod owner_exchange;
 mod quorum;
 mod quota;
 mod reading;
+mod revisions;
 mod rotation;
 mod social;
 mod stored;
@@ -60,6 +61,7 @@ pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
 pub use migration::{MigrationDraft, SuccessorDraft};
 pub use quorum::QuorumLeaseRequest;
 pub use reading::{SearchMatch, SearchPage};
+pub use revisions::{EditMessage, PendingNotice, RetractMessage, Retracted};
 pub use social::{Activity, ForwardMessage, Reaction, ReactionUpdate, Thread, ThreadWatch};
 pub use stored::Stored;
 pub use subchannels::SubchannelDraft;
@@ -97,6 +99,10 @@ pub struct Item {
     /// Length of the chain of agent-authored replies ending at this entry,
     /// as far as the reader can establish it.
     pub hops: u8,
+    /// How edits and a retraction changed the entry. For an edited message
+    /// `body` is its effective revision; for a retracted one, `body` is the
+    /// envelope's body without content.
+    pub revision: crate::Revision,
 }
 
 /// Limits a group channel is created with. They are part of its ID.
@@ -146,6 +152,8 @@ pub struct Node {
     contacts: contacts::Contacts,
     migrations: migration::Migrations,
     cutovers: succession::Cutovers,
+    /// Moderation notices that wait for their direct channel.
+    notices: Vec<revisions::PendingNotice>,
     cutover_pulls: cutover_exchange::EvidencePulls,
     /// Deliveries of history keys fully installed or found unusable.
     history_absorbed: BTreeSet<MsgId>,
@@ -207,6 +215,7 @@ impl Node {
             contacts: contacts::Contacts::default(),
             migrations: migration::Migrations::default(),
             cutovers: succession::Cutovers::default(),
+            notices: Vec::new(),
             cutover_pulls: cutover_exchange::EvidencePulls::default(),
             history_absorbed: BTreeSet::new(),
             awaited_direct: BTreeSet::new(),
@@ -739,5 +748,6 @@ impl Node {
         self.expire_subs(now_ms);
         self.coordinate(now_ms);
         self.coordinate_quorums(now_ms);
+        self.send_pending_notices(now_ms);
     }
 }

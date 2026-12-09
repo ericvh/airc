@@ -1,7 +1,10 @@
 //! Drafting, sealing, and storing locally authored envelopes.
 
 use airc_crypto::PublicKey;
-use airc_proto::{AclOp, Body, Chain, ChannelId, Envelope, IdemKey, MsgId, Sealed, Slot, limits};
+use airc_proto::{
+    AclOp, Body, Chain, ChannelId, DETACHABLE_ENVELOPE_VERSION, Detachable, Envelope, IdemKey,
+    MsgId, Sealed, Slot, limits,
+};
 
 use super::{Error, Node, Reject};
 use crate::channel::{Incoming, Outcome};
@@ -105,6 +108,9 @@ impl Node {
                     | Body::Quorum(_)
                     | Body::Subchannel(_)
                     | Body::SubMention { .. }
+                    | Body::Edit { .. }
+                    | Body::Retract { .. }
+                    | Body::ModerationNotice { .. }
             )
         {
             let registry = self.registry.clone();
@@ -156,10 +162,12 @@ impl Node {
     ) -> crate::Result<Body> {
         if matches!(
             body,
-            Body::Acl(_) | Body::KeyRequest { .. } | Body::Sealed(_)
+            Body::Acl(_) | Body::KeyRequest { .. } | Body::Sealed(_) | Body::Detachable(_)
         ) {
             return Ok(body);
         }
+        let detachable = body.version() >= DETACHABLE_ENVELOPE_VERSION;
+        let retracts = body.retracts().cloned();
         let chain = if body.is_control() {
             Chain::Control
         } else {
@@ -174,12 +182,14 @@ impl Node {
             author: me,
             seq,
         };
-        Ok(Body::Sealed(Sealed::seal(
-            slot,
-            chain,
-            &epoch,
-            &keys,
-            &body,
+        let sealed = Sealed::seal(slot, chain, &epoch, &keys, &body, &self.registry)?;
+        if !detachable {
+            return Ok(Body::Sealed(sealed));
+        }
+        Ok(Body::Detachable(Detachable::new(
+            sealed,
+            retracts,
+            channel.suite(),
             &self.registry,
         )?))
     }

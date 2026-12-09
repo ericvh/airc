@@ -111,13 +111,14 @@ fn mailbox_exchange(mut world: World) {
         .unwrap();
     world.settle();
     let signed = world.node(&m).export(&channel, &first).unwrap();
-    assert!(matches!(
+    assert!(
         Envelope::open(&signed, &world.registry)
             .unwrap()
             .envelope
-            .body,
-        Body::Sealed(_)
-    ));
+            .body
+            .sealed()
+            .is_some()
+    );
     assert!(world.node(&stranger).export(&channel, &first).is_none());
     assert_eq!(
         world.node(&m).read(&alice, &channel, 0, 100),

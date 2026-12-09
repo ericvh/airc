@@ -54,18 +54,20 @@ pub use activity::{
     ActivityCursor, ActivityItem, ActivityKind, ActivityPage, ActivityReaction, ActivityRead,
 };
 pub use channels::{
-    Channel, ChannelKind, Forge, ForgeProvider, History, HistoryExport, HistoryImport, Invite,
-    Member, Retention, Role, Subchannel, Subscriptions,
+    Channel, ChannelKind, ChannelPolicy, Forge, ForgeProvider, History, HistoryExport,
+    HistoryImport, Invite, Member, Retention, Role, Subchannel, Subscriptions,
 };
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,
     QuorumOptions, QuorumProof, ReleaseReason, Threshold,
 };
 pub use messages::{
-    Addressed, AttachmentData, AttachmentRef, EmojiReaction, Forwarded, HistoryPage, LaterItem,
-    LaterList, LaterState, MentionHit, MentionResults, Message, MessageActivity, MessageAnchor,
-    MessageAt, MessageContext, MessageKind, Messages, SearchHit, SearchResults, Task, TaskState,
-    ThreadPage, ThreadWatch, TimelinePage, Written,
+    Addressed, AttachmentData, AttachmentRef, Edited, EmojiReaction, Forwarded, HistoryPage,
+    LaterItem, LaterList, LaterState, MentionHit, MentionResults, Message, MessageActivity,
+    MessageAnchor, MessageAt, MessageChange, MessageContext, MessageKind, Messages,
+    ModerationNotice, NoticeState, Reason, Retracted, Retraction, RetractionKind, Revision,
+    Revisions, SearchHit, SearchResults, Task, TaskState, ThreadPage, ThreadWatch, TimelinePage,
+    Visibility, Written,
 };
 pub use migration::{
     MigrationApprovals, MigrationCertificate, MigrationPolicy, MigrationProposal, MigrationSeat,

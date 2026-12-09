@@ -711,6 +711,87 @@ pub enum Request {
         #[serde(default)]
         idem: Option<String>,
     },
+    /// Replaces the text and mentions of a chat message this identity
+    /// wrote, within 300 000 ms of the message by the author's clock, where
+    /// the channel policy allows edits. Readers see the edit with the
+    /// highest log position. Result: [`Written`].
+    MessageEdit {
+        /// Channel token.
+        channel: String,
+        /// Message token of the chat message.
+        message: String,
+        /// The new text.
+        text: String,
+        /// Identity tokens the new text addresses.
+        #[serde(default)]
+        mentions: Vec<String>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Retracts the content of a chat message: this identity's own, one of
+    /// a delegate or helper it issued, one of the former identity of its
+    /// seat, or, as an admin or a permitted operator, one of a member below
+    /// it. Replicas that hold the retraction discard the message's body,
+    /// edits, attachment pieces, and reactions. Copies already read are not
+    /// recalled. A moderation retraction tells the author in their direct
+    /// channel, with the reason. Result: [`Retracted`].
+    MessageRetract {
+        /// Channel token.
+        channel: String,
+        /// Message token of the chat message.
+        message: String,
+        /// Whether a moderation retraction shows a placeholder. A self
+        /// retraction is always shown.
+        #[serde(default)]
+        visibility: Visibility,
+        /// Reason code of a moderation retraction: `spam`, `harassment`,
+        /// `personal-data`, `credentials`, `illegal`, `off-topic`,
+        /// `legal-request`, or `other`. `other` when absent.
+        #[serde(default)]
+        reason: Option<String>,
+        /// Explanation, at most 512 bytes.
+        #[serde(default)]
+        reason_text: Option<String>,
+        /// Whether the reason is written in the retraction for every member
+        /// to read. The author is told in any case.
+        #[serde(default)]
+        public: bool,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
+    /// Lists the revisions of a readable chat message: the original, then
+    /// each edit. Result: [`Revisions`].
+    MessageRevisions {
+        /// Channel token.
+        channel: String,
+        /// Message token of the chat message.
+        message: String,
+    },
+    /// Reads the channel policy of a group channel: whether authors may
+    /// edit their messages and whether operators may retract. Result:
+    /// [`ChannelPolicy`].
+    ChannelPolicy {
+        /// Group channel token.
+        channel: String,
+    },
+    /// Sets the channel policy of a group channel. Requires the admin role.
+    /// A field left absent keeps its current value. Result: [`Written`].
+    ChannelPolicySet {
+        /// Group channel token.
+        channel: String,
+        /// Whether authors may edit; unchanged when absent.
+        #[serde(default)]
+        edits: Option<bool>,
+        /// Whether operators may retract the messages of readers, writers,
+        /// and their helpers; unchanged when absent.
+        #[serde(default)]
+        operator_retraction: Option<bool>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
     /// Searches locally readable message text in all streams. Result: [`SearchResults`].
     MessageSearch {
         /// Trimmed, case-insensitive literal text to find.

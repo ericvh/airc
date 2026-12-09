@@ -98,6 +98,7 @@ impl Channel {
         registry: &Registry,
         readable: &mut BTreeSet<(PublicKey, Option<MsgId>)>,
     ) {
+        self.recheck_retractions(registry);
         for local in locals.keys() {
             // Every held entry, or only the accepted one. Reading a body
             // leaves the arrival order unchanged.
@@ -113,7 +114,21 @@ impl Channel {
                 if seen && &id != accepted {
                     continue;
                 }
-                if let Some(body) = self.body_for(local, &id, registry) {
+                let Some(body) = self.body_for(local, &id, registry) else {
+                    // A retracted entry keeps its position for a reader
+                    // that holds its key, where a placeholder can show.
+                    if !seen && self.keeps_retracted(local, &id) {
+                        let sub = self.entries[&id].envelope.sub.clone();
+                        let view = self.views.entry(local.clone()).or_default();
+                        view.seen.insert(id.clone());
+                        match sub {
+                            Some(sub) => view.tagged.entry(sub).or_default().push(id),
+                            None => view.order.push(id),
+                        }
+                    }
+                    continue;
+                };
+                {
                     let sub = &self.entries[&id].envelope.sub;
                     if !matches!(
                         body,
@@ -161,17 +176,31 @@ impl Channel {
 
     /// Body of an entry as readable by local identity `reader`: an ACL
     /// operation if the reader takes part in the channel, a sealed body if
-    /// the reader holds its key and it decrypts to a valid body.
+    /// the reader holds its key and it decrypts to a valid body. A chat
+    /// message has the text and mentions of its effective revision.
     pub(crate) fn body_for(
         &mut self,
         reader: &PublicKey,
         id: &MsgId,
         registry: &Registry,
     ) -> Option<Body> {
+        let body = self.raw_body(reader, id, registry)?;
+        Some(self.effective(reader, id, body, registry))
+    }
+
+    /// [`Channel::body_for`] without edits applied.
+    pub(super) fn raw_body(
+        &mut self,
+        reader: &PublicKey,
+        id: &MsgId,
+        registry: &Registry,
+    ) -> Option<Body> {
         let entry = self.entries.get(id)?;
-        entry.signed.as_ref()?;
+        if !entry.holds_body() {
+            return None;
+        }
         let envelope = &entry.envelope;
-        let Body::Sealed(sealed) = &envelope.body else {
+        let Some(sealed) = envelope.body.sealed() else {
             let takes_part = match &self.direct {
                 Some((a, b)) => reader == a || reader == b,
                 None => {
@@ -189,6 +218,9 @@ impl Channel {
         let slot = envelope.slot();
         let body = sealed.open(slot, keys, registry).ok()?;
         if !self.valid_decrypted(envelope, &body, registry) {
+            return None;
+        }
+        if self.note_body(id, &body, registry) {
             return None;
         }
         if !matches!(body, Body::BlobChunk(_)) {
@@ -237,9 +269,7 @@ impl Channel {
                     .max(u8::from(kind == Some(ParticipantKind::Agent)))
             }
             Body::SubMention { sub, source, .. } => {
-                let Body::Sealed(sealed) = &envelope.body else {
-                    return None;
-                };
+                let sealed = envelope.body.sealed()?;
                 let has_content = self
                     .keyring
                     .get(reader.identity)
@@ -290,11 +320,12 @@ impl Channel {
             .is_some_and(|held| held != &id)
             || !self.links_held(&id, &envelope)
             || !self.valid_envelope(&id, &envelope)
+            || self.is_retracted(&id, registry)
         {
             return None;
         }
         let body = match &envelope.body {
-            Body::Sealed(sealed) => {
+            body if let Some(sealed) = body.sealed() => {
                 let keys = self.keyring.get(reader.identity)?.get(&sealed.epoch)?;
                 let slot = envelope.slot();
                 sealed.open(slot, keys, registry).ok()?
@@ -316,7 +347,67 @@ impl Channel {
             owner,
             kind,
             hops,
+            revision: crate::Revision::default(),
         })
+    }
+
+    /// The number of positions in a stream of `reader`.
+    pub(crate) fn stream_len(&self, reader: &PublicKey, sub: Option<&MsgId>) -> u64 {
+        self.views
+            .get(reader)
+            .map_or(0, |view| view.stream(sub).len() as u64)
+    }
+
+    /// The entries that edits and retractions at positions after `after`
+    /// and through `through` of a stream revise, each once, at its own
+    /// position, as a read returns it.
+    pub(crate) fn revised_targets(
+        &mut self,
+        reader: Reader<'_>,
+        sub: Option<&MsgId>,
+        after: u64,
+        through: u64,
+        registry: &Registry,
+    ) -> Vec<(u64, MsgId, Body, u8)> {
+        let Some(view) = self.views.get(reader.identity) else {
+            return Vec::new();
+        };
+        let stream = view.stream(sub);
+        let start = usize::try_from(after)
+            .unwrap_or(usize::MAX)
+            .min(stream.len());
+        let end = usize::try_from(through)
+            .unwrap_or(usize::MAX)
+            .clamp(start, stream.len());
+        let ids = stream[start..end].to_vec();
+        let mut targets: Vec<MsgId> = Vec::new();
+        for id in ids {
+            if !self.is_valid(&id) {
+                continue;
+            }
+            if let Some(Body::Edit { target, .. } | Body::Retract { target, .. }) =
+                self.raw_body(reader.identity, &id, registry)
+                && !targets.contains(&target)
+            {
+                targets.push(target);
+            }
+        }
+        let mut out = Vec::new();
+        for target in targets {
+            let Some((stream, position)) = self.stream_position(reader.identity, &target) else {
+                continue;
+            };
+            let index = usize::try_from(position - 1).unwrap_or(usize::MAX);
+            out.extend(self.read_positions(
+                reader,
+                stream.as_ref(),
+                std::iter::once(index),
+                1,
+                registry,
+                false,
+            ));
+        }
+        out
     }
 
     pub(crate) fn stream_position(
@@ -446,8 +537,15 @@ impl Channel {
         if !self.is_valid(id) {
             return None;
         }
-        let body = self.body_for(reader.identity, id, registry)?;
-        if matches!(body, Body::Reaction { .. } | Body::Status(_)) {
+        let Some(body) = self.body_for(reader.identity, id, registry) else {
+            let body = self.placeholder(reader, sub, id, registry)?;
+            let hops = self.entries[id].envelope.hops;
+            return (!reader.agent || hops <= self.max_hops).then_some((body, hops));
+        };
+        if matches!(
+            body,
+            Body::Reaction { .. } | Body::Status(_) | Body::Edit { .. } | Body::Retract { .. }
+        ) {
             return None;
         }
         if top_level

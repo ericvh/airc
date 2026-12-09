@@ -7,3 +7,4 @@
 - An upgrade is one transaction per version, after a copy of the database is written beside it. The copy is never removed here.
 - A checkpoint is one value and a set of keyed rows. A checkpoint transaction replaces the value, applies the row changes it is given, and clears the tail. Rows it does not name are kept. The caller selects what remains in the replica and asks the store to compact discarded pages.
 - The checkpoint value is stored zstd-compressed. Rows and records are stored as given: they are mostly ciphertext.
+- `secure_delete` is on: what a checkpoint replaces or deletes is overwritten. A body that a retraction discarded leaves the file at the next checkpoint and compaction; the test builds a row, replaces it, and searches the database and its write-ahead log for the old bytes.

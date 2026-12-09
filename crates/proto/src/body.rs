@@ -371,6 +371,16 @@ pub enum AclOp {
         /// Cutoffs for helpers whose roles are lowered, sorted by identity.
         dependents: Vec<Dependent>,
     },
+    /// Sets the channel policy. Written by admins; envelope version 21 and
+    /// later. Among concurrent policies, the last applied in resolution
+    /// order holds.
+    ChannelPolicy {
+        /// Whether authors may edit their chat messages.
+        edits: bool,
+        /// Whether operators may retract the entries of readers, writers,
+        /// and their helpers.
+        operator_retraction: bool,
+    },
 }
 
 impl AclOp {
@@ -382,7 +392,10 @@ impl AclOp {
             | Self::Revoke { keys, .. }
             | Self::Rotate { keys, .. } => Some(keys),
             Self::Grant(grant) => Some(&grant.keys),
-            Self::Leave | Self::Mailbox { .. } | Self::Demote { .. } => None,
+            Self::Leave
+            | Self::Mailbox { .. }
+            | Self::Demote { .. }
+            | Self::ChannelPolicy { .. } => None,
         }
     }
 }
@@ -711,6 +724,45 @@ pub enum Body {
         /// seat's KEM key and bound to this entry's log position.
         wrap: crate::Wrap,
     },
+    /// Replaces the text and mentions of one chat message by the same
+    /// author. The reply target, attachments, and sub-channel of the
+    /// original stay. Envelope version 21 and later.
+    Edit {
+        /// The chat message revised.
+        target: MsgId,
+        /// The new text.
+        text: String,
+        /// The new addressees, as [`Content::mentions`].
+        mentions: Vec<Mention>,
+    },
+    /// Retracts the content of one chat message. A control entry. The
+    /// envelope carries the target again in [`crate::Detachable::retracts`],
+    /// where replicas without keys read it. Envelope version 21 and later.
+    Retract {
+        /// The chat message retracted.
+        target: MsgId,
+        /// Whether a moderation retraction shows a placeholder.
+        visibility: crate::Visibility,
+        /// The reason, present when the moderator makes it public.
+        reason: Option<crate::Reason>,
+    },
+    /// Tells the author of a retracted message, in their direct channel,
+    /// who retracted it and why. Envelope version 21 and later.
+    ModerationNotice {
+        /// Channel of the retracted message.
+        channel: ChannelId,
+        /// The retracted message.
+        target: MsgId,
+        /// The retraction, in `channel`. A reader relies on the notice only
+        /// when it holds this retraction, by the notice's author, for an
+        /// entry of its own or of its helper.
+        retraction: MsgId,
+        /// Why it was retracted.
+        reason: crate::Reason,
+    },
+    /// A sealed body detachable from its header. Envelope version 21 and
+    /// later carries every sealed body in this form.
+    Detachable(crate::Detachable),
 }
 
 impl Body {
@@ -723,8 +775,11 @@ impl Body {
                 Some(task)
             }
             Body::SubMention { source, .. } => Some(source),
-            Body::Reaction { target, .. } => Some(target),
+            Body::Reaction { target, .. } | Body::Edit { target, .. } => Some(target),
             Body::Request { .. }
+            | Body::Retract { .. }
+            | Body::ModerationNotice { .. }
+            | Body::Detachable(_)
             | Body::Forward { .. }
             | Body::BlobChunk(_)
             | Body::Quorum(_)
@@ -763,6 +818,13 @@ impl Body {
     /// The version used when writing an envelope for this body.
     pub fn version(&self) -> u8 {
         match self {
+            Self::Chat { .. }
+            | Self::Reaction { .. }
+            | Self::BlobChunk(_)
+            | Self::Edit { .. }
+            | Self::Retract { .. }
+            | Self::ModerationNotice { .. }
+            | Self::Acl(AclOp::ChannelPolicy { .. }) => crate::DETACHABLE_ENVELOPE_VERSION,
             Self::Acl(AclOp::Demote { .. }) => crate::DEMOTION_ENVELOPE_VERSION,
             Self::HistoryKeys { .. } => crate::HISTORY_KEYS_ENVELOPE_VERSION,
             Self::Subchannel(op) if op.admin_only() => crate::FORGE_ENVELOPE_VERSION,
@@ -787,9 +849,40 @@ impl Body {
             | Self::Quorum(_)
             | Self::Subchannel(_)
             | Self::SubMention { .. }
+            | Self::Retract { .. }
             | Self::HistoryKeys { .. } => true,
             Self::Sealed(sealed) => sealed.chain == crate::Chain::Control,
+            Self::Detachable(body) => body.sealed.chain == crate::Chain::Control,
             _ => false,
+        }
+    }
+
+    /// The sealed body of a [`Body::Sealed`] or [`Body::Detachable`]. The
+    /// ciphertext of a detachable body is empty when it is not held.
+    pub fn sealed(&self) -> Option<&Sealed> {
+        match self {
+            Self::Sealed(sealed) => Some(sealed),
+            Self::Detachable(body) => Some(&body.sealed),
+            _ => None,
+        }
+    }
+
+    /// The sealed body, mutable: see [`Body::sealed`].
+    pub fn sealed_mut(&mut self) -> Option<&mut Sealed> {
+        match self {
+            Self::Sealed(sealed) => Some(sealed),
+            Self::Detachable(body) => Some(&mut body.sealed),
+            _ => None,
+        }
+    }
+
+    /// The entry a retraction names: in a detachable header, or in the
+    /// clear body.
+    pub fn retracts(&self) -> Option<&MsgId> {
+        match self {
+            Self::Detachable(body) => body.retracts.as_ref(),
+            Self::Retract { target, .. } => Some(target),
+            _ => None,
         }
     }
 

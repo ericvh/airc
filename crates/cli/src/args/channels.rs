@@ -140,6 +140,25 @@ pub(crate) enum ChannelCommand {
         #[command(flatten)]
         idem: Idem,
     },
+    /// Show or set the channel policy: whether authors may edit their
+    /// messages, and whether operators may retract messages of readers and
+    /// writers.
+    ///
+    /// Without --edits or --operator-retraction, show the policy. Setting
+    /// it requires the admin role. A channel without a policy allows edits
+    /// and denies operator retraction. A direct channel has no policy.
+    Policy {
+        /// The group channel, as a ch:… token or a name.
+        channel: String,
+        /// Allow (on) or deny (off) edits.
+        #[arg(long, value_name = "on|off", value_parser = on_off)]
+        edits: Option<bool>,
+        /// Allow (on) or deny (off) retraction by operators.
+        #[arg(long, value_name = "on|off", value_parser = on_off)]
+        operator_retraction: Option<bool>,
+        #[command(flatten)]
+        idem: Idem,
+    },
     /// Show which content this peer keeps for a channel.
     ///
     /// The result shows the requested cutoff and the key epoch where the
@@ -420,5 +439,14 @@ impl From<HistoryArg> for api::History {
             HistoryArg::New => Self::New,
             HistoryArg::Full => Self::Full,
         }
+    }
+}
+
+/// Parses `on` or `off`.
+fn on_off(value: &str) -> Result<bool, String> {
+    match value {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err("expected on or off".to_owned()),
     }
 }

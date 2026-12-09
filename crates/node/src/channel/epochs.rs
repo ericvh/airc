@@ -54,7 +54,11 @@ impl Channel {
         let mut expected: BTreeSet<&PublicKey> = state.members.keys().collect();
         let exact = match op {
             // Checked without state: the creator and every observer.
-            AclOp::Create(..) | AclOp::Leave | AclOp::Mailbox { .. } | AclOp::Demote { .. } => {
+            AclOp::Create(..)
+            | AclOp::Leave
+            | AclOp::Mailbox { .. }
+            | AclOp::Demote { .. }
+            | AclOp::ChannelPolicy { .. } => {
                 return Ok(());
             }
             AclOp::Grant(grant) if expected.contains(&grant.subject) => {
@@ -108,6 +112,7 @@ impl Channel {
                 self.failed.push((wrap.recipient.clone(), id.clone()));
                 continue;
             };
+            self.forget_refs();
             let ring = self.keyring.entry(wrap.recipient.clone()).or_default();
             let fresh = bundle.fresh.filter(|_| keys.fresh).map(|k| (id.clone(), k));
             for (epoch, delivered) in fresh.into_iter().chain(bundle.earlier) {
@@ -227,9 +232,12 @@ impl Channel {
         let mut smallest: BTreeMap<(MsgId, Chain), (usize, MsgId)> = BTreeMap::new();
         let held: BTreeMap<&MsgId, &EpochKeys> = keys.iter().map(|(id, k)| (id, k)).collect();
         for (id, entry) in &self.entries {
-            let (Some(signed), Body::Sealed(sealed)) = (&entry.signed, &entry.envelope.body) else {
+            let (Some(signed), Some(sealed)) = (&entry.signed, entry.envelope.body.sealed()) else {
                 continue;
             };
+            if !entry.envelope.has_body() {
+                continue;
+            }
             if held
                 .get(&sealed.epoch)
                 .is_none_or(|keys| keys.key(sealed.chain).is_none())
@@ -264,9 +272,9 @@ impl Channel {
     fn sealed_entries(&self) -> impl Iterator<Item = (&Envelope, &Sealed)> {
         self.entries
             .values()
-            .filter(|entry| entry.signed.is_some())
+            .filter(|entry| entry.holds_body())
             .filter_map(|entry| match &entry.envelope.body {
-                Body::Sealed(sealed) => Some((&entry.envelope, sealed)),
+                body if let Some(sealed) = body.sealed() => Some((&entry.envelope, sealed)),
                 _ => None,
             })
     }
@@ -293,6 +301,7 @@ impl Channel {
         if added {
             self.dirty.insert(me.clone());
             self.opened.clear();
+            self.forget_refs();
         }
         added
     }

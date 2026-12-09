@@ -1,6 +1,6 @@
 //! Per-replica content retention on signed key-epoch boundaries.
 
-use airc_proto::{Body, Chain, Envelope};
+use airc_proto::{Chain, Envelope};
 
 use super::Channel;
 
@@ -50,7 +50,7 @@ impl Channel {
             entry.signed = None;
             self.summary.take();
             self.unsaved.insert(id.clone());
-            if let Body::Sealed(body) = &mut entry.envelope.body {
+            if let Some(body) = entry.envelope.body.sealed_mut() {
                 body.ciphertext = Vec::new();
             }
             self.opened.remove(&id);
@@ -77,7 +77,7 @@ impl Channel {
     }
 
     pub(crate) fn retains_at(&self, envelope: &Envelope, floor: Option<u64>) -> bool {
-        let (Some(floor), Body::Sealed(body)) = (floor, &envelope.body) else {
+        let (Some(floor), Some(body)) = (floor, envelope.body.sealed()) else {
             return true;
         };
         body.chain == Chain::Control

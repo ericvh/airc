@@ -85,6 +85,28 @@ impl Mailbox {
         }
     }
 
+    /// Whether the mailbox's database or its write-ahead log contains
+    /// `bytes`, read from the files as they are.
+    fn stores(&self, bytes: &[u8]) -> bool {
+        let path = self.state.path().join("journal.db");
+        let mut held = std::fs::read(&path).unwrap_or_default();
+        held.extend(std::fs::read(path.with_extension("db-wal")).unwrap_or_default());
+        held.windows(bytes.len()).any(|window| window == bytes)
+    }
+
+    /// Waits until [`Mailbox::stores`] answers `expected` for `bytes`.
+    fn until_stores(&self, bytes: &[u8], expected: bool) {
+        let deadline = Instant::now() + WAIT;
+        while self.stores(bytes) != expected {
+            assert!(
+                Instant::now() < deadline,
+                "the mailbox database still {} the bytes",
+                if expected { "lacks" } else { "holds" }
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
     fn stop(&mut self) -> String {
         let mut process = self.process.take().unwrap();
         #[cfg(unix)]
@@ -241,5 +263,54 @@ fn retention_uses_the_grant_epoch_and_fetch_does_not_retain_old_content() {
     assert_eq!(bob.chats(&channel), ["current epoch"]);
     assert_eq!(bob.json(&search)["id"], old);
     bob.stop();
+    alice.stop();
+}
+
+#[test]
+fn a_mailbox_discards_the_body_of_a_retracted_message() {
+    let mut alice = Party::new("retract-alice");
+    let mut bob = Party::new("retract-bob");
+    let mut mailbox = Mailbox::new();
+    alice.start();
+    bob.start();
+    let dial = text(&alice.json(&["daemon", "status"]), "addr");
+    let channel = text(&alice.json(&["channel", "create", "moderated"]), "channel");
+    invite_writer(&alice, &bob, &channel);
+    let address = mailbox.start(&channel, &dial);
+    alice.json(&["mailbox", "allow", &channel, &address]);
+    alice.json(&["peer", "add", &address]);
+    let spam = text(&bob.json(&["message", "send", &channel, "buy now"]), "id");
+    alice.until(&["message", "read", &channel, "--after", "0"], |value| {
+        value["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == spam)
+    });
+    bob.stop();
+    // The ciphertext as Bob's stopped daemon journaled it.
+    let id = parse_message(&spam).unwrap();
+    let (_journal, contents) = Journal::open(&Paths::at(&bob.dir)).unwrap();
+    let ciphertext = contents
+        .records
+        .iter()
+        .filter_map(airc_node::Stored::envelope)
+        .filter_map(|signed| airc_proto::Envelope::open(signed, &Registry::default()).ok())
+        .find(|opened| opened.id == id)
+        .and_then(|opened| {
+            opened
+                .envelope
+                .body
+                .sealed()
+                .map(|sealed| sealed.ciphertext.clone())
+        })
+        .unwrap();
+    mailbox.until_stores(&ciphertext, true);
+    alice.json(&["message", "retract", &channel, &spam, "--reason", "spam"]);
+    // The mailbox holds no key: it checks the admin's authority from the
+    // membership, discards the body, and the checkpoint that follows
+    // removes its bytes from the database.
+    mailbox.until_stores(&ciphertext, false);
+    mailbox.stop();
     alice.stop();
 }

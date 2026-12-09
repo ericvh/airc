@@ -75,8 +75,12 @@ suite. Each recipient gets an encapsulation in its wrap. Keep the wrap bound
 to the channel, author, log position and recipient, and use the resulting
 secret to protect the existing control and content epoch-key bundle. Use
 X-Wing's specified combiner and encodings, as in CFRG revision `-04`,
-implemented by RustCrypto X-Wing 0.1.1. Decapsulation refuses a
-non-contributory X25519 result. ChaCha20-Poly1305 continues to seal channel
+implemented by RustCrypto X-Wing 0.1.1. A later revision that changes the
+combiner or the encodings is a different KEM and gets a new suite ID.
+Decapsulation refuses a non-contributory X25519 result, so all
+implementations agree on which wraps open; an honest sender never produces
+one. Parsing an encapsulation key applies the FIPS 203 modulus check to its
+ML-KEM part. ChaCha20-Poly1305 continues to seal channel
 bodies with symmetric epoch keys. A recipient's long-lived decapsulation key
 can still open recorded wraps addressed to that key. [CFRG draft and vectors](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-concrete-hybrid-kems-04#section-4.2) · [Epoch keys](../crypto.md#keys)
 
@@ -92,7 +96,16 @@ and component encodings to AiRC's existing domain-framed canonical signing
 input with an empty RFC application context. Pure ML-DSA takes the RFC
 algorithm label as its context. The suite stores a 32-byte ML-DSA seed
 and a 48-byte P-384 scalar internally. The RFC's external format encodes the
-P-384 private key in DER. Verification requires both component signatures. Use the composite for envelopes and ACL
+P-384 private key in DER. Verification requires both component signatures.
+The signer emits low-S ECDSA signatures. Verification accepts either `s` or
+`n − s`, as RFC 10073 does, so other implementations' signatures verify. A
+second encoding of a signature changes no ID, because envelope, owner record,
+and migration IDs hash the signing input, and a fork proof needs two
+different IDs; stored bytes of one envelope can still differ between
+replicas. Both components sign deterministically (RFC 6979 for ECDSA).
+FIPS 204 recommends hedged ML-DSA against fault and side-channel attacks; a
+hedged signer needs entropy in the suite interface and no new suite ID,
+since verification is the same. Use the composite for envelopes and ACL
 operations, including the genesis, admissions, removals, and seat rotation.
 Require it on the delegations and rotation consents that authorize those
 writes. The successor's roster and admissions bind members and
@@ -117,26 +130,6 @@ unsupported successor suite over a working peer connection. A peer that cannot
 complete the required QUIC handshake gets a transport diagnostic instead.
 [Pinned suites](0012-pinned-suites-and-seat-rotation.md) · [Certified cutover](../identity-recovery.md#certified-channel-cutover) · [Upgrade policy](0017-versioned-upgrades.md)
 
-## Review
-
-Reviewed on 2026-12-09 before suite assignment and before implementing peer
-authentication. Each finding states the decision taken.
-
-| Area | Finding | Decision |
-|---|---|---|
-| X-Wing revision | The implementation matches all ten CFRG `-04` vectors and CIRCL 1.6.3, including a fixture with distinct randomness for the two components. A later revision that changes the combiner or encodings would be a different KEM | Suite `0x0003` is X-Wing as in `-04`. A changed construction gets a new suite ID |
-| Non-contributory X25519 | X-Wing 0.1.1's `DecapsulationKey` accepts an all-zero X25519 shared secret; CFRG has not yet fixed one behaviour. Implementations that differ would disagree on which wraps open | Suite `0x0003` decapsulates with `DecapsulationKeyRejectNonContrib`. An honest sender never produces such a ciphertext |
-| KEM key checks | Parsing an encapsulation key applies the FIPS 203 modulus check to the ML-KEM part. Any 32 bytes are an X25519 public key | No change |
-| Key material | KEM and signature secrets are seeds held in zeroizing buffers. The ML-DSA signing key and the P-384 key zeroize on drop. Encapsulation randomness comes from the caller's entropy into a zeroizing buffer; shared secrets are zeroized | No change |
-| Equivalent ECDSA signatures | P-384 ECDSA accepts both `s` and `n − s`, and `p384` does not normalize, so anyone can produce a second valid encoding of a signature. Envelope, owner record, and migration IDs hash the signing input, not the signature, and a fork proof needs two different IDs, so a second encoding changes no ID and proves no fork. Stored bytes of one envelope can differ between replicas | Suite `0x0003` signs with low `s`. Verification follows RFC 10073 and accepts both, so the RFC vector and other implementations verify |
-| Deterministic signing | ML-DSA signs deterministically and ECDSA uses RFC 6979. FIPS 204 recommends the hedged variant against fault and side-channel attacks; the suite interface takes no entropy when signing | Accepted for `0x0003`. A hedged variant needs an interface change and no new suite, since verification is the same |
-| Peer authentication format | The proof binds the exporter, both endpoint keys, and the role; reflection, replay into another session, and endpoint substitution fail its checks. Earlier builds are recognised by ALPN | As specified under Peer authentication |
-| Peer authentication admission | In required mode no datagram reaches the node before both proofs verify | As specified under Peer authentication |
-| Peer authentication rotation | A key signed by its predecessor would let a stolen key name its successor | Rotation needs a new pin out of band |
-
-The review was done by the project. No external cryptographic review has
-taken place; it remains advisable before the suite is relied on.
-
 ## Consequences
 
 Hybrid QUIC protects newly negotiated sessions against passive collection
@@ -147,6 +140,8 @@ and copies already collected by another party.
 The new suite protects the epochs of the successor channel. It retains AiRC's
 epoch-based key access and forward-secrecy limits. Hybrid key shares, wraps,
 and signatures increase handshake, replication, and storage costs.
+No external cryptographic review of the suite or of peer authentication has
+taken place; one is advisable before the suite is relied on.
 [Cryptographic limits](../crypto.md#limits)
 
 ## Verification

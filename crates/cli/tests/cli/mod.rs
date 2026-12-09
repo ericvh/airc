@@ -18,6 +18,7 @@ mod post_quantum;
 mod profile;
 mod quorum;
 mod recovery;
+mod revisions;
 mod rotation;
 mod runtime;
 mod versions;

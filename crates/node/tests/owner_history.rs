@@ -2466,10 +2466,30 @@ fn a_history_archive_gives_a_new_key_the_source_keys_it_can_check() {
     let refused = fresh.history_import(&forged).unwrap();
     assert_eq!(refused.installed, 0);
     assert!(texts(&mut fresh, &fresh_key, &source).is_empty());
+    // The epoch of the only content entry: without its key that entry
+    // stays unreadable, and the epoch is reported missing.
+    let content_epoch = archive
+        .envelopes()
+        .iter()
+        .filter_map(|signed| airc_proto::Envelope::open(signed, &registry).ok())
+        .find_map(|opened| {
+            opened
+                .envelope
+                .body
+                .sealed()
+                .filter(|sealed| sealed.chain == airc_proto::Chain::Content)
+                .map(|sealed| sealed.epoch.clone())
+        })
+        .unwrap();
+    let without: Vec<_> = keys
+        .iter()
+        .filter(|(epoch, _)| *epoch != content_epoch)
+        .cloned()
+        .collect();
     let partial = HistoryArchive::seal(
         source.clone(),
         &next_kem,
-        &keys[1..],
+        &without,
         archive.envelopes().to_vec(),
         &registry,
         &mut entropy,
@@ -2481,5 +2501,5 @@ fn a_history_archive_gives_a_new_key_the_source_keys_it_can_check() {
     settle(&mut [&mut served.holder, &mut fresh], 5);
     assert!(fresh.succession(&source).is_some());
     let missing = fresh.missing_history(&fresh_key, &source).unwrap();
-    assert_eq!(missing, vec![keys[0].0.clone()]);
+    assert_eq!(missing, vec![content_epoch]);
 }

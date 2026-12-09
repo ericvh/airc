@@ -280,3 +280,15 @@ pub struct Subchannel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forge: Option<Forge>,
 }
+
+/// The channel policy of a group channel.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ChannelPolicy {
+    /// Channel token.
+    pub channel: String,
+    /// Whether authors may edit their chat messages.
+    pub edits: bool,
+    /// Whether operators may retract the messages of readers, writers, and
+    /// their helpers.
+    pub operator_retraction: bool,
+}

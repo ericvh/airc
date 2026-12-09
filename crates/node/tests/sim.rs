@@ -40,6 +40,8 @@ mod migration;
 mod quorum;
 #[path = "sim/restart.rs"]
 mod restart;
+#[path = "sim/revisions.rs"]
+mod revisions;
 #[path = "sim/rotation.rs"]
 mod rotation;
 #[path = "sim/social.rs"]

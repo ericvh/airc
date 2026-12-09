@@ -168,6 +168,43 @@ impl Node {
         Ok(readable.then_some((sub, position)))
     }
 
+    /// The entries that edits and retractions at positions after `after`
+    /// and through `through` of a stream of `me` revise, as a read returns
+    /// them now: an edited message with its effective revision, a retracted
+    /// one as its placeholder. A reader that read the messages before uses
+    /// them to update what it holds. A target a read skips, such as one of
+    /// a hidden retraction, is left out.
+    pub fn revised_in(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+        after: u64,
+        through: u64,
+    ) -> crate::Result<Vec<Item>> {
+        if let Some(sub) = sub {
+            self.subchannel(me, channel, sub)?;
+        }
+        let (reader, replica, registry) = self.reading(me, channel)?;
+        Ok(replica
+            .revised_targets(reader, sub, after, through, registry)
+            .into_iter()
+            .map(|entry| Self::read_item(replica, &reader, registry, entry))
+            .collect())
+    }
+
+    /// The number of positions in a stream of `me`: the position of the
+    /// latest entry it can read, including entries a read skips.
+    pub fn stream_len(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        sub: Option<&MsgId>,
+    ) -> crate::Result<u64> {
+        let (reader, replica, _) = self.reading(me, channel)?;
+        Ok(replica.stream_len(reader.identity, sub))
+    }
+
     pub(super) fn read_stream(
         &mut self,
         me: &PublicKey,
@@ -195,6 +232,7 @@ impl Node {
         (position, id, body, hops): (u64, MsgId, Body, u8),
     ) -> Item {
         let watched = replica.thread_addresses(reader, &id, &body, registry);
+        let revision = replica.revision(reader.identity, &id, registry);
         let entry = replica.entry(&id).expect("read returns held entries");
         let envelope = entry.envelope.clone();
         let arrived_ms = entry.arrived_ms;
@@ -209,6 +247,7 @@ impl Node {
             envelope,
             arrived_ms,
             body,
+            revision,
         }
     }
 

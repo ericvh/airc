@@ -5,8 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::PublicKey;
 use airc_proto::{
-    AuthorLog, Body, Chain, Envelope, HistoryAccess, LogWindow, MsgId, Signed, Summary,
-    TransportKind,
+    AuthorLog, Chain, Envelope, HistoryAccess, LogWindow, MsgId, Signed, Summary, TransportKind,
 };
 
 use super::{Channel, is_acl};
@@ -78,7 +77,9 @@ impl Channel {
             return is_acl(&entry.envelope) && current.cutoffs.contains_key(identity);
         };
         match &entry.envelope.body {
-            Body::Sealed(sealed) if sealed.chain == Chain::Content => {
+            body if let Some(sealed) = body.sealed()
+                && sealed.chain == Chain::Content =>
+            {
                 member.history == HistoryAccess::Full
                     || self
                         .epochs
@@ -204,7 +205,11 @@ impl Channel {
     fn held_logs(&self) -> Summary {
         let mut have: Vec<AuthorLog> = Vec::new();
         for ((author, seq), id) in &self.slots {
-            if self.entries[id].signed.is_none()
+            let entry = &self.entries[id];
+            // A header held without its body is reported once its body is
+            // not wanted: when a retraction removed it.
+            if entry.signed.is_none()
+                || (!entry.envelope.has_body() && !self.retractions.contains_key(id))
                 || self.forks.get(author).is_some_and(|f| *seq >= f.seq)
             {
                 continue;
@@ -327,7 +332,9 @@ impl Channel {
         self.is_closed()
             && !self.outside_boundary(&envelope.author, envelope.seq)
             && match &envelope.body {
-                Body::Sealed(sealed) if sealed.chain == Chain::Content => {
+                body if let Some(sealed) = body.sealed()
+                    && sealed.chain == Chain::Content =>
+                {
                     content.contains(&sealed.epoch)
                 }
                 _ => true,
@@ -638,7 +645,7 @@ mod tests {
                 author.clone(),
                 seq,
                 seq.checked_sub(1).map(digest),
-                Body::KeyRequest { delivery: None },
+                airc_proto::Body::KeyRequest { delivery: None },
             );
             envelope.auth.push(digest(0));
             let signed = envelope.seal(secret, &registry).unwrap();
@@ -730,7 +737,7 @@ mod tests {
                 author.clone(),
                 seq,
                 seq.checked_sub(1).map(digest),
-                Body::KeyRequest { delivery: None },
+                airc_proto::Body::KeyRequest { delivery: None },
             );
             envelope.auth.push(digest(0));
             let signed = envelope.seal(&secret, &registry).unwrap();

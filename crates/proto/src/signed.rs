@@ -18,6 +18,12 @@ pub trait Signable: Serialize + DeserializeOwned {
     /// Key that must have produced the signature.
     fn signer(&self) -> &PublicKey;
 
+    /// The encoding the signature and the ID cover, when it differs from
+    /// the payload: for an envelope with a detachable body, its header.
+    fn signed_payload(&self) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+
     /// Structural checks that need no state. Run on both seal and open.
     fn validate(&self, registry: &Registry) -> Result<()>;
 }
@@ -100,7 +106,8 @@ impl<T: Signable> Signed<T> {
         let suite = registry.get(value.signer().suite)?;
         let payload = encode(value)?;
         check_max("payload", T::MAX_PAYLOAD_BYTES, payload.len())?;
-        let input = signing_input(T::DOMAIN, &payload);
+        let header = value.signed_payload()?;
+        let input = signing_input(T::DOMAIN, header.as_deref().unwrap_or(&payload));
         let signature = suite
             .sign_as(secret, value.signer(), &input)?
             .ok_or(Error::SignerMismatch)?;
@@ -114,11 +121,14 @@ impl<T: Signable> Signed<T> {
     pub fn peek(&self, registry: &Registry) -> Result<Peeked<'_, T>> {
         check_max("payload", T::MAX_PAYLOAD_BYTES, self.payload.len())?;
         let value: T = decode_strict(&self.payload)?;
-        let id = domain_hash(registry, value.signer().suite, T::DOMAIN, &self.payload)?;
+        let header = value.signed_payload()?;
+        let signed = header.as_deref().unwrap_or(&self.payload);
+        let id = domain_hash(registry, value.signer().suite, T::DOMAIN, signed)?;
         Ok(Peeked {
             signed: self,
             value,
             id,
+            header,
         })
     }
 
@@ -134,6 +144,8 @@ pub struct Peeked<'a, T> {
     signed: &'a Signed<T>,
     value: T,
     id: Digest,
+    /// What the signature covers, when it is not the payload.
+    header: Option<Vec<u8>>,
 }
 
 impl<T: Signable> Peeked<'_, T> {
@@ -151,7 +163,10 @@ impl<T: Signable> Peeked<'_, T> {
     /// [`Signed::open`] returns, without decoding and hashing again.
     pub fn open(self, registry: &Registry) -> Result<Opened<T>> {
         let suite = registry.get(self.value.signer().suite)?;
-        let input = signing_input(T::DOMAIN, &self.signed.payload);
+        let input = signing_input(
+            T::DOMAIN,
+            self.header.as_deref().unwrap_or(&self.signed.payload),
+        );
         suite.verify(self.value.signer(), &input, &self.signed.signature)?;
         self.value.validate(registry)?;
         Ok(Opened {

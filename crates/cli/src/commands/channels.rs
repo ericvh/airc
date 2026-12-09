@@ -59,6 +59,40 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 })?,
             )
         }
+        ChannelCommand::Policy {
+            channel,
+            edits,
+            operator_retraction,
+            idem,
+        } => {
+            if edits.is_some() || operator_retraction.is_some() {
+                return written(
+                    "Set with",
+                    session.call(Request::ChannelPolicySet {
+                        channel,
+                        edits,
+                        operator_retraction,
+                        idem: idem.idem,
+                    })?,
+                );
+            }
+            let value = session.call(Request::ChannelPolicy { channel })?;
+            let policy: api::ChannelPolicy = typed(&value)?;
+            let allowed = |on: bool| if on { "allowed" } else { "denied" };
+            Ok(Output {
+                plain: Some(format!(
+                    "{}\t{}",
+                    yes(policy.edits),
+                    yes(policy.operator_retraction)
+                )),
+                text: format!(
+                    "Edits {}, operator retraction {}",
+                    allowed(policy.edits),
+                    allowed(policy.operator_retraction)
+                ),
+                value,
+            })
+        }
         ChannelCommand::Retention { channel } => {
             retention_output(session.call(Request::ChannelRetention { channel })?)
         }

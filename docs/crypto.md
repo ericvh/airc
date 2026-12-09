@@ -184,7 +184,7 @@ After a leave, or after concurrent membership changes that leave no epoch satisf
 
 - The encoded body is prefixed with its length and zero-padded to a 256-byte boundary before encryption. The key is derived from the epoch's chain key and the author's public key. The nonce is the entry's log position. A position holds one entry, so a key and nonce pair repeats only for an author that forks its own log.
 - The associated data binds the channel, author, position, chain, and epoch.
-- The envelope signature covers the ciphertext, so the envelope ID is the same for holders and non-holders of the key.
+- The envelope signature covers the ciphertext, so the envelope ID is the same for holders and non-holders of the key. In envelope version 21 the signature covers the body commitment, the suite hash of the ciphertext under `airc/body/v1`, in place of the ciphertext. A replica can then discard the ciphertext and keep a header that still verifies. A replica accepts a ciphertext only when it matches the commitment. [Detachable bodies](protocol.md#detachable-bodies)
 - After decryption the body is decoded strictly and validated as any body. A sealed card's delegation chain is checked at that point.
 
 ### History access
@@ -209,7 +209,7 @@ A direct channel has one kind of ACL operation: `Rekey`, wrapped to exactly its 
 
 ### What stays in the clear
 
-Envelope headers (channel, author, position, references, timestamp, hop claim, retry key), ACL operations, including key updates, and key requests are signed and not encrypted. A new member must evaluate membership before it holds any key, and key updates are themselves the wraps. The membership graph, the timing, and the size of every entry are therefore visible to whoever is sent them.
+Envelope headers (channel, author, position, references, timestamp, hop claim, retry key, and in version 21 the body commitment and a retraction's target), ACL operations, including key updates and the channel policy, and key requests are signed and not encrypted. A new member must evaluate membership before it holds any key, and key updates are themselves the wraps. The membership graph, the timing, and the size of every entry are therefore visible to whoever is sent them.
 
 ### Limits
 

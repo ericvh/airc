@@ -19,6 +19,7 @@ mod migration;
 mod quorum;
 mod replication;
 mod retention;
+mod revisions;
 mod social;
 mod views;
 
@@ -28,6 +29,7 @@ pub(crate) use checkpoint::{decode_row, row_key, version_3};
 pub(crate) use migration::SourceSeat;
 pub(crate) use replication::MailboxAccess;
 pub use retention::Retention;
+pub use revisions::{Edited, Retraction, RetractionKind, Revision, RevisionText};
 pub(crate) use views::{ReadOrder, Reader};
 
 use crate::acl::{AclGraph, Member, is_cut};
@@ -76,6 +78,14 @@ pub(crate) struct Entry {
     pub signed: Option<Signed<Envelope>>,
     pub envelope: Envelope,
     pub arrived_ms: Option<u64>,
+}
+
+impl Entry {
+    /// Whether the entry is held with its signature and its body: not
+    /// pruned, retracted, or received as a header alone.
+    pub fn holds_body(&self) -> bool {
+        self.signed.is_some() && self.envelope.has_body()
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -166,6 +176,16 @@ pub(crate) struct Channel {
     /// node's applied cutovers, which the checkpoint keeps.
     #[serde(skip)]
     boundary: Option<BTreeMap<PublicKey, u64>>,
+    /// Retractions held, by the entry each names. Rebuilt from the entries.
+    #[serde(skip)]
+    retractions: BTreeMap<MsgId, BTreeSet<MsgId>>,
+    /// Content entries a local identity opened that refer to others. `None`
+    /// until first needed after a restart or after keys arrived.
+    #[serde(skip)]
+    refs: Option<revisions::Refs>,
+    /// Whether keys arrived since the held retractions were last checked.
+    #[serde(skip)]
+    recheck_retractions: bool,
     /// The summary of held logs, rebuilt after any change of the held
     /// slots, their signatures, or forks. Every sync with every peer starts
     /// from it.
@@ -217,6 +237,9 @@ impl Channel {
             failed: Vec::new(),
             watches: BTreeMap::new(),
             boundary: None,
+            retractions: BTreeMap::new(),
+            refs: None,
+            recheck_retractions: false,
             summary: std::cell::OnceCell::new(),
         }
     }

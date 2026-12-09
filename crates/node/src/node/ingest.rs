@@ -127,14 +127,17 @@ impl Node {
         }
     }
 
-    /// Whether a replica holds the entry `peeked` names, with a signature.
-    /// The ID covers the domain and the whole payload, so an equal ID is
+    /// Whether a replica holds the entry `peeked` names, with a signature,
+    /// and with its body unless `peeked` carries none either. The ID
+    /// covers the domain and the whole signed header, so an equal ID is
     /// the same entry, which was verified when it was stored.
     fn holds_signed(&self, peeked: &Peeked<'_, Envelope>) -> bool {
         self.channels
             .get(&peeked.value().channel)
             .and_then(|replica| replica.entry(&MsgId(peeked.id().clone())))
-            .is_some_and(|entry| entry.signed.is_some())
+            .is_some_and(|entry| {
+                entry.signed.is_some() && (entry.envelope.has_body() || !peeked.value().has_body())
+            })
     }
 
     fn prepare_replay(&mut self, envelope: &Envelope) {

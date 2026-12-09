@@ -18,6 +18,7 @@ const PREVIOUS_SKILL_DIGESTS: &[&str] = &[
     "0001:88705fd9ea32a3346725562fd6b4ece3418d98bc908562b58e225a3890b8c53c",
     "0001:453cf5962affa863432ba6a1bd4905934f632df1a3e16e9f2ea118e779e3002d",
     "0001:7564cbf86219c516d40c263acb00be779a52cb0411eb16cdf5d850c01c92fcb6",
+    "0001:33aae69d4fe5b59fd46fbb68d412ad307e5a21a2ff887d53654cc357257484e3",
 ];
 const STATE_BINDING: &str = concat!(
     "\n## State directory selected by the installer\n\n",

@@ -8,7 +8,11 @@ use crate::{
 };
 
 /// Latest envelope version written by this build.
-pub const PROTOCOL_VERSION: u8 = 20;
+pub const PROTOCOL_VERSION: u8 = 21;
+
+/// First envelope version whose sealed bodies are detachable, with edits,
+/// retractions, moderation notices, and channel policies.
+pub const DETACHABLE_ENVELOPE_VERSION: u8 = 21;
 
 /// Envelope version reserved for forge settings of a channel or sub-channel.
 pub const FORGE_ENVELOPE_VERSION: u8 = 20;
@@ -104,6 +108,12 @@ impl Signable for Envelope {
         &self.author
     }
 
+    fn signed_payload(&self) -> Result<Option<Vec<u8>>> {
+        self.header()
+            .map(|header| crate::encode(&header))
+            .transpose()
+    }
+
     fn validate(&self, registry: &Registry) -> Result<()> {
         if !Self::supports_version(self.version) {
             return Err(Error::Invalid("unsupported envelope version"));
@@ -131,11 +141,21 @@ impl Signable for Envelope {
         }
         // An unsealed body is checked here; a sealed one by `opened` once
         // it is decrypted.
-        if !matches!(self.body, Body::Sealed(_)) {
+        if self.body.sealed().is_none() {
             self.opened(&self.body)?;
         }
+        let detachable = self.version >= DETACHABLE_ENVELOPE_VERSION;
         match &self.body {
             Body::Acl(_) => {}
+            Body::Detachable(_) if detachable => {}
+            Body::Detachable(_) => {
+                return Err(Error::Invalid("detachable body before version 21"));
+            }
+            Body::Sealed(_) if detachable => {
+                return Err(Error::Invalid(
+                    "a sealed body of version 21 and later is detachable",
+                ));
+            }
             Body::Sealed(body) => {
                 check_max(
                     "sealed body",
@@ -203,7 +223,38 @@ impl Envelope {
                 | DEMOTION_ENVELOPE_VERSION
                 | HISTORY_KEYS_ENVELOPE_VERSION
                 | FORGE_ENVELOPE_VERSION
+                | DETACHABLE_ENVELOPE_VERSION
         )
+    }
+
+    /// The signed header of an envelope that holds a detachable body: the
+    /// same envelope with the ciphertext left out. `None` for any other
+    /// envelope, which is signed as it is.
+    pub fn header(&self) -> Option<Self> {
+        match &self.body {
+            Body::Detachable(body) if body.has_body() => Some(Self {
+                body: Body::Detachable(body.header()),
+                ..self.clone()
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether the envelope carries its body: false only for a detachable
+    /// body whose ciphertext is not held.
+    pub fn has_body(&self) -> bool {
+        !matches!(&self.body, Body::Detachable(body) if !body.has_body())
+    }
+
+    /// The signed header of `signed`, without its detachable ciphertext:
+    /// the same signature over the same signing input, and the same ID.
+    /// An envelope without a detachable ciphertext is returned as it is.
+    pub fn detach(signed: &Signed<Self>) -> Result<Signed<Self>> {
+        let envelope: Self = crate::decode_strict(signed.payload())?;
+        Ok(match envelope.header() {
+            Some(header) => Signed::from_parts(crate::encode(&header)?, signed.signature().clone()),
+            None => signed.clone(),
+        })
     }
 
     /// Reads a newer version from the first byte of the canonical payload.
@@ -244,12 +295,34 @@ impl Envelope {
     /// Checks whether this version can contain the body or its decryption.
     pub fn opened(&self, body: &Body) -> Result<()> {
         let forge = matches!(body, Body::Subchannel(op) if op.admin_only());
+        let revision = matches!(
+            body,
+            Body::Edit { .. }
+                | Body::Retract { .. }
+                | Body::ModerationNotice { .. }
+                | Body::Acl(AclOp::ChannelPolicy { .. })
+        );
+        if let Body::Detachable(header) = &self.body
+            && header.retracts.as_ref() != body.retracts()
+        {
+            return Err(Error::Invalid(
+                "retraction target differs from the envelope's",
+            ));
+        }
         let legal = match self.version {
+            DETACHABLE_ENVELOPE_VERSION => {
+                revision
+                    || matches!(
+                        body,
+                        Body::Chat { .. } | Body::Reaction { .. } | Body::BlobChunk(_)
+                    )
+            }
             FORGE_ENVELOPE_VERSION => forge,
             HISTORY_KEYS_ENVELOPE_VERSION => matches!(body, Body::HistoryKeys { .. }),
             DEMOTION_ENVELOPE_VERSION => matches!(body, Body::Acl(AclOp::Demote { .. })),
             OPERATOR_ENVELOPE_VERSION => {
                 !forge
+                    && !revision
                     && !matches!(
                         body,
                         Body::Acl(AclOp::Demote { .. }) | Body::HistoryKeys { .. }
@@ -257,6 +330,7 @@ impl Envelope {
             }
             FORWARD_VERSION => matches!(body, Body::Forward { .. }),
             LEGACY_ENVELOPE_VERSION => match body {
+                _ if revision => false,
                 Body::Forward { .. }
                 | Body::Acl(AclOp::Demote { .. })
                 | Body::HistoryKeys { .. } => false,
@@ -316,7 +390,9 @@ impl Envelope {
 
     /// Whether this envelope carries an encrypted control entry.
     pub fn is_sealed_control(&self) -> bool {
-        matches!(&self.body, Body::Sealed(sealed) if sealed.chain == Chain::Control)
+        self.body
+            .sealed()
+            .is_some_and(|sealed| sealed.chain == Chain::Control)
     }
 
     /// Whether the envelope is addressed to `identity`, whose owner key is

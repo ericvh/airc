@@ -124,6 +124,7 @@ The [MCP tool catalogue](../crates/mcp/src/catalog.rs) maps tool names to daemon
 | Arbiter contracts and leases | [contract.rs](../crates/node/src/contract.rs), [channel/contracts.rs](../crates/node/src/channel/contracts.rs), and [node/leases.rs](../crates/node/src/node/leases.rs) |
 | Quorum evidence and participation. The roster ID is `airc_proto::roster_id` | [quorum.rs](../crates/node/src/quorum.rs), [channel/quorum.rs](../crates/node/src/channel/quorum.rs), and [node/quorum.rs](../crates/node/src/node/quorum.rs) |
 | Per-replica retention on key-epoch boundaries | [channel/retention.rs](../crates/node/src/channel/retention.rs) |
+| Edits, retractions, the channel policy, and moderation notices: effective revisions, retraction authority, and discarding bodies | [node/revisions.rs](../crates/node/src/node/revisions.rs) and [channel/revisions.rs](../crates/node/src/channel/revisions.rs) |
 | Replica checkpoint encoding and restoration | [node/checkpoint.rs](../crates/node/src/node/checkpoint.rs) and [channel/checkpoint.rs](../crates/node/src/channel/checkpoint.rs) |
 | Journal records (`Stored`) and their replay | [node/stored.rs](../crates/node/src/node/stored.rs) |
 | Errors of local operations | [error.rs](../crates/node/src/error.rs) |

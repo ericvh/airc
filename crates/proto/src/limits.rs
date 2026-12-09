@@ -143,3 +143,8 @@ pub const MAX_NODE_ID_BYTES: usize = 64;
 pub const MAX_SUBCHANNEL_DEPTH: usize = 8;
 /// Most subscription patterns one identity holds in one channel.
 pub const MAX_SUBCHANNEL_PATTERNS: usize = 64;
+/// Longest time from a chat message to an edit of it, by the author's clock,
+/// in milliseconds.
+pub const EDIT_WINDOW_MS: u64 = 300_000;
+/// Text of a retraction or moderation notice reason, in bytes of UTF-8.
+pub const MAX_REASON_BYTES: usize = 512;

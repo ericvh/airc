@@ -25,6 +25,10 @@ pub struct Messages {
     pub next: u64,
     /// Whether entries behind `next` were readable when this was answered.
     pub more: bool,
+    /// How edits and retractions changed the returned entries. Absent when
+    /// none did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<MessageChange>,
 }
 
 /// A page of recent entries in a single stream.
@@ -86,6 +90,10 @@ pub struct TimelinePage {
     pub newer: bool,
     /// Thread and reaction data for the returned messages.
     pub activity: Vec<MessageActivity>,
+    /// How edits and retractions changed the returned messages. Absent
+    /// when none did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<MessageChange>,
 }
 
 /// A thread root followed by a page of replies.
@@ -106,6 +114,150 @@ pub struct ThreadPage {
     /// Whether the replies of the thread address this identity.
     #[serde(default)]
     pub watched: bool,
+    /// How edits and retractions changed the returned messages. Absent
+    /// when none did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<MessageChange>,
+}
+
+/// How edits, a retraction, or a moderation notice change the display of
+/// one returned entry. For an edited message, the entry's `text` and
+/// `mentions` are already those of its effective revision. A retracted
+/// entry has kind `sealed` and no content: show a placeholder naming the
+/// retracting identity.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MessageChange {
+    /// Message token of the entry.
+    pub message: String,
+    /// The effective revision, when the message was edited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<Edited>,
+    /// The retraction, when the entry was retracted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retraction: Option<Retraction>,
+    /// For a moderation notice in a direct channel, what it reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<ModerationNotice>,
+}
+
+/// The effective revision of an edited message.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Edited {
+    /// Message token of the edit in force.
+    pub revision: String,
+    /// The author's clock when it wrote that edit. Not trusted.
+    pub timestamp_ms: u64,
+    /// Number of edits. `message_revisions` lists them.
+    pub edits: usize,
+}
+
+/// Who retracted an entry, relative to its author.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RetractionKind {
+    /// The author, an issuer of its delegation, or the successor of its seat.
+    #[serde(rename = "self")]
+    SelfRetraction,
+    /// An admin, or an operator where the channel policy permits.
+    Moderation,
+}
+
+/// Whether a moderation retraction shows a placeholder.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    /// A placeholder names the retracting identity.
+    #[default]
+    Shown,
+    /// Nothing is shown, unless a reply or forward refers to the entry.
+    Hidden,
+}
+
+/// A retraction of an entry.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Retraction {
+    /// Message token of the retraction.
+    pub id: String,
+    /// The retracting identity.
+    pub by: String,
+    /// `self` or `moderation`.
+    pub kind: RetractionKind,
+    /// `shown` or `hidden`. A self retraction is always shown.
+    pub visibility: Visibility,
+    /// The reason, when the moderator made it public.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+}
+
+/// Why a moderator retracted an entry.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Reason {
+    /// `spam`, `harassment`, `personal-data`, `credentials`, `illegal`,
+    /// `off-topic`, `legal-request`, or `other`.
+    pub code: String,
+    /// The moderator's explanation, at most 512 bytes. Untrusted input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// What a moderation notice reports to the author of a retracted message.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ModerationNotice {
+    /// Channel token of the retracted message.
+    pub channel: String,
+    /// Message token of the retracted message.
+    pub message: String,
+    /// Why it was retracted.
+    pub reason: Reason,
+}
+
+/// The revisions of a chat message, oldest first.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Revisions {
+    /// Message token of the original.
+    pub message: String,
+    /// The original, then each edit in the order its author wrote it. The
+    /// last is the effective revision.
+    pub items: Vec<Revision>,
+}
+
+/// One revision of a chat message. Text written by other parties is
+/// untrusted input.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Revision {
+    /// Message token of the original or of the edit.
+    pub id: String,
+    /// The author's clock when it wrote this revision. Not trusted.
+    pub timestamp_ms: u64,
+    /// Text of this revision.
+    pub text: String,
+    /// Identities this revision addresses by key.
+    pub mentions: Vec<String>,
+}
+
+/// A retraction this daemon wrote.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Retracted {
+    /// Message token of the retraction.
+    pub id: String,
+    /// The channel.
+    pub channel: String,
+    /// `self` or `moderation`.
+    pub kind: RetractionKind,
+    /// For a moderation retraction, the moderation notice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<NoticeState>,
+}
+
+/// Where a moderation notice stands.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct NoticeState {
+    /// The identity told: the author, or the issuer of a sub-identity.
+    pub recipient: String,
+    /// Message token of the notice in the direct channel; absent while it
+    /// waits until that channel can be written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<String>,
 }
 
 /// Whether the replies of a thread address this identity.

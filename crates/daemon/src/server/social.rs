@@ -77,6 +77,7 @@ impl Shared {
             },
             newer,
             activity,
+            changes: super::presentation::changes_out(node, &self.me, &items),
         })
     }
 
@@ -117,6 +118,11 @@ impl Shared {
                 .thread_watch(&self.me, channel, target)
                 .map_err(super::node_error)?
                 .is_some_and(|watch| watch.watched),
+            changes: super::presentation::changes_out(
+                node,
+                &self.me,
+                std::iter::once(&thread.root).chain(&thread.replies),
+            ),
         })
     }
 

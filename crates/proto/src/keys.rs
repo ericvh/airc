@@ -7,11 +7,12 @@
 use core::fmt;
 
 use airc_crypto::{
-    Entropy, KemCiphertext, KemPublicKey, KemSecretKey, PublicKey, Registry, SuiteId, SymmetricKey,
+    Digest, Entropy, KemCiphertext, KemPublicKey, KemSecretKey, PublicKey, Registry, SuiteId,
+    SymmetricKey,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::encoding::{check_max, decode_strict, encode};
+use crate::encoding::{check_max, decode_strict, domain_hash, encode};
 use crate::{Body, ChannelId, Error, MsgId, Result, limits};
 
 const WRAP_CONTEXT: &str = "airc key wrap v1";
@@ -235,7 +236,7 @@ impl Sealed {
     fn check_class(chain: Chain, body: &Body) -> Result<()> {
         if matches!(
             body,
-            Body::Acl(_) | Body::KeyRequest { .. } | Body::Sealed(_)
+            Body::Acl(_) | Body::KeyRequest { .. } | Body::Sealed(_) | Body::Detachable(_)
         ) {
             return Err(Error::Invalid("body kind cannot be sealed"));
         }
@@ -311,5 +312,101 @@ impl Sealed {
         Self::check_class(self.chain, &body)?;
         body.validate(slot.channel, slot.author, slot.seq, registry)?;
         Ok(body)
+    }
+}
+
+/// A sealed body of envelope version 21 and later, detachable from its
+/// signed header.
+///
+/// The envelope signs [`Detachable::header`]: the chain, the epoch, the
+/// commitment, and the retraction target, with an empty ciphertext. The
+/// ciphertext travels beside them. A header without its ciphertext still
+/// verifies, keeps its log position, and forms fork proofs. A ciphertext
+/// is accepted when its commitment matches.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Detachable {
+    /// The sealed body. Its ciphertext is empty when the body is not held.
+    pub sealed: Sealed,
+    /// Body commitment: the suite hash of the ciphertext under
+    /// [`Detachable::DOMAIN`].
+    pub commitment: Digest,
+    /// For a retraction, the entry it retracts. Visible, so that a replica
+    /// without keys can check the retractor's authority and discard the
+    /// target's body. `None` on every other body.
+    pub retracts: Option<MsgId>,
+}
+
+impl Detachable {
+    /// Domain of the body commitment.
+    pub const DOMAIN: &'static str = "airc/body/v1";
+
+    /// The commitment to `ciphertext` in `suite`.
+    pub fn commit_to(ciphertext: &[u8], suite: SuiteId, registry: &Registry) -> Result<Digest> {
+        domain_hash(registry, suite, Self::DOMAIN, ciphertext)
+    }
+
+    /// Commits to `sealed`, a body of the channel in `suite`.
+    pub fn new(
+        sealed: Sealed,
+        retracts: Option<MsgId>,
+        suite: SuiteId,
+        registry: &Registry,
+    ) -> Result<Self> {
+        let commitment = Self::commit_to(&sealed.ciphertext, suite, registry)?;
+        Ok(Self {
+            sealed,
+            commitment,
+            retracts,
+        })
+    }
+
+    /// Whether the ciphertext is held.
+    pub fn has_body(&self) -> bool {
+        !self.sealed.ciphertext.is_empty()
+    }
+
+    /// The same body without its ciphertext: the form the envelope signs.
+    pub fn header(&self) -> Self {
+        Self {
+            sealed: Sealed {
+                chain: self.sealed.chain,
+                epoch: self.sealed.epoch.clone(),
+                ciphertext: Vec::new(),
+            },
+            commitment: self.commitment.clone(),
+            retracts: self.retracts.clone(),
+        }
+    }
+
+    /// Checks references, the target's chain, and, when the ciphertext is
+    /// held, its size and commitment.
+    pub(crate) fn validate(&self, suite: SuiteId, registry: &Registry) -> Result<()> {
+        crate::ids::check_refs(
+            std::iter::once(&self.sealed.epoch).chain(&self.retracts),
+            suite,
+            crate::body::MESSAGE_REFERENCE,
+        )?;
+        if self.commitment.suite != suite {
+            return Err(Error::Invalid("body commitment uses another suite"));
+        }
+        check_max(
+            "body commitment",
+            limits::MAX_DIGEST_BYTES,
+            self.commitment.bytes.len(),
+        )?;
+        if self.retracts.is_some() && self.sealed.chain != Chain::Control {
+            return Err(Error::Invalid("a retraction is a control entry"));
+        }
+        if self.has_body() {
+            check_max(
+                "sealed body",
+                limits::MAX_SEALED_BODY_BYTES,
+                self.sealed.ciphertext.len(),
+            )?;
+            if Self::commit_to(&self.sealed.ciphertext, suite, registry)? != self.commitment {
+                return Err(Error::Invalid("body does not match its commitment"));
+            }
+        }
+        Ok(())
     }
 }

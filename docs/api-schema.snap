@@ -24,6 +24,8 @@ source: crates/cli/tests/cli/output.rs
     "channel_list": "{channels: [Channel]}",
     "channel_members": "{members: [Member]}",
     "channel_migrate": "Channel",
+    "channel_policy": "ChannelPolicy",
+    "channel_policy_set": "Written",
     "channel_request_keys": "Written",
     "channel_retain": "Retention",
     "channel_retention": "Retention",
@@ -45,6 +47,7 @@ source: crates/cli/tests/cli/output.rs
     "message_attach": "Written",
     "message_context": "MessageContext",
     "message_dm": "Written",
+    "message_edit": "Written",
     "message_fetch": "Message",
     "message_forward": "Written",
     "message_history": "HistoryPage",
@@ -55,6 +58,8 @@ source: crates/cli/tests/cli/output.rs
     "message_react": "Written",
     "message_read": "Messages",
     "message_resend": "Written",
+    "message_retract": "Retracted",
+    "message_revisions": "Revisions",
     "message_save": "LaterState",
     "message_search": "SearchResults",
     "message_send": "Written",
@@ -326,6 +331,21 @@ source: crates/cli/tests/cli/output.rs
           {
             "const": "unanimous",
             "description": "Every owner.",
+            "type": "string"
+          }
+        ]
+      },
+      "Visibility": {
+        "description": "Whether a moderation retraction shows a placeholder.",
+        "oneOf": [
+          {
+            "const": "shown",
+            "description": "A placeholder names the retracting identity.",
+            "type": "string"
+          },
+          {
+            "const": "hidden",
+            "description": "Nothing is shown, unless a reply or forward refers to the entry.",
             "type": "string"
           }
         ]
@@ -2264,6 +2284,190 @@ source: crates/cli/tests/cli/output.rs
           "message",
           "emoji",
           "active"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Replaces the text and mentions of a chat message this identity\nwrote, within 300 000 ms of the message by the author's clock, where\nthe channel policy allows edits. Readers see the edit with the\nhighest log position. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mentions": {
+            "default": [],
+            "description": "Identity tokens the new text addresses.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "message": {
+            "description": "Message token of the chat message.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_edit",
+            "type": "string"
+          },
+          "text": {
+            "description": "The new text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "message",
+          "text"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Retracts the content of a chat message: this identity's own, one of\na delegate or helper it issued, one of the former identity of its\nseat, or, as an admin or a permitted operator, one of a member below\nit. Replicas that hold the retraction discard the message's body,\nedits, attachment pieces, and reactions. Copies already read are not\nrecalled. A moderation retraction tells the author in their direct\nchannel, with the reason. Result: [`Retracted`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "description": "Message token of the chat message.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_retract",
+            "type": "string"
+          },
+          "public": {
+            "default": false,
+            "description": "Whether the reason is written in the retraction for every member\nto read. The author is told in any case.",
+            "type": "boolean"
+          },
+          "reason": {
+            "default": null,
+            "description": "Reason code of a moderation retraction: `spam`, `harassment`,\n`personal-data`, `credentials`, `illegal`, `off-topic`,\n`legal-request`, or `other`. `other` when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason_text": {
+            "default": null,
+            "description": "Explanation, at most 512 bytes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "$ref": "#/$defs/Visibility",
+            "default": "shown",
+            "description": "Whether a moderation retraction shows a placeholder. A self\nretraction is always shown."
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists the revisions of a readable chat message: the original, then\neach edit. Result: [`Revisions`].",
+        "properties": {
+          "channel": {
+            "description": "Channel token.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Message token of the chat message.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_revisions",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reads the channel policy of a group channel: whether authors may\nedit their messages and whether operators may retract. Result:\n[`ChannelPolicy`].",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "op": {
+            "const": "channel_policy",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Sets the channel policy of a group channel. Requires the admin role.\nA field left absent keeps its current value. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "edits": {
+            "default": null,
+            "description": "Whether authors may edit; unchanged when absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "channel_policy_set",
+            "type": "string"
+          },
+          "operator_retraction": {
+            "default": null,
+            "description": "Whether operators may retract the messages of readers, writers,\nand their helpers; unchanged when absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel"
         ],
         "type": "object"
       },
@@ -4959,6 +5163,31 @@ source: crates/cli/tests/cli/output.rs
       "title": "Channel",
       "type": "object"
     },
+    "ChannelPolicy": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The channel policy of a group channel.",
+      "properties": {
+        "channel": {
+          "description": "Channel token.",
+          "type": "string"
+        },
+        "edits": {
+          "description": "Whether authors may edit their chat messages.",
+          "type": "boolean"
+        },
+        "operator_retraction": {
+          "description": "Whether operators may retract the messages of readers, writers, and\ntheir helpers.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "channel",
+        "edits",
+        "operator_retraction"
+      ],
+      "title": "ChannelPolicy",
+      "type": "object"
+    },
     "Contract": {
       "$defs": {
         "Lease": {
@@ -7187,6 +7416,33 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "Edited": {
+          "description": "The effective revision of an edited message.",
+          "properties": {
+            "edits": {
+              "description": "Number of edits. `message_revisions` lists them.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "description": "Message token of the edit in force.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote that edit. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "revision",
+            "timestamp_ms",
+            "edits"
+          ],
+          "type": "object"
+        },
         "Forwarded": {
           "description": "The message a forward names.",
           "properties": {
@@ -7312,6 +7568,52 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "MessageChange": {
+          "description": "How edits, a retraction, or a moderation notice change the display of\none returned entry. For an edited message, the entry's `text` and\n`mentions` are already those of its effective revision. A retracted\nentry has kind `sealed` and no content: show a placeholder naming the\nretracting identity.",
+          "properties": {
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited."
+            },
+            "message": {
+              "description": "Message token of the entry.",
+              "type": "string"
+            },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a moderation notice in a direct channel, what it reports."
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction, when the entry was retracted."
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        },
         "MessageKind": {
           "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
           "oneOf": [
@@ -7396,11 +7698,130 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             }
           ]
+        },
+        "ModerationNotice": {
+          "description": "What a moderation notice reports to the author of a retracted message.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the retracted message.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the retracted message.",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason",
+              "description": "Why it was retracted."
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "Reason": {
+          "description": "Why a moderator retracted an entry.",
+          "properties": {
+            "code": {
+              "description": "`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,\n`off-topic`, `legal-request`, or `other`.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The moderator's explanation, at most 512 bytes. Untrusted input.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "Retraction": {
+          "description": "A retraction of an entry.",
+          "properties": {
+            "by": {
+              "description": "The retracting identity.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Message token of the retraction.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/RetractionKind",
+              "description": "`self` or `moderation`."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Reason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The reason, when the moderator made it public."
+            },
+            "visibility": {
+              "$ref": "#/$defs/Visibility",
+              "description": "`shown` or `hidden`. A self retraction is always shown."
+            }
+          },
+          "required": [
+            "id",
+            "by",
+            "kind",
+            "visibility"
+          ],
+          "type": "object"
+        },
+        "RetractionKind": {
+          "description": "Who retracted an entry, relative to its author.",
+          "oneOf": [
+            {
+              "const": "self",
+              "description": "The author, an issuer of its delegation, or the successor of its seat.",
+              "type": "string"
+            },
+            {
+              "const": "moderation",
+              "description": "An admin, or an operator where the channel policy permits.",
+              "type": "string"
+            }
+          ]
+        },
+        "Visibility": {
+          "description": "Whether a moderation retraction shows a placeholder.",
+          "oneOf": [
+            {
+              "const": "shown",
+              "description": "A placeholder names the retracting identity.",
+              "type": "string"
+            },
+            {
+              "const": "hidden",
+              "description": "Nothing is shown, unless a reply or forward refers to the entry.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "Entries read from a channel.",
       "properties": {
+        "changes": {
+          "description": "How edits and retractions changed the returned entries. Absent when\nnone did.",
+          "items": {
+            "$ref": "#/$defs/MessageChange"
+          },
+          "type": "array"
+        },
         "cursor": {
           "description": "The read cursor after this request.",
           "format": "uint64",
@@ -9307,6 +9728,137 @@ source: crates/cli/tests/cli/output.rs
       "title": "Retention",
       "type": "object"
     },
+    "Retracted": {
+      "$defs": {
+        "NoticeState": {
+          "description": "Where a moderation notice stands.",
+          "properties": {
+            "recipient": {
+              "description": "The identity told: the author, or the issuer of a sub-identity.",
+              "type": "string"
+            },
+            "sent": {
+              "description": "Message token of the notice in the direct channel; absent while it\nwaits until that channel can be written.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "recipient"
+          ],
+          "type": "object"
+        },
+        "RetractionKind": {
+          "description": "Who retracted an entry, relative to its author.",
+          "oneOf": [
+            {
+              "const": "self",
+              "description": "The author, an issuer of its delegation, or the successor of its seat.",
+              "type": "string"
+            },
+            {
+              "const": "moderation",
+              "description": "An admin, or an operator where the channel policy permits.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A retraction this daemon wrote.",
+      "properties": {
+        "channel": {
+          "description": "The channel.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Message token of the retraction.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RetractionKind",
+          "description": "`self` or `moderation`."
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoticeState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a moderation retraction, the moderation notice."
+        }
+      },
+      "required": [
+        "id",
+        "channel",
+        "kind"
+      ],
+      "title": "Retracted",
+      "type": "object"
+    },
+    "Revisions": {
+      "$defs": {
+        "Revision": {
+          "description": "One revision of a chat message. Text written by other parties is\nuntrusted input.",
+          "properties": {
+            "id": {
+              "description": "Message token of the original or of the edit.",
+              "type": "string"
+            },
+            "mentions": {
+              "description": "Identities this revision addresses by key.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "description": "Text of this revision.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote this revision. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "timestamp_ms",
+            "text",
+            "mentions"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The revisions of a chat message, oldest first.",
+      "properties": {
+        "items": {
+          "description": "The original, then each edit in the order its author wrote it. The\nlast is the effective revision.",
+          "items": {
+            "$ref": "#/$defs/Revision"
+          },
+          "type": "array"
+        },
+        "message": {
+          "description": "Message token of the original.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message",
+        "items"
+      ],
+      "title": "Revisions",
+      "type": "object"
+    },
     "RotationOffer": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "Consent to replace an earlier identity in one group channel.",
@@ -10205,6 +10757,33 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "Edited": {
+          "description": "The effective revision of an edited message.",
+          "properties": {
+            "edits": {
+              "description": "Number of edits. `message_revisions` lists them.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "description": "Message token of the edit in force.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote that edit. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "revision",
+            "timestamp_ms",
+            "edits"
+          ],
+          "type": "object"
+        },
         "EmojiReaction": {
           "description": "One emoji's current reaction count.",
           "properties": {
@@ -10421,6 +11000,52 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "MessageChange": {
+          "description": "How edits, a retraction, or a moderation notice change the display of\none returned entry. For an edited message, the entry's `text` and\n`mentions` are already those of its effective revision. A retracted\nentry has kind `sealed` and no content: show a placeholder naming the\nretracting identity.",
+          "properties": {
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited."
+            },
+            "message": {
+              "description": "Message token of the entry.",
+              "type": "string"
+            },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a moderation notice in a direct channel, what it reports."
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction, when the entry was retracted."
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        },
         "MessageKind": {
           "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
           "oneOf": [
@@ -10505,6 +11130,118 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             }
           ]
+        },
+        "ModerationNotice": {
+          "description": "What a moderation notice reports to the author of a retracted message.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the retracted message.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the retracted message.",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason",
+              "description": "Why it was retracted."
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "Reason": {
+          "description": "Why a moderator retracted an entry.",
+          "properties": {
+            "code": {
+              "description": "`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,\n`off-topic`, `legal-request`, or `other`.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The moderator's explanation, at most 512 bytes. Untrusted input.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "Retraction": {
+          "description": "A retraction of an entry.",
+          "properties": {
+            "by": {
+              "description": "The retracting identity.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Message token of the retraction.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/RetractionKind",
+              "description": "`self` or `moderation`."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Reason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The reason, when the moderator made it public."
+            },
+            "visibility": {
+              "$ref": "#/$defs/Visibility",
+              "description": "`shown` or `hidden`. A self retraction is always shown."
+            }
+          },
+          "required": [
+            "id",
+            "by",
+            "kind",
+            "visibility"
+          ],
+          "type": "object"
+        },
+        "RetractionKind": {
+          "description": "Who retracted an entry, relative to its author.",
+          "oneOf": [
+            {
+              "const": "self",
+              "description": "The author, an issuer of its delegation, or the successor of its seat.",
+              "type": "string"
+            },
+            {
+              "const": "moderation",
+              "description": "An admin, or an operator where the channel policy permits.",
+              "type": "string"
+            }
+          ]
+        },
+        "Visibility": {
+          "description": "Whether a moderation retraction shows a placeholder.",
+          "oneOf": [
+            {
+              "const": "shown",
+              "description": "A placeholder names the retracting identity.",
+              "type": "string"
+            },
+            {
+              "const": "hidden",
+              "description": "Nothing is shown, unless a reply or forward refers to the entry.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -10514,6 +11251,13 @@ source: crates/cli/tests/cli/output.rs
           "description": "Thread and reaction data for the returned messages.",
           "items": {
             "$ref": "#/$defs/MessageActivity"
+          },
+          "type": "array"
+        },
+        "changes": {
+          "description": "How edits and retractions changed the returned messages. Absent\nwhen none did.",
+          "items": {
+            "$ref": "#/$defs/MessageChange"
           },
           "type": "array"
         },
@@ -10617,6 +11361,33 @@ source: crates/cli/tests/cli/output.rs
             "blob",
             "size",
             "media_type"
+          ],
+          "type": "object"
+        },
+        "Edited": {
+          "description": "The effective revision of an edited message.",
+          "properties": {
+            "edits": {
+              "description": "Number of edits. `message_revisions` lists them.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "revision": {
+              "description": "Message token of the edit in force.",
+              "type": "string"
+            },
+            "timestamp_ms": {
+              "description": "The author's clock when it wrote that edit. Not trusted.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "revision",
+            "timestamp_ms",
+            "edits"
           ],
           "type": "object"
         },
@@ -10864,6 +11635,52 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "MessageChange": {
+          "description": "How edits, a retraction, or a moderation notice change the display of\none returned entry. For an edited message, the entry's `text` and\n`mentions` are already those of its effective revision. A retracted\nentry has kind `sealed` and no content: show a placeholder naming the\nretracting identity.",
+          "properties": {
+            "edited": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Edited"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The effective revision, when the message was edited."
+            },
+            "message": {
+              "description": "Message token of the entry.",
+              "type": "string"
+            },
+            "notice": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ModerationNotice"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a moderation notice in a direct channel, what it reports."
+            },
+            "retraction": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Retraction"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The retraction, when the entry was retracted."
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        },
         "MessageKind": {
           "description": "What an entry is. A client reads a kind a newer daemon adds as\n[`MessageKind::Unknown`].",
           "oneOf": [
@@ -10948,6 +11765,118 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             }
           ]
+        },
+        "ModerationNotice": {
+          "description": "What a moderation notice reports to the author of a retracted message.",
+          "properties": {
+            "channel": {
+              "description": "Channel token of the retracted message.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Message token of the retracted message.",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/Reason",
+              "description": "Why it was retracted."
+            }
+          },
+          "required": [
+            "channel",
+            "message",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "Reason": {
+          "description": "Why a moderator retracted an entry.",
+          "properties": {
+            "code": {
+              "description": "`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,\n`off-topic`, `legal-request`, or `other`.",
+              "type": "string"
+            },
+            "text": {
+              "description": "The moderator's explanation, at most 512 bytes. Untrusted input.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        "Retraction": {
+          "description": "A retraction of an entry.",
+          "properties": {
+            "by": {
+              "description": "The retracting identity.",
+              "type": "string"
+            },
+            "id": {
+              "description": "Message token of the retraction.",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/RetractionKind",
+              "description": "`self` or `moderation`."
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Reason"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The reason, when the moderator made it public."
+            },
+            "visibility": {
+              "$ref": "#/$defs/Visibility",
+              "description": "`shown` or `hidden`. A self retraction is always shown."
+            }
+          },
+          "required": [
+            "id",
+            "by",
+            "kind",
+            "visibility"
+          ],
+          "type": "object"
+        },
+        "RetractionKind": {
+          "description": "Who retracted an entry, relative to its author.",
+          "oneOf": [
+            {
+              "const": "self",
+              "description": "The author, an issuer of its delegation, or the successor of its seat.",
+              "type": "string"
+            },
+            {
+              "const": "moderation",
+              "description": "An admin, or an operator where the channel policy permits.",
+              "type": "string"
+            }
+          ]
+        },
+        "Visibility": {
+          "description": "Whether a moderation retraction shows a placeholder.",
+          "oneOf": [
+            {
+              "const": "shown",
+              "description": "A placeholder names the retracting identity.",
+              "type": "string"
+            },
+            {
+              "const": "hidden",
+              "description": "Nothing is shown, unless a reply or forward refers to the entry.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -10957,6 +11886,13 @@ source: crates/cli/tests/cli/output.rs
           "description": "Thread and reaction data for the returned messages.",
           "items": {
             "$ref": "#/$defs/MessageActivity"
+          },
+          "type": "array"
+        },
+        "changes": {
+          "description": "How edits and retractions changed the returned messages. Absent\nwhen none did.",
+          "items": {
+            "$ref": "#/$defs/MessageChange"
           },
           "type": "array"
         },

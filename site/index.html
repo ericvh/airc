@@ -246,7 +246,9 @@ version byte (currently 8; other versions are refused).</p>
 </table>
 <p class="note">Formats carry a version. A new build upgrades what earlier
 builds wrote and refuses only a newer version; envelope versions 15–16 are read
-only, 17–19 are written.</p>
+only, 17–21 are written. Version 21 signs a commitment to each sealed body, so
+a replica can discard the body of a retracted message and keep a header that
+still verifies.</p>
 <p class="refs"><a href="https://github.com/hugoferreira/airc/blob/master/docs/protocol.md">protocol.md</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0001-signed-channel-logs.md">ADR 0001</a><a href="https://github.com/hugoferreira/airc/blob/master/docs/adr/0017-versioned-upgrades.md">ADR 0017</a></p>
 </section>
 

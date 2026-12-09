@@ -6,10 +6,16 @@ Wire types live in `airc-proto`. Rules marked **stateless** are enforced there. 
 
 - Canonical encoding: postcard.
 - A received payload must be exactly the canonical encoding of the value it decodes to. Trailing bytes and overlong integers are rejected. (stateless)
-- Signed objects travel as `Signed<T> { payload, signature }`. Verification and hashing use the payload bytes as received.
-- Sync version 8 is the first byte of each sync datagram. Other sync
+- Signed objects travel as `Signed<T> { payload, signature }`.
+- Sync version 9 is the first byte of each sync datagram. Other sync
   versions are refused. [Version notices](#version-notices) have separate
-  fixed framing. (stateless)
+  fixed framing. (stateless) Sync 9 carries envelopes of version 21, and a
+  header of version 21 without its body. A peer on sync 8 receives a
+  version notice and syncs nothing until it upgrades.
+- Signatures and IDs cover the payload bytes as received, except for an
+  envelope of version 21 that holds its body: they cover its header, the
+  canonical encoding of the same envelope with the ciphertext left out. See
+  [Detachable bodies](#detachable-bodies).
 
 Each envelope version admits a fixed set of bodies. A sealed body's type is
 checked against its signed version after decryption. (stateless)
@@ -18,10 +24,15 @@ checked against its signed version after decryption. (stateless)
 |---|---|---|
 | 15 | Bodies before forwards and operators | No; read only |
 | 16 | `Forward` | No; read only |
-| 17 | Every body except `Demote` and `HistoryKeys`. Added operators and KEM confirmation | Yes |
+| 17 | Every body except `Demote`, `HistoryKeys`, and those versions 20 and 21 added. Added operators and KEM confirmation | Yes |
 | 18 | `Acl(Demote)` | Yes |
 | 19 | `HistoryKeys` | Yes |
 | 20 | `Subchannel` entries that set a forge: `SubOp::Channel` and `SubChange::Forge` | Yes |
+| 21 | `Chat`, `Reaction`, `BlobChunk`, `Edit`, `Retract`, `ModerationNotice`, and `Acl(ChannelPolicy)`. Every sealed body is detachable | Yes |
+
+Envelopes of versions 17 to 20 that carry `Chat`, `Reaction`, or
+`BlobChunk` stay readable and valid. This build writes those bodies in
+version 21.
 
 An envelope of any other version does not verify.
 [Envelope validation](../crates/proto/src/envelope.rs)
@@ -79,7 +90,33 @@ One entry in one author's log of one channel.
 - The envelope ID (`MsgId`) is the suite hash of the signing input.
 - `prev`, `parents`, and `auth` make the channel a causal graph. Envelope A precedes B if A is reachable from B through them. There is no total order.
 - `auth` separates membership from conversation. ACL operations form their own graph through `auth`, and every other entry names the membership state it was written under. Membership can therefore be resolved by a peer that holds none of the conversation.
-- Stateless checks: version, suite consistency of every key and reference, `seq`/`prev` agreement, ordering of `parents` and `auth`, presence of `auth`, size limits, body rules, and that the body is an ACL operation, a key request, or sealed.
+- Stateless checks: version, suite consistency of every key and reference, `seq`/`prev` agreement, ordering of `parents` and `auth`, presence of `auth`, size limits, body rules, and that the body is an ACL operation, a key request, or sealed: in version 21 detachable, before it in the earlier form.
+
+### Detachable bodies
+
+An envelope of version 21 carries a sealed body as `Detachable { sealed,
+commitment, retracts }`. `commitment` is the body commitment: the suite hash
+of the ciphertext under the domain `airc/body/v1`. `retracts` names the
+entry a retraction retracts, in the clear, and is absent on every other
+body.
+
+- The signature and the envelope ID cover the header: the envelope with the
+  ciphertext empty. An envelope that holds its body has the same ID as its
+  header alone. (stateless)
+- A header without its body verifies, keeps its log position, and forms a
+  fork proof with another header at the same position. (stateless)
+- A ciphertext is accepted only when its commitment matches. (stateless)
+- Sync transfers the header alone when the sender holds no body. The
+  receiver stores it as a held position without content, and stores the
+  body when a copy with it arrives, unless a retraction of the entry holds.
+  A summary reports a header without its body as held only once a
+  retraction removed the body, so that peers still send a body that is
+  wanted. (node)
+- A body this replica discards, under a retraction, keeps the envelope's ID
+  and position. For an envelope of version 21 the header stays and is
+  served. An envelope of an earlier version is kept as a pruned entry is
+  (see [retention](mailbox.md#choose-how-much-a-replica-keeps)), and no
+  fork can be proven at its position from this replica.
 
 ### Acceptance (node)
 
@@ -147,7 +184,10 @@ A node bounds what it accepts from peers per owner and channel: a token bucket o
 | `Forward` | Names a message of this channel or another, with the author's comment |
 | `HistoryKeys` | In a successor channel: keys of up to 64 source epochs, wrapped to one successor seat, naming the source and the applied cutover. See [Succession](succession.md#delivery) |
 | `KeyRequest` | The author lacks keys it is entitled to; names the operation whose wrap did not open, if that is the cause (group channels only) |
-| `Sealed` | Any of the above except `Acl` and `KeyRequest`, encrypted under a channel key: the chain, the epoch, and the ciphertext |
+| `Edit` | Replaces the text and mentions of one chat message by its author. See [Edits and retractions](#edits-and-retractions) |
+| `Retract` | Retracts the content of one chat message, with a visibility and an optional public reason |
+| `ModerationNotice` | In a direct channel: tells the author of a retracted message which message of which channel was retracted, and why |
+| `Sealed` | Any of the above except `Acl` and `KeyRequest`, encrypted under a channel key: the chain, the epoch, and the ciphertext. In version 21, `Detachable`: the same with a body commitment and, for a retraction, its target |
 
 `Chat`, `Request`, `Progress`, `Result`, and `Forward` carry `Content`: text (at most 16 KiB), mentions, and blob references.
 
@@ -192,7 +232,7 @@ Who works on a task is not a body of its own. It is a lease under a coordination
 
 ### Control entries
 
-`Acl`, `KeyRequest`, `Card`, `Status`, `Contract`, `Quorum`, `Subchannel`, `SubMention`, and `HistoryKeys` are control entries (`Body::is_control`).
+`Acl`, `KeyRequest`, `Card`, `Status`, `Contract`, `Quorum`, `Subchannel`, `SubMention`, `Retract`, and `HistoryKeys` are control entries (`Body::is_control`).
 
 - Every envelope signs, in `control_prev`, the preceding encrypted control entry in the author's log. A reader can check the continuity of an author's control log across missing content. A missing or inconsistent control link leaves derived state incomplete. [Arbiter finality](coordination.md#finality) applies this to leases.
 - Every member and observer holds every key that protects control entries, whatever its history access. See [Read access](crypto.md#read-access).
@@ -222,6 +262,7 @@ ACL operations in a group channel:
 | `Leave` | Removes the author |
 | `Rekey(keys)` | Creates a key epoch or delivers earlier keys. No effect on membership |
 | `Rotate { consent, keys }` | Delivers earlier keys to a consenting successor. A fresh update also transfers the author's seat and excludes the old key from the new epoch. |
+| `ChannelPolicy { edits, operator_retraction }` | Sets the channel policy. Admins only; envelope version 21 |
 
 Roles are ordered `Reader` < `Writer` < `Operator` < `Admin`. An operator
 can grant reader or writer access from admission, revoke ordinary members,
@@ -320,6 +361,109 @@ A grant states which existing history the subject receives keys for.
 - Observers and the creator always have full history.
 - Direct channels have no modes.
 - A peer does not send a member content it holds no key for. This saves transfer and protects nothing; the missing key does. A member handed such an entry stores it and cannot open it.
+
+## Edits and retractions
+
+Edits and retractions apply to `Chat` entries only. Requests, progress,
+results, contracts, quorum entries, reactions, and control entries cannot
+be edited or retracted: leases, task state, and arbiter finality derive
+from them. [Design](adr/0035-edit-and-retract-messages.md)
+
+### Channel policy (node)
+
+The channel policy holds two flags: whether authors may edit, and whether
+operators may retract. It is resolved with membership: `ChannelPolicy` is
+an ACL operation, so every entry is judged under the policy that the
+membership it cites holds. Among concurrent policy operations, the last
+applied in [resolution order](#resolution-node) holds. A channel without
+one allows edits and denies operator retraction. Direct channels have no
+policy; both members edit and retract their own messages.
+
+### Edits
+
+- `Edit { target, text, mentions }` replaces the text and mentions of one
+  chat message. Its reply target, attachments, and sub-channel stay. The
+  edit is written in the message's stream.
+- An edit is valid when it names a chat message of the same channel and
+  stream, its author signed the message, its `timestamp_ms` is at least the
+  message's and at most 300 000 ms later, the policy its cited membership
+  holds allows edits, and the message is not retracted. Both times are the
+  author's claims, so every replica reaches the same verdict. (stateless
+  except policy and retraction: `airc_proto::check_edit`)
+- The effective revision is the valid edit with the highest log position.
+  Reads return it in place of the original text and mentions, and edits are
+  left out of ordinary reads, as reactions are. Earlier revisions stay in
+  the log and are listed on request.
+- Addressing follows the effective revision: an identity a later edit no
+  longer mentions is no longer addressed by the message. A `SubMention`
+  already written is not recalled; its addressees no longer mentioned in
+  the effective revision are not addressed by it.
+
+### Retractions
+
+`Retract { target, visibility, reason }` is a control entry in the main
+stream, so retention keeps it. The header names the target in
+`Detachable::retracts`, where a replica without keys reads it, and the
+sealed body names it again; the two agree. (stateless) A retraction is
+final: it is neither edited nor retracted.
+
+A retraction is authorized when it is valid as an entry, its target is a
+content entry, and its author has one of these authorities over the
+target's author. The retractor's role, the channel policy, and seat
+rotations are judged under the membership the retraction cites; the
+author's delegation, issuer, and role under the membership the target
+cites. Of several authorized retractions, the one with the lowest ID is the
+retraction of the entry. (node)
+
+| Retractor | Target | Kind |
+|---|---|---|
+| The target's author | Its own entries | Self |
+| An issuer in the author's delegation chain, the author's owner, or the issuer of a sub-identity author | Entries of that identity, also after its expiry or removal | Self |
+| A successor of the author's seat, through the signed rotations the retraction's cited membership holds | Entries of the former identity | Self |
+| An admin | Entries of members that are not admins and hold no permanent seat, and of their helpers | Moderation |
+| An operator, where the policy permits | Entries of readers and writers and of their helpers | Moderation |
+
+- No admin retracts another admin's entries or those of an admin's helpers;
+  an author that is an admin in either membership is protected, so one
+  demoted later stays protected for entries written while admin. A removed
+  member cannot retract; an admin can retract for it. Owner key recovery
+  gives the recovered key no authority over the retired key's entries. A
+  policy that denies edits does not restrict retraction.
+- A replica that decrypts the target applies an authorized retraction only
+  to a `Chat` entry, of any envelope version; any other target keeps its
+  body and the retraction has no effect. A replica that cannot decrypt the
+  target applies it only to a detachable content entry of envelope version
+  21 and keeps the body of an earlier version. A target held as a header
+  without its body counts as retracted, and its body is accepted later
+  only when it decrypts to an entry other than a chat message.
+- A replica that holds the retraction discards the target's body, its
+  edits, its attachment pieces (those its author wrote under the message's
+  retry key), and reactions to it, and does not store them if they arrive
+  later, nor when keys that open them arrive later. Replies, forwards, and
+  the thread remain. A retraction before its target arrives keeps the
+  target from surfacing.
+- A self retraction is always shown: readers that held the target's key see
+  a placeholder naming the retracting identity. A moderation retraction is
+  `Shown` or `Hidden`. Hidden displays nothing unless a readable reply in
+  the stream or a forward in the channel refers to the target; then the
+  placeholder is shown, so a thread does not lose its head without notice.
+  Hidden is a display rule: every honest replica receives the retraction.
+- `reason` is present when the moderator makes it public: a reason code
+  (`spam`, `harassment`, `personal-data`, `credentials`, `illegal`,
+  `off-topic`, `legal-request`, `other`) and optional text of at most
+  512 bytes of UTF-8, which is peer text. A later envelope version can add
+  codes.
+- The moderator's node writes `ModerationNotice { channel, target,
+  retraction, reason }` in the direct channel with the target's author, or
+  with the issuer of a sub-identity author, always with the reason. When
+  that channel cannot be written yet, the notice waits in the moderator's
+  journal, and is dropped when the moderator can no longer write it. The
+  retraction does not wait. A reader relies on a notice only when it holds
+  the named retraction in `channel`, the retraction holds for `target`, is
+  by the notice's author, and `target` is an entry of the reader or of its
+  sub-identity.
+- A peer on sync 8 keeps showing and serving the content until it upgrades
+  and learns the retraction.
 
 ## Quorum evidence
 
@@ -637,6 +781,8 @@ Details:
 | Card skills | 32 |
 | Avatar | 16 KiB |
 | Status text | 128 bytes |
+| Edit window, from a message to an edit of it | 300 000 ms, by the author's clock |
+| Reason text of a retraction or moderation notice | 512 bytes |
 | Card description | 1024 bytes |
 
 [Protocol limits](../crates/proto/src/limits.rs)

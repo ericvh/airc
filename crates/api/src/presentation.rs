@@ -144,6 +144,18 @@ pub fn describe(body: &Body) -> Presentation {
                     if *enabled { "authorized" } else { "removed" },
                     text::hex(endpoint),
                 ),
+                AclOp::ChannelPolicy {
+                    edits,
+                    operator_retraction,
+                } => format!(
+                    "set the channel policy: edits {}, operator retraction {}",
+                    if *edits { "allowed" } else { "denied" },
+                    if *operator_retraction {
+                        "allowed"
+                    } else {
+                        "denied"
+                    },
+                ),
             };
             Presentation::new(api::MessageKind::Membership, text, None)
         }
@@ -261,7 +273,61 @@ pub fn describe(body: &Body) -> Presentation {
         Body::Reaction { target, emoji, .. } => {
             Presentation::new(api::MessageKind::Reaction, emoji.clone(), Some(target))
         }
-        Body::Sealed(_) => Presentation::new(api::MessageKind::Sealed, "", None),
+        Body::Sealed(_) | Body::Detachable(_) => {
+            Presentation::new(api::MessageKind::Sealed, "", None)
+        }
+        Body::Edit {
+            target,
+            text,
+            mentions,
+        } => Presentation {
+            mentions: mention_strings(mentions.iter().map(|mention| &mention.target)),
+            ..Presentation::new(api::MessageKind::Chat, text.clone(), Some(target))
+        },
+        Body::Retract { target, .. } => Presentation::new(
+            api::MessageKind::Membership,
+            format!("retracted {}", text::message(target)),
+            Some(target),
+        ),
+        Body::ModerationNotice {
+            channel,
+            target,
+            reason,
+            ..
+        } => Presentation::new(
+            api::MessageKind::Chat,
+            notice_text(channel, target, reason),
+            None,
+        ),
+    }
+}
+
+/// The text of a moderation notice: what its author reports was
+/// retracted, and why. The whole text is the author's claim; the reason's
+/// text is the author's own words.
+pub fn notice_text(
+    channel: &airc_proto::ChannelId,
+    target: &MsgId,
+    reason: &airc_proto::Reason,
+) -> String {
+    let mut out = format!(
+        "reports retracting {} in {}: {}",
+        text::message(target),
+        text::channel(channel),
+        reason.code.name()
+    );
+    if let Some(explanation) = &reason.text {
+        out.push_str(": ");
+        out.push_str(explanation);
+    }
+    out
+}
+
+/// The API form of a reason.
+pub fn reason(reason: &airc_proto::Reason) -> api::Reason {
+    api::Reason {
+        code: reason.code.name().to_owned(),
+        text: reason.text.clone(),
     }
 }
 

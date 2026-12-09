@@ -19,8 +19,8 @@ mod subchannel;
 #[cfg(test)]
 mod testing;
 
-pub use acl::Member;
-pub use channel::{Reject, Retention};
+pub use acl::{Member, Policy};
+pub use channel::{Edited, Reject, Retention, Retraction, RetractionKind, Revision, RevisionText};
 pub use contract::{Contract, Lease, Token, Waiting};
 pub use error::Error;
 pub use node::activity_feed::{
@@ -34,6 +34,7 @@ pub use node::{
     SubIdentityAdmission, SubchannelDraft, Succession, SuccessorDraft, Thread, ThreadWatch,
     UnsupportedSuccessor, VersionKind, VersionObservation,
 };
+pub use node::{EditMessage, PendingNotice, RetractMessage, Retracted};
 pub use owner::{OwnerConflict, OwnerResolution, resolve_owner};
 pub use quorum::{CertifiedDecision, Equivocation, QuorumLease, QuorumState};
 pub use subchannel::{ChannelSettings, Subchannel, Subscription};

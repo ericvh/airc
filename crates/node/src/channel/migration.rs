@@ -138,10 +138,7 @@ impl Channel {
 
     /// Whether an entry depends on one outside `heads`.
     fn references_outside(&self, envelope: &Envelope, heads: &BTreeMap<PublicKey, u64>) -> bool {
-        let epoch = match &envelope.body {
-            Body::Sealed(body) => Some(&body.epoch),
-            _ => None,
-        };
+        let epoch = envelope.body.sealed().map(|body| &body.epoch);
         envelope
             .parents
             .iter()
@@ -257,10 +254,7 @@ impl Channel {
         heads: &[MigrationHead],
         envelope: &Envelope,
     ) -> Result<()> {
-        let epoch = match &envelope.body {
-            Body::Sealed(body) => Some(&body.epoch),
-            _ => None,
-        };
+        let epoch = envelope.body.sealed().map(|body| &body.epoch);
         for reference in envelope.parents.iter().chain(&envelope.auth).chain(epoch) {
             let entry = self
                 .entries

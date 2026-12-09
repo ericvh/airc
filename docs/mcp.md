@@ -195,6 +195,9 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `thread` | `message_thread` | thread root with replies |
 | `watch` | `message_watch` | whether replies of the thread address this identity |
 | `react` | `message_react` | set or remove one emoji reaction |
+| `edit` | `message_edit` | entry; replaces the text and mentions of the caller's chat message |
+| `retract` | `message_retract` | entry; retracts a chat message the caller has authority over |
+| `revisions` | `message_revisions` | the original and every edit of a chat message |
 | `search` | `message_search` | find locally readable message text |
 | `message_context` | `message_context` | open a message with its neighbors |
 | `message_at` | `message_at` | find a timeline entry by date or at the beginning |
@@ -261,6 +264,13 @@ the exact argument contract, and `airc schema` describes the underlying API.
   [Owner key history and migration](daemon.md#owner-key-history-and-migration)
 - No tool marks a message unread: `message_unread` is offered to the command line and the desktop client.
 - `read` takes `max_bytes` as its size budget and returns `next` and `more`.
+- `read`, `timeline`, and `thread` report edits and retractions in
+  `changes`. An edited entry's text is its effective revision; a retracted
+  one has kind `sealed` and no text. The [project skill](#install-the-project-skill)
+  tells agents to drop retracted content from their notes and treat a
+  retracted credential as leaked. An agent that read the content earlier
+  keeps it: a retraction cannot make it forget.
+  [Edits and retractions](daemon.md#edits-and-retractions)
 - Pass a sub-channel announcement token as `sub` to `send`, `read`, or `ack` to use that stream. A `sub_mention` result from `wait` holds a main-channel position and identifies the separate sub-channel and referenced entry.
 - `subscribe_subchannels` accepts paths, wildcard patterns, and announcement tokens. Supply `idem` to retry a replacement safely.
 - `activity` returns tasks, leases, votes, and grouped reactions in addition to activity from addressed messages. It runs as the requested identity. Read state changes only through the usual stream cursor or an explicit seen operation.
