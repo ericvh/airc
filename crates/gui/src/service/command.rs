@@ -1,15 +1,20 @@
 //! Locates, installs, and invokes the CLI used by the daemon window.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
+use airc_api::process::output_within;
 use airc_state::Paths;
+use airc_state::files::same_bytes;
 
 use super::{Failure, Job, Keys, SERVICE, Suite};
 
 /// File name of the command.
 const NAME: &str = if cfg!(windows) { "airc.exe" } else { "airc" };
+
+/// Longest time one command of a job may run before it is killed.
+const INVOKE_LIMIT: Duration = Duration::from_secs(120);
 
 /// The command an application bundle holds beside this executable.
 fn bundled() -> Option<PathBuf> {
@@ -47,8 +52,8 @@ pub(super) fn tool() -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     // In a bundle the installed command counts while it is the bundle's
     // own: another one is replaced at the next start.
-    let first =
-        bundled().and_then(|bundled| installed().filter(|installed| same(&bundled, installed)));
+    let first = bundled()
+        .and_then(|bundled| installed().filter(|installed| same_bytes(&bundled, installed)));
     first
         .into_iter()
         .chain(beside)
@@ -59,12 +64,6 @@ pub(super) fn tool() -> Option<PathBuf> {
                 .map(|dir| dir.join(NAME)),
         )
         .find(|candidate| candidate.is_file())
-}
-
-/// Whether two files hold the same bytes.
-fn same(a: &Path, b: &Path) -> bool {
-    let length = |path: &Path| path.metadata().map(|data| data.len()).ok();
-    length(a).is_some() && length(a) == length(b) && std::fs::read(a).ok() == std::fs::read(b).ok()
 }
 
 /// Copies `from` to `to` unless `to` already holds the same bytes.
@@ -101,7 +100,7 @@ fn install_if(
         .open(dir.join(lock_name()))?;
     lock.lock()?;
     remove_partials(dir);
-    if same(from, to) || !wanted(from, to) {
+    if same_bytes(from, to) || !wanted(from, to) {
         return Ok(false);
     }
     let bytes = std::fs::read(from)?;
@@ -153,45 +152,6 @@ pub(crate) fn update_command() -> Option<PathBuf> {
     bundled().or_else(tool)
 }
 
-/// Runs `command` with its output collected, and kills it after `limit`.
-pub(crate) fn output_within(command: &mut Command, limit: Duration) -> Result<Output, String> {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("could not be run: {error}"))?;
-    // The pipes are read beside the wait, so a full pipe cannot stall it.
-    let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
-        })
-    };
-    let stdout = read(child.stdout.take().map(|pipe| Box::new(pipe) as _));
-    let stderr = read(child.stderr.take().map(|pipe| Box::new(pipe) as _));
-    let deadline = Instant::now() + limit;
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("did not finish within {} s", limit.as_secs()));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    Ok(Output {
-        status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
-    })
-}
-
 /// The version `program --version` reports, if it answers in time with
 /// `airc VERSION`.
 fn version(program: &Path) -> Option<String> {
@@ -221,17 +181,11 @@ fn replaces(differ: bool, bundled: Option<&str>, installed: Option<&str>) -> boo
         }
 }
 
-/// Whether the launch installs the bundled command: the service's program
-/// is the installed path, and the bundled command [`replaces`] it.
-fn installs_at_launch(
-    program: Option<&str>,
-    installed: &Path,
-    differ: bool,
-    bundled_version: Option<&str>,
-    installed_version: Option<&str>,
-) -> bool {
+/// Whether the service's program is the installed path, the one command a
+/// launch install may replace. It replaces it when the bundled command
+/// [`replaces`] it.
+fn names_installed(program: Option<&str>, installed: &Path) -> bool {
     program.is_some_and(|program| Path::new(program) == installed)
-        && replaces(differ, bundled_version, installed_version)
 }
 
 /// At launch, from a bundle: installs the bundled command when the login
@@ -249,21 +203,13 @@ pub(crate) fn install_at_launch(paths: &Paths) -> Result<Option<PathBuf>, String
     }
     let tool = tool().unwrap_or_else(|| from.clone());
     let info = invoke(&tool, explicit(paths).as_deref(), &["service", "info"])?;
-    let program = info["program"].as_str();
     // The versions are asked for only when the service names the file and
     // the bytes differ, and while the install lock is held.
-    if program.is_none_or(|program| Path::new(program) != to) {
+    if !names_installed(info["program"].as_str(), &to) {
         return Ok(None);
     }
-    let wanted = |from: &Path, to: &Path| {
-        installs_at_launch(
-            program,
-            to,
-            true,
-            version(from).as_deref(),
-            version(to).as_deref(),
-        )
-    };
+    let wanted =
+        |from: &Path, to: &Path| replaces(true, version(from).as_deref(), version(to).as_deref());
     install_if(&from, &to, wanted)
         .map(|installed| installed.then(|| to.clone()))
         .map_err(|error| format!("airc could not be installed at {}: {error}", to.display()))
@@ -390,33 +336,35 @@ pub(super) fn invoke(
     if let Some(dir) = state {
         command.arg("--state-dir").arg(dir);
     }
-    let output = command
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("{} could not be run: {error}", tool.display()))?;
-    answer(&output.stdout).unwrap_or_else(|| {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        Err(stderr.lines().last().map_or_else(
-            || format!("airc ended with {}", output.status),
-            str::to_owned,
-        ))
-    })
+    let output = output_within(command.args(args), INVOKE_LIMIT)
+        .map_err(|error| format!("{} {error}", tool.display()))?;
+    match answer(&output.stdout) {
+        Some(Ok(result)) => Ok(result),
+        Some(Err(Some(message))) => Err(message),
+        Some(Err(None)) | None => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            Err(stderr.lines().last().map_or_else(
+                || format!("airc ended with {}", output.status),
+                str::to_owned,
+            ))
+        }
+    }
 }
 
-/// The result or the error message of the command's JSON answer.
-fn answer(stdout: &[u8]) -> Option<Result<serde_json::Value, String>> {
+/// The command's JSON answer: its result, or its error message if it gives
+/// one. `None` when the output is not JSON.
+pub(crate) fn answer(stdout: &[u8]) -> Option<Result<serde_json::Value, Option<String>>> {
     let mut answer: serde_json::Value = serde_json::from_slice(stdout).ok()?;
     Some(if answer["ok"] == true {
         Ok(answer["result"].take())
     } else {
-        Err(answer["error"]["message"].as_str()?.to_owned())
+        Err(answer["error"]["message"].as_str().map(str::to_owned))
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{answer, install, install_if, installs_at_launch, output_within, replaces};
+    use super::{answer, install, install_if, names_installed, replaces};
 
     /// The files in `dir` other than the install lock.
     fn listed(dir: &std::path::Path) -> Vec<String> {
@@ -446,7 +394,7 @@ mod tests {
         );
         let failed = br#"{"error":{"code":"keys_locked","message":"the keys are protected","retryable":false},"ok":false}"#;
         assert_eq!(
-            answer(failed).unwrap().unwrap_err(),
+            answer(failed).unwrap().unwrap_err().unwrap(),
             "the keys are protected"
         );
         assert!(answer(b"panicked").is_none());
@@ -532,7 +480,7 @@ mod tests {
         let installed = std::path::Path::new("/home/me/.local/bin/airc");
         let named = Some("/home/me/.local/bin/airc");
         let decide = |program, differ, bundled, held| {
-            installs_at_launch(program, installed, differ, bundled, held)
+            names_installed(program, installed) && replaces(differ, bundled, held)
         };
         assert!(decide(named, true, Some("0.3.0"), Some("0.2.0")));
         // Another build of the same version.
@@ -578,19 +526,5 @@ mod tests {
         assert_eq!(written.len(), 1 << 20);
         assert!(written.iter().all(|byte| *byte == written[0]));
         assert_eq!(listed(to.parent().unwrap()), ["airc"]);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_command_that_does_not_finish_is_killed_at_the_limit() {
-        let started = std::time::Instant::now();
-        let mut sleep = std::process::Command::new("/bin/sleep");
-        sleep.arg("30");
-        assert!(output_within(&mut sleep, std::time::Duration::from_millis(200)).is_err());
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
-        let mut echo = std::process::Command::new("/bin/echo");
-        echo.arg("airc 0.2.0");
-        let output = output_within(&mut echo, std::time::Duration::from_secs(5)).unwrap();
-        assert_eq!(output.stdout, b"airc 0.2.0\n");
     }
 }

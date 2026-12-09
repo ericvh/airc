@@ -259,15 +259,12 @@ impl Dialog {
             Content::Join { token } => {
                 field(ui, "Invitation or channel token", token, "invite:…", focus);
                 if let Some(invite) = airc_api::text::parse_invite(token.trim()) {
-                    let inviter = airc_api::text::identity(&invite.inviter);
-                    let people = crate::people::People::get(ui.ctx());
                     // A name is shown beside the key it belongs to.
-                    let key = theme::short(&inviter);
-                    let name = crate::people::token_name(
-                        people.names.get(&inviter).map(String::as_str),
+                    let name = crate::people::token_caption(
+                        ui.ctx(),
+                        &airc_api::text::identity(&invite.inviter),
                         invite.name.as_ref().map(|name| name.name.as_str()),
-                    )
-                    .map_or_else(|| key.to_owned(), |name| format!("{name} · {key}"));
+                    );
                     ui.label(caption(format!(
                         "Invitation from {name} to {}",
                         theme::short(&airc_api::text::channel(&invite.channel))

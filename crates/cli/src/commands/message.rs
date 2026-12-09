@@ -5,10 +5,11 @@ use std::process::ExitCode;
 
 use airc_api::api::{self, Request};
 use airc_api::client::Client;
+use serde_json::Value;
 
 use super::Session;
 use super::batch::{self, BatchCommand};
-use crate::args::{Batch, MessageCommand};
+use crate::args::{Batch, Idem, MessageCommand};
 use crate::attachments;
 use crate::output::{
     CommandOutput, Failure, Mode, Output, field, label, list, now_ms, optional, optional_num,
@@ -39,51 +40,19 @@ pub(super) fn execute(
             follow_successor,
             idem,
             ..
-        } => {
-            let channel = if follow_successor {
-                successor_or_self(session, channel)?
-            } else {
-                channel
-            };
-            let value = call(Request::MessageSend {
-                channel,
-                sub,
-                text: text_argument(text.unwrap_or_default())?,
-                mentions: mention,
-                reply_to,
-                idem: idem.idem,
-            })?;
-            let entry: api::Written = typed(&value)?;
-            let text = if follow_successor {
-                format!("Sent {} in {}", entry.id, entry.channel)
-            } else {
-                format!("Sent {}", entry.id)
-            };
-            Ok(Output {
-                plain: Some(entry.id),
-                text,
-                value,
-            })
-        }
-        MessageCommand::Pending { channel } => {
-            let value = call(Request::MessagePending { channel })?;
-            let items: Vec<api::Message> = list(&value, "items")?;
-            Ok(Output::listing(
-                value,
-                &items,
-                message_fields,
-                message_line,
-                Some("No messages wait to be resent"),
-            ))
-        }
+        } => send(
+            session,
+            channel,
+            sub,
+            text,
+            mention,
+            reply_to,
+            follow_successor,
+            idem,
+        ),
+        MessageCommand::Pending { channel } => pending(call(Request::MessagePending { channel })?),
         MessageCommand::Resend { channel, message } => {
-            let value = call(Request::MessageResend { channel, message })?;
-            let entry: api::Written = typed(&value)?;
-            Ok(Output {
-                plain: Some(entry.id.clone()),
-                text: format!("Resent as {} in {}", entry.id, entry.channel),
-                value,
-            })
+            resend(call(Request::MessageResend { channel, message })?)
         }
         MessageCommand::Forward {
             channel,
@@ -109,36 +78,20 @@ pub(super) fn execute(
             contact,
             text,
             idem,
-        } => {
-            let value = call(Request::MessageDm {
-                contact,
-                text: text_argument(text)?,
-                idem: idem.idem,
-            })?;
-            let entry: api::Written = typed(&value)?;
-            Ok(Output {
-                plain: None,
-                text: format!("Sent {} in {}", entry.id, entry.channel),
-                value,
-            })
-        }
+        } => dm(call(Request::MessageDm {
+            contact,
+            text: text_argument(text)?,
+            idem: idem.idem,
+        })?),
         MessageCommand::Fetch {
             channel,
             message,
             wait,
-        } => {
-            let value = call(Request::MessageFetch {
-                channel,
-                message,
-                wait_ms: Some(wait.saturating_mul(1000)),
-            })?;
-            let item: api::Message = typed(&value)?;
-            Ok(Output {
-                plain: records([message_fields(&item)]),
-                text: message_line(&item),
-                value,
-            })
-        }
+        } => fetch(call(Request::MessageFetch {
+            channel,
+            message,
+            wait_ms: Some(wait.saturating_mul(1000)),
+        })?),
         MessageCommand::Read {
             channel,
             sub,
@@ -168,138 +121,64 @@ pub(super) fn execute(
             follow: false,
             max_bytes,
             predecessor,
-        } => {
-            // The predecessor's entries inside the boundary are the latest
-            // valid entries of the source: a read of the source keeps only
-            // valid entries.
-            let earlier = if predecessor {
-                let status: api::MigrationStatus = typed(&call(Request::MigrationStatus {
-                    channel: channel.clone(),
-                })?)?;
-                match status.predecessor {
-                    Some(source) => {
-                        let page: api::HistoryPage = typed(&call(Request::MessageHistory {
-                            channel: source.clone(),
-                            sub: None,
-                            before: None,
-                            limit: Some(limit.min(100)),
-                        })?)?;
-                        Some((source, page))
-                    }
-                    None => None,
-                }
-            } else {
-                None
-            };
-            let mut value = call(Request::MessageRead {
-                channel,
-                sub,
-                after,
-                limit: Some(limit),
-                wait_ms: wait.saturating_mul(1000),
-                ack,
-                max_bytes,
-            })?;
-            let messages: api::Messages = typed(&value)?;
-            if let Some((source, page)) = &earlier {
-                value["predecessor"] = serde_json::json!({
-                    "channel": source,
-                    "items": page.items,
-                    "older": page.older,
-                });
-            }
-            let mut output = message_page(value, &messages.items);
-            if let Some(earlier) = &earlier {
-                // The predecessor's entries come first, then a line that
-                // marks the certified boundary. Plain output keeps one
-                // record per entry of the read channel.
-                let mut lines: Vec<String> = earlier.1.items.iter().map(message_line).collect();
-                lines.push(format!(
-                    "----- {} continues here: certified boundary -----",
-                    earlier.0
-                ));
-                if !messages.items.is_empty() {
-                    lines.push(output.text);
-                }
-                output.text = lines.join("\n");
-            }
-            Ok(output)
-        }
+        } => read(
+            session,
+            channel,
+            sub,
+            after,
+            limit,
+            wait,
+            ack,
+            max_bytes,
+            predecessor,
+        ),
         MessageCommand::History {
             channel,
             sub,
             before,
             limit,
-        } => {
-            let value = call(Request::MessageHistory {
-                channel,
-                sub,
-                before,
-                limit: Some(limit),
-            })?;
-            let page: api::HistoryPage = typed(&value)?;
-            Ok(message_page(value, &page.items))
-        }
+        } => history(call(Request::MessageHistory {
+            channel,
+            sub,
+            before,
+            limit: Some(limit),
+        })?),
         MessageCommand::Timeline {
             channel,
             sub,
             before,
             after,
             limit,
-        } => {
-            let value = call(Request::MessageTimeline {
-                channel,
-                sub,
-                before,
-                after,
-                limit: Some(limit),
-            })?;
-            let timeline: api::TimelinePage = typed(&value)?;
-            Ok(message_page(value, &timeline.page.items))
-        }
+        } => timeline(call(Request::MessageTimeline {
+            channel,
+            sub,
+            before,
+            after,
+            limit: Some(limit),
+        })?),
         MessageCommand::Thread {
             channel,
             message,
             before,
             after,
             limit,
-        } => {
-            let value = call(Request::MessageThread {
-                channel,
-                message,
-                before,
-                after,
-                limit: Some(limit),
-            })?;
-            let thread: api::ThreadPage = typed(&value)?;
-            let items = std::iter::once(thread.root)
-                .chain(thread.replies)
-                .collect::<Vec<_>>();
-            Ok(message_page(value, &items))
-        }
+        } => thread(call(Request::MessageThread {
+            channel,
+            message,
+            before,
+            after,
+            limit: Some(limit),
+        })?),
         MessageCommand::Watch {
             channel,
             message,
             off,
             default,
-        } => {
-            let value = call(Request::MessageWatch {
-                channel,
-                message,
-                watch: (!default).then_some(!off),
-            })?;
-            let watch: api::ThreadWatch = typed(&value)?;
-            let state = if watch.watched {
-                "Watching"
-            } else {
-                "Not watching"
-            };
-            Ok(Output {
-                plain: Some(format!("{}\t{}", watch.root, watch.watched)),
-                text: format!("{state} thread {}", watch.root),
-                value,
-            })
-        }
+        } => watch(call(Request::MessageWatch {
+            channel,
+            message,
+            watch: (!default).then_some(!off),
+        })?),
         MessageCommand::React {
             channel,
             message,
@@ -340,282 +219,490 @@ pub(super) fn execute(
             reason_text,
             public,
             idem,
-        } => {
-            let value = call(Request::MessageRetract {
-                channel,
-                message,
-                visibility: if hidden {
-                    api::Visibility::Hidden
-                } else {
-                    api::Visibility::Shown
-                },
-                reason: Some(reason.name().to_owned()),
-                reason_text,
-                public,
-                idem: idem.idem,
-            })?;
-            let retracted: api::Retracted = typed(&value)?;
-            let mut text = format!("Retracted with {}", retracted.id);
-            if let Some(notice) = &retracted.notice {
-                match &notice.sent {
-                    Some(sent) => {
-                        text.push_str(&format!("; told {} with {sent}", short(&notice.recipient)));
-                    }
-                    None => text.push_str(&format!(
-                        "; the notice to {} waits until their direct channel opens",
-                        short(&notice.recipient)
-                    )),
-                }
-            }
-            Ok(Output {
-                plain: Some(format!(
-                    "{}\t{}\t{}",
-                    retracted.id,
-                    api::name(&retracted.kind),
-                    retracted
-                        .notice
-                        .as_ref()
-                        .and_then(|notice| notice.sent.clone())
-                        .unwrap_or_else(|| "-".to_owned())
-                )),
-                text,
-                value,
-            })
-        }
+        } => retract(call(Request::MessageRetract {
+            channel,
+            message,
+            visibility: if hidden {
+                api::Visibility::Hidden
+            } else {
+                api::Visibility::Shown
+            },
+            reason: Some(reason.name().to_owned()),
+            reason_text,
+            public,
+            idem: idem.idem,
+        })?),
         MessageCommand::Revisions { channel, message } => {
-            let value = call(Request::MessageRevisions { channel, message })?;
-            let revisions: api::Revisions = typed(&value)?;
-            Ok(Output::listing(
-                value,
-                &revisions.items,
-                |revision| {
-                    vec![
-                        revision.id.clone(),
-                        revision.timestamp_ms.to_string(),
-                        field(&revision.text),
-                    ]
-                },
-                |revision| {
-                    format!(
-                        "{}  {}  {}",
-                        utc(revision.timestamp_ms),
-                        revision.id,
-                        printable(&revision.text)
-                    )
-                },
-                None,
-            ))
+            revisions(call(Request::MessageRevisions { channel, message })?)
         }
-        MessageCommand::Search { query, limit } => {
-            let value = call(Request::MessageSearch {
-                query,
-                limit: Some(limit),
-            })?;
-            let found: api::SearchResults = typed(&value)?;
-            Ok(Output::listing(
-                value,
-                &found.items,
-                |hit| {
-                    vec![
-                        hit.channel.clone(),
-                        hit.sub.clone().unwrap_or_default(),
-                        hit.message.clone(),
-                        field(&hit.preview),
-                    ]
-                },
-                |hit| format!("{}  {}  {}", hit.channel, hit.message, label(&hit.preview)),
-                None,
-            ))
-        }
+        MessageCommand::Search { query, limit } => search(call(Request::MessageSearch {
+            query,
+            limit: Some(limit),
+        })?),
         MessageCommand::Context {
             channel,
             message,
             radius,
-        } => {
-            let value = call(Request::MessageContext {
-                channel,
-                message,
-                radius: Some(radius),
-            })?;
-            let page: api::MessageContext = typed(&value)?;
-            Ok(message_page(value, &page.page.items))
-        }
+        } => context(call(Request::MessageContext {
+            channel,
+            message,
+            radius: Some(radius),
+        })?),
         MessageCommand::At {
             channel,
             sub,
             at_ms,
-        } => {
-            let value = call(Request::MessageAt {
-                channel,
-                sub,
-                at_ms,
-            })?;
-            let result: api::MessageAt = typed(&value)?;
-            let plain = records(result.anchor.iter().map(|anchor| {
-                vec![
-                    anchor.message.clone(),
-                    anchor.position.to_string(),
-                    anchor.timestamp_ms.to_string(),
-                ]
-            }));
-            let text = result.anchor.map_or_else(
-                || "The stream has no readable entries".to_owned(),
-                |anchor| {
-                    format!(
-                        "{}  {}  {}",
-                        anchor.message,
-                        anchor.position,
-                        utc(anchor.timestamp_ms)
-                    )
-                },
-            );
-            Ok(Output { plain, text, value })
-        }
-        MessageCommand::Wait { timeout, limit } => {
-            let value = call(Request::MessageWait {
-                wait_ms: timeout.saturating_mul(1000),
-                limit: Some(limit),
-            })?;
-            let items: Vec<api::Addressed> = list(&value, "items")?;
-            let reminders: Vec<api::LaterItem> = if value.get("reminders").is_some() {
-                list(&value, "reminders")?
-            } else {
-                Vec::new()
-            };
-            let lines: Vec<String> = items
-                .iter()
-                .map(|item| format!("{}  {}", item.channel, message_line(&item.message)))
-                .chain(reminders.iter().map(later_line))
-                .collect();
-            Ok(Output {
-                plain: records(items.iter().map(|item| {
-                    let mut row = vec![item.channel.clone(), api::name(&item.channel_kind)];
-                    row.extend(message_fields(&item.message));
-                    row
-                })),
-                text: lines.join("\n"),
-                value,
-            })
-        }
+        } => at(call(Request::MessageAt {
+            channel,
+            sub,
+            at_ms,
+        })?),
+        MessageCommand::Wait { timeout, limit } => wait(call(Request::MessageWait {
+            wait_ms: timeout.saturating_mul(1000),
+            limit: Some(limit),
+        })?),
         MessageCommand::Mentions { limit } => {
-            let value = call(Request::MessageMentions { limit: Some(limit) })?;
-            let mentions: api::MentionResults = typed(&value)?;
-            Ok(Output::listing(
-                value,
-                &mentions.items,
-                |item| {
-                    vec![
-                        item.target.channel.clone(),
-                        item.target.sub.clone().unwrap_or_default(),
-                        item.notice.clone(),
-                        item.target.message.clone(),
-                        field(&item.target.preview),
-                    ]
-                },
-                |item| {
-                    format!(
-                        "{}  {}  {}  {}",
-                        item.target.channel,
-                        item.notice,
-                        item.target.message,
-                        label(&item.target.preview)
-                    )
-                },
-                None,
-            ))
+            mentions(call(Request::MessageMentions { limit: Some(limit) })?)
         }
-        MessageCommand::MentionRead { channel, notice } => {
-            let value = call(Request::MessageMentionRead { channel, notice })?;
-            Ok(Output {
-                plain: None,
-                text: "Mention marked read".to_owned(),
-                value,
-            })
-        }
+        MessageCommand::MentionRead { channel, notice } => Ok(Output {
+            plain: None,
+            text: "Mention marked read".to_owned(),
+            value: call(Request::MessageMentionRead { channel, notice })?,
+        }),
         MessageCommand::Ack {
             channel,
             sub,
             position,
-        } => {
-            let value = call(Request::MessageAck {
-                channel,
-                sub,
-                position,
-            })?;
-            Ok(Output {
-                plain: Some(value["cursor"].to_string()),
-                text: format!("Read cursor at {}", value["cursor"]),
-                value,
-            })
-        }
+        } => ack(call(Request::MessageAck {
+            channel,
+            sub,
+            position,
+        })?),
         MessageCommand::Save {
             channel,
             message,
             remind_in,
             remove,
-        } => {
-            let remind_ms =
-                remind_in.map(|seconds| now_ms().saturating_add(seconds.saturating_mul(1000)));
-            let value = call(Request::MessageSave {
-                channel,
-                message,
-                remind_ms,
-                remove,
-            })?;
-            let state: api::LaterState = typed(&value)?;
-            let text = match (state.saved, state.remind_ms) {
-                (false, _) => format!("Removed {} from later", state.message),
-                (true, None) => format!("Saved {} for later", state.message),
-                (true, Some(at)) => {
-                    format!("Saved {} for later, reminder at {}", state.message, utc(at))
-                }
-            };
-            Ok(Output {
-                plain: records([vec![
-                    state.message.clone(),
-                    yes(state.saved).to_owned(),
-                    optional_num(state.remind_ms),
-                ]]),
-                text,
-                value,
-            })
-        }
+        } => save(call(Request::MessageSave {
+            channel,
+            message,
+            remind_ms: remind_in
+                .map(|seconds| now_ms().saturating_add(seconds.saturating_mul(1000))),
+            remove,
+        })?),
         MessageCommand::Later { limit } => {
-            let value = call(Request::MessageLater { limit: Some(limit) })?;
-            let later: api::LaterList = typed(&value)?;
-            Ok(Output::listing(
-                value,
-                &later.items,
-                |item| {
-                    vec![
-                        item.channel.clone(),
-                        item.message.clone(),
-                        item.saved_ms.to_string(),
-                        optional_num(item.remind_ms),
-                        yes(item.due).to_owned(),
-                        item.entry
-                            .as_ref()
-                            .map_or_else(|| "-".to_owned(), |entry| field(&entry.text)),
-                    ]
-                },
-                later_line,
-                None,
-            ))
+            later(call(Request::MessageLater { limit: Some(limit) })?)
         }
         MessageCommand::Unread { channel, message } => {
-            let value = call(Request::MessageUnread { channel, message })?;
-            let sub = value["sub"].as_str();
-            Ok(Output {
-                plain: Some(format!("{}\t{}", value["cursor"], sub.unwrap_or("-"))),
-                text: match sub {
-                    Some(sub) => format!("Read cursor of {sub} at {}", value["cursor"]),
-                    None => format!("Read cursor at {}", value["cursor"]),
-                },
-                value,
-            })
+            unread(call(Request::MessageUnread { channel, message })?)
         }
     }?;
     Ok(CommandOutput::Buffered(output))
+}
+
+/// `message send`: sends `text`, in the successor of `channel` when
+/// `follow_successor`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one parameter for each option of the command"
+)]
+fn send(
+    session: &Session,
+    channel: String,
+    sub: Option<String>,
+    text: Option<String>,
+    mention: Vec<String>,
+    reply_to: Option<String>,
+    follow_successor: bool,
+    idem: Idem,
+) -> Result<Output, Failure> {
+    let channel = if follow_successor {
+        successor_or_self(session, channel)?
+    } else {
+        channel
+    };
+    let value = session.call(Request::MessageSend {
+        channel,
+        sub,
+        text: text_argument(text.unwrap_or_default())?,
+        mentions: mention,
+        reply_to,
+        idem: idem.idem,
+    })?;
+    let entry: api::Written = typed(&value)?;
+    let text = if follow_successor {
+        format!("Sent {} in {}", entry.id, entry.channel)
+    } else {
+        format!("Sent {}", entry.id)
+    };
+    Ok(Output::single(value, entry.id, text))
+}
+
+/// `message pending`: the daemon's answer `value`.
+fn pending(value: Value) -> Result<Output, Failure> {
+    let items: Vec<api::Message> = list(&value, "items")?;
+    Ok(Output::listing(
+        value,
+        &items,
+        message_fields,
+        message_line,
+        Some("No messages wait to be resent"),
+    ))
+}
+
+/// `message resend`: the daemon's answer `value`.
+fn resend(value: Value) -> Result<Output, Failure> {
+    let entry: api::Written = typed(&value)?;
+    let text = format!("Resent as {} in {}", entry.id, entry.channel);
+    Ok(Output::single(value, entry.id, text))
+}
+
+/// `message dm`: the daemon's answer `value`.
+fn dm(value: Value) -> Result<Output, Failure> {
+    let entry: api::Written = typed(&value)?;
+    Ok(Output {
+        plain: None,
+        text: format!("Sent {} in {}", entry.id, entry.channel),
+        value,
+    })
+}
+
+/// `message fetch`: the daemon's answer `value`.
+fn fetch(value: Value) -> Result<Output, Failure> {
+    let item: api::Message = typed(&value)?;
+    Ok(Output {
+        plain: records([message_fields(&item)]),
+        text: message_line(&item),
+        value,
+    })
+}
+
+/// `message read` without `--follow`. With `predecessor`, the entries of
+/// the channel's predecessor come first.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one parameter for each option of the command"
+)]
+fn read(
+    session: &Session,
+    channel: String,
+    sub: Option<String>,
+    after: Option<u64>,
+    limit: usize,
+    wait: u64,
+    ack: bool,
+    max_bytes: Option<u64>,
+    predecessor: bool,
+) -> Result<Output, Failure> {
+    let call = |request| session.call(request);
+    // The predecessor's entries inside the boundary are the latest
+    // valid entries of the source: a read of the source keeps only
+    // valid entries.
+    let earlier = if predecessor {
+        let status: api::MigrationStatus = typed(&call(Request::MigrationStatus {
+            channel: channel.clone(),
+        })?)?;
+        match status.predecessor {
+            Some(source) => {
+                let page: api::HistoryPage = typed(&call(Request::MessageHistory {
+                    channel: source.clone(),
+                    sub: None,
+                    before: None,
+                    limit: Some(limit.min(100)),
+                })?)?;
+                Some((source, page))
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+    let mut value = call(Request::MessageRead {
+        channel,
+        sub,
+        after,
+        limit: Some(limit),
+        wait_ms: wait.saturating_mul(1000),
+        ack,
+        max_bytes,
+    })?;
+    let messages: api::Messages = typed(&value)?;
+    if let Some((source, page)) = &earlier {
+        value["predecessor"] = serde_json::json!({
+            "channel": source,
+            "items": page.items,
+            "older": page.older,
+        });
+    }
+    let mut output = message_page(value, &messages.items);
+    if let Some(earlier) = &earlier {
+        // The predecessor's entries come first, then a line that
+        // marks the certified boundary. Plain output keeps one
+        // record per entry of the read channel.
+        let mut lines: Vec<String> = earlier.1.items.iter().map(message_line).collect();
+        lines.push(format!(
+            "----- {} continues here: certified boundary -----",
+            earlier.0
+        ));
+        if !messages.items.is_empty() {
+            lines.push(output.text);
+        }
+        output.text = lines.join("\n");
+    }
+    Ok(output)
+}
+
+/// `message history`: the daemon's answer `value`.
+fn history(value: Value) -> Result<Output, Failure> {
+    let page: api::HistoryPage = typed(&value)?;
+    Ok(message_page(value, &page.items))
+}
+
+/// `message timeline`: the daemon's answer `value`.
+fn timeline(value: Value) -> Result<Output, Failure> {
+    let timeline: api::TimelinePage = typed(&value)?;
+    Ok(message_page(value, &timeline.page.items))
+}
+
+/// `message thread`: the daemon's answer `value`, root first.
+fn thread(value: Value) -> Result<Output, Failure> {
+    let thread: api::ThreadPage = typed(&value)?;
+    let items = std::iter::once(thread.root)
+        .chain(thread.replies)
+        .collect::<Vec<_>>();
+    Ok(message_page(value, &items))
+}
+
+/// `message watch`: the daemon's answer `value`.
+fn watch(value: Value) -> Result<Output, Failure> {
+    let watch: api::ThreadWatch = typed(&value)?;
+    let state = if watch.watched {
+        "Watching"
+    } else {
+        "Not watching"
+    };
+    let text = format!("{state} thread {}", watch.root);
+    Ok(Output::single(
+        value,
+        format!("{}\t{}", watch.root, watch.watched),
+        text,
+    ))
+}
+
+/// `message retract`: the daemon's answer `value`.
+fn retract(value: Value) -> Result<Output, Failure> {
+    let retracted: api::Retracted = typed(&value)?;
+    let mut text = format!("Retracted with {}", retracted.id);
+    if let Some(notice) = &retracted.notice {
+        match &notice.sent {
+            Some(sent) => {
+                text.push_str(&format!("; told {} with {sent}", short(&notice.recipient)));
+            }
+            None => text.push_str(&format!(
+                "; the notice to {} waits until their direct channel opens",
+                short(&notice.recipient)
+            )),
+        }
+    }
+    let plain = format!(
+        "{}\t{}\t{}",
+        retracted.id,
+        api::name(&retracted.kind),
+        retracted
+            .notice
+            .as_ref()
+            .and_then(|notice| notice.sent.clone())
+            .unwrap_or_else(|| "-".to_owned())
+    );
+    Ok(Output::single(value, plain, text))
+}
+
+/// `message revisions`: the daemon's answer `value`.
+fn revisions(value: Value) -> Result<Output, Failure> {
+    let revisions: api::Revisions = typed(&value)?;
+    Ok(Output::listing(
+        value,
+        &revisions.items,
+        |revision| {
+            vec![
+                revision.id.clone(),
+                revision.timestamp_ms.to_string(),
+                field(&revision.text),
+            ]
+        },
+        |revision| {
+            format!(
+                "{}  {}  {}",
+                utc(revision.timestamp_ms),
+                revision.id,
+                printable(&revision.text)
+            )
+        },
+        None,
+    ))
+}
+
+/// `message search`: the daemon's answer `value`.
+fn search(value: Value) -> Result<Output, Failure> {
+    let found: api::SearchResults = typed(&value)?;
+    Ok(Output::listing(
+        value,
+        &found.items,
+        |hit| {
+            vec![
+                hit.channel.clone(),
+                hit.sub.clone().unwrap_or_default(),
+                hit.message.clone(),
+                field(&hit.preview),
+            ]
+        },
+        |hit| format!("{}  {}  {}", hit.channel, hit.message, label(&hit.preview)),
+        None,
+    ))
+}
+
+/// `message context`: the daemon's answer `value`.
+fn context(value: Value) -> Result<Output, Failure> {
+    let page: api::MessageContext = typed(&value)?;
+    Ok(message_page(value, &page.page.items))
+}
+
+/// `message at`: the daemon's answer `value`.
+fn at(value: Value) -> Result<Output, Failure> {
+    let result: api::MessageAt = typed(&value)?;
+    let plain = records(result.anchor.iter().map(|anchor| {
+        vec![
+            anchor.message.clone(),
+            anchor.position.to_string(),
+            anchor.timestamp_ms.to_string(),
+        ]
+    }));
+    let text = result.anchor.map_or_else(
+        || "The stream has no readable entries".to_owned(),
+        |anchor| {
+            format!(
+                "{}  {}  {}",
+                anchor.message,
+                anchor.position,
+                utc(anchor.timestamp_ms)
+            )
+        },
+    );
+    Ok(Output { plain, text, value })
+}
+
+/// `message wait`: the daemon's answer `value`.
+fn wait(value: Value) -> Result<Output, Failure> {
+    let items: Vec<api::Addressed> = list(&value, "items")?;
+    let reminders: Vec<api::LaterItem> = if value.get("reminders").is_some() {
+        list(&value, "reminders")?
+    } else {
+        Vec::new()
+    };
+    let lines: Vec<String> = items
+        .iter()
+        .map(|item| format!("{}  {}", item.channel, message_line(&item.message)))
+        .chain(reminders.iter().map(later_line))
+        .collect();
+    Ok(Output {
+        plain: records(items.iter().map(|item| {
+            let mut row = vec![item.channel.clone(), api::name(&item.channel_kind)];
+            row.extend(message_fields(&item.message));
+            row
+        })),
+        text: lines.join("\n"),
+        value,
+    })
+}
+
+/// `message mentions`: the daemon's answer `value`.
+fn mentions(value: Value) -> Result<Output, Failure> {
+    let mentions: api::MentionResults = typed(&value)?;
+    Ok(Output::listing(
+        value,
+        &mentions.items,
+        |item| {
+            vec![
+                item.target.channel.clone(),
+                item.target.sub.clone().unwrap_or_default(),
+                item.notice.clone(),
+                item.target.message.clone(),
+                field(&item.target.preview),
+            ]
+        },
+        |item| {
+            format!(
+                "{}  {}  {}  {}",
+                item.target.channel,
+                item.notice,
+                item.target.message,
+                label(&item.target.preview)
+            )
+        },
+        None,
+    ))
+}
+
+/// `message ack`: the daemon's answer `value`.
+fn ack(value: Value) -> Result<Output, Failure> {
+    let plain = value["cursor"].to_string();
+    let text = format!("Read cursor at {}", value["cursor"]);
+    Ok(Output::single(value, plain, text))
+}
+
+/// `message save`: the daemon's answer `value`.
+fn save(value: Value) -> Result<Output, Failure> {
+    let state: api::LaterState = typed(&value)?;
+    let text = match (state.saved, state.remind_ms) {
+        (false, _) => format!("Removed {} from later", state.message),
+        (true, None) => format!("Saved {} for later", state.message),
+        (true, Some(at)) => {
+            format!("Saved {} for later, reminder at {}", state.message, utc(at))
+        }
+    };
+    Ok(Output {
+        plain: records([vec![
+            state.message.clone(),
+            yes(state.saved).to_owned(),
+            optional_num(state.remind_ms),
+        ]]),
+        text,
+        value,
+    })
+}
+
+/// `message later`: the daemon's answer `value`.
+fn later(value: Value) -> Result<Output, Failure> {
+    let later: api::LaterList = typed(&value)?;
+    Ok(Output::listing(
+        value,
+        &later.items,
+        |item| {
+            vec![
+                item.channel.clone(),
+                item.message.clone(),
+                item.saved_ms.to_string(),
+                optional_num(item.remind_ms),
+                yes(item.due).to_owned(),
+                item.entry
+                    .as_ref()
+                    .map_or_else(|| "-".to_owned(), |entry| field(&entry.text)),
+            ]
+        },
+        later_line,
+        None,
+    ))
+}
+
+/// `message unread`: the daemon's answer `value`.
+fn unread(value: Value) -> Result<Output, Failure> {
+    let sub = value["sub"].as_str();
+    let plain = format!("{}\t{}", value["cursor"], sub.unwrap_or("-"));
+    let text = match sub {
+        Some(sub) => format!("Read cursor of {sub} at {}", value["cursor"]),
+        None => format!("Read cursor at {}", value["cursor"]),
+    };
+    Ok(Output::single(value, plain, text))
 }
 
 /// The undisputed successor of `channel`, or `channel` when no certified

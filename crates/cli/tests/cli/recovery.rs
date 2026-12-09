@@ -4,12 +4,11 @@
 //! certification, application, and conversation continuity.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use airc_api::text as tokens;
 use serde_json::Value;
 
-use crate::common::{Party, WAIT, invite_writer, items, text};
+use crate::common::{Party, eventually, invite_writer, items, text};
 
 /// A file path in `dir`.
 fn file(dir: &Path, name: &str) -> String {
@@ -32,14 +31,6 @@ fn pairing(party: &Party, owner: &str, watch: &[String], share: &[String]) {
         "owners": [{"id": owner, "records": [], "watch": watch, "share": share}],
     });
     std::fs::write(party.dir.join("owner-contacts.yaml"), config.to_string()).unwrap();
-}
-
-fn until(done: impl Fn() -> bool, what: &str, report: impl Fn() -> String) {
-    let deadline = Instant::now() + WAIT;
-    while !done() {
-        assert!(Instant::now() < deadline, "timed out: {what}: {}", report());
-        std::thread::sleep(Duration::from_millis(100));
-    }
 }
 
 fn channel_row(party: &Party, channel: &str) -> Option<Value> {
@@ -582,13 +573,13 @@ fn an_enrolled_owner_recovers_and_its_channel_moves_to_a_certified_successor() {
         ]);
     }
     recovered.json(&["channel", "join", &channel]);
-    until(
+    eventually(
+        "the successor starts with every seat",
         || {
             [&recovered, &bob, &carol].into_iter().all(|party| {
                 channel_row(party, &successor).is_some_and(|row| row["member"] == true)
             })
         },
-        "the successor starts with every seat",
         || {
             [&recovered, &bob, &carol]
                 .into_iter()
@@ -883,9 +874,9 @@ fn a_classic_channel_moves_to_the_hybrid_suite_through_a_certified_migration() {
         ],
         |applied| applied["successor"] == successor.as_str(),
     );
-    until(
-        || channel_row(&next, &successor).is_some_and(|row| row["member"] == true),
+    eventually(
         "the hybrid successor starts",
+        || channel_row(&next, &successor).is_some_and(|row| row["member"] == true),
         || next.json(&["channel", "list"]).to_string(),
     );
     next.json(&["message", "send", &successor, "After the move"]);

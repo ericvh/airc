@@ -1,7 +1,7 @@
 //! The offline check of a state directory, `airc daemon check`.
 
 use crate::owner_contacts::check_owner_contacts;
-use crate::settings;
+use crate::settings::{self, SettingsFile};
 use crate::state::{self, Journal, Keys, Paths, Profile, Rehearsal, Saved, SubStore};
 
 /// Why [`check`] refused a state directory.

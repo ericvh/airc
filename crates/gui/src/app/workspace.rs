@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use airc_api::api::{self, Request, Role};
+use airc_state::settings::SettingsFile;
 
 use crate::daemon::{Anchor, Query, Stream, Target};
 use crate::dialog::{Content, Dialog};
@@ -305,10 +306,7 @@ impl App {
     /// Applies the forge settings of the listed channels and of the open
     /// group's sub-channels, laying messages out again when they changed.
     pub(super) fn refresh_forge(&mut self, ctx: &egui::Context) {
-        let channels = self
-            .workspace
-            .as_ref()
-            .map_or(&[][..], |workspace| workspace.channels.as_slice());
+        let channels = self.channels();
         let group = self
             .stream
             .as_ref()
@@ -348,11 +346,21 @@ impl App {
 
     pub(super) fn channel(&self) -> Option<&api::Channel> {
         let current = &self.stream.as_ref()?.channel;
+        self.channels().iter().find(|c| &c.channel == current)
+    }
+
+    /// The listed channels; none before the workspace loads.
+    pub(super) fn channels(&self) -> &[api::Channel] {
         self.workspace
-            .as_ref()?
-            .channels
-            .iter()
-            .find(|c| &c.channel == current)
+            .as_ref()
+            .map_or(&[][..], |workspace| workspace.channels.as_slice())
+    }
+
+    /// The message `id` as the timeline or the open thread holds it.
+    pub(super) fn item(&self, id: &str) -> Option<&api::Message> {
+        self.timeline
+            .item(id)
+            .or_else(|| self.thread.as_ref()?.timeline.item(id))
     }
 
     pub(super) fn is_group(&self) -> bool {
@@ -372,17 +380,14 @@ impl App {
 
     /// The boundary bar of the open channel, if it has one.
     pub(super) fn boundary(&self) -> Option<crate::succession::Boundary> {
-        let channels = &self.workspace.as_ref()?.channels;
+        let channels = self.channels();
         crate::succession::Boundary::of(self.channel()?, channels)
     }
 
     /// Where the composer's message goes: the open channel, or the
     /// successor of an open source channel. `None` when it can go nowhere.
     pub(super) fn send_channel(&self, channel: &str) -> Option<String> {
-        let channels = self
-            .workspace
-            .as_ref()
-            .map_or(&[][..], |w| w.channels.as_slice());
+        let channels = self.channels();
         crate::succession::destination(channels, channel)
     }
 
@@ -408,42 +413,21 @@ impl App {
     }
 
     /// Whether the reader may edit its chat messages here, and whether it
-    /// may retract other members' as a moderator. Nothing is offered in a
-    /// group channel whose policy could not be read: its daemon may
-    /// predate edits, or the read failed. A direct channel has no channel
-    /// policy: both members edit and retract their own, once a policy read
-    /// of a group channel showed that the daemon knows edits.
+    /// may retract other members' as a moderator: [`message::Revising::of`].
     pub(super) fn revise_permissions(&self) -> message::Revising {
-        if !self.is_group() {
-            return message::Revising {
-                edit: self.revisions,
-                retract: self.revisions,
-                moderate: false,
-            };
-        }
-        let Some((group, policy)) = self
-            .group
-            .as_ref()
-            .and_then(|group| Some((group, group.policy.as_ref()?)))
-        else {
-            return message::Revising::default();
-        };
-        let (edits, operators) = (policy.edits, policy.operator_retraction);
-        let role = group
-            .members
-            .iter()
-            .find(|member| member.me)
-            .map(|member| member.role);
-        let moderate = match role {
-            Some(Role::Admin) => true,
-            Some(Role::Operator) => operators,
-            _ => false,
-        };
-        message::Revising {
-            edit: edits,
-            retract: true,
-            moderate,
-        }
+        let group = self.group.as_ref();
+        message::Revising::of(
+            self.is_group(),
+            self.revisions,
+            group.and_then(|group| group.policy.as_ref()),
+            group.and_then(|group| {
+                group
+                    .members
+                    .iter()
+                    .find(|member| member.me)
+                    .map(|member| member.role)
+            }),
+        )
     }
 
     pub(super) fn channel_title(&self) -> String {
@@ -515,10 +499,7 @@ impl App {
     /// the main stream of the successor that lists an open source channel.
     pub(super) fn listed_stream(&self) -> Option<Stream> {
         let stream = self.stream.as_ref()?;
-        let channels = self
-            .workspace
-            .as_ref()
-            .map_or(&[][..], |w| w.channels.as_slice());
+        let channels = self.channels();
         let conversation = crate::succession::conversation(channels, &stream.channel);
         Some(if conversation == stream.channel {
             stream.clone()
@@ -537,10 +518,7 @@ impl App {
                 }
             }
         }
-        let channels = self
-            .workspace
-            .as_ref()
-            .map_or(&[][..], |w| w.channels.as_slice());
+        let channels = self.channels();
         // A source channel with a tracked successor is listed under it, and
         // the successor's row is selected while the source is open.
         let hidden = crate::succession::listed_under_successor(channels);

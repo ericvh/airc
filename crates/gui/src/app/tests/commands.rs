@@ -1,6 +1,6 @@
 //! Desktop command dispatch through the workspace and a live daemon.
 
-use airc_api::api::{self, Invite, Request, Written};
+use airc_api::api::{self, Request, Written};
 use airc_daemon::state::Keys;
 
 use egui::{Event, Id, Key, Modifiers};
@@ -11,10 +11,7 @@ use crate::{
     panels,
 };
 
-use super::{
-    fixture::{Fixture, FixtureApi, Screen},
-    loopback_ticket,
-};
+use super::fixture::{Fixture, Screen};
 
 #[test]
 fn channel_header_reveals_actions_and_collapses_the_group_list() {
@@ -43,15 +40,7 @@ fn channel_header_reveals_actions_and_collapses_the_group_list() {
     screen.input("Sidebar engineering");
     screen.click("Create channel");
     screen.until("Message #Sidebar engineering");
-    api.call(&Request::ChannelCreate {
-        name: "Sidebar design".into(),
-        observers: Vec::new(),
-        max_hops: None,
-        sub_ttl_ms: None,
-        max_subs: None,
-        idem: None,
-    })
-    .unwrap();
+    api.create("Sidebar design");
 
     let is_design_row =
         |label: &str, at: egui::Pos2| label == "Sidebar design" && (65.0..300.0).contains(&at.x);
@@ -92,43 +81,9 @@ fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
     let reader = fixture.state("watch-reader");
     let author_api = fixture.start(&author);
     let reader_api = fixture.start(&reader);
-    let group: api::Channel = author_api
-        .call_as(&Request::ChannelCreate {
-            name: "Watch commands".into(),
-            observers: Vec::new(),
-            max_hops: None,
-            sub_ttl_ms: None,
-            max_subs: None,
-            idem: None,
-        })
-        .unwrap();
-    let send = |api: &FixtureApi<'_>, channel: &str, text: &str| -> Written {
-        api.call_as(&Request::MessageSend {
-            channel: channel.into(),
-            sub: None,
-            text: text.into(),
-            mentions: Vec::new(),
-            reply_to: None,
-            idem: None,
-        })
-        .unwrap()
-    };
-    let root = send(&author_api, &group.channel, "A fresh thread");
-    let invite: Invite = author_api
-        .call_as(&Request::ChannelInvite {
-            channel: group.channel.clone(),
-            role: api::Role::Writer,
-            history: api::History::Full,
-            ttl_ms: 60_000,
-            uses: 1,
-            name: true,
-        })
-        .unwrap();
-    reader_api
-        .call(&Request::ChannelJoin {
-            channel: loopback_ticket(&invite),
-        })
-        .unwrap();
+    let group = author_api.create("Watch commands");
+    let root = author_api.send(&group, "A fresh thread", &[]);
+    author_api.share(&reader_api, &group);
 
     let mut screen = Screen::new(&reader);
     screen.until("A fresh thread");
@@ -144,12 +99,9 @@ fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
         crate::composer::has_thread_focus(&screen.ctx).then_some(())
     });
     screen.wait_for_label("thread watching indicator", |label, _| label == "Watching");
-    let next = send(&author_api, &group.channel, "A newer timeline message");
+    let next = author_api.send(&group, "A newer timeline message", &[]);
     screen.until("A newer timeline message");
-    assert_eq!(
-        screen.chat.app.timeline.menu_target(),
-        Some(next.id.as_str())
-    );
+    assert_eq!(screen.chat.app.timeline.menu_target(), Some(next.as_str()));
     assert!(crate::composer::has_thread_focus(&screen.ctx));
     assert!(screen.chat.command_enabled(Command::Watch));
     assert!(screen.chat.command_checked(Command::Watch));
@@ -157,8 +109,8 @@ fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
     screen.wait_for_label("thread unwatched indicator", |label, _| label == "Watch");
     let thread: api::ThreadPage = reader_api
         .call_as(&Request::MessageThread {
-            channel: group.channel,
-            message: root.id,
+            channel: group,
+            message: root,
             before: None,
             after: None,
             limit: None,
@@ -176,7 +128,7 @@ fn watch_command_toggles_an_untouched_thread_and_respects_the_focused_thread() {
             identity: Keys::public(&author).unwrap().identity.to_string(),
         })
         .unwrap();
-    send(&reader_api, &dm.channel, "Direct chat message");
+    reader_api.send(&dm.channel, "Direct chat message", &[]);
     screen.chat.select(Stream::main(dm.channel));
     screen.until("Direct chat message");
     assert!(!screen.chat.command_enabled(Command::Watch));
@@ -198,16 +150,7 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
     let fixture = Fixture::new(1);
     let owner = fixture.state("desktop-controls");
     let api = fixture.start(&owner);
-    let channel: api::Channel = api
-        .call_as(&Request::ChannelCreate {
-            name: "Preview checks".into(),
-            observers: Vec::new(),
-            max_hops: None,
-            sub_ttl_ms: None,
-            max_subs: None,
-            idem: None,
-        })
-        .unwrap();
+    let channel = api.create("Preview checks");
     let mut screen = Screen::new(&owner);
     screen.until("Message #Preview checks");
     assert!(!screen.chat.command_enabled(Command::Reply));
@@ -243,18 +186,9 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
 
     let patch = "--- a/file.rs\n+++ b/file.rs\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;\n\
                  --- a/utils.rs\n+++ b/utils.rs\n@@ -4 +4 @@\n-let b = 3;\n+let b = 4;\n";
-    let fenced: Written = api
-        .call_as(&Request::MessageSend {
-            channel: channel.channel.clone(),
-            sub: None,
-            text: format!("```diff\n{patch}```"),
-            mentions: Vec::new(),
-            reply_to: None,
-            idem: None,
-        })
-        .unwrap();
+    let fenced = api.send(&channel, &format!("```diff\n{patch}```"), &[]);
     screen.click_widget("open inline patch", |ctx| {
-        ctx.data(|data| data.get_temp::<Id>(Id::unique(("patch-probe", &fenced.id))))
+        ctx.data(|data| data.get_temp::<Id>(Id::unique(("patch-probe", &fenced))))
     });
     screen.until("+ let a = 2;");
     screen.click("utils.rs");
@@ -266,7 +200,7 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
 
     let attached: Written = api
         .call_as(&Request::MessageAttach {
-            channel: channel.channel.clone(),
+            channel: channel.clone(),
             sub: None,
             text: "Verified diff".into(),
             reply_to: None,
@@ -304,8 +238,5 @@ fn desktop_commands_date_and_patch_actions_open_their_workspace_views() {
     screen.wait_for("date jump", |screen| {
         matches!(screen.chat.app.anchor, Anchor::Around(_)).then_some(())
     });
-    assert_eq!(
-        screen.chat.app.stream.as_ref().unwrap().channel,
-        channel.channel
-    );
+    assert_eq!(screen.chat.app.stream.as_ref().unwrap().channel, channel);
 }

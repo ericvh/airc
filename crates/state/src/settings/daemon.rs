@@ -1,10 +1,12 @@
 //! `daemon.yaml`: the daemon's network settings and whether it advertises
 //! its name.
 
+use std::path::PathBuf;
+
 use airc_net::Relays;
 use serde::{Deserialize, Serialize};
 
-use super::{Upgrade, edit_settings, inspect, open, refused, save};
+use super::{SettingsFile, Upgrade, edit_settings};
 use crate::{Error, Paths};
 
 /// The relay options of `airc daemon run` and `airc mailbox run`.
@@ -64,46 +66,44 @@ impl Default for Daemon {
 /// Version 2 added `advertise_name`, false when absent: no key changes.
 fn from_version_1(_keys: &mut serde_yaml_ng::Mapping) {}
 
-impl Daemon {
+impl SettingsFile for Daemon {
     /// Version of `daemon.yaml`.
-    pub const VERSION: u32 = 2;
+    const VERSION: u32 = 2;
 
     /// `daemon.yaml` was introduced at version 1; version 2 added
     /// `advertise_name`.
     const UPGRADES: &[Upgrade] = &[from_version_1];
 
-    /// Reads and checks `daemon.yaml` without writing it.
-    pub fn load(paths: &Paths) -> Result<Self, Error> {
-        let path = paths.settings();
-        let settings: Self = inspect(&path, Self::VERSION, Self::UPGRADES)?;
-        settings.check().map_err(|reason| refused(&path, reason))?;
-        Ok(settings)
+    fn path(paths: &Paths) -> PathBuf {
+        paths.settings()
     }
 
-    /// Opens `daemon.yaml` for use, upgrading an older format when
-    /// necessary and keeping the original bytes beside it.
-    pub fn open(paths: &Paths) -> Result<Self, Error> {
-        open(
-            &paths.settings(),
-            Self::VERSION,
-            Self::UPGRADES,
-            Self::check,
-        )
+    fn version(&self) -> u32 {
+        self.version
     }
 
-    /// Saves checked settings without replacing a file from a newer build.
-    pub fn save(&self, paths: &Paths) -> Result<(), Error> {
-        let path = paths.settings();
-        self.check().map_err(|reason| refused(&path, reason))?;
-        if self.version != Self::VERSION {
-            return Err(refused(
-                &path,
-                "only the current settings version can be written",
-            ));
+    fn check(&self) -> Result<(), &'static str> {
+        match self {
+            Self {
+                relays: Relays::Custom(urls),
+                ..
+            } if urls.is_empty() => Err("relays is an empty list; write 'none' to use no relay"),
+            Self {
+                relays: Relays::Disabled,
+                direct: false,
+                ..
+            } => Err("no relay and no direct path leaves no way to reach peers"),
+            Self {
+                discover_lan: true,
+                direct: false,
+                ..
+            } => Err("local-network discovery needs direct paths"),
+            _ => Ok(()),
         }
-        save(&path, Self::VERSION, Self::UPGRADES, self)
     }
+}
 
+impl Daemon {
     /// Enables direct paths and disables relays in the saved network settings.
     pub fn save_direct_only(paths: &Paths) -> Result<Self, Error> {
         edit_settings(
@@ -144,27 +144,6 @@ impl Daemon {
         urls.iter()
             .map(String::as_str)
             .filter(|url| !is_relay_url(url))
-    }
-
-    /// Why the settings cannot be combined, if they cannot.
-    pub fn check(&self) -> Result<(), &'static str> {
-        match self {
-            Self {
-                relays: Relays::Custom(urls),
-                ..
-            } if urls.is_empty() => Err("relays is an empty list; write 'none' to use no relay"),
-            Self {
-                relays: Relays::Disabled,
-                direct: false,
-                ..
-            } => Err("no relay and no direct path leaves no way to reach peers"),
-            Self {
-                discover_lan: true,
-                direct: false,
-                ..
-            } => Err("local-network discovery needs direct paths"),
-            _ => Ok(()),
-        }
     }
 }
 

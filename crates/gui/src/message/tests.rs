@@ -4,7 +4,8 @@ use airc_api::api::{Forwarded, Message, MessageKind};
 use egui::{Context, RawInput};
 use jiff::tz::TimeZone;
 
-use super::{Row, RowLayout};
+use super::{Row, RowLayout, chat_message};
+
 use crate::forward::{self, Original};
 
 #[test]
@@ -12,27 +13,13 @@ fn a_forward_shows_its_original_once_it_is_read() {
     let ctx = Context::default();
     crate::theme::install(&ctx);
     let message = Message {
-        position: 1,
-        id: "msg:forward".into(),
-        sub: None,
-        author: "0001:aa".into(),
-        owner: "0001:aa".into(),
-        author_kind: None,
-        timestamp_ms: 1_785_000_000_000,
         kind: MessageKind::Forward,
         text: "for review".into(),
-        refers_to: None,
-        mentions: Vec::new(),
-        attachments: Vec::new(),
         forwarded: Some(Forwarded {
             channel: "ch:source".into(),
             message: "msg:original".into(),
         }),
-        addressed: false,
-        hops: 0,
-        edited: None,
-        retraction: None,
-        notice: None,
+        ..chat_message("msg:forward", "0001:aa")
     };
     let key = ("ch:source".to_owned(), "msg:original".to_owned());
     let names = HashMap::new();
@@ -106,24 +93,8 @@ fn a_saved_message_says_so_above_its_author() {
     let ctx = Context::default();
     crate::theme::install(&ctx);
     let message = |id: &str| Message {
-        position: 1,
-        id: id.into(),
-        sub: None,
-        author: "0001:aa".into(),
-        owner: "0001:aa".into(),
-        author_kind: None,
-        timestamp_ms: 1_785_000_000_000,
-        kind: MessageKind::Chat,
         text: "hello".into(),
-        refers_to: None,
-        mentions: Vec::new(),
-        attachments: Vec::new(),
-        forwarded: None,
-        addressed: false,
-        hops: 0,
-        edited: None,
-        retraction: None,
-        notice: None,
+        ..chat_message(id, "0001:aa")
     };
     let item = |id: &str, remind_ms: Option<u64>, due: bool| LaterItem {
         channel: "ch:a".into(),
@@ -179,4 +150,49 @@ fn a_saved_message_says_so_above_its_author() {
         (None, Some("Reminder due"), Some("Saved for later"))
     );
     assert_eq!(due_height, plain + super::SAVED_HEIGHT);
+}
+
+#[test]
+fn revising_follows_the_channel_kind_policy_and_role() {
+    use airc_api::api::{ChannelPolicy, Role};
+
+    use super::Revising;
+
+    let revising = |edit, retract, moderate| Revising {
+        edit,
+        retract,
+        moderate,
+    };
+    // A direct channel: one's own, once the daemon is known to edit.
+    assert_eq!(Revising::of(false, false, None, None), Revising::default());
+    assert_eq!(
+        Revising::of(false, true, None, Some(Role::Admin)),
+        revising(true, true, false)
+    );
+    // A group channel whose policy was not read offers nothing.
+    assert_eq!(
+        Revising::of(true, true, None, Some(Role::Admin)),
+        Revising::default()
+    );
+    let policy = |edits, operator_retraction| ChannelPolicy {
+        channel: "ch:a".into(),
+        edits,
+        operator_retraction,
+    };
+    for (policy, role, expected) in [
+        (policy(true, false), Some(Role::Writer), (true, true, false)),
+        (policy(false, false), Some(Role::Admin), (false, true, true)),
+        (
+            policy(true, false),
+            Some(Role::Operator),
+            (true, true, false),
+        ),
+        (policy(true, true), Some(Role::Operator), (true, true, true)),
+        (policy(true, true), None, (true, true, false)),
+    ] {
+        assert_eq!(
+            Revising::of(true, false, Some(&policy), role),
+            revising(expected.0, expected.1, expected.2)
+        );
+    }
 }

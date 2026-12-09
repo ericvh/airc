@@ -9,12 +9,12 @@
 
 use std::fs;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::{self as state, Error, io_at};
+use crate::{self as state, Error, Paths, io_at};
 
 mod daemon;
 
@@ -22,10 +22,83 @@ pub use daemon::{Daemon, RelayFlags, is_relay_url};
 /// The YAML values an [`Upgrade`] step rewrites.
 pub use serde_yaml_ng::{Mapping, Value};
 
-pub(crate) fn refused(path: &Path, reason: impl ToString) -> Error {
+/// [`Error::Settings`]: the file at `path` does not hold the settings of
+/// this version, for `reason`.
+pub fn refused(path: &Path, reason: impl ToString) -> Error {
     Error::Settings {
         path: path.to_owned(),
         reason: reason.to_string(),
+    }
+}
+
+/// A settings file of a state directory: its schema, its versions, and
+/// where it is.
+pub trait SettingsFile: Serialize + DeserializeOwned + Default {
+    /// The version this build writes.
+    const VERSION: u32;
+    /// One step per earlier version this build reads, ending with the step
+    /// from `VERSION - 1`.
+    const UPGRADES: &'static [Upgrade];
+
+    /// The file in `paths`.
+    fn path(paths: &Paths) -> PathBuf;
+
+    /// The version these settings state.
+    fn version(&self) -> u32;
+
+    /// Why the settings cannot be combined, if they cannot.
+    fn check(&self) -> Result<(), &'static str> {
+        Ok(())
+    }
+
+    /// Reads and checks the file without writing it. An absent file gives
+    /// the defaults.
+    fn load(paths: &Paths) -> Result<Self, Error> {
+        let path = Self::path(paths);
+        let settings: Self = inspect(&path, Self::VERSION, Self::UPGRADES)?;
+        settings.check().map_err(|reason| refused(&path, reason))?;
+        Ok(settings)
+    }
+
+    /// Opens the file for use, upgrading an older version after the check
+    /// and keeping its original bytes beside it.
+    fn open(paths: &Paths) -> Result<Self, Error> {
+        open(
+            &Self::path(paths),
+            Self::VERSION,
+            Self::UPGRADES,
+            |settings: &Self| settings.check(),
+        )
+    }
+
+    /// Saves checked settings of the current version without replacing a
+    /// file from a newer build.
+    fn save(&self, paths: &Paths) -> Result<(), Error> {
+        let path = Self::path(paths);
+        self.check().map_err(|reason| refused(&path, reason))?;
+        if self.version() != Self::VERSION {
+            return Err(refused(
+                &path,
+                "only the current settings version can be written",
+            ));
+        }
+        save(&path, Self::VERSION, Self::UPGRADES, self)
+    }
+
+    /// Reads, edits, and checks the settings under one lock, without
+    /// overwriting changes to fields `edit` leaves alone. An unchanged
+    /// value is kept byte for byte.
+    fn update(paths: &Paths, edit: impl FnOnce(&mut Self)) -> Result<(), Error> {
+        edit_settings(
+            &Self::path(paths),
+            Self::VERSION,
+            Self::UPGRADES,
+            |settings: &mut Self| {
+                edit(settings);
+                settings.check()
+            },
+        )
+        .map(drop)
     }
 }
 

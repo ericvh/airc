@@ -1,6 +1,6 @@
-use crate::common::{Party, WAIT, pair, text};
+use crate::common::{Party, eventually, pair, text};
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[test]
 fn an_operator_invites_and_revokes_ordinary_members() {
@@ -307,19 +307,17 @@ fn two_daemons_share_a_channel_and_a_direct_message() {
         &channel,
         &["before bob", "welcome", "hello", "back", "bob is gone"],
     );
-    let deadline = Instant::now() + WAIT;
-    while bob.json(&["channel", "list"])["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|c| c["channel"] == channel.as_str() && c["member"] == true)
-    {
-        assert!(
-            Instant::now() < deadline,
-            "bob did not learn of the removal"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    eventually(
+        "bob did not learn of the removal",
+        || {
+            !bob.json(&["channel", "list"])["channels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["channel"] == channel.as_str() && c["member"] == true)
+        },
+        String::new,
+    );
     assert_eq!(bob.chats(&channel), ["welcome", "hello", "back"]);
 
     alice.stop();
@@ -402,22 +400,21 @@ fn an_invitation_admits_its_holder_once() {
     alice.json(&["channel", "revoke", &channel, &bob_identity]);
     bob.json(&["channel", "join", &many]);
     carol.json(&["channel", "join", &many]);
-    let deadline = Instant::now() + WAIT;
-    loop {
-        let members = alice.json(&["channel", "members", &channel]);
-        let identities: Vec<String> = members["members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|m| text(m, "identity"))
-            .collect();
-        assert!(!identities.contains(&bob_identity));
-        if identities.len() == 2 {
-            break;
-        }
-        assert!(Instant::now() < deadline, "carol was not admitted");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    eventually(
+        "carol was not admitted",
+        || {
+            let members = alice.json(&["channel", "members", &channel]);
+            let identities: Vec<String> = members["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| text(m, "identity"))
+                .collect();
+            assert!(!identities.contains(&bob_identity));
+            identities.len() == 2
+        },
+        String::new,
+    );
     std::thread::sleep(Duration::from_secs(3));
     let members = alice.json(&["channel", "members", &channel]);
     assert_eq!(members["members"].as_array().unwrap().len(), 2);

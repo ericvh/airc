@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use airc_api::attachment::ReadError;
+use serde_json::Value;
 
 use crate::output::{Failure, failure};
 
@@ -44,4 +45,47 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .persist_noclobber(path)
         .map(drop)
         .map_err(|error| error.error)
+}
+
+/// Reads the file at `path` of at most `limit` bytes. `what` names the file
+/// in errors.
+pub(crate) fn read_limited(path: &Path, limit: usize, what: &str) -> Result<Vec<u8>, Failure> {
+    read_bounded(path, limit, what, &format!("{what} exceeds {limit} bytes"))
+}
+
+/// [`read_limited`] in hexadecimal, as a request carries it.
+pub(crate) fn read_limited_hex(path: &Path, limit: usize, what: &str) -> Result<String, Failure> {
+    read_limited(path, limit, what).map(|bytes| airc_api::text::hex(&bytes))
+}
+
+/// Writes `bytes` to a new file at `path`. Returns the path as shown.
+pub(crate) fn save_new(path: &Path, bytes: &[u8], what: &str) -> Result<String, Failure> {
+    write_new(path, bytes)
+        .map_err(|error| failure("invalid_argument", format!("cannot save {what}: {error}")))?;
+    Ok(path.display().to_string())
+}
+
+/// Decodes the hexadecimal `hex` that the daemon sent and writes it to a new
+/// file at `path`. Returns the path as shown.
+pub(crate) fn save_new_hex(path: &Path, hex: &str, what: &str) -> Result<String, Failure> {
+    let bytes = airc_api::text::unhex(hex)
+        .ok_or_else(|| failure("connection_failed", format!("unexpected {what} data")))?;
+    save_new(path, &bytes, what)
+}
+
+/// Saves the hexadecimal field `field` of `value` to a new file at `to` and
+/// replaces the field with `file`, the path as shown, which it returns.
+pub(crate) fn to_file(
+    value: &mut Value,
+    field: &str,
+    to: &Path,
+    what: &str,
+) -> Result<String, Failure> {
+    let hex = value[field]
+        .as_str()
+        .ok_or_else(|| failure("connection_failed", format!("unexpected {what} data")))?;
+    let file = save_new_hex(to, hex, what)?;
+    value.as_object_mut().map(|object| object.remove(field));
+    value["file"] = file.clone().into();
+    Ok(file)
 }

@@ -11,26 +11,12 @@ use airc_proto::owner::{
     VerifiedOwnerHistory,
 };
 
-use crate::api;
-use crate::owner_contacts::offline_authority;
-use crate::state::{Journal, Keys, Paths, io_at};
-use crate::text;
+use crate::owner_contacts::{Checkpoint, offline_writer, owner_evidence};
+use crate::state::{Keys, Paths};
+use crate::{Error, api, text};
 
 fn refused(error: impl std::fmt::Display) -> api::Error {
     api::Error::new("invalid_argument", error.to_string())
-}
-
-fn state_error(error: crate::state::Error) -> api::Error {
-    api::Error::new(error.code(), error.to_string())
-}
-
-/// The node of a state directory's pinned owner histories, read from the
-/// journal and `owner-contacts.yaml`.
-fn pinned(paths: &Paths) -> Result<Node, api::Error> {
-    offline_authority(paths, Registry::default(), |node| {
-        Journal::restore_owner_evidence(paths, node)
-    })
-    .map_err(state_error)
 }
 
 /// The active path of `owner`, or of the owner whose active history holds
@@ -86,7 +72,7 @@ pub fn draft_enrollment(
     signers: Vec<PublicKey>,
     threshold: u8,
 ) -> Result<OwnerStatement, api::Error> {
-    let keys = Keys::public(paths).map_err(state_error)?;
+    let keys = Keys::public(paths).map_err(|error| Error::State(error).api())?;
     let keys = OwnerKeys {
         signing: keys.identity,
         encapsulation: keys.kem,
@@ -112,8 +98,10 @@ pub fn draft_transition(
     replacement: OwnerKeys,
     transition: Transition,
 ) -> Result<OwnerStatement, api::Error> {
-    let me = Keys::public(paths).map_err(state_error)?.identity;
-    let node = pinned(paths)?;
+    let me = Keys::public(paths)
+        .map_err(|error| Error::State(error).api())?
+        .identity;
+    let node = owner_evidence(paths).map_err(|error| Error::State(error).api())?;
     let path = active_path(&node, owner, &me)?;
     let registry = Registry::default();
     match transition {
@@ -134,7 +122,7 @@ pub fn endorse(
     passphrase: Option<&secrecy::SecretString>,
     statement: &OwnerStatement,
 ) -> Result<OwnerEndorsement, api::Error> {
-    let keys = Keys::load(paths, passphrase).map_err(state_error)?;
+    let keys = Keys::load(paths, passphrase).map_err(|error| Error::State(error).api())?;
     statement
         .endorse(&keys.identity, &Registry::default())
         .map_err(|error| match error {
@@ -153,33 +141,25 @@ pub fn submit(
     statement: &OwnerStatement,
     endorsements: Vec<OwnerEndorsement>,
 ) -> Result<api::OwnerHistory, api::Error> {
-    let me = Keys::public(paths).map_err(state_error)?.identity;
+    let me = Keys::public(paths)
+        .map_err(|error| Error::State(error).api())?
+        .identity;
     let registry = Registry::default();
     let (owner, records, _) = statement
         .assemble(endorsements, &registry)
         .map_err(refused)?;
-    let lock = paths.dir.join("daemon.lock");
-    let _lock = crate::local::claim_stopped_daemon(paths)
-        .map_err(io_at(&lock))
-        .map_err(state_error)?;
-    let (mut journal, contents) = Journal::open(paths).map_err(state_error)?;
-    let mut node = offline_authority(paths, registry, |node| {
-        if let Some(checkpoint) = &contents.checkpoint {
-            node.restore_owner_checkpoint(&checkpoint.state)
-                .map_err(|error| crate::state::Error::Delegation(error.to_string()))?;
-        }
-        for record in contents.records {
-            if matches!(record, airc_node::Stored::OwnerHistory { .. }) {
-                node.restore(record)
-                    .map_err(|error| crate::state::Error::Delegation(error.to_string()))?;
-            }
-        }
-        Ok::<_, crate::state::Error>(())
-    })
-    .map_err(state_error)?;
-    journal.append(&node.take_stored()).map_err(state_error)?;
+    let (mut node, mut journal, _lock) = offline_writer(
+        paths,
+        registry,
+        Checkpoint::Owner,
+        |record| matches!(record, airc_node::Stored::OwnerHistory { .. }),
+        |error| crate::state::Error::Delegation(error.to_string()),
+    )
+    .map_err(|error| Error::State(error).api())?;
     node.pin_owner(owner.clone(), &records).map_err(refused)?;
-    journal.append(&node.take_stored()).map_err(state_error)?;
+    journal
+        .append(&node.take_stored())
+        .map_err(|error| Error::State(error).api())?;
     view(&node, &owner, &me).ok_or_else(|| api::Error::internal("submitted owner not pinned"))
 }
 

@@ -47,9 +47,10 @@ fn connect(session: &Session, identity: &str) -> Result<CommandOutput, Failure> 
 fn buffered(command: SubCommand, session: &Session) -> Result<Output, Failure> {
     let created = |what: &str, value: Value| -> Result<Output, Failure> {
         let sub: api::Sub = typed(&value)?;
-        Ok(Output {
-            plain: Some(sub.identity.clone()),
-            text: format!(
+        Ok(Output::single(
+            value,
+            sub.identity.clone(),
+            format!(
                 "{what} sub-identity {}\nChannel:  {}\nExpires:  {} (in {} s)\nAct as it with --as {}",
                 sub.identity,
                 sub.channel,
@@ -57,8 +58,7 @@ fn buffered(command: SubCommand, session: &Session) -> Result<Output, Failure> {
                 sub.remaining_ms / 1000,
                 sub.identity
             ),
-            value,
-        })
+        ))
     };
     match command {
         SubCommand::Connect { .. } => unreachable!("streaming command"),

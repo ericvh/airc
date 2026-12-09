@@ -393,17 +393,8 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
         (activity.reactions == remaining).then_some(())
     });
 
-    let elsewhere: api::Channel = observer_api
-        .call_as(&Request::ChannelCreate {
-            name: "Observer workspace".to_owned(),
-            observers: Vec::new(),
-            max_hops: None,
-            sub_ttl_ms: None,
-            max_subs: None,
-            idem: None,
-        })
-        .unwrap();
-    reader.chat.select(Stream::main(elsewhere.channel));
+    let elsewhere = observer_api.create("Observer workspace");
+    reader.chat.select(Stream::main(elsewhere));
     reader.until("Message #Observer workspace");
     let send_mention =
         |client: &FixtureApi<'_>, text: &str, destination: Option<String>| -> Written {
@@ -706,17 +697,7 @@ fn the_composer_sends_images_with_previews_in_subchannels_and_threads() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");
     let api = fixture.start(&paths);
-    let channel: api::Channel = api
-        .call_as(&Request::ChannelCreate {
-            name: "Image review".into(),
-            observers: Vec::new(),
-            max_hops: None,
-            sub_ttl_ms: None,
-            max_subs: None,
-            idem: None,
-        })
-        .unwrap();
-    let channel = channel.channel;
+    let channel = api.create("Image review");
     let mut screen = Screen::new(&paths);
     screen.until("Message #Image review");
     let sub = screen.create_subchannel("builds", "Image review  /  builds");
@@ -869,16 +850,7 @@ fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");
     let api = fixture.start(&paths);
-    let channel: api::Channel = api
-        .call_as(&Request::ChannelCreate {
-            name: "studio".into(),
-            observers: Vec::new(),
-            max_hops: None,
-            sub_ttl_ms: None,
-            max_subs: None,
-            idem: None,
-        })
-        .unwrap();
+    let channel = api.create("studio");
     let mut screen = Screen::new(&paths);
     screen.until("Connected");
     screen.click_control(Id::unique(panels::IDENTITY_BUTTON));
@@ -911,11 +883,7 @@ fn the_profile_window_publishes_a_name_and_a_status_and_keeps_preferences() {
     struct Statuses {
         statuses: Vec<api::MemberStatus>,
     }
-    let listed: Statuses = api
-        .call_as(&Request::StatusList {
-            channel: channel.channel,
-        })
-        .unwrap();
+    let listed: Statuses = api.call_as(&Request::StatusList { channel }).unwrap();
     assert_eq!(listed.statuses[0].status.text, "Focusing");
 
     screen.click("Preferences");
@@ -935,31 +903,14 @@ fn a_hidden_window_reads_nothing_until_it_shows_again() {
     let fixture = Fixture::new(2);
     let paths = fixture.state("owner");
     let api = fixture.start(&paths);
-    let channel: api::Channel = api
-        .call_as(&Request::ChannelCreate {
-            name: "quiet".into(),
-            observers: Vec::new(),
-            max_hops: None,
-            sub_ttl_ms: None,
-            max_subs: None,
-            idem: None,
-        })
-        .unwrap();
+    let channel = api.create("quiet");
     let mut screen = Screen::new(&paths);
     screen.until("Message #quiet");
 
     screen.chat.set_visible(false);
     screen.paint(Vec::new());
     std::thread::sleep(Duration::from_millis(100));
-    api.call(&Request::MessageSend {
-        channel: channel.channel,
-        sub: None,
-        text: "sent while hidden".into(),
-        mentions: Vec::new(),
-        reply_to: None,
-        idem: None,
-    })
-    .unwrap();
+    api.send(&channel, "sent while hidden", &[]);
     let until = Instant::now() + Duration::from_millis(1500);
     while Instant::now() < until {
         screen.paint(Vec::new());
@@ -1016,36 +967,10 @@ fn direct_messages_are_named_before_they_are_opened() {
     let owner_api = fixture.start(&owner);
     let friend_api = fixture.start(&friend);
     let friend_key = Keys::public(&friend).unwrap().identity.to_string();
-    let create = |name: &str| {
-        owner_api
-            .call_as::<api::Channel>(&Request::ChannelCreate {
-                name: name.into(),
-                observers: Vec::new(),
-                max_hops: None,
-                sub_ttl_ms: None,
-                max_subs: None,
-                idem: None,
-            })
-            .unwrap()
-            .channel
-    };
     // The friend's card reaches the owner only through this group channel.
-    let shared = create("Shared");
-    let invite: Invite = owner_api
-        .call_as(&Request::ChannelInvite {
-            channel: shared.clone(),
-            role: api::Role::Writer,
-            history: api::History::Full,
-            ttl_ms: 60_000,
-            uses: 1,
-            name: true,
-        })
-        .unwrap();
-    friend_api
-        .call(&Request::ChannelJoin {
-            channel: loopback_ticket(&invite),
-        })
-        .unwrap();
+    let shared = owner_api.create("Shared");
+    owner_api.share(&friend_api, &shared);
+
     friend_api
         .call(&Request::ProfileSet {
             card: api::ProfileCard {
@@ -1078,7 +1003,7 @@ fn direct_messages_are_named_before_they_are_opened() {
         })
         .unwrap()
         .channel;
-    let quiet = create("Quiet");
+    let quiet = owner_api.create("Quiet");
 
     let mut screen = Screen::new(&owner);
     screen.until("Connected");

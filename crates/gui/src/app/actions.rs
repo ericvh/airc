@@ -309,24 +309,14 @@ impl Chat {
                 }
             }
             Action::Message(message::Action::Inspect(id)) => {
-                let item = self
-                    .app
-                    .timeline
-                    .item(&id)
-                    .or_else(|| self.app.thread.as_ref()?.timeline.item(&id))
-                    .cloned();
+                let item = self.app.item(&id).cloned();
                 if let Some(item) = item {
                     self.app.open(Content::Message(Box::new(item)));
                 }
             }
             Action::Message(message::Action::Reply(id)) => self.open_thread(id, true, None),
             Action::Message(message::Action::Edit(id)) => {
-                let item = self
-                    .app
-                    .timeline
-                    .item(&id)
-                    .or_else(|| self.app.thread.as_ref()?.timeline.item(&id))
-                    .cloned();
+                let item = self.app.item(&id).cloned();
                 if let (Some(item), Some(stream)) = (item, &self.app.stream) {
                     let form = crate::dialog::EditForm {
                         channel: stream.channel.clone(),
@@ -390,9 +380,7 @@ impl Chat {
                 if let Some(stream) = &self.app.stream {
                     let choices = self
                         .app
-                        .workspace
-                        .as_ref()
-                        .map_or(&[][..], |workspace| workspace.channels.as_slice())
+                        .channels()
                         .iter()
                         .filter(|channel| channel.member)
                         .map(|channel| {

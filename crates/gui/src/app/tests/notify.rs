@@ -3,17 +3,18 @@
 
 use std::time::{Duration, Instant};
 
-use airc_api::api::{self, Invite, Request, Written};
+use airc_api::api::Request;
 use airc_daemon::state::Keys;
 use egui::RawInput;
 
+use super::Fixture;
 use super::fixture::{FixtureApi, Screen};
-use super::{Fixture, loopback_ticket};
 use crate::app::actions::Action;
 use crate::daemon::Stream;
 use crate::notify::{Notice, Recording};
 use crate::panels::NavAction;
 use crate::settings::Settings;
+use airc_state::settings::SettingsFile;
 
 /// Sends a message from `friend` in `channel` that mentions `owner`, and
 /// waits until the owner's daemon lists it in Activity. Returns its
@@ -25,42 +26,7 @@ fn mention(
     channel: &str,
     text: &str,
 ) -> String {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    // The friend can write once its join has synced the channel.
-    let written: Written = loop {
-        match friend.call_as(&Request::MessageSend {
-            channel: channel.to_owned(),
-            sub: None,
-            text: text.to_owned(),
-            mentions: vec![owner_key.to_owned()],
-            reply_to: None,
-            idem: None,
-        }) {
-            Ok(written) => break written,
-            Err(error) => assert!(Instant::now() < deadline, "{error}"),
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    };
-    loop {
-        let page: api::ActivityPage = owner
-            .call_as(&Request::ActivityList {
-                kind: Some(api::ActivityKind::Mention),
-                unread_only: true,
-                query: None,
-                before: None,
-                limit: Some(20),
-            })
-            .unwrap();
-        if let Some(item) = page
-            .items
-            .iter()
-            .find(|item| item.target.message == written.id)
-        {
-            return item.cursor.event.clone();
-        }
-        assert!(Instant::now() < deadline, "the mention did not sync");
-        std::thread::sleep(Duration::from_millis(30));
-    }
+    owner.mention_event(&friend.send(channel, text, &[owner_key]))
 }
 
 /// Paints until the window has read `event` from Activity, and returns
@@ -86,36 +52,9 @@ fn mentions_notify_unless_held_back_and_a_click_opens_them() {
     let owner_api = fixture.start(&owner);
     let friend_api = fixture.start(&friend);
     let owner_key = Keys::public(&owner).unwrap().identity.to_string();
-    let create = |name: &str| {
-        owner_api
-            .call_as::<api::Channel>(&Request::ChannelCreate {
-                name: name.into(),
-                observers: Vec::new(),
-                max_hops: None,
-                sub_ttl_ms: None,
-                max_subs: None,
-                idem: None,
-            })
-            .unwrap()
-            .channel
-    };
-    let shared = create("Shared");
-    let quiet = create("Quiet");
-    let invite: Invite = owner_api
-        .call_as(&Request::ChannelInvite {
-            channel: shared.clone(),
-            role: api::Role::Writer,
-            history: api::History::Full,
-            ttl_ms: 60_000,
-            uses: 1,
-            name: true,
-        })
-        .unwrap();
-    friend_api
-        .call(&Request::ChannelJoin {
-            channel: loopback_ticket(&invite),
-        })
-        .unwrap();
+    let shared = owner_api.create("Shared");
+    let quiet = owner_api.create("Quiet");
+    owner_api.share(&friend_api, &shared);
     let shared_stream = Stream::main(shared.clone());
     let quiet_stream = Stream::main(quiet);
 

@@ -104,13 +104,13 @@ pub(super) fn execute(
                 value["name_source"] = api::name(&api::NameSource::Token).into();
                 named.push_str(&format!("  {}", printable(&name.name)));
             }
-            Ok(Output {
-                plain: Some(token.clone()),
-                text: format!(
+            Ok(Output::single(
+                value,
+                token.clone(),
+                format!(
                     "Delegation for {named}:\n{token}\nThe identity adopts it with 'airc identity adopt DELEGATION'."
                 ),
-                value,
-            })
+            ))
         }
         IdentityCommand::Adopt { delegation } => {
             let offline_adopt = || -> Result<_, Failure> {
@@ -175,11 +175,11 @@ pub(super) fn execute(
         IdentityCommand::RotationProof { channel, former } => {
             let value = session.call(Request::IdentityRotationProof { channel, former })?;
             let consent: api::RotationOffer = typed(&value)?;
-            Ok(Output {
-                plain: Some(consent.rotation.clone()),
-                text: consent.rotation,
+            Ok(Output::single(
                 value,
-            })
+                consent.rotation.clone(),
+                consent.rotation,
+            ))
         }
         IdentityCommand::Store => {
             let current = input.unlock(paths)?;

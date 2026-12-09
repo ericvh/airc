@@ -35,6 +35,14 @@ pub fn owner_only(metadata: &Metadata) -> bool {
     }
 }
 
+/// Whether the files at `a` and `b` are both readable and hold the same
+/// bytes. Files of different lengths are not read.
+pub fn same_bytes(a: &Path, b: &Path) -> bool {
+    let length = |path: &Path| fs::metadata(path).map(|metadata| metadata.len()).ok();
+    length(a).is_some_and(|size| length(b) == Some(size))
+        && matches!((fs::read(a), fs::read(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Whether `path` is a regular file, not a symbolic link, that grants no
 /// access to the group or to others: a usable private upgrade backup.
 pub fn private_file(path: &Path) -> io::Result<bool> {

@@ -72,6 +72,16 @@ impl Boundary {
         matches!(self, Self::Continued { .. } | Self::Continues { .. })
     }
 
+    /// Where a message written in `channel`, the channel of this bar, goes:
+    /// the tracked successor of a source, else `channel`. `None` when it
+    /// does not [accept messages](Self::accepts_messages).
+    pub fn destination(&self, channel: &str) -> Option<String> {
+        self.accepts_messages().then(|| match self {
+            Self::Continued { successor } => successor.clone(),
+            _ => channel.to_owned(),
+        })
+    }
+
     /// The text of the bar.
     pub fn text(&self) -> String {
         match self {
@@ -145,11 +155,10 @@ pub(crate) fn destination(channels: &[api::Channel], channel: &str) -> Option<St
     let Some(held) = channels.iter().find(|c| c.channel == channel) else {
         return Some(channel.to_owned());
     };
-    match Boundary::of(held, channels) {
-        Some(Boundary::Continued { successor }) => Some(successor),
-        Some(Boundary::Moving { .. } | Boundary::Disputed) => None,
-        Some(Boundary::Continues { .. }) | None => Some(channel.to_owned()),
-    }
+    Boundary::of(held, channels).map_or_else(
+        || Some(channel.to_owned()),
+        |boundary| boundary.destination(channel),
+    )
 }
 
 #[cfg(test)]

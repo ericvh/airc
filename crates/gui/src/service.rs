@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use airc_api::api;
 use airc_state::Paths;
-use airc_state::settings::Daemon;
+use airc_state::settings::{Daemon, SettingsFile};
 use egui::{Context, Frame, Id, Margin, Modal, RichText, ScrollArea, Ui};
 
 use crate::daemon_label::Presence;
@@ -32,7 +32,7 @@ pub(crate) use connections::Choices;
 pub(crate) use connections::PICKER;
 
 use command::tool;
-pub(crate) use command::{install_at_launch, output_within, update_command};
+pub(crate) use command::{answer, install_at_launch, update_command};
 use job::{Failure, Job, Keys, Outcome, Service, Suite};
 use network::{Network, Overrides};
 

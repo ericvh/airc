@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use airc_api::api::{Message, MessageKind, RetractionKind};
+use airc_api::api::{Message, MessageKind, Reason, RetractionKind};
 use egui::Color32;
 
 use crate::theme::{ACCENT, MUTED, TEXT, WARNING, literal};
@@ -162,11 +162,7 @@ pub(crate) fn retracted_text(message: &Message, names: &HashMap<String, String>)
     };
     if let Some(reason) = &retraction.reason {
         text.push_str(" · ");
-        text.push_str(reason_label(&reason.code));
-        if let Some(explanation) = &reason.text {
-            text.push_str(": ");
-            text.push_str(explanation);
-        }
+        text.push_str(&reason_words(reason));
     }
     text
 }
@@ -177,31 +173,41 @@ pub(crate) fn notice_text(message: &Message) -> String {
     let Some(notice) = &message.notice else {
         return message.text.clone();
     };
-    let mut text = format!(
+    format!(
         "A moderator retracted a message by you or your helper. Reason: {}",
-        reason_label(&notice.reason.code)
-    );
-    if let Some(explanation) = &notice.reason.text {
-        text.push_str(": ");
-        text.push_str(explanation);
-    }
-    text
+        reason_words(&notice.reason)
+    )
 }
+
+/// A retraction reason in words: its [`reason_label`], then the
+/// moderator's explanation, which is peer text.
+fn reason_words(reason: &Reason) -> String {
+    match &reason.text {
+        Some(explanation) => format!("{}: {explanation}", reason_label(&reason.code)),
+        None => reason_label(&reason.code).to_owned(),
+    }
+}
+
+/// The retraction reason codes and their words, in the order a moderator
+/// chooses among them.
+pub(crate) const REASONS: [(&str, &str); 8] = [
+    ("spam", "spam"),
+    ("harassment", "harassment"),
+    ("personal-data", "personal data"),
+    ("credentials", "credentials"),
+    ("illegal", "illegal content"),
+    ("off-topic", "off topic"),
+    ("legal-request", "legal request"),
+    ("other", "other"),
+];
 
 /// A reason code in words. A code this build does not know is shown as
 /// sent.
 pub(crate) fn reason_label(code: &str) -> &str {
-    match code {
-        "spam" => "spam",
-        "harassment" => "harassment",
-        "personal-data" => "personal data",
-        "credentials" => "credentials",
-        "illegal" => "illegal content",
-        "off-topic" => "off topic",
-        "legal-request" => "legal request",
-        "other" => "other",
-        code => code,
-    }
+    REASONS
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map_or(code, |(_, words)| words)
 }
 
 #[derive(Clone, Copy)]

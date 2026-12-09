@@ -185,9 +185,9 @@ pub fn discover_with(
     profile: &RemoteDaemon,
     program: &std::path::Path,
 ) -> Result<Vec<Found>, String> {
-    use std::io::{Read, Write};
+    use std::io::Write;
     use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     let mut child = Command::new(program)
         .args([
@@ -213,32 +213,14 @@ pub fn discover_with(
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(discovery_script().as_bytes());
     }
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            if let Some(pipe) = pipe {
-                let _ = pipe.take(DISCOVERY_BYTES).read_to_string(&mut text);
-            }
-            text
-        })
-    };
-    let stdout = read(child.stdout.take().map(|pipe| Box::new(pipe) as _));
-    let stderr = read(child.stderr.take().map(|pipe| Box::new(pipe) as _));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("SSH did not answer in time.".into());
-        }
-        std::thread::sleep(Duration::from_millis(40));
-    };
-    let output = stdout.join().unwrap_or_default();
+    let output = crate::process::collect_within(child, Duration::from_secs(10), DISCOVERY_BYTES)
+        .map_err(|error| error.to_string())?
+        .ok_or("SSH did not answer in time.")?;
+    // Text that is not UTF-8 counts as no text.
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap_or_default();
+    let status = output.status;
+    let (output, reason) = (text(output.stdout), text(output.stderr));
     if !status.success() {
-        let reason = stderr.join().unwrap_or_default();
         let reason: String = reason.trim().chars().take(2048).collect();
         return Err(if reason.is_empty() {
             "SSH could not reach the host.".into()

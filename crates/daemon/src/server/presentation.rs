@@ -4,15 +4,23 @@ use airc_api::presentation::{describe, reason};
 use airc_node::{Item, RetractionKind};
 use airc_proto::{Body, Visibility};
 
-use super::{api, kind_out, text};
+use super::{Shared, api, kind_out, text};
 use api::MessageChange;
+
+impl Shared {
+    /// The API form of `item` as this daemon's identity reads it. See
+    /// [`message_out`].
+    pub(super) fn message_out(&self, node: &mut airc_node::Node, item: &Item) -> api::Message {
+        message_out(node, &self.me, item)
+    }
+}
 
 /// The API form of `item` as `me` reads it. An edited message carries its
 /// effective revision, a retracted one kind `retracted` and its
 /// retraction. A moderation notice is of kind `moderation_notice` only when
 /// `node` holds the retraction it names, by its author, for an entry of
 /// `me` or of `me`'s helper.
-pub(super) fn message_out(
+fn message_out(
     node: &mut airc_node::Node,
     me: &airc_crypto::PublicKey,
     item: &Item,

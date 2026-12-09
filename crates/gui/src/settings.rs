@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use airc_state::settings::{self, Upgrade};
-use airc_state::{Error, Paths};
+use airc_state::Paths;
+use airc_state::settings::SettingsFile;
+use airc_state::settings::Upgrade;
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::Stream;
@@ -153,53 +154,29 @@ impl Window {
     }
 }
 
-impl Settings {
+/// Each addition from version 1 on has a default, so no key changes.
+const KEEP: Upgrade = |_| {};
+
+impl SettingsFile for Settings {
     /// Version of `gui.yaml`.
-    pub const VERSION: u32 = 8;
+    const VERSION: u32 = 8;
 
-    /// One step per earlier version, from 1 on. Each addition has a default.
-    const UPGRADES: &[Upgrade] = &[|_| {}, |_| {}, |_| {}, |_| {}, |_| {}, |_| {}, |_| {}];
+    /// One step per earlier version, from 1 on.
+    const UPGRADES: &[Upgrade] = &[KEEP, KEEP, KEEP, KEEP, KEEP, KEEP, KEEP];
 
-    /// Reads `gui.yaml` without changing it. An absent file gives the defaults.
-    pub fn load(paths: &Paths) -> Result<Self, Error> {
-        settings::inspect(&paths.gui_settings(), Self::VERSION, Self::UPGRADES)
+    fn path(paths: &Paths) -> PathBuf {
+        paths.gui_settings()
     }
 
-    /// Opens `gui.yaml` for use, backing up and upgrading an older version.
-    pub fn open(paths: &Paths) -> Result<Self, Error> {
-        settings::open(&paths.gui_settings(), Self::VERSION, Self::UPGRADES, |_| {
-            Ok(())
-        })
-    }
-
-    /// Saves current settings without replacing a file from a newer build.
-    pub fn save(&self, paths: &Paths) -> Result<(), Error> {
-        let path = paths.gui_settings();
-        if self.version != Version(Self::VERSION) {
-            return Err(Error::Settings {
-                path,
-                reason: "only the current settings version can be written".to_owned(),
-            });
-        }
-        settings::save(&path, Self::VERSION, Self::UPGRADES, self)
-    }
-
-    /// Updates the settings without overwriting changes to unrelated fields.
-    pub fn update(paths: &Paths, edit: impl FnOnce(&mut Self)) -> Result<(), Error> {
-        settings::update(
-            &paths.gui_settings(),
-            Self::VERSION,
-            Self::UPGRADES,
-            |settings: &mut Self| {
-                edit(settings);
-                settings.version = Version(Self::VERSION);
-            },
-        )
+    fn version(&self) -> u32 {
+        self.version.0
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use airc_state::Error;
+
     use super::*;
     use crate::preferences::{Clock, QuickReactions};
 
@@ -215,7 +192,10 @@ mod tests {
         settings.save(&paths).unwrap();
         assert_eq!(
             std::fs::read_to_string(paths.gui_settings()).unwrap(),
-            "version: 8\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n"
+            format!(
+                "version: {}\nwindow:\n  width: 900\n  height: 701\npreferences:\n  clock: 24-hour\n  send: enter\n  pictures: true\n  quick_reactions:\n  - 👀\n  - 👍\n  do_not_disturb: false\ntypography:\n  font: lato\n  size: 15.0\n  line_height: 1.45\n  measure: 90\n  paragraph_gap: 0.5\n  message_gap: 8.0\n  group_gap: 14.0\n",
+                Settings::VERSION
+            )
         );
         assert_eq!(Settings::load(&paths).unwrap(), settings);
     }
@@ -244,7 +224,10 @@ mod tests {
         assert_eq!(Settings::load(&paths).unwrap(), settings);
         std::fs::write(
             paths.gui_settings(),
-            "version: 8\nmuted:\n- channel: ch:a\n  mode: all\n",
+            format!(
+                "version: {}\nmuted:\n- channel: ch:a\n  mode: all\n",
+                Settings::VERSION
+            ),
         )
         .unwrap();
         assert!(matches!(
@@ -345,7 +328,10 @@ mod tests {
             assert_eq!(Settings::open(&paths).unwrap(), settings);
             assert_eq!(std::fs::read(&backup).unwrap(), text.as_bytes());
             let saved = std::fs::read_to_string(paths.gui_settings()).unwrap();
-            assert!(saved.starts_with("version: 8\n"), "{saved}");
+            assert!(
+                saved.starts_with(&format!("version: {}\n", Settings::VERSION)),
+                "{saved}"
+            );
             assert!(!saved.contains("update_check"), "{saved}");
             assert_eq!(Settings::open(&paths).unwrap(), settings);
             assert_eq!(
@@ -361,7 +347,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
         let before = Settings::load(&paths).unwrap();
-        let text = "version: 9\nwindow:\n  width: 900\nlayout: wide\n";
+        let newer = Settings::VERSION + 1;
+        let text = &format!("version: {newer}\nwindow:\n  width: 900\nlayout: wide\n");
         std::fs::write(paths.gui_settings(), text).unwrap();
         for error in [
             Settings::load(&paths).unwrap_err(),
@@ -373,9 +360,9 @@ mod tests {
                 error,
                 Error::NewerVersion {
                     path,
-                    found: 9,
-                    supported: 8,
-                } if path == paths.gui_settings()
+                    found,
+                    supported,
+                } if path == paths.gui_settings() && found == newer && supported == Settings::VERSION
             ));
         }
         assert_eq!(
@@ -388,7 +375,10 @@ mod tests {
     fn a_field_update_uses_the_latest_file_and_skips_unchanged_settings() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
-        let current = "# keep this comment\r\nversion: 8\r\nwindow:\r\n  width: 900\r\ntypography:\r\n  size: .nan\r\n";
+        let current = &format!(
+            "# keep this comment\r\nversion: {}\r\nwindow:\r\n  width: 900\r\ntypography:\r\n  size: .nan\r\n",
+            Settings::VERSION
+        );
         std::fs::write(paths.gui_settings(), current).unwrap();
         assert_eq!(Settings::open(&paths).unwrap().window.width, 900);
         Settings::update(&paths, |settings| settings.window.width = 900).unwrap();

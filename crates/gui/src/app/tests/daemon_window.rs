@@ -4,9 +4,10 @@
 use std::time::{Duration, Instant};
 
 use airc_api::api::{self, Request, Status};
+use airc_state::settings::SettingsFile;
 use egui::{Id, Modifiers};
 
-use super::fixture::{Fixture, FixtureApi, Screen};
+use super::fixture::{Fixture, Screen};
 use crate::attachment::Destination;
 use crate::daemon::Stream;
 use crate::panels;
@@ -111,28 +112,16 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
     let second = fixture.state("second");
     let first_daemon = fixture.start(&first);
     let second_daemon = fixture.start(&second);
-    let channel = |daemon: &FixtureApi<'_>, name: &str| -> api::Channel {
-        daemon
-            .call_as(&Request::ChannelCreate {
-                name: name.into(),
-                observers: Vec::new(),
-                max_hops: None,
-                sub_ttl_ms: None,
-                max_subs: None,
-                idem: None,
-            })
-            .unwrap()
-    };
-    let first_channel = channel(&first_daemon, "First workspace");
-    let second_channel = channel(&second_daemon, "Second workspace");
+    let first_channel = first_daemon.create("First workspace");
+    let second_channel = second_daemon.create("Second workspace");
     let second_status: Status = second_daemon.call_as(&Request::Status).unwrap();
 
     let mut screen = Screen::new(&first);
     screen.until("Message #First workspace");
     assert!(screen.chat.switch_daemon(fixture.root.path()).is_err());
     assert_eq!(screen.chat.paths.dir, first.dir);
-    let destination = |channel: &api::Channel| Destination {
-        stream: Stream::main(channel.channel.clone()),
+    let destination = |channel: &str| Destination {
+        stream: Stream::main(channel.to_owned()),
         reply_to: None,
     };
     let first_draft = screen.chat.app.drafts.entry(destination(&first_channel));
@@ -194,15 +183,11 @@ fn connected_button_switches_local_daemons_and_keeps_their_drafts_separate() {
         before: None,
         limit: Some(20),
     };
-    let second_history: api::HistoryPage = second_daemon
-        .call_as(&history(second_channel.channel))
-        .unwrap();
+    let second_history: api::HistoryPage = second_daemon.call_as(&history(second_channel)).unwrap();
     assert!(second_history.items.iter().any(|message| {
         message.author == second_status.identity && message.text == "Sent as the second identity"
     }));
-    let first_history: api::HistoryPage = first_daemon
-        .call_as(&history(first_channel.channel))
-        .unwrap();
+    let first_history: api::HistoryPage = first_daemon.call_as(&history(first_channel)).unwrap();
     assert!(
         first_history
             .items
@@ -236,16 +221,7 @@ fn ssh_connection_pins_the_daemon_and_leaves_the_local_session_on_mismatch() {
     let remote_api = fixture.start(&remote);
     let local_status: Status = local_api.call_as(&Request::Status).unwrap();
     let remote_status: Status = remote_api.call_as(&Request::Status).unwrap();
-    let channel: api::Channel = remote_api
-        .call_as(&Request::ChannelCreate {
-            name: "Remote workspace".into(),
-            observers: Vec::new(),
-            max_hops: None,
-            sub_ttl_ms: None,
-            max_subs: None,
-            idem: None,
-        })
-        .unwrap();
+    let channel = remote_api.create("Remote workspace");
 
     // On ordinary test runs, a disposable helper maps the requested local
     // socket to the real fixture daemon. An SSH executable configured for
@@ -328,7 +304,7 @@ exit 1
         remote_status.identity
     );
     let draft = screen.chat.app.drafts.entry(Destination {
-        stream: Stream::main(channel.channel.clone()),
+        stream: Stream::main(channel.clone()),
         reply_to: None,
     });
     draft.or_default().text = "Written through the SSH connection".into();
@@ -347,7 +323,8 @@ exit 1
     });
     let history: api::HistoryPage = remote_api
         .call_as(&Request::MessageHistory {
-            channel: channel.channel,
+            channel,
+
             sub: None,
             before: None,
             limit: Some(20),

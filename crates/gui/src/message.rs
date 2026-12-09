@@ -33,7 +33,7 @@ use crate::theme::{
 #[cfg(test)]
 pub(crate) use activity::reaction_probe;
 pub(crate) use details::Details;
-pub(crate) use kind::reason_label;
+pub(crate) use kind::{REASONS, reason_label};
 
 pub(crate) const INSET: f32 = 20.0;
 const TEXT_LEFT: f32 = 66.0;
@@ -75,6 +75,49 @@ pub(crate) struct Permissions {
     pub revising: Revising,
 }
 
+#[cfg(test)]
+impl Permissions {
+    /// A connected writer in a group channel that allows edits.
+    pub(crate) const fn writer() -> Self {
+        Self {
+            write: true,
+            watch: true,
+            unread: true,
+            revising: Revising {
+                edit: true,
+                retract: true,
+                moderate: false,
+            },
+        }
+    }
+}
+
+/// A chat message `id` by `author`, its own owner, at position 1, with no
+/// text, for tests to fill in.
+#[cfg(test)]
+pub(crate) fn chat_message(id: &str, author: &str) -> Message {
+    Message {
+        position: 1,
+        id: id.into(),
+        sub: None,
+        author: author.into(),
+        owner: author.into(),
+        author_kind: None,
+        timestamp_ms: 1_785_000_000_000,
+        kind: airc_api::api::MessageKind::Chat,
+        text: String::new(),
+        refers_to: None,
+        mentions: Vec::new(),
+        attachments: Vec::new(),
+        forwarded: None,
+        addressed: false,
+        hops: 0,
+        edited: None,
+        retraction: None,
+        notice: None,
+    }
+}
+
 /// Which edits and retractions a conversation allows the reader, as far
 /// as the client knows. The daemon judges each request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,6 +131,44 @@ pub(crate) struct Revising {
     /// moderator: an admin, or an operator where the channel policy
     /// permits.
     pub moderate: bool,
+}
+
+impl Revising {
+    /// What a conversation allows the reader. A direct channel (not
+    /// `group`) has no channel policy: both members edit and retract their
+    /// own once a policy read of a group channel answered (`revisions`),
+    /// which shows that the daemon knows edits. A group channel allows
+    /// nothing without its `policy`, which may be unread because its daemon
+    /// predates edits or the read failed; with it, the reader's `role`
+    /// decides moderation.
+    pub(crate) fn of(
+        group: bool,
+        revisions: bool,
+        policy: Option<&airc_api::api::ChannelPolicy>,
+        role: Option<airc_api::api::Role>,
+    ) -> Self {
+        use airc_api::api::Role;
+        if !group {
+            return Self {
+                edit: revisions,
+                retract: revisions,
+                moderate: false,
+            };
+        }
+        let Some(policy) = policy else {
+            return Self::default();
+        };
+        let moderate = match role {
+            Some(Role::Admin) => true,
+            Some(Role::Operator) => policy.operator_retraction,
+            _ => false,
+        };
+        Self {
+            edit: policy.edits,
+            retract: true,
+            moderate,
+        }
+    }
 }
 
 pub(crate) enum Action {
@@ -198,6 +279,24 @@ impl Header {
             size,
         }
     }
+}
+
+/// A link of `text` laid out from the left of `rect`, below a message's
+/// text, with `hover` shown on hover.
+fn inline_link(ui: &mut Ui, rect: Rect, text: RichText, hover: Option<&str>) -> egui::Response {
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(rect).layout(
+            egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min),
+        ),
+        |ui| {
+            let link = ui.add(egui::Link::new(text));
+            match hover {
+                Some(hover) => link.on_hover_text(hover),
+                None => link,
+            }
+        },
+    )
+    .inner
 }
 
 /// Offset of the first line's baseline from the top of the galley.
@@ -472,18 +571,12 @@ impl Row {
                 pos2(start.x, below_body + quoted),
                 vec2((body_right - start.x).min(80.0), EDITED_HEIGHT),
             );
-            let shown = ui
-                .scope_builder(
-                    egui::UiBuilder::new().max_rect(marker).layout(
-                        egui::Layout::left_to_right(egui::Align::Center)
-                            .with_main_align(egui::Align::Min),
-                    ),
-                    |ui| {
-                        ui.add(egui::Link::new(RichText::new(EDITED).small().color(MUTED)))
-                            .on_hover_text("Show edits")
-                    },
-                )
-                .inner;
+            let shown = inline_link(
+                ui,
+                marker,
+                RichText::new(EDITED).small().color(MUTED),
+                Some("Show edits"),
+            );
             if shown.clicked() {
                 action = Some(Action::Revisions(message.id.clone()));
             }
@@ -492,16 +585,13 @@ impl Row {
         if let Some(label) = self.reference {
             let pos = pos2(start.x, below_body + quoted + 1.0);
             let target_rect = Rect::from_min_size(pos, vec2((body_right - pos.x).min(160.0), 19.0));
-            if ui
-                .scope_builder(
-                    egui::UiBuilder::new().max_rect(target_rect).layout(
-                        egui::Layout::left_to_right(egui::Align::Center)
-                            .with_main_align(egui::Align::Min),
-                    ),
-                    |ui| ui.add(egui::Link::new(RichText::new(label).small().color(ACCENT))),
-                )
-                .inner
-                .clicked()
+            if inline_link(
+                ui,
+                target_rect,
+                RichText::new(label).small().color(ACCENT),
+                None,
+            )
+            .clicked()
             {
                 // A moderation notice links to the retracted message in
                 // its channel; other entries to the entry they refer to.

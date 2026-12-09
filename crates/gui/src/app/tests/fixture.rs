@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use airc_api::{
-    api::{Invite, Request},
+    api::{self, Invite, Request, Written},
     client,
 };
 use airc_daemon::{Options, state::Keys};
@@ -134,7 +134,100 @@ impl FixtureApi<'_> {
     ) -> Result<T, client::Error> {
         serde_json::from_value(self.call(request)?).map_err(|_| client::Error::Protocol)
     }
+
+    /// Creates a channel named `name` and returns its token.
+    pub(super) fn create(&self, name: &str) -> String {
+        self.call_as::<api::Channel>(&Request::ChannelCreate {
+            name: name.into(),
+            observers: Vec::new(),
+            max_hops: None,
+            sub_ttl_ms: None,
+            max_subs: None,
+            idem: None,
+        })
+        .unwrap()
+        .channel
+    }
+
+    /// Invites `guest` to `channel` as a writer with full history and joins
+    /// it.
+    pub(super) fn share(&self, guest: &FixtureApi<'_>, channel: &str) {
+        let invite: Invite = self
+            .call_as(&Request::ChannelInvite {
+                channel: channel.to_owned(),
+                role: api::Role::Writer,
+                history: api::History::Full,
+                ttl_ms: 60_000,
+                uses: 1,
+                name: true,
+            })
+            .unwrap();
+        guest
+            .call(&Request::ChannelJoin {
+                channel: super::loopback_ticket(&invite),
+            })
+            .unwrap();
+    }
+
+    /// Writes `text` in `channel`, mentioning `mentions`, once a join has
+    /// synced the channel. Returns the message ID.
+    pub(super) fn send(&self, channel: &str, text: &str, mentions: &[&str]) -> String {
+        let deadline = Instant::now() + SYNC;
+        loop {
+            match self.call_as::<Written>(&Request::MessageSend {
+                channel: channel.to_owned(),
+                sub: None,
+                text: text.to_owned(),
+                mentions: mentions.iter().map(|key| (*key).to_owned()).collect(),
+                reply_to: None,
+                idem: None,
+            }) {
+                Ok(written) => return written.id,
+                Err(error) => assert!(Instant::now() < deadline, "{error}"),
+            }
+            std::thread::sleep(RETRY);
+        }
+    }
+
+    /// Waits until `request` answers with a value `check` accepts.
+    pub(super) fn until(&self, request: &Request, what: &str, check: impl Fn(&Value) -> bool) {
+        let deadline = Instant::now() + SYNC;
+        while !self.call(request).is_ok_and(|value| check(&value)) {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(RETRY);
+        }
+    }
+
+    /// The Activity event of the unread mention of `message`, once listed.
+    pub(super) fn mention_event(&self, message: &str) -> String {
+        let deadline = Instant::now() + SYNC;
+        loop {
+            let page: api::ActivityPage = self
+                .call_as(&Request::ActivityList {
+                    kind: Some(api::ActivityKind::Mention),
+                    unread_only: true,
+                    query: None,
+                    before: None,
+                    limit: Some(20),
+                })
+                .unwrap();
+            if let Some(item) = page
+                .items
+                .iter()
+                .find(|item| item.target.message == message)
+            {
+                return item.cursor.event.clone();
+            }
+            assert!(Instant::now() < deadline, "the mention did not sync");
+            std::thread::sleep(RETRY);
+        }
+    }
 }
+
+/// How long a helper of [`FixtureApi`] waits for daemons to sync.
+const SYNC: Duration = Duration::from_secs(15);
+/// Pause between the attempts of a helper of [`FixtureApi`].
+const RETRY: Duration = Duration::from_millis(30);
 
 pub(super) struct Screen {
     pub(super) ctx: Context,

@@ -8,18 +8,6 @@ use crate::theme::{self, MUTED, TEXT, caption, literal};
 
 use super::multiline;
 
-/// The reason codes of a moderation retraction, in the order offered.
-pub(crate) const REASONS: [&str; 8] = [
-    "spam",
-    "harassment",
-    "personal-data",
-    "credentials",
-    "illegal",
-    "off-topic",
-    "legal-request",
-    "other",
-];
-
 /// The most bytes a moderator's explanation holds.
 const REASON_TEXT: usize = 512;
 
@@ -124,8 +112,8 @@ impl RetractForm {
         egui::ComboBox::from_id_salt("retract-reason")
             .selected_text(crate::message::reason_label(self.reason))
             .show_ui(ui, |ui| {
-                for code in REASONS {
-                    ui.selectable_value(&mut self.reason, code, crate::message::reason_label(code));
+                for (code, words) in crate::message::REASONS {
+                    ui.selectable_value(&mut self.reason, code, words);
                 }
             });
         multiline(ui, &mut self.reason_text, "Explanation (optional)");

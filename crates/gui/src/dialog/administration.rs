@@ -114,16 +114,12 @@ impl GrantForm {
             ui.label(caption("Paste a valid contact token."));
         }
         if let Some(contact) = &contact {
-            let identity = text::identity(&contact.identity);
-            let people = crate::people::People::get(ui.ctx());
-            let name = crate::people::token_name(
-                people.names.get(&identity).map(String::as_str),
+            let name = crate::people::token_caption(
+                ui.ctx(),
+                &text::identity(&contact.identity),
                 contact.name.as_ref().map(|name| name.name.as_str()),
             );
-            ui.label(caption(match name {
-                Some(name) => format!("Contact of {name} · {}", theme::short(&identity)),
-                None => format!("Contact of {}", theme::short(&identity)),
-            }));
+            ui.label(caption(format!("Contact of {name}")));
         }
         ui.label("Role");
         let roles = self.roles();

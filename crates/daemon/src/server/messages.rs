@@ -40,7 +40,7 @@ impl Shared {
                     .map_err(super::node_error)?;
                 let items: Vec<_> = pending
                     .iter()
-                    .map(|item| super::message_out(&mut core.node, &self.me, item))
+                    .map(|item| self.message_out(&mut core.node, item))
                     .collect();
                 Ok(json!({ "items": items }))
             }

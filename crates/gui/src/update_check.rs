@@ -167,7 +167,7 @@ impl Updates {
 
 /// Runs `airc --json update check` with `command`.
 fn check(command: &std::path::Path) -> Result<Release, String> {
-    let output = crate::service::output_within(
+    let output = airc_api::process::output_within(
         std::process::Command::new(command).args(["--json", "--no-input", "update", "check"]),
         LIMIT,
     )
@@ -178,22 +178,15 @@ fn check(command: &std::path::Path) -> Result<Release, String> {
 /// The release of a JSON answer of `airc update check`, or its error
 /// message.
 fn parse(stdout: &[u8]) -> Result<Release, String> {
-    let answer: serde_json::Value =
-        serde_json::from_slice(stdout).map_err(|_| "no JSON answer".to_owned())?;
-    if answer["ok"] == true {
-        let release: Release =
-            serde_json::from_value(answer["result"].clone()).map_err(|error| error.to_string())?;
-        // The page is opened from the window: only a release page counts.
-        if !release_page(&release.release_page) {
-            return Err("the release page is not on GitHub".to_owned());
-        }
-        Ok(release)
-    } else {
-        Err(answer["error"]["message"]
-            .as_str()
-            .unwrap_or("the check failed")
-            .to_owned())
+    let result = crate::service::answer(stdout)
+        .ok_or_else(|| "no JSON answer".to_owned())?
+        .map_err(|message| message.unwrap_or_else(|| "the check failed".to_owned()))?;
+    let release: Release = serde_json::from_value(result).map_err(|error| error.to_string())?;
+    // The page is opened from the window: only a release page counts.
+    if !release_page(&release.release_page) {
+        return Err("the release page is not on GitHub".to_owned());
     }
+    Ok(release)
 }
 
 /// Whether `page` is the page of a release tag under

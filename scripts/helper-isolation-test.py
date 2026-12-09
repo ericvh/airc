@@ -37,6 +37,15 @@ import sys
 
 (helper, channel, outside, state, home, work, sibling_work, daemon_pid, primary_pid, relay_pid,
  sibling_pid, action) = sys.argv[1:]
+
+def denied(operation, message):
+    try:
+        operation()
+    except (FileNotFoundError, PermissionError):
+        pass
+    else:
+        raise AssertionError(message)
+
 subprocess.run(["/bin/sh", "-c", "test -n \"$PATH\""], check=True)
 with open(os.path.join(work, "note"), "w") as note:
     note.write(helper)
@@ -59,25 +68,12 @@ else:
     except PermissionError:
         listing = ""
     assert not set(listing.split()) & set(host_pids), "helper process can list host processes"
-try:
-    os.listdir(home)
-except (FileNotFoundError, PermissionError):
-    pass
-else:
-    raise AssertionError("helper process listed the user's home directory")
+denied(lambda: os.listdir(home), "helper process listed the user's home directory")
 for name in ("keys.json", "subs.json"):
-    try:
-        with open(os.path.join(state, name), "rb"):
-            raise AssertionError("helper process opened secret state")
-    except (FileNotFoundError, PermissionError):
-        pass
+    denied(lambda: open(os.path.join(state, name), "rb").close(), "helper process opened secret state")
 with socket.socket(socket.AF_UNIX) as peer:
-    try:
-        peer.connect(os.path.join(state, "daemon.sock"))
-    except (FileNotFoundError, PermissionError):
-        pass
-    else:
-        raise AssertionError("helper process opened the daemon socket")
+    denied(lambda: peer.connect(os.path.join(state, "daemon.sock")),
+           "helper process opened the daemon socket")
 
 sequence = 0
 replies = {}
@@ -132,12 +128,7 @@ after = answer(pending)
 # that the note exists before releasing this pending read.
 for operation in (lambda: open(os.path.join(sibling_work, "note"), "rb").close(),
                   lambda: os.listdir(sibling_work)):
-    try:
-        operation()
-    except (FileNotFoundError, PermissionError):
-        pass
-    else:
-        raise AssertionError("helper process read the sibling's work directory")
+    denied(operation, "helper process read the sibling's work directory")
 if action == "revoke":
     assert after["isError"] and after["structuredContent"]["code"] == "io", after
     refused("unknown_identity", "status")
@@ -146,6 +137,11 @@ else:
     assert any(item["text"] == "sibling removed" for item in after["structuredContent"]["items"])
     assert result("status")["identity"] == helper
 '''
+
+
+def helper_argv(python, arguments):
+    """The command that runs the helper program with `python`."""
+    return [str(python), "-E", "-u", "-c", HELPER, *arguments]
 
 
 def stop(process):
@@ -188,6 +184,12 @@ def wait_for_helper(lines, milestone=None):
     raise RuntimeError("sandboxed helper process did not become ready\n" + "\n".join(diagnostics))
 
 
+def wait_for_exit(process, lines, timeout, what):
+    """Waits for a helper process to end, raising with its stderr if it failed."""
+    if process.wait(timeout=timeout) != 0:
+        raise RuntimeError(f"{what} helper process failed\n" + wait_for_helper(lines))
+
+
 class Docker:
     """One container per helper process."""
 
@@ -217,8 +219,8 @@ class Docker:
         subprocess.run([
             *self.docker, "create", "-i", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=65534:65534",
-            "--pids-limit=16", "--memory=64m", f"--tmpfs={work}:rw,mode=1777", "--name", name, self.image, "python", "-E", "-u", "-c",
-            HELPER, *arguments,
+            "--pids-limit=16", "--memory=64m", f"--tmpfs={work}:rw,mode=1777", "--name", name, self.image,
+            *helper_argv("python", arguments),
         ], check=True, stdout=subprocess.DEVNULL, timeout=WAIT)
         return [*self.docker, "start", "--attach", "--interactive", name], None
 
@@ -244,7 +246,7 @@ class MacOS:
         return [
             "/usr/bin/sandbox-exec", "-D", f"STATE={state}", "-D", f"HOME={Path.home().resolve()}",
             "-D", f"WORK={work}", "-D", f"RUNTIME={self.runtime}", "-f", str(self.profile),
-            str(self.python), "-E", "-u", "-c", HELPER, *arguments,
+            *helper_argv(self.python, arguments),
         ], {"PATH": "/usr/bin:/bin", "TMPDIR": str(work)}
 
 
@@ -261,7 +263,7 @@ class Bubblewrap:
         self.python = Path(sys.executable).resolve(strict=True)
 
     def command(self, cleanup, arguments, work):
-        return [str(self.wrapper), str(work), str(self.python), "-E", "-u", "-c", HELPER, *arguments], None
+        return [str(self.wrapper), str(work), *helper_argv(self.python, arguments)], None
 
 
 def run(binary, sandbox, state, home):
@@ -356,14 +358,11 @@ def run(binary, sandbox, state, home):
             assert any(entry["text"] == "helper process is isolated" and entry["author"] == helper
                        for entry in entries), entries
         invoke("sub", "remove", groups[0], helpers[0])
-        process, lines = processes[0]
-        if process.wait(timeout=5) != 0:
-            raise RuntimeError("removed helper process failed\n" + wait_for_helper(lines))
+        wait_for_exit(*processes[0], 5, "removed")
         check_primary(3)
         invoke("message", "send", groups[1], "sibling removed")
-        process, lines = processes[1]
-        if process.wait(timeout=WAIT) != 0:
-            raise RuntimeError("sibling helper process failed\n" + wait_for_helper(lines))
+        wait_for_exit(*processes[1], WAIT, "sibling")
+
         print(f"Verified two helper processes in {sandbox.name}, separate work directories, removal, "
               "and sibling access.")
 
