@@ -13,6 +13,78 @@ self-hosted relay, then use the results to revisit the default relay
 policy.
 [Procedure and results](network-test.md#two-networks) · [Relay decision](adr/0011-relays-and-discovery.md)
 
+## Architecture decision review
+
+The [architecture decision review](adr-review.md) read ADRs 0001–0036 at
+commit `5659d84`. Its findings were triaged on 2026-12-09 against `538bfab`,
+after three rounds of correctness, refactoring, and performance fixes.
+Classes: **Fix**, a code or document change within an existing decision;
+**ADR extension**, an amendment of the named record; **New ADR**, a decision
+that needs its own record; **Verification**, a check that needs hardware,
+older binaries, or manual runs. Ranks weigh security and data loss first,
+then recovery blockers, availability, discrepancies between decisions and
+code, and verification boundaries. Rows that share a tier have no strict
+order.
+
+| Rank | Item | Class | Target | State |
+|---|---|---|---|---|
+| **Tier 1** | **Security and data loss** | | | |
+| 1 | A queued moderation notice keeps its reason, including one withheld from the public retraction, in clear in the journal, its checkpoints, and pre-upgrade copies: readable without channel keys | ADR extension | [ADR 0035](adr/0035-edit-and-retract-messages.md#visibility-and-reasons), [daemon.md](daemon.md#state-directory) | Open: `PendingNotice` with `reason` is stored as `Stored::ModerationNotice` (`crates/node/src/node/revisions.rs:50`, `:219`; `crates/node/src/node/stored.rs:106`) |
+| 2 | Restoring a stale signing or vote-lock state writes a second entry at a used position, which voids the author's suffix, or a second vote, which can split a cutover | New ADR | Extends [ADR 0001](adr/0001-signed-channel-logs.md), [ADR 0028](adr/0028-owner-key-recovery.md) | Open: no evidence is required before a restored signer writes or votes; [identity-recovery.md](identity-recovery.md#open-protocol-decisions) lists lock-store loss as open |
+| 3 | Resending a pending chat after a cutover copies attachment references without the pieces, so successor members cannot open the files | ADR extension | [ADR 0028](adr/0028-owner-key-recovery.md), [ADR 0013](adr/0013-encrypted-attachments.md) | Open: `Node::resend` writes only the chat entry (`crates/node/src/node/continuity.rs:47`) |
+| 4 | Backup and restore: a copy without the WAL omits acknowledged writes; `state.json` holds saved messages, reminders, and watches; `history/` holds imported history keys; an archive omits ordinary messages and pieces. A write succeeds at local commit, before any peer holds a copy | Fix | [daemon.md](daemon.md#state-directory), [succession.md](succession.md#persistence), [ADR 0008](adr/0008-per-peer-retention.md) | Open: no backup procedure or write-success boundary is documented |
+| 5 | Desktop notifications pass up to 240 characters of decrypted text, the author, and the conversation to the OS, including lock-screen previews | ADR extension | [ADR 0034](adr/0034-desktop-notifications.md) | Open: no generic mode (`crates/gui/src/notify.rs:27`, `:302`) |
+| 6 | The release advertisement discloses the source commit to every connected endpoint, also with name advertising off | ADR extension | [ADR 0017](adr/0017-versioned-upgrades.md), [protocol.md](protocol.md#version-notices) | Open (`protocol.md:783`). Since `9241820` the advertisement also selects sync 10 for an upgraded pair, so a change must keep that signal. Low sensitivity |
+| **Tier 2** | **Recovery blockers** | | | |
+| 7 | History whose required evidence exceeds the 4 MiB archive limit, with no eligible holder online, has no recovery route. The BitTorrent v2 option is a versioned, resumable multi-part manifest | ADR extension | [ADR 0028](adr/0028-owner-key-recovery.md), [succession.md](succession.md#format) | Open (`succession.md:331`, `:460`) |
+| 8 | Two owners locked to different proposals in a direct channel cannot certify either, and no unlock exists | ADR extension | [ADR 0028](adr/0028-owner-key-recovery.md), [identity-recovery.md](identity-recovery.md#certified-channel-cutover) | Open |
+| 9 | A contract split without a view change keeps its waiting request or lease, which blocks certified cutover of the whole channel. Conditional on a check of every contract state for a cancellation path | ADR extension | [ADR 0010](adr/0010-owner-quorum.md), [ADR 0028](adr/0028-owner-key-recovery.md) | Open (`coordination.md:98`, `identity-recovery.md:567`) |
+| 10 | Only the creator seat activates a group successor; two valid certificates halt the source with no resolution | ADR extension | [ADR 0028](adr/0028-owner-key-recovery.md), [succession.md](succession.md#durable-application) | Open (`succession.md:196`, `:469`) |
+| 11 | Recovery prerequisites: unanimous anchor approvals, roster version 1 seats, a new device whose only peer holds the retired key, a missing successor suite | Fix | [identity-recovery.md](identity-recovery.md#migration), [succession.md](succession.md#limits) | Partly resolved: `c552d17` accepts any key on an owner's trusted history when applying a cutover and keeps the bootstrap with its pin for served evidence. The remaining prerequisites are documented limits without one checklist |
+| **Tier 3** | **Availability and denial of service** | | | |
+| 12 | The mailbox has no peer authentication key, so peers that require authentication cannot use offline delivery | ADR extension | [ADR 0007](adr/0007-keyless-mailbox.md), [ADR 0031](adr/0031-hybrid-post-quantum-cryptography.md) | Open; also in [Hybrid post-quantum cryptography](#hybrid-post-quantum-cryptography) |
+| 13 | Name frames: a failed signature check sets no timestamp, and an endpoint with no accepted name has none, so every invalid frame after 2.5 s, and every frame from a new endpoint while the cache has room, is checked. ADR 0036 promises one check per endpoint every 2.5 s | Fix | [ADR 0036](adr/0036-advertised-peer-names.md#where-it-travels) | Partly resolved: `29377d8` drops lower revisions and frames with no place in the cache before the check. `needs_check` compares only with `accepted_ms` (`crates/node/src/node/names.rs:68`, `:277`); the test checks one invalid frame (`:454`) |
+| 14 | No node-wide ingress or verification budget: 256 connections can deliver 256 MiB/s, refused input costs no quota, and datagrams are handled under the shared core, delaying local requests | New ADR | Extends [ADR 0002](adr/0002-multi-owner-agent-guardrails.md), [architecture.md](architecture.md#iroh-transport) | Open (`architecture.md:166`, `crates/daemon/src/server/background.rs:25`) |
+| 15 | A mailbox has no storage ceiling, free-space reserve, or full-disk policy across the groups it serves | ADR extension | [ADR 0007](adr/0007-keyless-mailbox.md), [ADR 0008](adr/0008-per-peer-retention.md) | Open |
+| 16 | The daemon spawns a task per local connection with no cap and no reserve for status and shutdown | Fix | [ADR 0003](adr/0003-cli-first-daemon-contract.md), [daemon.md](daemon.md#local-api) | Open (`crates/daemon/src/server.rs:730`) |
+| 17 | ACL resolution cost over long, valid membership histories: live latency, restart, and progress of other channels | Verification | [protocol.md](protocol.md), [library review N2](library-review.md#n2-acl-ancestor-sets-grow-with-the-square-of-the-operation-count) | Partly resolved: `bb53dbf` and `c4cf21c` index applied operations by author and recheck only affected retractions; N2's measurement at 10,000 operations is still open |
+| **Tier 4** | **Decisions and implementation** | | | |
+| 18 | ADR 0032 does not state that whoever can replace the executable or redirect its path is trusted with the daemon account | ADR extension | [ADR 0032](adr/0032-daemon-follows-installed-program.md#decision) | Open |
+| 19 | Name freshness: the signed-name rule keeps the highest revision per identity, the cache holds names per endpoint, so one identity at two endpoints can show two names | ADR extension | [ADR 0036](adr/0036-advertised-peer-names.md#signed-name) | Open: `note` refuses a lower revision but leaves an older entry at another endpoint (`crates/node/src/node/names.rs:100`, `:242`) |
+| 20 | A voided retraction: no test covers the returned body through checkpoint and restart, or an envelope before version 21, which is discarded whole | Fix | [ADR 0035](adr/0035-edit-and-retract-messages.md#verification) | Partly resolved; see below |
+| 21 | ADR 0035 promises withdrawal of notifications that ADR 0034 cannot withdraw on Windows or from an earlier client run | Fix | [ADR 0035](adr/0035-edit-and-retract-messages.md#retractions) | Open |
+| 22 | ADR 0008 says mailboxes retain everything; ADR 0035 makes them discard retracted bodies, so a mailbox as the only source delivers a header without its body | Fix | [ADR 0008](adr/0008-per-peer-retention.md#decision), [ADR 0007](adr/0007-keyless-mailbox.md) | Open. `29377d8` lets keyed members serve the bodies a mailbox withholds |
+| 23 | ADR 0018's operator table and consequences omit operator retraction under channel policy | Fix | [ADR 0018](adr/0018-channel-operators.md#decision) | Open |
+| 24 | ADR 0035 says relays see the retraction target; relays carry QUIC and see only connection metadata, mailboxes see the header | Fix | [ADR 0035](adr/0035-edit-and-retract-messages.md#consequences) | Open (`adr/0035-edit-and-retract-messages.md:214`) |
+| 25 | Incident scope after compromise of a long-lived recipient KEM key: past epochs stay exposed, future ones recover | Fix | [crypto.md](crypto.md#limits) | Open |
+| 26 | Integrations that claim exclusive execution need a fencing resource and durable operation IDs; a reversed decision does not undo an external action | Fix | [coordination.md](coordination.md#finality), [ADR 0005](adr/0005-arbiter-leases.md#consequences) | Open |
+| 27 | ADR 0017's consequences give keys version 2, initial daemon settings, and envelope 17; the code has keys version 3, daemon settings version 2, journal 28, envelope 21 | Fix | [ADR 0017](adr/0017-versioned-upgrades.md#consequences) | Open (`adr/0017-versioned-upgrades.md:34`) |
+| 28 | ADR 0015's benchmark command selects `airc-daemon`; the benchmark is in `airc-runtime` | Fix | [ADR 0015](adr/0015-incremental-checkpoints.md#verification) | Open (`adr/0015-incremental-checkpoints.md:53`, `crates/runtime/src/journal.rs:581`) |
+| 29 | ADR 0012 calls owner-wide recovery proposed; ADR 0027 calls out-of-channel names proposed | Fix | [ADR 0012](adr/0012-pinned-suites-and-seat-rotation.md#status), [ADR 0027](adr/0027-shared-channel-profiles.md) | Open |
+| **Tier 5** | **Verification boundaries** | | | |
+| 30 | Older binaries: a sync 8 peer receives the notice from this build, a build before the name frame keeps syncing, peer authentication against an older build | Verification | [ADR 0017](adr/0017-versioned-upgrades.md#verification), [protocol.md](protocol.md#version-notices) | Open. Sync 9 and 10 converge in the simulation only (`c682752`, `9241820`) |
+| 31 | A packaged macOS upgrade restarted by launchd opens protected keys | Verification | [ADR 0032](adr/0032-daemon-follows-installed-program.md) | Open; see [Updates](#updates) |
+| 32 | Helper isolation under a restricted OS account and on Windows | Verification | [ADR 0029](adr/0029-helper-process-isolation.md) | Open. `6164614` records the sibling work-directory check in Docker, macOS, and bubblewrap |
+| 33 | CIRCL and Go verification with low-S signatures | Verification | [ADR 0031](adr/0031-hybrid-post-quantum-cryptography.md#verification) | Open |
+| 34 | A self-hosted relay between independent networks | Verification | [ADR 0011](adr/0011-relays-and-discovery.md#verification) | Open; see [Requirements not yet met](#requirements-not-yet-met) |
+| 35 | Catch-up that prioritizes content held by few peers (rarest-first) | New ADR | [protocol.md](protocol.md) | Option only |
+
+Resolved since `5659d84`:
+
+- **Plaintext key backups.** `identity protect` and `identity store` remove
+  `keys.json.v1`, and `keys.json.v2` of a file in clear, and report them in
+  `removed_backups` (`c552d17`;
+  [daemon.md](daemon.md#state-directory)). `state.json` backups can still
+  hold invitation secrets while the invitations are valid, as documented.
+- **Content discarded under a voided retraction.** A header without its body
+  counts as held only while a retraction holds; retractions are judged again
+  when ACL operations, retractions, or keys arrive, and a voided retraction
+  gives the body back on every peer, a mailbox included (`29377d8`;
+  [ADR 0035](adr/0035-edit-and-retract-messages.md#envelope-21-detachable-bodies),
+  [trust.md](trust.md#limits),
+  `crates/node/tests/sim/revisions.rs:1399`, `:1439`, `:1479`). Row 20 keeps
+  the remaining coverage.
+
 ## Later work
 
 The sections below record their own sequencing and dependencies.
