@@ -706,6 +706,16 @@ to the inspector's list; its exhaustive name match fails to compile until
 it is. The test `glyphs_stay_inside_their_square` checks that no glyph
 paints outside its square.
 
+![The glyph inspector's sheet: every glyph over its design grid and at three sizes, then the glyphs in the rail, sidebar, header, message actions, menu, caption line, and composer](images/glyphs.png)
+
+[`images/glyphs.png`](images/glyphs.png) is the sheet at `a0430f3`, reduced
+to 256 colours to keep the file small; the inspector writes full colour. A
+change to a glyph replaces it:
+
+```sh
+AIRC_GLYPHS=docs/images/glyphs.png cargo test -p airc-gui --lib glyph_inspector -- --ignored
+```
+
 ## Rendering
 
 Worker threads send local API requests. The workspace applies completed
