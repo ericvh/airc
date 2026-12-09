@@ -730,22 +730,37 @@ impl Transport {
 
     /// What this endpoint saw of a peer since it was bound.
     pub fn contact(&self, peer: &PeerId) -> Contact {
-        endpoint_id(peer)
-            .ok()
-            .and_then(|id| self.shared.contacts.lock().expect("lock").get(&id).cloned())
-            .unwrap_or_default()
+        endpoint_id(peer).map_or_else(|_| Contact::default(), |id| self.contact_of(&id))
     }
 
     /// The live connection used for sending to this peer.
     pub fn peer_connection(&self, peer: &PeerId) -> Option<PeerConnection> {
-        let remote = endpoint_id(peer).ok()?;
-        let held = Arc::clone(self.shared.connections.lock().expect("lock").get(&remote)?);
+        self.connection_of(&endpoint_id(peer).ok()?)
+    }
+
+    /// [`Self::peer_connection`] and [`Self::contact`] of one peer, reading
+    /// its endpoint ID once: reading one decompresses its key, which costs
+    /// more than both lookups.
+    pub fn peer_state(&self, peer: &PeerId) -> (Option<PeerConnection>, Contact) {
+        match endpoint_id(peer) {
+            Ok(id) => (self.connection_of(&id), self.contact_of(&id)),
+            Err(_) => (None, Contact::default()),
+        }
+    }
+
+    fn contact_of(&self, id: &EndpointId) -> Contact {
+        let contacts = self.shared.contacts.lock().expect("lock");
+        contacts.get(id).cloned().unwrap_or_default()
+    }
+
+    fn connection_of(&self, remote: &EndpointId) -> Option<PeerConnection> {
+        let held = Arc::clone(self.shared.connections.lock().expect("lock").get(remote)?);
         if held.connection.close_reason().is_some() {
             return None;
         }
         Some(PeerConnection {
             key_exchange: tls::group(&held.connection).map(|group| format!("{group:?}")),
-            peer_auth: self.shared.judge(&remote, &held.verdict()),
+            peer_auth: self.shared.judge(remote, &held.verdict()),
         })
     }
 

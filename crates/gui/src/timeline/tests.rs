@@ -343,6 +343,16 @@ fn profile_timeline() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(240);
+    // With AIRC_PROFILE_REVISED set, a quarter of the chat messages are
+    // edited and an eighth retracted.
+    let revised = std::env::var_os("AIRC_PROFILE_REVISED").is_some();
+    let page = || {
+        let mut page = fixture(80);
+        if revised {
+            revise(&mut page);
+        }
+        page
+    };
     for eager in [true, false] {
         for _ in 0..3 {
             let ctx = Context::default();
@@ -351,7 +361,7 @@ fn profile_timeline() {
                 eager,
                 ..Default::default()
             };
-            timeline.accept(fixture(80));
+            timeline.accept(page());
             for index in 0..12 {
                 frame(&ctx, &mut timeline, index, 0.0);
             }
@@ -376,6 +386,31 @@ fn profile_timeline() {
                 timings[frames / 2],
                 timings[(frames * 95 / 100).min(frames - 1)],
             );
+        }
+    }
+}
+
+/// Marks every fourth message of `page` edited and every eighth retracted.
+fn revise(page: &mut HistoryPage) {
+    for item in &mut page.items {
+        if item.position % 4 == 1 {
+            item.kind = MessageKind::Chat;
+            item.edited = Some(airc_api::api::Edited {
+                revision: format!("edit-{}", item.position),
+                timestamp_ms: item.timestamp_ms + 60_000,
+                edits: 2,
+            });
+        }
+        if item.position % 8 == 3 {
+            item.kind = MessageKind::Retracted;
+            item.text.clear();
+            item.retraction = Some(airc_api::api::Retraction {
+                id: format!("retraction-{}", item.position),
+                by: item.author.clone(),
+                kind: airc_api::api::RetractionKind::SelfRetraction,
+                visibility: airc_api::api::Visibility::Shown,
+                reason: None,
+            });
         }
     }
 }

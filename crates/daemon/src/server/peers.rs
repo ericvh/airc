@@ -94,6 +94,14 @@ impl Shared {
                     notices.entry(peer).or_default().push(notice);
                 }
                 let lookup = NameLookup::new(&mut core);
+                // Each saved address is parsed once; the first one of an
+                // endpoint is listed.
+                let mut saved: BTreeMap<PeerId, String> = BTreeMap::new();
+                for token in &core.saved.peers {
+                    if let Some(addr) = text::parse_peer_addr(token) {
+                        saved.entry(addr.peer).or_insert_with(|| token.clone());
+                    }
+                }
                 let peers: Vec<_> = peer_ids
                     .into_iter()
                     .map(|peer| {
@@ -103,11 +111,7 @@ impl Shared {
                                 .as_ref()
                                 .map(text::peer_addr)
                         } else {
-                            core.saved
-                                .peers
-                                .iter()
-                                .find(|t| text::parse_peer_addr(t).is_some_and(|a| a.peer == peer))
-                                .cloned()
+                            saved.remove(&peer)
                         };
                         let notices = notices.remove(&peer).unwrap_or_default();
                         self.peer(&mut core, &lookup, &peer, addr, notices)
@@ -192,8 +196,7 @@ impl Shared {
         addr: Option<String>,
         version_notices: Vec<api::PeerVersion>,
     ) -> api::Peer {
-        let connection = self.transport.peer_connection(peer);
-        let contact = self.transport.contact(peer);
+        let (connection, contact) = self.transport.peer_state(peer);
         let history = core
             .saved
             .peer_history
@@ -269,10 +272,9 @@ impl Shared {
             .retain(|peer, _| keep.contains(peer));
         changed |= core.saved.peer_history.len() != before;
         for peer in &saved {
-            let seen = if self.transport.peer_connection(peer).is_some() {
-                Some(now)
-            } else {
-                self.transport.contact(peer).connected_ms
+            let seen = match self.transport.peer_state(peer) {
+                (Some(_), _) => Some(now),
+                (None, contact) => contact.connected_ms,
             };
             let Some(seen) = seen else {
                 continue;
