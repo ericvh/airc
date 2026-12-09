@@ -418,6 +418,47 @@ async fn an_endpoint_records_when_a_peer_connected_and_when_attempts_began_faili
     assert_eq!(a.contact(&unreachable.peer).failing_since_ms, None);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_after_a_corrected_route_does_not_wait_for_the_dial_to_the_stale_one() {
+    let a = std::sync::Arc::new(endpoint(Relays::Disabled, true).await);
+    let b = endpoint(Relays::Disabled, true).await;
+    // 192.0.2.0/24 is reserved for documentation: a handshake sent there
+    // gets no answer, so the dial runs until its 10 s timeout.
+    a.add_peer(&PeerAddr {
+        peer: b.peer_id(),
+        relays: Vec::new(),
+        direct: vec!["192.0.2.1:4433".parse().unwrap()],
+    })
+    .unwrap();
+    let stale = tokio::spawn({
+        let (a, b) = (a.clone(), b.peer_id());
+        async move { a.send(&b, b"stale").await }
+    });
+    tokio::time::timeout(WAIT, async {
+        while !a.is_dialing(&b.peer_id()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the dial to the stale route starts");
+
+    a.add_peer(&local(&b)).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), a.send(&b.peer_id(), b"ping"))
+        .await
+        .expect("the send does not wait for the stale dial")
+        .unwrap();
+    // The stale dial may finish once iroh has learned the new path, so its
+    // datagram can arrive too.
+    let first = next(&b).await;
+    if first.1 != b"ping" {
+        assert_eq!(first, (a.peer_id(), b"stale".to_vec()));
+        assert_eq!(next(&b).await, (a.peer_id(), b"ping".to_vec()));
+    }
+    stale.abort();
+    a.close().await;
+    b.close().await;
+}
+
 // Peer authentication.
 
 use airc_crypto::suites::Hybrid;
@@ -880,8 +921,16 @@ async fn a_send_cancelled_during_peer_authentication_frees_its_connection() {
         assert!(reason.to_string().contains("no proof"), "{reason}");
     }
 
-    // A well-behaved connection is admitted afterwards.
+    // A well-behaved connection is admitted afterwards. The send waits
+    // until the last withheld dial has ended, so it starts a dial of its own.
     answer.store(true, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::timeout(WAIT, async {
+        while strict.is_dialing(&acceptor_id) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the withheld dials end");
     strict.send(&acceptor_id, b"admitted").await.unwrap();
     let datagram = tokio::time::timeout(WAIT, datagrams.recv())
         .await

@@ -650,8 +650,10 @@ across sections. Long lists and settings scroll inside the window.
   reported as failed, except `airc init --credential-store`, which has no
   limit: it can wait on an unlock or access prompt of the Secret Service
   or the Keychain, and a kill there could leave the stored credential
-  without its `keys.json`. Without a command the window shows information
-  only.
+  without its `keys.json`. The cost is that this run ends only when its
+  output pipes close: a helper process it starts that inherits them and
+  keeps running holds the setup until that helper ends, possibly forever.
+  Without a command the window shows information only.
 - An application bundle holds the command only to install it. Before the
   window starts or restarts the daemon from a bundle, it copies the bundled
   command to `~/.local/bin/airc` unless that file already holds the same

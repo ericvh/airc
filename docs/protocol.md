@@ -595,7 +595,8 @@ connection's admission. A dial waits at most 10 seconds for the QUIC
 handshake, so a connection is used or closed within 20 seconds; a daemon
 and a mailbox bound each send by 30 seconds. Sends to a peer that has no
 connection while a dial to it is in progress wait for that dial and share
-its connection.
+its connection when they would dial the same address. A send with another
+address, such as a route corrected meanwhile, starts its own dial.
 
 The result is one of:
 
