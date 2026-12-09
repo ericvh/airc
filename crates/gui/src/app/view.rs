@@ -11,7 +11,7 @@ use crate::icons::Icon;
 use crate::identifiers;
 use crate::message;
 use crate::panels::{self, NavAction};
-use crate::person;
+use crate::participant;
 use crate::previews;
 use crate::service::{Choices, PaneAction};
 use crate::theme::{
@@ -60,17 +60,18 @@ impl Chat {
         if activity {
             self.activity_pane(ui, width, &mut actions);
         }
-        let person = self.app.person.is_some();
-        if !activity && person && width >= 900.0 {
+        let participant = self.app.participant.is_some();
+        if !activity && participant && width >= 900.0 {
+            // Earlier name kept: egui stores the panel's width under this ID.
             Panel::right("person")
                 .exact_size(300.0)
                 .resizable(false)
                 .frame(theme::panel(SIDEBAR, 13, 12))
-                .show(ui, |ui| self.person_pane(ui, &mut actions));
+                .show(ui, |ui| self.participant_pane(ui, &mut actions));
         }
         // The profile pane takes the place of the thread and the details
         // while it is open.
-        if !activity && !person && self.app.thread.is_some() && width >= 900.0 {
+        if !activity && !participant && self.app.thread.is_some() && width >= 900.0 {
             Panel::right("conversation-thread")
                 .default_size((width * 0.32).clamp(320.0, 410.0))
                 .size_range(300.0..=width * 0.5)
@@ -78,7 +79,7 @@ impl Chat {
                 .show(ui, |ui| self.thread_panel(ui, &mut actions));
         }
         if !activity
-            && !person
+            && !participant
             && self.app.thread.is_none()
             && self.app.details_open
             && wide_inspector
@@ -94,16 +95,16 @@ impl Chat {
                 .frame(theme::panel(BACKGROUND, 0, 0))
                 .show(ui, |ui| self.conversation(ui, &mut actions));
         }
-        if !activity && person && width < 900.0 {
+        if !activity && participant && width < 900.0 {
             egui::Window::new("Profile")
                 .id(Id::unique("floating-person"))
                 .title_bar(false)
                 .default_width(300.0)
                 .default_height((ctx.content_rect().height() - 96.0).max(360.0))
                 .anchor(egui::Align2::RIGHT_TOP, [-12.0, 50.0])
-                .show(ctx, |ui| self.person_pane(ui, &mut actions));
+                .show(ctx, |ui| self.participant_pane(ui, &mut actions));
         }
-        if !activity && !person && self.app.thread.is_some() && width < 900.0 {
+        if !activity && !participant && self.app.thread.is_some() && width < 900.0 {
             egui::Window::new("Thread")
                 .id(Id::unique("floating-thread"))
                 .title_bar(false)
@@ -113,7 +114,7 @@ impl Chat {
                 .show(ctx, |ui| self.thread_panel(ui, &mut actions));
         }
         if !activity
-            && !person
+            && !participant
             && self.app.thread.is_none()
             && self.app.details_open
             && !wide_inspector
@@ -332,8 +333,8 @@ impl Chat {
             });
     }
 
-    fn person_pane(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let Some(view) = &self.app.person else {
+    fn participant_pane(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let Some(view) = &self.app.participant else {
             return;
         };
         let face = view
@@ -343,8 +344,8 @@ impl Chat {
             .and_then(|card| card.avatar.as_ref())
             .filter(|_| self.preferences.pictures)
             .and_then(|avatar| self.app.faces.get(&avatar.token));
-        if let Some(action) = person::pane(ui, view, face) {
-            actions.push(Action::Person(action));
+        if let Some(action) = participant::pane(ui, view, face) {
+            actions.push(Action::Participant(action));
         }
     }
 

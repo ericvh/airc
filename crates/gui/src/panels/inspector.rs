@@ -36,7 +36,7 @@ struct InfoRow {
     administration: Administration,
     /// The member a row describes, for its avatar, its display name, and
     /// its status emoji.
-    person: Option<(String, Option<String>, Option<String>)>,
+    participant: Option<(String, Option<String>, Option<String>)>,
     /// The identity a click on the title opens the direct channel with.
     /// Without one the click shows the row's details.
     direct: Option<String>,
@@ -71,7 +71,7 @@ pub(crate) enum InfoAction {
     /// Open the direct channel with an identity, shown under a name.
     Direct(String, String),
     /// Open the profile of an identity.
-    Person(String),
+    Participant(String),
 }
 
 impl Inspector {
@@ -198,7 +198,7 @@ impl Inspector {
                             row.remove.is_some() || row.copy.is_some() || !releases.is_empty();
                         let text =
                             rect.with_max_x(rect.right() - if has_menu { MENU } else { 0.0 });
-                        let side = if row.person.is_some() {
+                        let side = if row.participant.is_some() {
                             MEMBER_AVATAR
                         } else {
                             0.0
@@ -211,7 +211,7 @@ impl Inspector {
                             FontId::new(13.0, theme::bold_family()),
                             &row.summary,
                         );
-                        if let Some((identity, name, emoji)) = &row.person {
+                        if let Some((identity, name, emoji)) = &row.participant {
                             crate::people::avatar(ui, placed.avatar, identity, name.as_deref());
                             if let Some(emoji) = emoji {
                                 crate::people::status_badge(ui, placed.avatar, emoji);
@@ -225,10 +225,10 @@ impl Inspector {
                                 WidgetInfo::labeled(Role::Button, true, "Show profile")
                             });
                             if picture.clicked() {
-                                action = Some(InfoAction::Person(identity.clone()));
+                                action = Some(InfoAction::Participant(identity.clone()));
                             }
                             picture.on_hover_ui(|ui| {
-                                crate::person::glance(ui, identity, name.as_deref());
+                                crate::participant::glance(ui, identity, name.as_deref());
                                 ui.label(caption("Click for the profile"));
                             });
                         }
@@ -288,10 +288,11 @@ impl Inspector {
                                                 ui.close();
                                             }
                                         }
-                                        if let Some((identity, _, _)) = &row.person
+                                        if let Some((identity, _, _)) = &row.participant
                                             && ui.button("Show profile").clicked()
                                         {
-                                            action = Some(InfoAction::Person(identity.clone()));
+                                            action =
+                                                Some(InfoAction::Participant(identity.clone()));
                                             ui.close();
                                         }
                                         if let Some(key) = &row.copy
@@ -409,7 +410,7 @@ fn member_row(
                 actor,
             }
         }),
-        person: Some((
+        participant: Some((
             member.identity.clone(),
             names.get(&member.identity).cloned(),
             status.and_then(|status| status.emoji.clone()),
@@ -451,7 +452,7 @@ fn task_row(task: &Task) -> InfoRow {
         full,
         copy: None,
         administration: Administration::None,
-        person: None,
+        participant: None,
         direct: None,
         remove: None,
     }
@@ -480,7 +481,7 @@ fn lease_rows(
         remove: None,
         copy: None,
         administration: Administration::None,
-        person: None,
+        participant: None,
         direct: None,
     }];
     for (resource, token) in &contract.tokens {
@@ -538,7 +539,7 @@ fn lease_rows(
             remove: None,
             copy: None,
             administration: Administration::ReleaseLeases(releases),
-            person: None,
+            participant: None,
             direct: None,
         });
     }
@@ -580,7 +581,7 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
         full,
         copy: None,
         administration: Administration::None,
-        person: None,
+        participant: None,
         direct: None,
         remove: None,
     }];
@@ -595,7 +596,7 @@ fn quorum_rows(quorum: &api::Quorum) -> Vec<InfoRow> {
         ),
         copy: None,
         administration: Administration::None,
-        person: None,
+        participant: None,
         direct: None,
         remove: None,
     }));

@@ -231,7 +231,7 @@ fn the_server_follows_the_protocol() {
             "tasks",
             "cards",
             "card",
-            "person",
+            "participant",
             "declare_contract",
             "contracts",
             "request_lease",

@@ -226,7 +226,7 @@ pub(crate) enum CardCommand {
 }
 
 #[derive(Subcommand)]
-pub(crate) enum PersonCommand {
+pub(crate) enum ParticipantCommand {
     /// Show one identity as your shared channels show it.
     ///
     /// The command reads the group channels that you are a member of: the

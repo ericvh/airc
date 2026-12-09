@@ -421,8 +421,8 @@ pub(super) const TOOLS: &[Tool] = &[
          `kind_verified` is the author's own claim.",
     ),
     tool(
-        "person",
-        "person_get",
+        "participant",
+        "participant_get",
         true,
         Effect::Reads,
         "One identity as the group channels this identity is a member of show it: its latest \

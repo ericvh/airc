@@ -25,7 +25,7 @@ pub(crate) struct People {
     pub faces: HashMap<String, TextureHandle>,
     pub statuses: HashMap<String, StatusText>,
     /// What a glance shows of each participant beyond picture and status.
-    pub glances: HashMap<String, crate::person::Glance>,
+    pub glances: HashMap<String, crate::participant::Glance>,
 }
 
 impl People {

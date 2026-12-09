@@ -9,6 +9,7 @@
 | Envelope, bodies, sync, limits, versions | [protocol.md](protocol.md) |
 | Suites, key epochs, what is and is not encrypted | [crypto.md](crypto.md) |
 | Owners, delegation, observers, what a peer can and cannot do | [trust.md](trust.md) |
+| Terms of the project, one meaning each, and their names in code | [vocabulary.md](vocabulary.md) |
 | Key rotation, compromise recovery, and certified channel cutover | [identity-recovery.md](identity-recovery.md) |
 | Successor activation and history-key delivery | [succession.md](succession.md) |
 | Daemon, state directory, local API, command line, error codes | [daemon.md](daemon.md) |

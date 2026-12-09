@@ -49,6 +49,7 @@ pub(super) fn execute(
 fn transport_options(args: RunArgs) -> (Relays, bool) {
     let mut settings = airc_state::settings::Daemon::default();
     settings.apply_relay_flags(args.relay_flags());
+    super::warn_unusual_relays(&settings);
     (settings.relays, settings.direct)
 }
 

@@ -12,7 +12,7 @@
 //! asserts. No tool acts on the content of an entry.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -332,8 +332,10 @@ pub struct Server {
     access: Access,
     /// Number of calls that may be waiting for an entry.
     waiting: Arc<AtomicUsize>,
-    /// Set once the daemon's local API version was found to match.
-    checked: Arc<OnceLock<()>>,
+    /// Set when the daemon's local API version was found to match; cleared
+    /// when a call finds no daemon or cannot read its answer, as after a
+    /// restart, so that the next call checks again.
+    checked: Arc<AtomicBool>,
 }
 
 impl Server {
@@ -343,7 +345,7 @@ impl Server {
             paths,
             access: Access::Trusted(None),
             waiting: Arc::new(AtomicUsize::new(0)),
-            checked: Arc::new(OnceLock::new()),
+            checked: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -355,17 +357,34 @@ impl Server {
         self
     }
 
-    /// Sends `request`, after checking once that the daemon speaks this
-    /// build's local API version.
+    /// Sends `request`, after checking that the daemon speaks this build's
+    /// local API version: before the first call, and again after a call that
+    /// found no daemon or could not read its answer.
     async fn request(&self, request: &Request) -> Result<Value, client::Error> {
-        if self.checked.get().is_none() {
-            let status = self.send(&Request::Status).await?;
+        if !self.checked.load(Ordering::SeqCst) {
+            let status = self
+                .send(&Request::Status)
+                .await
+                .inspect_err(|error| self.forget(error))?;
             let status: api::Status =
                 serde_json::from_value(status).map_err(|_| client::Error::Protocol)?;
             client::check_version(&status)?;
-            let _ = self.checked.set(());
+            self.checked.store(true, Ordering::SeqCst);
         }
-        self.send(request).await
+        self.send(request)
+            .await
+            .inspect_err(|error| self.forget(error))
+    }
+
+    /// Clears the version check after a failure that a daemon restart
+    /// causes.
+    fn forget(&self, error: &client::Error) {
+        if matches!(
+            error,
+            client::Error::NotRunning(_) | client::Error::Io(_) | client::Error::Protocol
+        ) {
+            self.checked.store(false, Ordering::SeqCst);
+        }
     }
 
     async fn send(&self, request: &Request) -> Result<Value, client::Error> {
@@ -473,6 +492,19 @@ async fn serve_stdio(server: Server) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_version_check_is_repeated_after_the_daemon_goes_away() {
+        let server = Server::new(Paths::at("/nonexistent"));
+        server.checked.store(true, Ordering::SeqCst);
+        server.forget(&client::Error::Api(api::Error::new("not_found", "x")));
+        assert!(server.checked.load(Ordering::SeqCst), "a refusal keeps it");
+        server.forget(&client::Error::NotRunning("/nonexistent".into()));
+        assert!(!server.checked.load(Ordering::SeqCst));
+        server.checked.store(true, Ordering::SeqCst);
+        server.forget(&client::Error::Protocol);
+        assert!(!server.checked.load(Ordering::SeqCst));
+    }
+
     use super::*;
 
     #[test]

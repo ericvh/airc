@@ -102,7 +102,7 @@ pub(crate) enum Action {
     /// Open the direct channel with the author of a message.
     Direct(String),
     /// Open the profile of the author of a message.
-    Person(String),
+    Participant(String),
     Reference {
         id: String,
     },
@@ -304,7 +304,7 @@ impl Row {
         }
 
         let mut direct = false;
-        let mut person = false;
+        let mut participant = false;
         let header = if let Some((author, metrics)) = self.author.as_ref().zip(self.header) {
             let avatar = Rect::from_min_size(
                 pos2(rect.left() + INSET, top + metrics.avatar),
@@ -315,9 +315,9 @@ impl Row {
             picture.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, "Show profile")
             });
-            person = picture.clicked();
+            participant = picture.clicked();
             picture.on_hover_ui(|ui| {
-                crate::person::glance(ui, &message.author, self.name.as_deref());
+                crate::participant::glance(ui, &message.author, self.name.as_deref());
                 ui.label(caption("Click for the profile"));
             });
             ui.painter().galley(pos2(left, top), author.clone(), TEXT);
@@ -347,7 +347,7 @@ impl Row {
             }
             direct = identity.clicked();
             identity.on_hover_ui(|ui| {
-                crate::person::glance(ui, &message.author, self.name.as_deref());
+                crate::participant::glance(ui, &message.author, self.name.as_deref());
                 ui.label(caption(theme::time(
                     message.timestamp_ms,
                     "%Y-%m-%d %H:%M:%S UTC",
@@ -420,7 +420,7 @@ impl Row {
 
         let mut action = direct
             .then(|| Action::Direct(message.author.clone()))
-            .or_else(|| person.then(|| Action::Person(message.author.clone())));
+            .or_else(|| participant.then(|| Action::Participant(message.author.clone())));
         // The original a forward names, under its comment.
         let below_body = start.y + self.body.height;
         let quoted = self.quote.as_ref().map_or(0.0, Quote::height);

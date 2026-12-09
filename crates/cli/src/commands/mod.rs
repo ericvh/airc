@@ -74,6 +74,17 @@ fn log_filter(value: &str) -> Option<tracing_subscriber::filter::Targets> {
     })
 }
 
+/// Reports on standard error each relay entry that is not an `http` or
+/// `https` URL with a host. Such an entry is used as earlier builds used it.
+fn warn_unusual_relays(settings: &airc_state::settings::Daemon) {
+    for url in settings.unusual_relays() {
+        eprintln!(
+            "airc: warning: relay {} is not an http or https URL with a host",
+            crate::output::label(url)
+        );
+    }
+}
+
 /// Access to the selected daemon, including the identity used on each call.
 struct Session {
     paths: Paths,
@@ -147,7 +158,7 @@ pub(crate) fn execute(cli: Cli, mode: Mode) -> Result<CommandOutput, Failure> {
         Command::Vote(command) => quorum::vote(command, &session),
         Command::Quorum(command) => quorum::quorum(command, &session),
         Command::Card(command) => profile::card(command, &session),
-        Command::Person(command) => profile::person(command, &session),
+        Command::Participant(command) => profile::participant(command, &session),
         Command::Sub(command) => return subidentities::execute(command, &session),
         Command::Status(command) => profile::status(command, &session),
         Command::Profile(command) => profile::profile(command, &session),

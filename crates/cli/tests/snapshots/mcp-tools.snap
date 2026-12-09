@@ -1835,7 +1835,7 @@ source: crates/cli/tests/mcp.rs
         ],
         "type": "object"
       },
-      "name": "person"
+      "name": "participant"
     },
     {
       "annotations": {

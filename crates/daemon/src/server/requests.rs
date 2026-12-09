@@ -70,7 +70,7 @@ pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
         | Request::MessageMentions { .. }
         | Request::ActivityList { .. }
         | Request::MessageLater { .. }
-        | Request::PersonGet { .. }
+        | Request::ParticipantGet { .. }
         | Request::SubList => (Identity, false),
         Request::ActivityRead { .. } => (Identity, true),
 
@@ -358,7 +358,7 @@ impl Shared {
             | Request::CardList { .. }
             | Request::CardGet { .. }
             | Request::AvatarGet { .. }
-            | Request::PersonGet { .. }
+            | Request::ParticipantGet { .. }
             | Request::StatusSet { .. }
             | Request::StatusList { .. }
             | Request::ProfileGet

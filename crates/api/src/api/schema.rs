@@ -117,7 +117,7 @@ operation_results! {
     "card_set" => Written,
     "card_list" => "{cards: [Card]}" [Card],
     "card_get" => Card,
-    "person_get" => Person,
+    "participant_get" => Participant,
     "sub_create" => Sub,
     "sub_renew" => Sub,
     "sub_bind" => Sub,

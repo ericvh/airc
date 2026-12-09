@@ -512,10 +512,10 @@ reactions do not notify. [ADR 0034](adr/0034-desktop-notifications.md)
 ## Profiles
 
 The profile pane shows a participant as the channels this identity shares
-with it show it. It is read with one `person_get` request, the
-[`airc person show`](daemon.md#commands) result, and again when the daemon
+with it show it. It is read with one `participant_get` request, the
+[`airc participant show`](daemon.md#commands) result, and again when the daemon
 reports a change. With a daemon of the same API version without
-`person_get`, the window assembles the same result from the channel list
+`participant_get`, the window assembles the same result from the channel list
 and three lists of each shared channel. The window orders it: current
 memberships before former ones, each by channel name, and sub-identities by
 name.

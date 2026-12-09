@@ -65,8 +65,9 @@ pub use messages::{
     ThreadPage, ThreadWatch, TimelinePage, Written,
 };
 pub use profiles::{
-    AvatarData, AvatarFormat, AvatarInfo, Card, Kind, MemberStatus, Person, PersonChannel,
-    PersonLink, PersonMembership, PersonSub, ProfileCard, ProfileState, StatusText,
+    AvatarData, AvatarFormat, AvatarInfo, Card, Kind, MemberStatus, Participant,
+    ParticipantChannel, ParticipantLink, ParticipantMembership, ParticipantSub, ProfileCard,
+    ProfileState, StatusText,
 };
 pub use request::{Call, DEFAULT_FETCH_WAIT_MS, MAX_WAIT_MS, Request};
 pub use runtime::{

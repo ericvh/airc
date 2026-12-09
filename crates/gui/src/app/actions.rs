@@ -11,7 +11,7 @@ use crate::finder::FinderAction;
 use crate::later::LaterAction;
 use crate::message;
 use crate::panels::{self, InfoAction, NavAction, RailAction};
-use crate::person::PaneAction as PersonAction;
+use crate::participant::PaneAction as ParticipantAction;
 use crate::picker::Pending;
 use crate::profile::{self, ProfileAction, ProfilePane};
 use crate::service::DaemonPane;
@@ -31,7 +31,7 @@ pub(super) enum Action {
     Info(InfoAction),
     Message(message::Action),
     Thread(thread::Action),
-    Person(PersonAction),
+    Participant(ParticipantAction),
     OpenSearch,
     CloseActivity,
     OpenActivity(Target),
@@ -169,10 +169,11 @@ impl Chat {
                 self.begin_write(request, target);
             }
             Action::Details => {
-                let was_showing =
-                    self.app.details_open && self.app.person.is_none() && !self.app.activity.open;
+                let was_showing = self.app.details_open
+                    && self.app.participant.is_none()
+                    && !self.app.activity.open;
                 self.act(Action::CloseActivity);
-                self.app.person = None;
+                self.app.participant = None;
                 self.app.details_open = !was_showing;
                 self.app.refresh_inspector();
                 self.detail_poll.invalidate();
@@ -218,14 +219,20 @@ impl Chat {
             }
             Action::Info(InfoAction::Direct(identity, name)) => self.direct(identity, Some(name)),
             Action::Message(message::Action::Direct(identity)) => self.direct(identity, None),
-            Action::Message(message::Action::Person(identity))
-            | Action::Info(InfoAction::Person(identity)) => self.open_person(identity),
-            Action::Person(PersonAction::Close) => {
-                self.app.person = None;
+            Action::Message(message::Action::Participant(identity))
+            | Action::Info(InfoAction::Participant(identity)) => self.open_participant(identity),
+            Action::Participant(ParticipantAction::Close) => {
+                self.app.participant = None;
             }
-            Action::Person(PersonAction::Open(identity)) => self.open_person(identity),
-            Action::Person(PersonAction::Direct(identity, name)) => self.direct(identity, name),
-            Action::Person(PersonAction::Channel(channel)) => self.select(Stream::main(channel)),
+            Action::Participant(ParticipantAction::Open(identity)) => {
+                self.open_participant(identity)
+            }
+            Action::Participant(ParticipantAction::Direct(identity, name)) => {
+                self.direct(identity, name)
+            }
+            Action::Participant(ParticipantAction::Channel(channel)) => {
+                self.select(Stream::main(channel))
+            }
             Action::Info(InfoAction::Inspect(title, body)) => {
                 self.app.open(Content::Info { title, body })
             }

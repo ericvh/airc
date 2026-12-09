@@ -375,13 +375,13 @@ fn cards_describe_identities() {
 }
 
 #[test]
-fn a_person_is_shown_as_the_shared_channels_show_it() {
-    let (alice, bob, channel) = pair(("person-a", "person-b"));
+fn a_participant_is_shown_as_the_shared_channels_show_it() {
+    let (alice, bob, channel) = pair(("participant-a", "participant-b"));
     let (alice_id, bob_id) = (identity(&alice), identity(&bob));
 
     // An identity no shared channel names, and one that is not a key.
     let stranger = format!("0001:{}", "ab".repeat(32));
-    let unknown = alice.json(&["person", "show", &stranger]);
+    let unknown = alice.json(&["participant", "show", &stranger]);
     assert_eq!(
         (
             &unknown["card"],
@@ -398,7 +398,7 @@ fn a_person_is_shown_as_the_shared_channels_show_it() {
             &json!({ "identity": stranger, "name": null, "shared": false })
         )
     );
-    let (out, _, code) = alice.plain(&["person", "show", &stranger], None);
+    let (out, _, code) = alice.plain(&["participant", "show", &stranger], None);
     assert_eq!(
         (out, code),
         (
@@ -407,7 +407,7 @@ fn a_person_is_shown_as_the_shared_channels_show_it() {
         )
     );
     assert_eq!(
-        alice.error(&["person", "show", "0001:zz"]),
+        alice.error(&["participant", "show", "0001:zz"]),
         ("invalid_argument".into(), 1)
     );
 
@@ -415,7 +415,7 @@ fn a_person_is_shown_as_the_shared_channels_show_it() {
         "card", "set", &channel, "--name", "Counter", "--kind", "agent",
     ]);
     bob.json(&["status", "set", &channel, "counting"]);
-    let shown = alice.until(&["person", "show", &bob_id], |r| {
+    let shown = alice.until(&["participant", "show", &bob_id], |r| {
         r["card"]["display_name"] == "Counter" && r["status"]["text"] == "counting"
     });
     assert_eq!(
@@ -444,21 +444,21 @@ fn a_person_is_shown_as_the_shared_channels_show_it() {
             "member": { "role": "writer", "history": "full", "permanent": false }
         }])
     );
-    let (out, _, _) = alice.plain(&["person", "show", &bob_id], None);
+    let (out, _, _) = alice.plain(&["participant", "show", &bob_id], None);
     assert_eq!(
         out,
         format!(
             "Counter  agent  {bob_id}\n  status: counting\n  in work  writer, full history  {channel}\n"
         )
     );
-    let (out, _, _) = alice.plain(&["--plain", "person", "show", &bob_id], None);
+    let (out, _, _) = alice.plain(&["--plain", "participant", "show", &bob_id], None);
     assert_eq!(
         out,
         format!("{bob_id}\t{bob_id}\t-\tCounter\t-\tcounting\t-\t-\t-\t-\t{channel}\t\tno\n")
     );
 
     // This identity, as it shows itself.
-    let own = alice.json(&["person", "show", &alice_id]);
+    let own = alice.json(&["participant", "show", &alice_id]);
     assert_eq!(
         (&own["me"], &own["channels"][0]["member"]["permanent"]),
         (&json!(true), &json!(true))

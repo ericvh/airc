@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::Session;
 use crate::args::{
-    CardArgs, CardCommand, PersonCommand, ProfileCommand, StatusArgs, StatusCommand,
+    CardArgs, CardCommand, ParticipantCommand, ProfileCommand, StatusArgs, StatusCommand,
 };
 use crate::files;
 use crate::output::{
@@ -337,60 +337,66 @@ pub(super) fn card(command: CardCommand, session: &Session) -> Result<Output, Fa
     }
 }
 
-pub(super) fn person(command: PersonCommand, session: &Session) -> Result<Output, Failure> {
-    let PersonCommand::Show { identity } = command;
-    let value = session.call(Request::PersonGet { identity })?;
-    let person: api::Person = typed(&value)?;
+pub(super) fn participant(
+    command: ParticipantCommand,
+    session: &Session,
+) -> Result<Output, Failure> {
+    let ParticipantCommand::Show { identity } = command;
+    let value = session.call(Request::ParticipantGet { identity })?;
+    let participant: api::Participant = typed(&value)?;
     Ok(Output {
-        plain: records([person_fields(&person)]),
-        text: person_text(&person),
+        plain: records([participant_fields(&participant)]),
+        text: participant_text(&participant),
         value,
     })
 }
 
 /// A named identity: its name, if any, and its key.
-fn person_link(link: &api::PersonLink) -> String {
+fn participant_link(link: &api::ParticipantLink) -> String {
     match &link.name {
         Some(name) => format!("{}  {}", label(name), link.identity),
         None => link.identity.clone(),
     }
 }
 
-fn person_text(person: &api::Person) -> String {
-    let you = if person.me { "  (you)" } else { "" };
-    let mut lines = vec![match &person.card {
+fn participant_text(participant: &api::Participant) -> String {
+    let you = if participant.me { "  (you)" } else { "" };
+    let mut lines = vec![match &participant.card {
         Some(card) => format!(
             "{}  {}  {}{you}",
             label(&card.display_name),
             api::name(&card.kind),
-            person.identity
+            participant.identity
         ),
-        None => format!("{}{you}", person.identity),
+        None => format!("{}{you}", participant.identity),
     }];
-    if person.channels.is_empty() && person.direct.is_none() {
+    if participant.channels.is_empty() && participant.direct.is_none() {
         lines.push("  No shared channel holds anything about this identity".to_owned());
         return lines.join("\n");
     }
-    if let Some(card) = &person.card {
+    if let Some(card) = &participant.card {
         card_details(&mut lines, card.model.as_deref(), &card.skills, &card.about);
     }
-    if person.owner.identity != person.identity {
-        let kind = person.kind.as_deref().unwrap_or("member");
-        lines.push(format!("  {kind} of {}", person_link(&person.owner)));
+    if participant.owner.identity != participant.identity {
+        let kind = participant.kind.as_deref().unwrap_or("member");
+        lines.push(format!(
+            "  {kind} of {}",
+            participant_link(&participant.owner)
+        ));
     }
-    if let Some(issuer) = &person.issuer {
-        let until = person
+    if let Some(issuer) = &participant.issuer {
+        let until = participant
             .expires_ms
             .map_or_default(|ms| format!(" until {}", utc(ms)));
-        lines.push(format!("  sub of {}{until}", person_link(issuer)));
+        lines.push(format!("  sub of {}{until}", participant_link(issuer)));
     }
-    if let Some(status) = &person.status {
+    if let Some(status) = &participant.status {
         lines.push(format!("  status: {}", status_line(status)));
     }
-    if let Some(direct) = &person.direct {
+    if let Some(direct) = &participant.direct {
         lines.push(format!("  direct: {direct}"));
     }
-    for shared in &person.channels {
+    for shared in &participant.channels {
         let name = shared
             .name
             .as_deref()
@@ -408,7 +414,7 @@ fn person_text(person: &api::Person) -> String {
         );
         lines.push(format!("  in {name}  {place}  {}", shared.channel));
     }
-    for sub in &person.subs {
+    for sub in &participant.subs {
         let name = sub
             .name
             .as_deref()
@@ -424,39 +430,39 @@ fn person_text(person: &api::Person) -> String {
     lines.join("\n")
 }
 
-fn person_fields(person: &api::Person) -> Vec<String> {
-    let card = person.card.as_ref();
+fn participant_fields(participant: &api::Participant) -> Vec<String> {
+    let card = participant.card.as_ref();
     let mut fields = vec![
-        person.identity.clone(),
-        person.owner.identity.clone(),
-        optional(person.kind.as_deref()),
+        participant.identity.clone(),
+        participant.owner.identity.clone(),
+        optional(participant.kind.as_deref()),
         field(card.map_or("", |card| card.display_name.as_str())),
     ];
-    fields.extend(status_fields(person.status.as_ref()));
+    fields.extend(status_fields(participant.status.as_ref()));
     fields.extend([
         optional(
-            person
+            participant
                 .issuer
                 .as_ref()
                 .map(|issuer| issuer.identity.as_str()),
         ),
-        optional_num(person.expires_ms),
-        optional(person.direct.as_deref()),
+        optional_num(participant.expires_ms),
+        optional(participant.direct.as_deref()),
         list_field(
-            &person
+            &participant
                 .channels
                 .iter()
                 .map(|shared| shared.channel.clone())
                 .collect::<Vec<_>>(),
         ),
         list_field(
-            &person
+            &participant
                 .subs
                 .iter()
                 .map(|sub| sub.identity.clone())
                 .collect::<Vec<_>>(),
         ),
-        yes(person.me).to_owned(),
+        yes(participant.me).to_owned(),
     ]);
     fields
 }

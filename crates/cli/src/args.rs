@@ -22,8 +22,8 @@ pub(crate) use coordination::{
     ThresholdArg, VoteCommand,
 };
 pub(crate) use identity::{
-    CardArgs, CardCommand, IdentityCommand, KindArg, PersonCommand, ProfileCommand, StatusArgs,
-    StatusCommand, SubCommand, SuiteArg,
+    CardArgs, CardCommand, IdentityCommand, KindArg, ParticipantCommand, ProfileCommand,
+    StatusArgs, StatusCommand, SubCommand, SuiteArg,
 };
 pub(crate) use runtime::{
     DaemonCommand, DaemonRunArgs, MailboxCommand, PeerCommand, RunArgs, ServiceCommand,
@@ -206,7 +206,7 @@ pub(crate) enum Command {
     Card(CardCommand),
     /// Show what the channels you share with an identity hold about it.
     #[command(subcommand)]
-    Person(PersonCommand),
+    Participant(ParticipantCommand),
     /// Create and control sub-identities.
     ///
     /// A sub-identity is a helper identity of this identity in one channel.

@@ -12,7 +12,7 @@ use airc_api::{
     lists,
 };
 
-use crate::{activity::Filter, attachment, people, person, previews};
+use crate::{activity::Filter, attachment, participant, people, previews};
 
 pub(crate) const PAGE_SIZE: usize = 80;
 
@@ -114,7 +114,7 @@ pub(crate) enum Watch {
     /// The messages saved for later.
     Later,
     /// The profile of a participant.
-    Person(String),
+    Participant(String),
 }
 
 /// One watched view: a worker holds at most one watch per slot.
@@ -128,7 +128,7 @@ pub(crate) enum Slot {
     Activity,
     Alerts,
     Later,
-    Person,
+    Participant,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -198,7 +198,7 @@ pub(crate) enum Event {
     /// The answer of [`Watch::Alerts`].
     Alerts(Result<api::ActivityPage, Error>),
     Later(Result<api::LaterList, Error>),
-    Person(String, Result<Box<person::Profile>, Error>),
+    Participant(String, Result<Box<participant::Profile>, Error>),
     ActivityRead(String, Result<api::ActivityRead, Error>),
     Original(crate::forward::Key, Result<api::Message, Error>),
     /// The cards found for the members a [`Query::DirectNames`] named.
@@ -342,7 +342,7 @@ enum Answer {
     Activity(api::ActivityPage),
     Alerts(api::ActivityPage),
     Later(api::LaterList),
-    Person(Box<person::Profile>),
+    Participant(Box<participant::Profile>),
 }
 
 impl Watch {
@@ -373,7 +373,9 @@ impl Watch {
                 Self::Later => {
                     Answer::Later(client.call_as(&Request::MessageLater { limit: Some(100) })?)
                 }
-                Self::Person(identity) => Answer::Person(Box::new(person::read(client, identity)?)),
+                Self::Participant(identity) => {
+                    Answer::Participant(Box::new(participant::read(client, identity)?))
+                }
             })
         })
     }
@@ -397,7 +399,7 @@ impl Watch {
             Self::Activity(filter) => Event::Activity(filter.clone(), take!(Activity)),
             Self::Alerts => Event::Alerts(take!(Alerts)),
             Self::Later => Event::Later(take!(Later)),
-            Self::Person(identity) => Event::Person(identity.clone(), take!(Person)),
+            Self::Participant(identity) => Event::Participant(identity.clone(), take!(Participant)),
         }
     }
 }

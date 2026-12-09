@@ -57,13 +57,13 @@ pub(crate) fn glance(ui: &mut Ui, identity: &str, name: Option<&str>) {
 }
 
 /// The profile pane's state.
-pub(crate) struct PersonView {
+pub(crate) struct ParticipantView {
     pub identity: String,
     pub profile: Option<Profile>,
     pub error: Option<String>,
 }
 
-impl PersonView {
+impl ParticipantView {
     pub fn new(identity: String) -> Self {
         Self {
             identity,
@@ -89,7 +89,7 @@ const AVATAR: f32 = 56.0;
 /// Draws the profile pane.
 pub(crate) fn pane(
     ui: &mut Ui,
-    view: &PersonView,
+    view: &ParticipantView,
     face: Option<&TextureHandle>,
 ) -> Option<PaneAction> {
     let mut action = None;

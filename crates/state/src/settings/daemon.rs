@@ -123,6 +123,19 @@ impl Daemon {
         }
     }
 
+    /// The relay entries that are not an `http` or `https` URL with a host.
+    /// Earlier builds started with them, so they are reported, not refused;
+    /// the desktop refuses them in what it writes.
+    pub fn unusual_relays(&self) -> impl Iterator<Item = &str> {
+        let urls = match &self.relays {
+            Relays::Custom(urls) => urls.as_slice(),
+            Relays::Public | Relays::Disabled => &[],
+        };
+        urls.iter()
+            .map(String::as_str)
+            .filter(|url| !is_relay_url(url))
+    }
+
     /// Why the settings cannot be combined, if they cannot.
     pub fn check(&self) -> Result<(), &'static str> {
         match self {
@@ -130,12 +143,6 @@ impl Daemon {
                 relays: Relays::Custom(urls),
                 ..
             } if urls.is_empty() => Err("relays is an empty list; write 'none' to use no relay"),
-            Self {
-                relays: Relays::Custom(urls),
-                ..
-            } if !urls.iter().all(|url| is_relay_url(url)) => {
-                Err("relays has an entry that is not an http or https URL with a host")
-            }
             Self {
                 relays: Relays::Disabled,
                 direct: false,
@@ -300,7 +307,6 @@ mod tests {
         assert!(
             reason("version: 1\ndiscover_lan: true\ndirect: false\n").starts_with("local-network")
         );
-        assert!(reason("version: 1\nrelays: [relay.example]\n").starts_with("relays has an entry"));
     }
 
     #[test]
@@ -343,6 +349,19 @@ mod tests {
         assert!(!is_relay_url("relay.example"));
         assert!(!is_relay_url("ftp://relay.example"));
         assert!(!is_relay_url("https://"));
+    }
+
+    #[test]
+    fn a_relay_an_earlier_build_started_with_is_reported_not_refused() {
+        let settings = Daemon {
+            relays: Relays::Custom(vec!["https://a.example".into(), "relay.example:443".into()]),
+            ..Daemon::default()
+        };
+        assert_eq!(settings.check(), Ok(()));
+        assert_eq!(
+            settings.unusual_relays().collect::<Vec<_>>(),
+            ["relay.example:443"]
+        );
     }
 
     #[test]

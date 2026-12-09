@@ -1,6 +1,6 @@
 //! A participant as the channels this identity shares with it show it:
 //! the profile assembled from members, cards and statuses, and the glances
-//! at the participants of one channel. Drawing is in `person.rs`.
+//! at the participants of one channel. Drawing is in `participant.rs`.
 
 use std::collections::HashMap;
 
@@ -83,16 +83,16 @@ impl Profile {
     }
 }
 
-impl From<api::Person> for Profile {
+impl From<api::Participant> for Profile {
     /// The profile the window shows: current memberships first, then
     /// former ones, each by name; sub-identities by name; the owner linked
     /// when it is another participant of a shared channel.
-    fn from(person: api::Person) -> Self {
-        let link = |link: api::PersonLink| Link {
+    fn from(participant: api::Participant) -> Self {
+        let link = |link: api::ParticipantLink| Link {
             identity: link.identity,
             name: link.name,
         };
-        let mut channels: Vec<Shared> = person
+        let mut channels: Vec<Shared> = participant
             .channels
             .into_iter()
             .map(|shared| Shared {
@@ -112,7 +112,7 @@ impl From<api::Person> for Profile {
                 &b.channel,
             ))
         });
-        let mut subs: Vec<SubIdentity> = person
+        let mut subs: Vec<SubIdentity> = participant
             .subs
             .into_iter()
             .map(|sub| SubIdentity {
@@ -124,31 +124,31 @@ impl From<api::Person> for Profile {
             })
             .collect();
         subs.sort_by(|a, b| (&a.name, &a.identity).cmp(&(&b.name, &b.identity)));
-        let owner = person.owner.identity.clone();
-        let owner_link =
-            (owner != person.identity && person.owner.shared).then(|| link(person.owner));
+        let owner = participant.owner.identity.clone();
+        let owner_link = (owner != participant.identity && participant.owner.shared)
+            .then(|| link(participant.owner));
         Self {
-            identity: person.identity,
-            me: person.me,
-            card: person.card,
-            card_channel: person.card_channel,
-            status: person.status,
+            identity: participant.identity,
+            me: participant.me,
+            card: participant.card,
+            card_channel: participant.card_channel,
+            status: participant.status,
             owner,
             owner_link,
-            kind: person.kind,
-            issuer: person.issuer.map(link),
-            expires_ms: person.expires_ms,
+            kind: participant.kind,
+            issuer: participant.issuer.map(link),
+            expires_ms: participant.expires_ms,
             channels,
             subs,
-            direct: person.direct,
+            direct: participant.direct,
         }
     }
 }
 
-/// Reads the profile of `identity` from the daemon: with `person_get`, or
+/// Reads the profile of `identity` from the daemon: with `participant_get`, or
 /// from its channels and their rosters when the daemon lacks it.
 pub(crate) fn read(client: &mut Client, identity: &str) -> Result<Profile, Error> {
-    airc_api::person::get(client, identity).map(Profile::from)
+    airc_api::participant::get(client, identity).map(Profile::from)
 }
 
 /// What the hover glance shows beyond the picture and the status, for the
@@ -203,7 +203,7 @@ pub(crate) fn glances(cards: &[api::Card]) -> HashMap<String, Glance> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airc_api::person::Snapshot;
+    use airc_api::participant::Snapshot;
 
     const ME: &str = "0001:me";
     const MAYA: &str = "0001:maya";
@@ -278,7 +278,7 @@ mod tests {
         channels: &[api::Channel],
         snapshots: &[Snapshot],
     ) -> Profile {
-        Profile::from(airc_api::person::assemble(
+        Profile::from(airc_api::participant::assemble(
             identity, me, channels, snapshots,
         ))
     }

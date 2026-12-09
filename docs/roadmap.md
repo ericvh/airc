@@ -126,7 +126,7 @@ withdrawn) and split `airc-daemon` into `airc-state`, `airc-api`,
 no longer link iroh, SQLite, the credential store, or the node.
 Its remaining items followed the same day: the desktop's client layer and
 SSH endpoint in `airc-api`, kind enums with a fallback for newer kinds, and
-the `person_get` request.
+the `participant_get` request.
 [Findings and outcomes](responsibility-review.md#implementation)
 
 1. Verify the Windows cross-build: the active toolchain has no standard

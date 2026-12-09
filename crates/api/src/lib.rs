@@ -15,7 +15,7 @@ pub mod endpoint;
 pub mod limits;
 pub mod lists;
 pub mod local;
-pub mod person;
+pub mod participant;
 pub mod presentation;
 pub mod ssh;
 pub mod text;

@@ -55,12 +55,12 @@ only in tests.
 | `airc-net` | Done. `Config`, `Contact`, `Limits`, `PeerAddr`, `Relays` at the crate root without a feature; `sim` behind feature `sim`; `iroh.rs` split into `pacing`, `admission`, `addresses`, `lookup`; `discovery.rs` is peer sharing only. Not done, decided: `PeerAddr::validate` stays with iroh (relay URLs parse through iroh's `RelayUrl`), so address and transport errors stay one enum |
 | `airc-proto` | Done: `MAX_SUBCHANNEL_DEPTH`, `MAX_SUBCHANNEL_PATTERNS`; `roster_id` and `attachment_digest` with byte-identical output pinned by `tests/commitments.rs`; `normalize_reaction_emoji`; `Card::check` and `Status::check`, used by the daemon. Not done, decided: `PeerId`, `Datagram`, `MAX_DATAGRAM_BYTES` stay in `airc-net`, which the node links without iroh. The datagram bound is tied to `MAX_ENVELOPE_BYTES` by a compile-time assertion in `node/sync.rs` |
 | `airc-node` | Done: `ActivityPreview` (the daemon writes the English text, unchanged), one `ReactionFold`, `Attachment` below both layers and `error.rs`, `checkpoint_version_*` behind `test-utils`, `node/stored.rs` and `node/identities.rs` (`node.rs` from 1,119 to 726 lines), `acl/ancestry.rs` and `resolve_pass` per operation kind, key requests and KEM confirmation in `channel/epochs.rs`, `Node::search_before`. Partial: quorum participation planning is one `Participation` struct inside `Evaluation`; moving it to `node/quorum.rs` would expose the evaluation's rules and transcript |
-| `airc-daemon` | Done: card and status checks through proto (codes unchanged; several messages now name the field and the size found); `owner_contacts.rs` outside `server` with one `offline_authority` constructor; `state::finish_upgrades`; one request classification (`classify`); `server/background.rs` (`tend_successions`, `admit`, `rejoin`; `migrate` stays, being the `channel_migrate` handler); one function per operation in the three longest handlers; `Error::code`, `check()` and `airc_state::Error::code` used by the CLI; `settings::RelayFlags` and `Daemon::apply_relay_flags` for `daemon run` and `mailbox run`. New: `Daemon::check` refuses relay URLs that are not http or https with a host |
-| API additions | `card_get` (MCP `card`) and `vote_list` (MCP `votes`); `card show` and `vote list` use them. `service info` reports `run_options` and `network`. A malformed identity in `card show` is now `invalid_argument`. Not done: the person request; proposed shape `person_get {identity}` returning card, status, owner, kind, issuer, expiry, channels with membership, sub-identities, and the direct channel |
+| `airc-daemon` | Done: card and status checks through proto (codes unchanged; several messages now name the field and the size found); `owner_contacts.rs` outside `server` with one `offline_authority` constructor; `state::finish_upgrades`; one request classification (`classify`); `server/background.rs` (`tend_successions`, `admit`, `rejoin`; `migrate` stays, being the `channel_migrate` handler); one function per operation in the three longest handlers; `Error::code`, `check()` and `airc_state::Error::code` used by the CLI; `settings::RelayFlags` and `Daemon::apply_relay_flags` for `daemon run` and `mailbox run`. New: a relay entry that is not an http or https URL with a host is reported on standard error (`Daemon::unusual_relays`); the first version refused it, which would have stopped a daemon an earlier build started with |
+| API additions | `card_get` (MCP `card`) and `vote_list` (MCP `votes`); `card show` and `vote list` use them. `service info` reports `run_options` and `network`. A malformed identity in `card show` is now `invalid_argument`. Then not done: the request about one participant (done later as `participant_get`, below); proposed shape `person_get {identity}` returning card, status, owner, kind, issuer, expiry, channels with membership, sub-identities, and the direct channel |
 | `airc-crypto` | Done: `SeededEntropy` behind `test-utils`; `types/prepared.rs`, `types/digest_bytes.rs`. Withdrawn: the hex finding. `airc_api::text::hex` already wraps the `hex` crate, and the crypto and net `Debug` writers stay per the library review |
 | `airc-store` | Done: `verifiable_copy` uses `quick_check`; `read_only` inlined |
 | `airc-cli` | Done: limits from `airc_api::limits`, the shared attachment reader. Not done, decided: `SuiteArg` and `KindArg` stay; API enums would not remove the CLI's dependence on `airc-crypto` (skill digest) or `airc-proto` (`BUILD_VERSION`, `AvatarFormat`). `skills/` stays the CLI's: it is already its own module, and the CLI performs the installation |
-| `airc-gui` | Done: `finder.rs` (was `discovery.rs`), `mention.rs`, `imaging.rs`, `panels/sidebar.rs`, `person/model.rs`, `profile/form.rs`, `timeline/chronology.rs`, `app/writes.rs`, `app/compose.rs`, `message/layout.rs`; one language name; tables read `egui::Align` from `markdown.rs`; `LineNumbers::for_file` |
+| `airc-gui` | Done: `finder.rs` (was `discovery.rs`), `mention.rs`, `imaging.rs`, `panels/sidebar.rs`, `person/model.rs` (now `participant/model.rs`), `profile/form.rs`, `timeline/chronology.rs`, `app/writes.rs`, `app/compose.rs`, `message/layout.rs`; one language name; tables read `egui::Align` from `markdown.rs`; `LineNumbers::for_file` |
 
 ### Desktop adoption
 
@@ -111,13 +111,16 @@ Done on 2026-12-09:
   Left as strings: the human-or-agent fields (`Member.kind`, `author_kind`,
   `participant_kind`, `declared_kind`, `Status.kind`), because `api::Kind`
   is also a request parameter and has no fallback.
-- **`person_get`.** `Request::PersonGet {identity}` returns `Person`, with
-  `PersonLink {identity, name, shared}` for owner and issuer. One assembly,
-  `airc_api::person::assemble`, serves the daemon and the client fallback
-  (`person::read` for a daemon without the operation). CLI `airc person
-  show`, MCP tool `person` (read-only, peer text). The desktop makes one
-  request instead of three per shared channel. An identity no shared
-  channel names gives an empty `Person`.
+- **`participant_get`.** First named `person_get`, renamed because a
+  participant is a human or an agent ([vocabulary](vocabulary.md)).
+  `Request::ParticipantGet {identity}` returns `Participant`, with
+  `ParticipantLink {identity, name, shared}` for owner and issuer. One
+  assembly, `airc_api::participant::assemble`, serves the daemon and the
+  client fallback (`participant::read` for a daemon without the
+  operation). CLI `airc participant show`, MCP tool `participant`
+  (read-only, peer text). The desktop makes one request instead of three
+  per shared channel; its module is `participant` (was `person`). An
+  identity no shared channel names gives an empty `Participant`.
 - **Emoji.** Test `every_emoji_offered_for_reactions_and_statuses_is_a_reaction_emoji`:
   every emoji the picker offers up to Unicode 17.0, skin tones included,
   passes `proto::is_reaction_emoji`; none failed.

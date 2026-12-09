@@ -135,7 +135,7 @@ impl Shared {
                 channel: token,
                 identity,
             } => self.avatar_get(&token, &identity),
-            Request::PersonGet { identity } => self.person_get(&identity),
+            Request::ParticipantGet { identity } => self.participant_get(&identity),
             Request::StatusSet {
                 channel: token,
                 status,
@@ -153,7 +153,6 @@ impl Shared {
         }
     }
 
-    /// The latest card of each identity in a channel, by identity.
     /// The latest card of `identity` in the channel `token`.
     fn card_get(&self, token: &str, identity: &str) -> Result<Value, api::Error> {
         let id = channel(token)?;
@@ -171,9 +170,9 @@ impl Shared {
 
     /// What the group channels the acting identity is a member of hold
     /// about `identity`, assembled as a client of a daemon without
-    /// `person_get` assembles it.
-    fn person_get(&self, identity: &str) -> Result<Value, api::Error> {
-        use airc_api::{lists::Roster, person};
+    /// `participant_get` assembles it.
+    fn participant_get(&self, identity: &str) -> Result<Value, api::Error> {
+        use airc_api::{lists::Roster, participant};
         let identity = text::identity(&identity_arg(identity, "identity")?);
         let mut core = self.core();
         let ids = self.scoped_channels(&core)?;
@@ -181,13 +180,13 @@ impl Shared {
         let mut snapshots = Vec::new();
         for id in &ids {
             let channel = self.channel_info(&mut core, id);
-            if person::shared(&channel) {
+            if participant::shared(&channel) {
                 let roster = Roster {
                     members: self.members(&mut core, id)?,
                     cards: self.cards(&mut core, id)?,
                     statuses: self.statuses(&mut core, id)?,
                 };
-                snapshots.push(person::Snapshot {
+                snapshots.push(participant::Snapshot {
                     channel: channel.clone(),
                     roster,
                 });
@@ -195,7 +194,7 @@ impl Shared {
             channels.push(channel);
         }
         let me = text::identity(&self.me);
-        result(person::assemble(&identity, &me, &channels, &snapshots))
+        result(participant::assemble(&identity, &me, &channels, &snapshots))
     }
 
     fn cards(&self, core: &mut Core, id: &ChannelId) -> Result<Vec<api::Card>, api::Error> {

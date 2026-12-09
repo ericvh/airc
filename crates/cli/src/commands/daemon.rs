@@ -195,6 +195,7 @@ fn daemon_settings(paths: &Paths, args: DaemonRunArgs) -> Result<settings::Daemo
             ),
         )
     })?;
+    super::warn_unusual_relays(&settings);
     Ok(settings)
 }
 

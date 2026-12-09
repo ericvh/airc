@@ -129,14 +129,14 @@ impl Chat {
             group.clone().map(Watch::Group),
             GROUP_REFRESH,
         );
-        self.person_poll.watch(
+        self.participant_poll.watch(
             &worker.lookups,
-            Slot::Person,
+            Slot::Participant,
             self.app
-                .person
+                .participant
                 .as_ref()
                 .filter(|_| online)
-                .map(|view| Watch::Person(view.identity.clone())),
+                .map(|view| Watch::Participant(view.identity.clone())),
             GROUP_REFRESH,
         );
         let tab = self.app.inspector.tab;
@@ -394,11 +394,11 @@ impl Chat {
                     }
                 }
             }
-            Event::Person(identity, result) => {
-                self.person_poll.busy = false;
+            Event::Participant(identity, result) => {
+                self.participant_poll.busy = false;
                 if let Some(view) = self
                     .app
-                    .person
+                    .participant
                     .as_mut()
                     .filter(|view| view.identity == identity)
                 {
@@ -409,7 +409,7 @@ impl Chat {
                         }
                         Err(error) => view.error = Some(error_text(&error)),
                     }
-                    self.request_person_face();
+                    self.request_participant_face();
                 }
             }
             Event::Write(result) => self.finish_write(result),

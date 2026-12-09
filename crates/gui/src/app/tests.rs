@@ -605,19 +605,22 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     screen.until("Accountable owner");
     screen.until("Delegated as agent");
     let profile = screen.wait_for("the agent's profile", |screen| {
-        screen.chat.app.person.as_ref()?.profile.clone()
+        screen.chat.app.participant.as_ref()?.profile.clone()
     });
     assert_eq!(profile.identity, agent);
     assert_eq!(profile.owner, owner_status.identity);
     assert!(profile.owner_link.is_some());
     assert_eq!(profile.channels.len(), 1);
     assert!(profile.channels[0].member.is_some());
-    // `person_get` answers what the assembly from three lists per channel,
+    // `participant_get` answers what the assembly from three lists per channel,
     // used with a daemon without it, gives.
     let mut client = airc_api::client::Client::connect(&owner).unwrap();
-    let person = airc_api::person::get(&mut client, &agent).unwrap();
-    assert_eq!(person, airc_api::person::read(&mut client, &agent).unwrap());
-    let shown = crate::person::Profile::from(person);
+    let participant = airc_api::participant::get(&mut client, &agent).unwrap();
+    assert_eq!(
+        participant,
+        airc_api::participant::read(&mut client, &agent).unwrap()
+    );
+    let shown = crate::participant::Profile::from(participant);
     assert_eq!(
         (
             &shown.identity,
@@ -629,7 +632,7 @@ fn graphical_channel_lifecycle_runs_headless_against_three_daemons() {
     );
     // Opening the details again closes the profile.
     screen.click_control(Id::unique("conversation-details"));
-    assert!(screen.chat.app.person.is_none());
+    assert!(screen.chat.app.participant.is_none());
     if !screen.chat.app.details_open {
         screen.click_control(Id::unique("conversation-details"));
     }

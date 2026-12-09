@@ -7,8 +7,8 @@ use airc_api::api::{self, Request, Role};
 use crate::daemon::{Anchor, Query, Stream, Target};
 use crate::dialog::{Content, Dialog};
 use crate::panels;
+use crate::participant::{self, ParticipantView};
 use crate::people::{self, People};
-use crate::person::{self, PersonView};
 use crate::preferences::Preferences;
 use crate::profile::{self, ProfilePane};
 use crate::theme::{literal, short};
@@ -119,7 +119,7 @@ impl Chat {
     pub(super) fn open_thread(&mut self, message: String, focus: bool, activity: Option<String>) {
         if let Some(stream) = self.app.stream.clone() {
             self.act(Action::CloseActivity);
-            self.app.person = None;
+            self.app.participant = None;
             self.app.thread = Some(Thread::new(stream, message, focus, activity));
             self.thread_poll.invalidate();
         }
@@ -127,7 +127,7 @@ impl Chat {
 
     /// Opens the profile pane of `identity`, or the profile window for this
     /// identity's own.
-    pub(super) fn open_person(&mut self, identity: String) {
+    pub(super) fn open_participant(&mut self, identity: String) {
         let Some(workspace) = &self.app.workspace else {
             return;
         };
@@ -137,18 +137,18 @@ impl Chat {
             return;
         }
         self.act(Action::CloseActivity);
-        if self.app.person.as_ref().map(|view| &view.identity) != Some(&identity) {
-            self.app.person = Some(PersonView::new(identity));
+        if self.app.participant.as_ref().map(|view| &view.identity) != Some(&identity) {
+            self.app.participant = Some(ParticipantView::new(identity));
         }
-        self.person_poll.invalidate();
+        self.participant_poll.invalidate();
     }
 
     /// Asks for the picture of the participant whose profile is open.
-    pub(super) fn request_person_face(&mut self) {
+    pub(super) fn request_participant_face(&mut self) {
         if !self.preferences.pictures {
             return;
         }
-        let Some((profile, channel)) = self.app.person.as_ref().and_then(|view| {
+        let Some((profile, channel)) = self.app.participant.as_ref().and_then(|view| {
             let profile = view.profile.as_ref()?;
             Some((profile, profile.card_channel.clone()?))
         }) else {
@@ -242,7 +242,7 @@ impl Chat {
                     people.faces.insert(card.identity.clone(), face.clone());
                 }
             }
-            people.glances = person::glances(&group.cards);
+            people.glances = participant::glances(&group.cards);
             for status in &group.statuses {
                 people
                     .statuses

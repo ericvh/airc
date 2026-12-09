@@ -11,7 +11,7 @@ use crate::daemon::{Anchor, Details, Group, Query, Stream, Worker, Workspace};
 use crate::dialog::{Dialog, Retry};
 use crate::finder::Finder;
 use crate::panels::{Inspector, Scope, Sidebar};
-use crate::person::PersonView;
+use crate::participant::ParticipantView;
 use crate::preferences::Preferences;
 use crate::previews;
 use crate::profile::ProfilePane;
@@ -61,7 +61,7 @@ pub struct Chat {
     activity_poll: Poll,
     later_poll: Poll,
     thread_poll: Poll,
-    person_poll: Poll,
+    participant_poll: Poll,
     /// The file chooser that is open, and what its choice is for.
     picking: Option<(Picked, crate::picker::Pending)>,
 }
@@ -136,7 +136,7 @@ struct App {
     note: Option<(String, bool)>,
     profile: Option<ProfilePane>,
     /// The profile pane of another participant, while it is open.
-    person: Option<PersonView>,
+    participant: Option<ParticipantView>,
     /// The daemon window, while it is open.
     daemon: Option<DaemonPane>,
     /// Avatar textures by token, and the tokens asked for.
@@ -227,7 +227,7 @@ impl Chat {
             activity_poll: Poll::default(),
             later_poll: Poll::default(),
             thread_poll: Poll::default(),
-            person_poll: Poll::default(),
+            participant_poll: Poll::default(),
             picking: None,
         }
     }
