@@ -183,6 +183,7 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `rename_subchannel` | `subchannel_rename` | entry |
 | `describe_subchannel` | `subchannel_describe` | entry |
 | `archive_subchannel` | `subchannel_archive` | entry |
+| `set_channel_forge` | `channel_forge` | entry |
 | `subscribe_subchannels` | `subchannel_subscribe` | local subscription patterns |
 | `subchannel_subscriptions` | `subchannel_subscriptions` | |
 | `read` | `message_read` | cursor, with `ack` |

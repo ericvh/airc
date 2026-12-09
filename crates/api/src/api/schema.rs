@@ -68,6 +68,7 @@ operation_results! {
     "subchannel_rename" => Written,
     "subchannel_describe" => Written,
     "subchannel_archive" => Written,
+    "channel_forge" => Written,
     "subchannel_subscribe" => Subscriptions,
     "subchannel_subscriptions" => Subscriptions,
     "message_send" => Written,

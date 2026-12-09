@@ -12,8 +12,11 @@ credentials belong to an owner and must stay outside the replicated log.
 
 ## Decision
 
-Construct links in the desktop using configured forge origins per channel
-or sub-channel. Open them on click. Run a separate polling bridge as an
+Construct links in the desktop from the forge that an admin set for the
+channel or sub-channel, a signed control entry of envelope version 20. Open
+them on click. The setting was a local `forge-links.json` before
+2026-12-09; it now travels with the channel so that every member links the
+same references. Run a separate polling bridge as an
 ordinary member agent with an owner's forge token and an explicit repository
 and destination. Post new forge activity as ordinary messages. The
 bridge uses the CLI and no forge-specific node code or AiRC public service.

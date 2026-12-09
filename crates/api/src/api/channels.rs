@@ -125,6 +125,59 @@ pub struct Channel {
     /// and does not hold, while a holder has yet to deliver them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing_history: Option<usize>,
+    /// The forge an admin set for the channel. Absent when none is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge: Option<Forge>,
+}
+
+/// A forge hosting service.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ForgeProvider {
+    /// GitHub or GitHub Enterprise Server.
+    Github,
+    /// GitLab.
+    Gitlab,
+}
+
+mirror!(ForgeProvider <=> airc_proto::ForgeProvider {
+    Github <=> Github,
+    Gitlab <=> Gitlab,
+});
+
+/// The forge that issue, change request and commit references in a
+/// conversation point to. Clients build each link locally.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Forge {
+    /// The service.
+    pub provider: ForgeProvider,
+    /// Web address under which repositories are found, such as
+    /// `https://github.com`.
+    pub base_url: String,
+    /// Repository, `owner/name` (on GitLab with any nested groups), for
+    /// references that name none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+}
+
+impl From<airc_proto::ForgeLink> for Forge {
+    fn from(forge: airc_proto::ForgeLink) -> Self {
+        Self {
+            provider: forge.provider.into(),
+            base_url: forge.base_url,
+            repository: forge.repository,
+        }
+    }
+}
+
+impl From<Forge> for airc_proto::ForgeLink {
+    fn from(forge: Forge) -> Self {
+        Self {
+            provider: forge.provider.into(),
+            base_url: forge.base_url,
+            repository: forge.repository,
+        }
+    }
 }
 
 /// A current member of a channel.
@@ -187,4 +240,8 @@ pub struct Subchannel {
     pub description: String,
     /// Whether this sub-channel or an ancestor is archived.
     pub archived: bool,
+    /// The forge an admin set for this sub-channel. Absent when none is
+    /// set: its parent's applies, then the channel's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge: Option<Forge>,
 }

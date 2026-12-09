@@ -4,11 +4,11 @@ use super::Node;
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{Body, ChannelId, IdemKey, MsgId, Role, SubChange, SubOp};
+use airc_proto::{Body, ChannelChange, ChannelId, IdemKey, MsgId, Role, SubChange, SubOp};
 
 use super::{Error, Stored};
 use crate::channel::{Channel, Reject};
-use crate::subchannel::{Subchannel, Subscription};
+use crate::subchannel::{ChannelSettings, Subchannel, Subscription};
 
 pub(super) type ChannelSubscriptions = BTreeMap<PublicKey, Preferences>;
 
@@ -65,12 +65,32 @@ impl Node {
             .ok_or(Error::UnknownSubchannel)
     }
 
+    /// Fields of the channel itself, as this local identity resolves them.
+    pub fn channel_settings(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+    ) -> crate::Result<ChannelSettings> {
+        if !self.locals.contains_key(me) {
+            return Err(Error::UnknownIdentity);
+        }
+        let registry = self.registry.clone();
+        Ok(self
+            .replica(channel)?
+            .channel_settings(me, &registry)
+            .clone())
+    }
+
     fn manages_subchannels(&mut self, me: &PublicKey, channel: &ChannelId) -> crate::Result<()> {
+        self.holds_role(me, channel, Role::Operator)
+    }
+
+    fn holds_role(&mut self, me: &PublicKey, channel: &ChannelId, role: Role) -> crate::Result<()> {
         if self
             .replica(channel)?
             .members()
             .get(me)
-            .is_some_and(|m| m.role >= Role::Operator)
+            .is_some_and(|m| m.role >= role)
         {
             Ok(())
         } else {
@@ -126,13 +146,41 @@ impl Node {
         if let Some(existing) = self.existing(me, channel, Some(idem))? {
             return Ok(existing);
         }
-        self.manages_subchannels(me, channel)?;
+        if matches!(change, SubChange::Forge(_)) {
+            self.holds_role(me, channel, Role::Admin)?;
+        } else {
+            self.manages_subchannels(me, channel)?;
+        }
         let state = self.subchannel(me, channel, sub)?;
         let body = Body::Subchannel(SubOp::Edit {
             sub: sub.clone(),
             previous: state.revision(&change).clone(),
             change,
         });
+        self.author(me, channel, body, Some(idem), now_ms)
+    }
+
+    /// Changes one field of a group channel as its administrator.
+    pub fn edit_channel(
+        &mut self,
+        me: &PublicKey,
+        channel: &ChannelId,
+        change: ChannelChange,
+        idem: IdemKey,
+        now_ms: u64,
+    ) -> crate::Result<MsgId> {
+        if let Some(existing) = self.existing(me, channel, Some(idem))? {
+            return Ok(existing);
+        }
+        if self.replica(channel)?.is_direct() {
+            return Err(airc_proto::Error::Invalid("channel settings in a direct channel").into());
+        }
+        self.holds_role(me, channel, Role::Admin)?;
+        let previous = self
+            .channel_settings(me, channel)?
+            .revision(&change)
+            .cloned();
+        let body = Body::Subchannel(SubOp::Channel { previous, change });
         self.author(me, channel, body, Some(idem), now_ms)
     }
 

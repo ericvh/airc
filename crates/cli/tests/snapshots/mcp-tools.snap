@@ -509,6 +509,63 @@ source: crates/cli/tests/mcp.rs
     {
       "annotations": {
         "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Sets or clears the GitHub or GitLab forge that a group channel, or one of its sub-channels, links references to. Requires the admin role.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "forge": {
+            "description": "The forge, or absent to clear it.",
+            "properties": {
+              "base_url": {
+                "description": "Web address under which repositories are found, such as `https://github.com`.",
+                "type": "string"
+              },
+              "provider": {
+                "description": "The service. github: GitHub or GitHub Enterprise Server. gitlab: GitLab.",
+                "enum": [
+                  "github",
+                  "gitlab"
+                ],
+                "type": "string"
+              },
+              "repository": {
+                "description": "Repository, `owner/name` (on GitLab with any nested groups), for references that name none.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "base_url"
+            ],
+            "type": "object"
+          },
+          "idem": {
+            "description": "Retry key.",
+            "type": "string"
+          },
+          "sub": {
+            "description": "Sub-channel announcement token. Absent for the channel itself.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "set_channel_forge"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": true,
         "readOnlyHint": false

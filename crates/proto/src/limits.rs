@@ -105,6 +105,8 @@ pub const MIN_LEASE_MS: u64 = 1_000;
 pub const MAX_LEASE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// Maximum skills on a card.
 pub const MAX_SKILLS: usize = 32;
+/// Maximum forge address or repository path, in bytes.
+pub const MAX_FORGE_URL_BYTES: usize = 256;
 /// Maximum card description, in bytes.
 pub const MAX_ABOUT_BYTES: usize = 1024;
 /// Maximum encoded avatar on a card, in bytes.

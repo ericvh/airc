@@ -8,7 +8,10 @@ use crate::{
 };
 
 /// Latest envelope version written by this build.
-pub const PROTOCOL_VERSION: u8 = 19;
+pub const PROTOCOL_VERSION: u8 = 20;
+
+/// Envelope version reserved for forge settings of a channel or sub-channel.
+pub const FORGE_ENVELOPE_VERSION: u8 = 20;
 
 /// Envelope version reserved for history-key deliveries in a successor.
 pub const HISTORY_KEYS_ENVELOPE_VERSION: u8 = 19;
@@ -199,6 +202,7 @@ impl Envelope {
                 | OPERATOR_ENVELOPE_VERSION
                 | DEMOTION_ENVELOPE_VERSION
                 | HISTORY_KEYS_ENVELOPE_VERSION
+                | FORGE_ENVELOPE_VERSION
         )
     }
 
@@ -239,18 +243,24 @@ impl Envelope {
 
     /// Checks whether this version can contain the body or its decryption.
     pub fn opened(&self, body: &Body) -> Result<()> {
+        let forge = matches!(body, Body::Subchannel(op) if op.admin_only());
         let legal = match self.version {
+            FORGE_ENVELOPE_VERSION => forge,
             HISTORY_KEYS_ENVELOPE_VERSION => matches!(body, Body::HistoryKeys { .. }),
             DEMOTION_ENVELOPE_VERSION => matches!(body, Body::Acl(AclOp::Demote { .. })),
-            OPERATOR_ENVELOPE_VERSION => !matches!(
-                body,
-                Body::Acl(AclOp::Demote { .. }) | Body::HistoryKeys { .. }
-            ),
+            OPERATOR_ENVELOPE_VERSION => {
+                !forge
+                    && !matches!(
+                        body,
+                        Body::Acl(AclOp::Demote { .. }) | Body::HistoryKeys { .. }
+                    )
+            }
             FORWARD_VERSION => matches!(body, Body::Forward { .. }),
             LEGACY_ENVELOPE_VERSION => match body {
                 Body::Forward { .. }
                 | Body::Acl(AclOp::Demote { .. })
                 | Body::HistoryKeys { .. } => false,
+                Body::Subchannel(op) if op.admin_only() => false,
                 Body::Acl(AclOp::Grant(grant)) => grant.role != Role::Operator,
                 Body::Quorum(QuorumOp::Declare { declaration, .. }) => {
                     declaration.electorate != Electorate::Role(Role::Operator)

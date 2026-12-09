@@ -136,7 +136,7 @@ pub(crate) struct Channel {
     views: BTreeMap<PublicKey, View>,
     /// Resolved sub-channel metadata, invalidated when controls change.
     #[serde(skip)]
-    subchannel_cache: BTreeMap<PublicKey, BTreeMap<MsgId, Subchannel>>,
+    subchannel_cache: BTreeMap<PublicKey, crate::subchannel::Resolved>,
     /// Local identities whose view must be rebuilt from every held entry.
     #[serde(skip)]
     dirty: BTreeSet<PublicKey>,
@@ -381,6 +381,23 @@ impl Channel {
         reader: &PublicKey,
         registry: &Registry,
     ) -> &BTreeMap<MsgId, Subchannel> {
+        &self.resolved_streams(reader, registry).subs
+    }
+
+    /// Fields of the channel itself as one local identity resolves them.
+    pub fn channel_settings(
+        &mut self,
+        reader: &PublicKey,
+        registry: &Registry,
+    ) -> &crate::subchannel::ChannelSettings {
+        &self.resolved_streams(reader, registry).channel
+    }
+
+    fn resolved_streams(
+        &mut self,
+        reader: &PublicKey,
+        registry: &Registry,
+    ) -> &crate::subchannel::Resolved {
         if !self.subchannel_cache.contains_key(reader) {
             let resolved = self.resolve_subchannels(reader, registry);
             self.subchannel_cache.insert(reader.clone(), resolved);
@@ -392,7 +409,7 @@ impl Channel {
         &mut self,
         reader: &PublicKey,
         registry: &Registry,
-    ) -> BTreeMap<MsgId, Subchannel> {
+    ) -> crate::subchannel::Resolved {
         let ids = self
             .views
             .get(reader)
@@ -400,11 +417,15 @@ impl Channel {
         let ops: Vec<(MsgId, SubOp)> = ids
             .into_iter()
             .filter_map(|id| {
-                if !self.is_valid(&id) || self.author_role(&id)? < Role::Operator {
+                let role = self.author_role(&id)?;
+                if !self.is_valid(&id) || role < Role::Operator {
                     return None;
                 }
                 match self.body_for(reader, &id, registry)? {
-                    Body::Subchannel(op) => Some((id, op)),
+                    // Forge settings count from administrators only.
+                    Body::Subchannel(op) if !op.admin_only() || role == Role::Admin => {
+                        Some((id, op))
+                    }
                     _ => None,
                 }
             })

@@ -419,6 +419,11 @@ impl Shared {
             .and_then(|source| node.missing_history(&self.me, source).ok())
             .map(|missing| missing.len())
             .filter(|count| *count > 0);
+        let forge = node
+            .channel_settings(&self.me, id)
+            .ok()
+            .and_then(|settings| settings.forge)
+            .map(Into::into);
         api::Channel {
             channel: text::channel(id),
             kind: api::ChannelKind::of(id),
@@ -437,6 +442,7 @@ impl Shared {
             predecessor: predecessor.as_ref().map(text::channel),
             succession_disputed: succession.is_some_and(|succession| succession.disputed),
             missing_history,
+            forge,
         }
     }
 

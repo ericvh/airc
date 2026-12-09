@@ -16,6 +16,7 @@ source: crates/cli/tests/cli/output.rs
     "channel_change_member_role": "Written",
     "channel_create": "Channel",
     "channel_direct": "Channel",
+    "channel_forge": "Written",
     "channel_grant": "Written",
     "channel_invite": "Invite",
     "channel_join": "Channel",
@@ -150,6 +151,46 @@ source: crates/cli/tests/cli/output.rs
           {
             "const": "reaction",
             "description": "Active reactions to this identity's entry.",
+            "type": "string"
+          }
+        ]
+      },
+      "Forge": {
+        "description": "The forge that issue, change request and commit references in a\nconversation point to. Clients build each link locally.",
+        "properties": {
+          "base_url": {
+            "description": "Web address under which repositories are found, such as\n`https://github.com`.",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/$defs/ForgeProvider",
+            "description": "The service."
+          },
+          "repository": {
+            "description": "Repository, `owner/name` (on GitLab with any nested groups), for\nreferences that name none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "base_url"
+        ],
+        "type": "object"
+      },
+      "ForgeProvider": {
+        "description": "A forge hosting service.",
+        "oneOf": [
+          {
+            "const": "github",
+            "description": "GitHub or GitHub Enterprise Server.",
+            "type": "string"
+          },
+          {
+            "const": "gitlab",
+            "description": "GitLab.",
             "type": "string"
           }
         ]
@@ -1092,6 +1133,52 @@ source: crates/cli/tests/cli/output.rs
           "channel",
           "sub",
           "archived"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Sets or clears the forge of a group channel or one of its\nsub-channels. Requires the admin role. Result: [`Written`].",
+        "properties": {
+          "channel": {
+            "description": "Group channel token.",
+            "type": "string"
+          },
+          "forge": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Forge"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The forge, or absent to clear it."
+          },
+          "idem": {
+            "default": null,
+            "description": "Retry key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "channel_forge",
+            "type": "string"
+          },
+          "sub": {
+            "default": null,
+            "description": "Sub-channel announcement token. Absent for the channel itself.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel"
         ],
         "type": "object"
       },
@@ -4279,6 +4366,46 @@ source: crates/cli/tests/cli/output.rs
               "type": "string"
             }
           ]
+        },
+        "Forge": {
+          "description": "The forge that issue, change request and commit references in a\nconversation point to. Clients build each link locally.",
+          "properties": {
+            "base_url": {
+              "description": "Web address under which repositories are found, such as\n`https://github.com`.",
+              "type": "string"
+            },
+            "provider": {
+              "$ref": "#/$defs/ForgeProvider",
+              "description": "The service."
+            },
+            "repository": {
+              "description": "Repository, `owner/name` (on GitLab with any nested groups), for\nreferences that name none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "provider",
+            "base_url"
+          ],
+          "type": "object"
+        },
+        "ForgeProvider": {
+          "description": "A forge hosting service.",
+          "oneOf": [
+            {
+              "const": "github",
+              "description": "GitHub or GitHub Enterprise Server.",
+              "type": "string"
+            },
+            {
+              "const": "gitlab",
+              "description": "GitLab.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4293,6 +4420,17 @@ source: crates/cli/tests/cli/output.rs
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "forge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Forge"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The forge an admin set for the channel. Absent when none is set."
         },
         "kind": {
           "$ref": "#/$defs/ChannelKind",
@@ -8267,6 +8405,48 @@ source: crates/cli/tests/cli/output.rs
       "type": "object"
     },
     "Subchannel": {
+      "$defs": {
+        "Forge": {
+          "description": "The forge that issue, change request and commit references in a\nconversation point to. Clients build each link locally.",
+          "properties": {
+            "base_url": {
+              "description": "Web address under which repositories are found, such as\n`https://github.com`.",
+              "type": "string"
+            },
+            "provider": {
+              "$ref": "#/$defs/ForgeProvider",
+              "description": "The service."
+            },
+            "repository": {
+              "description": "Repository, `owner/name` (on GitLab with any nested groups), for\nreferences that name none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "provider",
+            "base_url"
+          ],
+          "type": "object"
+        },
+        "ForgeProvider": {
+          "description": "A forge hosting service.",
+          "oneOf": [
+            {
+              "const": "github",
+              "description": "GitHub or GitHub Enterprise Server.",
+              "type": "string"
+            },
+            {
+              "const": "gitlab",
+              "description": "GitLab.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "Resolved sub-channel metadata.",
       "properties": {
@@ -8277,6 +8457,17 @@ source: crates/cli/tests/cli/output.rs
         "description": {
           "description": "Description.",
           "type": "string"
+        },
+        "forge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Forge"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The forge an admin set for this sub-channel. Absent when none is\nset: its parent's applies, then the channel's."
         },
         "id": {
           "description": "Message token of its announcement.",

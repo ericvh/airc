@@ -307,6 +307,21 @@ pub enum Request {
         #[serde(default)]
         idem: Option<String>,
     },
+    /// Sets or clears the forge of a group channel or one of its
+    /// sub-channels. Requires the admin role. Result: [`Written`].
+    ChannelForge {
+        /// Group channel token.
+        channel: String,
+        /// Sub-channel announcement token. Absent for the channel itself.
+        #[serde(default)]
+        sub: Option<String>,
+        /// The forge, or absent to clear it.
+        #[serde(default)]
+        forge: Option<Forge>,
+        /// Retry key.
+        #[serde(default)]
+        idem: Option<String>,
+    },
     /// Replaces subscriptions. Result: [`Subscriptions`].
     SubchannelSubscribe {
         /// Group channel token.

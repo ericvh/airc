@@ -20,6 +20,12 @@ pub(crate) enum Icon {
     Plus,
     Channel,
     Branch,
+    /// A forge issue.
+    Issue,
+    /// A pull or merge request.
+    ChangeRequest,
+    /// A commit.
+    Commit,
     Lock,
     Details,
     More,
@@ -187,6 +193,23 @@ impl Icon {
             Self::Branch => {
                 pen.path_r(&[(5., 4.), (5., 15.), (19.5, 15.)], 4.0);
                 pen.path(&[(15., 10.5), (19.5, 15.), (15., 19.5)]);
+            }
+            Self::Issue => {
+                pen.circle(12., 12., 8.5);
+                pen.dot(12., 12., 2.2);
+            }
+            Self::ChangeRequest => {
+                pen.circle(6., 5.5, 2.5);
+                pen.circle(6., 18.5, 2.5);
+                pen.circle(18., 18.5, 2.5);
+                pen.line((6., 8.), (6., 16.));
+                pen.path_r(&[(18., 16.), (18., 8.), (11., 8.)], 3.0);
+                pen.path(&[(13.5, 5.5), (11., 8.), (13.5, 10.5)]);
+            }
+            Self::Commit => {
+                pen.circle(12., 12., 4.);
+                pen.line((2., 12.), (8., 12.));
+                pen.line((16., 12.), (22., 12.));
             }
             Self::Lock => {
                 pen.frame((4.5, 10.5), (19.5, 21.), 2.5);

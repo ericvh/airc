@@ -185,11 +185,7 @@ impl Chat {
         ctx.options_mut(|options| options.zoom_with_keyboard = false);
         theme::install(ctx);
         let mut app = App::default();
-        if remote.is_some() {
-            crate::forge::Links::clear(ctx);
-        } else if let Err(error) = crate::forge::Links::install(ctx, &paths.dir) {
-            app.note = Some((literal(&error, false), true));
-        }
+        crate::forge::Links::default().store(ctx);
         app.muted = settings.muted.clone();
         let preferences = settings.preferences.clone();
         preferences.clone().store(ctx);

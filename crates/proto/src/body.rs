@@ -765,6 +765,7 @@ impl Body {
         match self {
             Self::Acl(AclOp::Demote { .. }) => crate::DEMOTION_ENVELOPE_VERSION,
             Self::HistoryKeys { .. } => crate::HISTORY_KEYS_ENVELOPE_VERSION,
+            Self::Subchannel(op) if op.admin_only() => crate::FORGE_ENVELOPE_VERSION,
             _ => crate::OPERATOR_ENVELOPE_VERSION,
         }
     }

@@ -15,7 +15,16 @@ pub(crate) struct Link {
     pub label: std::ops::Range<usize>,
     /// The destination as the author wrote it.
     pub url: String,
+    /// For a forge reference, what it names. Its label then starts with
+    /// [`FORGE_ICON_SPACE`], where the icon goes.
+    pub forge: Option<crate::forge::Kind>,
 }
+
+/// The space laid out before a forge reference for its icon: two no-break
+/// spaces, so that a line never ends between the icon and its reference.
+/// The layout adds letter spacing only between the characters of a
+/// section, which a single character would not get.
+pub(crate) const FORGE_ICON_SPACE: &str = "\u{a0}\u{a0}";
 
 impl Link {
     /// Whether a click opens the destination: web addresses only. Any other
@@ -341,6 +350,7 @@ impl<'a> Renderer<'a> {
                     self.targets.push(Link {
                         label: offset..self.job.text.len(),
                         url: url.to_string(),
+                        forge: None,
                     });
                 }
                 if self.job.text.get(offset..) != Some(url.as_ref()) {
@@ -558,24 +568,47 @@ impl<'a> Renderer<'a> {
             let next = self
                 .forge
                 .and_then(|forge| forge.first(&text[..limit]))
-                .or_else(|| web.map(|range| (range.clone(), text[range].to_owned())));
-            let Some((range, url)) = next else { break };
+                .map(|found| (found.range, found.url, Some(found.kind)))
+                .or_else(|| web.map(|range| (range.clone(), text[range].to_owned(), None)));
+            let Some((range, url, forge)) = next else {
+                break;
+            };
             if range.start > 0 {
                 self.words(&text[..range.start], style.clone());
             }
             self.flush_break();
             let offset = self.job.text.len();
-            self.write(
-                &text[range.clone()],
-                TextFormat {
-                    color: ACCENT,
-                    underline: Stroke::new(1.0, ACCENT),
-                    ..style.clone()
-                },
-            );
+            if forge.is_some() {
+                // Room for the icon, which the body paints over this space:
+                // about one em wide.
+                self.write(
+                    FORGE_ICON_SPACE,
+                    TextFormat {
+                        color: ACCENT,
+                        extra_letter_spacing: style.font_id.size * 0.3,
+                        ..style.clone()
+                    },
+                );
+            }
+            let label = &text[range.clone()];
+            let format = TextFormat {
+                color: ACCENT,
+                underline: Stroke::new(1.0, ACCENT),
+                ..style.clone()
+            };
+            if forge.is_some() && label.contains('/') {
+                // One font for a reference that names its repository: the
+                // underline of each section follows its own font, so a
+                // monospace hash inside it would step the line.
+                self.flush_break();
+                self.job.append(&theme::literal(label, true), 0.0, format);
+            } else {
+                self.write(label, format);
+            }
             self.targets.push(Link {
                 label: offset..self.job.text.len(),
                 url,
+                forge,
             });
             text = &text[range.end..];
         }
@@ -672,6 +705,44 @@ fn language_label(language: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_reference_keeps_one_font_and_a_bare_hash_its_identifier_font() {
+        let ctx = egui::Context::default();
+        let forge = crate::forge::Forge::new(&airc_api::api::Forge {
+            provider: airc_api::api::ForgeProvider::Github,
+            base_url: "https://github.com".to_owned(),
+            repository: Some("hugoferreira/airc".to_owned()),
+        })
+        .unwrap();
+        let source = "landed as hugoferreira/airc@13f61e9 and 35a602e.";
+        let layout = layout_message(
+            &ctx,
+            None,
+            Some(&forge),
+            source,
+            400.0,
+            &Typography::default(),
+            &[],
+        );
+        let [Part::Text(text)] = layout.parts.as_slice() else {
+            panic!("expected one text part");
+        };
+        let families = |link: &Link| {
+            let label = link.label.start + FORGE_ICON_SPACE.len()..link.label.end;
+            text.job
+                .sections
+                .iter()
+                .filter(|s| s.byte_range.start.0 < label.end && label.start < s.byte_range.end.0)
+                .map(|s| s.format.font_id.family.clone())
+                .collect::<Vec<_>>()
+        };
+        let [repository, bare] = text.links.as_slice() else {
+            panic!("expected two references");
+        };
+        assert_eq!(families(repository), [egui::FontFamily::Proportional]);
+        assert_eq!(families(bare), [egui::FontFamily::Monospace]);
+    }
 
     #[test]
     fn fences_separate_prose_and_keep_links_and_peer_text_inert() {

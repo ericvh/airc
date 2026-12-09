@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use airc_node::Subscription;
-use airc_proto::SubChange;
+use airc_proto::{ChannelChange, SubChange};
 use serde_json::{Value, json};
 
 use super::{
@@ -56,6 +56,7 @@ impl Shared {
                         path: sub.path,
                         description: sub.description,
                         archived: sub.archived,
+                        forge: sub.forge.map(Into::into),
                     })
                     .collect();
                 Ok(json!({ "subchannels": subchannels }))
@@ -88,6 +89,31 @@ impl Shared {
                 SubChange::Archive(archived),
                 idem.as_deref(),
             ),
+            Request::ChannelForge {
+                channel,
+                sub,
+                forge,
+                idem,
+            } => {
+                let forge: Option<airc_proto::ForgeLink> = forge.map(Into::into);
+                if let Some(forge) = &forge {
+                    forge
+                        .validate()
+                        .map_err(|error| super::node_error(error.into()))?;
+                }
+                match sub {
+                    Some(sub) => self.edit_subchannel(
+                        &channel,
+                        &sub,
+                        SubChange::Forge(forge),
+                        idem.as_deref(),
+                    ),
+                    None => self.write(&channel, idem.as_deref(), |node, me, id, key, at| {
+                        node.edit_channel(me, id, ChannelChange::Forge(forge), key, at)
+                            .map_err(super::node_error)
+                    }),
+                }
+            }
             Request::SubchannelSubscribe {
                 channel: token,
                 patterns,

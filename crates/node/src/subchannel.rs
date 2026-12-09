@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use airc_proto::limits::MAX_SUBCHANNEL_DEPTH;
-use airc_proto::{MsgId, SubChange, SubOp};
+use airc_proto::{ChannelChange, ForgeLink, MsgId, SubChange, SubOp};
 
 /// Selects which sub-channel traffic a local identity receives.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize)]
@@ -48,15 +48,21 @@ pub struct Subchannel {
     pub description: String,
     /// Whether this sub-channel or an ancestor is archived.
     pub archived: bool,
+    /// The forge an administrator set for this sub-channel itself. Without
+    /// one, its parent's applies, then the channel's.
+    pub forge: Option<ForgeLink>,
     pub(crate) depth: usize,
-    revisions: [MsgId; 3],
+    revisions: [MsgId; FIELDS],
 }
+
+const FIELDS: usize = 4;
 
 #[derive(Clone, Copy)]
 enum Field {
     Name = 0,
     Description = 1,
     Archive = 2,
+    Forge = 3,
 }
 
 fn field(change: &SubChange) -> Field {
@@ -64,7 +70,31 @@ fn field(change: &SubChange) -> Field {
         SubChange::Rename(_) => Field::Name,
         SubChange::Describe(_) => Field::Description,
         SubChange::Archive(_) => Field::Archive,
+        SubChange::Forge(_) => Field::Forge,
     }
+}
+
+/// Resolved fields of the channel itself.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct ChannelSettings {
+    /// The forge an administrator set for the channel.
+    pub forge: Option<ForgeLink>,
+    forge_revision: Option<MsgId>,
+}
+
+impl ChannelSettings {
+    pub(crate) fn revision(&self, change: &ChannelChange) -> Option<&MsgId> {
+        match change {
+            ChannelChange::Forge(_) => self.forge_revision.as_ref(),
+        }
+    }
+}
+
+/// Sub-channels and channel fields resolved for one reader.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(crate) struct Resolved {
+    pub(crate) subs: BTreeMap<MsgId, Subchannel>,
+    pub(crate) channel: ChannelSettings,
 }
 
 impl Subchannel {
@@ -73,29 +103,33 @@ impl Subchannel {
     }
 }
 
-type Revisions<'a> = BTreeMap<&'a MsgId, Vec<(&'a MsgId, &'a SubChange)>>;
+/// Edits of one field keyed by the revision each replaces. The first
+/// revision of a channel field replaces none.
+type Revisions<'a, T> = BTreeMap<Option<&'a MsgId>, Vec<(&'a MsgId, &'a T)>>;
 
-fn latest<'a>(root: &MsgId, edits: &Revisions<'a>) -> Option<(&'a MsgId, &'a SubChange)> {
+/// The deepest revision in the chain from `root`, the lowest ID among equals.
+fn latest<'a, T>(root: Option<&'a MsgId>, edits: &Revisions<'a, T>) -> Option<(&'a MsgId, &'a T)> {
     let mut pending = vec![(root, 0)];
-    let mut best: Option<(usize, &MsgId, &SubChange)> = None;
+    let mut best: Option<(usize, &MsgId, &T)> = None;
     while let Some((parent, depth)) = pending.pop() {
-        for (id, change) in edits.get(parent).into_iter().flatten().copied() {
+        for (id, change) in edits.get(&parent).into_iter().flatten().copied() {
             let depth = depth + 1;
             if best.is_none_or(|(best_depth, best_id, _)| {
                 depth > best_depth || (depth == best_depth && id < best_id)
             }) {
                 best = Some((depth, id, change));
             }
-            pending.push((id, depth));
+            pending.push((Some(id), depth));
         }
     }
     best.map(|(_, id, change)| (id, change))
 }
 
-pub(crate) fn resolve(ops: &[(MsgId, SubOp)]) -> BTreeMap<MsgId, Subchannel> {
+pub(crate) fn resolve(ops: &[(MsgId, SubOp)]) -> Resolved {
     let mut children: BTreeMap<Option<MsgId>, BTreeSet<&MsgId>> = BTreeMap::new();
     let mut declarations = BTreeMap::new();
-    let mut edits: BTreeMap<&MsgId, [Revisions<'_>; 3]> = BTreeMap::new();
+    let mut edits: BTreeMap<&MsgId, [Revisions<'_, SubChange>; FIELDS]> = BTreeMap::new();
+    let mut channel_forge: Revisions<'_, ChannelChange> = BTreeMap::new();
     for (id, op) in ops {
         match op {
             SubOp::Create {
@@ -112,11 +146,22 @@ pub(crate) fn resolve(ops: &[(MsgId, SubOp)]) -> BTreeMap<MsgId, Subchannel> {
                 change,
             } => {
                 edits.entry(sub).or_default()[field(change) as usize]
-                    .entry(previous)
+                    .entry(Some(previous))
                     .or_default()
                     .push((id, change));
             }
+            SubOp::Channel { previous, change } => match change {
+                ChannelChange::Forge(_) => channel_forge
+                    .entry(previous.as_ref())
+                    .or_default()
+                    .push((id, change)),
+            },
         }
+    }
+    let mut channel = ChannelSettings::default();
+    if let Some((revision, ChannelChange::Forge(forge))) = latest(None, &channel_forge) {
+        channel.forge.clone_from(forge);
+        channel.forge_revision = Some(revision.clone());
     }
 
     let mut resolved: BTreeMap<MsgId, Subchannel> = BTreeMap::new();
@@ -139,12 +184,13 @@ pub(crate) fn resolve(ops: &[(MsgId, SubOp)]) -> BTreeMap<MsgId, Subchannel> {
                 path: None,
                 description: description.clone(),
                 archived: inherited_archive,
+                forge: None,
                 depth,
                 revisions: std::array::from_fn(|_| id.clone()),
             };
             if let Some(fields) = edits.get(id) {
                 for (index, revisions) in fields.iter().enumerate() {
-                    if let Some((revision, change)) = latest(id, revisions) {
+                    if let Some((revision, change)) = latest(Some(id), revisions) {
                         sub.revisions[index] = revision.clone();
                         match change {
                             SubChange::Rename(name) => sub.name.clone_from(name),
@@ -154,6 +200,7 @@ pub(crate) fn resolve(ops: &[(MsgId, SubOp)]) -> BTreeMap<MsgId, Subchannel> {
                             SubChange::Archive(archived) => {
                                 sub.archived = inherited_archive || *archived;
                             }
+                            SubChange::Forge(forge) => sub.forge.clone_from(forge),
                         }
                     }
                 }
@@ -173,7 +220,10 @@ pub(crate) fn resolve(ops: &[(MsgId, SubOp)]) -> BTreeMap<MsgId, Subchannel> {
             }
         }
     }
-    resolved
+    Resolved {
+        subs: resolved,
+        channel,
+    }
 }
 
 fn validate_pattern(pattern: &str) -> airc_proto::Result<()> {
@@ -227,14 +277,48 @@ mod tests {
                 edit(3, 3, SubChange::Describe("Build logs".to_owned())),
             ),
             (id(8), edit(3, 7, SubChange::Archive(true))),
+            (id(9), channel(None, "team/one")),
+            (id(10), channel(None, "team/two")),
+            (id(11), channel(Some(10), "team/three")),
+            (
+                id(12),
+                edit(3, 3, SubChange::Forge(Some(forge("team/web")))),
+            ),
         ];
         let first = resolve(&ops);
+        for turn in 0..ops.len() {
+            ops.rotate_left(1);
+            assert_eq!(first, resolve(&ops), "rotation {turn}");
+        }
         ops.reverse();
         assert_eq!(first, resolve(&ops));
-        assert_eq!(first[&id(1)].path.as_deref(), Some("ops"));
-        assert_eq!(first[&id(2)].path, None);
-        assert_eq!(first[&id(3)].path.as_deref(), Some("ops.ci"));
-        assert_eq!(first[&id(3)].description, "Build logs");
-        assert!(!first[&id(3)].archived);
+        let (subs, settings) = (first.subs, first.channel);
+        assert_eq!(subs[&id(1)].path.as_deref(), Some("ops"));
+        assert_eq!(subs[&id(2)].path, None);
+        assert_eq!(subs[&id(3)].path.as_deref(), Some("ops.ci"));
+        assert_eq!(subs[&id(3)].description, "Build logs");
+        assert!(!subs[&id(3)].archived);
+        assert_eq!(subs[&id(3)].forge, Some(forge("team/web")));
+        assert_eq!(subs[&id(1)].forge, None);
+        assert_eq!(settings.forge, Some(forge("team/three")));
+        assert_eq!(
+            settings.revision(&ChannelChange::Forge(None)),
+            Some(&id(11))
+        );
+    }
+
+    fn forge(repository: &str) -> ForgeLink {
+        ForgeLink {
+            provider: airc_proto::ForgeProvider::Github,
+            base_url: "https://github.com".to_owned(),
+            repository: Some(repository.to_owned()),
+        }
+    }
+
+    fn channel(previous: Option<u8>, repository: &str) -> SubOp {
+        SubOp::Channel {
+            previous: previous.map(id),
+            change: ChannelChange::Forge(Some(forge(repository))),
+        }
     }
 }

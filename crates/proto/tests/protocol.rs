@@ -1414,6 +1414,109 @@ fn demotions_use_version_18_and_keep_earlier_envelopes_compatible() {
 }
 
 #[test]
+fn forge_settings_take_envelope_version_20_and_plain_addresses() {
+    use airc_proto::{
+        ChannelChange, FORGE_ENVELOPE_VERSION, ForgeLink, ForgeProvider, OPERATOR_ENVELOPE_VERSION,
+        SubChange, SubOp,
+    };
+    let (_, alice) = key(Classic::ID, "alice");
+    let channel = group(&alice);
+    let link = |provider, base_url: &str, repository: Option<&str>| ForgeLink {
+        provider,
+        base_url: base_url.to_owned(),
+        repository: repository.map(str::to_owned),
+    };
+    let github = link(
+        ForgeProvider::Github,
+        "https://github.com",
+        Some("team/project"),
+    );
+    let setting = Body::Subchannel(SubOp::Channel {
+        previous: None,
+        change: ChannelChange::Forge(Some(github.clone())),
+    });
+    let sub_setting = Body::Subchannel(SubOp::Edit {
+        sub: MsgId(channel.digest().clone()),
+        previous: MsgId(channel.digest().clone()),
+        change: SubChange::Forge(None),
+    });
+    let rename = Body::Subchannel(SubOp::Edit {
+        sub: MsgId(channel.digest().clone()),
+        previous: MsgId(channel.digest().clone()),
+        change: SubChange::Rename("web".into()),
+    });
+    assert_eq!(setting.version(), FORGE_ENVELOPE_VERSION);
+    assert_eq!(sub_setting.version(), FORGE_ENVELOPE_VERSION);
+    assert_eq!(rename.version(), OPERATOR_ENVELOPE_VERSION);
+
+    let mut envelope = entry(&channel, &alice, setting.clone());
+    envelope.opened(&setting).unwrap();
+    envelope.opened(&sub_setting).unwrap();
+    assert_eq!(
+        invalid(envelope.opened(&rename)),
+        "body is not of the envelope version"
+    );
+    for version in [
+        OPERATOR_ENVELOPE_VERSION,
+        airc_proto::LEGACY_ENVELOPE_VERSION,
+    ] {
+        envelope.version = version;
+        assert_eq!(
+            invalid(envelope.opened(&setting)),
+            "body is not of the envelope version"
+        );
+        envelope.opened(&rename).unwrap();
+    }
+
+    github.validate().unwrap();
+    link(
+        ForgeProvider::Gitlab,
+        "http://forge.lan/git/",
+        Some("a/b/c"),
+    )
+    .validate()
+    .unwrap();
+    for (forge, reason) in [
+        (
+            link(ForgeProvider::Github, "ftp://github.com", None),
+            "forge address is not HTTP or HTTPS",
+        ),
+        (
+            link(ForgeProvider::Github, "https://", None),
+            "forge address is not a plain base address",
+        ),
+        (
+            link(ForgeProvider::Github, "https://user@github.com", None),
+            "forge address is not a plain base address",
+        ),
+        (
+            link(ForgeProvider::Github, "https://github.com/?q", None),
+            "forge address is not a plain base address",
+        ),
+        (
+            link(ForgeProvider::Github, "https://git hub.com", None),
+            "forge address is not a plain base address",
+        ),
+        (
+            link(ForgeProvider::Github, "https://github.com", Some("a/b/c")),
+            "invalid forge repository",
+        ),
+        (
+            link(ForgeProvider::Gitlab, "https://gitlab.com", Some("a/../b")),
+            "invalid forge repository",
+        ),
+    ] {
+        assert_eq!(invalid(forge.validate()), reason, "{forge:?}");
+    }
+    let long = "a".repeat(airc_proto::limits::MAX_FORGE_URL_BYTES);
+    assert!(
+        link(ForgeProvider::Github, &format!("https://{long}"), None)
+            .validate()
+            .is_err()
+    );
+}
+
+#[test]
 fn legacy_forwards_and_chat_keep_their_versions() {
     let registry = registry();
     let (secret, alice) = key(Classic::ID, "alice");

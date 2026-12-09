@@ -15,6 +15,97 @@ pub enum SubChange {
     Describe(String),
     /// Archive or reopen the sub-channel.
     Archive(bool),
+    /// Set or clear the forge whose references the sub-channel links.
+    /// Without one, the parent's applies, then the channel's.
+    /// Admins only. Envelope version 20 and later.
+    Forge(Option<ForgeLink>),
+}
+
+/// One field of the channel itself that an administrator can change.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ChannelChange {
+    /// Set or clear the forge whose references the main stream and its
+    /// sub-channels link.
+    Forge(Option<ForgeLink>),
+}
+
+/// A forge hosting service.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ForgeProvider {
+    /// GitHub, or GitHub Enterprise Server.
+    Github,
+    /// GitLab.
+    Gitlab,
+}
+
+/// The forge that a conversation's issue, change request and commit
+/// references point to. Readers build each link locally from these fields.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct ForgeLink {
+    /// The service, which fixes the shape of each link.
+    pub provider: ForgeProvider,
+    /// Web address under which repositories are found, such as
+    /// `https://github.com`.
+    pub base_url: String,
+    /// Default repository, `owner/name` (on GitLab with any nested groups),
+    /// for references that name none.
+    pub repository: Option<String>,
+}
+
+impl ForgeLink {
+    /// Checks the address and repository without resolving either.
+    pub fn validate(&self) -> Result<()> {
+        check_max(
+            "forge address",
+            limits::MAX_FORGE_URL_BYTES,
+            self.base_url.len(),
+        )?;
+        let rest = self
+            .base_url
+            .strip_prefix("https://")
+            .or_else(|| self.base_url.strip_prefix("http://"))
+            .ok_or(Error::Invalid("forge address is not HTTP or HTTPS"))?;
+        let host = rest.split('/').next().unwrap_or_default();
+        if host.is_empty()
+            || !self
+                .base_url
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'?' | b'#' | b'@' | b'\\'))
+        {
+            return Err(Error::Invalid("forge address is not a plain base address"));
+        }
+        if let Some(repository) = &self.repository {
+            check_max(
+                "forge repository",
+                limits::MAX_FORGE_URL_BYTES,
+                repository.len(),
+            )?;
+            if !valid_repository(self.provider, repository) {
+                return Err(Error::Invalid("invalid forge repository"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether `name` is a repository path of the provider: two components on
+/// GitHub, two or more on GitLab, each of ASCII letters, digits, `-`, `_`
+/// and `.`, and none `.` or `..`.
+pub fn valid_repository(provider: ForgeProvider, name: &str) -> bool {
+    let mut count = 0;
+    for part in name.split('/') {
+        if part.is_empty()
+            || part == "."
+            || part == ".."
+            || !part
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_' | b'.'))
+        {
+            return false;
+        }
+        count += 1;
+    }
+    count >= 2 && (provider == ForgeProvider::Gitlab || count == 2)
 }
 
 /// An encrypted control entry announcing a sub-channel or editing its state.
@@ -38,6 +129,14 @@ pub enum SubOp {
         /// The change to apply.
         change: SubChange,
     },
+    /// Changes one field of the channel relative to a prior revision of
+    /// that field. Admins only. Envelope version 20 and later.
+    Channel {
+        /// An earlier change to this field, or none for the first.
+        previous: Option<MsgId>,
+        /// The change to apply.
+        change: ChannelChange,
+    },
 }
 
 /// Checks one component of a sub-channel name.
@@ -53,6 +152,18 @@ pub fn validate_sub_name(name: &str) -> Result<()> {
 }
 
 impl SubOp {
+    /// Whether only an administrator may write this entry.
+    pub fn admin_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Channel { .. }
+                | Self::Edit {
+                    change: SubChange::Forge(_),
+                    ..
+                }
+        )
+    }
+
     pub(crate) fn validate(&self, suite: SuiteId) -> Result<()> {
         let references = match self {
             Self::Create {
@@ -81,8 +192,17 @@ impl SubOp {
                         description.len(),
                     )?,
                     SubChange::Archive(_) => {}
+                    SubChange::Forge(forge) => forge.iter().try_for_each(ForgeLink::validate)?,
                 }
                 [Some(sub), Some(previous)]
+            }
+            Self::Channel { previous, change } => {
+                match change {
+                    ChannelChange::Forge(forge) => {
+                        forge.iter().try_for_each(ForgeLink::validate)?;
+                    }
+                }
+                [previous.as_ref(), None]
             }
         };
         crate::ids::check_refs(

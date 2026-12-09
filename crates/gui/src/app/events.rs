@@ -229,6 +229,7 @@ impl Chat {
                             self.activity_poll.invalidate();
                         }
                         self.app.workspace = Some(workspace);
+                        self.app.refresh_forge(&self.ctx);
                         self.ask_direct_names();
                         self.refresh_own_face();
                         if self.app.stream.is_none()
@@ -370,6 +371,7 @@ impl Chat {
                                 self.app.names = names;
                             }
                             self.app.group = Some(group);
+                            self.app.refresh_forge(&self.ctx);
                             self.request_faces();
                             self.refresh_people();
                             self.app.rebuild_sidebar();

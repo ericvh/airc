@@ -483,3 +483,111 @@ fn pending_key_deliveries_preserve_tagged_positions_on_replay() {
         older
     );
 }
+
+#[test]
+fn administrators_alone_set_the_forge_of_a_channel_and_its_subchannels() {
+    use airc_proto::{ChannelChange, ForgeLink, ForgeProvider, SubChange};
+    let mut world = World::new(557);
+    let (channel, parties) = shared_channel(&mut world, &["alice", "bob", "carol"]);
+    let [(a, alice), (b, bob), (c, carol)] = parties.as_slice() else {
+        unreachable!();
+    };
+    world.grant(a, alice, &channel, bob, Role::Operator, HistoryAccess::Full);
+    world.settle();
+    let github = ForgeLink {
+        provider: ForgeProvider::Github,
+        base_url: "https://github.com".into(),
+        repository: Some("team/project".into()),
+    };
+    let gitlab = ForgeLink {
+        provider: ForgeProvider::Gitlab,
+        base_url: "https://gitlab.example.org/".into(),
+        repository: Some("team/platform/web".into()),
+    };
+    let sub = world
+        .node(b)
+        .create_subchannel(
+            bob,
+            &channel,
+            SubchannelDraft {
+                parent: None,
+                name: "web".into(),
+                description: String::new(),
+            },
+            idem(40),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+
+    let refused = world.node(b).edit_channel(
+        bob,
+        &channel,
+        ChannelChange::Forge(Some(github.clone())),
+        idem(41),
+        NOW,
+    );
+    assert_eq!(refused, Err(Error::Rejected(Reject::Role)));
+    let refused = world.node(b).edit_subchannel(
+        bob,
+        &channel,
+        &sub,
+        SubChange::Forge(Some(gitlab.clone())),
+        idem(42),
+        NOW,
+    );
+    assert_eq!(refused, Err(Error::Rejected(Reject::Role)));
+
+    world
+        .node(a)
+        .edit_channel(
+            alice,
+            &channel,
+            ChannelChange::Forge(Some(github.clone())),
+            idem(43),
+            NOW,
+        )
+        .unwrap();
+    world
+        .node(a)
+        .edit_subchannel(
+            alice,
+            &channel,
+            &sub,
+            SubChange::Forge(Some(gitlab.clone())),
+            idem(44),
+            NOW,
+        )
+        .unwrap();
+    world.settle();
+    let settings = world.node(c).channel_settings(carol, &channel).unwrap();
+    assert_eq!(settings.forge, Some(github));
+    let web = world.node(c).subchannel(carol, &channel, &sub).unwrap();
+    assert_eq!(web.forge, Some(gitlab));
+
+    world
+        .node(a)
+        .edit_subchannel(alice, &channel, &sub, SubChange::Forge(None), idem(45), NOW)
+        .unwrap();
+    world
+        .node(a)
+        .edit_channel(alice, &channel, ChannelChange::Forge(None), idem(46), NOW)
+        .unwrap();
+    world.settle();
+    assert_eq!(
+        world
+            .node(c)
+            .subchannel(carol, &channel, &sub)
+            .unwrap()
+            .forge,
+        None
+    );
+    assert_eq!(
+        world
+            .node(c)
+            .channel_settings(carol, &channel)
+            .unwrap()
+            .forge,
+        None
+    );
+}

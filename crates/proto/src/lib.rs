@@ -35,9 +35,9 @@ pub use delegation::{
 pub use emoji::{is_reaction_emoji, normalize_reaction_emoji};
 pub use encoding::{decode_strict, encode};
 pub use envelope::{
-    DEMOTION_ENVELOPE_VERSION, Envelope, FORWARD_VERSION, HISTORY_KEYS_ENVELOPE_VERSION,
-    KEM_CONFIRMATION_VERSION, LEGACY_ENVELOPE_VERSION, MAX_ENVELOPE_VERSION,
-    OPERATOR_ENVELOPE_VERSION, PROTOCOL_VERSION, Verified,
+    DEMOTION_ENVELOPE_VERSION, Envelope, FORGE_ENVELOPE_VERSION, FORWARD_VERSION,
+    HISTORY_KEYS_ENVELOPE_VERSION, KEM_CONFIRMATION_VERSION, LEGACY_ENVELOPE_VERSION,
+    MAX_ENVELOPE_VERSION, OPERATOR_ENVELOPE_VERSION, PROTOCOL_VERSION, Verified,
 };
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
@@ -48,7 +48,9 @@ pub use quorum::{
 };
 pub use rotation::Rotation;
 pub use signed::{Opened, Peeked, Signable, Signed, signing_input};
-pub use subchannel::{SubChange, SubOp, validate_sub_name};
+pub use subchannel::{
+    ChannelChange, ForgeLink, ForgeProvider, SubChange, SubOp, valid_repository, validate_sub_name,
+};
 pub use sync::{
     AuthorLog, JoinRequest, LogWindow, PeerRelease, Summary, VersionNotice, WIRE_VERSION, Wire,
 };

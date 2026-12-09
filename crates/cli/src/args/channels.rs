@@ -74,6 +74,41 @@ pub(crate) enum ChannelCommand {
         #[command(flatten)]
         idem: Idem,
     },
+    /// Set or clear the forge that a group channel links references to.
+    ///
+    /// Clients show 'owner/name#12', 'owner/name!3' and 'owner/name@a1b2c3d'
+    /// in its messages as links to that issue, change request or commit.
+    /// The setting applies to the main stream and to every sub-channel that
+    /// has no forge of its own. With --sub, it applies to that sub-channel
+    /// and the sub-channels below it. You must be an admin.
+    Forge {
+        /// The group channel, as a ch:… token or a name.
+        channel: String,
+        /// The announcement token (msg:…) of a sub-channel.
+        #[arg(long, value_name = "SUBCHANNEL")]
+        sub: Option<String>,
+        /// A GitHub repository, as owner/name.
+        #[arg(
+            long,
+            value_name = "REPOSITORY",
+            required_unless_present_any = ["gitlab", "clear"],
+            conflicts_with_all = ["gitlab", "clear"]
+        )]
+        github: Option<String>,
+        /// A GitLab project, as group/name or with nested groups.
+        #[arg(long, value_name = "PROJECT", conflicts_with = "clear")]
+        gitlab: Option<String>,
+        /// The web address of the forge. The default is https://github.com
+        /// or https://gitlab.com.
+        #[arg(long, value_name = "URL", conflicts_with = "clear")]
+        url: Option<String>,
+        /// Remove the setting. A sub-channel then uses the forge of its
+        /// parent or of the channel.
+        #[arg(long)]
+        clear: bool,
+        #[command(flatten)]
+        idem: Idem,
+    },
     /// Show which content this peer keeps for a channel.
     ///
     /// The result shows the requested cutoff and the key epoch where the

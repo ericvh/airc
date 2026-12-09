@@ -52,7 +52,8 @@ pub use activity::{
     ActivityCursor, ActivityItem, ActivityKind, ActivityPage, ActivityReaction, ActivityRead,
 };
 pub use channels::{
-    Channel, ChannelKind, History, Invite, Member, Retention, Role, Subchannel, Subscriptions,
+    Channel, ChannelKind, Forge, ForgeProvider, History, Invite, Member, Retention, Role,
+    Subchannel, Subscriptions,
 };
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,

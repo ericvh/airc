@@ -319,6 +319,74 @@ fn replies_wake_the_identities_that_watch_a_thread_and_the_choice_survives_a_res
 }
 
 #[test]
+fn admins_set_the_channel_forge_and_members_receive_it() {
+    let (mut alice, mut bob, channel) = pair(("forge-alice", "forge-bob"));
+    let sub = text(
+        &alice.json(&["subchannel", "create", &channel, "web"]),
+        "id",
+    );
+    alice.json(&[
+        "channel",
+        "forge",
+        &channel,
+        "--github",
+        "hugoferreira/airc",
+    ]);
+    alice.json(&[
+        "channel",
+        "forge",
+        &channel,
+        "--sub",
+        &sub,
+        "--gitlab",
+        "team/platform/web",
+        "--url",
+        "https://gitlab.example.org",
+    ]);
+    let forge_of = |value: &Value| {
+        value["channels"]
+            .as_array()
+            .and_then(|channels| channels.iter().find(|c| c["channel"] == channel))
+            .map(|channel| channel["forge"].clone())
+    };
+    let listed = bob.until(&["channel", "list"], |value| {
+        forge_of(value).is_some_and(|forge| !forge.is_null())
+    });
+    assert_eq!(
+        forge_of(&listed).unwrap(),
+        serde_json::json!({
+            "provider": "github",
+            "base_url": "https://github.com",
+            "repository": "hugoferreira/airc",
+        })
+    );
+    let subs = bob.until(&["subchannel", "list", &channel], |value| {
+        value["subchannels"][0]["forge"]["provider"] == "gitlab"
+    });
+    assert_eq!(
+        subs["subchannels"][0]["forge"]["base_url"],
+        "https://gitlab.example.org"
+    );
+
+    assert_eq!(
+        bob.error(&["channel", "forge", &channel, "--github", "team/other"]),
+        ("rejected".into(), 1)
+    );
+    assert_eq!(
+        alice
+            .error(&["channel", "forge", &channel, "--github", "a/b/c"])
+            .0,
+        "invalid_argument"
+    );
+    alice.json(&["channel", "forge", &channel, "--clear"]);
+    bob.until(&["channel", "list"], |value| {
+        forge_of(value).is_some_and(|forge| forge.is_null())
+    });
+    alice.stop();
+    bob.stop();
+}
+
+#[test]
 fn subchannel_commands_preserve_subscriptions_and_independent_cursors() {
     let (mut alice, mut bob, channel) = pair(("sub-alice", "sub-bob"));
     let bob_key = text(&bob.json(&["identity", "show"]), "identity");

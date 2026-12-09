@@ -146,7 +146,7 @@ release and the command that installs it. Self-installation is deferred.
 Accepted, not implemented: authors edit `Chat` entries within five minutes and retract
 their own content. Admins, and operators when the channel policy permits,
 retract other members' content with a reason sent to the author's direct
-channel. Needs envelope 20 with detachable bodies, sync 9, and a journal
+channel. Needs envelope 21 with detachable bodies, sync 9, and a journal
 upgrade.
 [Edits and retraction](adr/0035-edit-and-retract-messages.md)
 

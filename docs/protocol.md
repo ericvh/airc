@@ -21,6 +21,7 @@ checked against its signed version after decryption. (stateless)
 | 17 | Every body except `Demote` and `HistoryKeys`. Added operators and KEM confirmation | Yes |
 | 18 | `Acl(Demote)` | Yes |
 | 19 | `HistoryKeys` | Yes |
+| 20 | `Subchannel` entries that set a forge: `SubOp::Channel` and `SubChange::Forge` | Yes |
 
 An envelope of any other version does not verify.
 [Envelope validation](../crates/proto/src/envelope.rs)
@@ -140,7 +141,7 @@ A node bounds what it accepts from peers per owner and channel: a token bucket o
 | `BlobChunk` | Encrypted attachment piece in the referring message's stream |
 | `Reaction` | Adds or removes one Unicode emoji, signed by the reacting identity in the target message's stream |
 | `Contract` | Declares an arbiter contract or records an operation under it |
-| `Subchannel` | Announces a sub-channel or edits its metadata |
+| `Subchannel` | Announces a sub-channel, edits its metadata, or sets the forge of the channel or a sub-channel |
 | `SubMention` | Main-channel notice that names the sub-channel, source entry, and its addressees |
 | `Quorum` | A vote or lease declaration, request, candidate, or signed quorum evidence |
 | `Forward` | Names a message of this channel or another, with the author's comment |

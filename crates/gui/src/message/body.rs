@@ -42,6 +42,8 @@ enum Content {
 struct Text {
     galley: Arc<Galley>,
     links: Vec<(Rect, markdown::Link)>,
+    /// The space before each forge reference and the icon painted there.
+    icons: Vec<(Rect, Icon)>,
 }
 
 struct CodePanel {
@@ -236,8 +238,17 @@ impl Content {
 impl Text {
     fn new(ui: &Ui, text: markdown::Text) -> Self {
         let galley = ui.painter().layout_job(text.job);
+        let icons = text
+            .links
+            .iter()
+            .filter_map(|link| {
+                let kind = link.forge?;
+                Some((gap_rect(&galley, link.label.start)?, kind.icon()))
+            })
+            .collect();
         Self {
             links: link_rects(&galley, text.links),
+            icons,
             galley,
         }
     }
@@ -256,6 +267,15 @@ impl Text {
                 .min,
             rect.top(),
         );
+        for (area, icon) in &self.icons {
+            let area = area.translate(anchor.to_vec2());
+            // A little room on the reference's side, and the icon a point
+            // nearer the word before.
+            let room = area.with_max_x(area.right() - 2.0);
+            let size = (area.height() * 0.68).min(room.width());
+            let center = room.center() - egui::vec2(1.0, 0.0);
+            icon.paint(ui.painter(), center, size, theme::ACCENT);
+        }
         for (index, (area, link)) in self.links.iter().enumerate() {
             let response = ui.interact(
                 area.translate(anchor.to_vec2()),
@@ -424,6 +444,58 @@ fn link_response(ui: &Ui, response: egui::Response, link: &markdown::Link) {
     }
 }
 
+/// The row and area of the character at byte `at` of the galley's text.
+fn glyph_rect(galley: &Galley, at: usize) -> Option<(usize, Rect)> {
+    let (number, offset, glyph) = glyph_at(galley, at)?;
+    Some((number, glyph.logical_rect().translate(offset)))
+}
+
+/// The row of the character at byte `at`, that row's offset in the galley,
+/// and the character's glyph.
+fn glyph_at(galley: &Galley, at: usize) -> Option<(usize, egui::Vec2, &egui::epaint::text::Glyph)> {
+    let mut index = galley.text().get(..at)?.chars().count();
+    for (number, placed) in galley.rows.iter().enumerate() {
+        let row = &placed.row;
+        let count = row.glyphs.len() + usize::from(placed.ends_with_newline);
+        if index >= count {
+            index -= count;
+            continue;
+        }
+        return Some((number, placed.pos.to_vec2(), row.glyphs.get(index)?));
+    }
+    None
+}
+
+/// The area of the space laid out before a forge reference at byte `at`:
+/// from the end of the character before it on its row to the reference's
+/// first character. The layout puts letter spacing before each of its
+/// characters, so the space starts where that character ends.
+fn gap_rect(galley: &Galley, at: usize) -> Option<Rect> {
+    let end = at + markdown::FORGE_ICON_SPACE.len();
+    let (row, first) = glyph_rect(galley, at)?;
+    let before = galley.text()[..at]
+        .chars()
+        .next_back()
+        .and_then(|previous| glyph_rect(galley, at - previous.len_utf8()));
+    let left = match before {
+        Some((previous_row, previous)) if previous_row == row => previous.right(),
+        _ => first.left(),
+    };
+    let right = match glyph_rect(galley, end) {
+        Some((label_row, label)) if label_row == row => label.left(),
+        _ => glyph_rect(galley, end - 1)?.1.right(),
+    };
+    // Centred on the middle of the capitals, about 0.3 of the font's height
+    // above the baseline, which the line spacing below the text does not
+    // move.
+    let (_, offset, glyph) = glyph_at(galley, at)?;
+    let middle = offset.y + glyph.pos.y - glyph.font_height * 0.3;
+    Some(Rect::from_x_y_ranges(
+        left..=right.max(first.right()),
+        middle - first.height() / 2.0..=middle + first.height() / 2.0,
+    ))
+}
+
 /// The area of each link's label in `galley`, one rectangle per line the
 /// label is on.
 fn link_rects(
@@ -549,6 +621,141 @@ mod tests {
         assert!(output.platform_output.commands.iter().any(|command| {
             matches!(command, OutputCommand::OpenUrl(url) if url.url == "https://example.test")
         }));
+    }
+
+    #[test]
+    fn a_forge_reference_draws_its_icon_and_opens_on_the_forge() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let typography = Typography::default();
+        let forge = crate::forge::Forge::new(&airc_api::api::Forge {
+            provider: airc_api::api::ForgeProvider::Github,
+            base_url: "https://github.com".to_owned(),
+            repository: Some("hugoferreira/airc".to_owned()),
+        })
+        .unwrap();
+        let source = "Merged hugoferreira/homebrew-tap#2, see 13f61e9.";
+        let origin = pos2(12.0, 12.0);
+        let mut body = None;
+        let mut draw = |events| {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let body = body.get_or_insert_with(|| {
+                        let layout = markdown::layout_message(
+                            &ctx,
+                            None,
+                            Some(&forge),
+                            source,
+                            400.0,
+                            &typography,
+                            &[],
+                        );
+                        BodyLayout::measure(
+                            ui,
+                            layout.parts,
+                            400.0,
+                            400.0,
+                            200.0,
+                            &typography,
+                            layout.syntax,
+                        )
+                    });
+                    body.show(ui, Id::unique("forge"), origin, "message");
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let output = draw(Vec::new());
+        let text = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                Shape::Text(text) if text.galley.text().starts_with("Merged") => Some(text),
+                _ => None,
+            })
+            .expect("the message text");
+        let shown = text.galley.text();
+        let reference = format!("{}hugoferreira/homebrew-tap#2", markdown::FORGE_ICON_SPACE);
+        let at = shown.find(&reference).expect("the issue reference");
+        assert!(shown.contains(&format!("{}13f61e9", markdown::FORGE_ICON_SPACE)));
+        // The issue icon is a ring in the space before the reference.
+        let space = gap_rect(&text.galley, at)
+            .unwrap()
+            .translate(text.pos.to_vec2());
+        let ring = output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, Shape::Circle(circle)
+                if space.contains(circle.center) && circle.stroke.color == theme::ACCENT)
+        });
+        assert!(ring, "no icon drawn in {space:?}");
+
+        let (_, label) = glyph_rect(&text.galley, at + reference.len() - 1).unwrap();
+        let click = text.pos + label.center().to_vec2();
+        let button = |pressed| Event::PointerButton {
+            pos: click,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(vec![Event::PointerMoved(click), button(true)]);
+        let output = draw(vec![button(false)]);
+        assert!(output.platform_output.commands.iter().any(|command| {
+            matches!(command, OutputCommand::OpenUrl(url)
+                if url.url == "https://github.com/hugoferreira/homebrew-tap/issues/2")
+        }));
+    }
+
+    #[test]
+    fn a_forge_icon_stays_on_the_row_of_its_reference_at_every_width() {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let typography = Typography::default();
+        let forge = crate::forge::Forge::new(&airc_api::api::Forge {
+            provider: airc_api::api::ForgeProvider::Github,
+            base_url: "https://github.com".to_owned(),
+            repository: Some("hugoferreira/airc".to_owned()),
+        })
+        .unwrap();
+        let source = "Merged hugoferreira/homebrew-tap#2, reviewed hugoferreira/airc!1, \
+            built from commit 13f61e9 (see https://example.com).";
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            for width in (120..=600).step_by(7) {
+                let width = width as f32;
+                let layout = markdown::layout_message(
+                    &ctx,
+                    None,
+                    Some(&forge),
+                    source,
+                    width,
+                    &typography,
+                    &[],
+                );
+                let mut parts = layout.parts;
+                let (Some(markdown::Part::Text(part)), true) = (parts.pop(), parts.is_empty())
+                else {
+                    panic!("expected one text part");
+                };
+                let text = Text::new(ui, part);
+                assert_eq!(text.icons.len(), 3, "at width {width}");
+                for (area, _) in &text.icons {
+                    assert!(
+                        area.width() >= area.height() * 0.5,
+                        "{area:?} at width {width}"
+                    );
+                    // On the row of a label that starts in the space.
+                    let beside = text.links.iter().any(|(label, _)| {
+                        (label.center().y - area.center().y).abs() < area.height() / 2.0
+                            && label.left() <= area.right()
+                    });
+                    assert!(beside, "icon {area:?} apart from its label at {width}");
+                }
+            }
+        });
+        output.textures_delta.clear();
     }
 
     #[test]

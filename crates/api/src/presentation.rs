@@ -2,8 +2,8 @@
 //! it in [`api::Message`].
 
 use airc_proto::{
-    AclOp, BlobRef, Body, Content, ContractOp, EndReason, HistoryAccess, MentionTarget, MsgId,
-    QuorumOp, SubChange, SubOp,
+    AclOp, BlobRef, Body, ChannelChange, Content, ContractOp, EndReason, HistoryAccess,
+    MentionTarget, MsgId, QuorumOp, SubChange, SubOp,
 };
 
 use crate::{api, text};
@@ -204,8 +204,17 @@ pub fn describe(body: &Body) -> Presentation {
                         SubChange::Describe(_) => "described sub-channel".to_owned(),
                         SubChange::Archive(true) => "archived sub-channel".to_owned(),
                         SubChange::Archive(false) => "reopened sub-channel".to_owned(),
+                        SubChange::Forge(Some(_)) => "set the sub-channel forge".to_owned(),
+                        SubChange::Forge(None) => "cleared the sub-channel forge".to_owned(),
                     };
                     (text, Some(sub))
+                }
+                SubOp::Channel { change, .. } => {
+                    let text = match change {
+                        ChannelChange::Forge(Some(_)) => "set the channel forge",
+                        ChannelChange::Forge(None) => "cleared the channel forge",
+                    };
+                    (text.to_owned(), None)
                 }
             };
             Presentation::new(api::MessageKind::Subchannel, text, refers)

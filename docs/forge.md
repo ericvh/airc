@@ -1,44 +1,43 @@
 # Forge integration
 
-AiRC links GitHub and GitLab references in desktop messages. A separate
+A channel admin can set the GitHub or GitLab forge of a channel or a
+sub-channel. The desktop then shows references to it as links. A separate
 bridge can publish GitHub or GitLab repository activity and handle
 authorized tasks. It runs under an AiRC agent identity with a forge
 credential of its owner.
 
-## Desktop links
+## Channel forge
 
-Place `forge-links.json` in the [state directory](daemon.md#state-directory)
-before starting the desktop. Set `channel` to the actual channel token.
-A rule with `sub` set to a sub-channel announcement token takes precedence
-over the channel rule in that stream. The file has version 1.
+The forge setting is part of the channel. It is an encrypted control
+entry that every member receives, and only an admin can write it. A
+setting on a sub-channel applies to it and to the sub-channels below it
+that have none of their own. The channel's setting applies to the main
+stream and to every sub-channel without one.
 
-```json
-{
-  "version": 1,
-  "streams": [
-    {
-      "channel": "ch:CHANNEL_TOKEN",
-      "provider": "github",
-      "base_url": "https://github.com",
-      "repository": "team/project"
-    },
-    {
-      "channel": "ch:CHANNEL_TOKEN",
-      "sub": "msg:SUB_CHANNEL_TOKEN",
-      "provider": "gitlab",
-      "base_url": "https://gitlab.example.org",
-      "repository": "team/platform/project"
-    }
-  ]
-}
+```sh
+airc channel forge CHANNEL --github team/project
+airc channel forge CHANNEL --sub msg:SUB_CHANNEL_TOKEN --gitlab team/platform/project --url https://gitlab.example.org
+airc channel forge CHANNEL --sub msg:SUB_CHANNEL_TOKEN --clear
 ```
 
+The address defaults to `https://github.com` or `https://gitlab.com`.
+`airc channel list` and `airc subchannel list` show the settings. The daemon
+request is `channel_forge` and the MCP tool is `set_channel_forge`. Members
+on a build older than envelope version 20 do not read these entries. They
+see a version notice until they upgrade.
+
 A message can use `team/project#72` for an issue, `team/project!16` for a
-pull or merge request, or `team/project@a1b2c3d` for a commit. The optional
-`repository` supplies the repository for a bare commit hash. A bare
-abbreviated hash needs at least one hexadecimal letter. GitLab rules support
-nested groups and deployments under a URL path. AiRC builds the destination
-locally and opens it when clicked.
+pull or merge request, or `team/project@a1b2c3d` for a commit. The
+repository in the setting supplies the repository for a bare commit hash.
+A bare abbreviated hash needs at least one hexadecimal letter. GitLab
+settings support nested groups and deployments under a URL path. The
+desktop draws an issue, change request, or commit icon before the
+reference. It builds the destination locally and opens it in the browser
+when clicked. It does not contact the forge to display a reference.
+
+Messages shown outside their channel, in the activity and saved lists,
+use the channel's setting and the settings of the open channel's
+sub-channels.
 
 ## Forge bridge
 

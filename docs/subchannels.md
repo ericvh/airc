@@ -12,8 +12,14 @@ Components contain lowercase ASCII letters, digits, hyphens, and underscores.
 Group operators and admins can create, rename, describe, archive, and reopen
 a sub-channel. Peers check authority under the membership cited by the signed entry.
 
+Admins alone can set the [forge](forge.md#channel-forge) of the channel or of a
+sub-channel. Peers ignore a forge setting whose author was not an admin under
+the membership it cites. A sub-channel without its own forge uses its nearest
+ancestor's, then the channel's.
+
 Each field has its own revision chain. An edit names the announcement or the
-previous revision of that field. The longest valid chain wins, with the lowest
+previous revision of that field. The channel's forge forms a chain of its own
+whose first revision names none. The longest valid chain wins, with the lowest
 entry ID breaking ties. When two siblings claim the same component, the
 lowest announcement ID owns the path. The other remains listed and can be
 addressed by token. Its path and its descendants' paths are unset until the

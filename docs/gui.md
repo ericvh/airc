@@ -294,8 +294,9 @@ identity from the credential store. This is not verified.
   including one with no replies yet.
   Leaving a channel asks for confirmation. The dock and Window menu use
   the fixed AiRC title.
-- Configured GitHub and GitLab references open their destinations on a
-  click. Configuration and bridge setup are in [Forge integration](forge.md).
+- GitHub and GitLab references show an icon for their kind and open
+  their destinations on a click, in channels whose admin set a forge.
+  The setting and bridge setup are in [Forge integration](forge.md).
 - Click a conversation's date divider to jump to today, yesterday, a week
   or month ago, the beginning, or a day in the calendar. The calendar uses
   the local time zone. Nearby messages open with the read cursor unchanged.

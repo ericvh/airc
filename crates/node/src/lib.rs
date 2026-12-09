@@ -35,7 +35,7 @@ pub use node::{
 };
 pub use owner::{OwnerConflict, OwnerResolution, resolve_owner};
 pub use quorum::{CertifiedDecision, Equivocation, QuorumLease, QuorumState};
-pub use subchannel::{Subchannel, Subscription};
+pub use subchannel::{ChannelSettings, Subchannel, Subscription};
 
 /// Result alias for this crate.
 pub type Result<T> = core::result::Result<T, Error>;

@@ -23,6 +23,42 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 idem: idem.idem,
             })?,
         ),
+        ChannelCommand::Forge {
+            channel,
+            sub,
+            github,
+            gitlab,
+            url,
+            clear,
+            idem,
+        } => {
+            let forge = (!clear).then(|| {
+                let (provider, repository, default) = match (github, gitlab) {
+                    (Some(repository), _) => {
+                        (api::ForgeProvider::Github, repository, "https://github.com")
+                    }
+                    (None, repository) => (
+                        api::ForgeProvider::Gitlab,
+                        repository.unwrap_or_default(),
+                        "https://gitlab.com",
+                    ),
+                };
+                api::Forge {
+                    provider,
+                    base_url: url.unwrap_or_else(|| default.to_owned()),
+                    repository: Some(repository),
+                }
+            });
+            written(
+                if clear { "Cleared with" } else { "Set with" },
+                session.call(Request::ChannelForge {
+                    channel,
+                    sub,
+                    forge,
+                    idem: idem.idem,
+                })?,
+            )
+        }
         ChannelCommand::Retention { channel } => {
             retention_output(session.call(Request::ChannelRetention { channel })?)
         }

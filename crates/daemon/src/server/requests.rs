@@ -86,6 +86,7 @@ pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
         | Request::SubchannelRename { channel, .. }
         | Request::SubchannelDescribe { channel, .. }
         | Request::SubchannelArchive { channel, .. }
+        | Request::ChannelForge { channel, .. }
         | Request::SubchannelSubscriptions { channel }
         | Request::MessageSend { channel, .. }
         | Request::MessageAttach { channel, .. }
@@ -309,6 +310,7 @@ impl Shared {
             | Request::SubchannelRename { .. }
             | Request::SubchannelDescribe { .. }
             | Request::SubchannelArchive { .. }
+            | Request::ChannelForge { .. }
             | Request::SubchannelSubscribe { .. }
             | Request::SubchannelSubscriptions { .. }) => self.handle_subchannel(request),
             request @ (Request::MessageAttach { .. } | Request::AttachmentGet { .. }) => {

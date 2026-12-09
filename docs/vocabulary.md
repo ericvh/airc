@@ -38,8 +38,11 @@ The documents that state the rules are linked from each section.
 | History access | Whether a new member reads from its admission (`new`) or from the start (`full`) | `History` |
 | Observer | A party named in the genesis that receives every key, permanently | `observers` |
 | Invitation | A bearer token that asks the inviter's node to admit its holder | `Invite`, `invite:` |
+| Forge | The GitHub or GitLab service and repository that an admin sets for a channel or sub-channel; clients link its issue, change request, and commit references | `ForgeLink`, API `Forge`, `channel_forge`, `airc channel forge` |
+| Forge provider | The service of a forge, `github` or `gitlab`, which fixes the shape of its links | `ForgeProvider` |
+| Change request | A GitHub pull request or a GitLab merge request, written `owner/name!N` | `forge::Kind::ChangeRequest` |
 
-[Channels](protocol.md#channels) · [Sub-channels](subchannels.md) · [Read access](crypto.md#read-access)
+[Channels](protocol.md#channels) · [Sub-channels](subchannels.md) · [Read access](crypto.md#read-access) · [Forge](forge.md#channel-forge)
 
 ## Entries
 

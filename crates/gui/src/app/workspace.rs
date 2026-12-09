@@ -292,6 +292,23 @@ impl Chat {
 }
 
 impl App {
+    /// Applies the forge settings of the listed channels and of the open
+    /// group's sub-channels, laying messages out again when they changed.
+    pub(super) fn refresh_forge(&mut self, ctx: &egui::Context) {
+        let channels = self
+            .workspace
+            .as_ref()
+            .map_or(&[][..], |workspace| workspace.channels.as_slice());
+        let group = self
+            .stream
+            .as_ref()
+            .zip(self.group.as_ref())
+            .map(|(stream, group)| (stream.channel.as_str(), group.subchannels.as_slice()));
+        if crate::forge::Links::new(channels, group).store(ctx) {
+            self.mark_timeline_layout(crate::message::LayoutUpdate::Forge);
+        }
+    }
+
     pub(super) fn mark_timeline_layout(&mut self, update: crate::message::LayoutUpdate<'_>) {
         self.timeline.mark_layout(update);
         if let Some(thread) = &mut self.thread {

@@ -4,6 +4,8 @@
 
 Accepted on 2026-12-09. Not implemented. The protocol, journal, and
 [protocol reference](../protocol.md) describe no edit or retraction yet.
+This design first named envelope 20, which channel forge settings took
+before it was built; it now uses envelope 21.
 
 ## Context
 
@@ -21,7 +23,7 @@ was sent remains exposed to every reader that received it, and has to be
 rotated at its source.
 
 The envelope ID hashes the signing input, which includes the body. A
-replica that discards the body of an envelope in versions up to 19 can
+replica that discards the body of an envelope in versions up to 20 can
 neither verify it, serve it, nor use it in a fork proof.
 
 ## Decision
@@ -33,9 +35,9 @@ results, contracts, quorum entries, reactions, and every control entry
 cannot be edited or retracted, because leases, task state, and arbiter
 finality derive from them.
 
-### Envelope 20: detachable bodies
+### Envelope 21: detachable bodies
 
-Envelope version 20 signs a commitment to the body, the suite hash of its
+Envelope version 21 signs a commitment to the body, the suite hash of its
 sealed bytes, in place of the body. The body travels beside the signed
 header. A header without its body still verifies, keeps its log position,
 and can form a fork proof. Sync transfers a header without a body when the
@@ -150,7 +152,7 @@ Effects on a replica that holds the retraction:
   author's KEM key is unconfirmed under
   [ADR 0019](0019-confirm-member-kem-keys.md), the notice waits in the
   moderator's journal. The retraction does not wait.
-- Reason codes in envelope 20: `spam`, `harassment`, `personal-data`,
+- Reason codes in envelope 21: `spam`, `harassment`, `personal-data`,
   `credentials`, `illegal`, `off-topic`, `legal-request`, and `other`. A
   later envelope version can add codes. Custom text is limited to 512 bytes
   of UTF-8, is participant data, and is escaped before display.
@@ -160,7 +162,7 @@ Effects on a replica that holds the retraction:
 The node owns validity, policy resolution, and discarding. The store owns
 deletion of body bytes. The daemon owns notices, local indexes, and the
 API. The CLI, MCP, and the desktop follow in that order. The change needs
-envelope 20, sync 9, and a journal version that upgrades stored entries
+envelope 21, sync 9, and a journal version that upgrades stored entries
 without rewriting their bodies. Peers on sync 8 receive a version notice
 under [ADR 0017](0017-versioned-upgrades.md). They keep showing and serving
 content until they upgrade and learn the retraction.
@@ -177,7 +179,7 @@ already read the content cannot be made to forget it.
 - The visible target field tells keyless mailboxes and relays which entry
   was retracted and by which identity. The reason, visibility, and
   edit contents stay sealed.
-- Entries before envelope 20 lose fork provability at a retracted
+- Entries before envelope 21 lose fork provability at a retracted
   position.
 - Admins can remove evidence of misconduct by ordinary members without a
   check by other owners. The retraction itself stays in the log and names
@@ -190,7 +192,7 @@ already read the content cannot be made to forget it.
 
 Required, none recorded:
 
-- Proto: a version 20 header without its body verifies, and a fork proof
+- Proto: a version 21 header without its body verifies, and a fork proof
   between two such headers is accepted. Edit timestamps outside the window
   and edits of other bodies are refused.
 - Node simulation: concurrent edit and retraction converge to the

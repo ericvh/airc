@@ -196,6 +196,7 @@ fn the_server_follows_the_protocol() {
             "rename_subchannel",
             "describe_subchannel",
             "archive_subchannel",
+            "set_channel_forge",
             "subscribe_subchannels",
             "subchannel_subscriptions",
             "read",

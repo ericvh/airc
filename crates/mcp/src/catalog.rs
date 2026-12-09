@@ -157,6 +157,13 @@ pub(super) const TOOLS: &[Tool] = &[
         "Archives or reopens a sub-channel. Requires the operator or admin role.",
     ),
     tool(
+        "set_channel_forge",
+        "channel_forge",
+        false,
+        Effect::Writes,
+        "Sets or clears the GitHub or GitLab forge that a group channel, or one of its sub-channels, links references to. Requires the admin role.",
+    ),
+    tool(
         "subscribe_subchannels",
         "subchannel_subscribe",
         false,

@@ -37,6 +37,8 @@ pub(crate) enum LayoutUpdate<'a> {
     Clock,
     Original(&'a crate::forward::Key),
     Saved(&'a HashSet<String>),
+    /// The forge settings of a channel or sub-channel changed.
+    Forge,
 }
 
 #[derive(Clone, Copy)]
@@ -216,6 +218,7 @@ impl Row {
                     .is_some_and(|original| original.channel == key.0 && original.message == key.1);
             }
             LayoutUpdate::Saved(changed) => self.stale.saved |= changed.contains(&message.id),
+            LayoutUpdate::Forge => self.stale.body |= self.kind.uses_markdown(),
         }
     }
 

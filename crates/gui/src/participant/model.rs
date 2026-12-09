@@ -223,6 +223,7 @@ mod tests {
             predecessor: None,
             succession_disputed: false,
             missing_history: None,
+            forge: None,
         }
     }
 
