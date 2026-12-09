@@ -34,17 +34,41 @@ electorate signed.
 ### Evidence
 
 Cutover evidence is detached from both channels. It consists of the
-certificate, the history evidence, the roster, and, when the source has
-no pinned policy, the bootstrap evidence of its first policy. The
-canonical encoding of the four is at most 40 MiB.
+certificate, the history evidence, the roster, and the bootstrap
+evidence of the source's first policy when the applying replica holds
+it. The canonical encoding of the four is at most 40 MiB.
+
+A replica that pins a policy from bootstrap evidence keeps the bootstrap
+with the pin, in the journal and the checkpoint. The cutover record it
+writes carries that bootstrap, whether or not the caller supplied one,
+and the evidence it serves to peers carries it too, so a replica without
+a pin can authenticate the electorate. A cutover applied before the
+bootstrap was kept is served with the kept bootstrap of its source.
 
 `Node::apply_migration` verifies the certificate against the pinned
 policy, or against the first policy that the bootstrap evidence
-authenticates, which it then pins. It checks the history against the
-replica and the roster against the certified cut. The contract rule of
-[the roster check](identity-recovery.md#successor-roster) applies when a
-vote is cast, before the cut. Applying skips it: a contract that changed
-after the cut cannot reopen a cutover the electorate certified.
+authenticates, which it then pins. A bootstrap supplied for a source with
+a pin must name the pinned policy and verify; otherwise application is
+refused. It checks the history against the replica and the roster
+against the certified cut. A proposal for a successor this replica
+started by an applied cutover must name that cutover in `previous`. The
+contract rule of [the roster check](identity-recovery.md#successor-roster)
+applies when a vote is cast, before the cut. Applying skips it: a contract
+that changed after the cut cannot reopen a cutover the electorate
+certified.
+
+Applying accepts other changes made after the votes, so that every
+replica reaches the cutover the electorate certified, whatever it learned
+first:
+
+- An owner that rotated or recovered its key after approving, voting, or
+  being seated keeps those: an approval signer, a voting authority, and a
+  seat's keys may be any key the owner's trusted active history held.
+  Proposing, approving, and voting use the owner's active keys only.
+- An author that forked its log at or below its certified head does not
+  stop the cutover when the branch the replica holds is the certified
+  one: the head ID and the chain of predecessor links from it match. A
+  vote refuses such a log.
 
 ### Distribution
 
@@ -82,8 +106,9 @@ the node joins the successor when one of its identities holds a seat.
 
 ### Durable application
 
-`apply_migration` returns the records to journal: a policy pin when the
-bootstrap evidence supplied the policy, and `Stored::MigrationCutover`.
+`apply_migration` returns the records to journal: a policy pin with its
+bootstrap (`Stored::MigrationBootstrapPin`) when the bootstrap evidence
+supplied the policy or the pin kept none, and `Stored::MigrationCutover`.
 The caller appends them and replays them with `Node::restore`, the same
 commit protocol as policy pins and vote locks. Application is
 idempotent: the same cutover applied twice writes once.
@@ -338,7 +363,14 @@ Changed during implementation:
   name a cutover whose proposal names the channel. The roster carries the
   successor's terms instead, and every replica derives the genesis.
 - Cutover evidence includes the bootstrap evidence of the source's first
-  policy, so a replica without a pinned policy can verify it.
+  policy, so a replica without a pinned policy can verify it. A pin keeps
+  its bootstrap, so the evidence carries it even when the cutover is
+  applied without one.
+- Applying first used the voting rules. A seat or voter owner that rotated
+  after the votes, or a member fork below a head, then stopped every
+  replica that learned of it before the cutover. Applying now accepts keys
+  the owner's history held and a fork whose held branch is the certified
+  one.
 - Decision 4 said to apply neither of two conflicting cutovers. Both
   certificates end the source, so it stays closed at the first applied
   boundary; only the successor is withheld.
@@ -363,3 +395,12 @@ Changed during implementation:
   retired key as its source identity, applies the cutover from the files.
   The retired key is no successor member, so its holder delivers no history
   keys; a history archive carries them.
+- A seat whose owner rotated after the votes keeps the key pair the roster
+  certified. The cutover applies, but that key is retired: when it is the
+  creator seat, no node starts a group successor, and a member seat with a
+  retired key needs a further seat change in the successor.
+- A replica applying a cutover past a member's fork checks the chain of
+  the branch it holds. A replica's ACL state drops operations after a fork
+  position; the test covers a forked member that wrote no ACL operation,
+  and a fork by the author of an ACL operation inside the cut is not
+  tested.

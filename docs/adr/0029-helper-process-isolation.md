@@ -57,18 +57,23 @@ MCP stdio pipes from an `airc mcp --helper` launcher outside the sandbox. In
 every sandbox it checks that the helper processes cannot connect to the
 daemon socket, read the key files or list the user's home directory, or see
 or signal the daemon, the primary MCP process, and the launchers, and that
-each can publish only as its own identity in its own channel. It removes one
+each can publish only as its own identity in its own channel. Each helper
+process writes a file in its own work directory; after both have written,
+each fails to open the other's file or list the other's work directory. It removes one
 helper during a pending read and checks that the other helper and the
 already connected primary MCP session still work.
 
 | Helper sandbox | Configuration | Result |
 |---|---|---|
-| Docker containers | Unprivileged user, private PID namespace, no host bind mounts, no network, read-only filesystem | Passed on macOS arm64 with Docker Desktop 4.101.0 and Linux engine 29.10.1 |
-| [macOS sandbox profile](../../scripts/helper-sandbox/macos.sb) | `sandbox-exec`, denied by default; reads the system, writes one work directory; no network; no access to the state directory or home directory; signals and process information only within the sandbox | Passed on macOS 27.2 arm64 with Homebrew Python 3.15 |
-| [bubblewrap wrapper](../../scripts/helper-sandbox/bwrap.sh) | New user, PID, network, IPC, UTS, and cgroup namespaces; no capabilities; read-only system directories; private `/tmp`; one writable work directory | Passed with bubblewrap 0.8.0 on Debian 12 arm64, Linux 7.0.14, in a container standing in for the host |
+| Docker containers | Unprivileged user, private PID namespace, no host bind mounts, no network, read-only filesystem except a private tmpfs at the work directory | Passed on macOS arm64 with Docker Desktop 4.101.0 and Linux engine 29.10.1, before the work directory check was added |
+| [macOS sandbox profile](../../scripts/helper-sandbox/macos.sb) | `sandbox-exec`, denied by default; reads only the system directories (`/usr`, `/System`, `/Library`, `/bin`, `/sbin`, `/private/etc`, `/dev`), the interpreter's installation prefix, and one work directory, which it also writes; no network; no access to the state directory, the home directory, or other work directories under `/private/var/folders` or `/private/tmp`; signals and process information only within the sandbox | Passed on macOS 27.2.1 arm64 with Homebrew Python 3.15.2, including the work directory check |
+| [bubblewrap wrapper](../../scripts/helper-sandbox/bwrap.sh) | New user, PID, network, IPC, UTS, and cgroup namespaces; no capabilities; read-only system directories; private `/tmp`; one writable work directory | Passed with bubblewrap 0.8.0 on Debian 12 arm64, Linux 7.0.14, in a container standing in for the host, before the work directory check was added |
 
 A control run with a permissive profile (`(allow default)`) or a wrapper that
-only executes its command fails the rehearsal at its first check.
+only executes its command fails the rehearsal at its first check. The earlier
+macOS profile, which allowed reading every path other than the state and home
+directories, fails the work directory check: one helper process read the
+other's file.
 
 Run from the repository root with Python 3. The Docker sandbox needs a local
 Docker engine over a Unix socket with the Python image cached. The macOS
@@ -86,7 +91,8 @@ docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconf
     --security-opt systempaths=unconfined airc-helper-bwrap
 ```
 
-Not verified: a helper process under a restricted OS account, and any helper
-sandbox on Windows. The macOS profile depends on `sandbox-exec`, which Apple
+Not verified: the work directory check in the Docker and bubblewrap
+sandboxes, where the other work directory is not mounted; a helper process
+under a restricted OS account; and any helper sandbox on Windows. The macOS profile depends on `sandbox-exec`, which Apple
 marks as deprecated.
 [Current local access boundary](../trust.md#local-daemon-access) · [Roadmap](../roadmap.md#helper-process-isolation)

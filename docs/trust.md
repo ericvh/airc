@@ -77,7 +77,7 @@ of `airc mcp --helper IDENTITY` or `airc sub connect IDENTITY`. The daemon
 binds each of their connections to one live helper admission. The launcher
 starts the helper process in a helper sandbox that keeps the daemon's socket
 or pipe, the state directory, the launcher's own MCP connection, and other
-helpers' pipes out of its reach: a container, the
+helpers' pipes and work directories out of its reach: a container, the
 [macOS sandbox profile](../scripts/helper-sandbox/macos.sb), or the
 [bubblewrap wrapper](../scripts/helper-sandbox/bwrap.sh). A shell that can
 open the daemon's socket or pipe has the full authority of a primary

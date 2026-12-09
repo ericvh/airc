@@ -40,6 +40,7 @@ impl MigrationAuthority {
                     record,
                     Stored::OwnerHistory { .. }
                         | Stored::MigrationPolicy { .. }
+                        | Stored::MigrationBootstrapPin { .. }
                         | Stored::MigrationVoteLock { .. }
                         | Stored::MigrationBootstrapLock { .. }
                 ) {

@@ -5,22 +5,63 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use airc_crypto::{PublicKey, SecretKey};
 use airc_proto::Error as ProtocolError;
 use airc_proto::migration::{
-    MigrationApproval, MigrationBootstrap, MigrationPolicy, MigrationPolicyId,
+    MigrationApproval, MigrationBootstrap, MigrationOwner, MigrationPolicy, MigrationPolicyId,
 };
 
 use super::{Node, Stored};
+use crate::OwnerResolution;
+use crate::channel::MigrationStage;
 
 impl Node {
     /// Verifies a complete bootstrap against authenticated source anchors and
     /// reserves its policy. Append and restore the returned record after the
     /// store confirms the write, as with an independently authenticated pin.
+    /// The record keeps the bootstrap with the pin, so that the evidence of
+    /// a cutover of the source can carry it to replicas without the pin.
     pub fn prepare_migration_bootstrap(
         &mut self,
         bootstrap: &MigrationBootstrap,
     ) -> crate::Result<Option<Stored>> {
+        self.pin_bootstrap(bootstrap, MigrationStage::Voting)
+    }
+
+    /// Verifies a bootstrap as `stage` reads the anchors' owners and
+    /// reserves its policy and the bootstrap.
+    pub(super) fn pin_bootstrap(
+        &mut self,
+        bootstrap: &MigrationBootstrap,
+        stage: MigrationStage,
+    ) -> crate::Result<Option<Stored>> {
+        let id = self.verify_bootstrap(bootstrap, stage)?;
+        self.reserve_pin(&id, bootstrap.policy(), Some(bootstrap), stage)
+    }
+
+    /// Verifies a bootstrap's approvals against the source's original
+    /// anchors. When voting, each approval is signed by its owner's active
+    /// key; when applying a certified cutover, by any key the owner's
+    /// verified history held.
+    pub(super) fn verify_bootstrap(
+        &self,
+        bootstrap: &MigrationBootstrap,
+        stage: MigrationStage,
+    ) -> crate::Result<MigrationPolicyId> {
         let approvers = self.migration_approvers(bootstrap.policy())?;
-        let id = bootstrap.verify(&approvers, &self.registry)?;
-        self.prepare_migration_policy(&id, bootstrap.policy())
+        let candidates = approvers
+            .iter()
+            .map(|(anchor, signer)| {
+                let held = match (stage, self.contacts.migration_owner(anchor)?) {
+                    (MigrationStage::Applying, (MigrationOwner::Enrolled(owner), _)) => {
+                        match self.owner_contact(&owner) {
+                            OwnerResolution::Active(history) => history.signing_keys().collect(),
+                            _ => return Err(crate::Error::UnavailableSigner),
+                        }
+                    }
+                    _ => vec![*signer],
+                };
+                Ok((*anchor, held))
+            })
+            .collect::<crate::Result<_>>()?;
+        Ok(bootstrap.verify_any(&candidates, &self.registry)?)
     }
 
     /// Reserves one bootstrap policy for this source and authority store.
@@ -128,7 +169,7 @@ impl Node {
         if approvers.get(anchor).copied() != Some(&signer) {
             return Err(ProtocolError::SignerMismatch.into());
         }
-        self.require_available_migration_voters(policy)?;
+        self.require_available_migration_voters(policy, MigrationStage::Voting)?;
         Ok(policy.id(&self.registry)?)
     }
 

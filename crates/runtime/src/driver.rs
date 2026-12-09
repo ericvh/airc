@@ -14,8 +14,9 @@ use airc_state as state;
 
 use crate::journal::Journal;
 
-/// Longest time one datagram may take to send.
-pub const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longest time one datagram may take to send: a dial's admission, at most
+/// `airc_net::iroh::ADMISSION_TIMEOUT` (20 s), and 10 s to write it.
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long startup waits for a relay connection before serving anyway.
 pub const ONLINE_WAIT: Duration = Duration::from_secs(5);

@@ -104,6 +104,12 @@ pub enum Stored {
     /// A moderation notice that waits until the direct channel with its
     /// recipient can be written.
     ModerationNotice(super::PendingNotice),
+    /// A first policy pinned from bootstrap evidence that verified against
+    /// the source's original anchors, kept with the pin.
+    MigrationBootstrapPin {
+        /// [`airc_proto::migration::MigrationBootstrap::to_bytes`].
+        bootstrap: Vec<u8>,
+    },
 }
 
 impl Stored {
@@ -179,6 +185,11 @@ impl Node {
                 self.restore_cutover(evidence)?;
             }
             Stored::ModerationNotice(notice) => self.restore_notice(notice),
+            Stored::MigrationBootstrapPin { bootstrap } => {
+                self.require_migration_authority()?;
+                self.migrations
+                    .restore_bootstrap_pin(bootstrap, &self.registry)?;
+            }
         }
         self.outbox.truncate(outbox);
         self.stored.truncate(kept);

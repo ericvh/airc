@@ -128,6 +128,40 @@ fn an_invitation_pins_the_inviters_key_at_the_invitee() {
 }
 
 #[test]
+fn an_invitation_naming_another_key_for_a_pinned_endpoint_is_refused() {
+    let mut alice = Party::new("pinned-inviter");
+    let mut bob = Party::new("pinned-invitee");
+    let mut mallory = Party::new("pin-forger");
+    alice.start();
+    bob.start();
+    mallory.start();
+    let a = alice.json(&["daemon", "status"]);
+    let endpoint = text(&a, "endpoint");
+    let key = text(&alice.json(&["peer", "auth", "show"]), "key");
+    let forged_key = text(&mallory.json(&["peer", "auth", "show"]), "key");
+    bob.json(&["peer", "pin", &endpoint, &key]);
+
+    // An invitation of alice's channel with its key replaced.
+    let created = alice.json(&["channel", "create", "work"]);
+    let invite = alice.json(&["channel", "invite", &text(&created, "channel")]);
+    let mut token = airc_api::text::parse_invite(&text(&invite, "invite")).unwrap();
+    token.peer_auth = airc_api::text::parse_peer_auth_key(&forged_key);
+    assert!(token.peer_auth.is_some());
+    let forged = airc_api::text::invite(&token);
+    assert_eq!(
+        bob.error(&["channel", "join", &forged]),
+        ("peer_pin_conflict".to_owned(), 1)
+    );
+
+    // The pin still names alice's key.
+    bob.json(&["peer", "add", &text(&a, "addr")]);
+    let dm = bob.json(&["message", "dm", &text(&a, "contact"), "still pinned"]);
+    alice.sees(&text(&dm, "channel"), &["still pinned"]);
+    let peer = authenticated_as(&bob, &endpoint, "authenticated");
+    assert_eq!(peer["peer_auth_key"], key.as_str());
+}
+
+#[test]
 fn required_peer_authentication_admits_only_pinned_peers() {
     let mut strict = Party::new("strict");
     let mut pinned = Party::new("pinned");

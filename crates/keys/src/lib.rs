@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use airc_crypto::suites::{Classic, Hybrid};
 use airc_crypto::{
@@ -611,12 +611,14 @@ impl Keys {
         Ok(keys)
     }
 
-    /// Rewrites the key file under another passphrase, or under none.
+    /// Rewrites the key file under another passphrase, or under none. Under
+    /// a passphrase, upgrade backups that hold the secret keys in clear are
+    /// removed; the paths removed are returned.
     pub fn protect(
         paths: &Paths,
         current: Option<&SecretString>,
         new: Option<&SecretString>,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<PathBuf>, Error> {
         let _lock = key_update_lock(paths)?;
         let document = Self::read_document(paths)?;
         let file = &document.file;
@@ -630,7 +632,10 @@ impl Keys {
         if sync_key_directory(paths)? {
             retire_credentials(file);
         }
-        Ok(())
+        if new.is_none() {
+            return Ok(Vec::new());
+        }
+        remove_clear_backups(paths)
     }
 
     /// Reads a stored key-file passphrase when the file allows that source.
@@ -645,10 +650,12 @@ impl Keys {
 
     /// Protects the key file with a credential-store passphrase. An already
     /// encrypted file keeps its current passphrase through the transition.
+    /// Upgrade backups that hold the secret keys in clear are removed; the
+    /// paths removed are returned.
     pub fn protect_with_stored_passphrase(
         paths: &Paths,
         current: Option<&SecretString>,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<PathBuf>, Error> {
         let _lock = key_update_lock(paths)?;
         let document = Self::read_document(paths)?;
         let file = &document.file;
@@ -678,14 +685,16 @@ impl Keys {
         {
             SystemCredentials.delete(reference);
         }
-        Ok(())
+        remove_clear_backups(paths)
     }
 
     /// Moves the existing secrets into the platform credential store.
+    /// Upgrade backups that hold the secret keys in clear are removed; the
+    /// paths removed are returned.
     pub fn move_to_credential_store(
         paths: &Paths,
         passphrase: Option<&SecretString>,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<PathBuf>, Error> {
         Self::move_to_credentials(paths, passphrase, &SystemCredentials)
     }
 
@@ -693,13 +702,13 @@ impl Keys {
         paths: &Paths,
         passphrase: Option<&SecretString>,
         credentials: &impl CredentialStore,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<PathBuf>, Error> {
         let _lock = key_update_lock(paths)?;
         let document = Self::read_document(paths)?;
         let file = &document.file;
         let keys = Self::load_from_file(paths, file, passphrase, credentials)?;
         if file.credential.is_some() {
-            return Ok(());
+            return remove_clear_backups(paths);
         }
         let durable = keys.write_credentials(paths, credentials, document.legacy_bytes())?;
         if durable && file.sealed.is_some() && file.passphrase_in_store != Some(false) {
@@ -707,7 +716,7 @@ impl Keys {
                 let _ = entry.delete_credential();
             }
         }
-        Ok(())
+        remove_clear_backups(paths)
     }
 
     fn write_credentials(
@@ -742,6 +751,58 @@ fn write_key_file(
             airc_state::upgrade::replace_upgraded(path, version, bytes, &json)
         }
         None => replace(path, &json),
+    }
+}
+
+/// Removes the upgrade backups of the key file, `keys.json.v1` and
+/// `keys.json.v2`, that hold secret keys in clear, once the key file no
+/// longer does. Returns the paths removed.
+fn remove_clear_backups(paths: &Paths) -> Result<Vec<PathBuf>, Error> {
+    let mut removed = Vec::new();
+    for version in [LEGACY_VERSION, V2] {
+        let mut backup = paths.keys().into_os_string();
+        backup.push(format!(".v{version}"));
+        let backup = PathBuf::from(backup);
+        let bytes = match fs::read(&backup) {
+            Ok(bytes) => Zeroizing::new(bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(io_at(&backup)(error)),
+        };
+        if holds_clear_secrets(&bytes) {
+            fs::remove_file(&backup).map_err(io_at(&backup))?;
+            removed.push(backup);
+        }
+    }
+    if !removed.is_empty() {
+        sync_key_directory(paths)?;
+    }
+    Ok(removed)
+}
+
+/// Whether the bytes of a key file of version 2 or earlier hold secret keys
+/// in clear: an unversioned file always does, a version 2 file when it has
+/// `secrets`. Bytes that are not such a file are kept.
+fn holds_clear_secrets(bytes: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Probe {
+        version: Option<u32>,
+        #[serde(default)]
+        secrets: Option<serde::de::IgnoredAny>,
+        #[serde(default)]
+        identity: Option<serde::de::IgnoredAny>,
+    }
+    match serde_json::from_slice::<Probe>(bytes) {
+        Ok(Probe {
+            version: None,
+            identity,
+            ..
+        }) => identity.is_some(),
+        Ok(Probe {
+            version: Some(V2),
+            secrets,
+            ..
+        }) => secrets.is_some(),
+        _ => false,
     }
 }
 
@@ -1037,6 +1098,66 @@ mod tests {
     }
 
     #[test]
+    fn protection_removes_upgrade_backups_that_hold_secrets_in_clear() {
+        // A version 2 file in clear, upgraded, then sealed.
+        let (_temp, paths) = scratch("clear-backup-v2");
+        let keys = Keys::new_identity(&paths, Classic::ID).unwrap();
+        write_v2(&paths, &keys, None, None);
+        Keys::upgrade(&paths).unwrap();
+        let backup = paths.dir.join("keys.json.v2");
+        assert!(backup.exists());
+        // Unprotecting keeps the backup: the keys stay in clear.
+        assert!(Keys::protect(&paths, None, None).unwrap().is_empty());
+        assert!(backup.exists());
+        let passphrase = SecretString::from("seal the backup too");
+        assert_eq!(
+            Keys::protect(&paths, None, Some(&passphrase)).unwrap(),
+            std::slice::from_ref(&backup)
+        );
+        assert!(!backup.exists());
+        Keys::load(&paths, Some(&passphrase)).unwrap();
+
+        // An unversioned file sealed directly: its upgrade backup is
+        // written and removed by the same call.
+        let (_temp, paths) = scratch("clear-backup-v1");
+        write_legacy_keys(&paths);
+        let backup = paths.dir.join("keys.json.v1");
+        assert_eq!(
+            Keys::protect(&paths, None, Some(&passphrase)).unwrap(),
+            std::slice::from_ref(&backup)
+        );
+        assert!(!backup.exists());
+
+        // Moving clear keys to the credential store.
+        let (_temp, paths) = scratch("clear-backup-store");
+        write_legacy_keys(&paths);
+        Keys::upgrade(&paths).unwrap();
+        let backup = paths.dir.join("keys.json.v1");
+        assert!(backup.exists());
+        let store = Entries::default();
+        assert_eq!(
+            Keys::move_to_credentials(&paths, None, &store).unwrap(),
+            std::slice::from_ref(&backup)
+        );
+        assert!(!backup.exists());
+
+        // A sealed backup is kept.
+        let (_temp, paths) = scratch("sealed-backup");
+        let keys = Keys::new_identity(&paths, Classic::ID).unwrap();
+        let old = SecretString::from("old passphrase");
+        write_v2(&paths, &keys, Some(&old), None);
+        Keys::load(&paths, Some(&old)).unwrap();
+        let backup = paths.dir.join("keys.json.v2");
+        assert!(backup.exists());
+        assert!(
+            Keys::protect(&paths, Some(&old), Some(&passphrase))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(backup.exists());
+    }
+
+    #[test]
     fn rotation_replaces_only_the_peer_authentication_key() {
         let (_temp, paths) = scratch("rotate-peer-auth");
         let passphrase = SecretString::from("rotation passphrase");
@@ -1071,15 +1192,12 @@ mod tests {
     }
 
     #[test]
-    fn protecting_legacy_keys_keeps_the_original_and_seals_the_current_file() {
+    fn protecting_legacy_keys_seals_the_current_file_and_removes_the_clear_original() {
         let (_temp, paths) = scratch("protect-legacy-keys");
         write_legacy_keys(&paths);
         let passphrase = SecretString::from("migration test passphrase");
         Keys::protect(&paths, None, Some(&passphrase)).unwrap();
-        assert_eq!(
-            fs::read(paths.dir.join("keys.json.v1")).unwrap(),
-            LEGACY_KEYS
-        );
+        assert!(!paths.dir.join("keys.json.v1").exists());
         let file = Keys::read_file(&paths).unwrap();
         assert!(file.secrets.is_none() && file.sealed.is_some());
         assert!(matches!(Keys::load(&paths, None), Err(Error::Locked(_))));
@@ -1266,8 +1384,13 @@ mod tests {
         assert_eq!(fs::read(&backup).unwrap(), b"a different backup");
         fs::remove_file(&backup).unwrap();
 
-        Keys::move_to_credentials(&legacy, None, &store).unwrap();
-        assert_eq!(fs::read(&backup).unwrap(), LEGACY_KEYS);
+        // The upgrade backup holds the keys in clear and is removed once
+        // they are in the store.
+        assert_eq!(
+            Keys::move_to_credentials(&legacy, None, &store).unwrap(),
+            std::slice::from_ref(&backup)
+        );
+        assert!(!backup.exists());
         let file = Keys::read_file(&legacy).unwrap();
         let restored = Keys::load_from_file(&legacy, &file, None, &store).unwrap();
         assert_eq!(restored.identity.expose(), &[0x11; 32]);

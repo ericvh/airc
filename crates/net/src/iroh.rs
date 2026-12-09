@@ -69,6 +69,17 @@ const MAX_STREAMS: u32 = 16;
 /// Longest time one datagram may take to arrive once its stream is open.
 const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Longest time a dial waits for the QUIC handshake.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Longest time from a connection's admission to the peer's verified proof.
+pub const PEER_AUTH_TIMEOUT: Duration = peer_auth::TIMEOUT;
+
+/// Longest time a dial takes before the connection is used or closed:
+/// [`CONNECT_TIMEOUT`] and [`PEER_AUTH_TIMEOUT`]. A caller that bounds
+/// [`Transport::send`] allows at least this much and the time to write.
+pub const ADMISSION_TIMEOUT: Duration = CONNECT_TIMEOUT.saturating_add(PEER_AUTH_TIMEOUT);
+
 /// Transport failure.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -250,19 +261,22 @@ impl Shared {
         }
     }
 
+    /// Whether a pin names `key` for `remote`.
+    fn pinned(&self, remote: &EndpointId, key: &PublicKey) -> bool {
+        self.pins
+            .lock()
+            .expect("lock")
+            .get(remote)
+            .is_some_and(|keys| keys.contains(key))
+    }
+
     /// The result of peer authentication for `verdict` on a connection
     /// with `remote`.
     fn judge(&self, remote: &EndpointId, verdict: &Verdict) -> Option<PeerAuth> {
         Some(match verdict {
             Verdict::Pending => return None,
             Verdict::Verified(key) => {
-                let pinned = self
-                    .pins
-                    .lock()
-                    .expect("lock")
-                    .get(remote)
-                    .is_some_and(|keys| keys.contains(key));
-                if pinned {
+                if self.pinned(remote, key) {
                     PeerAuth::Authenticated(key.clone())
                 } else {
                     PeerAuth::Unpinned(key.clone())
@@ -311,7 +325,17 @@ impl Shared {
                         peer_auth::dial(&connection, streams, local, &secret, &shared.registry)
                             .await
                     }
-                    None => peer_auth::accept(&connection, local, &secret, &shared.registry).await,
+                    None => {
+                        // In required mode only a dialer whose verified key
+                        // a pin names receives this endpoint's proof.
+                        let remote = connection.remote_id();
+                        let answers = |key: Option<&PublicKey>| {
+                            !shared.require_peer_auth
+                                || key.is_some_and(|key| shared.pinned(&remote, key))
+                        };
+                        peer_auth::accept(&connection, local, &secret, &shared.registry, answers)
+                            .await
+                    }
                 }
             };
             let verdict = match tokio::time::timeout(peer_auth::TIMEOUT, exchange).await {
@@ -376,10 +400,14 @@ impl Shared {
             // The dialer opens the peer authentication stream before
             // anything else can open a bidirectional stream.
             let opened = if outbound {
-                match connection.open_bi().await {
-                    Ok(streams) => Some(streams),
-                    Err(error) => {
+                match tokio::time::timeout(PEER_AUTH_TIMEOUT, connection.open_bi()).await {
+                    Ok(Ok(streams)) => Some(streams),
+                    Ok(Err(error)) => {
                         let reason = format!("stream failed: {error}");
+                        return Err(abandon(Error::PeerAuthFailed(reason)));
+                    }
+                    Err(_) => {
+                        let reason = "no stream within 10 s".to_owned();
                         return Err(abandon(Error::PeerAuthFailed(reason)));
                     }
                 }
@@ -483,21 +511,33 @@ impl Shared {
         if let Some(connection) = self.connections.lock().expect("lock").get(&remote) {
             return Ok(connection.clone());
         }
-        let connected = match self.connect(addr).await {
-            Ok(connection) => self
-                .adopt(connection.clone(), true)
-                .await
-                .map(|()| connection),
-            Err(error) => Err(error),
-        };
+        // Admission runs in its own task: a caller that stops waiting
+        // leaves it to end, so the connection is either served or released
+        // and closed.
+        let shared = Arc::clone(self);
+        let admission = tokio::spawn(async move {
+            let connection = shared.connect(addr).await?;
+            shared.adopt(connection.clone(), true).await?;
+            Ok(connection)
+        });
+        let connected = admission
+            .await
+            .unwrap_or_else(|error| Err(Error::Connect(error.to_string())));
         if let Err(error) = &connected {
             self.failed(remote, error);
         }
         connected
     }
 
-    /// Opens a QUIC connection offering `airc/2` and `airc/1`.
+    /// Opens a QUIC connection offering `airc/2` and `airc/1`, within
+    /// [`CONNECT_TIMEOUT`].
     async fn connect(&self, addr: EndpointAddr) -> Result<Connection, Error> {
+        tokio::time::timeout(CONNECT_TIMEOUT, self.handshake(addr))
+            .await
+            .map_err(|_| Error::Connect("no handshake within 10 s".to_owned()))?
+    }
+
+    async fn handshake(&self, addr: EndpointAddr) -> Result<Connection, Error> {
         let failed = |error: &dyn std::fmt::Display| Error::Connect(error.to_string());
         if self.v1_only {
             return self

@@ -9,6 +9,20 @@ use airc_proto::{AclOp, Body, ChannelId, Envelope, Error, MsgId, Result};
 
 use super::{Channel, is_acl};
 
+/// What a migration check is for. Proposing, approving, and voting hold
+/// the strictest rules; applying a certified cutover accepts what changed
+/// after the votes were cast, so that every replica reaches the cutover.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum MigrationStage {
+    /// Proposing, approving a first policy, or voting: an owner's active
+    /// keys only, and no fork at or below a head of the cut.
+    Voting,
+    /// Applying a certified cutover: any key an owner's verified history
+    /// held, and a fork at or below a head when the held branch is the
+    /// certified one.
+    Applying,
+}
+
 /// A seat of the source channel at a cut, as the roster check reads it.
 pub(crate) struct SourceSeat {
     /// The key accountable for the seat: its owner, or a direct party.
@@ -170,11 +184,15 @@ impl Channel {
 
     /// Checks the author prefixes, their causal and epoch dependencies, and
     /// a group cut's ACL frontier. Relies on this replica's trusted entries,
-    /// including headers of entries whose ciphertext it pruned.
+    /// including headers of entries whose ciphertext it pruned. A vote
+    /// refuses an author whose log forks at or below its head; applying
+    /// accepts it when the held branch is the certified one, which the walk
+    /// from the head ID along `prev` checks.
     pub(crate) fn verify_migration_cut(
         &self,
         history: &MigrationHistory,
         frontier: &[MsgId],
+        stage: MigrationStage,
     ) -> Result<()> {
         let heads = history.heads();
         let group = self.direct.is_none();
@@ -182,9 +200,10 @@ impl Channel {
         let mut ops = BTreeSet::new();
         let mut acl_parents = BTreeSet::new();
         for head in heads {
-            if self
-                .fork(&head.author)
-                .is_some_and(|fork| fork.seq <= head.seq)
+            if stage == MigrationStage::Voting
+                && self
+                    .fork(&head.author)
+                    .is_some_and(|fork| fork.seq <= head.seq)
             {
                 return Err(Error::Invalid("migration history includes a forked log"));
             }

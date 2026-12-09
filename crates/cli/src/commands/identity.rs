@@ -157,16 +157,19 @@ pub(super) fn execute(
             keyring,
         } => {
             let current = input.unlock(paths)?;
-            if keyring {
-                Keys::protect_with_stored_passphrase(paths, current.as_ref())?;
+            let removed = if keyring {
+                Keys::protect_with_stored_passphrase(paths, current.as_ref())?
             } else {
                 let new = input.choose(new_passphrase_file.as_ref())?;
-                Keys::protect(paths, current.as_ref(), Some(&new))?;
-            }
+                Keys::protect(paths, current.as_ref(), Some(&new))?
+            };
             Ok(Output {
                 plain: None,
-                value: json!({ "protected": true }),
-                text: "The secret keys are encrypted under the passphrase".to_owned(),
+                value: json!({ "protected": true, "removed_backups": removed }),
+                text: with_removed_backups(
+                    "The secret keys are encrypted under the passphrase",
+                    &removed,
+                ),
             })
         }
         IdentityCommand::RotationProof { channel, former } => {
@@ -180,11 +183,14 @@ pub(super) fn execute(
         }
         IdentityCommand::Store => {
             let current = input.unlock(paths)?;
-            Keys::move_to_credential_store(paths, current.as_ref())?;
+            let removed = Keys::move_to_credential_store(paths, current.as_ref())?;
             Ok(Output {
                 plain: None,
-                value: json!({ "key_storage": "credential_store" }),
-                text: "Stored the private keys in the system credential store".to_owned(),
+                value: json!({ "key_storage": "credential_store", "removed_backups": removed }),
+                text: with_removed_backups(
+                    "Stored the private keys in the system credential store",
+                    &removed,
+                ),
             })
         }
         IdentityCommand::Unprotect => {
@@ -197,6 +203,19 @@ pub(super) fn execute(
             })
         }
     }
+}
+
+/// `text`, then a line for each upgrade backup removed because it held the
+/// secret keys in clear.
+fn with_removed_backups(text: &str, removed: &[std::path::PathBuf]) -> String {
+    let mut text = text.to_owned();
+    for path in removed {
+        text.push_str(&format!(
+            "\nRemoved {}: an upgrade backup that held the secret keys in clear",
+            path.display()
+        ));
+    }
+    text
 }
 
 fn terms_end(expires_days: Option<u64>, now: u64) -> Option<u64> {

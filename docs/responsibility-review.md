@@ -291,7 +291,7 @@ The driver is written twice:
 | Shutdown | Append, checkpoint, `compact_or_warn` | `flush`, `transport.close().await` |
 
 Shared helpers are copied: `now()` (mailbox `:100`, server `:232`), the
-5 s online wait, the 10 s send timeout.
+5 s online wait, the send timeout (30 s since peer authentication).
 
 Library review D3 moved compaction to a thread owned by `Journal`, with the
 `Log` behind its own `Arc<Mutex>`; `compact` and `compact_or_warn` wait

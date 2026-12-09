@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Node,
     contacts::{Contacts, SavedContacts},
-    migration::{BootstrapLocks, Migrations, SavedMigrations},
+    migration::{BootstrapEvidence, BootstrapLocks, Migrations, SavedMigrations},
     revisions::PendingNotice,
     subchannels::ChannelSubscriptions,
     succession::CutoverEvidence,
@@ -31,7 +31,10 @@ const VERSION_WITH_CUTOVERS: u8 = 8;
 const VERSION_WITHOUT_ANCESTRY: u8 = 9;
 /// Version 10 adds the moderation notices that wait for their direct
 /// channel. Version 9 reads as if none waits.
-const VERSION: u8 = 10;
+const VERSION_WITH_NOTICES: u8 = 10;
+/// Version 11 adds the bootstrap each migration pin was verified from.
+/// Earlier versions read as if no pin kept one.
+const VERSION: u8 = 11;
 
 /// Saved replica state of a node, from [`Node::checkpoint`] or
 /// [`Node::checkpoint_changes`].
@@ -93,11 +96,12 @@ struct Decoded {
     bootstraps: BootstrapLocks,
     cutovers: Vec<CutoverEvidence>,
     notices: Vec<PendingNotice>,
+    evidence: BootstrapEvidence,
 }
 
 fn decode_checkpoint_state(state: &[u8]) -> crate::Result<Decoded> {
     match state.first().copied() {
-        Some(VERSION_WITHOUT_ANCESTRY | VERSION) => decode_state(state),
+        Some(VERSION_WITHOUT_ANCESTRY | VERSION_WITH_NOTICES | VERSION) => decode_state(state),
         _ => inline_ancestry(|| decode_state(state)),
     }
 }
@@ -110,6 +114,7 @@ fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
         bootstraps,
         cutovers,
         notices: Vec::new(),
+        evidence: BootstrapEvidence::new(),
     };
     match state.first().copied() {
         Some(VERSION_WITH_ROWS) => Ok(decoded(
@@ -153,11 +158,20 @@ fn decode_state(state: &[u8]) -> crate::Result<Decoded> {
             let (snapshot, owners, migrations, bootstraps, cutovers) = decode_strict(state)?;
             Ok(decoded(snapshot, owners, migrations, bootstraps, cutovers))
         }
-        Some(VERSION) => {
+        Some(VERSION_WITH_NOTICES) => {
             let (snapshot, owners, migrations, bootstraps, cutovers, notices) =
                 decode_strict(state)?;
             Ok(Decoded {
                 notices,
+                ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
+            })
+        }
+        Some(VERSION) => {
+            let (snapshot, owners, migrations, bootstraps, cutovers, notices, evidence) =
+                decode_strict(state)?;
+            Ok(Decoded {
+                notices,
+                evidence,
                 ..decoded(snapshot, owners, migrations, bootstraps, cutovers)
             })
         }
@@ -215,6 +229,12 @@ impl Node {
         self.encode_checkpoint(true, VERSION_WITH_OWNERS)
     }
 
+    /// Encodes the version 10 layout for a journal upgrade fixture.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn checkpoint_version_10(&self) -> crate::Result<Checkpoint> {
+        self.encode_checkpoint(true, VERSION_WITH_NOTICES)
+    }
+
     /// Encodes the version 9 layout for a journal upgrade fixture.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn checkpoint_version_9(&self) -> crate::Result<Checkpoint> {
@@ -257,6 +277,12 @@ impl Node {
             )
             .into());
         }
+        if version < VERSION && !self.migrations.evidence_snapshot().is_empty() {
+            return Err(airc_proto::Error::Invalid(
+                "earlier checkpoint versions cannot store bootstrap evidence",
+            )
+            .into());
+        }
         let snapshot = State {
             version,
             mailbox: self.mailbox,
@@ -283,6 +309,14 @@ impl Node {
                 self.migrations.bootstrap_snapshot(),
                 self.cutovers.snapshot(),
             )),
+            VERSION_WITH_NOTICES => encode(&(
+                snapshot,
+                owners,
+                self.migrations.snapshot(),
+                self.migrations.bootstrap_snapshot(),
+                self.cutovers.snapshot(),
+                &self.notices,
+            )),
             _ => encode(&(
                 snapshot,
                 owners,
@@ -290,6 +324,7 @@ impl Node {
                 self.migrations.bootstrap_snapshot(),
                 self.cutovers.snapshot(),
                 &self.notices,
+                self.migrations.evidence_snapshot(),
             )),
         };
         let state = if version >= VERSION_WITHOUT_ANCESTRY {
@@ -338,6 +373,7 @@ impl Node {
             owners,
             migrations,
             bootstraps,
+            evidence,
             ..
         } = decode_checkpoint_state(state)?;
         self.require_migration_authority()?;
@@ -348,7 +384,7 @@ impl Node {
             .into());
         }
         let contacts = Contacts::restore(owners, &self.registry)?;
-        let migrations = Migrations::from_saved(migrations, bootstraps, &self.registry)?;
+        let migrations = Migrations::from_saved(migrations, bootstraps, evidence, &self.registry)?;
         self.contacts = contacts;
         self.migrations = migrations;
         self.refresh_contact_bindings();
@@ -380,12 +416,13 @@ impl Node {
             bootstraps,
             cutovers,
             notices,
+            evidence,
         } = decode_checkpoint_state(&checkpoint.state)?;
         if snapshot.mailbox != self.mailbox {
             return Err(incompatible().into());
         }
         let contacts = Contacts::restore(owners, &self.registry)?;
-        let migrations = Migrations::from_saved(migrations, bootstraps, &self.registry)?;
+        let migrations = Migrations::from_saved(migrations, bootstraps, evidence, &self.registry)?;
         if self.mailbox && (!migrations.is_empty() || !cutovers.is_empty()) {
             return Err(incompatible().into());
         }

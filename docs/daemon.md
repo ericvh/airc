@@ -22,7 +22,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 |---|---|
 | `keys.json` | Format version 3. The identity, KEM, and peer authentication public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, endpoint, and peer authentication keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
-| `journal.db` | SQLite database (`airc-store`, format version 27 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies, migration vote locks, bootstrap approval locks, applied cutovers, and moderation notices that wait for their direct channel. SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
+| `journal.db` | SQLite database (`airc-store`, format version 28 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies with the bootstrap evidence they were pinned from, migration vote locks, bootstrap approval locks, applied cutovers, and moderation notices that wait for their direct channel. SQLite's `secure_delete` is on: deleted content is overwritten. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
 | `state.json` | Format version 5. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
@@ -56,7 +56,11 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   detachable, and records moderation notices that wait for their direct
   channel, which replica checkpoint version 10 keeps. Its upgrade changes
   no stored entry and rewrites no body; a version 9 checkpoint restores
-  with no waiting notice. Checks of owner evidence on a stopped daemon's state directory, such as
+  with no waiting notice. Journal 28 records a migration pin made from
+  bootstrap evidence together with that evidence, which replica checkpoint
+  version 11 keeps. Its upgrade changes no stored record; a version 10
+  checkpoint restores with no kept bootstrap, and a cutover applied before
+  is served with the bootstrap its own evidence carries. Checks of owner evidence on a stopped daemon's state directory, such as
   migration votes, can read owner history from journals 21
   through 23 before startup upgrades them.
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
@@ -65,7 +69,7 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 - Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–4 `state.json` to version 5. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v4`, respectively. Version 4 of `state.json` adds the peer history; peers saved by an earlier version have none until the daemon sees them connect. Version 5 adds peer authentication pins, of which earlier versions have none.
 - Version 3 of `keys.json` adds the peer authentication key. Its upgrade generates a fresh key and writes the file under the protection it had: in clear, sealed under the same passphrase and Argon2id cost, or as a new credential-store entry, after which the former entry is deleted on Unix. A file whose secrets are in clear is upgraded at startup; a sealed one needs the passphrase that `daemon run` reads, and a credential-store one the credential store. Reading public keys (`identity show`, `daemon check`) writes nothing. Earlier builds refuse version 3 and need `keys.json.v2`.
 - `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json` and `profile.json` have only had version 1. Version 2 of `daemon.yaml` adds `advertise_name`; startup upgrades version 1 without key changes and keeps the original bytes as `daemon.yaml.v1`. Earlier builds refuse version 2. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
-- Upgrade copies are private on Unix (mode 0600). `keys.json.v1` holds the original plaintext keys even if `keys.json` is protected later. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
+- Upgrade copies are private on Unix (mode 0600). `keys.json.v1`, and `keys.json.v2` of a file in clear, hold the secret keys in clear: `identity protect` (with or without `--keyring`) and `identity store` remove such a backup after the protected file is written, and report each path removed in `removed_backups` and in a line of text output. `identity unprotect` keeps them. A sealed `keys.json.v2` stays sealed under the passphrase it had. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
 - `airc daemon check` reads the public keys, saved state, sub-identity records, local profile, daemon settings, and journal version without upgrading the originals. A journal that needs an upgrade is copied to a private temporary directory. The copy is upgraded, read, and removed. The check needs no passphrase and can run while the daemon serves the directory. The JSON result has `journal_version` (null without a journal), `reads_version`, `upgrade`, and `backup` (the name of the journal copy the next start keeps, or null). `--plain` prints `upgrade` when the journal needs an upgrade and `ok` otherwise. Failures use `not_initialized`, `invalid_settings`, or `state_directory`.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
 - A second daemon cannot claim a state directory while the first holds `daemon.lock`. On Unix the socket also detects a running build from before that lock was introduced.
@@ -129,7 +133,8 @@ A route is the token alone, or a mapping of `addr` (the token) and an
 optional `peer_auth`, the endpoint's peer authentication key from
 `airc peer auth show` on it. `peer_auth` pins that key for the endpoint
 ([Peer authentication](#peer-authentication)). Version 1 of the file
-allows tokens only; version 2 reads them unchanged.
+allows tokens only, and a mapping in it is refused; version 2 reads its
+tokens unchanged.
 A watching daemon pulls updates from that endpoint. To provide updates,
 configure the owner's daemon with the same pin and the watching endpoint
 under `share`. A sharing daemon must hold an operational signing key from
@@ -165,6 +170,7 @@ Invalid settings stop startup.
   The previous credential is retired once the new file is durable. Windows
   keeps the previous credential available for recovery after a storage
   rollback.
+- `identity protect` and `identity store` remove the upgrade backups that hold the secret keys in clear (`keys.json.v1`, and `keys.json.v2` of a file in clear) and list them in `removed_backups`; see [State directory](#state-directory).
 - The passphrase is read from `--passphrase-file FILE`, else from the file named by `$AIRC_PASSPHRASE_FILE`, else from the credential store, else from a prompt when stdin and stderr are terminals. It is never taken from an argument or from the value of an environment variable. `--no-input` disables the prompt.
 - The key is derived with Argon2id (64 MiB, 3 passes; the parameters are stored in the file) and the secrets are sealed with the suite AEAD. The public keys beside them are bound as associated data.
 - `daemon run`, `identity delegate`, `identity protect`, and `identity unprotect` need the passphrase. Everything else reads public keys or talks to the running daemon.
@@ -315,6 +321,9 @@ airc peer auth rotate                # replace this daemon's key
 - A pin names a key for an endpoint. Pins come from `airc peer pin`, from
   invitations this daemon used (the inviter's key, for the inviter's
   endpoint), and from `peer_auth` in [owner contacts](#owner-contacts).
+  An invitation adds a pin for an endpoint without one; `channel join`
+  refuses an invitation whose key differs from every pin of the inviter's
+  endpoint (`peer_pin_conflict`) and leaves the pins as they are.
   `peer pin` replaces an earlier pin of the endpoint stored in `state.json`;
   `peer unpin` removes it. Pins of `owner-contacts.yaml` change only with the
   file and a restart. Obtain a key through a route you already trust.
@@ -916,6 +925,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong; `peer auth rotate` gives `keys_locked` when the daemon holds no passphrase for sealed keys | No |
 | `keyring` | The system credential store refused or failed a request | No |
 | `invitation_expired` | The invitation's lifetime is over | No |
+| `peer_pin_conflict` | The invitation names a peer authentication key that no pin of the inviter's endpoint names, and the endpoint has a pin. `peer pin` changes the pin | No |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
 | `not_synced` | The channel has not arrived far enough to write to | Yes |
 | `no_key` | No key fits the current membership yet. An operator or admin can create one. For `channel direct` and a first direct message without a contact token, the other identity's group KEM key needs confirmation | Yes |

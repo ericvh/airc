@@ -153,6 +153,21 @@ impl MigrationBootstrap {
         approvers: &BTreeMap<&PublicKey, &PublicKey>,
         registry: &Registry,
     ) -> Result<MigrationPolicyId> {
+        let candidates = approvers
+            .iter()
+            .map(|(anchor, signer)| (*anchor, vec![*signer]))
+            .collect();
+        self.verify_any(&candidates, registry)
+    }
+
+    /// As [`MigrationBootstrap::verify`], with each anchor's approval signed
+    /// by any one of its candidate keys: a replica applying a certified
+    /// cutover accepts every key its owner's verified history held.
+    pub fn verify_any(
+        &self,
+        approvers: &BTreeMap<&PublicKey, Vec<&PublicKey>>,
+        registry: &Registry,
+    ) -> Result<MigrationPolicyId> {
         self.check_shape()?;
         self.check_size()?;
         if approvers.is_empty() || (self.policy.source().is_direct() && approvers.len() != 2) {
@@ -172,11 +187,19 @@ impl MigrationBootstrap {
         }
         let source = self.policy.source();
         let policy = self.policy.id(registry)?;
-        for (approval, signer) in self.approvals.iter().zip(approvers.values().copied()) {
+        for (approval, signers) in self.approvals.iter().zip(approvers.values()) {
             let input = approval_input(source, &policy, &approval.anchor)?;
-            registry
-                .get(signer.suite)?
-                .verify(signer, &input, &approval.signature)?;
+            let mut outcome = Err(Error::Invalid("migration approval has no candidate signer"));
+            for signer in signers {
+                outcome = registry
+                    .get(signer.suite)
+                    .and_then(|suite| suite.verify(signer, &input, &approval.signature))
+                    .map_err(Error::from);
+                if outcome.is_ok() {
+                    break;
+                }
+            }
+            outcome?;
         }
         Ok(policy)
     }

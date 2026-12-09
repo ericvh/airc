@@ -129,9 +129,8 @@ impl Node {
                     return;
                 }
                 let page = self
-                    .cutovers
-                    .evidence(&source, &cutover)
-                    .and_then(|evidence| encode(evidence).ok())
+                    .served_evidence(&source, &cutover)
+                    .and_then(|evidence| encode(&evidence).ok())
                     .and_then(|bytes| page(&bytes, offset))
                     .unwrap_or((0, Vec::new()));
                 self.emit_migration(
