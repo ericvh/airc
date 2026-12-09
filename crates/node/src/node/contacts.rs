@@ -376,6 +376,29 @@ impl Node {
         self.pin_owner(pin.clone(), records)
     }
 
+    /// The owners this node pins.
+    pub fn pinned_owners(&self) -> impl Iterator<Item = &OwnerId> {
+        self.contacts.paths.keys()
+    }
+
+    /// The verified paths retained for `owner`, each with its encoded
+    /// records, enrollment first.
+    pub fn owner_paths(&self, owner: &OwnerId) -> Vec<(&VerifiedOwnerHistory, &[Vec<u8>])> {
+        self.contacts
+            .paths
+            .get(owner)
+            .into_iter()
+            .flat_map(|paths| paths.values())
+            .map(|path| (&path.history, path.records.as_slice()))
+            .collect()
+    }
+
+    /// Whether the pinned histories allow `key` to sign new delegations,
+    /// bindings, and votes: false for a retired or disputed key.
+    pub fn is_current_signer(&self, key: &PublicKey) -> bool {
+        self.contacts.accepts_signing_key(key)
+    }
+
     /// Resolves this contact against its retained, verified evidence.
     pub fn owner_contact(&self, owner: &OwnerId) -> OwnerResolution<'_> {
         let Some(paths) = self.contacts.paths.get(owner) else {

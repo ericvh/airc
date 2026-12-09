@@ -28,6 +28,7 @@ links a successor channel and preserves old ciphertext when the suite changes.
 |---|---|---|---|---|
 | `0x0001` | Ed25519 (strict verification) | X25519, ephemeral-static | ChaCha20-Poly1305 | BLAKE3 |
 | `0x0002` | ML-DSA-65 | ML-KEM-768 | ChaCha20-Poly1305 | BLAKE3 |
+| `0x0003` | Composite ML-DSA-65 and ECDSA P-384 (RFC 10073) | X-Wing (CFRG draft -04) | ChaCha20-Poly1305 | BLAKE3 |
 | `0xFFFF` | Test only, forgeable | Test only | ChaCha20-Poly1305 | BLAKE3 XOF, 48 bytes |
 
 Suite `0x0001` KEM: the shared secret is the BLAKE3 key derivation of the DH output, the ephemeral public key, and the recipient public key. Non-contributory DH outputs are rejected.
@@ -51,25 +52,73 @@ with `airc init --suite post-quantum` create channels using this suite.
 
 Key generation and encapsulation take an `Entropy` argument. `OsEntropy` is the production source. `SeededEntropy` is a deterministic stream for tests and simulation, compiled only with the `test-utils` feature.
 
+### Hybrid suite
+
+Suite `0x0003` pairs the RFC 10073 `id-MLDSA65-ECDSA-P384-SHA512`
+composite signature with X-Wing recipient encapsulation, and shares
+ChaCha20-Poly1305 and BLAKE3 with the other suites. The default registry
+serves it. Identities created with `airc init --suite hybrid` create
+channels using this suite. Existing channels keep their suite; moving one
+to `0x0003` takes a certified successor.
+[Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md) · [Certified cutover](identity-recovery.md#certified-channel-cutover) · [Suite](../crates/crypto/src/suites/hybrid.rs)
+
+- The composite signs AiRC's domain-framed signing input with an empty
+  RFC application context: the message is the RFC prefix, the algorithm
+  label, a zero byte, and the SHA-512 digest of the input. ML-DSA-65 signs
+  it with the algorithm label as its context. Verification requires both
+  component signatures.
+- The ECDSA component signs with low S: a signature whose S exceeds half
+  the group order is replaced by its negation before DER encoding, so each
+  signature from this signer has one encoding. Verification accepts either
+  S, as RFC 10073 does, and its Appendix E signature, with high or low S,
+  verifies. The DER encoding must be canonical.
+- X-Wing decapsulation refuses a ciphertext whose X25519 share gives a
+  non-contributory (all-zero) result, such as a low-order point, with a
+  decryption failure. RFC 7748 permits this check; the CFRG chose one
+  behaviour for the X-Wing standard. Ciphertexts from a correct encapsulator
+  never give that result.
+- The daemon stores an 80-byte signing secret (a 32-byte ML-DSA seed and a
+  48-byte P-384 scalar) and a 32-byte X-Wing decapsulation seed.
+  Encapsulation draws 64 bytes from the configured entropy source.
+
+| Object | Bytes |
+|---|---|
+| Signing key (ML-DSA-65 key, uncompressed P-384 point) | 2,049 |
+| Signature (ML-DSA-65 signature, DER ECDSA) | 3,309 + at most 102 when signed with low S; at most 104 accepted |
+| KEM key | 1,216 |
+| KEM ciphertext | 1,120 |
+| Signed fresh epoch update for 256 recipients, as a sync datagram | 840,373, within the 960 KiB envelope limit |
+
+The suite matches all ten CFRG -04 Appendix B.2 X-Wing vectors and a CIRCL
+1.6.3 fixture, and verifies the RFC 10073 Appendix E signature.
+[Interoperability fixtures](../crates/crypto/tests/fixtures/hybrid/README.md) · [Suite tests](../crates/crypto/tests/hybrid.rs) · [Protocol tests](../crates/proto/tests/hybrid.rs)
+
 ## Transport keys
 
 Iroh uses Ed25519 endpoint IDs and TLS 1.3 for peer QUIC. Its AWS-LC
 provider prefers `X25519MLKEM768` and can negotiate a classical group with
 older peers. `--require-hybrid` permits AiRC traffic only on connections
 that negotiated `X25519MLKEM768`, including peer connections carried by a
-relay. `airc peer list --json` reports the selected group as `key_exchange`
-when it is available. The application suite governs message authorship,
-membership, and channel encryption. The proposed peer authentication step
-adds composite signatures bound to each connection. [Peer authentication](adr/0031-hybrid-post-quantum-cryptography.md#peer-connection-authentication) · [Transport setup](../crates/net/src/iroh/tls.rs) · [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
+relay. `airc peer list --json` reports the selected key exchange group as
+`key_exchange` when it is available. The application suite governs message
+authorship, membership, and channel encryption.
+[Transport setup](../crates/net/src/iroh/tls.rs) · [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
 
-## Planned hybrid channel suite
+### Peer authentication
 
-The proposed new channel suite pairs X-Wing recipient encapsulation with
-the RFC 10073 composite ML-DSA-65 and ECDSA P-384 signature. The `hybrid-preview`
-feature exposes the pairing under a private test ID, `0xFF01`, for
-explicitly registered test replicas. The default registry continues to
-serve suites `0x0001` and `0x0002`. The production cutover will require a
-certified successor and keep the original suite for historical entries. [Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md) · [Certified cutover](identity-recovery.md#certified-channel-cutover)
+Peer authentication adds a composite signature to each peer connection.
+Each daemon holds a peer authentication key: a signing key of suite
+`0x0003`, separate from its identity and endpoint keys, stored in
+`keys.json`. On `airc/2` each end signs the connection's TLS exporter, both
+endpoint keys, and its role in the connection under the signing domain
+`airc/peer-auth/v1`. A verified key is trusted for an endpoint only when a
+pin names it: a pairing in `owner-contacts.yaml`, an invitation the daemon
+used, or `airc peer pin`. A key is never accepted on the strength of the
+key it replaces. `peer list` reports the key exchange group and the peer
+authentication result (`authenticated`, `unpinned`, `absent`, `failed`)
+separately. `--require-peer-auth` uses a connection only once the peer is
+authenticated.
+[Wire format and admission](protocol.md#peer-authentication) · [Commands](daemon.md#peer-authentication) · [Exchange](../crates/net/src/iroh/peer_auth.rs)
 
 ## Read access
 

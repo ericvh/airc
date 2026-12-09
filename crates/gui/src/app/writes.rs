@@ -26,6 +26,8 @@ pub(super) enum PendingWrite {
     /// A peer address added; true when it retries a saved peer.
     DirectPeer(bool),
     Profile,
+    /// A pending entry written again in the successor.
+    Resend,
 }
 
 impl Chat {
@@ -95,6 +97,7 @@ impl Chat {
                 | PendingWrite::Watch
                 | PendingWrite::Unread
                 | PendingWrite::Later
+                | PendingWrite::Resend
         ) {
             match result {
                 Ok(_) => {
@@ -105,6 +108,9 @@ impl Chat {
                     }
                     if matches!(target, PendingWrite::Later) {
                         self.later_poll.invalidate();
+                    }
+                    if matches!(target, PendingWrite::Resend) {
+                        self.group_poll.invalidate();
                     }
                 }
                 Err(error) => self.app.note = Some((error_text(&error), true)),

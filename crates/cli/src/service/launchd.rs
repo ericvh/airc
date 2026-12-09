@@ -535,6 +535,7 @@ impl Service {
             "discover_lan": discover_lan,
             "dns_discovery": dns_discovery,
             "require_hybrid": options.transport.require_hybrid,
+            "require_peer_auth": options.require_peer_auth,
             "loopback": options.loopback,
         }))
     }
@@ -604,6 +605,7 @@ fn run_arguments(args: DaemonRunArgs) -> Vec<String> {
         discover_lan,
         dns_discovery,
         loopback,
+        require_peer_auth,
     } = args;
     let mut arguments = Vec::new();
     for url in relay {
@@ -613,6 +615,7 @@ fn run_arguments(args: DaemonRunArgs) -> Vec<String> {
         (no_relay, "--no-relay"),
         (relay_only, "--relay-only"),
         (require_hybrid, "--require-hybrid"),
+        (require_peer_auth, "--require-peer-auth"),
         (share_known_peers, "--share-known-peers"),
         (discover_lan, "--discover-lan"),
         (loopback, "--loopback"),
@@ -761,6 +764,7 @@ mod tests {
             discover_lan: false,
             dns_discovery: Some("zone.example".to_owned()),
             loopback: true,
+            require_peer_auth: true,
         };
         assert_eq!(
             run_arguments(args),
@@ -771,6 +775,7 @@ mod tests {
                 "https://b.example",
                 "--relay-only",
                 "--require-hybrid",
+                "--require-peer-auth",
                 "--share-known-peers",
                 "--loopback",
                 "--dns-discovery",

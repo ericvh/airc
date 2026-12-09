@@ -5,9 +5,50 @@
 /// `decapsulation_key(&KemSecretKey)` and `encapsulation_key(&KemPublicKey)`;
 /// `$seed` is the length of the decapsulation seed, `$randomness` a zeroed
 /// buffer for the encapsulation randomness, and `$ciphertext` the KEM's
-/// ciphertext type.
+/// ciphertext type. With `decapsulate: fallible`, the decapsulation key
+/// implements `TryDecapsulate` and a refused ciphertext is
+/// [`Error::Decrypt`](crate::Error::Decrypt).
 macro_rules! seeded_kem_methods {
     (seed: $seed:expr, randomness: $randomness:expr, ciphertext: $ciphertext:ty $(,)?) => {
+        seeded_kem::seeded_kem_methods!(@common $seed, $randomness);
+
+        fn decapsulate(
+            &self,
+            secret: &KemSecretKey,
+            ciphertext: &KemCiphertext,
+        ) -> Result<SymmetricKey> {
+            crate::suite::check_suite(Self::ID, ciphertext.suite)?;
+            let ciphertext = <$ciphertext>::try_from(ciphertext.bytes.as_slice())
+                .map_err(|_| crate::Error::Decrypt)?;
+            let shared = Zeroizing::new(Self::decapsulation_key(secret)?.decapsulate(&ciphertext));
+            Ok(SymmetricKey::new(Self::ID, shared.to_vec()))
+        }
+    };
+    (
+        seed: $seed:expr,
+        randomness: $randomness:expr,
+        ciphertext: $ciphertext:ty,
+        decapsulate: fallible $(,)?
+    ) => {
+        seeded_kem::seeded_kem_methods!(@common $seed, $randomness);
+
+        fn decapsulate(
+            &self,
+            secret: &KemSecretKey,
+            ciphertext: &KemCiphertext,
+        ) -> Result<SymmetricKey> {
+            crate::suite::check_suite(Self::ID, ciphertext.suite)?;
+            let ciphertext = <$ciphertext>::try_from(ciphertext.bytes.as_slice())
+                .map_err(|_| crate::Error::Decrypt)?;
+            let shared = Zeroizing::new(
+                Self::decapsulation_key(secret)?
+                    .try_decapsulate(&ciphertext)
+                    .map_err(|_| crate::Error::Decrypt)?,
+            );
+            Ok(SymmetricKey::new(Self::ID, shared.to_vec()))
+        }
+    };
+    (@common $seed:expr, $randomness:expr) => {
         fn kem_keygen(&self, entropy: &mut dyn Entropy) -> Result<(KemSecretKey, KemPublicKey)> {
             let mut seed = Zeroizing::new([0u8; $seed]);
             entropy.fill(&mut *seed)?;
@@ -46,17 +87,6 @@ macro_rules! seeded_kem_methods {
             ))
         }
 
-        fn decapsulate(
-            &self,
-            secret: &KemSecretKey,
-            ciphertext: &KemCiphertext,
-        ) -> Result<SymmetricKey> {
-            crate::suite::check_suite(Self::ID, ciphertext.suite)?;
-            let ciphertext = <$ciphertext>::try_from(ciphertext.bytes.as_slice())
-                .map_err(|_| crate::Error::Decrypt)?;
-            let shared = Zeroizing::new(Self::decapsulation_key(secret)?.decapsulate(&ciphertext));
-            Ok(SymmetricKey::new(Self::ID, shared.to_vec()))
-        }
     };
 }
 

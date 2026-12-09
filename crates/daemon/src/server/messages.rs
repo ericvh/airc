@@ -31,6 +31,30 @@ impl Shared {
                 reply_to.as_deref(),
                 idem.as_deref(),
             ),
+            Request::MessagePending { channel: token } => {
+                let id = channel(&token)?;
+                let items: Vec<_> = self
+                    .core()
+                    .node
+                    .pending_resends(&self.me, &id)
+                    .map_err(super::node_error)?
+                    .iter()
+                    .map(super::message_out)
+                    .collect();
+                Ok(json!({ "items": items }))
+            }
+            Request::MessageResend {
+                channel: token,
+                message: target,
+            } => {
+                let id = channel(&token)?;
+                let (successor, written) = self
+                    .core()
+                    .node
+                    .resend(&self.me, &id, &message(&target)?, now())
+                    .map_err(super::node_error)?;
+                Self::written(&written, &successor)
+            }
             request @ Request::MessageForward { .. } => self.message_forward(request),
             Request::MessageDm {
                 contact,

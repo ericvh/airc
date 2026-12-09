@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use airc_crypto::{OsEntropy, Registry};
+use airc_crypto::{OsEntropy, PublicKey, Registry};
 use airc_net::iroh::Transport;
 use airc_net::{PeerAddr, PeerId};
 use airc_node::{Node, OwnerResolution};
@@ -13,7 +13,12 @@ use serde::Deserialize;
 
 use crate::{settings, state, text};
 
-const VERSION: u32 = 1;
+/// Version 2 lets a route carry the peer authentication key of its
+/// endpoint.
+const VERSION: u32 = 2;
+/// The step from version 1, whose routes are address tokens: version 2
+/// reads them unchanged.
+const UPGRADES: &[settings::Upgrade] = &[|_| {}];
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_OWNERS: usize = 256;
 const MAX_ROUTES: usize = 1024;
@@ -34,16 +39,40 @@ struct OwnerTokens {
     #[serde(default)]
     records: Vec<String>,
     #[serde(default)]
-    watch: Vec<String>,
+    watch: Vec<RouteToken>,
     #[serde(default)]
-    share: Vec<String>,
+    share: Vec<RouteToken>,
+}
+
+/// A route: an address token alone, or with the endpoint's peer
+/// authentication key, which pins that key for the endpoint.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RouteToken {
+    Addr(String),
+    Paired(PairedRoute),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PairedRoute {
+    addr: String,
+    #[serde(default)]
+    peer_auth: Option<String>,
+}
+
+/// An endpoint of a pairing, with the peer authentication key pinned for
+/// it.
+struct Route {
+    addr: PeerAddr,
+    peer_auth: Option<PublicKey>,
 }
 
 struct Owner {
     id: OwnerId,
     records: Vec<OwnerRecord>,
-    watch: Vec<PeerAddr>,
-    share: Vec<PeerAddr>,
+    watch: Vec<Route>,
+    share: Vec<Route>,
 }
 
 /// Checks the owner-contact file's structure and any supplied signed paths.
@@ -78,7 +107,7 @@ pub(crate) struct Pairings {
 impl Pairings {
     pub(crate) fn load(paths: &state::Paths) -> Result<Self, state::Error> {
         let path = paths.dir.join("owner-contacts.yaml");
-        let config: Config = settings::inspect_bounded(&path, VERSION, MAX_FILE_BYTES)?;
+        let config: Config = settings::inspect_bounded(&path, VERSION, UPGRADES, MAX_FILE_BYTES)?;
         if config.owners.len() > MAX_OWNERS {
             return Err(refused(
                 &path,
@@ -98,15 +127,27 @@ impl Pairings {
                     .checked_sub(count)
                     .ok_or_else(|| refused(&path, format!("more than {MAX_ROUTES} routes")))?;
                 let records = path_records(&owner.records).map_err(|reason| invalid(&reason))?;
-                let addresses = |tokens: Vec<String>| -> Result<Vec<PeerAddr>, state::Error> {
+                let addresses = |tokens: Vec<RouteToken>| -> Result<Vec<Route>, state::Error> {
                     tokens
                         .into_iter()
                         .map(|token| {
+                            let (token, peer_auth) = match token {
+                                RouteToken::Addr(addr) => (addr, None),
+                                RouteToken::Paired(PairedRoute { addr, peer_auth }) => {
+                                    (addr, peer_auth)
+                                }
+                            };
                             let addr = text::parse_peer_addr(&token)
                                 .ok_or_else(|| invalid("invalid peer address token"))?;
                             addr.validate()
                                 .map_err(|error| invalid(&error.to_string()))?;
-                            Ok(addr)
+                            let peer_auth = peer_auth
+                                .map(|key| {
+                                    text::parse_peer_auth_key(&key)
+                                        .ok_or_else(|| invalid("invalid peer authentication key"))
+                                })
+                                .transpose()?;
+                            Ok(Route { addr, peer_auth })
                         })
                         .collect::<Result<Vec<_>, _>>()
                 };
@@ -129,6 +170,15 @@ impl Pairings {
             }
         }
         Ok(())
+    }
+
+    /// The peer authentication keys that pairings pin, by endpoint.
+    pub(crate) fn peer_auth_pins(&self) -> Vec<(PeerId, PublicKey)> {
+        self.owners
+            .iter()
+            .flat_map(|owner| owner.watch.iter().chain(&owner.share))
+            .filter_map(|route| Some((route.addr.peer.clone(), route.peer_auth.clone()?)))
+            .collect()
     }
 
     pub(crate) fn restore_pins(&self, node: &mut Node) -> Result<(), state::Error> {
@@ -154,8 +204,8 @@ impl Pairings {
             if matches!(node.owner_contact(&owner.id), OwnerResolution::Unknown) {
                 return Err(invalid("no pinned enrollment; supply signed records"));
             }
-            for (share, addresses) in [(false, &owner.watch), (true, &owner.share)] {
-                for addr in addresses {
+            for (share, endpoints) in [(false, &owner.watch), (true, &owner.share)] {
+                for Route { addr, .. } in endpoints {
                     if &addr.peer == node.peer_id() {
                         return Err(invalid("contact endpoint is this daemon"));
                     }
@@ -237,5 +287,82 @@ fn refused(path: &Path, reason: String) -> state::Error {
     state::Error::Settings {
         path: path.to_owned(),
         reason,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use airc_crypto::suites::Hybrid;
+    use airc_crypto::{Digest, Suite, SuiteId};
+    use airc_proto::owner::OwnerRecordId;
+
+    use super::*;
+
+    /// The Ed25519 base point: a valid endpoint key.
+    const ENDPOINT: &str = "5866666666666666666666666666666666666666666666666666666666666666";
+
+    fn fixture(version: u32, watch: serde_json::Value) -> (tempfile::TempDir, state::Paths) {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = state::Paths::at(temp.path());
+        let owner = OwnerId(OwnerRecordId(Digest::new(SuiteId(1), vec![1; 32])));
+        let config = serde_json::json!({
+            "version": version,
+            "owners": [{"id": text::owner(&owner), "watch": watch}],
+        });
+        std::fs::write(paths.dir.join("owner-contacts.yaml"), config.to_string()).unwrap();
+        (temp, paths)
+    }
+
+    fn addr() -> String {
+        text::peer_addr(&PeerAddr {
+            peer: PeerId(text::unhex(ENDPOINT).unwrap()),
+            relays: Vec::new(),
+            direct: vec!["127.0.0.1:4433".parse().unwrap()],
+        })
+    }
+
+    #[test]
+    fn version_1_routes_read_as_version_2_routes_without_pins() {
+        let (_temp, paths) = fixture(1, serde_json::json!([addr()]));
+        let before = std::fs::read(paths.dir.join("owner-contacts.yaml")).unwrap();
+        let pairings = Pairings::load(&paths).unwrap();
+        assert_eq!(pairings.owners[0].watch.len(), 1);
+        assert!(pairings.peer_auth_pins().is_empty());
+        // The file is the user's: it is read, not rewritten.
+        assert_eq!(
+            std::fs::read(paths.dir.join("owner-contacts.yaml")).unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn a_version_2_route_pins_its_peer_authentication_key() {
+        let (_, key) = Hybrid.sig_keygen(&mut OsEntropy).unwrap();
+        let watch = serde_json::json!([
+            addr(),
+            {"addr": addr(), "peer_auth": text::peer_auth_key(&key)},
+        ]);
+        let (_temp, paths) = fixture(2, watch);
+        let pairings = Pairings::load(&paths).unwrap();
+        assert_eq!(
+            pairings.peer_auth_pins(),
+            [(PeerId(text::unhex(ENDPOINT).unwrap()), key)]
+        );
+
+        for wrong in [
+            serde_json::json!([{"addr": addr(), "peer_auth": "0003:00"}]),
+            serde_json::json!([{"addr": addr(), "peer_auth": "x", "other": 1}]),
+        ] {
+            let (_temp, paths) = fixture(2, wrong);
+            assert!(matches!(
+                Pairings::load(&paths),
+                Err(state::Error::Settings { .. })
+            ));
+        }
+        let (_temp, paths) = fixture(3, serde_json::json!([]));
+        assert!(matches!(
+            Pairings::load(&paths),
+            Err(state::Error::NewerVersion { found: 3, .. })
+        ));
     }
 }

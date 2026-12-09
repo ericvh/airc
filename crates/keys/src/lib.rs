@@ -1,15 +1,15 @@
 //! The key file of an identity (`keys.json`): its encoding, and the
-//! lifecycle of the identity, KEM, and endpoint secret keys. The keys are
-//! stored in clear, sealed under a passphrase with Argon2id and the suite
-//! AEAD, or held in the system credential store.
+//! lifecycle of the identity, KEM, endpoint, and peer authentication secret
+//! keys. The keys are stored in clear, sealed under a passphrase with
+//! Argon2id and the suite AEAD, or held in the system credential store.
 
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use airc_crypto::suites::Classic;
+use airc_crypto::suites::{Classic, Hybrid};
 use airc_crypto::{
-    Entropy, KemPublicKey, KemSecretKey, OsEntropy, PublicKey, Registry, SecretKey, SuiteId,
+    Entropy, KemPublicKey, KemSecretKey, OsEntropy, PublicKey, Registry, SecretKey, Suite, SuiteId,
     SymmetricKey,
 };
 use secrecy::{ExposeSecret, SecretString};
@@ -46,12 +46,16 @@ fn credential_store(error: keyring::Error) -> Error {
     Error::CredentialStore(Box::new(error))
 }
 
-/// Version of `keys.json`.
-const KEY_FILE_VERSION: u32 = 2;
+/// Version of `keys.json`. Version 3 adds the peer authentication key.
+const KEY_FILE_VERSION: u32 = 3;
+/// The version before the peer authentication key.
+const V2: u32 = 2;
 const LEGACY_VERSION: u32 = 1;
 
-/// Associated data of the encrypted secrets.
-const KEY_FILE_CONTEXT: &[u8] = b"airc keys v2";
+/// Associated data of the encrypted secrets of version 3.
+const KEY_FILE_CONTEXT: &[u8] = b"airc keys v3";
+/// Associated data of the encrypted secrets of version 2.
+const V2_CONTEXT: &[u8] = b"airc keys v2";
 
 #[derive(Serialize, Deserialize)]
 struct KeyFile {
@@ -61,6 +65,10 @@ struct KeyFile {
     identity: String,
     /// KEM public key, hexadecimal.
     kem: String,
+    /// Peer authentication public key of suite `0x0003`, hexadecimal.
+    /// Absent before version 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peer_auth: Option<String>,
     /// The secrets, when they are not protected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     secrets: Option<Secrets>,
@@ -111,14 +119,16 @@ impl LegacyKeyFile<'_> {
         // be valid before we back up or replace anything.
         decode(self.endpoint)?;
         Ok(KeyFile {
-            version: KEY_FILE_VERSION,
+            version: V2,
             suite: self.suite,
             identity: hex(&suite.sig_public(&signing)?.bytes),
             kem: hex(&suite.kem_public(&kem)?.bytes),
+            peer_auth: None,
             secrets: Some(Secrets {
                 identity: self.identity.to_owned(),
                 kem: self.kem.to_owned(),
                 endpoint: self.endpoint.to_owned(),
+                peer_auth: None,
             }),
             sealed: None,
             credential: None,
@@ -129,13 +139,16 @@ impl LegacyKeyFile<'_> {
 
 struct KeyDocument {
     file: KeyFile,
-    /// Exact pre-upgrade bytes, kept only for a legacy file's backup.
-    original: Option<Zeroizing<Vec<u8>>>,
+    /// The version and exact bytes of a file of an earlier version, kept
+    /// for the backup its upgrade writes.
+    original: Option<(u32, Zeroizing<Vec<u8>>)>,
 }
 
 impl KeyDocument {
-    fn legacy_bytes(&self) -> Option<&[u8]> {
-        self.original.as_deref().map(Vec::as_slice)
+    fn legacy_bytes(&self) -> Option<(u32, &[u8])> {
+        self.original
+            .as_ref()
+            .map(|(version, bytes)| (*version, bytes.as_slice()))
     }
 }
 
@@ -145,6 +158,9 @@ struct Secrets {
     identity: String,
     kem: String,
     endpoint: String,
+    /// Peer authentication key of suite `0x0003`. Absent before version 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peer_auth: Option<String>,
 }
 
 /// [`Secrets`] as JSON, encrypted with the suite AEAD under a key derived
@@ -177,6 +193,9 @@ pub struct PublicKeys {
     pub protected: bool,
     /// Whether the secrets reside in the platform credential store.
     pub in_credential_store: bool,
+    /// Peer authentication key of suite `0x0003`; none in a file of
+    /// version 2 or earlier, which the next start of the daemon upgrades.
+    pub peer_auth: Option<PublicKey>,
 }
 
 /// The secret keys of one daemon.
@@ -187,6 +206,8 @@ pub struct Keys {
     pub kem: KemSecretKey,
     /// iroh endpoint key.
     pub endpoint: [u8; 32],
+    /// Peer authentication key: a signing key of suite `0x0003`.
+    pub peer_auth: SecretKey,
 }
 
 fn passphrase_key(
@@ -221,12 +242,21 @@ fn passphrase_key(
 
 /// Binds the encrypted secrets to the public keys beside them.
 fn key_file_aad(file: &KeyFile) -> Vec<u8> {
-    [
-        KEY_FILE_CONTEXT,
-        file.identity.as_bytes(),
-        file.kem.as_bytes(),
-    ]
-    .concat()
+    match &file.peer_auth {
+        Some(peer_auth) if file.version >= KEY_FILE_VERSION => [
+            KEY_FILE_CONTEXT,
+            file.identity.as_bytes(),
+            file.kem.as_bytes(),
+            peer_auth.as_bytes(),
+        ]
+        .concat(),
+        _ => [V2_CONTEXT, file.identity.as_bytes(), file.kem.as_bytes()].concat(),
+    }
+}
+
+/// A fresh peer authentication key.
+fn new_peer_auth() -> Result<SecretKey, Error> {
+    Ok(Hybrid.sig_keygen(&mut OsEntropy)?.0)
 }
 
 impl Keys {
@@ -246,7 +276,7 @@ impl Keys {
         create_state_dir(&paths.dir).map_err(io_at(&paths.dir))?;
         let _lock = key_update_lock(paths)?;
         let keys = Self::new_identity(paths, suite)?;
-        keys.write(paths, passphrase, false, KDF_COST, None)?;
+        keys.write(paths, passphrase, Some(false), KDF_COST, None)?;
         Ok(keys)
     }
 
@@ -274,6 +304,7 @@ impl Keys {
             identity,
             kem,
             endpoint,
+            peer_auth: new_peer_auth()?,
         })
     }
 
@@ -285,6 +316,7 @@ impl Keys {
             suite: suite.id().0,
             identity: hex(&suite.sig_public(&self.identity)?.bytes),
             kem: hex(&suite.kem_public(&self.kem)?.bytes),
+            peer_auth: Some(hex(&Hybrid.sig_public(&self.peer_auth)?.bytes)),
             secrets: None,
             sealed: None,
             credential: None,
@@ -294,6 +326,7 @@ impl Keys {
             identity: hex(self.identity.expose()),
             kem: hex(self.kem.expose()),
             endpoint: hex(&self.endpoint),
+            peer_auth: Some(hex(self.peer_auth.expose())),
         };
         Ok((file, secrets))
     }
@@ -303,9 +336,9 @@ impl Keys {
         &self,
         paths: &Paths,
         passphrase: Option<&SecretString>,
-        passphrase_in_store: bool,
+        passphrase_in_store: Option<bool>,
         cost: (u32, u32, u32),
-        original: Option<&[u8]>,
+        original: Option<(u32, &[u8])>,
     ) -> Result<(), Error> {
         let registry = Registry::default();
         let suite = registry.get(self.identity.suite)?;
@@ -314,7 +347,7 @@ impl Keys {
         match passphrase {
             None => file.secrets = Some(secrets),
             Some(passphrase) => {
-                file.passphrase_in_store = Some(passphrase_in_store);
+                file.passphrase_in_store = passphrase_in_store;
                 let mut salt = [0u8; 16];
                 OsEntropy.fill(&mut salt)?;
                 let mut nonce = vec![0u8; suite.aead_nonce_len()];
@@ -351,10 +384,10 @@ impl Keys {
                     serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.clone()))?;
                 return Ok(KeyDocument {
                     file: legacy.into_current(&path)?,
-                    original: Some(bytes),
+                    original: Some((LEGACY_VERSION, bytes)),
                 });
             }
-            Some(KEY_FILE_VERSION) => {}
+            Some(V2 | KEY_FILE_VERSION) => {}
             Some(found) if found > KEY_FILE_VERSION => {
                 return Err(Error::NewerVersion {
                     path,
@@ -376,31 +409,28 @@ impl Keys {
                 .credential
                 .as_ref()
                 .is_some_and(|value| !value.is_valid())
+            || (file.version == KEY_FILE_VERSION) != file.peer_auth.is_some()
         {
             return Err(Error::Malformed(path));
         }
-        Ok(KeyDocument {
-            file,
-            original: None,
-        })
+        let original = (file.version < KEY_FILE_VERSION).then_some((file.version, bytes));
+        Ok(KeyDocument { file, original })
     }
 
     fn read_file(paths: &Paths) -> Result<KeyFile, Error> {
         Self::read_document(paths).map(|document| document.file)
     }
 
-    /// Upgrades historical keys in place and keeps the original beside
-    /// them. Reading keys separately makes no changes to disk.
+    /// Upgrades a key file of an earlier version whose secrets are in
+    /// clear, and keeps the original beside it. Reading public keys makes
+    /// no changes to disk; [`Keys::load`] upgrades a file whose secrets
+    /// are sealed or in the credential store.
     pub fn upgrade(paths: &Paths) -> Result<(), Error> {
-        if Self::read_document(paths)?.original.is_none() {
+        let document = Self::read_document(paths)?;
+        if document.original.is_none() || document.file.secrets.is_none() {
             return Ok(());
         }
-        let _lock = key_update_lock(paths)?;
-        let document = Self::read_document(paths)?;
-        if let Some(original) = document.legacy_bytes() {
-            write_key_file(&paths.keys(), &document.file, Some(original))?;
-        }
-        Ok(())
+        Self::load(paths, None).map(drop)
     }
 
     /// Reads the public keys. Needs no passphrase.
@@ -408,18 +438,104 @@ impl Keys {
         let file = Self::read_file(paths)?;
         let malformed = || Error::Malformed(paths.keys());
         let suite = SuiteId(file.suite);
+        let peer_auth = file
+            .peer_auth
+            .as_deref()
+            .map(|key| unhex(key).map(|bytes| PublicKey::new(Hybrid::ID, bytes)))
+            .map(|key| key.ok_or_else(malformed))
+            .transpose()?;
         Ok(PublicKeys {
             identity: PublicKey::new(suite, unhex(&file.identity).ok_or_else(malformed)?),
             kem: KemPublicKey::new(suite, unhex(&file.kem).ok_or_else(malformed)?),
             protected: file.sealed.is_some(),
             in_credential_store: file.credential.is_some(),
+            peer_auth,
         })
     }
 
     /// Reads the secret keys. Protected keys need their passphrase.
+    ///
+    /// A file of an earlier version is upgraded first: a fresh peer
+    /// authentication key is generated and the file is written in the
+    /// current version under the same protection, keeping the original as
+    /// `keys.json.vN`.
     pub fn load(paths: &Paths, passphrase: Option<&SecretString>) -> Result<Self, Error> {
-        let file = Self::read_file(paths)?;
-        Self::load_from_file(paths, &file, passphrase, &SystemCredentials)
+        Self::load_with(paths, passphrase, &SystemCredentials)
+    }
+
+    fn load_with(
+        paths: &Paths,
+        passphrase: Option<&SecretString>,
+        credentials: &impl CredentialStore,
+    ) -> Result<Self, Error> {
+        let document = Self::read_document(paths)?;
+        if document.original.is_none() {
+            return Self::load_from_file(paths, &document.file, passphrase, credentials);
+        }
+        // Read again under the lock: another process may have upgraded.
+        let _lock = key_update_lock(paths)?;
+        let document = Self::read_document(paths)?;
+        let keys = Self::load_from_file(paths, &document.file, passphrase, credentials)?;
+        if document.original.is_some() {
+            keys.rewrite(paths, &document, passphrase, credentials)?;
+        }
+        Ok(keys)
+    }
+
+    /// Writes these keys in place of `document` under the same protection:
+    /// in clear, sealed under `passphrase` at the file's cost, or in the
+    /// credential store.
+    fn rewrite(
+        &self,
+        paths: &Paths,
+        document: &KeyDocument,
+        passphrase: Option<&SecretString>,
+        credentials: &impl CredentialStore,
+    ) -> Result<(), Error> {
+        let file = &document.file;
+        let original = document.legacy_bytes();
+        match (&file.sealed, &file.credential) {
+            (Some(sealed), _) => {
+                let passphrase = passphrase.ok_or_else(|| Error::Locked(paths.dir.clone()))?;
+                let cost = (sealed.memory_kib, sealed.iterations, sealed.parallelism);
+                self.write(
+                    paths,
+                    Some(passphrase),
+                    file.passphrase_in_store,
+                    cost,
+                    original,
+                )
+            }
+            (None, Some(reference)) => {
+                if self.write_credentials(paths, credentials, original)? {
+                    credentials.delete(reference);
+                }
+                Ok(())
+            }
+            (None, None) => self.write(paths, None, None, KDF_COST, original),
+        }
+    }
+
+    /// Replaces the peer authentication key with a fresh one and writes the
+    /// key file under the same protection. Returns the new keys.
+    pub fn rotate_peer_auth(
+        paths: &Paths,
+        passphrase: Option<&SecretString>,
+    ) -> Result<Self, Error> {
+        Self::rotate_peer_auth_with(paths, passphrase, &SystemCredentials)
+    }
+
+    fn rotate_peer_auth_with(
+        paths: &Paths,
+        passphrase: Option<&SecretString>,
+        credentials: &impl CredentialStore,
+    ) -> Result<Self, Error> {
+        let _lock = key_update_lock(paths)?;
+        let document = Self::read_document(paths)?;
+        let mut keys = Self::load_from_file(paths, &document.file, passphrase, credentials)?;
+        keys.peer_auth = new_peer_auth()?;
+        keys.rewrite(paths, &document, passphrase, credentials)?;
+        Ok(keys)
     }
 
     fn load_from_file(
@@ -456,13 +572,33 @@ impl Keys {
             (None, None, None) => return Err(malformed()),
         };
         let suite = SuiteId(file.suite);
+        // A file of version 2 or earlier has no peer authentication key;
+        // its upgrade writes the one generated here.
+        let peer_auth = match (&secrets.peer_auth, file.version) {
+            (Some(key), KEY_FILE_VERSION) => {
+                SecretKey::new(Hybrid::ID, unhex(key).ok_or_else(malformed)?)
+            }
+            (None, version) if version < KEY_FILE_VERSION => new_peer_auth()?,
+            _ => return Err(malformed()),
+        };
         let keys = Self {
             identity: SecretKey::new(suite, unhex(&secrets.identity).ok_or_else(malformed)?),
             kem: KemSecretKey::new(suite, unhex(&secrets.kem).ok_or_else(malformed)?),
             endpoint: unhex(&secrets.endpoint)
                 .and_then(|b| b.try_into().ok())
                 .ok_or_else(malformed)?,
+            peer_auth,
         };
+        let derived = Hybrid
+            .sig_public(&keys.peer_auth)
+            .map_err(|_| malformed())?;
+        if file
+            .peer_auth
+            .as_ref()
+            .is_some_and(|public| hex(&derived.bytes) != *public)
+        {
+            return Err(malformed());
+        }
         if file.credential.is_some() {
             let registry = Registry::default();
             let suite = registry.get(suite)?;
@@ -487,7 +623,7 @@ impl Keys {
         Self::load_from_file(paths, file, current, &SystemCredentials)?.write(
             paths,
             new,
-            false,
+            Some(false),
             KDF_COST,
             document.legacy_bytes(),
         )?;
@@ -533,7 +669,7 @@ impl Keys {
         keys.write(
             paths,
             Some(passphrase),
-            true,
+            Some(true),
             KDF_COST,
             document.legacy_bytes(),
         )?;
@@ -578,7 +714,7 @@ impl Keys {
         &self,
         paths: &Paths,
         credentials: &impl CredentialStore,
-        original: Option<&[u8]>,
+        original: Option<(u32, &[u8])>,
     ) -> Result<bool, Error> {
         let (mut file, secrets) = self.file_parts()?;
         let reference = CredentialRef::generate()?;
@@ -595,10 +731,16 @@ impl Keys {
     }
 }
 
-fn write_key_file(path: &Path, file: &KeyFile, original: Option<&[u8]>) -> Result<(), Error> {
+fn write_key_file(
+    path: &Path,
+    file: &KeyFile,
+    original: Option<(u32, &[u8])>,
+) -> Result<(), Error> {
     let json = Zeroizing::new(serde_json::to_vec_pretty(file).expect("keys serialize"));
     match original {
-        Some(bytes) => airc_state::upgrade::replace_upgraded(path, LEGACY_VERSION, bytes, &json),
+        Some((version, bytes)) => {
+            airc_state::upgrade::replace_upgraded(path, version, bytes, &json)
+        }
         None => replace(path, &json),
     }
 }
@@ -663,15 +805,14 @@ mod tests {
         write_legacy_keys(&paths);
         let backup = paths.dir.join("keys.json.v1");
         let public = Keys::public(&paths).unwrap();
-        let legacy = Keys::load(&paths, None).unwrap();
-        assert_eq!(legacy.identity.expose(), &[0x11; 32]);
-        assert_eq!(legacy.kem.expose(), &[0x22; 32]);
-        assert_eq!(legacy.endpoint, [0x33; 32]);
         let registry = Registry::default();
         let suite = registry.get(Classic::ID).unwrap();
-        assert_eq!(public.identity, suite.sig_public(&legacy.identity).unwrap());
-        assert_eq!(public.kem, suite.kem_public(&legacy.kem).unwrap());
+        let legacy_identity = SecretKey::new(Classic::ID, vec![0x11; 32]);
+        let legacy_kem = KemSecretKey::new(Classic::ID, vec![0x22; 32]);
+        assert_eq!(public.identity, suite.sig_public(&legacy_identity).unwrap());
+        assert_eq!(public.kem, suite.kem_public(&legacy_kem).unwrap());
         assert!(!public.protected && !public.in_credential_store);
+        assert_eq!(public.peer_auth, None);
         assert_eq!(fs::read(paths.keys()).unwrap(), LEGACY_KEYS);
         assert!(!paths.dir.join("keys.lock").exists());
         assert!(!backup.exists());
@@ -694,9 +835,13 @@ mod tests {
         assert_eq!(file.identity, hex(&public.identity.bytes));
         assert_eq!(file.kem, hex(&public.kem.bytes));
         let stored = Keys::load(&paths, None).unwrap();
-        assert_eq!(stored.identity.expose(), legacy.identity.expose());
-        assert_eq!(stored.kem.expose(), legacy.kem.expose());
-        assert_eq!(stored.endpoint, legacy.endpoint);
+        assert_eq!(stored.identity.expose(), &[0x11; 32]);
+        assert_eq!(stored.kem.expose(), &[0x22; 32]);
+        assert_eq!(stored.endpoint, [0x33; 32]);
+        assert_eq!(
+            Keys::public(&paths).unwrap().peer_auth,
+            Some(Hybrid.sig_public(&stored.peer_auth).unwrap())
+        );
         assert_eq!(fs::read(&backup).unwrap(), LEGACY_KEYS);
         #[cfg(unix)]
         {
@@ -731,18 +876,198 @@ mod tests {
             assert_eq!(fs::read(paths.keys()).unwrap(), source);
             assert!(!backup.exists());
         }
-        let future = br#"{"version": 3, "unknown": {"secret": "future format"}}"#;
+        let future = br#"{"version": 4, "unknown": {"secret": "future format"}}"#;
         fs::write(paths.keys(), future).unwrap();
         assert!(matches!(
             Keys::upgrade(&paths),
             Err(Error::NewerVersion {
-                found: 3,
+                found: 4,
                 supported: KEY_FILE_VERSION,
                 ..
             })
         ));
         assert_eq!(fs::read(paths.keys()).unwrap(), future);
         assert!(!backup.exists());
+    }
+
+    /// Credentials by entry name.
+    #[derive(Default)]
+    struct Entries(std::cell::RefCell<std::collections::BTreeMap<String, Zeroizing<Vec<u8>>>>);
+
+    impl CredentialStore for Entries {
+        fn get(&self, reference: &CredentialRef) -> keyring::Result<Vec<u8>> {
+            self.0
+                .borrow()
+                .get(reference.id())
+                .map(|bytes| bytes.to_vec())
+                .ok_or(keyring::Error::NoEntry)
+        }
+
+        fn put(&self, reference: &CredentialRef, bytes: &[u8]) -> keyring::Result<()> {
+            self.0
+                .borrow_mut()
+                .insert(reference.id().to_owned(), Zeroizing::new(bytes.to_vec()));
+            Ok(())
+        }
+
+        fn delete(&self, reference: &CredentialRef) {
+            self.0.borrow_mut().remove(reference.id());
+        }
+    }
+
+    /// Writes `keys` as version 2 wrote them, without the peer
+    /// authentication key, under the protection given.
+    fn write_v2(
+        paths: &Paths,
+        keys: &Keys,
+        passphrase: Option<&SecretString>,
+        credentials: Option<&Entries>,
+    ) -> Vec<u8> {
+        let (mut file, mut secrets) = keys.file_parts().unwrap();
+        file.version = V2;
+        file.peer_auth = None;
+        secrets.peer_auth = None;
+        let plain = Zeroizing::new(serde_json::to_vec(&secrets).unwrap());
+        match (passphrase, credentials) {
+            (Some(passphrase), _) => {
+                let mut sealed = SealedSecrets {
+                    salt: hex(&[1; 16]),
+                    memory_kib: 64,
+                    iterations: 1,
+                    parallelism: 1,
+                    nonce: hex(&[2; 12]),
+                    ciphertext: String::new(),
+                };
+                let key = passphrase_key(Classic::ID, passphrase, &sealed, &paths.keys()).unwrap();
+                sealed.ciphertext = hex(&Classic
+                    .seal(&key, &[2; 12], &key_file_aad(&file), &plain)
+                    .unwrap());
+                file.sealed = Some(sealed);
+                file.passphrase_in_store = Some(false);
+            }
+            (None, Some(credentials)) => {
+                let reference = CredentialRef::generate().unwrap();
+                credentials.put(&reference, &plain).unwrap();
+                file.credential = Some(reference);
+            }
+            (None, None) => file.secrets = Some(secrets),
+        }
+        let bytes = serde_json::to_vec_pretty(&file).unwrap();
+        create_state_dir(&paths.dir).unwrap();
+        fs::write(paths.keys(), &bytes).unwrap();
+        bytes
+    }
+
+    fn assert_upgraded(paths: &Paths, before: &Keys, after: &Keys, original: &[u8]) {
+        assert_eq!(after.identity.expose(), before.identity.expose());
+        assert_eq!(after.kem.expose(), before.kem.expose());
+        assert_eq!(after.endpoint, before.endpoint);
+        let file = Keys::read_file(paths).unwrap();
+        assert_eq!(file.version, KEY_FILE_VERSION);
+        assert_eq!(
+            Keys::public(paths).unwrap().peer_auth,
+            Some(Hybrid.sig_public(&after.peer_auth).unwrap())
+        );
+        assert_eq!(fs::read(paths.dir.join("keys.json.v2")).unwrap(), original);
+    }
+
+    #[test]
+    fn version_2_keys_in_clear_gain_a_peer_authentication_key_on_upgrade() {
+        let (_temp, paths) = scratch("v2-clear");
+        let keys = Keys::new_identity(&paths, Classic::ID).unwrap();
+        let original = write_v2(&paths, &keys, None, None);
+        assert_eq!(Keys::public(&paths).unwrap().peer_auth, None);
+        assert_eq!(fs::read(paths.keys()).unwrap(), original);
+
+        Keys::upgrade(&paths).unwrap();
+        let upgraded = Keys::load(&paths, None).unwrap();
+        assert_upgraded(&paths, &keys, &upgraded, &original);
+        assert!(Keys::read_file(&paths).unwrap().secrets.is_some());
+        // The key is kept from then on.
+        let current = fs::read(paths.keys()).unwrap();
+        let again = Keys::load(&paths, None).unwrap();
+        assert_eq!(again.peer_auth.expose(), upgraded.peer_auth.expose());
+        assert_eq!(fs::read(paths.keys()).unwrap(), current);
+    }
+
+    #[test]
+    fn version_2_sealed_keys_upgrade_when_opened_with_their_passphrase() {
+        let (_temp, paths) = scratch("v2-sealed");
+        let keys = Keys::new_identity(&paths, Classic::ID).unwrap();
+        let passphrase = SecretString::from("v2 passphrase");
+        let original = write_v2(&paths, &keys, Some(&passphrase), None);
+
+        // Without the passphrase nothing can be sealed, so nothing changes.
+        Keys::upgrade(&paths).unwrap();
+        assert!(matches!(Keys::load(&paths, None), Err(Error::Locked(_))));
+        assert!(matches!(
+            Keys::load(&paths, Some(&"wrong".into())),
+            Err(Error::Passphrase)
+        ));
+        assert_eq!(fs::read(paths.keys()).unwrap(), original);
+
+        let upgraded = Keys::load(&paths, Some(&passphrase)).unwrap();
+        assert_upgraded(&paths, &keys, &upgraded, &original);
+        let file = Keys::read_file(&paths).unwrap();
+        assert!(file.secrets.is_none() && file.sealed.is_some());
+        assert_eq!(file.passphrase_in_store, Some(false));
+        assert!(
+            !fs::read_to_string(paths.keys())
+                .unwrap()
+                .contains(&hex(upgraded.peer_auth.expose()))
+        );
+        let reopened = Keys::load(&paths, Some(&passphrase)).unwrap();
+        assert_eq!(reopened.peer_auth.expose(), upgraded.peer_auth.expose());
+    }
+
+    #[test]
+    fn version_2_keys_in_the_credential_store_upgrade_into_a_new_entry() {
+        let (_temp, paths) = scratch("v2-credentials");
+        let keys = Keys::new_identity(&paths, Classic::ID).unwrap();
+        let store = Entries::default();
+        let original = write_v2(&paths, &keys, None, Some(&store));
+        let upgraded = Keys::load_with(&paths, None, &store).unwrap();
+        assert_upgraded(&paths, &keys, &upgraded, &original);
+        let file = Keys::read_file(&paths).unwrap();
+        assert!(file.secrets.is_none() && file.sealed.is_none());
+        // The former entry is gone; the new one holds the key.
+        assert_eq!(store.0.borrow().len(), 1);
+        let reopened = Keys::load_with(&paths, None, &store).unwrap();
+        assert_eq!(reopened.peer_auth.expose(), upgraded.peer_auth.expose());
+    }
+
+    #[test]
+    fn rotation_replaces_only_the_peer_authentication_key() {
+        let (_temp, paths) = scratch("rotate-peer-auth");
+        let passphrase = SecretString::from("rotation passphrase");
+        let created = Keys::create(&paths, None).unwrap();
+        created
+            .write(&paths, Some(&passphrase), Some(false), (64, 1, 1), None)
+            .unwrap();
+        let rotated = Keys::rotate_peer_auth(&paths, Some(&passphrase)).unwrap();
+        assert_ne!(rotated.peer_auth.expose(), created.peer_auth.expose());
+        assert_eq!(rotated.identity.expose(), created.identity.expose());
+        assert_eq!(rotated.endpoint, created.endpoint);
+        let reopened = Keys::load(&paths, Some(&passphrase)).unwrap();
+        assert_eq!(reopened.peer_auth.expose(), rotated.peer_auth.expose());
+        assert!(Keys::read_file(&paths).unwrap().sealed.is_some());
+        assert!(matches!(
+            Keys::rotate_peer_auth(&paths, None),
+            Err(Error::Locked(_))
+        ));
+
+        let store = Entries::default();
+        Keys::move_to_credentials(&paths, Some(&passphrase), &store).unwrap();
+        let moved = Keys::rotate_peer_auth_with(&paths, None, &store).unwrap();
+        assert_ne!(moved.peer_auth.expose(), rotated.peer_auth.expose());
+        assert_eq!(store.0.borrow().len(), 1);
+        assert_eq!(
+            Keys::load_with(&paths, None, &store)
+                .unwrap()
+                .peer_auth
+                .expose(),
+            moved.peer_auth.expose()
+        );
     }
 
     #[test]
@@ -780,7 +1105,7 @@ mod tests {
             .write(
                 &paths,
                 Some(&"correct horse".into()),
-                false,
+                Some(false),
                 (64, 1, 1),
                 None,
             )
@@ -841,7 +1166,7 @@ mod tests {
         let keys =
             Keys::create_with_suite(&paths, airc_crypto::suites::PostQuantum::ID, None).unwrap();
         let passphrase = SecretString::from("example passphrase");
-        keys.write(&paths, Some(&passphrase), false, (32, 1, 1), None)
+        keys.write(&paths, Some(&passphrase), Some(false), (32, 1, 1), None)
             .unwrap();
         let reopened = Keys::load(&paths, Some(&passphrase)).unwrap();
         let public = Keys::public(&paths).unwrap();

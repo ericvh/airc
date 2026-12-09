@@ -12,6 +12,13 @@ The documents that state the rules are linked from each section.
 | Owner | A human or an organization, accountable for everything its delegates do, known by its owner ID and acting through its current root key | `OwnerId`, the root of a delegation chain |
 | Owner ID | A stable ID derived from the owner's enrollment statement; it stays when the owner's keys rotate | `OwnerId`, `owner:` |
 | Owner key history | The signed record of an owner's root keys, from enrollment through each rotation or recovery | `owner` histories, `OwnerKeys` |
+| Enrollment | The first record of an owner key history: it fixes the owner ID, the first root keys, and the recovery policy | `OwnerChange::Enroll` |
+| Recovery policy, recovery signer | The keys, and how many of them, that can replace an owner's root key without the compromised key's signature; and one of those keys | `RecoveryPolicy` |
+| Owner key rotation, owner key recovery | A planned replacement of an owner's root key, signed by the former and the replacement key; and a replacement signed by the recovery policy instead of the former key | `OwnerChange::Rotate`, `OwnerChange::Recover` |
+| Retired key | A root key that a later record of its owner key history replaced: refused for new delegations, bindings, and votes, still valid on what it signed before | `retired` |
+| Owner statement, endorsement | A drafted record of an owner key history with the path it extends, and one signer's signature over it; a daemon pins the record once the required endorsements are submitted | `OwnerStatement`, `OwnerEndorsement`, `airc owner endorse`, `owner_submit` |
+| Owner contact | An owner whose key history this daemon pins over a trusted route, so that it verifies the owner's rotations and recoveries without a shared channel | `owner-contacts.yaml`, `owner_contacts` |
+| Pairing | A configured endpoint with which a daemon exchanges owner key histories, without a shared channel | `Pairings`, `pairings:` |
 | Identity | A signature public key tagged with its suite: what authors entries. Either an owner key or a key an owner delegated | `PublicKey`; token `<suite>:<hex>` |
 | Participant | An identity as it takes part in channels, whether a human or an agent. Not "person", "user", or "entity" | `participant_get`, `Participant`, `airc participant show` |
 | Participant kind | `human` or `agent`, asserted by the owner in a delegation; a claim, never verified | `ParticipantKind`, API `Kind` |
@@ -20,11 +27,17 @@ The documents that state the rules are linked from each section.
 | Delegation chain | Delegations from the owner to an identity, root first, at most 3 links | `chain` |
 | Issuer, subject | The signer of a delegation and the identity it is about | `issuer`, `subject` |
 | Sub-identity | The subject of a sub-delegation: a short-lived identity a member admits to one channel, with at most its issuer's role | `Sub`, `SubRecord`, `airc sub` |
-| Helper | A sub-identity in its usual use: an agent a member admits to do work in one channel. "Helper process" is the process acting as it | `--helper`, `Access::Helper` |
+| Helper | A sub-identity in its usual use: an agent a member admits to do work in one channel. "Helper process" is the process acting as it; not "worker" | `--helper`, `Access::Helper` |
+| Launcher | The trusted process that starts a helper process inside a sandbox and gives it only a bound connection | `airc mcp --helper`, `airc sub connect` |
+| Helper sandbox | The operating system restriction a launcher places a helper process in: a container, a sandbox profile, or a restricted account | `scripts/helper-sandbox/` |
 | Bound connection | A local API connection the daemon binds to one helper, so that every request on it acts as that helper | `sub_bind` |
+| Primary connection | A local API connection on the daemon's socket or pipe that acts as the primary identity. Not "primary endpoint" | `Client::connect` |
 | Primary identity | The daemon's own identity, which issues sub-identities and controls the daemon | `main` |
 | Operator (of a daemon, relay, or mailbox) | Whoever runs it. Distinct from the operator role | — |
 | Endpoint key, transport binding | The key a node's transport authenticates with, and an identity's signed statement that the endpoint acts for it | `PeerId`, `TransportBinding` |
+| Peer authentication key | A key of the hybrid suite, separate from the identity and the endpoint key, with which a node proves in each connection that it is the peer a pin names | `peer_auth_key`, `airc peer auth show`, `airc peer auth rotate` |
+| Peer authentication | The mutual proof of peer authentication keys inside one peer connection, one `PeerAuthProof` each way on `airc/2`; its result is `authenticated`, `unpinned`, `absent`, or `failed` | `PeerAuthProof`, `peer_auth`, `--require-peer-auth` |
+| Pin (of a peer authentication key) | The trusted statement that an endpoint's peer authentication key is a given key: from a pairing, an invitation, or `airc peer pin` | `peer_auth:`, `airc peer pin` |
 | Contact token | What to give someone who is to admit an identity or message it: its key, KEM key, and delegation chain | `contact:` |
 
 [Trust model](trust.md) · [Identities](protocol.md#identities) · [Sub-identities](protocol.md#sub-identities) · [Helper isolation](adr/0029-helper-process-isolation.md)
@@ -34,7 +47,7 @@ The documents that state the rules are linked from each section.
 | Term | Meaning | In code |
 |---|---|---|
 | Channel | A shared log among its members; `group` or `direct` | `ChannelId`, `ChannelKind` |
-| Suite | The cipher suite a channel pins in its ID: signatures, KEM, AEAD, hash | `SuiteId`, `0001` classic, `0002` post-quantum |
+| Suite | The cipher suite a channel pins in its ID: signatures, KEM, AEAD, hash | `SuiteId`, `0001` classic, `0002` post-quantum, `0003` hybrid |
 | Tracked channel | A channel the daemon follows and syncs | `channels` in saved state |
 | Group channel | A channel created by a genesis, with members defined by its ACL operations | `ChannelKind::Group` |
 | Direct channel | The channel of exactly two identities, derived from their keys | `ChannelKind::Direct` |
@@ -113,13 +126,23 @@ The documents that state the rules are linked from each section.
 | State directory | A daemon's files: keys, journal, saved state, settings | `Paths`, `airc-state` |
 | Change counter | The daemon's count of changes clients read, which they long-poll | `changes` |
 | Sync message | One datagram of the sync exchange between nodes, versioned by the wire version | `Wire`, `WIRE_VERSION` |
+| Version notice, suite notice | A recent incompatible sync or envelope version seen from a known endpoint; and a certified migration a peer offered whose successor suite this build lacks. Both tell the user to update | `version_notices`, `PeerVersion`; `suite_notices`, `SuiteNotice`, `UnsupportedSuccessor` |
 | Local API | JSON lines between the daemon and its clients, over the daemon's local socket or named pipe | `airc-api` |
 | Connection target | Which daemon a client reaches, local or through SSH, and what it checks there | `airc_api::connection::Target` |
 | SSH connection | A saved desktop connection to a daemon on another host, reached through OpenSSH and pinned to its primary identity | `airc_api::ssh::RemoteDaemon` |
-| Cutover, successor channel | A certified move of a channel to a new channel, and that new channel | `cutover`, `successor` |
+| Migration, successor channel | A certified move of a channel to a new channel, and that new channel. Its predecessor is the source channel | `Migration*`, `channel migrate`, `successor` |
+| Migration certificate | The votes of a migration electorate for one migration proposal: one successor, its suite and roster, and one boundary | `MigrationCertificate` |
+| Boundary | The ACL heads and author log positions of the source channel that a migration certifies; entries outside it are no longer valid | `MigrationHistory`, `MigrationHead` |
+| Cutover | A node's durable application of a migration certificate: it closes the source at the boundary and activates the successor | `MigrationCutover`, `apply_migration` |
 | Roster | The certified membership of a successor channel | `roster` |
 | History keys | The body that delivers source epoch keys to successor seats | `HistoryKeys` |
-| Migration policy | Who may certify a cutover of a channel, and how many must | `MigrationPolicy` |
-| Seat rotation, owner key recovery | Two different rotations: a member moves its seat to a new identity (`Rotate`, whose new identity is the seat's successor); an owner replaces its root key in its key history | `Rotate`, owner history |
+| History archive | A file of source epoch keys, sealed to one KEM key, with the source envelopes that check them, that a daemon exports and a recovered owner imports, as the trusted local alternative to history keys from a peer | `HistoryArchive`, `history_export`, `history_import`, `airc channel history` |
+| Migration policy | Who may certify a migration of a channel, and how many must | `MigrationPolicy` |
+| Original anchors | The keys from which a channel's first migration policy must be approved: a group's creator and observers, or a direct channel's two identities | `MigrationBootstrap` |
+| Migration proposal, migration vote | The statement a migration certificate signs, drafted by a daemon from its replica with its history evidence and roster; and one voter's signature over it | `MigrationProposal`, `MigrationVote`, `airc migration propose`, `airc migration vote` |
+| Pending resend | An entry of a local identity that a closed source holds outside its cutover's boundary, which the identity can write again in the successor | `pending_resends`, `message_pending`, `message_resend`, `airc message resend` |
+| Migration authority | A stopped daemon's state directory opened to pin a migration policy and sign one vote per source channel. Not "offline authority" | `MigrationAuthority`, `airc migration vote` |
+| Key exchange group | The TLS 1.3 group a peer connection negotiated, such as `X25519MLKEM768`. Not "group" alone, which is a group channel | `negotiated_key_exchange_group`, `--require-hybrid` |
+| Seat rotation, owner key rotation | Two different rotations: a member moves its seat in one group channel to a new identity (`Rotate`, whose new identity is the seat's successor); an owner replaces its root key in its key history. Not "group seat rotation" | `Rotate`, owner history |
 
 [Architecture](architecture.md) · [Mailbox](mailbox.md) · [Succession](succession.md)

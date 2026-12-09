@@ -45,6 +45,16 @@ Check that the reported peer group is `X25519MLKEM768`. Run with direct
 paths disabled to check end-to-end peer QUIC over a relay.
 [Transport keys](crypto.md#transport-keys)
 
+To verify required peer authentication, exchange the keys that
+`airc peer auth show` prints, pin each with `airc peer pin ENDPOINT KEY`
+on the other side, and add `--require-peer-auth` on both ends. Check that
+`airc peer list --json` reports `peer_auth` as `authenticated` on both
+sides, over a direct path and with `--relay-only`. Then remove one pin
+with `airc peer unpin` and check that the exchange no longer passes, and
+that a daemon of an earlier build is refused. `scripts/network-test.sh`
+does not pin keys itself.
+[Peer authentication](protocol.md#peer-authentication)
+
 ## Running a relay
 
 The `iroh-relay` crate ships the server. Any relay of the same protocol version works; this project adds nothing to it. A relay admits every endpoint unless its own access configuration restricts it.

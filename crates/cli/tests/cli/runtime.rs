@@ -212,13 +212,13 @@ fn startup_upgrades_legacy_keys_and_saved_state_with_history_intact() {
         (
             &keys_path,
             "keys.json.v1",
-            2,
+            3,
             serde_json::to_vec_pretty(&legacy_keys).unwrap(),
         ),
         (
             &saved_path,
             "state.json.v1",
-            4,
+            5,
             serde_json::to_vec_pretty(&legacy_saved).unwrap(),
         ),
     ];
@@ -253,6 +253,37 @@ fn startup_upgrades_legacy_keys_and_saved_state_with_history_intact() {
             assert_eq!(&fs::read(party.dir.join(backup)).unwrap(), bytes);
         }
     }
+}
+
+#[test]
+fn startup_gives_version_2_keys_a_peer_authentication_key_and_keeps_it() {
+    let mut party = Party::new("keys-v2-start");
+    let keys_path = party.dir.join("keys.json");
+    let mut keys: serde_json::Value =
+        serde_json::from_slice(&fs::read(&keys_path).unwrap()).unwrap();
+    keys["version"] = json!(2);
+    keys.as_object_mut().unwrap().remove("peer_auth");
+    keys["secrets"].as_object_mut().unwrap().remove("peer_auth");
+    let original = serde_json::to_vec_pretty(&keys).unwrap();
+    fs::write(&keys_path, &original).unwrap();
+    let identity = text(&party.json(&["identity", "show"]), "identity");
+    assert_eq!(fs::read(&keys_path).unwrap(), original);
+
+    party.start();
+    let key = text(&party.json(&["peer", "auth", "show"]), "key");
+    party.stop();
+    let upgraded: serde_json::Value =
+        serde_json::from_slice(&fs::read(&keys_path).unwrap()).unwrap();
+    assert_eq!(upgraded["version"], 3);
+    assert_eq!(format!("0003:{}", text(&upgraded, "peer_auth")), key);
+    assert_eq!(fs::read(party.dir.join("keys.json.v2")).unwrap(), original);
+    assert_eq!(
+        text(&party.json(&["identity", "show"]), "identity"),
+        identity
+    );
+
+    party.start();
+    assert_eq!(text(&party.json(&["peer", "auth", "show"]), "key"), key);
 }
 
 #[test]

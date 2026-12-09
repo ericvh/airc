@@ -40,9 +40,9 @@ airc-daemon ┼── airc-gui   (egui)
 
 | Crate | Contents | State |
 |---|---|---|
-| `airc-crypto` | Suite trait, registry, entropy, key and digest types with their byte-string encoding, classic suite `0x0001`, post-quantum suite `0x0002`, and the private hybrid test suite `0xFF01` behind `hybrid-preview` | Implemented |
+| `airc-crypto` | Suite trait, registry, entropy, key and digest types with their byte-string encoding, classic suite `0x0001`, post-quantum suite `0x0002`, and hybrid suite `0x0003` | Implemented |
 | `airc-proto` | Envelope, bodies, delegations, key wraps and sealed bodies, canonical encoding, stateless validation | Implemented |
-| `airc-net` | Endpoint and datagram types, deterministic in-memory network, iroh transport, local and DNS address lookup | Implemented |
+| `airc-net` | Endpoint and datagram types, deterministic in-memory network, iroh transport with peer authentication, local and DNS address lookup | Implemented |
 | `airc-node` | Channel replicas, ACL resolution, key epochs and encryption, sync, fork detection, arbiter and quorum contracts, votes, sub-channels, owner histories, cutovers, hooks to save and restore state | Implemented in memory; the daemon persists it |
 | `airc-store` | SQLite append-only record log used as the daemon's journal: a checkpoint of a compressed value and keyed rows, an append-only tail, compaction | Implemented |
 | `airc-state` | State directory: paths, atomic file replacement, locks, upgrade backups, settings files, and their error type. No SQLite, credential store, or transport | Implemented |

@@ -127,6 +127,7 @@ pub fn inspect<T: DeserializeOwned + Default>(
 pub fn inspect_bounded<T: DeserializeOwned + Default>(
     path: &Path,
     version: u32,
+    upgrades: &[Upgrade],
     max_bytes: u64,
 ) -> Result<T, Error> {
     let file = match fs::File::open(path) {
@@ -142,8 +143,8 @@ pub fn inspect_bounded<T: DeserializeOwned + Default>(
         return Err(refused(path, format!("file exceeds {max_bytes} bytes")));
     }
     let text = String::from_utf8(bytes).map_err(|error| refused(path, error))?;
-    let file = document(path, version, &[], text)?;
-    decode(path, Some(&file), version, &[])
+    let file = document(path, version, upgrades, text)?;
+    decode(path, Some(&file), version, upgrades)
 }
 
 /// Reads and validates settings. An older file is upgraded and its original

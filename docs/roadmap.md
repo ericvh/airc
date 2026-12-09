@@ -19,28 +19,30 @@ The sections below record their own sequencing and dependencies.
 
 ### Hybrid post-quantum cryptography
 
-The opt-in `0x0002` suite already uses ML-DSA-65 and ML-KEM-768. The
-[hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md)
-tracks peer key establishment and authentication independently of the
-pinned application suite. Peer QUIC prefers hybrid exchange. Production
-channel migration depends on certified succession.
+Peer QUIC prefers the `X25519MLKEM768` key exchange group, suite `0x0003`
+(`--suite hybrid`) is in the default registry, and peer authentication runs
+on `airc/2`.
+[Hybrid cryptography decision](adr/0031-hybrid-post-quantum-cryptography.md)
 
-| Work | Exit criteria |
+| Work | State |
 |---|---|
-| Upgrade peer connections first to TLS 1.3 `X25519MLKEM768` | Loopback verifies the group on both ends of direct and relay-only sessions and after reconnection. Compatibility mode reports the classical group with a ring peer. Required mode rejects it in both directions. Both endpoints reported hybrid exchange through a public relay. Independent-network and constrained-path checks remain open. |
-| Upgrade peer authentication | Review mutual composite proofs that bind trusted peer keys to the current QUIC session. Required mode rejects missing proofs and fallback before protocol data or secrets are exchanged. |
-| Validate X-Wing for channel epoch-key wraps | The private suite matches the CFRG -04 and CIRCL vectors. Channel and recipient binding, 256 wraps in one envelope, direct delivery, and group delivery through a keyless mailbox pass. Review the final specification and implementation before assigning the production ID. |
-| Validate composite ML-DSA-65 and ECDSA P-384 for message and membership signatures | The private suite passes the RFC 10073 reference vector and independent verification. Altering either component fails verification. Review delegation and rotation proofs, equivalent ECDSA signatures, and sync and replay costs before release. |
-| Release the new suite and migrate existing channels through certified succession | New channels can select the suite. Group and direct cutovers pass the identity recovery exit criteria, including original history, fresh epochs, and upgrade notices for older peers. |
+| Hybrid peer key exchange | Done. Independent-network and constrained-path checks remain open |
+| Suite `0x0003` | Done: CFRG -04 and RFC 10073 vectors, low-S signing, non-contributory X25519 refused |
+| Peer authentication | Done: `airc/2` proofs, pins, `--require-peer-auth`, rotation |
+| Network test of peer authentication over relays and against an older build | Open |
+| Peer authentication key for the mailbox | Open |
+| Repeat the CIRCL and Go verification with low-S signatures | Open |
+| Migrate existing channels to `0x0003` | Done: step 7 of identity key rotation and recovery |
 
 ### Identity key rotation and recovery
 
-Steps 1 to 5 are implemented in the node and daemon: detached owner
-histories and their exchange between paired daemons, migration policy and
-certificates, successor rosters, applied cutovers, and history-key
-delivery. Consensual group seat rotation is already available. The
-remaining work is client surfaces and suite migration. The table records
-what each step's tests cover.
+All seven steps are implemented: detached owner histories and their
+exchange between paired daemons, migration policy and certificates,
+successor rosters, applied cutovers, history keys and history archives,
+the command line, MCP, and desktop surfaces, and migration between suites.
+Consensual seat rotation is also available. The table records what each
+step's tests cover. Known limits are in
+[succession.md](succession.md#limits).
 [Recovery design](identity-recovery.md) · [Successor activation](succession.md) · [Recovery decision](adr/0028-owner-key-recovery.md)
 
 | Step | Work | Exit criteria |
@@ -48,22 +50,20 @@ what each step's tests cover.
 | 1 | Verify a detached stable owner ID, signed key history, and recovery enrollment | Implemented and tested. Records bind the predecessor, replacement keys, and suite. Enrolled recovery retires a compromised key without its signature. Tests cover replay, rollback, competing successors, and recovery policy changes |
 | 2 | Persist verified key history and notify contacts without a shared channel | Journal restart, peer binding retirement, interrupted transfer, proof delivery through a local relay without a shared channel, configured daemon pairing, and local rejection of fresh delegations signed by retired keys pass |
 | 3 | Specify and implement channel migration policy and certificates for legacy groups, permanent seats, and recovered owners | Implemented and tested. An authenticated electorate certifies one successor, one history boundary, and one roster. Tests cover competing proposals, a retired signer, a partition, a missing quorum, permanent seats, raised roles, and recovered owners |
-| 4 | Link group and direct predecessors and successors. Apply a certified cutoff and fresh epochs | Implemented. A direct successor is the ordinary direct channel of the two roster parties and needs no activation. Tests cover restart, a peer that learns the cutover while syncing, refused source writes, an out-of-boundary entry, a disputing second cutover, and a retired key outside the first successor epoch. Not yet tested: a direct successor, and a late entry inside the boundary. Peers converge after restart and delayed delivery. Accepted late history stays readable. Upgraded peers refuse new writes to the predecessor. Retired keys cannot open the first successor epoch |
-| 5 | Restore entitled history keys from a trusted archive or an authorized peer | Implemented for authorized peers. A recovered owner receives and checks the keys and reads source history. A device holding no source ciphertext cannot check keys yet. Report missing epochs. A new successor member gains no predecessor access. Envelopes and attachment ciphertext, IDs, and signatures stay byte-for-byte intact |
-| 6 | Expose enrollment, retirement, recovery, and migration through the daemon and CLI, then MCP and desktop | Clients show one conversation with a verified boundary and send only to the verified successor. Missing history, conflicts, and pending messages are visible |
-| 7 | Validate suite migration and upgrades | Multiple peers migrate between supported suites and read retained history under the original suite. A peer left behind receives an upgrade notice. The proposed hybrid suite follows [ADR 0031](adr/0031-hybrid-post-quantum-cryptography.md) |
+| 4 | Link group and direct predecessors and successors. Apply a certified cutoff and fresh epochs | Implemented and tested. A direct successor is the ordinary direct channel of the two roster parties and needs no activation. Tests cover restart, a peer that learns the cutover while syncing, refused source writes, an out-of-boundary entry that no replica passes on, a disputing second cutover, a direct successor, a late entry inside the boundary, and a retired key outside the first successor epoch |
+| 5 | Restore entitled history keys from a trusted archive or an authorized peer | Implemented and tested. A recovered owner receives the keys from an authorized peer or a history archive, checks them against source envelopes, and reads source history. A device holding only a new key is served the source by a node that applied the cutover, or takes the envelopes from the archive. Missing epochs are reported. A new successor member gains no predecessor access. Envelopes and attachment ciphertext, IDs, and signatures stay byte-for-byte intact |
+| 6 | Expose enrollment, retirement, recovery, and migration through the daemon and CLI, then MCP and desktop | Daemon, command line, and MCP implemented and tested: a process test enrolls an owner with recovery signers, recovers it onto a new state directory, shows the retirement at a paired daemon, bootstraps a policy from the original anchors, proposes, votes, certifies, and applies a successor, reads across the boundary, follows the successor on request, resends a pending entry once, and delivers source history to the recovered identity. The desktop lists a source under its successor, shows the boundary and missing history, sends to the successor, and resends pending entries |
+| 7 | Validate suite migration and upgrades | Implemented and tested. Groups move from `0x0001` and `0x0002` to the hybrid suite `0x0003` with a peer offline during the cutover that catches up after restart; a direct channel moves across a restart. Predecessor envelopes and attachments keep their IDs and bytes and stay readable under the original suite, and source keys do not open the successor's first epoch. A peer whose build lacks the successor suite authenticates the cutover, reports a suite notice in daemon status, and joins after updating. A cutover refuses a substitute suite. A process test migrates through the daemon with `--suite hybrid` |
 
 Store and wire changes follow the [upgrade policy](adr/0017-versioned-upgrades.md).
 
 ### Helper process isolation
 
-The shared daemon supports connections bound to a single helper. Process
-tests cover those connections through the stdio relay and `mcp --helper`.
-A Docker rehearsal with shell-enabled workers verified the host access
-restrictions and independent revocation on one daemon. Verify those
-restrictions with native sandbox or restricted account configurations on
-each supported host.
-[Isolation design and exit tests](adr/0029-helper-process-isolation.md) · [Current sub-identities](adr/0014-channel-scoped-sub-identities.md)
+Implemented. Helper processes reach the shared daemon only through bound
+connections. The isolation rehearsal passed in Docker containers, the macOS
+sandbox profile, and bubblewrap on Linux. Remaining: a restricted OS account,
+and a helper sandbox on Windows.
+[Isolation design and verification](adr/0029-helper-process-isolation.md) · [Current sub-identities](adr/0014-channel-scoped-sub-identities.md)
 
 ### Journal growth
 

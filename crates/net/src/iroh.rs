@@ -14,17 +14,25 @@
 //! What an endpoint accepts is bounded by [`Limits`]: the number of
 //! connections, and the rate at which each connection is read.
 //!
+//! A connection on [`ALPN`] begins with peer authentication: each end
+//! proves possession of a peer authentication key of suite `0x0003`, bound
+//! to the connection's TLS exporter (see `peer_auth`). A connection on
+//! [`ALPN_V1`], the only protocol of earlier builds, gives no proof.
+//!
 //! The endpoint key is outside the suite system (see `docs/crypto.md`).
 //! By default, a peer is reachable by an address handed to
 //! [`Transport::add_peer`] or by replying on a connection the peer opened.
 //! Local address advertisements and DNS lookups are configurable.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ::iroh::endpoint::{Connection, presets};
+use ::iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream, presets};
 use ::iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
+use airc_crypto::suites::Hybrid;
+use airc_crypto::{OsEntropy, PublicKey, Registry, Suite};
 use tokio::sync::mpsc;
 
 use crate::{Config, Contact, Datagram, Limits, PeerAddr, PeerId, Relays};
@@ -34,14 +42,20 @@ mod admission;
 mod discovery;
 mod lookup;
 mod pacing;
+mod peer_auth;
 mod tls;
 
 use addresses::{AddressBook, endpoint_id, peer_id, relay_url, usable};
 use admission::Live;
 use pacing::ReadPacer;
 
-/// Protocol identifier of the QUIC connections.
-pub const ALPN: &[u8] = b"airc/1";
+/// Protocol identifier of connections that begin with peer authentication.
+/// A dialer offers it and [`ALPN_V1`]; an acceptor selects it when offered.
+pub const ALPN: &[u8] = b"airc/2";
+
+/// Protocol identifier of connections without peer authentication, the
+/// only one earlier builds offer and accept.
+pub const ALPN_V1: &[u8] = b"airc/1";
 
 pub use crate::MAX_DATAGRAM_BYTES;
 
@@ -76,6 +90,20 @@ pub enum Error {
     /// The peer QUIC handshake did not establish the required hybrid group.
     #[error("peer QUIC requires X25519MLKEM768")]
     HybridRequired,
+    /// Peer authentication is required and the connection negotiated
+    /// `airc/1`, which carries no proof.
+    #[error("peer authentication is required and the peer gives no proof")]
+    PeerAuthAbsent,
+    /// Peer authentication is required and the peer's proof failed.
+    #[error("peer authentication failed: {0}")]
+    PeerAuthFailed(String),
+    /// Peer authentication is required and no pin names the verified key
+    /// for the peer's endpoint.
+    #[error("no pin names the peer authentication key of the endpoint")]
+    PeerAuthUnpinned,
+    /// The peer authentication key is not a signing key of suite `0x0003`.
+    #[error("the peer authentication key is not a suite 0x0003 signing key")]
+    PeerAuthKey,
     /// The connection failed while sending.
     #[error("send: {0}")]
     Send(String),
@@ -90,9 +118,68 @@ pub enum Error {
     NoAddress,
 }
 
+/// Peer authentication on one connection, as far as it went.
+#[derive(Clone, Debug)]
+enum Verdict {
+    /// Proofs are being exchanged.
+    Pending,
+    /// The peer proved possession of this key.
+    Verified(PublicKey),
+    /// The connection negotiated `airc/1`.
+    Absent,
+    /// The peer's proof was refused, or none arrived in time.
+    Failed(String),
+}
+
+/// The result of peer authentication on a connection.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum PeerAuth {
+    /// The peer proved possession of a key that a pin names for its
+    /// endpoint.
+    Authenticated(PublicKey),
+    /// The peer proved possession of a key that no pin names for its
+    /// endpoint.
+    Unpinned(PublicKey),
+    /// The connection negotiated `airc/1`: the peer gives no proof.
+    Absent,
+    /// The peer's proof did not verify, or none arrived in time.
+    Failed(String),
+}
+
+impl PeerAuth {
+    /// The result's name in diagnostics: `authenticated`, `unpinned`,
+    /// `absent`, or `failed`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Authenticated(_) => "authenticated",
+            Self::Unpinned(_) => "unpinned",
+            Self::Absent => "absent",
+            Self::Failed(_) => "failed",
+        }
+    }
+}
+
+/// A connection admitted by [`Shared::adopt`], with its peer and verdict.
+struct Admitted {
+    remote: EndpointId,
+    connection: Connection,
+    verdict: Verdict,
+}
+
 struct Shared {
     endpoint: Endpoint,
     require_hybrid: bool,
+    require_peer_auth: bool,
+    /// Whether this endpoint offers and accepts only `airc/1`, as earlier
+    /// builds do. Tests only.
+    v1_only: bool,
+    registry: Registry,
+    /// The key this endpoint signs its proofs with.
+    peer_auth_key: Mutex<airc_crypto::SecretKey>,
+    /// Peer authentication keys trusted for each endpoint.
+    pins: Mutex<HashMap<EndpointId, BTreeSet<PublicKey>>>,
+    /// Admitted connections by stable ID.
+    admitted: Mutex<HashMap<usize, Admitted>>,
     /// One connection per peer, used for sending. Datagrams are received on
     /// every connection, including ones not listed here.
     connections: Mutex<HashMap<EndpointId, Connection>>,
@@ -163,20 +250,185 @@ impl Shared {
         }
     }
 
-    /// Makes `connection` the one used for sending unless one exists, and
-    /// reads datagrams from it until it closes.
-    fn adopt(self: &Arc<Self>, connection: Connection, outbound: bool) -> Result<(), Error> {
+    /// The result of peer authentication for `verdict` on a connection
+    /// with `remote`.
+    fn judge(&self, remote: &EndpointId, verdict: &Verdict) -> Option<PeerAuth> {
+        Some(match verdict {
+            Verdict::Pending => return None,
+            Verdict::Verified(key) => {
+                let pinned = self
+                    .pins
+                    .lock()
+                    .expect("lock")
+                    .get(remote)
+                    .is_some_and(|keys| keys.contains(key));
+                if pinned {
+                    PeerAuth::Authenticated(key.clone())
+                } else {
+                    PeerAuth::Unpinned(key.clone())
+                }
+            }
+            Verdict::Absent => PeerAuth::Absent,
+            Verdict::Failed(reason) => PeerAuth::Failed(reason.clone()),
+        })
+    }
+
+    /// Whether required mode admits a connection with `remote` whose
+    /// peer authentication ended in `verdict`.
+    fn admissible(&self, remote: &EndpointId, verdict: &Verdict) -> Result<(), Error> {
+        match self.judge(remote, verdict) {
+            Some(PeerAuth::Authenticated(_)) => Ok(()),
+            Some(PeerAuth::Unpinned(_)) => Err(Error::PeerAuthUnpinned),
+            Some(PeerAuth::Absent) => Err(Error::PeerAuthAbsent),
+            Some(PeerAuth::Failed(reason)) => Err(Error::PeerAuthFailed(reason)),
+            None => Err(Error::PeerAuthFailed("no result".to_owned())),
+        }
+    }
+
+    /// Closes `connection` for `error`, which required peer authentication
+    /// refused.
+    fn refuse(&self, connection: &Connection, error: Error) -> Error {
+        tracing::debug!(peer = %connection.remote_id(), %error);
+        connection.close(3u32.into(), error.to_string().as_bytes());
+        self.failed(connection.remote_id(), &error);
+        error
+    }
+
+    /// Exchanges proofs on `connection` and records the verdict. `opened`
+    /// is the dialer's peer authentication stream.
+    fn authenticate(
+        self: &Arc<Self>,
+        connection: Connection,
+        opened: Option<(SendStream, RecvStream)>,
+    ) -> impl Future<Output = Verdict> + Send + 'static {
+        let shared = Arc::clone(self);
+        async move {
+            let secret = shared.peer_auth_key.lock().expect("lock").clone();
+            let local = shared.endpoint.id();
+            let exchange = async {
+                match opened {
+                    Some(streams) => {
+                        peer_auth::dial(&connection, streams, local, &secret, &shared.registry)
+                            .await
+                    }
+                    None => peer_auth::accept(&connection, local, &secret, &shared.registry).await,
+                }
+            };
+            let verdict = match tokio::time::timeout(peer_auth::TIMEOUT, exchange).await {
+                Ok(Ok(key)) => Verdict::Verified(key),
+                Ok(Err(reason)) => Verdict::Failed(reason),
+                Err(_) => Verdict::Failed("no proof within 10 s".to_owned()),
+            };
+            tracing::debug!(peer = %connection.remote_id(), ?verdict, "peer authentication");
+            if let Some(admitted) = shared
+                .admitted
+                .lock()
+                .expect("lock")
+                .get_mut(&connection.stable_id())
+            {
+                admitted.verdict = verdict.clone();
+            }
+            verdict
+        }
+    }
+
+    /// Admits `connection` and reads datagrams from it until it closes. It
+    /// becomes the one used for sending unless one exists.
+    ///
+    /// On `airc/2` the proofs are exchanged first. With required peer
+    /// authentication, a connection on `airc/1`, a refused proof, or an
+    /// unpinned key closes the connection before it is used for sending or
+    /// any datagram is read from it. Otherwise datagrams pass during the
+    /// exchange and the verdict is recorded.
+    async fn adopt(self: &Arc<Self>, connection: Connection, outbound: bool) -> Result<(), Error> {
         if self.require_hybrid {
             tls::require_hybrid(&connection)?;
         }
         let remote = connection.remote_id();
+        let v2 = !self.v1_only && connection.alpn() == ALPN;
+        if self.require_peer_auth && !v2 {
+            return Err(self.refuse(&connection, Error::PeerAuthAbsent));
+        }
         let Some(unnamed) = self.admit(remote, outbound) else {
             connection.close(1u32.into(), b"too many connections");
             return Err(Error::Connect("too many connections".to_owned()));
         };
         connection.set_max_concurrent_uni_streams(MAX_STREAMS.into());
+        let id = connection.stable_id();
+        self.admitted.lock().expect("lock").insert(
+            id,
+            Admitted {
+                remote,
+                connection: connection.clone(),
+                verdict: if v2 {
+                    Verdict::Pending
+                } else {
+                    Verdict::Absent
+                },
+            },
+        );
+        let abandon = |error: Error| {
+            self.admitted.lock().expect("lock").remove(&id);
+            self.live.lock().expect("lock").release(remote, unnamed);
+            self.refuse(&connection, error)
+        };
+        let authentication = if v2 {
+            // The dialer opens the peer authentication stream before
+            // anything else can open a bidirectional stream.
+            let opened = if outbound {
+                match connection.open_bi().await {
+                    Ok(streams) => Some(streams),
+                    Err(error) => {
+                        let reason = format!("stream failed: {error}");
+                        return Err(abandon(Error::PeerAuthFailed(reason)));
+                    }
+                }
+            } else {
+                None
+            };
+            Some(self.authenticate(connection.clone(), opened))
+        } else {
+            None
+        };
+        if self.require_peer_auth {
+            let verdict = authentication
+                .expect("required mode admits airc/2 only")
+                .await;
+            if let Err(error) = self.admissible(&remote, &verdict) {
+                return Err(abandon(error));
+            }
+            self.serve(connection, unnamed, true);
+            return Ok(());
+        }
+        match authentication {
+            Some(authentication) if !outbound => {
+                // The acceptor answers peer discovery once the first
+                // bidirectional stream, the proof, is taken.
+                self.serve(connection.clone(), unnamed, false);
+                let shared = Arc::clone(self);
+                tokio::spawn(async move {
+                    authentication.await;
+                    shared.serve_discovery(connection);
+                });
+            }
+            Some(authentication) => {
+                self.serve(connection, unnamed, true);
+                tokio::spawn(authentication);
+            }
+            None => self.serve(connection, unnamed, true),
+        }
+        Ok(())
+    }
+
+    /// Uses an admitted `connection`: for sending unless one is held for
+    /// its peer, for peer discovery when `discovery`, and for reading
+    /// datagrams until it closes.
+    fn serve(self: &Arc<Self>, connection: Connection, unnamed: bool, discovery: bool) {
+        let remote = connection.remote_id();
         self.opened(remote);
-        self.serve_discovery(connection.clone());
+        if discovery {
+            self.serve_discovery(connection.clone());
+        }
         self.connections
             .lock()
             .expect("lock")
@@ -206,10 +458,14 @@ impl Shared {
                     tokio::time::sleep(wait).await;
                 }
             }
+            shared
+                .admitted
+                .lock()
+                .expect("lock")
+                .remove(&connection.stable_id());
             shared.release(remote, &connection, unnamed);
             shared.closed(remote);
         });
-        Ok(())
     }
 
     async fn connection(self: &Arc<Self>, remote: EndpointId) -> Result<Connection, Error> {
@@ -227,14 +483,36 @@ impl Shared {
         if let Some(connection) = self.connections.lock().expect("lock").get(&remote) {
             return Ok(connection.clone());
         }
-        let connected = match self.endpoint.connect(addr, ALPN).await {
-            Ok(connection) => self.adopt(connection.clone(), true).map(|()| connection),
-            Err(error) => Err(Error::Connect(error.to_string())),
+        let connected = match self.connect(addr).await {
+            Ok(connection) => self
+                .adopt(connection.clone(), true)
+                .await
+                .map(|()| connection),
+            Err(error) => Err(error),
         };
         if let Err(error) = &connected {
             self.failed(remote, error);
         }
         connected
+    }
+
+    /// Opens a QUIC connection offering `airc/2` and `airc/1`.
+    async fn connect(&self, addr: EndpointAddr) -> Result<Connection, Error> {
+        let failed = |error: &dyn std::fmt::Display| Error::Connect(error.to_string());
+        if self.v1_only {
+            return self
+                .endpoint
+                .connect(addr, ALPN_V1)
+                .await
+                .map_err(|e| failed(&e));
+        }
+        let options = ConnectOptions::new().with_additional_alpns(vec![ALPN_V1.to_vec()]);
+        self.endpoint
+            .connect_with_opts(addr, ALPN, options)
+            .await
+            .map_err(|e| failed(&e))?
+            .await
+            .map_err(|e| failed(&e))
     }
 
     async fn send_on(connection: &Connection, bytes: &[u8]) -> Result<(), Error> {
@@ -248,8 +526,11 @@ impl Shared {
 /// Information from a completed peer QUIC handshake.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PeerConnection {
-    /// TLS group actually negotiated, if the TLS session reports it.
+    /// TLS key exchange group actually negotiated, if the TLS session
+    /// reports it.
     pub key_exchange: Option<String>,
+    /// The result of peer authentication; none while proofs are exchanged.
+    pub peer_auth: Option<PeerAuth>,
 }
 
 /// An iroh endpoint that sends and receives [`Datagram`]s.
@@ -273,9 +554,32 @@ impl Transport {
                     .collect::<Result<Vec<_>, _>>()?,
             ),
         };
+        #[cfg(feature = "test-utils")]
+        let v1_only = config.v1_only;
+        #[cfg(not(feature = "test-utils"))]
+        let v1_only = false;
+        let peer_auth_key = match config.peer_auth {
+            Some(secret) => secret,
+            None => {
+                Hybrid
+                    .sig_keygen(&mut OsEntropy)
+                    .map_err(|e| Error::Bind(e.to_string()))?
+                    .0
+            }
+        };
+        if peer_auth_key.suite != Hybrid::ID || Hybrid.sig_public(&peer_auth_key).is_err() {
+            return Err(Error::PeerAuthKey);
+        }
+        // An acceptor selects the first of its protocols that the dialer
+        // offers.
+        let alpns = if v1_only {
+            vec![ALPN_V1.to_vec()]
+        } else {
+            vec![ALPN.to_vec(), ALPN_V1.to_vec()]
+        };
         let mut builder = Endpoint::builder(presets::Empty)
             .crypto_provider(tls::provider())
-            .alpns(vec![ALPN.to_vec()])
+            .alpns(alpns)
             .relay_mode(relay_mode);
         if config.direct && config.discover_lan {
             builder = builder.address_lookup(
@@ -312,6 +616,12 @@ impl Transport {
         let shared = Arc::new(Shared {
             endpoint: endpoint.clone(),
             require_hybrid: config.require_hybrid,
+            require_peer_auth: config.require_peer_auth && !v1_only,
+            v1_only,
+            registry: Registry::default(),
+            peer_auth_key: Mutex::new(peer_auth_key),
+            pins: Mutex::default(),
+            admitted: Mutex::default(),
             connections: Mutex::default(),
             addresses: Mutex::default(),
             inbox: sender,
@@ -327,7 +637,7 @@ impl Transport {
                     let shared = Arc::clone(&shared);
                     tokio::spawn(async move {
                         if let Ok(connection) = incoming.await {
-                            let _ = shared.adopt(connection, false);
+                            let _ = shared.adopt(connection, false).await;
                         }
                     });
                 }
@@ -439,9 +749,70 @@ impl Transport {
         if connection.close_reason().is_some() {
             return None;
         }
+        let verdict = self
+            .shared
+            .admitted
+            .lock()
+            .expect("lock")
+            .get(&connection.stable_id())
+            .map_or(Verdict::Absent, |admitted| admitted.verdict.clone());
         Some(PeerConnection {
             key_exchange: tls::group(&connection).map(|group| format!("{group:?}")),
+            peer_auth: self.shared.judge(&remote, &verdict),
         })
+    }
+
+    /// The verification key of this endpoint's peer authentication key.
+    pub fn peer_auth_key(&self) -> PublicKey {
+        let secret = self.shared.peer_auth_key.lock().expect("lock");
+        Hybrid
+            .sig_public(&secret)
+            .expect("the key was checked when it was set")
+    }
+
+    /// Signs later proofs with `secret`, a signing key of suite `0x0003`.
+    /// Connections already authenticated keep their result.
+    pub fn set_peer_auth_key(&self, secret: airc_crypto::SecretKey) -> Result<(), Error> {
+        if secret.suite != Hybrid::ID || Hybrid.sig_public(&secret).is_err() {
+            return Err(Error::PeerAuthKey);
+        }
+        *self.shared.peer_auth_key.lock().expect("lock") = secret;
+        Ok(())
+    }
+
+    /// Replaces the pins: the peer authentication keys trusted for each
+    /// endpoint. With required peer authentication, a connection whose
+    /// verified key no pin names any more is closed.
+    pub fn set_pins(&self, pins: impl IntoIterator<Item = (PeerId, PublicKey)>) {
+        let mut map: HashMap<EndpointId, BTreeSet<PublicKey>> = HashMap::new();
+        for (peer, key) in pins {
+            if let Ok(id) = endpoint_id(&peer) {
+                map.entry(id).or_default().insert(key);
+            }
+        }
+        *self.shared.pins.lock().expect("lock") = map;
+        if !self.shared.require_peer_auth {
+            return;
+        }
+        let refused: Vec<_> = self
+            .shared
+            .admitted
+            .lock()
+            .expect("lock")
+            .values()
+            .filter(|admitted| {
+                matches!(admitted.verdict, Verdict::Verified(_))
+                    && self
+                        .shared
+                        .admissible(&admitted.remote, &admitted.verdict)
+                        .is_err()
+            })
+            .map(|admitted| (admitted.remote, admitted.connection.clone()))
+            .collect();
+        for (remote, connection) in refused {
+            self.shared.forget(remote, &connection);
+            self.shared.refuse(&connection, Error::PeerAuthUnpinned);
+        }
     }
 
     /// Sends `bytes` to `to`, connecting first if needed. One further

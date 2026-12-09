@@ -1,6 +1,6 @@
 //! Checks exact source histories against admitted replica entries.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{KemPublicKey, PublicKey, Registry};
 
@@ -71,6 +71,104 @@ impl Channel {
         self.acl.migration_anchors().ok_or(Error::Invalid(
             "migration bootstrap needs the source genesis",
         ))
+    }
+
+    /// The cut a proposal takes of what this replica holds now: each
+    /// author's longest contiguous prefix before any fork, shortened until
+    /// every causal parent, ACL reference, and key epoch an included entry
+    /// uses is inside the cut. Returns the heads and the ACL frontier, the
+    /// maximal ACL operations inside the cut.
+    pub(crate) fn current_cut(&self) -> Result<(Vec<MigrationHead>, Vec<MsgId>)> {
+        let mut heads: BTreeMap<PublicKey, u64> = BTreeMap::new();
+        for ((author, seq), id) in &self.slots {
+            let next = heads.get(author).map_or(0, |head| head + 1);
+            if *seq != next
+                || !self.entries.contains_key(id)
+                || self.fork(author).is_some_and(|fork| fork.seq <= *seq)
+                || self.outside_boundary(author, *seq)
+            {
+                continue;
+            }
+            heads.insert(author.clone(), *seq);
+        }
+        // Each pass removes at least one log position, so the loop ends.
+        loop {
+            let mut shortened = false;
+            let authors: Vec<PublicKey> = heads.keys().cloned().collect();
+            for author in authors {
+                let Some(&head) = heads.get(&author) else {
+                    continue;
+                };
+                let outside = (0..=head).find(|seq| {
+                    let envelope = &self.entries[&self.slots[&(author.clone(), *seq)]].envelope;
+                    self.references_outside(envelope, &heads)
+                });
+                if let Some(seq) = outside {
+                    match seq.checked_sub(1) {
+                        Some(last) => heads.insert(author, last),
+                        None => heads.remove(&author),
+                    };
+                    shortened = true;
+                }
+            }
+            if !shortened {
+                break;
+            }
+        }
+        let mut ops = BTreeSet::new();
+        let mut acl_parents = BTreeSet::new();
+        let heads: Vec<MigrationHead> = heads
+            .into_iter()
+            .map(|(author, seq)| {
+                for position in 0..=seq {
+                    let id = &self.slots[&(author.clone(), position)];
+                    let envelope = &self.entries[id].envelope;
+                    if self.direct.is_none() && is_acl(envelope) {
+                        ops.insert(id.clone());
+                        acl_parents.extend(envelope.auth.iter().cloned());
+                    }
+                }
+                let id = self.slots[&(author.clone(), seq)].clone();
+                MigrationHead { author, seq, id }
+            })
+            .collect();
+        let frontier = ops.difference(&acl_parents).cloned().collect();
+        Ok((heads, frontier))
+    }
+
+    /// Whether an entry depends on one outside `heads`.
+    fn references_outside(&self, envelope: &Envelope, heads: &BTreeMap<PublicKey, u64>) -> bool {
+        let epoch = match &envelope.body {
+            Body::Sealed(body) => Some(&body.epoch),
+            _ => None,
+        };
+        envelope
+            .parents
+            .iter()
+            .chain(&envelope.auth)
+            .chain(epoch)
+            .any(|reference| {
+                let Some(entry) = self.entries.get(reference) else {
+                    return true;
+                };
+                let dependency = &entry.envelope;
+                dependency.channel != self.id
+                    || heads
+                        .get(&dependency.author)
+                        .is_none_or(|head| dependency.seq > *head)
+                    || self.slots.get(&(dependency.author.clone(), dependency.seq))
+                        != Some(reference)
+            })
+    }
+
+    /// The entries of `author` this replica holds outside an applied
+    /// cutover's boundary, in log order.
+    pub(crate) fn outside_entries(&self, author: &PublicKey) -> Vec<MsgId> {
+        self.slots
+            .range((author.clone(), 0)..=(author.clone(), u64::MAX))
+            .filter(|((_, seq), _)| self.outside_boundary(author, *seq))
+            .map(|(_, id)| id.clone())
+            .collect()
     }
 
     /// Checks the author prefixes, their causal and epoch dependencies, and

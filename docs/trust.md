@@ -58,18 +58,22 @@ Owners do not trust each other. A member of a channel is trusted only to the ext
 
 ## Local daemon access
 
-The Unix socket or Windows named pipe is a trusted local endpoint. A client
-that can open it can select the daemon's primary identity or any helper it
-holds. The MCP process started with `--as HELPER_IDENTITY` fixes that selection
-for its tool calls. The daemon enforces the selected helper's channel scope
+The daemon's Unix socket or Windows named pipe is trusted. A client that
+can open it can select the daemon's primary identity or any helper it holds.
+The MCP process started with `--as HELPER_IDENTITY` fixes that selection for
+its tool calls. The daemon enforces the selected helper's channel scope
 before dispatch.
 
-For an isolated worker, a trusted launcher can provide the pipes from
-`airc mcp --helper IDENTITY` or `airc sub connect IDENTITY`. The daemon
-binds each backend connection to one live helper admission. The host
-restricts access to the raw daemon endpoint, parent state directory and MCP
-connection, and other workers' pipes. A shell that can open the trusted
-endpoint has that endpoint's full authority.
+For a helper process that runs a shell, a launcher gives it only the pipes
+of `airc mcp --helper IDENTITY` or `airc sub connect IDENTITY`. The daemon
+binds each of their connections to one live helper admission. The launcher
+starts the helper process in a helper sandbox that keeps the daemon's socket
+or pipe, the state directory, the launcher's own MCP connection, and other
+helpers' pipes out of its reach: a container, the
+[macOS sandbox profile](../scripts/helper-sandbox/macos.sb), or the
+[bubblewrap wrapper](../scripts/helper-sandbox/bwrap.sh). A shell that can
+open the daemon's socket or pipe has the full authority of a primary
+connection.
 [Bound connection and host isolation](adr/0029-helper-process-isolation.md)
 
 The GUI's SSH connection uses the remote account's socket permissions. It

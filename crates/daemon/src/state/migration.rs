@@ -4,7 +4,10 @@ use std::fs::File;
 
 use airc_crypto::{Registry, SecretKey};
 use airc_node::{Node, Stored};
-use airc_proto::migration::{MigrationPolicy, MigrationPolicyId, MigrationProposal, MigrationVote};
+use airc_proto::migration::{
+    MigrationHistory, MigrationPolicy, MigrationPolicyId, MigrationProposal, MigrationRoster,
+    MigrationVote,
+};
 
 use super::{Journal, Keys, Paths, io_at};
 use crate::Error;
@@ -74,6 +77,40 @@ impl MigrationAuthority {
         let record = self.node.prepare_migration_vote(proposal, secret)?;
         self.persist(record)?;
         Ok(self.node.endorse_migration(proposal, secret)?)
+    }
+
+    /// Votes for `proposal` once `history` and `roster` hash to its
+    /// commitments. The caller checks both against a replica first, as
+    /// `migration_check` does while the daemon runs.
+    pub fn vote(
+        &mut self,
+        proposal: &MigrationProposal,
+        history: &MigrationHistory,
+        roster: &MigrationRoster,
+        secret: &SecretKey,
+    ) -> Result<MigrationVote, Error> {
+        let registry = self.node.registry().clone();
+        let invalid = |error: airc_proto::Error| Error::Node(error.into());
+        if history.source() != &proposal.source
+            || history.commitment(&registry).map_err(invalid)? != proposal.history
+        {
+            return Err(invalid(airc_proto::Error::Invalid(
+                "the history evidence does not match the proposal",
+            )));
+        }
+        if roster.successor() != &proposal.successor
+            || roster.commitment(&registry).map_err(invalid)? != proposal.roster
+        {
+            return Err(invalid(airc_proto::Error::Invalid(
+                "the roster does not match the proposal",
+            )));
+        }
+        self.endorse(proposal, secret)
+    }
+
+    /// The source's durably pinned policy.
+    pub fn policy(&self, source: &airc_proto::ChannelId) -> Option<&MigrationPolicy> {
+        self.node.migration_policy(source)
     }
 
     fn persist(&mut self, record: Option<Stored>) -> Result<(), Error> {

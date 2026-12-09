@@ -39,10 +39,31 @@ pub(crate) enum MessageCommand {
         /// token.
         #[arg(long, value_name = "MESSAGE")]
         reply_to: Option<String>,
+        /// If a certified cutover closed the channel, send to its successor.
+        #[arg(long, conflicts_with = "batch")]
+        follow_successor: bool,
         #[command(flatten)]
         batch: Batch,
         #[command(flatten)]
         idem: Idem,
+    },
+    /// List your messages that a closed channel holds outside its boundary.
+    ///
+    /// Your daemon wrote them before it learned of the cutover, so they
+    /// are not part of the channel. Send one again in the successor with
+    /// 'airc message resend'.
+    Pending {
+        /// The closed channel, as a ch:… token or a name.
+        channel: String,
+    },
+    /// Send a pending message again in the successor of its channel.
+    ///
+    /// Sending the same message again writes nothing new.
+    Resend {
+        /// The closed channel, as a ch:… token or a name.
+        channel: String,
+        /// The message token (msg:…) that 'airc message pending' printed.
+        message: String,
     },
     /// Forward a message from this channel or from a different channel.
     ///
@@ -124,6 +145,10 @@ pub(crate) enum MessageCommand {
         /// result contains the position to continue from.
         #[arg(long, value_name = "BYTES", conflicts_with = "follow")]
         max_bytes: Option<u64>,
+        /// If the channel succeeds another, first print the latest entries
+        /// of the predecessor, up to --limit, and the boundary.
+        #[arg(long, conflicts_with = "follow")]
+        predecessor: bool,
     },
     /// Read the latest entries of a channel. This does not move the read
     /// cursor.

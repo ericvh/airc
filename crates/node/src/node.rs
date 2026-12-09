@@ -23,6 +23,7 @@ mod attachments;
 mod authoring;
 mod checkpoint;
 mod contacts;
+mod continuity;
 mod cutover_exchange;
 mod exchange;
 
@@ -30,6 +31,7 @@ pub use checkpoint::Checkpoint;
 pub use quota::Quota;
 mod epochs;
 mod history;
+mod history_archive;
 mod history_keys;
 mod identities;
 mod ingest;
@@ -52,8 +54,10 @@ mod versions;
 
 pub use crate::error::Error;
 pub use attachments::{Attachment, AttachmentUpload};
+pub use history_archive::{HistoryExport, HistoryImport};
 pub use leases::LeaseRequest;
 pub use membership::{MemberAdmission, MemberRoleChange, MemberRoleUpdate};
+pub use migration::{MigrationDraft, SuccessorDraft};
 pub use quorum::QuorumLeaseRequest;
 pub use reading::{SearchMatch, SearchPage};
 pub use social::{Activity, ForwardMessage, Reaction, ReactionUpdate, Thread, ThreadWatch};
@@ -61,7 +65,7 @@ pub use stored::Stored;
 pub use subchannels::SubchannelDraft;
 pub use subs::{SubGrant, SubIdentityAdmission};
 pub use succession::{CutoverEvidence, Succession};
-pub use versions::{VersionKind, VersionObservation};
+pub use versions::{UnsupportedSuccessor, VersionKind, VersionObservation};
 
 /// Join requests held for the driver. Further ones are dropped.
 const MAX_JOIN_REQUESTS: usize = 256;
@@ -145,6 +149,10 @@ pub struct Node {
     cutover_pulls: cutover_exchange::EvidencePulls,
     /// Deliveries of history keys fully installed or found unusable.
     history_absorbed: BTreeSet<MsgId>,
+    /// Direct channels joined without a replica, as a successor seat joins
+    /// the source it is served: the replica starts with the first key
+    /// operation that names both parties.
+    awaited_direct: BTreeSet<ChannelId>,
     owner_exchanges: owner_exchange::Exchanges,
     /// Identities each endpoint has proven it speaks for, with the latest
     /// expiration time of each signed binding.
@@ -201,6 +209,7 @@ impl Node {
             cutovers: succession::Cutovers::default(),
             cutover_pulls: cutover_exchange::EvidencePulls::default(),
             history_absorbed: BTreeSet::new(),
+            awaited_direct: BTreeSet::new(),
             owner_exchanges: owner_exchange::Exchanges::default(),
             peers: BTreeMap::new(),
             cursors: BTreeMap::new(),
@@ -500,10 +509,19 @@ impl Node {
         &self.registry
     }
 
-    /// Starts tracking a group channel named by an invitation. Entries arrive
-    /// once a member's node sees a grant for one of this node's identities.
+    /// Starts tracking a channel. Entries of a group channel arrive once a
+    /// member's node sees a grant for one of this node's identities. A
+    /// direct channel that no local identity is a party to, such as the
+    /// source of a migration this node holds a successor seat of, starts
+    /// with its first key operation: that names both parties, whose keys
+    /// derive the channel.
     pub fn join(&mut self, channel: &ChannelId) {
-        if !channel.is_direct() && !self.channels.contains_key(channel) {
+        if self.channels.contains_key(channel) {
+            return;
+        }
+        if channel.is_direct() {
+            self.awaited_direct.insert(channel.clone());
+        } else {
             self.channels
                 .insert(channel.clone(), Channel::group(channel.clone()));
         }

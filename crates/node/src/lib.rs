@@ -28,10 +28,11 @@ pub use node::activity_feed::{
 };
 pub use node::{
     Activity, Attachment, AttachmentUpload, ChannelTerms, Checkpoint, CutoverEvidence,
-    ForwardMessage, Item, LeaseRequest, MemberAdmission, MemberRoleChange, MemberRoleUpdate, Node,
-    QuorumLeaseRequest, Quota, Reaction, ReactionUpdate, ReadableStream, SearchMatch, SearchPage,
-    Stored, SubGrant, SubIdentityAdmission, SubchannelDraft, Succession, Thread, ThreadWatch,
-    VersionKind, VersionObservation,
+    ForwardMessage, HistoryExport, HistoryImport, Item, LeaseRequest, MemberAdmission,
+    MemberRoleChange, MemberRoleUpdate, MigrationDraft, Node, QuorumLeaseRequest, Quota, Reaction,
+    ReactionUpdate, ReadableStream, SearchMatch, SearchPage, Stored, SubGrant,
+    SubIdentityAdmission, SubchannelDraft, Succession, SuccessorDraft, Thread, ThreadWatch,
+    UnsupportedSuccessor, VersionKind, VersionObservation,
 };
 pub use owner::{OwnerConflict, OwnerResolution, resolve_owner};
 pub use quorum::{CertifiedDecision, Equivocation, QuorumLease, QuorumState};

@@ -312,7 +312,30 @@ impl Channel {
         }
     }
 
-    /// Held entries that `theirs` lacks and that one of `readers` may be
+    /// Whether a successor seat entitled to this closed source's history is
+    /// sent the entry: an entry inside the cutover's boundary that is no
+    /// content entry, or a content entry of an epoch in `content`, the
+    /// epochs the seat's owner may read.
+    ///
+    /// As with [`Channel::sent_to`], this avoids transferring ciphertext
+    /// the seat cannot open. Read access is key possession.
+    pub(crate) fn sent_to_seat(&self, content: &BTreeSet<MsgId>, id: &MsgId) -> bool {
+        let Some(entry) = self.entries.get(id) else {
+            return false;
+        };
+        let envelope = &entry.envelope;
+        self.is_closed()
+            && !self.outside_boundary(&envelope.author, envelope.seq)
+            && match &envelope.body {
+                Body::Sealed(sealed) if sealed.chain == Chain::Content => {
+                    content.contains(&sealed.epoch)
+                }
+                _ => true,
+            }
+    }
+
+    /// Held entries that `theirs` lacks and that one of `readers`, or a
+    /// successor seat with access to the `seat` content epochs, may be
     /// given, in arrival order.
     ///
     /// Where the peer's head for an author differs from the entry held at
@@ -322,6 +345,7 @@ impl Channel {
         &mut self,
         theirs: &Summary,
         readers: &BTreeSet<PublicKey>,
+        seat: Option<&BTreeSet<MsgId>>,
         mailbox: MailboxAccess,
     ) -> Vec<Signed<Envelope>> {
         let floor = self
@@ -361,6 +385,8 @@ impl Channel {
             let envelope = &this.entries[id].envelope;
             theirs.window.contains(&envelope.author, envelope.seq)
                 && !holds(&envelope.author, envelope.seq)
+                // Held past a cutover's boundary, and not passed on.
+                && !this.outside_boundary(&envelope.author, envelope.seq)
                 && this.retains_at(envelope, floor)
                 && match mailbox {
                     MailboxAccess::Active => true,
@@ -414,7 +440,8 @@ impl Channel {
                 continue;
             }
             let allowed = mailbox != MailboxAccess::None
-                || readers.iter().any(|reader| self.sent_to(reader, &id));
+                || readers.iter().any(|reader| self.sent_to(reader, &id))
+                || seat.is_some_and(|content| self.sent_to_seat(content, &id));
             if allowed && let Some(signed) = &self.entries[&id].signed {
                 missing.push(signed.clone());
                 if missing.len() >= BATCH {

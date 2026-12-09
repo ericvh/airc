@@ -3,7 +3,8 @@
 //! A token is a prefix, a colon, and the lowercase hexadecimal canonical
 //! encoding of the value. An identity alone is printed as `<suite>:<hex>`.
 
-use airc_crypto::{Digest, KemPublicKey, PublicKey, SuiteId};
+use airc_crypto::suites::Hybrid;
+use airc_crypto::{Digest, KemPublicKey, PublicKey, Suite, SuiteId};
 use airc_net::PeerAddr;
 use airc_net::PeerId;
 use airc_proto::owner::OwnerId;
@@ -67,6 +68,17 @@ pub fn parse_identity(text: &str) -> Option<PublicKey> {
     let (suite, bytes) = text.split_once(':')?;
     let suite = u16::from_str_radix(suite, 16).ok()?;
     Some(PublicKey::new(SuiteId(suite), unhex(bytes)?))
+}
+
+/// A peer authentication key as `0003:<hex>`, the form of an identity.
+pub fn peer_auth_key(key: &PublicKey) -> String {
+    key.to_string()
+}
+
+/// Parses [`peer_auth_key`]: a valid signing key of suite `0x0003`.
+pub fn parse_peer_auth_key(text: &str) -> Option<PublicKey> {
+    let key = parse_identity(text)?;
+    (key.suite == Hybrid::ID && Hybrid.validate_signing_key(&key).is_ok()).then_some(key)
 }
 
 /// What another party needs to admit an identity to a channel or open a
@@ -167,6 +179,25 @@ pub fn parse_owner(text: &str) -> Option<OwnerId> {
     parse("owner", text)
 }
 
+/// An owner a migration counts: `owner:…` for an enrolled owner, the
+/// identity of a legacy owner's key.
+pub fn migration_owner(owner: &airc_proto::migration::MigrationOwner) -> String {
+    match owner {
+        airc_proto::migration::MigrationOwner::Enrolled(id) => self::owner(id),
+        airc_proto::migration::MigrationOwner::Legacy(key) => identity(key),
+    }
+}
+
+/// Parses [`migration_owner`]'s form.
+pub fn parse_migration_owner(text: &str) -> Option<airc_proto::migration::MigrationOwner> {
+    use airc_proto::migration::MigrationOwner;
+    if text.starts_with("owner:") {
+        parse_owner(text).map(MigrationOwner::Enrolled)
+    } else {
+        parse_identity(text).map(MigrationOwner::Legacy)
+    }
+}
+
 /// A [`PeerAddr`] as tokens encode it: endpoint ID, relay URLs, and
 /// direct socket addresses as text.
 type AddrWire = (Vec<u8>, Vec<String>, Vec<String>);
@@ -212,20 +243,30 @@ pub struct Invite {
     pub secret: [u8; 16],
     /// When the inviter stops honouring it, Unix milliseconds.
     pub expires_ms: u64,
+    /// The peer authentication key of the inviter's endpoint, which the
+    /// invitee pins for it. Absent from tokens of version 1.
+    pub peer_auth: Option<PublicKey>,
 }
 
-/// An invitation. Whoever holds the token can use it.
+/// Version of invitation tokens that carry the inviter's peer
+/// authentication key. A token of version 1 ends after `expires_ms`.
+pub const INVITE_VERSION: u8 = 2;
+
+/// An invitation. Whoever holds the token can use it. The token is of
+/// version 2 when it carries a peer authentication key; builds that read
+/// only version 1 refuse it.
 pub fn invite(invite: &Invite) -> String {
-    token(
-        INVITE,
-        &(
-            &invite.channel,
-            &invite.inviter,
-            addr_wire(&invite.addr),
-            invite.secret,
-            invite.expires_ms,
-        ),
-    )
+    let v1 = (
+        &invite.channel,
+        &invite.inviter,
+        addr_wire(&invite.addr),
+        invite.secret,
+        invite.expires_ms,
+    );
+    match &invite.peer_auth {
+        None => token(INVITE, &v1),
+        Some(key) => token(INVITE, &(v1, INVITE_VERSION, key)),
+    }
 }
 
 /// Whether `text` has the form of an invitation token, which names an
@@ -238,16 +279,25 @@ pub fn is_invite(text: &str) -> bool {
 /// The prefix of an invitation token.
 const INVITE: &str = "invite";
 
-/// Parses [`invite`].
+/// The fields of an invitation token of version 1.
+type InviteV1 = (ChannelId, PublicKey, AddrWire, [u8; 16], u64);
+
+/// Parses [`invite`], of version 1 or 2. Version 1 is a strict prefix of
+/// version 2, so a token parses as one version only.
 pub fn parse_invite(text: &str) -> Option<Invite> {
-    let (channel, inviter, addr, secret, expires_ms): (ChannelId, PublicKey, AddrWire, _, u64) =
-        parse(INVITE, text)?;
+    let ((channel, inviter, addr, secret, expires_ms), peer_auth) =
+        match parse::<(InviteV1, u8, PublicKey)>(INVITE, text) {
+            Some((v1, INVITE_VERSION, key)) => (v1, Some(parse_peer_auth_key(&key.to_string())?)),
+            Some(_) => return None,
+            None => (parse::<InviteV1>(INVITE, text)?, None),
+        };
     Some(Invite {
         channel,
         inviter,
         addr: addr_from_wire(addr)?,
         secret,
         expires_ms,
+        peer_auth,
     })
 }
 
@@ -443,6 +493,7 @@ mod tests {
             addr: addr(),
             secret: [9; 16],
             expires_ms: 1_700_000_000_000,
+            peer_auth: None,
         };
         let direct: Vec<String> = invite.addr.direct.iter().map(ToString::to_string).collect();
         let owned = (
@@ -458,6 +509,47 @@ mod tests {
         );
         let text = self::invite(&invite);
         assert_eq!(text, token(INVITE, &owned));
-        assert_eq!(parse_invite(&text), Some(invite));
+        assert_eq!(parse_invite(&text), Some(invite.clone()));
+
+        // Version 2 appends the version and the inviter's peer
+        // authentication key.
+        let (_, key) = Hybrid.sig_keygen(&mut airc_crypto::OsEntropy).unwrap();
+        let pinned = Invite {
+            peer_auth: Some(key.clone()),
+            ..invite.clone()
+        };
+        let text = self::invite(&pinned);
+        assert_eq!(text, token(INVITE, &(owned, INVITE_VERSION, &key)));
+        assert_eq!(parse_invite(&text), Some(pinned.clone()));
+        assert_eq!(parse_peer_auth_key(&peer_auth_key(&key)), Some(key.clone()));
+        assert_eq!(
+            parse_peer_auth_key(&format!("0001:{}", hex(&key.bytes))),
+            None
+        );
+
+        // Another version, or a key of another suite, is refused.
+        let owned_again = {
+            let direct: Vec<String> = pinned.addr.direct.iter().map(ToString::to_string).collect();
+            (
+                pinned.channel.clone(),
+                pinned.inviter.clone(),
+                (
+                    pinned.addr.peer.0.clone(),
+                    pinned.addr.relays.clone(),
+                    direct,
+                ),
+                pinned.secret,
+                pinned.expires_ms,
+            )
+        };
+        assert_eq!(
+            parse_invite(&token(INVITE, &(&owned_again, 3u8, &key))),
+            None
+        );
+        let classic = PublicKey::new(SuiteId(1), vec![5; 32]);
+        assert_eq!(
+            parse_invite(&token(INVITE, &(&owned_again, INVITE_VERSION, &classic))),
+            None
+        );
     }
 }

@@ -71,17 +71,26 @@ impl Node {
         }
         let id = verified.id.clone();
         if !self.channels.contains_key(&channel) {
-            // A direct channel opens on first contact if it is ours.
+            // A direct channel opens on first contact if it is ours, or with
+            // its first key operation if it was joined.
             let author = &verified.envelope.author;
             let mine = self.locals.keys().find(|local| {
                 ChannelId::direct(local, author, &self.registry).is_ok_and(|id| id == channel)
             });
-            let Some(mine) = mine.cloned() else {
-                return;
+            let parties = match mine {
+                Some(mine) => (mine.clone(), author.clone()),
+                None if self.awaited_direct.contains(&channel) => {
+                    let Some(parties) = direct_parties(&verified.envelope, &self.registry) else {
+                        return;
+                    };
+                    parties
+                }
+                None => return,
             };
+            self.awaited_direct.remove(&channel);
             self.channels.insert(
                 channel.clone(),
-                Channel::direct(channel.clone(), mine, author.clone()),
+                Channel::direct(channel.clone(), parties.0, parties.1),
             );
         }
         let replica = self.channels.get_mut(&channel).expect("replica exists");
@@ -129,23 +138,37 @@ impl Node {
     }
 
     fn prepare_replay(&mut self, envelope: &Envelope) {
-        self.join(&envelope.channel);
-        // A direct channel this node opened starts with its own key
-        // operation, which names the other member.
-        if let Body::Acl(AclOp::Rekey(keys)) = &envelope.body
-            && envelope.channel.is_direct()
-            && self.locals.contains_key(&envelope.author)
-            && !self.channels.contains_key(&envelope.channel)
-            && let Some(other) = keys.recipients().find(|r| **r != envelope.author)
-        {
-            self.channels.insert(
-                envelope.channel.clone(),
-                Channel::direct(
+        if envelope.channel.is_direct() {
+            // A held direct channel starts with a key operation, which names
+            // both parties. The other party may have written it, and this
+            // node may be a party or only have joined the channel.
+            if !self.channels.contains_key(&envelope.channel)
+                && let Some((a, b)) = direct_parties(envelope, &self.registry)
+            {
+                self.awaited_direct.remove(&envelope.channel);
+                self.channels.insert(
                     envelope.channel.clone(),
-                    envelope.author.clone(),
-                    other.clone(),
-                ),
-            );
+                    Channel::direct(envelope.channel.clone(), a, b),
+                );
+            }
+            return;
         }
+        self.join(&envelope.channel);
     }
+}
+
+/// The two parties of a direct channel that `envelope`, a key operation in
+/// it, names: its author and the other recipient, when their keys derive
+/// the channel.
+fn direct_parties(
+    envelope: &Envelope,
+    registry: &airc_crypto::Registry,
+) -> Option<(airc_crypto::PublicKey, airc_crypto::PublicKey)> {
+    let Body::Acl(AclOp::Rekey(keys)) = &envelope.body else {
+        return None;
+    };
+    let other = keys.recipients().find(|r| **r != envelope.author)?;
+    ChannelId::direct(&envelope.author, other, registry)
+        .is_ok_and(|id| id == envelope.channel)
+        .then(|| (envelope.author.clone(), other.clone()))
 }

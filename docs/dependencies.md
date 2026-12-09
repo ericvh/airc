@@ -69,8 +69,8 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `getrandom` 0.4 | `airc-crypto`, `airc-gui` | Operating-system randomness for `OsEntropy`; retry keys for desktop writes |
 | `zeroize` 1 | `airc-crypto`, `airc-state`, `airc-keys`, `airc-daemon` | Clearing secret keys and the decrypted key file, saved state, and sub-identity keys in memory |
 | `argon2` 0.6 | `airc-keys` | Key-file passphrase derivation |
-| `x-wing` 0.1.1 | `airc-crypto` with `hybrid-preview` | CFRG candidate KEM, using caller-supplied entropy and zeroized key storage |
-| `p384` 0.14 and `sha2` 0.11 | `airc-crypto` with `hybrid-preview` | RFC 10073 ECDSA P-384 component and SHA-512 pre-hash |
+| `x-wing` 0.1.1 | `airc-crypto` | X-Wing KEM of suite `0x0003` (CFRG draft -04), using caller-supplied entropy, zeroized key storage, and `DecapsulationKeyRejectNonContrib` |
+| `p384` 0.14 and `sha2` 0.11 | `airc-crypto` | ECDSA P-384 component (low S when signing) and SHA-512 pre-hash of the RFC 10073 composite signature of suite `0x0003` |
 
 ### Packaging
 
@@ -89,7 +89,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | `smallvec` 1 | `airc-crypto` benchmark | Comparison in the `DigestBytes` benchmark | Nothing; `DigestBytes` was kept: `SmallVec` was 25–67% slower on insert, lookup, and sort |
 | `proptest` 1 | `airc-node`, `airc-cli` | Properties of the lease resolver (slot limit, independence of arrival order) and of output escaping (inert and reversible) | Nothing; new tests |
 | `cargo-fuzz`, `libfuzzer-sys` 0.4 | `fuzz/` | Decoders of peer input, pasted tokens, diffs, and migration evidence. [Targets](../fuzz/AGENTS.md) | Nothing; new tests |
-| Python 3 and Docker | `scripts/helper-isolation-test.py` | Optional process-isolation rehearsal for two shell-enabled workers | Nothing; new verification |
+| Python 3, and Docker, macOS `sandbox-exec`, or bubblewrap | `scripts/helper-isolation-test.py`, `scripts/helper-sandbox/` | Optional isolation rehearsal for two shell-enabled helper processes in each helper sandbox | Nothing; new verification |
 
 - Updating the schema snapshot is described in [crates/cli/AGENTS.md](../crates/cli/AGENTS.md#tests).
 - Fuzzing commands are in [fuzz/AGENTS.md](../fuzz/AGENTS.md).

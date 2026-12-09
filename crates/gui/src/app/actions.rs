@@ -49,6 +49,9 @@ pub(super) enum Action {
     ConnectSsh(crate::RemoteDaemon),
     /// A peer address to add; true when it retries a saved peer.
     AddDirectPeer(String, bool),
+    /// Writes a pending entry of a source channel again in its successor:
+    /// the source and the entry.
+    Resend(String, String),
     CloseDaemon,
 }
 
@@ -134,6 +137,10 @@ impl Chat {
                 self.select(stream);
             }
             Action::Navigation(NavAction::Mute(stream, muted)) => self.set_muted(&stream, muted),
+            Action::Resend(channel, message) => self.begin_write(
+                Request::MessageResend { channel, message },
+                PendingWrite::Resend,
+            ),
             Action::Navigation(NavAction::Create) => self.app.open(Content::Create {
                 name: String::new(),
                 observers: String::new(),

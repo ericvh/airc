@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use airc_api::api::{self, Request};
 
 use super::Session;
-use crate::args::PeerCommand;
+use crate::args::{PeerAuthCommand, PeerCommand};
 use crate::output::{Failure, Output, label, list, optional, printable, typed, utc, yes};
 
 pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output, Failure> {
@@ -37,6 +37,9 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                     let mut line = format!("{}  {}", p.peer, state_text(p));
                     if let Some(group) = &p.key_exchange {
                         let _ = write!(line, " ({})", label(group));
+                    }
+                    if let Some(result) = &p.peer_auth {
+                        let _ = write!(line, "  peer authentication {}", api::name(result));
                     }
                     if let Some(release) = &p.release {
                         let _ = write!(
@@ -73,6 +76,45 @@ pub(super) fn execute(command: PeerCommand, session: &Session) -> Result<Output,
                 |peer| format!("{}  {}", peer.peer, peer.addr),
                 Some("No direct peer addresses shared."),
             ))
+        }
+        PeerCommand::Pin { endpoint, key } => {
+            let value = session.call(Request::PeerPin {
+                peer: endpoint,
+                key,
+            })?;
+            let pin: api::PeerPin = typed(&value)?;
+            Ok(Output {
+                plain: None,
+                text: format!("Pinned a peer authentication key for {}", pin.peer),
+                value,
+            })
+        }
+        PeerCommand::Unpin { endpoint } => {
+            let value = session.call(Request::PeerUnpin { peer: endpoint })?;
+            let peer = value["peer"].as_str().unwrap_or_default();
+            let text = if value["removed"] == true {
+                format!("Removed the pin of {peer}")
+            } else {
+                format!("No pin of {peer} to remove")
+            };
+            Ok(Output {
+                plain: None,
+                text,
+                value,
+            })
+        }
+        PeerCommand::Auth(command) => {
+            let request = match command {
+                PeerAuthCommand::Show => Request::PeerAuthShow,
+                PeerAuthCommand::Rotate => Request::PeerAuthRotate,
+            };
+            let value = session.call(request)?;
+            let key: api::PeerAuthKey = typed(&value)?;
+            Ok(Output {
+                plain: Some(key.key.clone()),
+                text: key.key,
+                value,
+            })
         }
         PeerCommand::Lookup { endpoint } => {
             let value = session.call(Request::PeerLookup { peer: endpoint })?;

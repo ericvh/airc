@@ -64,6 +64,59 @@ impl Node {
         )?)
     }
 
+    /// Reserves the bootstrap lock for an approval by local identity `me`
+    /// of every original anchor whose current signer it is. Append and
+    /// restore the returned record, then call
+    /// [`Node::endorse_local_migration_bootstrap`].
+    pub fn prepare_local_migration_approval(
+        &mut self,
+        me: &PublicKey,
+        policy: &MigrationPolicy,
+    ) -> crate::Result<Option<Stored>> {
+        let secret = self
+            .locals
+            .get(me)
+            .ok_or(crate::Error::UnknownIdentity)?
+            .secret
+            .clone();
+        let anchors = self.local_anchors(me, policy)?;
+        let anchor = anchors.first().ok_or(ProtocolError::Invalid(
+            "this identity is the current signer of no original anchor",
+        ))?;
+        self.prepare_migration_approval(policy, anchor, &secret)
+    }
+
+    /// The approvals of local identity `me`, one per original anchor whose
+    /// current signer it is, once the lock is durable.
+    pub fn endorse_local_migration_bootstrap(
+        &self,
+        me: &PublicKey,
+        policy: &MigrationPolicy,
+    ) -> crate::Result<Vec<MigrationApproval>> {
+        let secret = &self
+            .locals
+            .get(me)
+            .ok_or(crate::Error::UnknownIdentity)?
+            .secret;
+        self.local_anchors(me, policy)?
+            .iter()
+            .map(|anchor| self.endorse_migration_bootstrap(policy, anchor, secret))
+            .collect()
+    }
+
+    fn local_anchors(
+        &self,
+        me: &PublicKey,
+        policy: &MigrationPolicy,
+    ) -> crate::Result<Vec<PublicKey>> {
+        Ok(self
+            .migration_approvers(policy)?
+            .into_iter()
+            .filter(|(_, signer)| *signer == me)
+            .map(|(anchor, _)| anchor.clone())
+            .collect())
+    }
+
     fn migration_approval_context(
         &self,
         policy: &MigrationPolicy,
@@ -79,7 +132,7 @@ impl Node {
         Ok(policy.id(&self.registry)?)
     }
 
-    fn migration_approvers(
+    pub(super) fn migration_approvers(
         &self,
         policy: &MigrationPolicy,
     ) -> crate::Result<BTreeMap<&PublicKey, &PublicKey>> {

@@ -727,3 +727,240 @@ fn a_direct_successor_roster_seats_the_two_parties_its_id_names() {
     };
     assert!(MigrationRoster::direct(vec![a, member], &registry).is_err());
 }
+
+/// A sealed chat entry at position `seq` of `author` in `channel`, under
+/// `keys` of the epoch `epoch`.
+fn sealed_entry(
+    registry: &Registry,
+    channel: &ChannelId,
+    secret: &SecretKey,
+    author: &PublicKey,
+    seq: u64,
+    epoch: &MsgId,
+    keys: &airc_proto::EpochKeys,
+) -> airc_proto::Signed<airc_proto::Envelope> {
+    use airc_proto::{Body, Chain, Content, Envelope, Sealed, Slot};
+    let body = Body::Chat {
+        content: Content::text("kept"),
+        reply_to: None,
+    };
+    let slot = Slot {
+        channel,
+        author,
+        seq,
+    };
+    let sealed = Sealed::seal(slot, Chain::Content, epoch, keys, &body, registry).unwrap();
+    let mut envelope = Envelope::new(
+        channel.clone(),
+        author.clone(),
+        seq,
+        None,
+        Body::Sealed(sealed),
+    );
+    envelope.auth = vec![epoch.clone()];
+    envelope.seal(secret, registry).unwrap()
+}
+
+#[test]
+fn a_history_archive_seals_its_keys_to_one_kem_key_and_checks_its_envelopes() {
+    use airc_proto::EpochKeys;
+    use airc_proto::migration::HistoryArchive;
+
+    let registry = Registry::default();
+    let classic = registry.get(Classic::ID).unwrap();
+    let mut entropy = SeededEntropy::new(b"history archive");
+    let (secret, author) = classic.sig_keygen(&mut entropy).unwrap();
+    let source = ChannelId::Group(digest(&registry, Classic::ID, b"archived source"));
+    let other = ChannelId::Group(digest(&registry, Classic::ID, b"other source"));
+    let epoch = MsgId(digest(&registry, Classic::ID, b"first epoch"));
+    let keys = EpochKeys::generate(Classic::ID, &registry, &mut entropy).unwrap();
+    let envelope = sealed_entry(&registry, &source, &secret, &author, 0, &epoch, &keys);
+    // The recipient's KEM key may belong to another suite.
+    let post_quantum = registry.get(PostQuantum::ID).unwrap();
+    let (kem_secret, kem_public) = post_quantum.kem_keygen(&mut entropy).unwrap();
+    let (other_secret, _) = post_quantum.kem_keygen(&mut entropy).unwrap();
+    let held = vec![(epoch.clone(), keys.clone())];
+
+    let archive = HistoryArchive::seal(
+        source.clone(),
+        &kem_public,
+        &held,
+        vec![envelope.clone()],
+        &registry,
+        &mut entropy,
+    )
+    .unwrap();
+    let bytes = archive.to_bytes().unwrap();
+    assert_eq!(bytes[0], 1, "format version");
+    let decoded = HistoryArchive::from_bytes(&bytes, &registry).unwrap();
+    assert_eq!(decoded, archive);
+    assert_eq!(decoded.source(), &source);
+    assert_eq!(decoded.recipient(), &kem_public);
+    assert_eq!(decoded.envelopes(), std::slice::from_ref(&envelope));
+    assert_eq!(decoded.open_keys(&kem_secret, &registry).unwrap(), held);
+    assert!(decoded.open_keys(&other_secret, &registry).is_err());
+    // The keys appear nowhere in plaintext.
+    assert!(!bytes.windows(keys.control.len()).any(|w| w == keys.control));
+
+    // Another version, trailing bytes, and an oversized input are refused.
+    let mut newer = bytes.clone();
+    newer[0] = 2;
+    assert!(HistoryArchive::from_bytes(&newer, &registry).is_err());
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(HistoryArchive::from_bytes(&trailing, &registry).is_err());
+    let oversized = vec![1u8; airc_proto::limits::MAX_HISTORY_ARCHIVE_BYTES + 1];
+    assert!(matches!(
+        HistoryArchive::from_bytes(&oversized, &registry),
+        Err(airc_proto::Error::TooLarge { .. })
+    ));
+
+    // An envelope of another channel, or with a broken signature, is refused.
+    let stranger = sealed_entry(&registry, &other, &secret, &author, 0, &epoch, &keys);
+    assert!(
+        HistoryArchive::seal(
+            source.clone(),
+            &kem_public,
+            &held,
+            vec![stranger],
+            &registry,
+            &mut entropy,
+        )
+        .is_err()
+    );
+    // The last bytes are the last envelope's signature.
+    let mut tampered = bytes;
+    let last = tampered.len() - 1;
+    tampered[last] ^= 1;
+    assert!(HistoryArchive::from_bytes(&tampered, &registry).is_err());
+
+    // Keys must fit the source suite and be strictly ascending by epoch.
+    let unsorted = vec![held[0].clone(), held[0].clone()];
+    assert!(
+        HistoryArchive::seal(
+            source.clone(),
+            &kem_public,
+            &unsorted,
+            vec![],
+            &registry,
+            &mut entropy
+        )
+        .is_err()
+    );
+    let short = vec![(
+        epoch,
+        EpochKeys {
+            control: vec![0; 3],
+            content: None,
+        },
+    )];
+    assert!(
+        HistoryArchive::seal(source, &kem_public, &short, vec![], &registry, &mut entropy).is_err()
+    );
+}
+
+#[test]
+fn policy_proposal_and_vote_files_round_trip_and_refuse_other_versions() {
+    let cutover = Cutover::group();
+    let registry = &cutover.registry;
+    let policy = cutover.policy.to_bytes().unwrap();
+    assert_eq!(policy[0], 1);
+    assert_eq!(
+        MigrationPolicy::from_bytes(&policy, registry).unwrap(),
+        cutover.policy
+    );
+    let proposal = cutover.proposal.to_bytes(registry).unwrap();
+    assert_eq!(
+        MigrationProposal::from_bytes(&proposal, registry).unwrap(),
+        cutover.proposal
+    );
+    let vote = cutover
+        .proposal
+        .endorse(
+            &cutover.proposal.policy,
+            &cutover.policy,
+            &cutover.secrets[0],
+            registry,
+        )
+        .unwrap();
+    let bytes = vote.to_bytes().unwrap();
+    assert_eq!(MigrationVote::from_bytes(&bytes).unwrap(), vote);
+    for file in [&policy, &proposal, &bytes] {
+        let mut newer = file.clone();
+        newer[0] = 2;
+        assert!(MigrationPolicy::from_bytes(&newer, registry).is_err());
+        assert!(MigrationProposal::from_bytes(&newer, registry).is_err());
+        assert!(MigrationVote::from_bytes(&newer).is_err());
+    }
+    let mut longer = bytes;
+    longer.push(0);
+    assert!(MigrationVote::from_bytes(&longer).is_err());
+    let mut longer = policy;
+    longer.push(0);
+    assert!(MigrationPolicy::from_bytes(&longer, registry).is_err());
+    assert!(MigrationPolicy::from_bytes(&[], registry).is_err());
+}
+
+#[test]
+fn an_owner_statement_file_carries_its_path_and_asks_only_its_signers() {
+    use airc_proto::owner::{OwnerEndorsement, OwnerKeys, OwnerStatement, RecoveryPolicy};
+
+    let registry = Registry::default();
+    let suite = registry.get(Classic::ID).unwrap();
+    let mut entropy = SeededEntropy::new(b"owner statement file");
+    let mut keys = || {
+        let (secret, signing) = suite.sig_keygen(&mut entropy).unwrap();
+        let (_, encapsulation) = suite.kem_keygen(&mut entropy).unwrap();
+        (
+            secret,
+            OwnerKeys {
+                signing,
+                encapsulation,
+            },
+        )
+    };
+    let (owner_secret, owner_keys) = keys();
+    let (recovery_secret, recovery_keys) = keys();
+    let (next_secret, next_keys) = keys();
+    let (outsider, _) = keys();
+    let policy = RecoveryPolicy::new(1, vec![recovery_keys.signing], &registry).unwrap();
+    let enrollment = OwnerStatement::enroll(owner_keys, policy, &registry).unwrap();
+    let bytes = enrollment.to_bytes().unwrap();
+    let decoded = OwnerStatement::from_bytes(&bytes, &registry).unwrap();
+    assert_eq!(decoded, enrollment);
+    assert!(enrollment.endorse(&outsider, &registry).is_err());
+    let endorsements: Vec<OwnerEndorsement> = [&owner_secret, &recovery_secret]
+        .into_iter()
+        .map(|secret| {
+            let endorsement = enrollment.endorse(secret, &registry).unwrap();
+            let file = endorsement.to_bytes().unwrap();
+            OwnerEndorsement::from_bytes(&file).unwrap()
+        })
+        .collect();
+    assert!(
+        enrollment
+            .assemble(endorsements[..1].to_vec(), &registry)
+            .is_err()
+    );
+    let (owner, records, history) = enrollment.assemble(endorsements, &registry).unwrap();
+    assert_eq!(history.owner(), &owner);
+    assert_eq!(enrollment.owner(&registry).unwrap(), owner);
+
+    // A recovery carries the path it extends, so a state directory without
+    // the history can endorse and submit it.
+    let recovery = OwnerStatement::recover(records.clone(), next_keys.clone(), &registry).unwrap();
+    let recovery = OwnerStatement::from_bytes(&recovery.to_bytes().unwrap(), &registry).unwrap();
+    assert_eq!(recovery.owner(&registry).unwrap(), owner);
+    assert!(recovery.endorse(&owner_secret, &registry).is_err());
+    let endorsements = [&recovery_secret, &next_secret]
+        .map(|secret| recovery.endorse(secret, &registry).unwrap())
+        .to_vec();
+    let (_, path, history) = recovery.assemble(endorsements, &registry).unwrap();
+    assert_eq!(path.len(), 2);
+    assert_eq!(history.keys(), &next_keys);
+    // A file of another version is refused.
+    let rotation = OwnerStatement::rotate(records, next_keys, &registry).unwrap();
+    let mut newer = rotation.to_bytes().unwrap();
+    newer[0] = 2;
+    assert!(OwnerStatement::from_bytes(&newer, &registry).is_err());
+}

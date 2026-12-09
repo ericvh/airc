@@ -78,6 +78,23 @@ pub(super) fn execute(
                     );
                     out
                 });
+            let notices = status
+                .suite_notices
+                .iter()
+                .fold(notices, |mut out, notice| {
+                    use std::fmt::Write;
+                    let _ = write!(
+                        out,
+                        "\n{} (channel {}, successor {}, suite {}, endpoint {}, offered {} times)",
+                        notice.update_message(),
+                        notice.channel,
+                        notice.successor,
+                        notice.suite,
+                        notice.peer,
+                        notice.count
+                    );
+                    out
+                });
             Ok(Output {
                 plain: None,
                 text: format!(
@@ -145,6 +162,7 @@ fn run_daemon(
     super::init_service_diagnostics();
     let loopback = args.loopback;
     let require_hybrid = args.transport.require_hybrid;
+    let require_peer_auth = args.require_peer_auth;
     let settings::Daemon {
         version: _,
         relays,
@@ -158,6 +176,7 @@ fn run_daemon(
         relays,
         direct,
         require_hybrid,
+        require_peer_auth,
         share_known_peers,
         discover_lan,
         dns_discovery,

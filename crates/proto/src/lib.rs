@@ -17,6 +17,7 @@ mod keys;
 pub mod limits;
 pub mod migration;
 pub mod owner;
+mod peer_auth;
 mod quorum;
 mod rotation;
 mod signed;
@@ -42,6 +43,10 @@ pub use envelope::{
 pub use error::Error;
 pub use ids::{ChannelId, IdemKey, MsgId};
 pub use keys::{Chain, EpochKeys, KeyBundle, KeyUpdate, Sealed, Slot, Wrap};
+pub use peer_auth::{
+    MAX_PEER_AUTH_PROOF_BYTES, PEER_AUTH_DOMAIN, PEER_AUTH_EXPORTER_BYTES,
+    PEER_AUTH_EXPORTER_LABEL, PEER_AUTH_VERSION, PeerAuthProof, PeerAuthStatement, PeerRole,
+};
 pub use quorum::{
     Consistency, Decision, EVIDENCE_BATCH, Electorate, QuorumClaim, QuorumDeclaration, QuorumKind,
     QuorumOp, QuorumPosition, QuorumProposal, QuorumRequest, QuorumStatement, Threshold, roster_id,

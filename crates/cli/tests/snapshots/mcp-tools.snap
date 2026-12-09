@@ -25,7 +25,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": true
       },
-      "description": "Channels visible to this identity, each with its unread count and read cursor. A helper sees only its own group.",
+      "description": "Channels visible to this identity, each with its unread count and read cursor. A helper sees only its own group. A channel closed by a certified cutover names its `successor`, or `succession_disputed`; a successor names its `predecessor` and the `missing_history` epochs.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},
@@ -1248,7 +1248,7 @@ source: crates/cli/tests/mcp.rs
         "openWorldHint": true,
         "readOnlyHint": false
       },
-      "description": "Posts a chat entry to a channel or its `sub` stream. `mentions` address identities; `reply_to` names the entry answered.",
+      "description": "Posts a chat entry to a channel or its `sub` stream. `mentions` address identities; `reply_to` names the entry answered. A channel that a certified cutover closed refuses with `channel_succeeded`, whose message names the successor; send there only when the user asks to continue in the successor.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1288,6 +1288,100 @@ source: crates/cli/tests/mcp.rs
         "type": "object"
       },
       "name": "send"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "This identity's chat entries that a closed channel holds outside its cutover's boundary: written before the cutover was known, stored, and not part of the channel.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The closed source channel.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "pending"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Writes a pending entry's text and mentions again in the closed channel's successor. A repeat writes once.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The closed source channel.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Token of the pending entry.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "message"
+        ],
+        "type": "object"
+      },
+      "name": "resend"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Owner key histories this daemon pins: whether one is in effect, the active key, the recovery policy, the records, and the retired keys. Signing, endorsing, and submitting owner records are not tools.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "owner": {
+            "description": "Owner ID, `owner:…`. Every pinned owner when absent.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "owner_show"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "A channel's pinned migration policy, applied cutover, successor or dispute, predecessor, missing history epochs, and pending resends. Read the predecessor's entries with `history` on its token.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "migration_status"
     },
     {
       "annotations": {

@@ -2,10 +2,10 @@
 //!
 //! | File | Content |
 //! |---|---|
-//! | `keys.json` | Public keys, and the identity, KEM, and endpoint secret keys, optionally encrypted under a passphrase. Mode 0600 |
+//! | `keys.json` | Public keys, and the identity, KEM, endpoint, and peer authentication secret keys, optionally encrypted under a passphrase. Mode 0600 |
 //! | `delegation` | The identity's delegation chain, if it has an owner |
 //! | `journal.db` | Replica checkpoints and records in the order stored |
-//! | `state.json` | Peers, tracked channels, read cursors |
+//! | `state.json` | Peers, peer authentication pins, tracked channels, read cursors |
 //! | `subs.json` | Sub-identities held, their secret keys encrypted. Mode 0600 |
 //! | `profile.json` | The local card and status and their publication revisions |
 //! | `daemon.sock` | The local API, while the daemon runs |

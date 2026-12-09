@@ -2,9 +2,11 @@
 
 mod exchange;
 mod history;
+mod statement;
 
 pub use exchange::OwnerExchange;
 pub use history::VerifiedOwnerHistory;
+pub use statement::{OwnerSigners, OwnerStatement};
 
 use airc_crypto::{Digest, KemPublicKey, PublicKey, Registry, SecretKey, Signature, SuiteId};
 use serde::{Deserialize, Serialize};
@@ -77,6 +79,16 @@ impl RecoveryPolicy {
 
     fn includes(&self, signer: &PublicKey) -> bool {
         self.signers.binary_search(signer).is_ok()
+    }
+
+    /// How many signers must endorse.
+    pub fn threshold(&self) -> u8 {
+        self.threshold
+    }
+
+    /// The signers in ascending order.
+    pub fn signers(&self) -> &[PublicKey] {
+        &self.signers
     }
 }
 
@@ -172,6 +184,39 @@ pub struct OwnerEndorsement {
     signature: Signature,
 }
 
+/// An endorsement file: the version byte and the canonical endorsement.
+const ENDORSEMENT: Detached = Detached {
+    what: "owner endorsement",
+    version: 1,
+    max: limits::MAX_OWNER_ENDORSEMENT_BYTES,
+    unsupported: "unsupported owner endorsement version",
+};
+
+impl OwnerEndorsement {
+    /// The key that made the signature.
+    pub fn signer(&self) -> &PublicKey {
+        &self.signer
+    }
+
+    /// Checks the signature over `change`.
+    pub fn verify(&self, change: &OwnerChange, registry: &Registry) -> Result<()> {
+        let input = signing_input(DOMAIN, &encode_statement(change)?);
+        Ok(registry
+            .get(self.signer.suite)?
+            .verify(&self.signer, &input, &self.signature)?)
+    }
+
+    /// Encodes the endorsement in its versioned file format.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        ENDORSEMENT.encode(self)
+    }
+
+    /// Decodes a bounded, canonical endorsement. This does not verify it.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        ENDORSEMENT.decode(bytes)
+    }
+}
+
 /// A statement with its collected proofs. The statement bytes are kept as signed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct OwnerRecord {
@@ -214,6 +259,16 @@ impl OwnerRecord {
 
     fn statement(&self) -> Result<OwnerChange> {
         STATEMENT.decode(&self.payload)
+    }
+
+    /// The change the record states. History verification checks it.
+    pub fn change(&self) -> Result<OwnerChange> {
+        self.statement()
+    }
+
+    /// The keys that endorsed the record, in ascending order.
+    pub fn signers(&self) -> impl Iterator<Item = &PublicKey> {
+        self.endorsements.iter().map(|proof| &proof.signer)
     }
 
     fn validate_proofs(&self) -> Result<()> {

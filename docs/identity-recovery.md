@@ -1,7 +1,10 @@
 # Identity key rotation and channel recovery
 
 AiRC supports [consensual seat rotation within one group](daemon.md#rotating-group-identities).
-The protocol and node libraries verify detached owner histories. The node
+The protocol and node libraries verify detached owner histories.
+Owner key histories, migration, and conversation continuity are exposed
+through the daemon API, the command line, and MCP: see
+[Commands and client surfaces](#commands-and-client-surfaces). The node
 persists pinned histories and enforces retirement on peer bindings and
 fresh delegation checks. Paired daemon endpoints exchange owner histories.
 Nodes verify detached cutover certificates against a durably pinned
@@ -9,7 +12,9 @@ migration policy, and check the certified source history and successor
 roster against their replica. The offline signer records one proposal per
 voter and source channel. Nodes apply certified cutovers, pass their
 evidence to peers that share the source, start the successor, and deliver
-entitled history keys there: see [succession.md](succession.md).
+entitled history keys there. They serve source ciphertext to entitled
+successor seats, and export and import history archives: see
+[succession.md](succession.md).
 [Recovery decision](adr/0028-owner-key-recovery.md) · [Roadmap](roadmap.md#identity-key-rotation-and-recovery)
 
 ## Security boundaries
@@ -191,7 +196,7 @@ is limited to 2 MiB with at most nine group approvals or two direct
 approvals. The node library verifies the proof and supplies records
 for durable storage. Bootstrap evidence travels with the
 [cutover evidence](succession.md#evidence) and is accepted by
-`channel migrate --bootstrap`. Commands that sign approvals are planned.
+`channel migrate --bootstrap`. `airc migration approve` signs approvals.
 [Bootstrap evidence codec](../crates/proto/src/migration/bootstrap.rs)
 
 A policy counts distinct owners and distinct voting keys. For `n` owners
@@ -339,8 +344,9 @@ and historical verification rules. Generate fresh epoch keys for future
 traffic. Past history comes from the source channel under its existing
 permissions. [Epoch keys](crypto.md#keys) · [History access](protocol.md#history-access-for-a-new-member) · [History-key delivery](succession.md#step-5-history-keys)
 
-An entitled owner uses a trusted local copy of the historical epoch keys or
-receives a fresh wrap from an authorized peer that holds them. A history-key
+An entitled owner uses a trusted local copy of the historical epoch keys, a
+[history archive](succession.md#history-archive), or receives a fresh wrap
+from an authorized peer that holds them. A history-key
 delivery binds the source channel, epoch, key class, verified recipient, and
 authorization evidence. Keep the control and content key permissions and
 per-recipient epoch bounds separate. A member admitted to the successor gets
@@ -366,6 +372,166 @@ an authority that remains trustworthy, such as a previously enrolled recovery
 policy or independently verified participants. A snapshot taken after the
 break cannot by itself establish the authenticity of unverified old history.
 
+## Commands and client surfaces
+
+Step 6 of the [roadmap](roadmap.md#identity-key-rotation-and-recovery)
+exposes owner key histories, migration, and conversation continuity
+through the daemon API, the command line, and MCP. The desktop follows
+separately. Every signature is made in the state directory whose
+identity signs, by a command that needs no running daemon or, for a
+bootstrap approval, by the daemon that holds the source replica.
+[Command reference](daemon.md#owner-key-history-and-migration)
+
+### Owner key history
+
+| Step | Command | Where it runs |
+|---|---|---|
+| Draft an enrollment | `airc owner enroll --recovery IDENTITY… --threshold N --to FILE` | The owner's state directory: its identity is the operational key |
+| Draft a planned owner key rotation | `airc owner rotate --replacement CONTACT [--owner OWNER] --to FILE` | A state directory that pins the owner: the replacement keys are the identity of another state directory |
+| Draft an owner key recovery | `airc owner recover --owner OWNER --replacement CONTACT --to FILE` | Any state directory that pins the owner, such as a recovery signer's |
+| Draft a recovery policy change | `airc owner set-recovery --replacement CONTACT --recovery IDENTITY… --threshold N [--owner OWNER] --to FILE` | A state directory that pins the owner |
+| Endorse | `airc owner endorse STATEMENT --to FILE` | Each signer's own state directory |
+| Submit | `airc owner submit STATEMENT --endorsement FILE…` | Each daemon that is to know the history |
+| Inspect | `airc owner show [OWNER]` | A running daemon |
+
+- A draft reads the owner key history this state directory pins, from the
+  journal and `owner-contacts.yaml`, as `identity delegate` does. It needs
+  no running daemon and no passphrase. Without `--owner`, the owner is the
+  one whose active history holds this identity's key.
+- A statement file carries the change and the records of the path it
+  extends, so a state directory that has never pinned the owner can endorse
+  and submit it. The owner ID is printed by every command that reads a
+  statement: compare it with the ID obtained over a trusted route.
+- `endorse` verifies the path from its enrollment, checks that the change
+  extends it, and refuses an identity that the change does not ask to sign:
+  the operational and replacement keys and the signers of each recovery
+  policy involved. It signs with the identity's secret key, so it reads the
+  passphrase, and changes nothing in the state directory.
+- `submit` assembles the record from the endorsements, verifies the whole
+  path against the owner ID, and pins it. With a running daemon the local API
+  journals the path and applies retirement at once; with the daemon stopped
+  the command holds the state directory lock, as offline adoption does. An
+  enrollment submitted in the owner's state directory pins its own owner ID.
+  A daemon that holds a key of the history serves it to the endpoints that
+  `owner-contacts.yaml` lists under `share`, and paired contacts pull it.
+- `show` lists, per pinned owner, the resolution (`active`, `disputed` with
+  its kind, or `unknown`), the active keys, the recovery policy, the records
+  of the active path, and the retired keys: every signing key of a verified
+  path other than the active one, which the node refuses for new
+  delegations, bindings, and votes.
+
+### Migration
+
+| Step | Command | Where it runs |
+|---|---|---|
+| Draft the first policy | `airc migration policy CHANNEL [--voter OWNER=IDENTITY]… [--threshold Q] [--faults F] --to FILE` | A daemon that holds the source |
+| Approve it as an original anchor | `airc migration approve POLICY --to FILE` | The daemon whose identity is an original anchor's current signer |
+| Assemble the bootstrap evidence | `airc migration bootstrap POLICY --approval FILE… --to FILE` | Anywhere |
+| Pin the policy | `airc migration pin BOOTSTRAP`, or `airc migration pin --policy FILE --id ID` | Each daemon that checks, certifies, or applies |
+| Propose a successor | `airc migration propose CHANNEL [--suite SUITE] [--name NAME] [--max-hops N] [--sub-ttl SECONDS] [--max-subs N] --proposal FILE --history FILE --roster FILE` | A daemon that holds the source |
+| Check a proposal | `airc migration check --proposal FILE --history FILE --roster FILE` | Each voter's daemon, before voting |
+| Vote | `airc migration vote --proposal FILE --history FILE --roster FILE [--policy FILE --policy-id ID] --to FILE` | Each voter's state directory, daemon stopped |
+| Certify | `airc migration certify --proposal FILE --vote FILE… --to FILE` | A daemon that pins the policy |
+| Apply | `airc channel migrate --certificate FILE --history FILE --roster FILE [--bootstrap FILE]` | Any daemon that holds the source |
+| Inspect | `airc migration status CHANNEL` | A running daemon |
+
+- `policy` names one voter per owner of the source's original anchors,
+  each voting with the owner's current signing key unless `--voter`
+  designates another identity. The threshold defaults to the smallest `q`
+  with `2q > n + f`; a direct channel requires both votes. The daemon
+  refuses a policy the bootstrap rules would refuse.
+- `approve` derives the anchors from the replica, commits the source's
+  bootstrap lock to the journal, and only then signs: the lock covers every
+  approval of that state directory, as for an offline authority. Approving
+  the same policy again returns the same approvals.
+- `pin` verifies the bootstrap against the original anchors of this replica
+  and journals the policy pin. A replica that has since learned an owner key
+  recovery of an anchor's owner cannot verify approvals the retired key
+  made: it pins with `--policy FILE --id ID`, the ID obtained over a trusted
+  route, such as `migration status` on a daemon that pinned the bootstrap.
+- `propose` cuts the source at what the replica holds now: each author's
+  longest contiguous prefix before any fork, shortened until every causal
+  parent, ACL reference, and key epoch it uses is inside the cut. The ACL
+  frontier is the maximal ACL operations inside the cut. The roster gives
+  each owner of a seat at that frontier the seat the
+  [roster rules](#successor-roster) allow, at the highest role and history
+  access its members hold, with the owner's active keys in the successor
+  suite. An owner whose keys are unavailable, or a legacy owner with no KEM
+  key at the cut, is left out; a permanent seat that cannot be filled stops
+  the proposal. A group successor's nonce is random. The daemon checks the
+  three files with the same verification a voter's replica applies before
+  writing them.
+- `check` runs the history and roster checks of a voter's replica,
+  including the contract precondition. `vote` opens the
+  [migration authority](#certified-channel-cutover) of a stopped daemon's
+  state directory, checks that the history and roster files hash to the
+  proposal's commitments, commits the one-vote lock, and signs with the
+  identity's key. It trusts the caller for the replica checks: run `check`
+  first, with the daemon running. A voting authority whose state directory
+  holds no pin, such as a dedicated voting key without a replica, pins the
+  policy by its trusted ID with `--policy` and `--policy-id`.
+- `certify` assembles the votes, verifies the certificate against the
+  pinned policy, and writes it.
+- `status` reports the pinned policy, an applied cutover, the successor or
+  the dispute, the predecessor, the missing history epochs, and the pending
+  resends.
+
+### Conversation continuity
+
+A client shows a source and its successor as one conversation:
+
+- Channel results carry `successor`, `succession_disputed`,
+  `predecessor`, and `missing_history`; `migration_status` adds the applied
+  migration ID and `pending_resends`.
+- The source's entries inside the boundary are its valid entries: a read of
+  the source returns no other. `airc message read SUCCESSOR --predecessor`
+  reads the latest of them with `message_history` on the predecessor, up to
+  `--limit`, prints them before a line that marks the certified boundary,
+  and adds them to the JSON result as `predecessor` (`channel`, `items`,
+  `older`).
+- `message_send` to a closed source fails with `channel_succeeded`, whose
+  message names the successor. `airc message send --follow-successor` asks
+  `migration_status` for the undisputed successor and sends there;
+  `Written.channel` names it. A disputed succession has no successor, so the
+  send is refused.
+- The local API requests are unchanged by continuity: the command line
+  composes them, so that earlier clients that build these requests keep
+  working.
+- A pending resend is an entry of the acting identity that the source holds
+  outside the boundary: written by a node that had not yet learned the
+  cutover, stored, and not valid. `message_pending` lists the chat entries
+  among them; `message_resend` writes one's text and mentions in the
+  successor with a retry key derived from the original's ID, so a repeated
+  resend writes once. `airc message pending CHANNEL`, `airc message resend
+  CHANNEL MESSAGE`.
+
+### MCP
+
+`channels` reports `successor`, `succession_disputed`, `predecessor`, and
+`missing_history`; `history` on the predecessor's token reads the source
+up to its boundary; `send` refuses a closed source with
+`channel_succeeded` and writes to the successor only when called with its
+token. `owner_show`, `migration_status`, and `pending` are read-only;
+`resend` writes a pending entry in the successor. Commands that sign, pin,
+or commit an owner's authority (owner drafts, endorsement, and submission,
+migration policy, approval, pinning, proposal, check, vote, certification,
+and application) are not MCP tools.
+
+### File formats
+
+Each file is the canonical encoding of one value behind a version byte,
+bounded before decoding; a newer version is refused.
+
+| File | Format | Bound |
+|---|---|---|
+| Owner statement | Version 1: the versioned owner statement and the records of the path it extends | 16 MiB plus one record |
+| Owner endorsement | Version 1: signer and signature over the statement | 32 KiB |
+| Migration policy | Version 1: the policy | 2 MiB |
+| Migration approvals | Version 1: one or more bootstrap approvals of one state directory | 2 MiB, at most 9 |
+| Migration proposal | Version 1: the proposal | 64 KiB |
+| Migration vote | Version 1: the voter's position and signature | 16 KiB |
+| Bootstrap evidence, history evidence, roster, certificate | The existing detached formats | As above |
+
 ## Suite selection and compatibility
 
 The shipped suites and the proposed hybrid successor suite are listed in
@@ -374,8 +540,10 @@ Peer transport negotiates its key exchange independently of channel succession.
 
 The cutover certificate pins the exact successor suite. Each predecessor
 entry keeps its original suite for verification and decryption. A peer
-that can authenticate the cutover but lacks the successor suite needs an
-upgrade notice before it can use the successor.
+that can authenticate the cutover but lacks the successor suite reports an
+[unsupported successor suite](protocol.md#unsupported-successor-suites) and
+applies the cutover after an update. See
+[Successor suite missing](succession.md#successor-suite-missing).
 
 ## Open protocol decisions
 
@@ -390,9 +558,11 @@ upgrade notice before it can use the successor.
   active contract cannot be cut over. Whether a certified cutover may
   retire a permanent seat, or transfer a contract to the successor,
   needs a new roster version.
-- Specify how a device whose only identity is a new key obtains source
-  ciphertext to check delivered history keys against. Source peers sync
-  only with source members. See [succession limits](succession.md#limits).
+- Decided: a device whose only identity is a new key obtains source
+  ciphertext from a node that applied the cutover, which serves the
+  source inside the boundary to endpoints bound to an entitled successor
+  seat, or from a history archive. See
+  [source ciphertext for successor seats](succession.md#source-ciphertext-for-successor-seats).
 
 Implementation steps and exit tests are tracked in the
 [roadmap](roadmap.md#identity-key-rotation-and-recovery).

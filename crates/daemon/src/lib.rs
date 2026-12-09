@@ -10,6 +10,7 @@ pub(crate) use airc_api::{api, discovery, local, text};
 mod check;
 pub mod identity;
 mod owner_contacts;
+pub mod owner_history;
 mod server;
 pub use airc_state::settings;
 pub mod state;

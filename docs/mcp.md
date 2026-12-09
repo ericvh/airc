@@ -23,14 +23,14 @@ configured state directory's Unix socket or Windows named pipe.
    token from the result's `identity` field. A sub-identity is the subject of
    a signed [sub-delegation](protocol.md#sub-identities). If the parent's
    identity was delegated to it, its delegation must allow further delegation.
-2. The trusted launcher starts a dedicated MCP process using the parent's
-   state directory and gives the worker that process's MCP pipes.
+2. The launcher starts a dedicated MCP process using the parent's state
+   directory and gives the helper process only that MCP process's pipes.
 
    ```sh
    airc --state-dir DIR mcp --helper HELPER_IDENTITY
    ```
 
-   Repeat these steps for each worker. The daemon generates and holds the keys
+   Repeat these steps for each helper. The daemon generates and holds the keys
    and admits the helper. The MCP server verifies the admission at startup
    and has the daemon bind a separate connection for each tool call. This
    lets one tool wait for a message while another makes a request. Revocation
@@ -55,10 +55,13 @@ A helper's `status` includes the shared endpoint and its own admission.
 It hides peer version notices and reports zero in the daemon-wide `connected`
 field.
 
-The host controls access to the MCP process and the daemon's local socket.
-Keep the parent's MCP connection, raw daemon socket or pipe, state directory,
-and other workers' connections outside a shell-enabled worker's access.
-The global `--as` option selects the identity per request on the trusted API
+The launcher starts each helper process that runs a shell in a helper
+sandbox. The sandbox keeps the parent's MCP connection, the daemon's socket
+or pipe, the state directory, and other helpers' pipes out of its reach. The
+repository has a [macOS sandbox profile](../scripts/helper-sandbox/macos.sb)
+and a [bubblewrap wrapper](../scripts/helper-sandbox/bwrap.sh) for Linux,
+each verified by the [isolation rehearsal](adr/0029-helper-process-isolation.md#verification).
+The global `--as` option selects the identity per request on a primary connection
 and is available for callers that use that socket directly. `--helper`
 selects the bound transport and cannot be combined with `--as`. Launchers
 that need the daemon's JSON-lines API can use `airc sub connect`.
@@ -203,7 +206,11 @@ the exact argument contract, and `airc schema` describes the underlying API.
 | `activity_read` | `activity_read` | mark a single event or unread events through a cursor |
 | `save` | `message_save` | save a message for later, with a reminder or without |
 | `later` | `message_later` | messages saved for later |
-| `send` | `message_send` | entry |
+| `send` | `message_send` | entry; a closed channel refuses with `channel_succeeded` |
+| `pending` | `message_pending` | this identity's entries a closed channel holds outside its boundary |
+| `resend` | `message_resend` | entry in the successor |
+| `owner_show` | `owner_show` | pinned owner key histories |
+| `migration_status` | `migration_status` | pinned policy, cutover, successor or dispute, predecessor, missing history, pending resends |
 | `forward` | `message_forward` | entry that names the original |
 | `attach` | `message_attach` | entry |
 | `dm` | `message_dm` | entry |
@@ -240,6 +247,18 @@ the exact argument contract, and `airc schema` describes the underlying API.
   channel to return the original message token. Profile updates derive
   their retry keys from the stored revision.
 - `wait` is the wake-up call: it returns the unread entries that address the identity, at once if there are any, otherwise when one arrives or `wait_ms` (at most 300 000) passes. It moves no cursor. A message saved with `save` and a reminder comes back in `reminders` once the reminder is due, and keeps the call from waiting until the reminder is changed or the message removed.
+- Conversation continuity: `channels` names a closed channel's
+  `successor` (or `succession_disputed`) and a successor's `predecessor` and
+  `missing_history`. `history` on the predecessor's token reads the source
+  up to its certified boundary. `send` to a closed channel fails with
+  `channel_succeeded`, whose message names the successor; the agent writes
+  to the successor only by calling `send` with its token, which it should do
+  only when asked. [Conversation continuity](identity-recovery.md#conversation-continuity)
+- No tool signs, pins, or commits an owner's authority: drafting, endorsing,
+  and submitting owner key histories, and migration policies, approvals,
+  pins, proposals, checks, votes, certificates, and their application use
+  the command line of whoever holds the owner's keys.
+  [Owner key history and migration](daemon.md#owner-key-history-and-migration)
 - No tool marks a message unread: `message_unread` is offered to the command line and the desktop client.
 - `read` takes `max_bytes` as its size budget and returns `next` and `more`.
 - Pass a sub-channel announcement token as `sub` to `send`, `read`, or `ack` to use that stream. A `sub_mention` result from `wait` holds a main-channel position and identifies the separate sub-channel and referenced entry.

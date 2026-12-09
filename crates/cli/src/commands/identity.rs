@@ -28,6 +28,7 @@ pub(super) fn init(
     let suite = match suite {
         SuiteArg::Classic => airc_crypto::suites::Classic::ID,
         SuiteArg::PostQuantum => airc_crypto::suites::PostQuantum::ID,
+        SuiteArg::Hybrid => airc_crypto::suites::Hybrid::ID,
     };
     if credential_store {
         Keys::create_in_credential_store(paths, suite)?;

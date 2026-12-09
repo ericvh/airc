@@ -31,6 +31,8 @@ source: crates/cli/tests/cli/output.rs
     "channel_rotate": "Written",
     "contract_declare": "Written",
     "contract_list": "{contracts: [Contract]}",
+    "history_export": "HistoryExport",
+    "history_import": "HistoryImport",
     "identity_adopt": "Status",
     "identity_reload": "Status",
     "identity_rotation_proof": "RotationOffer",
@@ -49,8 +51,10 @@ source: crates/cli/tests/cli/output.rs
     "message_later": "LaterList",
     "message_mention_read": "{}",
     "message_mentions": "MentionResults",
+    "message_pending": "{items: [Message]}",
     "message_react": "Written",
     "message_read": "Messages",
+    "message_resend": "Written",
     "message_save": "LaterState",
     "message_search": "SearchResults",
     "message_send": "Written",
@@ -59,11 +63,24 @@ source: crates/cli/tests/cli/output.rs
     "message_unread": "{cursor: integer, sub?: string}",
     "message_wait": "{items: [Addressed], reminders?: [LaterItem]}",
     "message_watch": "ThreadWatch",
+    "migration_approve": "MigrationApprovals",
+    "migration_certify": "MigrationCertificate",
+    "migration_check": "MigrationProposal",
+    "migration_pin": "MigrationStatus",
+    "migration_policy": "MigrationPolicy",
+    "migration_propose": "MigrationProposal",
+    "migration_status": "MigrationStatus",
+    "owner_show": "{owners: [OwnerHistory]}",
+    "owner_submit": "OwnerHistory",
     "participant_get": "Participant",
     "peer_add": "Peer",
+    "peer_auth_rotate": "PeerAuthKey",
+    "peer_auth_show": "PeerAuthKey",
     "peer_discover": "{peers: [PeerHint]}",
     "peer_list": "{peers: [Peer]}",
     "peer_lookup": "PeerHint",
+    "peer_pin": "PeerPin",
+    "peer_unpin": "{peer: string, removed: boolean}",
     "profile_get": "ProfileState",
     "profile_set": "ProfileState",
     "profile_status": "ProfileState",
@@ -224,6 +241,24 @@ source: crates/cli/tests/cli/output.rs
             "type": "string"
           }
         ]
+      },
+      "MigrationVoter": {
+        "description": "One owner's voting authority in a migration policy.",
+        "properties": {
+          "authority": {
+            "description": "The identity that votes for the owner.",
+            "type": "string"
+          },
+          "owner": {
+            "description": "The owner: `owner:…` for an enrolled owner, the identity token of a\nlegacy owner's key.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner",
+          "authority"
+        ],
+        "type": "object"
       },
       "Role": {
         "description": "Permission level in a channel.",
@@ -474,6 +509,73 @@ source: crates/cli/tests/cli/output.rs
         "type": "object"
       },
       {
+        "description": "Pins a peer authentication key for an endpoint, in place of an\nearlier pin for it. Result: [`PeerPin`].",
+        "properties": {
+          "key": {
+            "description": "Peer authentication key as `0003:<hex>`.",
+            "type": "string"
+          },
+          "op": {
+            "const": "peer_pin",
+            "type": "string"
+          },
+          "peer": {
+            "description": "Endpoint ID in hexadecimal.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "peer",
+          "key"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Removes the pin of an endpoint that `peer_pin` or an invitation\nstored. Pins of `owner-contacts.yaml` stay. Result:\n`{peer: string, removed: boolean}`.",
+        "properties": {
+          "op": {
+            "const": "peer_unpin",
+            "type": "string"
+          },
+          "peer": {
+            "description": "Endpoint ID in hexadecimal.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "peer"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reports this daemon's peer authentication key. Result:\n[`PeerAuthKey`].",
+        "properties": {
+          "op": {
+            "const": "peer_auth_show",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Replaces this daemon's peer authentication key with a fresh one.\nPins of the former key on other daemons then fail. Result:\n[`PeerAuthKey`].",
+        "properties": {
+          "op": {
+            "const": "peer_auth_rotate",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
         "description": "Creates a group channel. Result: [`Channel`].",
         "properties": {
           "idem": {
@@ -587,6 +689,324 @@ source: crates/cli/tests/cli/output.rs
           "certificate",
           "history",
           "roster"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Exports the source epoch keys this identity holds as a history\narchive: the keys sealed to `recipient`'s KEM key, with the source\nenvelopes that check them. Without `recipient`, the keys are sealed\nto the successor seat of this identity's owner under the channel's\napplied cutover. Needs the primary identity. Result:\n[`HistoryExport`].",
+        "properties": {
+          "channel": {
+            "description": "The source channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "history_export",
+            "type": "string"
+          },
+          "recipient": {
+            "description": "Contact token of the identity that is to import the archive.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Imports a history archive sealed to the KEM key of an identity this\ndaemon holds: stores its source envelopes and installs each epoch\nkey that opens a held source envelope of its epoch. The daemon keeps\nthe archive and imports it again on start. Result:\n[`HistoryImport`].",
+        "properties": {
+          "archive": {
+            "description": "The hexadecimal encoding of the archive.",
+            "type": "string"
+          },
+          "op": {
+            "const": "history_import",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "archive"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Submits an owner statement with its endorsements: assembles the\nrecord, verifies the whole path against the owner ID, pins it, and\njournals it. Retirement takes effect at once. Needs the primary\nidentity. Result: [`OwnerHistory`].",
+        "properties": {
+          "endorsements": {
+            "description": "Owner endorsement files, in hexadecimal.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "op": {
+            "const": "owner_submit",
+            "type": "string"
+          },
+          "statement": {
+            "description": "The owner statement file, in hexadecimal.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "statement",
+          "endorsements"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists the owner key histories this daemon pins. Result:\n`{\"owners\":[OwnerHistory]}`.",
+        "properties": {
+          "op": {
+            "const": "owner_show",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Owner ID, `owner:…`. Every pinned owner when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Drafts a first migration policy of a channel: one voter per owner\nof its original anchors. Needs the primary identity. Result:\n[`MigrationPolicy`].",
+        "properties": {
+          "channel": {
+            "description": "The source channel.",
+            "type": "string"
+          },
+          "max_faults": {
+            "default": 0,
+            "description": "The bound `f` on dishonest or compromised voting authorities.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "op": {
+            "const": "migration_policy",
+            "type": "string"
+          },
+          "threshold": {
+            "description": "Votes a certificate needs. The smallest `q` with `2q > n + f`\nwhen absent; a direct channel needs both.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "voters": {
+            "default": [],
+            "description": "Voting identities that replace an owner's current signing key.",
+            "items": {
+              "$ref": "#/$defs/MigrationVoter"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Approves a first migration policy for each original anchor whose\ncurrent signer is the primary identity, after committing the\nsource's bootstrap lock. Result: [`MigrationApprovals`].",
+        "properties": {
+          "op": {
+            "const": "migration_approve",
+            "type": "string"
+          },
+          "policy": {
+            "description": "The migration policy file, in hexadecimal.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "policy"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Pins a channel's migration policy: from bootstrap evidence, which\nis verified against this replica's original anchors, or from a\npolicy file and the policy ID the caller authenticated over a\ntrusted route. Give `bootstrap`, or `policy` and `id`. Needs the\nprimary identity. Result: [`MigrationStatus`].",
+        "properties": {
+          "bootstrap": {
+            "description": "The bootstrap evidence file, in hexadecimal.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The policy ID in hexadecimal, as `migration_status` reports it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "migration_pin",
+            "type": "string"
+          },
+          "policy": {
+            "description": "The migration policy file, in hexadecimal.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Proposes a successor of a channel at what this replica holds: the\nproposal, its history evidence, and its roster, checked as a voter's\nreplica checks them. Needs the primary identity and a pinned policy.\nResult: [`MigrationProposal`].",
+        "properties": {
+          "channel": {
+            "description": "The source channel.",
+            "type": "string"
+          },
+          "max_hops": {
+            "description": "A group successor's hop limit. 8 when absent.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_subs": {
+            "description": "A group successor's sub-identities per member. 8 when absent.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "A group successor's name. The source's when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "const": "migration_propose",
+            "type": "string"
+          },
+          "sub_ttl_ms": {
+            "description": "A group successor's longest sub-identity life, in milliseconds.\nOne hour when absent.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "suite": {
+            "description": "The successor's suite: `classic`, `post-quantum`, or `hybrid`.\nThe source's when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Checks a proposal's history evidence and roster against this\nreplica, as a voter does before voting. Result:\n[`MigrationProposal`] without its files.",
+        "properties": {
+          "history": {
+            "description": "The history evidence file, in hexadecimal.",
+            "type": "string"
+          },
+          "op": {
+            "const": "migration_check",
+            "type": "string"
+          },
+          "proposal": {
+            "description": "The proposal file, in hexadecimal.",
+            "type": "string"
+          },
+          "roster": {
+            "description": "The roster file, in hexadecimal.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "proposal",
+          "history",
+          "roster"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Assembles votes into a migration certificate and verifies it\nagainst the source's pinned policy. Result:\n[`MigrationCertificate`].",
+        "properties": {
+          "op": {
+            "const": "migration_certify",
+            "type": "string"
+          },
+          "proposal": {
+            "description": "The proposal file, in hexadecimal.",
+            "type": "string"
+          },
+          "votes": {
+            "description": "Migration vote files, in hexadecimal.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "proposal",
+          "votes"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Reports a channel's pinned migration policy, applied cutover, and\ncontinuity. Result: [`MigrationStatus`].",
+        "properties": {
+          "channel": {
+            "description": "The channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "migration_status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
         ],
         "type": "object"
       },
@@ -1285,6 +1705,47 @@ source: crates/cli/tests/cli/output.rs
           "op",
           "channel",
           "text"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Lists this identity's chat entries that a closed channel holds\noutside its cutover's boundary: written before the writer learned\nthe cutover, stored, and not valid. Their position is 0. Result:\n`{\"items\":[Message]}`.",
+        "properties": {
+          "channel": {
+            "description": "The closed source channel.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_pending",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel"
+        ],
+        "type": "object"
+      },
+      {
+        "description": "Writes the text and mentions of a pending entry in the channel's\nundisputed successor. A retry key derived from the entry makes a\nrepeat write once. Result: [`Written`], in the successor.",
+        "properties": {
+          "channel": {
+            "description": "The closed source channel.",
+            "type": "string"
+          },
+          "message": {
+            "description": "Token of the pending entry.",
+            "type": "string"
+          },
+          "op": {
+            "const": "message_resend",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "channel",
+          "message"
         ],
         "type": "object"
       },
@@ -4708,6 +5169,90 @@ source: crates/cli/tests/cli/output.rs
       "title": "Contract",
       "type": "object"
     },
+    "HistoryExport": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A history archive of a source channel's epoch keys.",
+      "properties": {
+        "archive": {
+          "description": "The hexadecimal encoding of the archive.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "The source channel token.",
+          "type": "string"
+        },
+        "envelopes": {
+          "description": "Source envelopes the archive carries to check them.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "epochs": {
+          "description": "Epochs whose keys the archive carries.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "archive",
+        "epochs",
+        "envelopes"
+      ],
+      "title": "HistoryExport",
+      "type": "object"
+    },
+    "HistoryImport": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What importing a history archive changed.",
+      "properties": {
+        "channel": {
+          "description": "The source channel token.",
+          "type": "string"
+        },
+        "identity": {
+          "description": "The identity whose KEM key the archive is sealed to, which received\nthe keys.",
+          "type": "string"
+        },
+        "installed": {
+          "description": "Epochs whose keys were installed or completed.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missing_history": {
+          "description": "Epochs of the source this identity is entitled to under an applied\ncutover and still does not hold. Absent without a cutover or when\nnone is missing.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stored": {
+          "description": "Source envelopes this daemon did not hold before.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unchecked": {
+          "description": "Epochs whose keys no held source envelope can check yet. A later\nimport, or the next start, tries them again.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "identity",
+        "stored",
+        "installed",
+        "unchecked"
+      ],
+      "title": "HistoryImport",
+      "type": "object"
+    },
     "HistoryPage": {
       "$defs": {
         "AttachmentRef": {
@@ -6889,6 +7434,650 @@ source: crates/cli/tests/cli/output.rs
       "title": "Messages",
       "type": "object"
     },
+    "MigrationApprovals": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Bootstrap approvals of the daemon's identity.",
+      "properties": {
+        "anchors": {
+          "description": "The original anchors approved for.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "approvals": {
+          "description": "The approvals file, in hexadecimal.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "The source channel.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The approved policy ID in hexadecimal.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "id",
+        "anchors",
+        "approvals"
+      ],
+      "title": "MigrationApprovals",
+      "type": "object"
+    },
+    "MigrationCertificate": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A verified migration certificate.",
+      "properties": {
+        "certificate": {
+          "description": "The certificate file, in hexadecimal.",
+          "type": "string"
+        },
+        "channel": {
+          "description": "The source channel.",
+          "type": "string"
+        },
+        "migration": {
+          "description": "The migration ID in hexadecimal.",
+          "type": "string"
+        },
+        "successor": {
+          "description": "The successor channel.",
+          "type": "string"
+        },
+        "votes": {
+          "description": "Votes the certificate carries.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channel",
+        "successor",
+        "migration",
+        "votes",
+        "certificate"
+      ],
+      "title": "MigrationCertificate",
+      "type": "object"
+    },
+    "MigrationPolicy": {
+      "$defs": {
+        "MigrationVoter": {
+          "description": "One owner's voting authority in a migration policy.",
+          "properties": {
+            "authority": {
+              "description": "The identity that votes for the owner.",
+              "type": "string"
+            },
+            "owner": {
+              "description": "The owner: `owner:…` for an enrolled owner, the identity token of a\nlegacy owner's key.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "authority"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A migration policy and its ID.",
+      "properties": {
+        "channel": {
+          "description": "The source channel.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The policy ID in hexadecimal: what original anchors approve.",
+          "type": "string"
+        },
+        "max_faults": {
+          "description": "The bound on dishonest or compromised voting authorities.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "policy": {
+          "description": "The policy file, in hexadecimal.",
+          "type": "string"
+        },
+        "threshold": {
+          "description": "Votes a certificate needs.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "voters": {
+          "description": "The electorate, in owner order.",
+          "items": {
+            "$ref": "#/$defs/MigrationVoter"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "channel",
+        "id",
+        "threshold",
+        "max_faults",
+        "voters",
+        "policy"
+      ],
+      "title": "MigrationPolicy",
+      "type": "object"
+    },
+    "MigrationProposal": {
+      "$defs": {
+        "History": {
+          "description": "What a new member can read of what was written before its grant.",
+          "oneOf": [
+            {
+              "const": "new",
+              "description": "Nothing: content from the grant on.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Everything.",
+              "type": "string"
+            }
+          ]
+        },
+        "MigrationSeat": {
+          "description": "One seat of a successor roster.",
+          "properties": {
+            "history": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/History"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A member's history access."
+            },
+            "identity": {
+              "description": "The seat's identity in the successor.",
+              "type": "string"
+            },
+            "owner": {
+              "description": "The owner, as in [`MigrationVoter::owner`].",
+              "type": "string"
+            },
+            "role": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Role"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A member's role."
+            },
+            "standing": {
+              "$ref": "#/$defs/MigrationStanding",
+              "description": "The seat's place."
+            }
+          },
+          "required": [
+            "owner",
+            "identity",
+            "standing"
+          ],
+          "type": "object"
+        },
+        "MigrationStanding": {
+          "description": "The place of a successor seat.",
+          "oneOf": [
+            {
+              "const": "creator",
+              "description": "The successor group's creator.",
+              "type": "string"
+            },
+            {
+              "const": "observer",
+              "description": "A permanent observer of the successor group.",
+              "type": "string"
+            },
+            {
+              "const": "member",
+              "description": "An ordinary member.",
+              "type": "string"
+            },
+            {
+              "const": "party",
+              "description": "A party of a successor direct channel.",
+              "type": "string"
+            }
+          ]
+        },
+        "Role": {
+          "description": "Permission level in a channel.",
+          "oneOf": [
+            {
+              "const": "reader",
+              "description": "May read.",
+              "type": "string"
+            },
+            {
+              "const": "writer",
+              "description": "May read and post.",
+              "type": "string"
+            },
+            {
+              "const": "operator",
+              "description": "May administer ordinary members, their keys, and sub-channels.",
+              "type": "string"
+            },
+            {
+              "const": "admin",
+              "description": "May also grant and revoke.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A checked proposal of a successor.",
+      "properties": {
+        "authors": {
+          "description": "Author logs the boundary covers.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "channel": {
+          "description": "The source channel.",
+          "type": "string"
+        },
+        "history": {
+          "description": "The history evidence file, in hexadecimal. Absent from a check.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "migration": {
+          "description": "The migration ID in hexadecimal: what voters sign.",
+          "type": "string"
+        },
+        "proposal": {
+          "description": "The proposal file, in hexadecimal. Absent from a check.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "roster": {
+          "description": "The roster file, in hexadecimal. Absent from a check.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seats": {
+          "description": "The successor roster's seats.",
+          "items": {
+            "$ref": "#/$defs/MigrationSeat"
+          },
+          "type": "array"
+        },
+        "successor": {
+          "description": "The successor channel.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "successor",
+        "migration",
+        "authors",
+        "seats"
+      ],
+      "title": "MigrationProposal",
+      "type": "object"
+    },
+    "MigrationStatus": {
+      "$defs": {
+        "MigrationPolicy": {
+          "description": "A migration policy and its ID.",
+          "properties": {
+            "channel": {
+              "description": "The source channel.",
+              "type": "string"
+            },
+            "id": {
+              "description": "The policy ID in hexadecimal: what original anchors approve.",
+              "type": "string"
+            },
+            "max_faults": {
+              "description": "The bound on dishonest or compromised voting authorities.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "policy": {
+              "description": "The policy file, in hexadecimal.",
+              "type": "string"
+            },
+            "threshold": {
+              "description": "Votes a certificate needs.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "voters": {
+              "description": "The electorate, in owner order.",
+              "items": {
+                "$ref": "#/$defs/MigrationVoter"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "channel",
+            "id",
+            "threshold",
+            "max_faults",
+            "voters",
+            "policy"
+          ],
+          "type": "object"
+        },
+        "MigrationVoter": {
+          "description": "One owner's voting authority in a migration policy.",
+          "properties": {
+            "authority": {
+              "description": "The identity that votes for the owner.",
+              "type": "string"
+            },
+            "owner": {
+              "description": "The owner: `owner:…` for an enrolled owner, the identity token of a\nlegacy owner's key.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "authority"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A channel's migration state on this daemon.",
+      "properties": {
+        "channel": {
+          "description": "The channel.",
+          "type": "string"
+        },
+        "migration": {
+          "description": "The applied cutover's migration ID in hexadecimal.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing_history": {
+          "description": "Epochs of the predecessor this identity is entitled to and does not\nhold.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pending_resends": {
+          "description": "Entries of this identity held outside the boundary.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MigrationPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The pinned migration policy. Absent when none is pinned."
+        },
+        "predecessor": {
+          "description": "The channel this one succeeds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "succession_disputed": {
+          "description": "Whether another certified cutover disputes the applied one.",
+          "type": "boolean"
+        },
+        "successor": {
+          "description": "The successor of an undisputed applied cutover.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "title": "MigrationStatus",
+      "type": "object"
+    },
+    "OwnerHistory": {
+      "$defs": {
+        "OwnerChangeKind": {
+          "description": "The kind of a record of an owner key history.",
+          "oneOf": [
+            {
+              "const": "enroll",
+              "description": "The enrollment: the owner ID, its first keys, and recovery policy.",
+              "type": "string"
+            },
+            {
+              "const": "rotate",
+              "description": "A planned owner key rotation.",
+              "type": "string"
+            },
+            {
+              "const": "recover",
+              "description": "An owner key recovery signed by the recovery policy.",
+              "type": "string"
+            },
+            {
+              "const": "set_recovery",
+              "description": "A recovery policy change, with a rotation of the keys.",
+              "type": "string"
+            }
+          ]
+        },
+        "OwnerConflict": {
+          "description": "Which signers approved competing successors of a disputed owner.",
+          "oneOf": [
+            {
+              "const": "rotation",
+              "description": "Operational keys approved competing owner key rotations.",
+              "type": "string"
+            },
+            {
+              "const": "recovery",
+              "description": "Recovery signers approved competing owner key recoveries.",
+              "type": "string"
+            }
+          ]
+        },
+        "OwnerRecord": {
+          "description": "One record of an owner key history.",
+          "properties": {
+            "change": {
+              "$ref": "#/$defs/OwnerChangeKind",
+              "description": "What the record changes."
+            },
+            "id": {
+              "description": "The record's ID in hexadecimal.",
+              "type": "string"
+            },
+            "identity": {
+              "description": "The signing key the record establishes.",
+              "type": "string"
+            },
+            "sequence": {
+              "description": "The record's position: 0 for the enrollment.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "signers": {
+              "description": "The keys that endorsed the record.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id",
+            "change",
+            "sequence",
+            "identity",
+            "signers"
+          ],
+          "type": "object"
+        },
+        "OwnerState": {
+          "description": "Whether a pinned owner's verified paths establish active keys.",
+          "oneOf": [
+            {
+              "const": "active",
+              "description": "One path is in effect; its keys are active.",
+              "type": "string"
+            },
+            {
+              "const": "disputed",
+              "description": "The verified paths conflict; neither old nor new keys may sign new\ndelegations, bindings, or votes.",
+              "type": "string"
+            }
+          ]
+        },
+        "RecoveryPolicy": {
+          "description": "The keys, and how many of them, that can replace an owner's root key.",
+          "properties": {
+            "signers": {
+              "description": "The recovery signers' identity tokens.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "threshold": {
+              "description": "Recovery signers that must endorse.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "threshold",
+            "signers"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "An owner key history this daemon pins.",
+      "properties": {
+        "conflict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OwnerConflict"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a disputed owner, which signers disagree."
+        },
+        "identity": {
+          "description": "The active signing key. Absent while disputed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mine": {
+          "description": "Whether this daemon's identity is a key of the history.",
+          "type": "boolean"
+        },
+        "owner": {
+          "description": "The owner ID, `owner:…`.",
+          "type": "string"
+        },
+        "paths": {
+          "description": "Verified paths retained, competing tips included.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "records": {
+          "description": "The records of the active path, or of the longest path while\ndisputed, enrollment first.",
+          "items": {
+            "$ref": "#/$defs/OwnerRecord"
+          },
+          "type": "array"
+        },
+        "recovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecoveryPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The recovery policy of the active path. Absent while disputed."
+        },
+        "retired": {
+          "description": "Retired keys: every signing key of a verified path other than the\nactive one. They stay valid on what they signed before.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/OwnerState",
+          "description": "Whether one path is in effect."
+        }
+      },
+      "required": [
+        "owner",
+        "state",
+        "records",
+        "retired",
+        "paths",
+        "mine"
+      ],
+      "title": "OwnerHistory",
+      "type": "object"
+    },
     "Participant": {
       "$defs": {
         "AvatarFormat": {
@@ -7320,6 +8509,31 @@ source: crates/cli/tests/cli/output.rs
     },
     "Peer": {
       "$defs": {
+        "PeerAuth": {
+          "description": "The result of peer authentication on a connection.",
+          "oneOf": [
+            {
+              "const": "authenticated",
+              "description": "The peer proved possession of a key that a pin names for its\nendpoint.",
+              "type": "string"
+            },
+            {
+              "const": "unpinned",
+              "description": "The peer proved possession of a key that no pin names for its\nendpoint.",
+              "type": "string"
+            },
+            {
+              "const": "absent",
+              "description": "The connection negotiated `airc/1`: the peer gives no proof.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "The peer's proof did not verify, or none arrived in time.",
+              "type": "string"
+            }
+          ]
+        },
         "PeerRelease": {
           "description": "Release and protocol versions reported by a peer daemon.",
           "properties": {
@@ -7480,7 +8694,7 @@ source: crates/cli/tests/cli/output.rs
           ]
         },
         "key_exchange": {
-          "description": "TLS group negotiated on peer QUIC, when connected and reported.",
+          "description": "TLS key exchange group negotiated on peer QUIC, when connected and\nreported.",
           "type": [
             "string",
             "null"
@@ -7499,6 +8713,24 @@ source: crates/cli/tests/cli/output.rs
         "peer": {
           "description": "Endpoint ID.",
           "type": "string"
+        },
+        "peer_auth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeerAuth"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The result of peer authentication on the open connection; absent\nwhile proofs are exchanged and when not connected."
+        },
+        "peer_auth_key": {
+          "description": "The peer authentication key the peer proved possession of, as\n`0003:<hex>`, when `peer_auth` is `authenticated` or `unpinned`.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "release": {
           "anyOf": [
@@ -7537,6 +8769,26 @@ source: crates/cli/tests/cli/output.rs
       "title": "Peer",
       "type": "object"
     },
+    "PeerAuthKey": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A daemon's peer authentication key.",
+      "properties": {
+        "endpoint": {
+          "description": "The daemon's endpoint ID.",
+          "type": "string"
+        },
+        "key": {
+          "description": "The key as `0003:<hex>`. Give it to `peer_pin` on another daemon.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "endpoint",
+        "key"
+      ],
+      "title": "PeerAuthKey",
+      "type": "object"
+    },
     "PeerHint": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "A direct address supplied by an endpoint that shares its known peers.",
@@ -7555,6 +8807,26 @@ source: crates/cli/tests/cli/output.rs
         "addr"
       ],
       "title": "PeerHint",
+      "type": "object"
+    },
+    "PeerPin": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A peer authentication key trusted for an endpoint.",
+      "properties": {
+        "key": {
+          "description": "The pinned key as `0003:<hex>`.",
+          "type": "string"
+        },
+        "peer": {
+          "description": "Endpoint ID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "peer",
+        "key"
+      ],
+      "title": "PeerPin",
       "type": "object"
     },
     "ProfileState": {
@@ -8238,6 +9510,41 @@ source: crates/cli/tests/cli/output.rs
           ],
           "type": "object"
         },
+        "SuiteNotice": {
+          "description": "A certified migration, offered by a known endpoint, whose successor\nchannel uses a suite this build cannot use. The daemon verified the\nmigration certificate and the boundary and did not apply the cutover:\nthe source channel stays open here until AiRC is updated.",
+          "properties": {
+            "channel": {
+              "description": "The source channel.",
+              "type": "string"
+            },
+            "count": {
+              "description": "How often the migration was offered while the notice stayed active.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "peer": {
+              "description": "The endpoint that offered the evidence most recently, in\nhexadecimal.",
+              "type": "string"
+            },
+            "successor": {
+              "description": "The successor channel.",
+              "type": "string"
+            },
+            "suite": {
+              "description": "The successor's suite as four hexadecimal digits, such as `0003`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "peer",
+            "channel",
+            "successor",
+            "suite",
+            "count"
+          ],
+          "type": "object"
+        },
         "VersionLayer": {
           "description": "Where an incompatible version was seen.",
           "oneOf": [
@@ -8336,6 +9643,13 @@ source: crates/cli/tests/cli/output.rs
             }
           ],
           "description": "Set when the request acts as a sub-identity."
+        },
+        "suite_notices": {
+          "description": "Recent certified migrations whose successor suite this build cannot\nuse. Absent from daemons that predate it.",
+          "items": {
+            "$ref": "#/$defs/SuiteNotice"
+          },
+          "type": "array"
         },
         "version_notices": {
           "description": "Recent incompatible versions observed from known endpoints.",

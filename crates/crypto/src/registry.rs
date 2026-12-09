@@ -55,20 +55,23 @@ impl Default for Registry {
             .register(Arc::new(suites::PostQuantum))
             .expect("built-in suite IDs are distinct");
         registry
+            .register(Arc::new(suites::Hybrid))
+            .expect("built-in suite IDs are distinct");
+        registry
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::suites::{Classic, PostQuantum, insecure::Insecure};
+    use crate::suites::{Classic, Hybrid, PostQuantum, insecure::Insecure};
 
     #[test]
     fn default_registry_has_only_production_suites() {
         let registry = Registry::default();
         assert_eq!(
             registry.ids().collect::<Vec<_>>(),
-            vec![Classic::ID, PostQuantum::ID]
+            vec![Classic::ID, PostQuantum::ID, Hybrid::ID]
         );
         assert_eq!(
             registry.get(Insecure::ID).err(),

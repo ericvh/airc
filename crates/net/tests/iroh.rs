@@ -262,7 +262,7 @@ fn assert_hybrid(a: &Transport, b: &Transport) {
 async fn legacy_endpoint() -> ::iroh::Endpoint {
     ::iroh::Endpoint::builder(::iroh::endpoint::presets::Minimal)
         .relay_mode(::iroh::RelayMode::Disabled)
-        .alpns(vec![airc_net::iroh::ALPN.to_vec()])
+        .alpns(vec![airc_net::iroh::ALPN_V1.to_vec()])
         .clear_ip_transports()
         .bind_addr("127.0.0.1:0")
         .unwrap()
@@ -349,9 +349,10 @@ async fn required_hybrid_refuses_classical_dials_and_accepts_before_delivery() {
     for socket in local(&strict).direct {
         strict_addr = strict_addr.with_ip_addr(socket);
     }
-    let established = tokio::time::timeout(WAIT, legacy.connect(strict_addr, airc_net::iroh::ALPN))
-        .await
-        .unwrap();
+    let established =
+        tokio::time::timeout(WAIT, legacy.connect(strict_addr, airc_net::iroh::ALPN_V1))
+            .await
+            .unwrap();
     if let Ok(connection) = established {
         if let Ok(mut stream) = connection.open_uni().await {
             let _ = stream.write_all(b"never delivered").await;
@@ -410,4 +411,347 @@ async fn an_endpoint_records_when_a_peer_connected_and_when_attempts_began_faili
     );
     a.add_peer(&unreachable).unwrap();
     assert_eq!(a.contact(&unreachable.peer).failing_since_ms, None);
+}
+
+// Peer authentication.
+
+use airc_crypto::suites::Hybrid;
+use airc_crypto::{PublicKey, SecretKey, SeededEntropy, Suite};
+use airc_net::iroh::PeerAuth;
+use airc_proto::{
+    PEER_AUTH_EXPORTER_BYTES, PEER_AUTH_EXPORTER_LABEL, PeerAuthProof, PeerAuthStatement, PeerRole,
+};
+
+fn peer_auth_key(seed: &[u8]) -> (SecretKey, PublicKey) {
+    Hybrid.sig_keygen(&mut SeededEntropy::new(seed)).unwrap()
+}
+
+async fn authenticating(seed: &[u8], require_peer_auth: bool) -> (Transport, PublicKey) {
+    let (secret, public) = peer_auth_key(seed);
+    let transport = Transport::bind(Config {
+        relays: Relays::Disabled,
+        loopback: true,
+        require_peer_auth,
+        peer_auth: Some(secret),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(transport.peer_auth_key(), public);
+    (transport, public)
+}
+
+/// An endpoint that offers and accepts `airc/1` only, as earlier builds do.
+async fn earlier_build() -> Transport {
+    Transport::bind(Config {
+        relays: Relays::Disabled,
+        loopback: true,
+        v1_only: true,
+        ..Config::default()
+    })
+    .await
+    .unwrap()
+}
+
+/// Waits until `local` reports a peer authentication result for `remote`.
+async fn peer_auth(local: &Transport, remote: &PeerId) -> PeerAuth {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(result) = local
+                .peer_connection(remote)
+                .and_then(|connection| connection.peer_auth)
+            {
+                return result;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a peer authentication result")
+}
+
+async fn nothing_arrives(transport: &Transport) {
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), transport.recv())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pinned_keys_authenticate_both_ends_in_required_mode() {
+    let (a, key_a) = authenticating(b"peer auth a", true).await;
+    let (b, key_b) = authenticating(b"peer auth b", true).await;
+    a.set_pins([(b.peer_id(), key_b.clone())]);
+    b.set_pins([(a.peer_id(), key_a.clone())]);
+    a.add_peer(&local(&b)).unwrap();
+    a.send(&b.peer_id(), b"ping").await.unwrap();
+    assert_eq!(next(&b).await, (a.peer_id(), b"ping".to_vec()));
+    b.send(&a.peer_id(), b"pong").await.unwrap();
+    assert_eq!(next(&a).await, (b.peer_id(), b"pong".to_vec()));
+    assert_eq!(
+        peer_auth(&a, &b.peer_id()).await,
+        PeerAuth::Authenticated(key_b)
+    );
+    assert_eq!(
+        peer_auth(&b, &a.peer_id()).await,
+        PeerAuth::Authenticated(key_a.clone())
+    );
+    assert_hybrid(&a, &b);
+
+    // Unpinning closes the connection in required mode.
+    b.set_pins([]);
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while b.peer_connection(&a.peer_id()).is_some() {
+        assert!(tokio::time::Instant::now() < deadline, "still connected");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unpinned_key_is_reported_and_a_wrong_pin_is_refused_in_required_mode() {
+    let (a, key_a) = authenticating(b"unpinned a", false).await;
+    let (b, key_b) = authenticating(b"unpinned b", false).await;
+    a.add_peer(&local(&b)).unwrap();
+    a.send(&b.peer_id(), b"compatible").await.unwrap();
+    assert_eq!(next(&b).await.1, b"compatible");
+    assert_eq!(peer_auth(&a, &b.peer_id()).await, PeerAuth::Unpinned(key_b));
+    assert_eq!(
+        peer_auth(&b, &a.peer_id()).await,
+        PeerAuth::Unpinned(key_a.clone())
+    );
+    assert_eq!(PeerAuth::Unpinned(key_a.clone()).name(), "unpinned");
+
+    // A strict endpoint that pins another key refuses both directions.
+    let (strict, _) = authenticating(b"strict", true).await;
+    let (_, other) = peer_auth_key(b"someone else");
+    strict.set_pins([(a.peer_id(), other.clone()), (b.peer_id(), other)]);
+    strict.add_peer(&local(&b)).unwrap();
+    assert!(matches!(
+        strict.send(&b.peer_id(), b"never sent").await,
+        Err(Error::PeerAuthUnpinned)
+    ));
+    nothing_arrives(&b).await;
+    a.add_peer(&local(&strict)).unwrap();
+    let _ = a.send(&strict.peer_id(), b"never delivered").await;
+    nothing_arrives(&strict).await;
+    assert!(strict.connected().is_empty());
+
+    // The right pin admits it.
+    strict.set_pins([(a.peer_id(), key_a)]);
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        if a.send(&strict.peer_id(), b"admitted").await.is_ok()
+            && let Ok(Some(datagram)) =
+                tokio::time::timeout(Duration::from_millis(500), strict.recv()).await
+        {
+            assert_eq!(datagram.bytes, b"admitted");
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "not admitted");
+    }
+    a.close().await;
+    b.close().await;
+    strict.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_earlier_build_is_absent_in_compatibility_mode_and_refused_in_required_mode() {
+    let earlier = earlier_build().await;
+    let (upgraded, _) = authenticating(b"upgraded", false).await;
+    upgraded.add_peer(&local(&earlier)).unwrap();
+    upgraded.send(&earlier.peer_id(), b"dialed").await.unwrap();
+    assert_eq!(next(&earlier).await.1, b"dialed");
+    assert_eq!(
+        peer_auth(&upgraded, &earlier.peer_id()).await,
+        PeerAuth::Absent
+    );
+    earlier
+        .send(&upgraded.peer_id(), b"answered")
+        .await
+        .unwrap();
+    assert_eq!(next(&upgraded).await.1, b"answered");
+    upgraded.close().await;
+
+    // Required mode, dialing.
+    let (strict, _) = authenticating(b"strict dialer", true).await;
+    strict.add_peer(&local(&earlier)).unwrap();
+    assert!(matches!(
+        strict.send(&earlier.peer_id(), b"never sent").await,
+        Err(Error::PeerAuthAbsent)
+    ));
+    nothing_arrives(&earlier).await;
+
+    // Required mode, accepting.
+    let other = earlier_build().await;
+    other.add_peer(&local(&strict)).unwrap();
+    let _ = other.send(&strict.peer_id(), b"never delivered").await;
+    nothing_arrives(&strict).await;
+    assert!(strict.connected().is_empty());
+    let contact = strict.contact(&other.peer_id());
+    assert!(
+        contact
+            .failure
+            .is_some_and(|failure| failure.contains("no proof")),
+    );
+    strict.close().await;
+    earlier.close().await;
+    other.close().await;
+}
+
+/// A raw endpoint on `airc/2` that writes proofs of its own choosing.
+async fn raw_endpoint(secret: [u8; 32], accept: bool) -> ::iroh::Endpoint {
+    let mut builder = ::iroh::Endpoint::builder(::iroh::endpoint::presets::Minimal)
+        .secret_key(::iroh::SecretKey::from_bytes(&secret))
+        .relay_mode(::iroh::RelayMode::Disabled)
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")
+        .unwrap();
+    if accept {
+        builder = builder.alpns(vec![airc_net::iroh::ALPN.to_vec()]);
+    }
+    builder.bind().await.unwrap()
+}
+
+fn iroh_addr(transport: &Transport) -> ::iroh::EndpointAddr {
+    let id = ::iroh::EndpointId::from_bytes(transport.peer_id().0.as_slice().try_into().unwrap())
+        .unwrap();
+    local(transport)
+        .direct
+        .into_iter()
+        .fold(::iroh::EndpointAddr::new(id), |addr, socket| {
+            addr.with_ip_addr(socket)
+        })
+}
+
+/// The dialer's proof on `connection`, with `secret`.
+fn dialer_proof(
+    connection: &::iroh::endpoint::Connection,
+    local: ::iroh::EndpointId,
+    secret: &SecretKey,
+) -> Vec<u8> {
+    let mut exporter = [0u8; PEER_AUTH_EXPORTER_BYTES];
+    connection
+        .export_keying_material(&mut exporter, PEER_AUTH_EXPORTER_LABEL, &[])
+        .unwrap();
+    let statement = PeerAuthStatement::new(
+        &exporter,
+        local.as_bytes(),
+        connection.remote_id().as_bytes(),
+        PeerRole::Dialer,
+    );
+    let proof = PeerAuthProof::sign(secret, &statement, &airc_crypto::Registry::default()).unwrap();
+    let mut bytes = vec![1u8];
+    bytes.extend(proof.to_bytes().unwrap());
+    bytes
+}
+
+/// Dials `strict` from `raw`, sends a datagram, then `proof` on the peer
+/// authentication stream. Returns whether the strict end answered.
+async fn present(
+    raw: &::iroh::Endpoint,
+    strict: &Transport,
+    proof: impl FnOnce(&::iroh::endpoint::Connection) -> Vec<u8>,
+) -> (::iroh::endpoint::Connection, bool) {
+    let connection = raw
+        .connect(iroh_addr(strict), airc_net::iroh::ALPN)
+        .await
+        .unwrap();
+    let (mut send, mut recv) = connection.open_bi().await.unwrap();
+    // A datagram sent before the proof.
+    if let Ok(mut stream) = connection.open_uni().await {
+        let _ = stream.write_all(b"early datagram").await;
+        let _ = stream.finish();
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let bytes = proof(&connection);
+    send.write_all(&bytes).await.unwrap();
+    send.finish().unwrap();
+    let answered = recv
+        .read_to_end(16 * 1024)
+        .await
+        .is_ok_and(|b| !b.is_empty());
+    (connection, answered)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proof_from_another_session_is_refused_before_any_datagram() {
+    let (strict, _) = authenticating(b"replay victim", true).await;
+    let (secret, public) = peer_auth_key(b"replaying endpoint");
+    let raw = raw_endpoint([5; 32], false).await;
+    strict.set_pins([(PeerId(raw.id().as_bytes().to_vec()), public.clone())]);
+
+    // First session: a valid proof admits the endpoint, and its datagram,
+    // sent before the proof, arrives once it is verified.
+    let mut recorded = Vec::new();
+    let (first, answered) = present(&raw, &strict, |connection| {
+        recorded = dialer_proof(connection, raw.id(), &secret);
+        recorded.clone()
+    })
+    .await;
+    assert!(answered);
+    assert_eq!(next(&strict).await.1, b"early datagram");
+    assert_eq!(
+        peer_auth(&strict, &PeerId(raw.id().as_bytes().to_vec())).await,
+        PeerAuth::Authenticated(public)
+    );
+    first.close(0u32.into(), b"done");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Second session: the recorded proof is refused and the datagram sent
+    // before it is never delivered.
+    let (second, _) = present(&raw, &strict, |_| recorded.clone()).await;
+    let reason = tokio::time::timeout(WAIT, second.closed()).await.unwrap();
+    assert!(
+        reason.to_string().contains("peer authentication failed"),
+        "{reason}"
+    );
+    nothing_arrives(&strict).await;
+    strict.close().await;
+    raw.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reflected_proof_and_a_malformed_proof_are_refused() {
+    // A dialer's proof sent back to it by the acceptor.
+    let reflector = raw_endpoint([6; 32], true).await;
+    let (strict, _) = authenticating(b"reflection victim", true).await;
+    let (_, own) = peer_auth_key(b"reflection victim");
+    let reflector_id = PeerId(reflector.id().as_bytes().to_vec());
+    strict.set_pins([(reflector_id.clone(), own)]);
+    strict
+        .add_peer(&PeerAddr {
+            peer: reflector_id.clone(),
+            relays: Vec::new(),
+            direct: reflector.addr().ip_addrs().copied().collect(),
+        })
+        .unwrap();
+    let reflect = async {
+        let connection = reflector.accept().await.unwrap().await.unwrap();
+        let (mut send, mut recv) = connection.accept_bi().await.unwrap();
+        let bytes = recv.read_to_end(16 * 1024).await.unwrap();
+        send.write_all(&bytes[1..]).await.unwrap();
+        send.finish().unwrap();
+        connection
+    };
+    let (sent, _connection) = tokio::time::timeout(WAIT, async {
+        tokio::join!(strict.send(&reflector_id, b"never sent"), reflect)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(sent, Err(Error::PeerAuthFailed(_))), "{sent:?}");
+
+    // Bytes that are not a proof.
+    let raw = raw_endpoint([7; 32], false).await;
+    let (connection, _) = present(&raw, &strict, |_| vec![1, 0xff, 0xff]).await;
+    let reason = tokio::time::timeout(WAIT, connection.closed())
+        .await
+        .unwrap();
+    assert!(reason.to_string().contains("malformed"), "{reason}");
+    nothing_arrives(&strict).await;
+    strict.close().await;
+    reflector.close().await;
+    raw.close().await;
 }

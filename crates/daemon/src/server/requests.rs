@@ -44,20 +44,32 @@ pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
         | Request::SubCreate { channel, .. }
         | Request::SubRenew { channel, .. } => (DaemonChannel(channel), false),
         Request::ChannelRetain { channel, .. } => (DaemonChannel(channel), true),
+        Request::HistoryExport { channel, .. }
+        | Request::MigrationPolicy { channel, .. }
+        | Request::MigrationPropose { channel, .. } => (DaemonChannel(channel), false),
+        Request::MigrationCheck { .. } | Request::MigrationCertify { .. } => (Daemon, false),
         Request::Changes { .. }
         | Request::Stop
         | Request::SubBind { .. }
         | Request::PeerList
         | Request::PeerDiscover { .. }
         | Request::PeerLookup { .. }
+        | Request::PeerAuthShow
         | Request::ChannelCreate { .. }
         | Request::MessageDm { .. }
         | Request::ProfileGet => (Daemon, false),
         Request::IdentityReload
         | Request::IdentityAdopt { .. }
         | Request::PeerAdd { .. }
+        | Request::PeerPin { .. }
+        | Request::PeerUnpin { .. }
+        | Request::PeerAuthRotate
         | Request::ChannelJoin { .. }
         | Request::ChannelMigrate { .. }
+        | Request::HistoryImport { .. }
+        | Request::OwnerSubmit { .. }
+        | Request::MigrationApprove { .. }
+        | Request::MigrationPin { .. }
         | Request::ChannelDirect { .. }
         | Request::ProfileSet { .. }
         | Request::ProfileStatus { .. } => (Daemon, true),
@@ -71,6 +83,7 @@ pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
         | Request::ActivityList { .. }
         | Request::MessageLater { .. }
         | Request::ParticipantGet { .. }
+        | Request::OwnerShow { .. }
         | Request::SubList => (Identity, false),
         Request::ActivityRead { .. } => (Identity, true),
 
@@ -89,6 +102,9 @@ pub(super) fn classify(request: &mut Request) -> RequestClass<'_> {
         | Request::ChannelForge { channel, .. }
         | Request::SubchannelSubscriptions { channel }
         | Request::MessageSend { channel, .. }
+        | Request::MessagePending { channel }
+        | Request::MessageResend { channel, .. }
+        | Request::MigrationStatus { channel }
         | Request::MessageAttach { channel, .. }
         | Request::AttachmentGet { channel, .. }
         | Request::MessageFetch { channel, .. }
@@ -231,8 +247,8 @@ impl Shared {
         let addr = self.transport.addr();
         let sub = self.sub_out(core, me);
         let identity = self.acting(core)?;
-        let (connected, channels, version_notices) = if let Some(sub) = &sub {
-            (0, usize::from(sub.member), Vec::new())
+        let (connected, channels, version_notices, suite_notices) = if let Some(sub) = &sub {
+            (0, usize::from(sub.member), Vec::new(), Vec::new())
         } else {
             let notices = super::peers::version_notices(core)
                 .map(|(_, notice)| notice)
@@ -241,6 +257,7 @@ impl Shared {
                 self.transport.connected().len(),
                 core.node.channels().count(),
                 notices,
+                super::peers::suite_notices(core).collect(),
             )
         };
         result(api::Status {
@@ -257,6 +274,7 @@ impl Shared {
             channels,
             release: Some(api::PeerRelease::local()),
             version_notices,
+            suite_notices,
             sub,
         })
     }
@@ -289,7 +307,11 @@ impl Shared {
             request @ (Request::PeerAdd { .. }
             | Request::PeerList
             | Request::PeerDiscover { .. }
-            | Request::PeerLookup { .. }) => self.handle_peer(request).await,
+            | Request::PeerLookup { .. }
+            | Request::PeerPin { .. }
+            | Request::PeerUnpin { .. }
+            | Request::PeerAuthShow
+            | Request::PeerAuthRotate) => self.handle_peer(request).await,
             request @ (Request::ChannelCreate { .. }
             | Request::ChannelInvite { .. }
             | Request::ChannelJoin { .. }
@@ -304,7 +326,19 @@ impl Shared {
             | Request::ChannelLeave { .. }
             | Request::MailboxSet { .. }
             | Request::ChannelRetention { .. }
-            | Request::ChannelRetain { .. }) => self.handle_channel(request),
+            | Request::ChannelRetain { .. }
+            | Request::HistoryExport { .. }
+            | Request::HistoryImport { .. }) => self.handle_channel(request),
+            request @ (Request::OwnerSubmit { .. } | Request::OwnerShow { .. }) => {
+                self.handle_owner(request)
+            }
+            request @ (Request::MigrationPolicy { .. }
+            | Request::MigrationApprove { .. }
+            | Request::MigrationPin { .. }
+            | Request::MigrationPropose { .. }
+            | Request::MigrationCheck { .. }
+            | Request::MigrationCertify { .. }
+            | Request::MigrationStatus { .. }) => self.handle_migration(request),
             request @ (Request::SubchannelCreate { .. }
             | Request::SubchannelList { .. }
             | Request::SubchannelRename { .. }
@@ -319,6 +353,8 @@ impl Shared {
             request @ (Request::MessageSend { .. }
             | Request::MessageForward { .. }
             | Request::MessageDm { .. }
+            | Request::MessagePending { .. }
+            | Request::MessageResend { .. }
             | Request::MessageFetch { .. }
             | Request::MessageRead { .. }
             | Request::MessageHistory { .. }

@@ -56,7 +56,9 @@ pub(super) const TOOLS: &[Tool] = &[
         "channel_list",
         true,
         Effect::Reads,
-        "Channels visible to this identity, each with its unread count and read cursor. A helper sees only its own group.",
+        "Channels visible to this identity, each with its unread count and read cursor. A helper sees only its own group. \
+         A channel closed by a certified cutover names its `successor`, or `succession_disputed`; a successor names its \
+         `predecessor` and the `missing_history` epochs.",
     ),
     tool(
         "create_sub",
@@ -311,7 +313,39 @@ pub(super) const TOOLS: &[Tool] = &[
         false,
         Effect::Writes,
         "Posts a chat entry to a channel or its `sub` stream. `mentions` address identities; `reply_to` names the \
-         entry answered.",
+         entry answered. A channel that a certified cutover closed refuses with `channel_succeeded`, whose \
+         message names the successor; send there only when the user asks to continue in the successor.",
+    ),
+    tool(
+        "pending",
+        "message_pending",
+        false,
+        Effect::Reads,
+        "This identity's chat entries that a closed channel holds outside its cutover's boundary: written \
+         before the cutover was known, stored, and not part of the channel.",
+    ),
+    tool(
+        "resend",
+        "message_resend",
+        false,
+        Effect::Writes,
+        "Writes a pending entry's text and mentions again in the closed channel's successor. A repeat writes once.",
+    ),
+    tool(
+        "owner_show",
+        "owner_show",
+        false,
+        Effect::Reads,
+        "Owner key histories this daemon pins: whether one is in effect, the active key, the recovery policy, the \
+         records, and the retired keys. Signing, endorsing, and submitting owner records are not tools.",
+    ),
+    tool(
+        "migration_status",
+        "migration_status",
+        false,
+        Effect::Reads,
+        "A channel's pinned migration policy, applied cutover, successor or dispute, predecessor, missing history \
+         epochs, and pending resends. Read the predecessor's entries with `history` on its token.",
     ),
     tool(
         "forward",

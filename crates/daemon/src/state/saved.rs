@@ -11,7 +11,8 @@ use zeroize::Zeroizing;
 use super::upgrade::replace_upgraded;
 use super::{Error, Paths, io_at, replace};
 
-const VERSION: u32 = 4;
+/// Version 5 adds the peer authentication pins.
+const VERSION: u32 = 5;
 
 fn legacy_version() -> u32 {
     1
@@ -95,6 +96,11 @@ pub struct Saved {
     /// What the daemon saw of each peer added by address, by endpoint ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub peer_history: BTreeMap<String, PeerHistory>,
+    /// The peer authentication key pinned for each endpoint, as
+    /// `0003:<hex>`, by endpoint ID: from `peer pin` and from invitations
+    /// used.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub peer_pins: BTreeMap<String, String>,
 }
 
 /// What the daemon saw of a peer added by address. Times are Unix
@@ -273,7 +279,7 @@ impl Saved {
         let header: SavedFile<serde::de::IgnoredAny> =
             serde_json::from_slice(&bytes).map_err(|_| Error::Malformed(path.clone()))?;
         match header.version {
-            1..=3 | VERSION => {}
+            1..=4 | VERSION => {}
             found if found > VERSION => {
                 return Err(Error::NewerVersion {
                     path,
@@ -477,14 +483,14 @@ mod tests {
             assert_eq!(fs::read_to_string(paths.saved()).unwrap(), wrong);
             assert!(!paths.dir.join("state.json.v1").exists());
         }
-        let newer = r#"{"version": 5, "cursors": ["changed representation"]}"#;
+        let newer = r#"{"version": 6, "cursors": ["changed representation"]}"#;
         fs::write(paths.saved(), newer).unwrap();
         for result in [Saved::load(&paths), upgrade(&paths)] {
             assert!(matches!(
                 result,
                 Err(Error::NewerVersion {
                     path,
-                    found: 5,
+                    found: 6,
                     supported: VERSION,
                 }) if path == paths.saved()
             ));
@@ -532,7 +538,29 @@ mod tests {
         assert_eq!(Saved::load(&paths).unwrap(), saved);
         let json: serde_json::Value =
             serde_json::from_slice(&fs::read(paths.saved()).unwrap()).unwrap();
-        assert_eq!(json["version"], 4);
+        assert_eq!(json["version"], VERSION);
         assert_eq!(json["peer_history"]["ab"]["connected_ms"], 2_000);
+    }
+
+    #[test]
+    fn v4_state_survives_the_peer_pin_upgrade_and_pins_round_trip() {
+        let (_temp, paths) = scratch("saved-v4-pins");
+        fs::create_dir_all(&paths.dir).unwrap();
+        let original = br#"{"version":4,"peers":["peer:ab"],"peer_history":{"ab":{"added_ms":5}}}"#;
+        fs::write(paths.saved(), original).unwrap();
+        let mut saved = upgrade(&paths).unwrap();
+        assert_eq!(saved.peers, ["peer:ab"]);
+        assert_eq!(saved.peer_history["ab"].added_ms, Some(5));
+        assert!(saved.peer_pins.is_empty());
+        assert_eq!(fs::read(paths.dir.join("state.json.v4")).unwrap(), original);
+        assert_eq!(Saved::load(&paths).unwrap(), saved);
+
+        saved.peer_pins.insert("ab".into(), "0003:cd".into());
+        saved.store(&paths).unwrap();
+        assert_eq!(Saved::load(&paths).unwrap(), saved);
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(paths.saved()).unwrap()).unwrap();
+        assert_eq!(json["version"], 5);
+        assert_eq!(json["peer_pins"]["ab"], "0003:cd");
     }
 }

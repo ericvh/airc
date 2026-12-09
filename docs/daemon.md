@@ -20,14 +20,15 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
 
 | File | Content |
 |---|---|
-| `keys.json` | Format version 2. The identity and KEM public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, and endpoint keys. Mode 0600 |
+| `keys.json` | Format version 3. The identity, KEM, and peer authentication public keys, with exactly one form of secret storage: cleartext keys, passphrase-encrypted keys, or a reference to the system credential store. The secrets are the identity, KEM, endpoint, and peer authentication keys. Mode 0600 |
 | `delegation` | The delegation chain the identity adopted, if any |
 | `journal.db` | SQLite database (`airc-store`, format version 26 in `user_version`) of stored envelopes, local arrival times, fork proofs, renewal policies, subscription changes, retention changes, pinned owner histories, migration policies, migration vote locks, bootstrap approval locks, and applied cutovers. A [checkpoint](mailbox.md#checkpoints) replaces an earlier portion of the journal. Each record is canonically encoded. Appends use WAL and `synchronous = FULL`, so records reach the device before the daemon answers the request. `journal.db-wal` and `journal.db-shm` are SQLite's own files. Mode 0600 |
 | `journal.db.vN` | The journal as format version N held it, copied before an upgrade. Mode 0600 |
-| `state.json` | Format version 4. Peer addresses and when each peer was added and last connected, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
+| `state.json` | Format version 5. Peer addresses and when each peer was added and last connected, peer authentication pins, tracked channels, issued invitations, unanswered joins, per-identity cursors, seen mentions and Activity, watched threads, and saved messages and reminders. Replaced atomically, mode 0600 |
 | `subs.json` | Format version 1. The sub-identities this daemon holds: channel, delegation chain, end time, and the secret keys encrypted with the suite's AEAD under a key derived from the identity secret key. Replaced atomically, mode 0600 |
 | `profile.json` | Format version 1. The profile's card and status, their revisions, and the revisions each channel holds; replaced atomically, mode 0600 |
-| `owner-contacts.yaml` | Optional owner pins and endpoint pairings, format version 1 |
+| `owner-contacts.yaml` | Optional owner pins and endpoint pairings, format version 2 |
+| `history/` | The [history archives](succession.md#history-archive) this daemon imported, each as imported (format version 1), named by its hash. The daemon imports each again on start, after replaying the journal; one that no longer imports is reported in the diagnostics and left in place. Mode 0600 |
 | `daemon.sock` | Unix socket for the local API while the daemon runs |
 | `daemon.pipe` | Windows named-pipe locator while the daemon runs |
 | `daemon.lock` | State-directory lock held through startup, serving, and shutdown |
@@ -55,7 +56,9 @@ Earlier versions used `$XDG_STATE_HOME/airc` on macOS. A command that uses the d
   [Certified cutover](identity-recovery.md#certified-channel-cutover)
 - An append is one transaction: an interrupted one leaves no part of itself. A database that fails SQLite's integrity check and one holding a record that does not decode are refused. So is a state directory holding the `journal` file of versions before the database.
 - A journal of an earlier format version, from 17 on, is upgraded when the daemon starts. Each version is one step and one transaction. If a step fails, the daemon stops and the journal stays at the version it had before that step. Before the first step the daemon writes `journal.db.vN` with mode 0600 on Unix, where N is the original version. A retry checks that an existing copy is private and matches the journal's contents. A conflicting file blocks startup. Move it aside to let the daemon create a new copy. Delete the copy after verifying the upgraded journal if you no longer need it. A journal older than 17 or newer than this build's version is refused. Version 20 keeps the earlier records and records the local time at which a new entry becomes admissible. Entries written before the upgrade have no local arrival time. An older build needs the copy.
-- Startup upgrades unversioned `keys.json` to version 2 and unversioned or versions 1–3 `state.json` to version 4. It keeps the original bytes as `keys.json.v1` and `state.json.v1`, `state.json.v2`, or `state.json.v3`, respectively. Version 4 adds the peer history; peers saved by an earlier version have none until the daemon sees them connect. `subs.json`, `profile.json`, and `daemon.yaml` have only had version 1. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
+- Startup upgrades unversioned or version 2 `keys.json` to version 3 and unversioned or versions 1–4 `state.json` to version 5. It keeps the original bytes as `keys.json.v1` or `keys.json.v2`, and `state.json.v1` through `state.json.v4`, respectively. Version 4 of `state.json` adds the peer history; peers saved by an earlier version have none until the daemon sees them connect. Version 5 adds peer authentication pins, of which earlier versions have none.
+- Version 3 of `keys.json` adds the peer authentication key. Its upgrade generates a fresh key and writes the file under the protection it had: in clear, sealed under the same passphrase and Argon2id cost, or as a new credential-store entry, after which the former entry is deleted on Unix. A file whose secrets are in clear is upgraded at startup; a sealed one needs the passphrase that `daemon run` reads, and a credential-store one the credential store. Reading public keys (`identity show`, `daemon check`) writes nothing. Earlier builds refuse version 3 and need `keys.json.v2`.
+- `owner-contacts.yaml` is the user's file and is never rewritten: version 1 is read as version 2, whose routes may also carry a peer authentication key. `subs.json`, `profile.json`, and `daemon.yaml` have only had version 1. A newer local format is refused with its path and version. For desktop settings see [Versions of `gui.yaml`](gui.md#versions-of-guiyaml).
 - Upgrade copies are private on Unix (mode 0600). `keys.json.v1` holds the original plaintext keys even if `keys.json` is protected later. The `state.json` backups can hold invitation secrets. Remove the copies after verifying the upgraded state if you no longer need them.
 - `airc daemon check` reads the public keys, saved state, sub-identity records, local profile, daemon settings, and journal version without upgrading the originals. A journal that needs an upgrade is copied to a private temporary directory. The copy is upgraded, read, and removed. The check needs no passphrase and can run while the daemon serves the directory. The JSON result has `journal_version` (null without a journal), `reads_version`, `upgrade`, and `backup` (the name of the journal copy the next start keeps, or null). `--plain` prints `upgrade` when the journal needs an upgrade and `ok` otherwise. Failures use `not_initialized`, `invalid_settings`, or `state_directory`.
 - A failed journal write stops the daemon. Nothing is sent after it and the request in progress fails: an entry sent and not recorded would be written again at the same log position after a restart, which is a fork.
@@ -93,13 +96,15 @@ The daemon reads it at startup, after replaying the journal. Authenticate
 the owner ID and each peer endpoint through a route you already trust.
 
 ```yaml
-version: 1
+version: 2
 owners:
   - id: "owner:…"
     records:
       - "…"
     watch:
       - "peer:…"
+      - addr: "peer:…"
+        peer_auth: "0003:…"
     share: []
 ```
 
@@ -112,6 +117,11 @@ records newly accepted evidence before serving its local API. An existing
 journal pin can supply the starting history when `records` is empty.
 
 Use the peer address token from `airc daemon status` in `watch` or `share`.
+A route is the token alone, or a mapping of `addr` (the token) and an
+optional `peer_auth`, the endpoint's peer authentication key from
+`airc peer auth show` on it. `peer_auth` pins that key for the endpoint
+([Peer authentication](#peer-authentication)). Version 1 of the file
+allows tokens only; version 2 reads them unchanged.
 A watching daemon pulls updates from that endpoint. To provide updates,
 configure the owner's daemon with the same pin and the watching endpoint
 under `share`. A sharing daemon must hold an operational signing key from
@@ -186,13 +196,13 @@ agent$ airc identity adopt delegation:…
 
 A member can admit helpers to a group without the admin role. Each helper has
 its own signing identity and a terminal sub-delegation. The creating daemon
-generates and holds the keys. For an MCP worker, start a separate MCP process
+generates and holds the keys. For an MCP helper process, start a separate MCP process
 with that daemon's state directory and the helper's identity.
 
 ```
 airc sub create ops [--role reader|writer] [--kind agent|human] [--ttl SECONDS] [--subscribe PATTERN]…
 airc --as IDENTITY message send ops 'from the helper'
-airc mcp --helper IDENTITY                  # run from the trusted launcher with the issuer's state directory
+airc mcp --helper IDENTITY                  # run from the launcher with the issuer's state directory
 airc sub renew ops IDENTITY [--ttl SECONDS]
 airc sub remove ops IDENTITY
 airc sub list
@@ -227,10 +237,10 @@ airc sub list
 
 ### Connect an isolated helper
 
-The trusted launcher can start `airc --state-dir DIR sub connect IDENTITY`
-and give the worker the relay's standard input and output pipes. The launcher
-keeps the daemon socket or pipe, state directory, and other connections
-outside the worker's OS account or sandbox. [Local daemon access](trust.md#local-daemon-access)
+A launcher can start `airc --state-dir DIR sub connect IDENTITY` and give
+the helper process the relay's standard input and output pipes. The launcher
+starts the helper process in a helper sandbox that keeps the daemon's socket
+or pipe, the state directory, and other connections out of its reach. [Local daemon access](trust.md#local-daemon-access)
 
 ```sh
 printf '%s\n' '{"op":"status"}' | airc --state-dir DIR sub connect IDENTITY
@@ -241,7 +251,7 @@ on stdout. Global output flags select how startup failures are reported. Each
 request is answered before the relay reads the next one. EOF between
 requests ends the relay. Revocation or expiry closes the connection even
 while a reply is pending. A bind failure
-ends the relay before it reads a worker request. This command uses piped
+ends the relay before it reads a request of the helper process. This command uses piped
 input and an unselected daemon connection, so omit `--as`.
 
 ## Running
@@ -249,11 +259,13 @@ input and an unselected daemon connection, so omit `--as`.
 ```
 airc init
 airc init --suite post-quantum
+airc init --suite hybrid             # suite 0x0003
 airc daemon run                      # public iroh relays
 airc daemon run --relay https://relay.example
 airc daemon run --no-relay           # socket addresses only
 airc daemon run --relay-only         # no direct paths
 airc daemon run --require-hybrid     # require X25519MLKEM768 in peer QUIC
+airc daemon run --require-peer-auth  # use only peers with a pinned peer authentication key
 airc daemon run --no-relay --share-known-peers
 airc daemon run --no-relay --discover-lan
 airc daemon run --dns-discovery discovery.example.org
@@ -277,6 +289,44 @@ account-private state directory.
 `--require-hybrid`, which admits only peer connections that negotiated
 `X25519MLKEM768`. Group negotiation and `key_exchange` in `airc peer list`
 are described in [Transport keys](crypto.md#transport-keys).
+
+### Peer authentication
+
+Each daemon has a peer authentication key, a signing key of suite `0x0003`
+kept in `keys.json`. Peers prove possession of theirs on each connection;
+see [Peer authentication](protocol.md#peer-authentication).
+
+```
+airc peer auth show                  # this daemon's key, 0003:…
+airc peer pin ENDPOINT 0003:…        # trust a key for an endpoint
+airc peer unpin ENDPOINT
+airc peer auth rotate                # replace this daemon's key
+```
+
+- A pin names a key for an endpoint. Pins come from `airc peer pin`, from
+  invitations this daemon used (the inviter's key, for the inviter's
+  endpoint), and from `peer_auth` in [owner contacts](#owner-contacts).
+  `peer pin` replaces an earlier pin of the endpoint stored in `state.json`;
+  `peer unpin` removes it. Pins of `owner-contacts.yaml` change only with the
+  file and a restart. Obtain a key through a route you already trust.
+- `airc peer list` reports `peer_auth` (`authenticated`, `unpinned`,
+  `absent`, or `failed`) and, for the first two, the proven
+  `peer_auth_key`, beside `key_exchange`. Neither appears while proofs
+  are exchanged or without a connection. Text output adds
+  `peer authentication RESULT`.
+- `airc peer auth rotate` writes a fresh key to `keys.json` under its
+  current protection (the passphrase the daemon was started with, or the
+  credential store) and signs later proofs with it. Pins of the former key
+  on other daemons then give `unpinned`; give them the new key through a
+  trusted route. A new key is never accepted on the strength of the former.
+- `daemon run`, `service start`, and `service run` accept
+  `--require-peer-auth`. The daemon then uses a peer connection only once the
+  peer proved possession of a pinned key; a connection on `airc/1` (an
+  earlier build), a failed proof, or an unpinned key is closed before any
+  datagram reaches the node. `--require-peer-auth` implies
+  `--require-hybrid`. An inviter in this mode admits an invitee's
+  connection only when it has pinned the invitee's key. A mailbox signs with
+  a key generated at each start, so a daemon in this mode cannot pin it.
 
 `airc peer list` also gives each peer a `state`:
 
@@ -341,7 +391,8 @@ airc service info
 | Identity | `<suite>:<hex>`, for example `0001:630a…` |
 | Contact | `contact:<hex>`: an identity, its KEM key, and its delegation chain. Needed to admit the identity to a channel or to send it a first direct message |
 | Delegation | `delegation:<hex>`: a delegation chain, root first |
-| Invitation | `invite:<hex>`: channel, inviter, the inviter's peer address, and a secret |
+| Invitation | `invite:<hex>`: channel, inviter, the inviter's peer address, a secret, and the inviter's peer authentication key; see [Invitations](protocol.md#invitations) for the token versions |
+| Peer authentication key | `0003:<hex>`, the form of an identity of suite `0x0003` |
 | Channel | `ch:<hex>`, or the channel's name |
 | Message | `msg:<hex>` |
 | Peer address | `peer:<hex>`: endpoint key, relay URLs, socket addresses |
@@ -406,12 +457,14 @@ shapes used by JSON clients.
 | `service start`, `run`, `restart`, `stop`, `kill`, `info` | Manage the daemon as a launchd service (macOS) |
 | `sub create CHANNEL`, `sub renew CHANNEL IDENTITY`, `sub remove CHANNEL IDENTITY`, `sub list` | Create, extend, remove, and list sub-identities |
 | `sub connect IDENTITY` | Relay JSON lines over a connection bound to one helper |
-| `peer add ADDR`, `peer list` | Peers to sync with and their negotiated QUIC groups |
+| `peer add ADDR`, `peer list` | Peers to sync with, their negotiated QUIC key exchange groups, and their peer authentication results |
+| `peer pin ENDPOINT KEY`, `peer unpin ENDPOINT` | Trust a peer authentication key for an endpoint, or stop |
+| `peer auth show`, `peer auth rotate` | Print or replace this daemon's peer authentication key |
 | `peer discover ADDR` | Request direct address hints from a bootstrap endpoint |
 | `peer lookup ENDPOINT` | Look up an endpoint through the configured address services |
 | `channel create NAME [--observer CONTACT]… [--max-hops N] [--sub-ttl SECONDS] [--max-subs N]` | Create a group with optional permanent observers and sub-identity limits |
 | `channel invite CHANNEL [--role reader\|writer] [--history new\|full] [--ttl SECONDS] [--uses N]` | Issue an invitation |
-| `channel join CHANNEL\|INVITE` | Track a channel; with an invitation, also ask to be admitted |
+| `channel join CHANNEL\|INVITE` | Track a channel; with an invitation, also ask to be admitted. A direct channel this identity is no party to, such as the source of a migration that seats it, starts with the first key operation a peer serves |
 | `channel list`, `channel members CHANNEL` | Inspect |
 | `channel direct IDENTITY` | Open the direct channel with a member of a channel you are in |
 | `channel grant CHANNEL CONTACT [--role reader\|writer\|operator\|admin] [--history new\|full]` | Admit, or raise role or history access. An operator can grant ordinary roles with history from admission |
@@ -419,6 +472,10 @@ shapes used by JSON clients.
 | `channel revoke CHANNEL IDENTITY`, `channel leave CHANNEL` | Remove a member; leave |
 | `channel request-keys CHANNEL` | Ask the operators and admins to deliver the channel keys again |
 | `channel migrate --certificate FILE --history FILE --roster FILE [--bootstrap FILE]` | Apply a certified cutover: close the source and name its successor. See [Succession](succession.md) |
+| `channel history export CHANNEL --to FILE [--recipient CONTACT]` | Write a [history archive](succession.md#history-archive) of the channel keys this identity holds, sealed to the recipient, by default to the successor seat of this identity's owner. An existing file is not replaced |
+| `channel history import --from FILE` | Import a history archive sealed to this identity: store its entries and install each key that opens one. The daemon keeps the archive and imports it again on start |
+| `owner enroll`, `owner rotate`, `owner recover`, `owner set-recovery`, `owner endorse`, `owner submit`, `owner show` | Draft, endorse, submit, and show owner key histories. See [Owner key history and migration](#owner-key-history-and-migration) |
+| `migration policy`, `migration approve`, `migration bootstrap`, `migration pin`, `migration propose`, `migration check`, `migration vote`, `migration certify`, `migration status` | Bootstrap a migration policy, propose, vote on, and certify a successor, and show a channel's migration state. See [Owner key history and migration](#owner-key-history-and-migration) |
 | `mailbox run --channel CHANNEL [--peer ADDR]` | Run a keyless mailbox in a dedicated state directory |
 | `mailbox allow CHANNEL ADDR`, `mailbox remove CHANNEL ADDR` | Set whether an endpoint may store channel ciphertext |
 | `channel retain CHANNEL (--since-ms TIME \| --all)` | Set the content retention boundary |
@@ -432,10 +489,11 @@ shapes used by JSON clients.
 | `subchannel archive CHANNEL SUBCHANNEL`, `subchannel reopen CHANNEL SUBCHANNEL` | Change whether the sub-channel accepts local writes |
 | `subchannel subscribe CHANNEL [PATTERN_OR_TOKEN ...] [--idem KEY]` | Replace local subscription paths, wildcard patterns, and announcement tokens. An empty list clears them |
 | `subchannel subscriptions CHANNEL` | List subscription patterns |
-| `message send CHANNEL TEXT [--mention IDENTITY]… [--reply-to MESSAGE] [--sub SUBCHANNEL]` | Post. `-` reads the text from stdin |
+| `message send CHANNEL TEXT [--mention IDENTITY]… [--reply-to MESSAGE] [--sub SUBCHANNEL] [--follow-successor]` | Post. `-` reads the text from stdin. `--follow-successor` sends to the undisputed successor of a channel a certified cutover closed |
+| `message pending CHANNEL`, `message resend CHANNEL MESSAGE` | List this identity's messages a closed channel holds outside its boundary, and send one again in the successor |
 | `message forward CHANNEL FROM MESSAGE [TEXT] [--mention IDENTITY]… [--sub SUBCHANNEL]` | Forward a message of channel `FROM` with an optional comment. `-` reads the comment from stdin |
 | `message dm CONTACT TEXT` | Direct message to an identity known by its contact token |
-| `message read CHANNEL [--after N] [--limit N] [--max-bytes N] [--wait SECONDS] [--ack] [--follow] [--sub SUBCHANNEL]` | Read after the cursor |
+| `message read CHANNEL [--after N] [--limit N] [--max-bytes N] [--wait SECONDS] [--ack] [--follow] [--sub SUBCHANNEL] [--predecessor]` | Read after the cursor. `--predecessor` first prints the latest entries of the channel it succeeds and the certified boundary |
 | `message history CHANNEL [--before POSITION] [--sub SUBCHANNEL] [--limit N]` | Read the latest entries or an older page, without moving the cursor |
 | `message timeline CHANNEL [--sub SUBCHANNEL] [--before POSITION\|--after POSITION] [--limit N]` | Read top-level messages with their reply and reaction summaries |
 | `message thread CHANNEL MESSAGE [--before POSITION\|--after POSITION] [--limit N]` | Read the thread root and a page of replies |
@@ -551,8 +609,62 @@ The local API operations are `identity_rotation_proof` and `channel_rotate`.
 
 The [recovery design](identity-recovery.md) covers compromised keys and
 changes of suite. `channel migrate` applies a certified cutover
-([Succession](succession.md)). Commands that sign owner recovery records,
-migration policies, and cutover votes are planned.
+([Succession](succession.md)), and `channel history export` and `import`
+carry the keys of a source channel to a recovered owner's new identity
+([History archive](succession.md#history-archive)). The commands that sign
+owner key histories, migration policies, approvals, and votes follow.
+
+## Owner key history and migration
+
+Design, trust decisions, and file formats: [Commands and client
+surfaces](identity-recovery.md#commands-and-client-surfaces).
+
+```
+owner$  airc owner enroll --recovery IDENTITY… --threshold N --to enroll.st
+owner$  airc owner endorse enroll.st --to owner.en          # also each recovery signer
+owner$  airc owner submit enroll.st --endorsement owner.en --endorsement signer.en…
+signer$ airc owner recover --owner OWNER --replacement CONTACT --to recover.st
+new$    airc owner endorse recover.st --to new.en           # and a threshold of signers
+any$    airc owner submit recover.st --endorsement …        # at each daemon that is to know it
+any$    airc owner show [OWNER]
+
+admin$  airc migration policy CHANNEL [--voter OWNER=IDENTITY]… [--threshold Q] [--faults F] --to policy
+anchor$ airc migration approve policy --to anchor.ap        # each original anchor's daemon
+any$    airc migration bootstrap policy --approval anchor.ap… --to bootstrap
+any$    airc migration pin bootstrap                         # or --policy policy --id ID
+any$    airc migration propose CHANNEL [--suite SUITE] [--name NAME] --proposal p --history h --roster r
+voter$  airc migration check --proposal p --history h --roster r
+voter$  airc daemon stop; airc migration vote --proposal p --history h --roster r --to vote [--policy policy --policy-id ID]
+any$    airc migration certify --proposal p --vote vote… --to certificate
+any$    airc channel migrate --certificate certificate --history h --roster r [--bootstrap bootstrap]
+any$    airc migration status CHANNEL
+```
+
+- Drafts read the owner key history this state directory pins (journal
+  and `owner-contacts.yaml`) and need no daemon. `endorse` and `vote` read
+  the passphrase of protected keys. Every output file is new: an existing
+  file is not replaced.
+- `owner submit` uses the running daemon, which journals the history and
+  applies retirement at once; with the daemon stopped it records the history
+  in the state directory under its lock.
+- `migration vote` refuses a running daemon with `daemon_already_running`.
+  It records one vote per owner and channel before it signs; a vote for
+  another proposal of the channel is refused.
+- `migration approve` and `migration pin` journal the bootstrap lock and the
+  policy pin before they take effect.
+- The local API operations are `owner_submit`, `owner_show`,
+  `migration_policy`, `migration_approve`, `migration_pin`,
+  `migration_propose`, `migration_check`, `migration_certify`,
+  `migration_status`, `message_pending`, and `message_resend`. File contents
+  travel in hexadecimal. Drafting, endorsing, assembling bootstrap
+  evidence, and voting are file operations of the command line and have no
+  operation.
+- Failures use `invalid_argument` for a file that does not decode or verify,
+  a signer the statement does not ask for, a policy, approval, roster, or
+  vote that does not hold, and a policy ID that does not match;
+  `not_found` for an owner this state directory does not pin;
+  `delegation` for a retired or disputed signer; `channel_succeeded` for a
+  send to a closed channel.
 
 ## Bulk input
 
@@ -602,6 +714,16 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `channel list` | channel, kind, member, unread, cursor, name |
 | `channel direct` | channel |
 | `channel migrate` | successor, or `-` while cutovers dispute it |
+| `owner enroll`, `owner rotate`, `owner recover`, `owner set-recovery` | owner ID |
+| `owner endorse` | signer |
+| `owner submit` | owner ID |
+| `owner show` | owner ID, state, active identity, records, retired keys (comma-separated), conflict, mine |
+| `migration policy`, `migration approve`, `migration bootstrap` | policy ID |
+| `migration propose`, `migration check`, `migration vote`, `migration certify` | migration ID |
+| `migration pin`, `migration status` | channel, policy ID, migration ID, successor, disputed, predecessor, missing history epochs, pending resends |
+| `message pending` | the fields of `message read`, with position 0 |
+| `channel history export` | channel, epochs, envelopes, file |
+| `channel history import` | channel, epochs installed, epochs unchecked, history epochs still missing |
 | `channel members` | identity, owner, kind, role, history, permanent, me, issuer, end of the sub-delegation (ms) |
 | `sub create`, `sub renew` | identity |
 | `sub list` | identity, channel, issuer, end (ms), remaining (ms), member |
@@ -629,6 +751,9 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `invalid_argument` | A token, key, or text is malformed or over a limit | No |
 | `peer_sharing_disabled` | The bootstrap endpoint has sharing disabled | No |
 | `peer_hybrid_required` | The bootstrap peer negotiated a group other than the required `X25519MLKEM768` or the group was unavailable | No |
+| `peer_auth_absent` | Peer authentication is required and the bootstrap peer negotiated `airc/1` | No |
+| `peer_auth_unpinned` | Peer authentication is required and no pin names the bootstrap peer's key | No |
+| `peer_auth_failed` | Peer authentication is required and the bootstrap peer's proof failed or did not arrive within 10 s | No |
 | `peer_discovery_failed` | The bootstrap endpoint could not be reached or supplied no valid reply | Yes |
 | `peer_not_found` | No enabled address lookup found a route | Yes |
 | `unknown_channel` | No tracked channel matches, or the channel is outside the acting helper's scope | No |
@@ -645,7 +770,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `unknown_identity` | The selected identity is unavailable, or a helper requested by `sub_bind` is absent, expired, or removed | No |
 | `sub_identity` | A sub-identity cannot make this request | No |
 | `sub_limit` | The channel's rules for sub-identities refuse it: lifetime over the limit, count reached, role above the creator's, a delegation that cannot be extended, or a sub-identity of another member | No |
-| `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong | No |
+| `keys_locked`, `wrong_passphrase` | The keys are protected and the passphrase is missing or wrong; `peer auth rotate` gives `keys_locked` when the daemon holds no passphrase for sealed keys | No |
 | `keyring` | The system credential store refused or failed a request | No |
 | `invitation_expired` | The invitation's lifetime is over | No |
 | `not_found` | No matching entry, sub-channel, task, card, avatar, contract, arbiter, or lease request | Historical lookup can be retried |
@@ -697,6 +822,16 @@ demotion, pass the expected role in `previous`. It writes one demotion,
 keeps helpers admitted, and lowers helper roles that exceed the new role.
 `changes`, `message_read`, `message_wait`, `message_fetch`, and
 `attachment_get` cap waits at 300,000 ms.
+`history_export` returns a [history archive](succession.md#history-archive)
+of the source epoch keys the acting identity holds, in hexadecimal, sealed
+to the KEM key of the `recipient` contact token or, without one, to the
+successor seat of the identity's owner under the channel's applied cutover.
+It needs the primary identity. `history_import` takes an archive in
+hexadecimal, at most 4 MiB before encoding, sealed to the KEM key of an
+identity the daemon holds; it reports the envelopes stored, the epochs
+whose keys it installed, those no held envelope can check yet, and
+`missing_history` as `channel_list` does. An archive sealed to another key
+or that does not decode is refused with `invalid_argument`.
 `card_get` returns the latest card of one identity in a channel, or
 `not_found`. `vote_list` lists the quorums of `quorum_list` whose kind is
 `vote`.
@@ -732,8 +867,13 @@ When a known endpoint sends an incompatible version, `status` includes
 `version_notices` with the endpoint, layer (`sync` or `envelope`),
 observed version, highest locally supported version, and count.
 `airc daemon status` shows the update direction in text output.
+When a peer offers a certified migration whose successor channel uses a
+suite this build lacks, `status` includes `suite_notices` with the endpoint,
+the source channel, the successor channel, the suite as four hexadecimal
+digits, and how often the migration was offered.
 A warning's appearance, version change, or clearing advances `changes`.
-[Version notices](protocol.md#version-notices)
+[Version notices](protocol.md#version-notices) ·
+[Unsupported successor suites](protocol.md#unsupported-successor-suites)
 
 `peer_list` lists connected endpoints, saved addresses, and endpoints with
 recent compatibility notices. Each row includes its current connection state

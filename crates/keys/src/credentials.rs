@@ -42,6 +42,12 @@ impl CredentialRef {
         })
     }
 
+    /// The entry's name in the store.
+    #[cfg(test)]
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
     pub(super) fn is_valid(&self) -> bool {
         self.version == 1
             && self.id.len() == 32

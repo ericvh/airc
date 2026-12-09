@@ -232,6 +232,7 @@ impl DaemonPane {
                         &[
                             (Suite::Classic, "Classic", ""),
                             (Suite::PostQuantum, "Post-quantum", ""),
+                            (Suite::Hybrid, "Hybrid", ""),
                         ],
                     );
                 logicraft_ui::Property::settings("Secret keys")

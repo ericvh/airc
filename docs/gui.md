@@ -198,6 +198,25 @@ identity from the credential store. This is not verified.
   resend the keys the member is entitled to. **Details → Leases** offers
   **Release lease** on held arbiter leases for the holder, operators, and
   admins. The confirmation names the resource, holder, and fencing counter.
+- A channel and its successor after a certified migration are one
+  conversation. A source channel whose undisputed successor the daemon
+  tracks is not listed; the successor's row stands for both and stays
+  selected while the source is open. A bar above the timeline shows the
+  boundary:
+  - In a successor: **Show earlier history** opens the source, and the bar
+    counts the source epochs whose keys have not arrived yet
+    (`missing_history`).
+  - In a source: **Open the continuation** opens the successor. A message
+    written in the source's main stream is sent to the successor's main
+    stream. Its sub-channels and threads do not continue, and a message
+    written there is refused.
+  - A source whose successor is not tracked yet, and a source with two
+    disagreeing certified migrations, take no new messages and name no
+    destination.
+  - Messages this identity wrote in the source that arrived after the
+    cutover are listed under the bar, each with **Resend**, which writes it
+    again in the successor once (`message_resend`).
+  [Succession](succession.md) · [Commands](identity-recovery.md#commands-and-client-surfaces)
 - The rail’s **New** button opens **New channel** and **New direct message**;
   **Join**, above it, takes an invitation. Contacts entered as permanent observers can read the
   channel’s entire history.

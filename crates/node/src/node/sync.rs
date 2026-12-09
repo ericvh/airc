@@ -237,6 +237,7 @@ impl Node {
             if !self.mailbox_tracks(&summary.channel) {
                 continue;
             }
+            let seat = self.seat_access(&summary.channel, &identities);
             let Some(replica) = self.channels.get_mut(&summary.channel) else {
                 continue;
             };
@@ -247,9 +248,11 @@ impl Node {
             if mailbox == MailboxAccess::Active {
                 self.peers.entry(from.clone()).or_default();
             }
-            let missing = replica.missing_for(summary, &identities, mailbox);
+            let missing = replica.missing_for(summary, &identities, seat.as_ref(), mailbox);
             out.extend(envelope_batches(missing));
-            if (mailbox == MailboxAccess::Active || replica.shared_with(&identities))
+            if (mailbox == MailboxAccess::Active
+                || replica.shared_with(&identities)
+                || seat.is_some())
                 && summary.main
                 && summary.window.after.is_none()
             {
@@ -511,6 +514,24 @@ impl Node {
                 }
             }
             *offset = (*offset + count) % total;
+        }
+        // A joined direct channel without a replica asks every peer, as a
+        // group channel awaiting its genesis does.
+        if !self.mailbox && !reply {
+            frames.extend(self.awaited_direct.iter().map(|channel| Wire::Sync {
+                bindings: first_bindings.to_vec(),
+                summaries: vec![Summary {
+                    channel: channel.clone(),
+                    have: Vec::new(),
+                    forks: BTreeMap::new(),
+                    retain_since_ms: None,
+                    retain_from_ms: None,
+                    subscribed: BTreeSet::new(),
+                    window: airc_proto::LogWindow::default(),
+                    main: true,
+                }],
+                reply: true,
+            }));
         }
         frames.extend(
             bindings

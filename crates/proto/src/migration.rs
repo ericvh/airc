@@ -11,11 +11,13 @@ use crate::{
     ChannelId, Envelope, Error, FORWARD_VERSION, MsgId, Result, encode, limits, signing_input,
 };
 
+mod archive;
 mod bootstrap;
 mod exchange;
 mod history;
 mod roster;
 
+pub use archive::HistoryArchive;
 pub use bootstrap::{MigrationApproval, MigrationBootstrap};
 pub use exchange::MigrationExchange;
 
@@ -28,6 +30,24 @@ const CERTIFICATE: Detached = Detached {
     version: VERSION,
     max: limits::MAX_MIGRATION_CERTIFICATE_BYTES,
     unsupported: "unsupported migration certificate version",
+};
+const POLICY_FILE: Detached = Detached {
+    what: "migration policy",
+    version: VERSION,
+    max: limits::MAX_MIGRATION_POLICY_BYTES,
+    unsupported: "unsupported migration policy version",
+};
+const PROPOSAL_FILE: Detached = Detached {
+    what: "migration proposal",
+    version: VERSION,
+    max: limits::MAX_MIGRATION_PROPOSAL_BYTES,
+    unsupported: "unsupported migration proposal version",
+};
+const VOTE_FILE: Detached = Detached {
+    what: "migration vote",
+    version: VERSION,
+    max: limits::MAX_MIGRATION_VOTE_BYTES,
+    unsupported: "unsupported migration vote version",
 };
 const POLICY_DOMAIN: &str = "airc/channel-migration-policy/v1";
 const VOTE_DOMAIN: &str = "airc/channel-migration-vote/v1";
@@ -115,6 +135,34 @@ impl MigrationPolicy {
     /// The fixed electorate in canonical owner order.
     pub fn voters(&self) -> &[MigrationVoter] {
         &self.voters
+    }
+
+    /// Votes a certificate needs.
+    pub fn threshold(&self) -> u16 {
+        self.threshold
+    }
+
+    /// The bound on dishonest or compromised voting authorities.
+    pub fn max_faults(&self) -> u16 {
+        self.max_faults
+    }
+
+    /// Encodes the policy in its versioned file format.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        self.check_shape()?;
+        POLICY_FILE.encode(self)
+    }
+
+    /// Decodes a bounded, canonical policy file and checks its quorum and
+    /// keys. The policy still needs authentication before it is pinned.
+    pub fn from_bytes(bytes: &[u8], registry: &Registry) -> Result<Self> {
+        let payload = POLICY_FILE.payload(bytes)?;
+        let (policy, rest) = take_policy(payload, |_, voters| {
+            check_max("migration voters", limits::MAX_MIGRATION_VOTERS, voters)
+        })?;
+        POLICY_FILE.finish(&policy, rest, bytes)?;
+        policy.validate(registry)?;
+        Ok(policy)
     }
 
     /// Whether the policy includes the given stable owner.
@@ -225,6 +273,20 @@ impl MigrationProposal {
         Ok(MigrationId(
             registry.get(self.source.suite())?.hash(&[input]),
         ))
+    }
+
+    /// Encodes the proposal in its versioned file format.
+    pub fn to_bytes(&self, registry: &Registry) -> Result<Vec<u8>> {
+        self.signing_input(registry)?;
+        PROPOSAL_FILE.encode(self)
+    }
+
+    /// Decodes a bounded, canonical proposal file and checks its shape and
+    /// commitments' suites.
+    pub fn from_bytes(bytes: &[u8], registry: &Registry) -> Result<Self> {
+        let proposal: Self = PROPOSAL_FILE.decode(bytes)?;
+        proposal.signing_input(registry)?;
+        Ok(proposal)
     }
 
     /// Resolves the stable owner and statement ID for a local vote. Callers
@@ -343,6 +405,23 @@ impl MigrationProposal {
 pub struct MigrationVote {
     position: u16,
     signature: Signature,
+}
+
+impl MigrationVote {
+    /// The voter's index in the policy's owner-sorted electorate.
+    pub fn position(&self) -> u16 {
+        self.position
+    }
+
+    /// Encodes the vote in its versioned file format.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        VOTE_FILE.encode(self)
+    }
+
+    /// Decodes a bounded, canonical vote. A certificate verifies it.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        VOTE_FILE.decode(bytes)
+    }
 }
 
 /// Bounded detached certificate. Verification requires an independently

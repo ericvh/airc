@@ -224,6 +224,34 @@ impl Node {
         Ok(records)
     }
 
+    /// Checks what a replica can check of a cutover whose successor suite
+    /// it lacks: the certificate under the pinned policy, or under the first
+    /// policy that `bootstrap` authenticates, and the history against this
+    /// replica. Pins nothing and applies nothing: the roster and the
+    /// successor need the missing suite.
+    pub(super) fn authenticate_cutover_source(
+        &self,
+        certificate: &MigrationCertificate,
+        history: &MigrationHistory,
+        bootstrap: Option<&MigrationBootstrap>,
+    ) -> crate::Result<MigrationId> {
+        self.require_migration_authority()?;
+        let proposal = certificate.proposal();
+        let id = match self.migrations.policy(&proposal.source) {
+            Ok(policy) => self.verify_certificate_under(certificate, policy)?,
+            Err(unpinned) => {
+                let bootstrap = bootstrap
+                    .filter(|b| b.policy().source() == &proposal.source)
+                    .ok_or(unpinned)?;
+                let approvers = self.migration_approvers(bootstrap.policy())?;
+                bootstrap.verify(&approvers, &self.registry)?;
+                self.verify_certificate_under(certificate, bootstrap.policy())?
+            }
+        };
+        self.validate_migration_source(proposal, history)?;
+        Ok(id)
+    }
+
     /// Applies a journaled cutover: closes its source at the certified
     /// boundary, or marks the succession disputed when another cutover of
     /// the source is applied.

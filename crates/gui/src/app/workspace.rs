@@ -360,7 +360,29 @@ impl App {
         self.online && self.is_group() && !matches!(self.anchor, Anchor::Detached(_))
     }
 
+    /// The boundary bar of the open channel, if it has one.
+    pub(super) fn boundary(&self) -> Option<crate::succession::Boundary> {
+        let channels = &self.workspace.as_ref()?.channels;
+        crate::succession::Boundary::of(self.channel()?, channels)
+    }
+
+    /// Where the composer's message goes: the open channel, or the
+    /// successor of an open source channel. `None` when it can go nowhere.
+    pub(super) fn send_channel(&self, channel: &str) -> Option<String> {
+        let channels = self
+            .workspace
+            .as_ref()
+            .map_or(&[][..], |w| w.channels.as_slice());
+        crate::succession::destination(channels, channel)
+    }
+
     pub(super) fn can_write(&self) -> bool {
+        if self
+            .boundary()
+            .is_some_and(|boundary| !boundary.accepts_messages())
+        {
+            return false;
+        }
         self.online
             && self.stream.as_ref().is_some_and(|stream| {
                 let sub = self.subchannel();
@@ -440,6 +462,22 @@ impl App {
         names
     }
 
+    /// The listed stream that stands for the open one: the open stream, or
+    /// the main stream of the successor that lists an open source channel.
+    pub(super) fn listed_stream(&self) -> Option<Stream> {
+        let stream = self.stream.as_ref()?;
+        let channels = self
+            .workspace
+            .as_ref()
+            .map_or(&[][..], |w| w.channels.as_slice());
+        let conversation = crate::succession::conversation(channels, &stream.channel);
+        Some(if conversation == stream.channel {
+            stream.clone()
+        } else {
+            Stream::main(conversation)
+        })
+    }
+
     pub(super) fn rebuild_sidebar(&mut self) {
         // A direct channel is listed under the known name of its other
         // member.
@@ -454,9 +492,18 @@ impl App {
             .workspace
             .as_ref()
             .map_or(&[][..], |w| w.channels.as_slice());
+        // A source channel with a tracked successor is listed under it, and
+        // the successor's row is selected while the source is open.
+        let hidden = crate::succession::listed_under_successor(channels);
+        let listed: Vec<api::Channel> = channels
+            .iter()
+            .filter(|channel| !hidden.contains(&channel.channel))
+            .cloned()
+            .collect();
+        let selected = self.listed_stream();
         self.sidebar.rebuild(
-            channels,
-            self.stream.as_ref(),
+            &listed,
+            selected.as_ref(),
             self.group.as_ref(),
             &self.filter,
             &self.dm_labels,

@@ -4,7 +4,11 @@ use serde_json::{Value, json};
 
 #[test]
 fn init_requires_a_passphrase_when_protected_and_selects_the_requested_suite() {
-    for (suite, prefix) in [("classic", "0001:"), ("post-quantum", "0002:")] {
+    for (suite, prefix) in [
+        ("classic", "0001:"),
+        ("post-quantum", "0002:"),
+        ("hybrid", "0003:"),
+    ] {
         let party = Party::uninitialized(suite);
         assert_eq!(
             party.error(&["--no-input", "init", "--protect"]),

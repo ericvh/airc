@@ -3,7 +3,8 @@
 ## Status
 
 Accepted. Implemented. [Process isolation](0029-helper-process-isolation.md)
-has a bound daemon connection and a launcher relay. Host verification remains open.
+is implemented and verified in three helper sandboxes; restricted OS accounts
+and Windows remain unverified.
 
 ## Context
 

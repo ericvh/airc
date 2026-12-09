@@ -399,6 +399,8 @@ dependencies = [
 name = "airc-net"
 version = "0.1.0"
 dependencies = [
+ "airc-crypto",
+ "airc-proto",
  "iroh",
  "iroh-mdns-address-lookup",
  "n0-future",

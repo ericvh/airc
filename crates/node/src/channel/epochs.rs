@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use airc_crypto::{PublicKey, Registry};
-use airc_proto::{AclOp, Body, Chain, Envelope, EpochKeys, HistoryAccess, KeyUpdate, MsgId};
+use airc_proto::{
+    AclOp, Body, Chain, Envelope, EpochKeys, HistoryAccess, KeyUpdate, MsgId, Sealed, Signed,
+};
 
 use super::{Channel, Locals, Reject};
 use crate::acl::Member;
@@ -192,7 +194,8 @@ impl Channel {
     }
 
     /// Whether `keys` open a held entry sealed under `epoch` and `chain`.
-    /// None when no such entry is held, so the key cannot be checked yet.
+    /// None when no such entry is held with its ciphertext, so the key
+    /// cannot be checked yet.
     pub(crate) fn opens(
         &self,
         epoch: &MsgId,
@@ -200,17 +203,72 @@ impl Channel {
         keys: &EpochKeys,
         registry: &Registry,
     ) -> Option<bool> {
-        let (envelope, sealed) =
-            self.entries
-                .values()
-                .find_map(|entry| match &entry.envelope.body {
-                    Body::Sealed(sealed) if sealed.epoch == *epoch && sealed.chain == chain => {
-                        Some((&entry.envelope, sealed))
-                    }
-                    _ => None,
-                })?;
+        let (envelope, sealed) = self.sealed_entries().find_map(|(envelope, sealed)| {
+            (sealed.epoch == *epoch && sealed.chain == chain).then_some((envelope, sealed))
+        })?;
         let slot = envelope.slot();
         Some(sealed.open(slot, keys, registry).is_ok())
+    }
+
+    /// The epochs and chains of the sealed entries held with their
+    /// ciphertext: those a key can open here.
+    pub(crate) fn sealed_epochs(&self) -> BTreeSet<(MsgId, Chain)> {
+        self.sealed_entries()
+            .map(|(_, sealed)| (sealed.epoch.clone(), sealed.chain))
+            .collect()
+    }
+
+    /// The signed entries that let another replica check `keys`: every ACL
+    /// operation inside any cutover boundary, which together admit the
+    /// epochs, and for each epoch and chain whose key is in `keys` the
+    /// smallest sealed entry held with its ciphertext. In arrival order, so
+    /// that each entry's dependencies come before it.
+    pub(crate) fn key_evidence(&self, keys: &[(MsgId, EpochKeys)]) -> Vec<Signed<Envelope>> {
+        let mut smallest: BTreeMap<(MsgId, Chain), (usize, MsgId)> = BTreeMap::new();
+        let held: BTreeMap<&MsgId, &EpochKeys> = keys.iter().map(|(id, k)| (id, k)).collect();
+        for (id, entry) in &self.entries {
+            let (Some(signed), Body::Sealed(sealed)) = (&entry.signed, &entry.envelope.body) else {
+                continue;
+            };
+            if held
+                .get(&sealed.epoch)
+                .is_none_or(|keys| keys.key(sealed.chain).is_none())
+            {
+                continue;
+            }
+            let size = signed.payload().len();
+            smallest
+                .entry((sealed.epoch.clone(), sealed.chain))
+                .and_modify(|held| {
+                    if size < held.0 {
+                        *held = (size, id.clone());
+                    }
+                })
+                .or_insert((size, id.clone()));
+        }
+        let chosen: BTreeSet<&MsgId> = smallest.values().map(|(_, id)| id).collect();
+        self.order
+            .iter()
+            .filter_map(|id| self.entries.get(id).map(|entry| (id, entry)))
+            .filter(|(id, entry)| {
+                let envelope = &entry.envelope;
+                !self.outside_boundary(&envelope.author, envelope.seq)
+                    && (matches!(envelope.body, Body::Acl(_)) || chosen.contains(id))
+            })
+            .filter_map(|(_, entry)| entry.signed.clone())
+            .collect()
+    }
+
+    /// Sealed entries held with their ciphertext, which retention may have
+    /// discarded.
+    fn sealed_entries(&self) -> impl Iterator<Item = (&Envelope, &Sealed)> {
+        self.entries
+            .values()
+            .filter(|entry| entry.signed.is_some())
+            .filter_map(|entry| match &entry.envelope.body {
+                Body::Sealed(sealed) => Some((&entry.envelope, sealed)),
+                _ => None,
+            })
     }
 
     /// Gives local identity `me` keys of an epoch delivered from elsewhere,

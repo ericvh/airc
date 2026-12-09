@@ -41,6 +41,7 @@ impl Service {
 pub(super) enum Suite {
     Classic,
     PostQuantum,
+    Hybrid,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

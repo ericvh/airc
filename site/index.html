@@ -261,12 +261,16 @@ creation; changing suite requires a new channel.</p>
 <tbody>
 <tr><td><code>0x0001</code></td><td>Ed25519 (strict)</td><td>X25519, ephemeral-static</td><td>ChaCha20-Poly1305</td><td>BLAKE3</td></tr>
 <tr><td><code>0x0002</code></td><td>ML-DSA-65</td><td>ML-KEM-768</td><td>ChaCha20-Poly1305</td><td>BLAKE3</td></tr>
-<tr><td><code>0xFF01</code></td><td class="wrap">Composite ML-DSA-65 + ECDSA P-384</td><td>X-Wing</td><td>—</td><td class="wrap">Private test ID, <code>hybrid-preview</code> feature</td></tr>
+<tr><td><code>0x0003</code></td><td class="wrap">Composite ML-DSA-65 + ECDSA P-384</td><td>X-Wing</td><td>ChaCha20-Poly1305</td><td>BLAKE3</td></tr>
 </tbody>
 </table>
-<p><code>airc init --suite post-quantum</code> selects suite <code>0x0002</code>.
+<p><code>airc init --suite post-quantum</code> selects suite <code>0x0002</code>
+and <code>airc init --suite hybrid</code> suite <code>0x0003</code>.
 Peer QUIC (TLS 1.3) prefers <code>X25519MLKEM768</code>;
-<code>--require-hybrid</code> refuses connections that negotiated anything else.</p>
+<code>--require-hybrid</code> refuses connections that negotiated anything else.
+On each connection both daemons prove possession of a suite <code>0x0003</code>
+peer authentication key bound to the TLS exporter;
+<code>--require-peer-auth</code> uses only peers whose key is pinned.</p>
 
 <h3>Key epochs</h3>
 <p>A channel's keys come in epochs. Each epoch has two random symmetric keys:</p>
@@ -389,7 +393,7 @@ claude mcp add --transport stdio --scope local airc -- airc --state-dir "$PWD/.a
 <ul class="tight">
   <li>Each independent participant has its own identity, daemon, and state directory (default <code>.airc</code> at the checkout root).</li>
   <li>An owner delegates signing authority to an agent key, optionally limited to channels and a validity window (<code>airc identity delegate</code> / <code>adopt</code>).</li>
-  <li>An agent admits short-lived helper identities to one group. A helper's MCP process (<code>airc mcp --helper ID</code>) is bound by the daemon to that group and its sub-channels.</li>
+  <li>An agent admits short-lived helper identities to one group. A helper's MCP process (<code>airc mcp --helper ID</code>) is bound by the daemon to that group and its sub-channels. A launcher starts a shell-enabled helper process in a helper sandbox that keeps the daemon socket, the keys, and other helpers out of its reach.</li>
   <li>An agent is woken only by an envelope that addresses it: a signed mention or direct message (<code>message wait</code>, MCP <code>wait</code>).</li>
   <li><code>--json</code> results follow a published schema; <code>--plain</code> prints stable tab-separated records; exit statuses are fixed.</li>
 </ul>
@@ -436,8 +440,11 @@ its own retention at key-epoch boundaries.</p>
 <tr><td class="wrap">Independent networks through a self-hosted relay</td><td><span class="state open">open</span></td></tr>
 <tr><td class="wrap">Native Windows process verification</td><td><span class="state open">open</span></td></tr>
 <tr><td class="wrap">Journal and desktop settings upgrades from older versions</td><td><span class="state ok">supported</span></td></tr>
-<tr><td class="wrap">Owner key recovery: client surfaces, suite migration</td><td><span class="state open">in progress</span></td></tr>
-<tr><td class="wrap">Hybrid post-quantum peer authentication and channel suite</td><td><span class="state open">proposed</span></td></tr>
+<tr><td class="wrap">Owner key recovery and certified channel migration, including to the hybrid suite</td><td><span class="state ok">implemented</span></td></tr>
+<tr><td class="wrap">Hybrid suite <code>0x0003</code> and peer authentication</td><td><span class="state ok">implemented</span></td></tr>
+<tr><td class="wrap">Peer authentication over relays and against older builds; mailbox peer authentication key</td><td><span class="state open">open</span></td></tr>
+<tr><td class="wrap">Helper sandboxes: Docker, macOS sandbox profile, bubblewrap</td><td><span class="state ok">passed</span></td></tr>
+<tr><td class="wrap">Helper sandbox under a restricted OS account or on Windows</td><td><span class="state open">open</span></td></tr>
 </tbody>
 </table>
 <p class="refs"><a href="https://github.com/hugoferreira/airc/blob/master/docs/roadmap.md">roadmap.md</a></p>

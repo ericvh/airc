@@ -79,6 +79,28 @@ pub enum Request {
         /// Endpoint ID in hexadecimal.
         peer: String,
     },
+    /// Pins a peer authentication key for an endpoint, in place of an
+    /// earlier pin for it. Result: [`PeerPin`].
+    PeerPin {
+        /// Endpoint ID in hexadecimal.
+        peer: String,
+        /// Peer authentication key as `0003:<hex>`.
+        key: String,
+    },
+    /// Removes the pin of an endpoint that `peer_pin` or an invitation
+    /// stored. Pins of `owner-contacts.yaml` stay. Result:
+    /// `{peer: string, removed: boolean}`.
+    PeerUnpin {
+        /// Endpoint ID in hexadecimal.
+        peer: String,
+    },
+    /// Reports this daemon's peer authentication key. Result:
+    /// [`PeerAuthKey`].
+    PeerAuthShow,
+    /// Replaces this daemon's peer authentication key with a fresh one.
+    /// Pins of the former key on other daemons then fail. Result:
+    /// [`PeerAuthKey`].
+    PeerAuthRotate,
     /// Creates a group channel. Result: [`Channel`].
     ChannelCreate {
         /// Display name.
@@ -124,6 +146,136 @@ pub enum Request {
         /// Bootstrap evidence of the source's first migration policy.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bootstrap: Option<String>,
+    },
+    /// Exports the source epoch keys this identity holds as a history
+    /// archive: the keys sealed to `recipient`'s KEM key, with the source
+    /// envelopes that check them. Without `recipient`, the keys are sealed
+    /// to the successor seat of this identity's owner under the channel's
+    /// applied cutover. Needs the primary identity. Result:
+    /// [`HistoryExport`].
+    HistoryExport {
+        /// The source channel.
+        channel: String,
+        /// Contact token of the identity that is to import the archive.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recipient: Option<String>,
+    },
+    /// Imports a history archive sealed to the KEM key of an identity this
+    /// daemon holds: stores its source envelopes and installs each epoch
+    /// key that opens a held source envelope of its epoch. The daemon keeps
+    /// the archive and imports it again on start. Result:
+    /// [`HistoryImport`].
+    HistoryImport {
+        /// The hexadecimal encoding of the archive.
+        archive: String,
+    },
+    /// Submits an owner statement with its endorsements: assembles the
+    /// record, verifies the whole path against the owner ID, pins it, and
+    /// journals it. Retirement takes effect at once. Needs the primary
+    /// identity. Result: [`OwnerHistory`].
+    OwnerSubmit {
+        /// The owner statement file, in hexadecimal.
+        statement: String,
+        /// Owner endorsement files, in hexadecimal.
+        endorsements: Vec<String>,
+    },
+    /// Lists the owner key histories this daemon pins. Result:
+    /// `{"owners":[OwnerHistory]}`.
+    OwnerShow {
+        /// Owner ID, `owner:…`. Every pinned owner when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
+    },
+    /// Drafts a first migration policy of a channel: one voter per owner
+    /// of its original anchors. Needs the primary identity. Result:
+    /// [`MigrationPolicy`].
+    MigrationPolicy {
+        /// The source channel.
+        channel: String,
+        /// Voting identities that replace an owner's current signing key.
+        #[serde(default)]
+        voters: Vec<MigrationVoter>,
+        /// Votes a certificate needs. The smallest `q` with `2q > n + f`
+        /// when absent; a direct channel needs both.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        threshold: Option<u16>,
+        /// The bound `f` on dishonest or compromised voting authorities.
+        #[serde(default)]
+        max_faults: u16,
+    },
+    /// Approves a first migration policy for each original anchor whose
+    /// current signer is the primary identity, after committing the
+    /// source's bootstrap lock. Result: [`MigrationApprovals`].
+    MigrationApprove {
+        /// The migration policy file, in hexadecimal.
+        policy: String,
+    },
+    /// Pins a channel's migration policy: from bootstrap evidence, which
+    /// is verified against this replica's original anchors, or from a
+    /// policy file and the policy ID the caller authenticated over a
+    /// trusted route. Give `bootstrap`, or `policy` and `id`. Needs the
+    /// primary identity. Result: [`MigrationStatus`].
+    MigrationPin {
+        /// The bootstrap evidence file, in hexadecimal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bootstrap: Option<String>,
+        /// The migration policy file, in hexadecimal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        policy: Option<String>,
+        /// The policy ID in hexadecimal, as `migration_status` reports it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
+    /// Proposes a successor of a channel at what this replica holds: the
+    /// proposal, its history evidence, and its roster, checked as a voter's
+    /// replica checks them. Needs the primary identity and a pinned policy.
+    /// Result: [`MigrationProposal`].
+    MigrationPropose {
+        /// The source channel.
+        channel: String,
+        /// The successor's suite: `classic`, `post-quantum`, or `hybrid`.
+        /// The source's when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        suite: Option<String>,
+        /// A group successor's name. The source's when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// A group successor's hop limit. 8 when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_hops: Option<u8>,
+        /// A group successor's longest sub-identity life, in milliseconds.
+        /// One hour when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sub_ttl_ms: Option<u64>,
+        /// A group successor's sub-identities per member. 8 when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_subs: Option<u8>,
+    },
+    /// Checks a proposal's history evidence and roster against this
+    /// replica, as a voter does before voting. Result:
+    /// [`MigrationProposal`] without its files.
+    MigrationCheck {
+        /// The proposal file, in hexadecimal.
+        proposal: String,
+        /// The history evidence file, in hexadecimal.
+        history: String,
+        /// The roster file, in hexadecimal.
+        roster: String,
+    },
+    /// Assembles votes into a migration certificate and verifies it
+    /// against the source's pinned policy. Result:
+    /// [`MigrationCertificate`].
+    MigrationCertify {
+        /// The proposal file, in hexadecimal.
+        proposal: String,
+        /// Migration vote files, in hexadecimal.
+        votes: Vec<String>,
+    },
+    /// Reports a channel's pinned migration policy, applied cutover, and
+    /// continuity. Result: [`MigrationStatus`].
+    MigrationStatus {
+        /// The channel.
+        channel: String,
     },
     /// Issues an invitation: a token whose holder this daemon admits to
     /// the channel while it runs. Needs the admin role. Result:
@@ -356,6 +508,23 @@ pub enum Request {
         /// Retry key.
         #[serde(default)]
         idem: Option<String>,
+    },
+    /// Lists this identity's chat entries that a closed channel holds
+    /// outside its cutover's boundary: written before the writer learned
+    /// the cutover, stored, and not valid. Their position is 0. Result:
+    /// `{"items":[Message]}`.
+    MessagePending {
+        /// The closed source channel.
+        channel: String,
+    },
+    /// Writes the text and mentions of a pending entry in the channel's
+    /// undisputed successor. A retry key derived from the entry makes a
+    /// repeat write once. Result: [`Written`], in the successor.
+    MessageResend {
+        /// The closed source channel.
+        channel: String,
+        /// Token of the pending entry.
+        message: String,
     },
     /// Forwards a readable message with content, of this channel or of
     /// another, with an optional comment. The forward names the original

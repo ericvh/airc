@@ -7,19 +7,21 @@ entitled owners the keys of predecessor history. The design builds on the
 certificate, history, and roster evidence in
 [identity-recovery.md](identity-recovery.md#certified-channel-cutover).
 It is implemented in the node and daemon, with the command line's
-`channel migrate`. Client surfaces are step 6.
+`channel migrate` and `channel history`. Client surfaces are in
+[Commands and client surfaces](identity-recovery.md#commands-and-client-surfaces).
 [Application](../crates/node/src/node/succession.rs) ·
 [Evidence exchange](../crates/node/src/node/cutover_exchange.rs) ·
-[History keys](../crates/node/src/node/history_keys.rs)
+[History keys](../crates/node/src/node/history_keys.rs) ·
+[History archive](../crates/node/src/node/history_archive.rs)
 
 ## Compatibility
 
 | Layer | Change | Effect on existing channels |
 |---|---|---|
 | Envelope | Version 19 adds the sealed control body `HistoryKeys`. A group successor's genesis is an ordinary `Create` | None. Entries of versions 15–18 stay readable and valid. Builds before 19 cannot read deliveries and receive an upgrade notice |
-| Sync | None. Cutover evidence travels in a new frame family that earlier builds ignore | None |
-| Journal | Format 25 adds a record for an applied cutover, with an upgrade step that changes no row. Replica checkpoint 8 keeps applied cutovers | None |
-| Daemon state | None | None |
+| Sync | None. Cutover evidence travels in a new frame family that earlier builds ignore. A node that applied a cutover also serves the source to entitled successor seats, with the existing messages. A node without the successor suite reports it from the evidence, with no new frame | None |
+| Journal | Format 25 adds a record for an applied cutover, with an upgrade step that changes no row. Replica checkpoint 8 keeps applied cutovers. Imported archives add no record: their envelopes are ordinary envelope records | None |
+| Daemon state | `history/` keeps imported history archives, format version 1. Earlier builds ignore the directory | None |
 
 The change is not breaking in the sense of the root `AGENTS.md`: no
 existing entry becomes unreadable or invalid by the change of version.
@@ -57,13 +59,26 @@ evidence between endpoints that share the source channel:
 
 - An endpoint offers its cutovers each time it syncs the source with a
   peer. It answers only endpoints bound to an identity that shares the
-  source.
+  source, or to a successor seat it
+  [serves the source to](#source-ciphertext-for-successor-seats).
 - A node pulls at most two cutovers at once, drops a pull after one
   minute without progress, and answers at most 8 pages per second to one
   peer.
 - Evidence authenticates itself. A complete transfer is applied only if
   it verifies, so a page from any member serves as well as one from another.
 - Earlier builds ignore the frame family and keep syncing the source.
+
+### Successor suite missing
+
+A node whose build lacks the successor's suite cannot decode the roster or
+open the successor. It still verifies the certificate and the boundary,
+which use the source suite, and records an
+[unsupported successor](protocol.md#unsupported-successor-suites) that the
+daemon reports in `status` as a `suite_notices` entry. It applies nothing:
+the source stays open on that node until an update adds the suite, and
+nodes that applied the cutover store its later source entries outside the
+boundary. After the update, the next offer of the cutover is applied, and
+the node joins the successor when one of its identities holds a seat.
 
 ### Durable application
 
@@ -84,7 +99,9 @@ that the source ends; only the successor is in doubt.
 Once a cutover is applied to the source:
 
 - An entry inside the certified heads stays valid, including one that
-  arrives late.
+  arrives late. A replica holds every position inside the heads when it
+  applies the cutover, so a late entry is one whose ciphertext retention
+  discarded and a peer sends again after retention is lifted.
 - An entry outside the heads is stored but not valid, as entries after a
   fork position are. Its ACL operation takes no effect and its keys are
   not absorbed. Storing it keeps sync with peers that have not yet
@@ -136,8 +153,8 @@ rounds, the daemon:
 - delivers history keys from each local identity to the other seats.
 
 Channel results carry `successor`, `succession_disputed`, `predecessor`,
-and `missing_history`. Listing source and successor as one conversation
-is step 6.
+and `missing_history`. Clients show source and successor as one
+conversation: see [Conversation continuity](identity-recovery.md#conversation-continuity).
 
 ## Step 5: history keys
 
@@ -187,7 +204,120 @@ A delivery is an entry of the successor, so it is journaled and replayed
 like any other: keys survive restart without a new store. A delivery
 interrupted in transit is repaired by sync. `Node::missing_history(me,
 source)` lists the source epochs `me` is entitled to and does not hold,
-and the daemon reports their number as `missing_history`.
+among those with a held entry the missing key would open, and the daemon
+reports their number as `missing_history`. An epoch with no such entry,
+such as one opened by a membership change after which nobody wrote, has
+nothing to read on this replica; it counts once an entry arrives. A key is
+checked only against entries held with their ciphertext: an entry whose
+content retention discarded checks nothing.
+
+### Source ciphertext for successor seats
+
+A recipient checks delivered keys against source envelopes it holds. A
+device whose only identity is a new key, after the loss of every source
+key, holds none, and source peers sync the source only with its members.
+A node that applied an undisputed cutover therefore also serves the source
+to an endpoint bound to an identity that holds a seat of the successor
+roster, when the seat's owner is
+[entitled](#entitlement) to the source's history at the cut:
+
+- It answers the endpoint's summaries of the source with the entries inside
+  the boundary: every entry other than a content entry, and the content
+  entries of the epochs the owner may read. Read access stays key
+  possession: the endpoint receives ciphertext, and keys only as a
+  delivery or from an archive.
+- It offers the endpoint its cutovers and answers its reads of their
+  evidence.
+- Entries outside the boundary are passed to no one, member or seat.
+- A disputed succession serves no seat.
+
+The device tracks the source by its token, as `airc channel join`
+does. A group replica starts awaiting its genesis; a direct replica that no
+local identity is a party to starts with the first key operation it is
+served, which names both parties, whose keys derive the channel. Once the
+device holds the source up to the boundary, it applies the cutover it is
+offered, provided it holds the source's migration policy pin or the
+evidence carries the bootstrap. It then starts or joins the successor and
+checks delivered keys as any recipient does.
+
+The sync messages and their version are unchanged: a server decides from
+its applied cutover which entries an endpoint is sent. A server of an
+earlier build serves no seat.
+
+### History archive
+
+A history archive is the trusted local alternative to keys from a peer: an
+entitled owner carries a copy of the epoch keys it holds to its new
+identity. `Node::history_export(me, source, recipient)` writes one;
+`Node::history_import(bytes)` reads one. The daemon's operations are
+`history_export` and `history_import`, and the command line's
+`airc channel history export CHANNEL --to FILE [--recipient CONTACT]` and
+`airc channel history import --from FILE`.
+
+#### Format
+
+A detached format behind version byte 1, canonically encoded:
+
+| Field | Content |
+|---|---|
+| `source` | The source channel ID |
+| `recipient` | The KEM public key the keys are sealed to, of any built-in suite |
+| `encapsulation` | A fresh KEM encapsulation to `recipient` |
+| `keys` | AEAD ciphertext of the canonical list of `(epoch, keys)` pairs, strictly ascending by epoch, each with or without the content key |
+| `envelopes` | Signed source envelopes, as replicas and mailboxes hold them |
+
+The key that seals `keys` is derived from the KEM shared secret under the
+context `airc history archive v1` and used once, with a zero nonce. The
+associated data binds the version, the source, and the recipient. No key
+appears in plaintext. The envelopes are ciphertext and the plaintext ACL
+operations a mailbox stores: an archive reveals to its holder what a
+mailbox of the source sees.
+
+The exporter includes every ACL operation inside any cutover boundary,
+which together admit the epochs, and for each epoch and chain whose key it
+exports the smallest sealed entry it holds with its ciphertext. Without a
+recipient the daemon seals to the successor seat of the exporting identity's
+owner under the source's applied cutover.
+
+#### Limits
+
+| Bound | Value |
+|---|---|
+| Archive bytes, version byte included | 4 MiB, so that it travels in one local API request, as an attachment does |
+| Epochs | 16,384 |
+| Envelopes | 65,536 |
+
+Decoding refuses another version, an oversized input, more envelopes than
+the bound before reading them, and any bytes that are not the canonical
+encoding. A source too large for one archive needs keys from a peer.
+
+#### Checks
+
+1. Decoding checks every envelope's signature and that it belongs to
+   `source`.
+2. Import opens `keys` with the KEM secret key of the local identity whose
+   KEM key is `recipient`; an archive for any other key is refused. It
+   checks the epoch bound, the order, and that each key fits the source's
+   suite.
+3. It stores the envelopes as the replica would from the journal, joining
+   the source if needed. Validity follows the replica's own ACL and any
+   applied cutover, as for any entry.
+4. It installs a key for the recipient identity only once the key opens a
+   held source envelope of its epoch, by the rules of
+   [delivery](#delivery). A key that fails is discarded; a key that no held
+   envelope can check yet is reported as unchecked and installed by a later
+   import.
+
+Import needs no applied cutover and applies no entitlement rule: the
+archive is trusted, and its holder can open the keys regardless. Missing
+epochs keep being reported as `missing_history` once a cutover is applied.
+
+#### Persistence
+
+The envelopes an import stores are journaled as envelope records. The keys
+are not journaled. The daemon keeps each imported archive, still sealed to
+its identity, in the state directory's `history/`, and imports it again on
+start after replaying the journal. Importing twice changes nothing more.
 
 ## Decisions
 
@@ -215,12 +345,21 @@ Changed during implementation:
 
 ## Limits
 
-- A recipient checks keys against source envelopes it holds. Source
-  peers sync only with source members, so a device whose only identity is
-  a new key, after the loss of every source key, receives no source
-  ciphertext and installs no history key. Serving source ciphertext to
-  entitled successor seats is an
-  [open decision](identity-recovery.md#open-protocol-decisions).
+- A device whose only identity is a new key obtains source ciphertext from
+  a node that applied the cutover and
+  [serves entitled seats](#source-ciphertext-for-successor-seats), or from
+  a [history archive](#history-archive). Nodes of earlier builds serve
+  members only.
+- A device learns the source's token from its owner, from the evidence, or
+  from an archive: a delivery names the source only to a replica that
+  applied the cutover.
 - Evidence comes only from endpoints that share the source and applied
-  the cutover. A node offline for the whole cutover needs the files from
-  another member.
+  the cutover, or that serve the receiving seat. A node offline for the
+  whole cutover needs the files from another member.
+- A history archive holds at most 4 MiB.
+- A node accepts cutover offers only from endpoints bound to an identity
+  that shares the source, or from a node that serves its seat. A device
+  whose only identity is an owner's new key, and whose only peer holds the
+  retired key as its source identity, applies the cutover from the files.
+  The retired key is no successor member, so its holder delivers no history
+  keys; a history archive carries them.

@@ -1,41 +1,43 @@
-# ADR 0029: Bind a shell-enabled helper to a scoped daemon connection
+# ADR 0029: Bind a shell-enabled helper to a bound daemon connection
 
 ## Status
 
-The daemon's bound connection, stdio relay, and `mcp --helper` launcher
-mode are implemented. Two shell-enabled workers passed the isolation
-rehearsal in Docker containers. Native sandbox and restricted account
-configurations still need verification.
+Accepted on 2026-12-09. Implemented. The daemon's bound connection, the
+stdio relay, and `mcp --helper` launcher mode are built. The isolation
+rehearsal passed in three helper sandboxes: Docker containers, the macOS
+sandbox profile, and bubblewrap on Linux. Restricted OS accounts and Windows
+remain unverified.
 
 ## Context
 
-The daemon enforces a selected [sub-identity's group scope](0014-channel-scoped-sub-identities.md).
-`--as` fixes the identity for one MCP process. A helper that can open
-the trusted local socket or pipe can still act as the primary identity.
+The daemon enforces a selected [sub-identity's channel scope](0014-channel-scoped-sub-identities.md).
+`--as` fixes the identity for one MCP process. A helper process that can open
+the daemon's local socket or pipe can still act as the primary identity.
 
 ## Decision
 
-- Keep the primary API on the trusted endpoint. Issue a connection bound
-  to one helper. A trusted launcher passes a connected handle or relays
+- Keep primary connections on the daemon's socket or pipe. Issue a bound
+  connection for one helper. A launcher passes a connected handle or relays
   it over stdio. Derive the acting identity from the connection and refuse
-  identity overrides. Enforce the helper's existing role and group scope.
-- Launch each worker shell under a restricted OS account or sandbox. Keep
-  the primary socket or pipe, state directory, parent MCP connection and
-  process handles, and other workers' connections outside its authority.
-  Keep one daemon, peer-network endpoint, and state directory.
-- Tie the connection to the current admission. Revocation or expiry
-  invalidates it and cancels pending calls. Issue and renew through the
-  primary endpoint.
+  identity overrides. Enforce the helper's existing role and channel scope.
+- Start each helper process in a helper sandbox: a container, a sandbox
+  profile, or a restricted OS account. Keep the daemon's socket or pipe,
+  the state directory, the launcher's own MCP connection and process
+  handles, and other helpers' bound connections out of its reach. Keep one
+  daemon, one peer endpoint, and one state directory.
+- Tie the bound connection to the helper's current admission. Removal or
+  expiry invalidates it and cancels pending calls. Create and renew helpers
+  through a primary connection.
 
 ## Consequences
 
-Protocol role checks and host process isolation both matter. Launchers
-need an isolation mechanism for each supported host. The primary
-connection remains available after a helper's access ends.
+Role checks in the protocol and the helper sandbox on the host are both
+needed. A launcher needs a helper sandbox for each supported host. Primary
+connections remain available after a helper's admission ends.
 
 ## Verification
 
-Process tests exercise `sub connect` with two helpers in separate groups on
+Process tests exercise `sub connect` with two helpers in separate group channels on
 one loopback daemon. They check channel scope and write authorship, refusal
 of identity overrides and daemon controls, cancellation on removal with a
 pending call or blocked output, and renewal followed by expiry. They replay
@@ -49,25 +51,42 @@ tool scope, that a pending read allows parallel calls and ends on revocation,
 and that revoking one helper leaves the other and the primary usable.
 [MCP process tests](../../crates/cli/tests/mcp.rs)
 
-The [Docker rehearsal](../../scripts/helper-isolation-test.py) launches two
-shell-enabled workers in separate containers. Each gets its own MCP stdio
-pipes. The containers run as an unprivileged user with private PID namespaces,
-no host bind mounts or network access, and read-only filesystems. The test
-checks that the workers cannot reach the host daemon socket, key files, or
-MCP processes and that each can publish only as its own identity in its group.
-It revokes one helper during a pending read and checks that the other helper
-and the already connected primary MCP session still work. This passed on
-macOS arm64 with Docker Desktop 4.101.0 and Linux engine 29.10.1.
+The [isolation rehearsal](../../scripts/helper-isolation-test.py) starts two
+shell-enabled helper processes, each in its own helper sandbox with its own
+MCP stdio pipes from an `airc mcp --helper` launcher outside the sandbox. In
+every sandbox it checks that the helper processes cannot connect to the
+daemon socket, read the key files or list the user's home directory, or see
+or signal the daemon, the primary MCP process, and the launchers, and that
+each can publish only as its own identity in its own channel. It removes one
+helper during a pending read and checks that the other helper and the
+already connected primary MCP session still work.
 
-Run from the repository root with Python 3 and a local Docker engine over
-a Unix socket. The Docker engine must have the Python image cached.
+| Helper sandbox | Configuration | Result |
+|---|---|---|
+| Docker containers | Unprivileged user, private PID namespace, no host bind mounts, no network, read-only filesystem | Passed on macOS arm64 with Docker Desktop 4.101.0 and Linux engine 29.10.1 |
+| [macOS sandbox profile](../../scripts/helper-sandbox/macos.sb) | `sandbox-exec`, denied by default; reads the system, writes one work directory; no network; no access to the state directory or home directory; signals and process information only within the sandbox | Passed on macOS 27.2 arm64 with Homebrew Python 3.15 |
+| [bubblewrap wrapper](../../scripts/helper-sandbox/bwrap.sh) | New user, PID, network, IPC, UTS, and cgroup namespaces; no capabilities; read-only system directories; private `/tmp`; one writable work directory | Passed with bubblewrap 0.8.0 on Debian 12 arm64, Linux 7.0.14, in a container standing in for the host |
+
+A control run with a permissive profile (`(allow default)`) or a wrapper that
+only executes its command fails the rehearsal at its first check.
+
+Run from the repository root with Python 3. The Docker sandbox needs a local
+Docker engine over a Unix socket with the Python image cached. The macOS
+sandbox needs a Python installed outside the home directory. The bubblewrap
+sandbox runs on a Linux host with `bwrap`, or in the image of
+[`bwrap.Dockerfile`](../../scripts/helper-sandbox/bwrap.Dockerfile).
 
 ```sh
 cargo build -p airc-cli
 docker pull python:3.13-alpine3.23
-python3 scripts/helper-isolation-test.py
+python3 scripts/helper-isolation-test.py --airc "$(cargo metadata --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug/airc"
+python3 scripts/helper-isolation-test.py --sandbox macos --airc PATH_TO_AIRC
+docker build -f scripts/helper-sandbox/bwrap.Dockerfile -t airc-helper-bwrap .
+docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+    --security-opt systempaths=unconfined airc-helper-bwrap
 ```
 
-Repeat the boundary checks with native sandbox or restricted account
-configurations on each supported host.
+Not verified: a helper process under a restricted OS account, and any helper
+sandbox on Windows. The macOS profile depends on `sandbox-exec`, which Apple
+marks as deprecated.
 [Current local access boundary](../trust.md#local-daemon-access) · [Roadmap](../roadmap.md#helper-process-isolation)

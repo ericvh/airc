@@ -1,9 +1,8 @@
 //! Nodes on the simulated network.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
-use airc_crypto::suites::{Classic, HybridPreview};
+use airc_crypto::suites::{Classic, Hybrid};
 use airc_crypto::{
     KemPublicKey, KemSecretKey, PublicKey, Registry, SecretKey, SeededEntropy, SuiteId,
 };
@@ -49,6 +48,8 @@ mod social;
 mod subchannels;
 #[path = "sim/subs.rs"]
 mod subs;
+#[path = "sim/suite_migration.rs"]
+mod suite_migration;
 
 const NOW: u64 = 1_000_000;
 
@@ -93,9 +94,7 @@ impl World {
     }
 
     fn hybrid(seed: u64) -> Self {
-        let mut registry = Registry::default();
-        registry.register(Arc::new(HybridPreview)).unwrap();
-        Self::with_suite(seed, registry, HybridPreview::ID)
+        Self::with_suite(seed, Registry::default(), Hybrid::ID)
     }
 
     fn with_suite(seed: u64, registry: Registry, suite: SuiteId) -> Self {

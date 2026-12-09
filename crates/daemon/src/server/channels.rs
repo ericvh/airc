@@ -106,6 +106,10 @@ impl Shared {
                     .map_err(super::node_error)?;
                 retention_out(retention)
             }
+            Request::HistoryExport { channel, recipient } => {
+                result(self.history_export(&channel, recipient.as_deref())?)
+            }
+            Request::HistoryImport { archive } => result(self.history_import(&archive)?),
             _ => unreachable!("request belongs to the channel dispatcher"),
         }
     }
@@ -191,6 +195,7 @@ impl Shared {
                 addr,
                 secret,
                 expires_ms,
+                peer_auth: Some(self.transport.peer_auth_key()),
             }),
             channel: text::channel(&id),
             expires_ms,
@@ -219,6 +224,13 @@ impl Shared {
             .map_err(|_| api::Error::argument("invitation"))?;
         core.update_saved(&self.paths, |saved| {
             saved.remember_peer(&invite.addr.peer, text::peer_addr(&invite.addr), at);
+            // The inviter's endpoint must prove possession of the key the
+            // invitation names.
+            if let Some(key) = &invite.peer_auth {
+                saved
+                    .peer_pins
+                    .insert(text::peer(&invite.addr.peer), text::peer_auth_key(key));
+            }
             let channel = text::channel(&invite.channel);
             if !saved.channels.contains(&channel) {
                 saved.channels.push(channel);
@@ -227,6 +239,7 @@ impl Shared {
                 saved.joins.push(token);
             }
         })?;
+        self.install_pins(&core);
         core.node
             .request_join(me, &invite.addr.peer, &invite.channel, invite.secret, at)
             .map_err(super::node_error)?;
@@ -236,7 +249,9 @@ impl Shared {
         result(self.channel_info(&mut core, &invite.channel))
     }
 
-    /// Tracks a group channel by its token.
+    /// Tracks a channel by its token. A direct channel this identity is no
+    /// party to, such as the source of a migration that seats it, starts
+    /// with the key operation a peer serves.
     fn channel_join(&self, token: String) -> Result<Value, api::Error> {
         if text::parse_channel(&token).is_none()
             && text::parse_invite(&format!("invite:{token}")).is_some()
@@ -246,9 +261,6 @@ impl Shared {
             ));
         }
         let id = channel(&token)?;
-        if id.is_direct() {
-            return Err(api::Error::argument("channel: not a group channel"));
-        }
         let mut core = self.core();
         core.node.join(&id);
         if !core.saved.channels.contains(&token) {
@@ -411,6 +423,7 @@ impl Shared {
     pub(super) fn channel_info(&self, core: &mut Core, id: &ChannelId) -> api::Channel {
         let name = self.channel_name(core, id);
         let node = &mut core.node;
+        let peer = node.direct_peer(&self.me, id);
         let cursor = node.cursor(&self.me, id);
         let succession = node.succession(id);
         let predecessor = node.predecessor(id).cloned();
@@ -428,11 +441,13 @@ impl Shared {
             channel: text::channel(id),
             kind: api::ChannelKind::of(id),
             name,
-            peer: node.direct_peer(&self.me, id).as_ref().map(text::identity),
-            member: id.is_direct()
-                || node
+            member: match id.is_direct() {
+                true => peer.is_some(),
+                false => node
                     .members(id)
                     .is_ok_and(|members| members.contains_key(&self.me)),
+            },
+            peer: peer.as_ref().map(text::identity),
             cursor,
             unread: node.unread(&self.me, id),
             successor: succession
@@ -485,6 +500,116 @@ impl Shared {
         }
         self.tend_successions(&mut core);
         Ok(self.channel_info(&mut core, &source))
+    }
+}
+
+impl Shared {
+    /// Seals the source epoch keys this identity holds to `recipient`, or
+    /// to its owner's successor seat.
+    fn history_export(
+        &self,
+        token: &str,
+        recipient: Option<&str>,
+    ) -> Result<api::HistoryExport, api::Error> {
+        let id = channel(token)?;
+        let mut core = self.core();
+        let kem = match recipient {
+            Some(token) => contact(token)?.kem,
+            None => core.node.history_recipient(&self.me, &id).ok_or_else(|| {
+                api::Error::invalid(
+                    "recipient: this identity's owner holds no successor seat of the channel; \
+                     give the contact token of the identity that is to import the archive",
+                )
+            })?,
+        };
+        let export = core
+            .node
+            .history_export(&self.me, &id, &kem)
+            .map_err(super::node_error)?;
+        Ok(api::HistoryExport {
+            channel: text::channel(&id),
+            archive: text::hex(&export.archive),
+            epochs: export.epochs,
+            envelopes: export.envelopes,
+        })
+    }
+
+    /// Imports a history archive, tracks its source, and keeps the archive
+    /// in the state directory, so that the next start installs its keys
+    /// again.
+    fn history_import(&self, archive: &str) -> Result<api::HistoryImport, api::Error> {
+        let bytes = text::unhex(archive).ok_or_else(|| api::Error::argument("archive"))?;
+        let mut core = self.core();
+        let imported = core
+            .node
+            .history_import(&bytes)
+            .map_err(|error| match error {
+                airc_node::Error::UnknownIdentity => api::Error::invalid(
+                    "archive: it is sealed to a KEM key of no identity this daemon holds",
+                ),
+                error => super::node_error(error),
+            })?;
+        keep_history_archive(&self.paths, &bytes, core.node.registry())?;
+        let token = text::channel(&imported.source);
+        if !core.saved.channels.contains(&token) {
+            core.update_saved(&self.paths, |saved| saved.channels.push(token))?;
+        }
+        let missing_history = core
+            .node
+            .missing_history(&imported.identity, &imported.source)
+            .ok()
+            .map(|missing| missing.len())
+            .filter(|count| *count > 0);
+        Ok(api::HistoryImport {
+            channel: text::channel(&imported.source),
+            identity: text::identity(&imported.identity),
+            stored: imported.stored,
+            installed: imported.installed,
+            unchecked: imported.unchecked,
+            missing_history,
+        })
+    }
+}
+
+/// Writes an imported archive to the state directory's `history`, named by
+/// its hash. The same archive imported again replaces its own copy.
+fn keep_history_archive(
+    paths: &airc_state::Paths,
+    bytes: &[u8],
+    registry: &airc_crypto::Registry,
+) -> Result<(), api::Error> {
+    let dir = paths.history_archives();
+    std::fs::create_dir_all(&dir).map_err(api::Error::internal)?;
+    let suite = registry
+        .get(airc_crypto::suites::Classic::ID)
+        .map_err(api::Error::internal)?;
+    let name = text::hex(&suite.hash(&[bytes]).bytes);
+    airc_state::replace(&dir.join(format!("{name}.archive")), bytes).map_err(api::Error::internal)
+}
+
+/// Imports again the archives kept in the state directory, after the
+/// journal is replayed. One that no longer imports is reported and left.
+pub(crate) fn restore_history_archives(paths: &airc_state::Paths, node: &mut airc_node::Node) {
+    let Ok(entries) = std::fs::read_dir(paths.history_archives()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_none_or(|extension| extension != "archive")
+        {
+            continue;
+        }
+        let imported = std::fs::read(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| {
+                node.history_import(&bytes)
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = imported {
+            tracing::warn!(path = %path.display(), %error, "history archive not imported");
+        }
     }
 }
 

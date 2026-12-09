@@ -35,6 +35,37 @@ pub(crate) enum HistoryArg {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum HistoryCommand {
+    /// Write a history archive of the channel keys this identity holds.
+    ///
+    /// The keys are encrypted to the identity that is to import the
+    /// archive. The archive also holds the channel entries that the
+    /// importing daemon uses to check the keys.
+    Export {
+        /// The channel, as a ch:… token or a name.
+        channel: String,
+        /// The new file to write the archive to.
+        #[arg(long, value_name = "FILE")]
+        to: std::path::PathBuf,
+        /// The contact:… token of the identity that is to import the
+        /// archive. The default is the seat of your owner in the successor
+        /// of the channel.
+        #[arg(long, value_name = "CONTACT")]
+        recipient: Option<String>,
+    },
+    /// Import a history archive that was encrypted to this identity.
+    ///
+    /// The daemon stores the channel entries of the archive and installs
+    /// each key that opens one of them. It keeps the archive and imports it
+    /// again when it starts.
+    Import {
+        /// The file that contains the archive.
+        #[arg(long, value_name = "FILE")]
+        from: std::path::PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum ChannelCommand {
     /// Give the membership of this identity to a replacement identity.
     ///
@@ -175,6 +206,15 @@ pub(crate) enum ChannelCommand {
         /// pinned a policy.
         #[arg(long, value_name = "FILE")]
         bootstrap: Option<std::path::PathBuf>,
+    },
+    /// Export or import a history archive: the keys of a channel's history.
+    ///
+    /// An archive gives a recovered owner's new identity the keys of a
+    /// channel that a certified cutover closed, without a peer that holds
+    /// them.
+    History {
+        #[command(subcommand)]
+        command: HistoryCommand,
     },
     /// Make an invitation token.
     ///

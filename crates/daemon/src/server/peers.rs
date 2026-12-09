@@ -2,12 +2,52 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use airc_crypto::PublicKey;
 use airc_net::PeerAddr;
 use airc_net::PeerId;
-use airc_net::iroh::Error;
+use airc_net::iroh::{Error, PeerAuth};
 use serde_json::{Value, json};
 
 use super::{Core, Request, Shared, api, now, result, text};
+
+/// The pins of `owner-contacts.yaml` and the pins saved in `state.json`,
+/// as the transport takes them.
+pub(super) fn pins(
+    owner_pins: &[(PeerId, PublicKey)],
+    saved: &BTreeMap<String, String>,
+) -> Vec<(PeerId, PublicKey)> {
+    let saved = saved.iter().filter_map(|(peer, key)| {
+        Some((PeerId(text::unhex(peer)?), text::parse_peer_auth_key(key)?))
+    });
+    owner_pins.iter().cloned().chain(saved).collect()
+}
+
+/// The endpoint ID of a request: 32 bytes in hexadecimal.
+fn endpoint(text: &str) -> Result<PeerId, api::Error> {
+    text::unhex(text)
+        .filter(|bytes| bytes.len() == 32)
+        .map(PeerId)
+        .ok_or_else(|| api::Error::argument("endpoint ID"))
+}
+
+/// The API error of a peer connection that peer authentication refused.
+fn peer_auth_error(error: &Error) -> Option<api::Error> {
+    Some(match error {
+        Error::PeerAuthAbsent => api::Error::new(
+            "peer_auth_absent",
+            "the peer gives no peer authentication and this daemon requires it",
+        ),
+        Error::PeerAuthUnpinned => api::Error::new(
+            "peer_auth_unpinned",
+            "no pin names the peer authentication key of the endpoint",
+        ),
+        Error::PeerAuthFailed(reason) => api::Error::new(
+            "peer_auth_failed",
+            format!("peer authentication failed: {reason}"),
+        ),
+        _ => return None,
+    })
+}
 
 fn hint(addr: PeerAddr) -> api::PeerHint {
     api::PeerHint {
@@ -66,8 +106,71 @@ impl Shared {
             }
             Request::PeerDiscover { addr } => self.discover_peers(&addr).await,
             Request::PeerLookup { peer } => self.lookup_peer(&peer).await,
+            Request::PeerPin { peer, key } => {
+                let id = endpoint(&peer)?;
+                let parsed = text::parse_peer_auth_key(&key)
+                    .ok_or_else(|| api::Error::argument("peer authentication key"))?;
+                let mut core = self.core();
+                core.update_saved(&self.paths, |saved| {
+                    saved
+                        .peer_pins
+                        .insert(text::peer(&id), text::peer_auth_key(&parsed));
+                })?;
+                self.install_pins(&core);
+                result(api::PeerPin {
+                    peer: text::peer(&id),
+                    key: text::peer_auth_key(&parsed),
+                })
+            }
+            Request::PeerUnpin { peer } => {
+                let id = endpoint(&peer)?;
+                let mut core = self.core();
+                let removed = core.try_update_saved(&self.paths, |saved| {
+                    saved.peer_pins.remove(&text::peer(&id)).is_some()
+                })?;
+                self.install_pins(&core);
+                Ok(json!({ "peer": text::peer(&id), "removed": removed }))
+            }
+            Request::PeerAuthShow => result(self.peer_auth_key()),
+            Request::PeerAuthRotate => {
+                let paths = self.paths.clone();
+                let passphrase = self.passphrase.clone();
+                let keys = tokio::task::spawn_blocking(move || {
+                    airc_keys::Keys::rotate_peer_auth(&paths, passphrase.as_ref())
+                })
+                .await
+                .map_err(api::Error::internal)?
+                .map_err(|error| match error {
+                    airc_state::Error::Locked(_) => {
+                        api::Error::new("keys_locked", "the keys are protected by a passphrase")
+                    }
+                    airc_state::Error::CredentialStore(error) => {
+                        api::Error::new("keyring", error.to_string())
+                    }
+                    error => api::Error::internal(error),
+                })?;
+                self.transport
+                    .set_peer_auth_key(keys.peer_auth)
+                    .map_err(api::Error::internal)?;
+                result(self.peer_auth_key())
+            }
             _ => unreachable!("request belongs to the peer dispatcher"),
         }
+    }
+
+    /// This daemon's endpoint and peer authentication key.
+    fn peer_auth_key(&self) -> api::PeerAuthKey {
+        api::PeerAuthKey {
+            endpoint: text::peer(&self.transport.peer_id()),
+            key: text::peer_auth_key(&self.transport.peer_auth_key()),
+        }
+    }
+
+    /// Gives the transport the pins of `owner-contacts.yaml` and the saved
+    /// pins.
+    pub(super) fn install_pins(&self, core: &Core) {
+        self.transport
+            .set_pins(pins(&core.owner_pins, &core.saved.peer_pins));
     }
 
     fn peer(
@@ -86,6 +189,25 @@ impl Shared {
             .copied()
             .unwrap_or_default();
         let connected = connection.is_some();
+        let (key_exchange, peer_auth, peer_auth_key) = match connection {
+            Some(connection) => {
+                let (result, key) = match connection.peer_auth {
+                    Some(PeerAuth::Authenticated(key)) => {
+                        (Some(api::PeerAuth::Authenticated), Some(key))
+                    }
+                    Some(PeerAuth::Unpinned(key)) => (Some(api::PeerAuth::Unpinned), Some(key)),
+                    Some(PeerAuth::Absent) => (Some(api::PeerAuth::Absent), None),
+                    Some(PeerAuth::Failed(_)) => (Some(api::PeerAuth::Failed), None),
+                    None => (None, None),
+                };
+                (
+                    connection.key_exchange,
+                    result,
+                    key.as_ref().map(text::peer_auth_key),
+                )
+            }
+            None => (None, None, None),
+        };
         let now = now();
         let connected_ms = if connected {
             Some(now)
@@ -96,7 +218,9 @@ impl Shared {
             peer: text::peer(peer),
             addr,
             connected,
-            key_exchange: connection.and_then(|connection| connection.key_exchange),
+            key_exchange,
+            peer_auth,
+            peer_auth_key,
             release: core.node.peer_release(peer).map(Into::into),
             observed_sync: core.node.peer_sync_version(peer),
             version_notices,
@@ -201,6 +325,9 @@ impl Shared {
                     "peer_hybrid_required",
                     "the bootstrap connection did not negotiate X25519MLKEM768",
                 ),
+                Error::PeerAuthAbsent | Error::PeerAuthUnpinned | Error::PeerAuthFailed(_) => {
+                    peer_auth_error(&error).expect("a peer authentication error")
+                }
                 Error::SharingDisabled => api::Error::new(
                     "peer_sharing_disabled",
                     "the bootstrap peer has sharing disabled",
@@ -213,6 +340,19 @@ impl Shared {
         let peers: Vec<_> = found.into_iter().map(hint).collect();
         Ok(json!({ "peers": peers }))
     }
+}
+
+/// Certified migrations whose successor suite this build cannot use.
+pub(super) fn suite_notices(core: &Core) -> impl Iterator<Item = api::SuiteNotice> {
+    core.node
+        .unsupported_successors()
+        .map(|observed| api::SuiteNotice {
+            peer: text::peer(&observed.peer),
+            channel: text::channel(&observed.source),
+            successor: text::channel(&observed.successor),
+            suite: format!("{:04x}", observed.suite().0),
+            count: observed.count,
+        })
 }
 
 pub(super) fn version_notices(core: &Core) -> impl Iterator<Item = (PeerId, api::PeerVersion)> {

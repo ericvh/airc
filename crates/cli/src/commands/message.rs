@@ -36,19 +36,55 @@ pub(super) fn execute(
             text,
             mention,
             reply_to,
+            follow_successor,
             idem,
             ..
-        } => written(
-            "Sent",
-            call(Request::MessageSend {
+        } => {
+            let channel = if follow_successor {
+                successor_or_self(session, channel)?
+            } else {
+                channel
+            };
+            let value = call(Request::MessageSend {
                 channel,
                 sub,
                 text: text_argument(text.unwrap_or_default())?,
                 mentions: mention,
                 reply_to,
                 idem: idem.idem,
-            })?,
-        ),
+            })?;
+            let entry: api::Written = typed(&value)?;
+            let text = if follow_successor {
+                format!("Sent {} in {}", entry.id, entry.channel)
+            } else {
+                format!("Sent {}", entry.id)
+            };
+            Ok(Output {
+                plain: Some(entry.id),
+                text,
+                value,
+            })
+        }
+        MessageCommand::Pending { channel } => {
+            let value = call(Request::MessagePending { channel })?;
+            let items: Vec<api::Message> = list(&value, "items")?;
+            Ok(Output::listing(
+                value,
+                &items,
+                message_fields,
+                message_line,
+                Some("No messages wait to be resent"),
+            ))
+        }
+        MessageCommand::Resend { channel, message } => {
+            let value = call(Request::MessageResend { channel, message })?;
+            let entry: api::Written = typed(&value)?;
+            Ok(Output {
+                plain: Some(entry.id.clone()),
+                text: format!("Resent as {} in {}", entry.id, entry.channel),
+                value,
+            })
+        }
         MessageCommand::Forward {
             channel,
             from,
@@ -131,8 +167,31 @@ pub(super) fn execute(
             ack,
             follow: false,
             max_bytes,
+            predecessor,
         } => {
-            let value = call(Request::MessageRead {
+            // The predecessor's entries inside the boundary are the latest
+            // valid entries of the source: a read of the source keeps only
+            // valid entries.
+            let earlier = if predecessor {
+                let status: api::MigrationStatus = typed(&call(Request::MigrationStatus {
+                    channel: channel.clone(),
+                })?)?;
+                match status.predecessor {
+                    Some(source) => {
+                        let page: api::HistoryPage = typed(&call(Request::MessageHistory {
+                            channel: source.clone(),
+                            sub: None,
+                            before: None,
+                            limit: Some(limit.min(100)),
+                        })?)?;
+                        Some((source, page))
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            };
+            let mut value = call(Request::MessageRead {
                 channel,
                 sub,
                 after,
@@ -142,7 +201,29 @@ pub(super) fn execute(
                 max_bytes,
             })?;
             let messages: api::Messages = typed(&value)?;
-            Ok(message_page(value, &messages.items))
+            if let Some((source, page)) = &earlier {
+                value["predecessor"] = serde_json::json!({
+                    "channel": source,
+                    "items": page.items,
+                    "older": page.older,
+                });
+            }
+            let mut output = message_page(value, &messages.items);
+            if let Some(earlier) = &earlier {
+                // The predecessor's entries come first, then a line that
+                // marks the certified boundary. Plain output keeps one
+                // record per entry of the read channel.
+                let mut lines: Vec<String> = earlier.1.items.iter().map(message_line).collect();
+                lines.push(format!(
+                    "----- {} continues here: certified boundary -----",
+                    earlier.0
+                ));
+                if !messages.items.is_empty() {
+                    lines.push(output.text);
+                }
+                output.text = lines.join("\n");
+            }
+            Ok(output)
         }
         MessageCommand::History {
             channel,
@@ -445,6 +526,15 @@ pub(super) fn execute(
         }
     }?;
     Ok(CommandOutput::Buffered(output))
+}
+
+/// The undisputed successor of `channel`, or `channel` when no certified
+/// cutover closed it. A disputed succession is left to the send to refuse.
+fn successor_or_self(session: &Session, channel: String) -> Result<String, Failure> {
+    let status: api::MigrationStatus = typed(&session.call(Request::MigrationStatus {
+        channel: channel.clone(),
+    })?)?;
+    Ok(status.successor.unwrap_or(channel))
 }
 
 fn message_page(value: serde_json::Value, messages: &[api::Message]) -> Output {

@@ -338,6 +338,75 @@ key deliveries addressed to it. Authorization changes no membership or
 epoch. A mailbox validates stored envelopes and serves authenticated
 members using the normal transfer rules.
 
+## Peer authentication
+
+Peer QUIC connections negotiate one of two ALPN protocols. A dialer offers
+`airc/2` and `airc/1`; an acceptor accepts both and selects `airc/2` when it
+is offered. `airc/2` is `airc/1` with peer authentication first. Builds
+before peer authentication offer and accept only `airc/1`, so a connection
+with one of them negotiates `airc/1`, which tells the newer end that the
+peer gives no proof without waiting for a timeout.
+[Exchange](../crates/net/src/iroh/peer_auth.rs) · [Proof](../crates/proto/src/peer_auth.rs)
+
+On `airc/2` the dialer opens one bidirectional stream before any other.
+It writes the byte `01` and its `PeerAuthProof`, then finishes its side.
+The acceptor reads them, writes its own proof, and finishes; it answers
+also when the dialer's proof was refused, so that the dialer records a
+result. A discovery request on a later bidirectional stream begins with
+ASCII text, never `01`.
+
+A `PeerAuthProof`, version 1, is the canonical postcard encoding of the
+version byte, the signer's peer authentication key (a `PublicKey` of suite
+`0x0003`), and a signature. The signature covers the signing input of the
+domain `airc/peer-auth/v1` and the canonical encoding of a statement that
+is never transmitted: each end builds it from its own view of the
+connection.
+
+| Statement field | Value |
+|---|---|
+| `version` | 1 |
+| `exporter` | 64 bytes of the connection's TLS exporter, label `EXPORTER-airc-peer-auth-v1`, empty context |
+| `dialer` | Endpoint key of the dialer |
+| `acceptor` | Endpoint key of the acceptor |
+| `role` | `Dialer` or `Acceptor`: the signer's role |
+
+The receiver checks that the proof's version is 1, that the key and
+signature are of suite `0x0003`, and that the signature verifies over the
+statement of the sender's role with this connection's exporter and
+endpoint keys. A proof from another connection, for other endpoint keys,
+or reflected back to its signer does not verify. A proof is at most
+8 KiB (a proof is 5,467 bytes) and must verify within 10 seconds of the
+connection's admission.
+
+The result is one of:
+
+| Result | Meaning |
+|---|---|
+| `authenticated` | The peer proved possession of a key that a pin names for its endpoint |
+| `unpinned` | The peer proved possession of a key that no pin names for its endpoint |
+| `absent` | The connection negotiated `airc/1` |
+| `failed` | The proof was malformed, did not verify, or did not arrive in time |
+
+Pins name a key for an endpoint. A daemon takes them from pairings in
+`owner-contacts.yaml`, from invitations it used, and from `airc peer pin`.
+Whether a verified key is pinned is decided when the result is read, so a
+pin added later changes `unpinned` to `authenticated` on an open connection.
+[Pins](daemon.md#peer-authentication)
+
+Admission depends on the mode:
+
+- Without `--require-peer-auth`, datagrams pass while the proofs are
+  exchanged and the result is recorded.
+- With `--require-peer-auth`, a connection on `airc/1`, a failed proof, or
+  an unpinned key closes the connection (QUIC application error 3, the
+  reason naming the cause) before it is used for sending, before peer
+  discovery is answered, and before any datagram reaches the node.
+  Datagrams the peer sent earlier are read once it is authenticated. In
+  this mode a connection whose verified key is unpinned later is closed.
+- A peer authentication key rotates with `airc peer auth rotate`.
+  Connections already authenticated keep their result; later connections
+  carry the new key, and pins of the former key then report `unpinned`.
+
 ## Sync
 
 Each of the six `Wire` message types is sent as one datagram. The sync version
@@ -368,8 +437,8 @@ byte comes first, followed by the canonical encoding.
   that know each other's identities up to date. First contact takes two.
 - If an advertised head differs from the envelope held at that position, the response prioritizes the conflicting envelope before backfill so that a shared prefix cannot delay fork evidence.
 - A newly stored envelope is forwarded at once to connected endpoints that may read it. A tagged envelope goes only to endpoints that requested its sub-channel.
-- What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. This saves transfer and is not a confidentiality mechanism.
-- A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node. This reveals interest in the channel ID.
+- What an endpoint is sent is decided per proven identity: members are sent what their keys open, removed identities ACL operations only, everyone else nothing. Of a channel closed by an applied cutover, an identity seated in the successor whose owner is entitled to the source's history is also sent the entries inside the boundary that its owner's keys open, and entries outside the boundary go to no one. This saves transfer and is not a confidentiality mechanism. [Source ciphertext for successor seats](succession.md#source-ciphertext-for-successor-seats)
+- A channel whose genesis a node does not yet hold is summarized to every peer, since its members are unknown to that node, and so is a joined direct channel that no local identity is a party to and of which the node holds no key operation yet. This reveals interest in the channel ID.
 - A direct channel is offered to the other member without being summarized by it, since that member cannot know of the channel before the first envelope.
 - Entries that fail verification or authorization are dropped.
 - A received envelope whose ID the replica already holds, with its
@@ -454,10 +523,54 @@ AIRC_TEST_PREVIOUS_WIRE=/path/to/previous/airc \
   cargo test -p airc-cli --test cli two_daemon_builds_warn_and_keep_channels_across_restart -- --ignored
 ```
 
+#### Unsupported successor suites
+
+A migration certificate pins the successor's suite in the successor ID and
+the roster commitment. Both are linked commitments: a node checks their
+length and need not hold their suite, so a node whose build lacks the
+successor suite still authenticates the cutover. When a peer offers a
+cutover over a working connection
+([cutover evidence frames](#cutover-evidence-frames)), the node reads the
+evidence, verifies the certificate under the pinned policy or the bootstrap
+evidence, and checks the boundary against its replica. If the successor
+suite is missing from its registry, it records an unsupported successor
+against the offering endpoint instead of applying the cutover:
+
+- The record names the source channel, the migration, and the successor
+  channel, whose ID carries the suite. The daemon reports it in `status` as
+  a `suite_notices` entry. See [Daemon status](daemon.md#local-api).
+- Further offers of the same migration are counted and not pulled again.
+  The record expires 60 seconds after the last offer. At most 256 are kept.
+- Nothing is pinned or journaled. The source stays open on that node, and
+  its later source entries are outside the boundary for nodes that applied
+  the cutover.
+- After an update that adds the suite, the next offer is pulled and
+  applied as usual.
+- A node that does not yet hold the source up to the boundary records
+  nothing; a later offer is checked again.
+
+The record needs no new frame, and the sync and envelope versions are
+unchanged. Builds that predate it drop the evidence without a notice, as
+for any evidence that does not verify. A peer that cannot complete the
+required QUIC handshake gets a transport diagnostic instead.
+[Evidence exchange](../crates/node/src/node/cutover_exchange.rs)
+
 
 ### Invitations
 
 An invitation is a secret an operator or admin's node issues for one channel, with a role (reader or writer), a history mode, an expiry, and a number of uses. An operator can give history from admission. The token includes the channel ID and the issuer's endpoint address.
+
+- An invitation token of version 2 appends the version byte `02` and the
+  issuer's peer authentication key to the fields of version 1 (channel,
+  issuer, address, secret, expiry). Version 1 is a strict prefix of
+  version 2, so a token decodes as one version only. This build reads
+  both and writes version 2. Builds that read only version 1 refuse a
+  version 2 token as an invalid invitation.
+- The holder's node pins the issuer's key for the issuer's endpoint before
+  it sends `Join`. With `--require-peer-auth` at the holder, the secret is
+  sent only once the issuer's endpoint has proved possession of that key.
+  An issuer with `--require-peer-auth` admits the holder's connection only
+  when it has pinned the holder's key itself.
 
 - The holder's node sends `Join` to the issuer's endpoint and repeats it until its identity is a member.
 - The issuer's node checks the request's signature and the secret, and writes an ordinary `Grant` for the requesting identity with the KEM key and chain the request carries. Admission is therefore visible and verifiable like any other; the invitation itself is not part of the channel log.
@@ -507,6 +620,7 @@ Details:
 | ACL references (`auth`) | 8 |
 | Observers per channel | 8 |
 | Recipients of one key update | 256 |
+| Peer authentication proof | 8 KiB, within 10 s of admission |
 | Earlier epochs in one key update (node) | 128 |
 | Hop limit of a channel | 0 to 255, default 8 |
 | Lifetime of a sub-delegation | 60 s to 30 days per channel, default 1 hour |

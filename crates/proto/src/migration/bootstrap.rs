@@ -16,6 +16,12 @@ const CODEC: Detached = Detached {
     unsupported: "unsupported migration bootstrap version",
 };
 const DOMAIN: &str = "airc/channel-migration-bootstrap/v1";
+const APPROVALS: Detached = Detached {
+    what: "migration approvals",
+    version: 1,
+    max: limits::MAX_MIGRATION_APPROVALS_BYTES,
+    unsupported: "unsupported migration approvals version",
+};
 
 /// One original source anchor's approval of the exact first policy.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -47,6 +53,38 @@ impl MigrationApproval {
             signature: registry.get(secret.suite)?.sign(secret, &input)?,
         })
     }
+}
+
+impl MigrationApproval {
+    /// The original anchor the approval speaks for.
+    pub fn anchor(&self) -> &PublicKey {
+        &self.anchor
+    }
+
+    /// Encodes the approvals of one authority store in the versioned
+    /// approvals file format.
+    pub fn list_to_bytes(approvals: &[Self]) -> Result<Vec<u8>> {
+        check_approvals(approvals.len())?;
+        APPROVALS.encode(&approvals)
+    }
+
+    /// Decodes a bounded, canonical approvals file. A replica verifies the
+    /// approvals when it pins the bootstrap evidence.
+    pub fn list_from_bytes(bytes: &[u8]) -> Result<Vec<Self>> {
+        let payload = APPROVALS.payload(bytes)?;
+        let (count, tail) = take(payload)?;
+        check_approvals(count)?;
+        let (approvals, rest): (Vec<Self>, _) = take_seq(tail, count)?;
+        APPROVALS.finish(&approvals, rest, bytes)?;
+        Ok(approvals)
+    }
+}
+
+fn check_approvals(count: usize) -> Result<()> {
+    if count == 0 {
+        return Err(Error::Invalid("a migration approvals file holds none"));
+    }
+    check_max("migration approvals", limits::MAX_OBSERVERS + 1, count)
 }
 
 fn approval_input(

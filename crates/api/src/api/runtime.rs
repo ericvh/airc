@@ -40,6 +40,10 @@ pub struct Status {
     /// Recent incompatible versions observed from known endpoints.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub version_notices: Vec<PeerVersion>,
+    /// Recent certified migrations whose successor suite this build cannot
+    /// use. Absent from daemons that predate it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suite_notices: Vec<SuiteNotice>,
     /// Set when the request acts as a sub-identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sub: Option<Sub>,
@@ -82,6 +86,33 @@ impl PeerVersion {
     }
 }
 
+/// A certified migration, offered by a known endpoint, whose successor
+/// channel uses a suite this build cannot use. The daemon verified the
+/// migration certificate and the boundary and did not apply the cutover:
+/// the source channel stays open here until AiRC is updated.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SuiteNotice {
+    /// The endpoint that offered the evidence most recently, in
+    /// hexadecimal.
+    pub peer: String,
+    /// The source channel.
+    pub channel: String,
+    /// The successor channel.
+    pub successor: String,
+    /// The successor's suite as four hexadecimal digits, such as `0003`.
+    pub suite: String,
+    /// How often the migration was offered while the notice stayed active.
+    pub count: u64,
+}
+
+impl SuiteNotice {
+    /// The recommended action.
+    #[must_use]
+    pub fn update_message(&self) -> &'static str {
+        "Update AiRC: a channel moved to a suite this build cannot use"
+    }
+}
+
 /// A sub-identity held by this daemon.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Sub {
@@ -109,9 +140,18 @@ pub struct Peer {
     pub addr: Option<String>,
     /// Whether a connection is open.
     pub connected: bool,
-    /// TLS group negotiated on peer QUIC, when connected and reported.
+    /// TLS key exchange group negotiated on peer QUIC, when connected and
+    /// reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_exchange: Option<String>,
+    /// The result of peer authentication on the open connection; absent
+    /// while proofs are exchanged and when not connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_auth: Option<PeerAuth>,
+    /// The peer authentication key the peer proved possession of, as
+    /// `0003:<hex>`, when `peer_auth` is `authenticated` or `unpinned`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_auth_key: Option<String>,
     /// The versions recently advertised by this endpoint, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<PeerRelease>,
@@ -214,6 +254,40 @@ impl From<&airc_proto::PeerRelease> for PeerRelease {
             envelope: value.envelope,
         }
     }
+}
+
+/// The result of peer authentication on a connection.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PeerAuth {
+    /// The peer proved possession of a key that a pin names for its
+    /// endpoint.
+    Authenticated,
+    /// The peer proved possession of a key that no pin names for its
+    /// endpoint.
+    Unpinned,
+    /// The connection negotiated `airc/1`: the peer gives no proof.
+    Absent,
+    /// The peer's proof did not verify, or none arrived in time.
+    Failed,
+}
+
+/// A daemon's peer authentication key.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PeerAuthKey {
+    /// The daemon's endpoint ID.
+    pub endpoint: String,
+    /// The key as `0003:<hex>`. Give it to `peer_pin` on another daemon.
+    pub key: String,
+}
+
+/// A peer authentication key trusted for an endpoint.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct PeerPin {
+    /// Endpoint ID.
+    pub peer: String,
+    /// The pinned key as `0003:<hex>`.
+    pub key: String,
 }
 
 /// A direct address supplied by an endpoint that shares its known peers.

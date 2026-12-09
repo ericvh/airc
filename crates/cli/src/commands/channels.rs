@@ -4,7 +4,7 @@ use airc_api::api::{self, Request};
 use serde_json::Value;
 
 use super::Session;
-use crate::args::ChannelCommand;
+use crate::args::{ChannelCommand, HistoryCommand};
 use crate::output::{
     Failure, Output, label, list, optional, records, short, typed, utc, written, yes,
 };
@@ -133,6 +133,7 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 value,
             })
         }
+        ChannelCommand::History { command } => history(command, session),
         ChannelCommand::Invite {
             channel,
             role,
@@ -287,6 +288,76 @@ pub(super) fn execute(command: ChannelCommand, session: &Session) -> Result<Outp
                 idem: idem.idem,
             })?,
         ),
+    }
+}
+
+fn history(command: HistoryCommand, session: &Session) -> Result<Output, Failure> {
+    match command {
+        HistoryCommand::Export {
+            channel,
+            to,
+            recipient,
+        } => {
+            let value = session.call(Request::HistoryExport { channel, recipient })?;
+            let export: api::HistoryExport = typed(&value)?;
+            let size = export.archive.len() as u64 / 2;
+            crate::files::save_hex(&to, &export.archive, size, "history archive")?;
+            let file = to.display().to_string();
+            Ok(Output {
+                plain: records([vec![
+                    export.channel.clone(),
+                    export.epochs.to_string(),
+                    export.envelopes.to_string(),
+                    file.clone(),
+                ]]),
+                text: format!(
+                    "Wrote the keys of {} epochs of {} to {file}",
+                    export.epochs, export.channel
+                ),
+                value: serde_json::json!({
+                    "channel": export.channel,
+                    "epochs": export.epochs,
+                    "envelopes": export.envelopes,
+                    "file": file,
+                }),
+            })
+        }
+        HistoryCommand::Import { from } => {
+            let bytes = crate::files::read_bounded(
+                &from,
+                airc_api::limits::MAX_HISTORY_ARCHIVE_BYTES,
+                "history archive",
+                "history archive exceeds 4 MiB",
+            )?;
+            let value = session.call(Request::HistoryImport {
+                archive: airc_api::text::hex(&bytes),
+            })?;
+            let imported: api::HistoryImport = typed(&value)?;
+            let missing = imported.missing_history.unwrap_or(0);
+            let mut text = format!(
+                "Installed the keys of {} epochs of {} for {}",
+                imported.installed, imported.channel, imported.identity
+            );
+            if imported.unchecked > 0 {
+                text.push_str(&format!(
+                    "; {} epochs wait for entries to check their keys",
+                    imported.unchecked
+                ));
+            }
+            if missing > 0 {
+                text.push_str(&format!("; {missing} history epochs still missing"));
+            }
+            Ok(Output {
+                plain: records([vec![
+                    imported.channel.clone(),
+                    imported.installed.to_string(),
+                    imported.unchecked.to_string(),
+                    missing.to_string(),
+                ]]),
+                text,
+                value,
+            })
+        }
     }
 }
 

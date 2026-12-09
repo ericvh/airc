@@ -59,6 +59,13 @@ pub struct Config {
     pub direct: bool,
     /// Accept peer QUIC only when it negotiated X25519MLKEM768.
     pub require_hybrid: bool,
+    /// Use a peer connection only after the peer proved possession of a
+    /// peer authentication key that a pin names for its endpoint.
+    pub require_peer_auth: bool,
+    /// The peer authentication key: a signing key of suite `0x0003`. A
+    /// fresh one is generated when absent.
+    #[cfg(feature = "iroh")]
+    pub peer_auth: Option<airc_crypto::SecretKey>,
     /// Whether to share explicitly added direct peer addresses on request.
     pub share_known_peers: bool,
     /// Advertise and look up direct endpoints on the local network.
@@ -75,6 +82,10 @@ pub struct Config {
     /// with a self-signed certificate.
     #[cfg(feature = "test-utils")]
     pub insecure_relay_certificates: bool,
+    /// Offer and accept only `airc/1` and exchange no proofs, as builds
+    /// before peer authentication do. For compatibility tests.
+    #[cfg(feature = "test-utils")]
+    pub v1_only: bool,
 }
 
 impl Default for Config {
@@ -84,6 +95,9 @@ impl Default for Config {
             relays: Relays::default(),
             direct: true,
             require_hybrid: false,
+            require_peer_auth: false,
+            #[cfg(feature = "iroh")]
+            peer_auth: None,
             share_known_peers: false,
             discover_lan: false,
             dns_discovery: None,
@@ -91,6 +105,8 @@ impl Default for Config {
             limits: Limits::default(),
             #[cfg(feature = "test-utils")]
             insecure_relay_certificates: false,
+            #[cfg(feature = "test-utils")]
+            v1_only: false,
         }
     }
 }

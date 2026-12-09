@@ -546,3 +546,164 @@ fn channel_migrate_refuses_unreadable_and_malformed_evidence() {
         .unwrap_or_else(|| panic!("{value}"));
     assert!(listed.get("successor").is_none(), "{listed}");
 }
+
+#[test]
+fn a_history_archive_carries_the_keys_of_a_channel_to_another_identity() {
+    let (alice, _bob, channel) = pair(("archive-admin", "archive-member"));
+    alice.json(&["message", "send", &channel, "Kept in the archive"]);
+    let mut carol = Party::new("archive-recipient");
+    carol.start();
+    let status = carol.json(&["daemon", "status"]);
+    let (recipient, identity) = (text(&status, "contact"), text(&status, "identity"));
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (json_file, text_file, plain_file) = (path("json"), path("text"), path("plain"));
+
+    // Without a recipient, the keys need a successor seat of the owner.
+    assert_eq!(
+        alice.error(&["channel", "history", "export", &channel, "--to", &json_file]),
+        ("invalid_argument".to_owned(), 1)
+    );
+    assert!(!std::path::Path::new(&json_file).exists());
+    let exported = alice.json(&[
+        "channel",
+        "history",
+        "export",
+        &channel,
+        "--to",
+        &json_file,
+        "--recipient",
+        &recipient,
+    ]);
+    let (epochs, envelopes) = (
+        exported["epochs"].as_u64().unwrap(),
+        exported["envelopes"].as_u64().unwrap(),
+    );
+    assert!(epochs >= 1 && envelopes > epochs, "{exported}");
+    assert_eq!(exported["channel"], channel.as_str());
+    assert_eq!(exported["file"], json_file.as_str());
+    assert!(exported.get("archive").is_none(), "{exported}");
+    // An existing file is not replaced.
+    assert_eq!(
+        alice
+            .error(&[
+                "channel",
+                "history",
+                "export",
+                &channel,
+                "--to",
+                &json_file,
+                "--recipient",
+                &recipient,
+            ])
+            .0,
+        "invalid_argument"
+    );
+    let (stdout, stderr, exit) = alice.plain(
+        &[
+            "channel",
+            "history",
+            "export",
+            &channel,
+            "--to",
+            &text_file,
+            "--recipient",
+            &recipient,
+        ],
+        None,
+    );
+    assert_eq!(
+        (stdout, stderr, exit),
+        (
+            format!("Wrote the keys of {epochs} epochs of {channel} to {text_file}\n"),
+            String::new(),
+            0
+        )
+    );
+    let (stdout, _, exit) = alice.plain(
+        &[
+            "--plain",
+            "channel",
+            "history",
+            "export",
+            &channel,
+            "--to",
+            &plain_file,
+            "--recipient",
+            &recipient,
+        ],
+        None,
+    );
+    assert_eq!(
+        (stdout, exit),
+        (
+            format!("{channel}\t{epochs}\t{envelopes}\t{plain_file}\n"),
+            0
+        )
+    );
+
+    // The archive is sealed to carol: alice cannot import it, nor a file
+    // that is no archive, nor a missing file.
+    assert_eq!(
+        alice
+            .error(&["channel", "history", "import", "--from", &json_file])
+            .0,
+        "invalid_argument"
+    );
+    let junk = path("junk");
+    std::fs::write(&junk, b"not an archive").unwrap();
+    for file in [junk.as_str(), path("missing").as_str()] {
+        assert_eq!(
+            carol
+                .error(&["channel", "history", "import", "--from", file])
+                .0,
+            "invalid_argument"
+        );
+    }
+
+    // Carol imports it and reads the channel she was never admitted to.
+    let imported = carol.json(&["channel", "history", "import", "--from", &json_file]);
+    assert_eq!(imported["channel"], channel.as_str());
+    assert_eq!(imported["identity"], identity.as_str());
+    assert_eq!(imported["stored"].as_u64(), Some(envelopes));
+    let installed = imported["installed"].as_u64().unwrap();
+    let unchecked = imported["unchecked"].as_u64().unwrap();
+    assert!(installed >= 1, "{imported}");
+    assert!(imported.get("missing_history").is_none(), "{imported}");
+    assert_eq!(carol.chats(&channel), ["Kept in the archive"]);
+
+    // A repeat installs nothing more, in each output form.
+    let waiting = match unchecked {
+        0 => String::new(),
+        n => format!("; {n} epochs wait for entries to check their keys"),
+    };
+    let (stdout, stderr, exit) = carol.plain(
+        &["channel", "history", "import", "--from", &text_file],
+        None,
+    );
+    assert_eq!(
+        (stdout, stderr, exit),
+        (
+            format!("Installed the keys of 0 epochs of {channel} for {identity}{waiting}\n"),
+            String::new(),
+            0
+        )
+    );
+    let (stdout, _, _) = carol.plain(
+        &[
+            "--plain",
+            "channel",
+            "history",
+            "import",
+            "--from",
+            &plain_file,
+        ],
+        None,
+    );
+    assert_eq!(stdout, format!("{channel}\t0\t{unchecked}\t0\n"));
+
+    // The daemon keeps the archive and installs its keys again on start.
+    carol.stop();
+    carol.start();
+    assert_eq!(carol.chats(&channel), ["Kept in the archive"]);
+}

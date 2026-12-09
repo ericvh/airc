@@ -209,6 +209,41 @@ pub struct Member {
     pub expires_ms: Option<u64>,
 }
 
+/// A history archive of a source channel's epoch keys.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct HistoryExport {
+    /// The source channel token.
+    pub channel: String,
+    /// The hexadecimal encoding of the archive.
+    pub archive: String,
+    /// Epochs whose keys the archive carries.
+    pub epochs: usize,
+    /// Source envelopes the archive carries to check them.
+    pub envelopes: usize,
+}
+
+/// What importing a history archive changed.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct HistoryImport {
+    /// The source channel token.
+    pub channel: String,
+    /// The identity whose KEM key the archive is sealed to, which received
+    /// the keys.
+    pub identity: String,
+    /// Source envelopes this daemon did not hold before.
+    pub stored: usize,
+    /// Epochs whose keys were installed or completed.
+    pub installed: usize,
+    /// Epochs whose keys no held source envelope can check yet. A later
+    /// import, or the next start, tries them again.
+    pub unchecked: usize,
+    /// Epochs of the source this identity is entitled to under an applied
+    /// cutover and still does not hold. Absent without a cutover or when
+    /// none is missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_history: Option<usize>,
+}
+
 /// Local content retention policy and its current epoch boundary.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Retention {

@@ -36,6 +36,8 @@ mod later;
 mod leases;
 mod mentions;
 mod messages;
+mod migration;
+mod owners;
 mod peers;
 mod presentation;
 mod profile;
@@ -85,6 +87,9 @@ pub struct Options {
     pub direct: bool,
     /// Require X25519MLKEM768 on peer QUIC connections.
     pub require_hybrid: bool,
+    /// Use a peer connection only after the peer proved possession of a
+    /// pinned peer authentication key. Implies `require_hybrid`.
+    pub require_peer_auth: bool,
     /// Serve direct peer hints to endpoints that request them.
     pub share_known_peers: bool,
     /// Advertise and look up endpoints on the local network.
@@ -134,6 +139,16 @@ impl Error {
             _ => "daemon_failed",
         }
     }
+
+    /// The failure as a client reports it: a node's refusal with the code
+    /// a request would get, a state directory failure with its own code.
+    pub fn api(self) -> api::Error {
+        match self {
+            Self::Node(error) => node_error(error),
+            Self::State(error) => api::Error::new(error.code(), error.to_string()),
+            error => api::Error::new(error.code(), error.to_string()),
+        }
+    }
 }
 
 /// A sub-identity whose keys this daemon holds.
@@ -165,6 +180,8 @@ struct Core {
     store: SubStore,
     saved: Saved,
     owner_routes: BTreeSet<PeerId>,
+    /// Peer authentication keys pinned by `owner-contacts.yaml`.
+    owner_pins: Vec<(PeerId, PublicKey)>,
     /// The card and status published in every channel.
     profile: Profile,
     journal: Journal,
@@ -218,6 +235,9 @@ struct Inner {
     core: Mutex<Core>,
     transport: Transport,
     paths: Paths,
+    /// Passphrase of the keys, kept to write the key file when the peer
+    /// authentication key is rotated.
+    passphrase: Option<secrecy::SecretString>,
     /// The daemon's own identity.
     main: PublicKey,
     /// Counts changes of what clients read: stored entries and local state
@@ -600,6 +620,7 @@ fn prepare_core(
         node.restore(record)?;
     }
     node.restored();
+    channels::restore_history_archives(paths, &mut node);
     held.retain(|identity, helper| {
         if let Some((generation, end)) = helper.effective_admission(&mut node, identity)
             && end > now()
@@ -614,6 +635,7 @@ fn prepare_core(
     let owner_routes = pairings
         .install(&mut node, transport)
         .map_err(Error::OwnerContacts)?;
+    let owner_pins = pairings.peer_auth_pins();
     let saved = state::finish_upgrades(paths, saved, &mut store, |identity| {
         held.contains_key(identity)
     })?;
@@ -641,6 +663,7 @@ fn prepare_core(
             store,
             saved,
             owner_routes,
+            owner_pins,
             profile,
             journal,
             journal_failed: false,
@@ -697,6 +720,7 @@ fn restore_reads(
 pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
     let paths = options.paths;
     let keys = Keys::load(&paths, options.passphrase.as_ref())?;
+    let passphrase = options.passphrase;
     let pairings = crate::owner_contacts::Pairings::load(&paths).map_err(Error::OwnerContacts)?;
     let registry = Registry::default();
     pairings
@@ -723,7 +747,9 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         secret: Some(keys.endpoint),
         relays: options.relays,
         direct: options.direct,
-        require_hybrid: options.require_hybrid,
+        require_hybrid: options.require_hybrid || options.require_peer_auth,
+        require_peer_auth: options.require_peer_auth,
+        peer_auth: Some(keys.peer_auth.clone()),
         share_known_peers: options.share_known_peers,
         discover_lan: options.discover_lan,
         dns_discovery: options.dns_discovery,
@@ -731,6 +757,11 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
         ..Config::default()
     })
     .await?;
+    // Pins take effect before the first connection can be judged.
+    transport.set_pins(peers::pins(
+        &loaded.pairings.peer_auth_pins(),
+        &loaded.saved.current().peer_pins,
+    ));
     let (me, core) = match prepare_core(&paths, &transport, registry, keys, loaded) {
         Ok(ready) => ready,
         Err(error) => {
@@ -745,6 +776,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<(), Error> {
             core: Mutex::new(core),
             transport,
             paths,
+            passphrase,
             main: me,
             changed: watch::Sender::new(1),
             stream_watches: Mutex::new(waiting::Watches::default()),

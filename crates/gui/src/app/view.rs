@@ -323,11 +323,8 @@ impl Chat {
                     self.app.rebuild_sidebar();
                 }
                 ui.add_space(11.0);
-                if let Some(action) =
-                    self.app
-                        .sidebar
-                        .show(ui, self.app.stream.as_ref(), self.app.online)
-                {
+                let listed = self.app.listed_stream();
+                if let Some(action) = self.app.sidebar.show(ui, listed.as_ref(), self.app.online) {
                     actions.push(Action::Navigation(action));
                 }
             });
@@ -582,6 +579,7 @@ impl Chat {
                     });
                 });
         }
+        self.boundary_bar(ui, actions);
         if matches!(self.app.anchor, Anchor::Detached(_)) {
             ui.label(caption(
                 "Surrounding history is unavailable on this device.",
@@ -675,6 +673,63 @@ impl Chat {
         {
             actions.push(Action::Ack(last.position));
         }
+    }
+
+    /// The certified boundary of the open channel: where its conversation
+    /// continues or came from, a dispute, keys not yet received, and this
+    /// identity's messages that arrived after the boundary.
+    fn boundary_bar(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let Some(boundary) = self.app.boundary() else {
+            return;
+        };
+        let color = if boundary.accepts_messages() {
+            ACCENT
+        } else {
+            WARNING
+        };
+        let pending = self
+            .app
+            .group
+            .as_ref()
+            .and_then(|group| group.pending.clone())
+            .filter(|(_, items)| !items.is_empty());
+        let can_resend = self.app.online
+            && self.app.pending_write.is_none()
+            && !matches!(boundary, crate::succession::Boundary::Disputed);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(19, 6))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(boundary.text()).color(color));
+                    if let Some((label, channel)) = boundary.link()
+                        && ui.link(label).clicked()
+                    {
+                        actions.push(Action::Navigation(NavAction::Select(Stream::main(
+                            channel.to_owned(),
+                        ))));
+                    }
+                });
+                if let Some((source, items)) = pending {
+                    ui.label(caption(format!(
+                        "{} of your messages arrived after the boundary and were not \
+                         accepted.",
+                        items.len()
+                    )));
+                    for item in items {
+                        ui.horizontal(|ui| {
+                            let text = item.text.as_str();
+                            ui.label(literal(&short_text(text), false));
+                            if ui
+                                .add_enabled(can_resend, egui::Button::new("Resend"))
+                                .on_hover_text("Write this message again after the boundary")
+                                .clicked()
+                            {
+                                actions.push(Action::Resend(source.clone(), item.id.clone()));
+                            }
+                        });
+                    }
+                }
+            });
     }
 
     fn header(
@@ -893,5 +948,14 @@ impl Chat {
         let (line, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
         ui.painter().rect_filled(line, 0.0, BORDER);
+    }
+}
+
+/// The first line of a pending message, at most 80 characters.
+fn short_text(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    match line.char_indices().nth(80) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line.to_owned(),
     }
 }

@@ -145,6 +145,12 @@ impl Paths {
     pub fn profile(&self) -> PathBuf {
         self.dir.join("profile.json")
     }
+
+    /// `history`: the history archives this daemon imported, which it
+    /// imports again on start.
+    pub fn history_archives(&self) -> PathBuf {
+        self.dir.join("history")
+    }
 }
 
 /// Whether a daemon serves the state directory: on Unix, whether its socket

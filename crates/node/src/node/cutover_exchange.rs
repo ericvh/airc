@@ -6,11 +6,17 @@
 //! by page and applies it once the whole evidence verifies against its own
 //! pinned policy and replica. The evidence authenticates itself, so a page
 //! from any member is as good as one from another.
+//!
+//! Evidence whose successor suite this build lacks is authenticated as far
+//! as the source allows and recorded as an unsupported successor instead of
+//! applied. Further offers of that cutover are counted and not pulled again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use airc_net::PeerId;
-use airc_proto::migration::{MigrationBootstrap, MigrationExchange, MigrationId};
+use airc_proto::migration::{
+    MigrationBootstrap, MigrationCertificate, MigrationExchange, MigrationHistory, MigrationId,
+};
 use airc_proto::{ChannelId, decode_strict, encode, limits};
 
 use super::Node;
@@ -88,7 +94,8 @@ impl Node {
         match frame {
             MigrationExchange::Offer { source, cutovers } => {
                 for cutover in cutovers {
-                    if self.cutovers.knows(&source, &cutover)
+                    if self.versions.refresh_successor(from, &cutover, now_ms)
+                        || self.cutovers.knows(&source, &cutover)
                         || self.cutover_pulls.pulling(&cutover)
                         || self.cutover_pulls.pulls.len() >= MAX_PULLS
                     {
@@ -190,18 +197,22 @@ impl Node {
             return;
         };
         // Evidence that does not verify is dropped; another peer can offer it.
-        let _ = self.learn_cutover(&source, &cutover, &pull.bytes);
+        let _ = self.learn_cutover(from, &source, &cutover, &pull.bytes, now_ms);
     }
 
     /// Verifies received evidence and applies it, journaling as it does.
+    /// Evidence of a successor whose suite this build lacks is recorded as
+    /// an unsupported successor once its certificate and boundary verify.
     fn learn_cutover(
         &mut self,
+        from: &PeerId,
         source: &ChannelId,
         cutover: &MigrationId,
         bytes: &[u8],
+        now_ms: u64,
     ) -> crate::Result<()> {
         let evidence: CutoverEvidence = decode_strict(bytes)?;
-        let (certificate, history, roster) = evidence.decode(&self.registry)?;
+        let certificate = MigrationCertificate::from_bytes(&evidence.certificate)?;
         let proposal = certificate.proposal();
         if proposal.source != *source || proposal.id(&self.registry)? != *cutover {
             return Err(airc_proto::Error::Invalid("evidence of another cutover").into());
@@ -211,6 +222,14 @@ impl Node {
             .as_deref()
             .map(MigrationBootstrap::from_bytes)
             .transpose()?;
+        if self.registry.get(proposal.successor.suite()).is_err() {
+            let history = MigrationHistory::from_bytes(&evidence.history, &self.registry)?;
+            self.authenticate_cutover_source(&certificate, &history, bootstrap.as_ref())?;
+            self.versions
+                .note_successor(from, source, cutover, &proposal.successor, now_ms);
+            return Ok(());
+        }
+        let (certificate, history, roster) = evidence.decode(&self.registry)?;
         let records = self.apply_migration(&certificate, &history, &roster, bootstrap.as_ref())?;
         for record in records {
             self.restore(record.clone())?;
@@ -220,14 +239,16 @@ impl Node {
     }
 
     /// Whether the endpoint holds a live binding of an identity that
-    /// shares `source` with this node.
+    /// shares `source` with this node, or of a successor seat this node
+    /// serves the source to.
     fn shares_source(&mut self, from: &PeerId, source: &ChannelId, now_ms: u64) -> bool {
-        let identities: Vec<_> = peer_signers(&self.peers, from, now_ms).cloned().collect();
+        let identities: BTreeSet<_> = peer_signers(&self.peers, from, now_ms).cloned().collect();
         !identities.is_empty()
-            && self
+            && (self
                 .channels
                 .get_mut(source)
                 .is_some_and(|replica| replica.shared_with(&identities))
+                || self.seat_access(source, &identities).is_some())
     }
 
     fn emit_migration(&mut self, to: &PeerId, frame: &MigrationExchange) {

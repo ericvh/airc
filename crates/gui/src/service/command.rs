@@ -147,6 +147,7 @@ pub(super) fn perform(
             args.push(match suite {
                 Suite::Classic => "classic",
                 Suite::PostQuantum => "post-quantum",
+                Suite::Hybrid => "hybrid",
             });
             if keys == Keys::CredentialStore {
                 args.push("--credential-store");

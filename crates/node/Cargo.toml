@@ -21,7 +21,7 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-airc-crypto = { workspace = true, features = ["hybrid-preview", "test-utils"] }
+airc-crypto = { workspace = true, features = ["test-utils"] }
 airc-net = { workspace = true, features = ["test-utils"] }
 airc-node = { workspace = true, features = ["test-utils"] }
 proptest = "1"

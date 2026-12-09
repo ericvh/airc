@@ -80,6 +80,10 @@ pub(crate) struct Group {
     pub statuses: Vec<api::MemberStatus>,
     pub subchannels: Vec<api::Subchannel>,
     pub subscriptions: api::Subscriptions,
+    /// This identity's entries that arrived in the conversation's source
+    /// channel after its cutover: stored, not valid, and offered for a
+    /// resend in the successor. With the source's channel token.
+    pub pending: Option<(String, Vec<api::Message>)>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -817,13 +821,42 @@ fn direct_cards(client: &mut Client, wanted: &[(String, String)]) -> Result<Vec<
     Ok(found)
 }
 
+/// The pending resends of `channel`'s conversation: of `channel` when it is
+/// a source with a successor, else of the source it succeeds.
+fn pending(
+    client: &mut Client,
+    channels: &[api::Channel],
+    channel: &str,
+) -> Result<Option<(String, Vec<api::Message>)>, Error> {
+    let Some(held) = channels.iter().find(|held| held.channel == channel) else {
+        return Ok(None);
+    };
+    let source = if held.successor.is_some() {
+        channel.to_owned()
+    } else if let Some(predecessor) = &held.predecessor {
+        predecessor.clone()
+    } else {
+        return Ok(None);
+    };
+    /// The result of `message_pending`.
+    #[derive(serde::Deserialize)]
+    struct Pending {
+        items: Vec<api::Message>,
+    }
+    let pending: Pending = client.call_as(&Request::MessagePending {
+        channel: source.clone(),
+    })?;
+    Ok(Some((source, pending.items)))
+}
+
 fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
     let direct = airc_api::text::parse_channel(channel).is_some_and(|id| id.is_direct());
+    let channels = lists::channels(client)?;
+    let pending = pending(client, &channels, channel)?;
     if direct {
         let mut cards = lists::cards(client, channel)?;
         // The other member has no card here before its daemon tracks the
         // channel. Its card is then read from a group channel it is in.
-        let channels = lists::channels(client)?;
         let peer = channels
             .iter()
             .find(|held| held.channel == channel)
@@ -851,6 +884,7 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
             subscriptions: api::Subscriptions {
                 patterns: Default::default(),
             },
+            pending,
         });
     }
     let lists::Roster {
@@ -868,6 +902,7 @@ fn group(client: &mut Client, channel: &str) -> Result<Group, Error> {
         statuses,
         subchannels,
         subscriptions,
+        pending,
     })
 }
 

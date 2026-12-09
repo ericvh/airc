@@ -43,6 +43,8 @@ mod activity;
 mod channels;
 mod coordination;
 mod messages;
+mod migration;
+mod owners;
 mod profiles;
 mod request;
 mod runtime;
@@ -52,8 +54,8 @@ pub use activity::{
     ActivityCursor, ActivityItem, ActivityKind, ActivityPage, ActivityReaction, ActivityRead,
 };
 pub use channels::{
-    Channel, ChannelKind, Forge, ForgeProvider, History, Invite, Member, Retention, Role,
-    Subchannel, Subscriptions,
+    Channel, ChannelKind, Forge, ForgeProvider, History, HistoryExport, HistoryImport, Invite,
+    Member, Retention, Role, Subchannel, Subscriptions,
 };
 pub use coordination::{
     Contract, Lease, LeaseRequest, LeaseToken, Quorum, QuorumCandidate, QuorumKind, QuorumLease,
@@ -65,6 +67,13 @@ pub use messages::{
     MessageAt, MessageContext, MessageKind, Messages, SearchHit, SearchResults, Task, TaskState,
     ThreadPage, ThreadWatch, TimelinePage, Written,
 };
+pub use migration::{
+    MigrationApprovals, MigrationCertificate, MigrationPolicy, MigrationProposal, MigrationSeat,
+    MigrationStanding, MigrationStatus, MigrationVoter,
+};
+pub use owners::{
+    OwnerChangeKind, OwnerConflict, OwnerHistory, OwnerRecord, OwnerState, RecoveryPolicy,
+};
 pub use profiles::{
     AvatarData, AvatarFormat, AvatarInfo, Card, Kind, MemberStatus, Participant,
     ParticipantChannel, ParticipantLink, ParticipantMembership, ParticipantSub, ProfileCard,
@@ -72,8 +81,8 @@ pub use profiles::{
 };
 pub use request::{Call, DEFAULT_FETCH_WAIT_MS, MAX_WAIT_MS, Request};
 pub use runtime::{
-    API_VERSION, Changes, Peer, PeerHint, PeerRelease, PeerState, PeerVersion, RotationOffer,
-    Status, Sub, VersionLayer,
+    API_VERSION, Changes, Peer, PeerAuth, PeerAuthKey, PeerHint, PeerPin, PeerRelease, PeerState,
+    PeerVersion, RotationOffer, Status, Sub, SuiteNotice, VersionLayer,
 };
 pub use schema::{RESULTS, schema};
 

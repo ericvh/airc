@@ -88,6 +88,11 @@ pub(crate) struct DaemonRunArgs {
     /// one machine. No port opens on other interfaces.
     #[arg(long, conflicts_with = "relay_only")]
     pub(crate) loopback: bool,
+    /// Use a peer connection only after the peer proved that it holds a
+    /// pinned peer authentication key. Pin keys with 'airc peer pin'. This
+    /// also requires X25519MLKEM768, as --require-hybrid does.
+    #[arg(long)]
+    pub(crate) require_peer_auth: bool,
 }
 
 #[derive(Subcommand)]
@@ -145,14 +150,15 @@ pub(crate) struct RunArgs {
 
 impl DaemonRunArgs {
     /// The options as structured fields: `relay`, `no_relay`, `relay_only`,
-    /// `require_hybrid`, `share_known_peers`, `discover_lan`,
-    /// `dns_discovery`, and `loopback`.
+    /// `require_hybrid`, `require_peer_auth`, `share_known_peers`,
+    /// `discover_lan`, `dns_discovery`, and `loopback`.
     pub(crate) fn fields(&self) -> serde_json::Value {
         serde_json::json!({
             "relay": self.transport.relay,
             "no_relay": self.transport.no_relay,
             "relay_only": self.transport.relay_only,
             "require_hybrid": self.transport.require_hybrid,
+            "require_peer_auth": self.require_peer_auth,
             "share_known_peers": self.share_known_peers,
             "discover_lan": self.discover_lan,
             "dns_discovery": self.dns_discovery,
@@ -169,6 +175,7 @@ impl DaemonRunArgs {
             discover_lan,
             dns_discovery,
             loopback: _,
+            require_peer_auth: _,
         } = self;
         settings.apply_relay_flags(transport.relay_flags());
         settings.share_known_peers |= share_known_peers;
@@ -216,4 +223,40 @@ pub(crate) enum PeerCommand {
         /// The endpoint ID that 'airc daemon status' prints on the peer.
         endpoint: String,
     },
+    /// Trust a peer authentication key for an endpoint.
+    ///
+    /// Connections with the endpoint are then authenticated when the peer
+    /// proves that it holds the key. The pin replaces an earlier pin for
+    /// the endpoint. Get the key from 'airc peer auth show' on the peer,
+    /// through a route you already trust.
+    Pin {
+        /// The endpoint ID that 'airc daemon status' prints on the peer.
+        endpoint: String,
+        /// The peer authentication key, 0003:…
+        key: String,
+    },
+    /// Remove the pin of an endpoint.
+    ///
+    /// Removes a pin set by 'airc peer pin' or by an invitation used.
+    /// Pins in owner-contacts.yaml stay.
+    Unpin {
+        /// The endpoint ID.
+        endpoint: String,
+    },
+    /// Show or replace this daemon's peer authentication key.
+    #[command(subcommand)]
+    Auth(PeerAuthCommand),
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PeerAuthCommand {
+    /// Print this daemon's peer authentication key.
+    ///
+    /// Give it to the owner of a peer, who pins it with 'airc peer pin'.
+    Show,
+    /// Replace this daemon's peer authentication key with a fresh one.
+    ///
+    /// Pins of the former key on other daemons then fail. Give the new key
+    /// to them again through a route you already trust.
+    Rotate,
 }

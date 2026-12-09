@@ -36,6 +36,19 @@ pub const MAX_OBSERVERS: usize = 8;
 pub const MAX_CHAIN_LINKS: usize = 3;
 /// Maximum channels listed in one delegation scope.
 pub const MAX_SCOPE_CHANNELS: usize = 64;
+/// Maximum byte length of a migration policy file.
+pub const MAX_MIGRATION_POLICY_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum byte length of a migration approvals file.
+pub const MAX_MIGRATION_APPROVALS_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum byte length of a migration proposal file.
+pub const MAX_MIGRATION_PROPOSAL_BYTES: usize = 64 * 1024;
+/// Maximum byte length of a migration vote file.
+pub const MAX_MIGRATION_VOTE_BYTES: usize = 16 * 1024;
+/// Maximum byte length of an owner endorsement file.
+pub const MAX_OWNER_ENDORSEMENT_BYTES: usize = 32 * 1024;
+/// Maximum byte length of an owner statement file: the statement and the
+/// path it extends.
+pub const MAX_OWNER_STATEMENT_FILE_BYTES: usize = MAX_OWNER_TRANSFER_BYTES + MAX_OWNER_RECORD_BYTES;
 /// Maximum number of distinct migration voters pinned for one channel.
 pub const MAX_MIGRATION_VOTERS: usize = 256;
 /// Maximum number of heads in a complete cutover ACL frontier.
@@ -62,6 +75,13 @@ pub const MAX_MIGRATION_TRANSFER_BYTES: usize = 40 * 1024 * 1024;
 pub const MIGRATION_PAGE_BYTES: usize = 1024 * 1024;
 /// Most cutovers of one source offered in one frame.
 pub const MAX_OFFERED_CUTOVERS: usize = 8;
+/// Maximum byte length of a history archive. It travels in one local API
+/// request, as an attachment does.
+pub const MAX_HISTORY_ARCHIVE_BYTES: usize = MAX_BLOB_BYTES;
+/// Most source epochs whose keys one history archive carries.
+pub const MAX_HISTORY_ARCHIVE_EPOCHS: usize = 16 * 1024;
+/// Most source envelopes one history archive carries.
+pub const MAX_HISTORY_ARCHIVE_ENVELOPES: usize = 64 * 1024;
 /// Maximum number of independent signers in an owner recovery policy.
 pub const MAX_RECOVERY_SIGNERS: usize = 8;
 /// Maximum size of a detached owner record, including its proofs.

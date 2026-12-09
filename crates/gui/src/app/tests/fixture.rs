@@ -56,6 +56,7 @@ impl Fixture {
             relays: Relays::Disabled,
             direct: true,
             require_hybrid: false,
+            require_peer_auth: false,
             share_known_peers: false,
             discover_lan: false,
             dns_discovery: None,

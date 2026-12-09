@@ -2,10 +2,11 @@
 
 use std::collections::{BTreeMap, btree_map::Entry};
 
-use airc_crypto::{KemPublicKey, PublicKey, Registry, SecretKey};
+use airc_crypto::{KemPublicKey, PublicKey, Registry, SecretKey, SuiteId};
 use airc_proto::migration::{
     MigrationCertificate, MigrationHistory, MigrationId, MigrationOwner, MigrationPolicy,
-    MigrationPolicyId, MigrationProposal, MigrationRoster, MigrationStanding, MigrationVote,
+    MigrationPolicyId, MigrationProposal, MigrationRoster, MigrationSeat, MigrationStanding,
+    MigrationVote, MigrationVoter, SuccessorTerms,
 };
 use airc_proto::{ChannelId, Error as ProtocolError, HistoryAccess, Role};
 use serde::{Deserialize, Serialize};
@@ -279,6 +280,28 @@ impl Migrations {
     }
 }
 
+/// The successor a proposal names, beyond what the source fixes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SuccessorDraft {
+    /// The successor's suite.
+    pub suite: SuiteId,
+    /// Display name of a group successor.
+    pub name: String,
+    /// Terms of a group successor's genesis.
+    pub terms: super::ChannelTerms,
+}
+
+/// A proposal with the evidence its commitments name.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MigrationDraft {
+    /// The proposal voters sign.
+    pub proposal: MigrationProposal,
+    /// The source history the proposal commits to.
+    pub history: MigrationHistory,
+    /// The successor roster the proposal commits to.
+    pub roster: MigrationRoster,
+}
+
 /// What one owner holds in the source at a cut.
 #[derive(Default)]
 struct HeldSeat {
@@ -313,6 +336,172 @@ impl Node {
             .then(|| Stored::MigrationPolicy {
                 policy: policy.clone(),
             }))
+    }
+
+    /// The source's durably pinned migration policy.
+    pub fn migration_policy(&self, source: &ChannelId) -> Option<&MigrationPolicy> {
+        self.migrations.policies.durable(source)
+    }
+
+    /// A first migration policy for `source`: one voter per owner of its
+    /// original anchors, voting with the owner's current signing key unless
+    /// `authorities` names another. Without `threshold`, a direct channel
+    /// needs both votes and a group the smallest `q` with `2q > n + f`.
+    pub fn draft_migration_policy(
+        &self,
+        source: &ChannelId,
+        authorities: &BTreeMap<MigrationOwner, PublicKey>,
+        threshold: Option<u16>,
+        max_faults: u16,
+    ) -> crate::Result<MigrationPolicy> {
+        self.require_migration_authority()?;
+        let replica = self
+            .channels
+            .get(source)
+            .ok_or(crate::Error::UnknownChannel)?;
+        let mut electorate = BTreeMap::new();
+        for anchor in replica.migration_anchors(&self.registry)? {
+            let (owner, signer) = self.contacts.migration_owner(anchor)?;
+            electorate.entry(owner).or_insert_with(|| signer.clone());
+        }
+        for (owner, authority) in authorities {
+            let Some(voter) = electorate.get_mut(owner) else {
+                return Err(ProtocolError::Invalid(
+                    "a designated voter is no owner of an original anchor",
+                )
+                .into());
+            };
+            *voter = authority.clone();
+        }
+        let n = u16::try_from(electorate.len())
+            .map_err(|_| ProtocolError::Invalid("too many migration owners for one policy"))?;
+        let threshold = threshold.unwrap_or(if source.is_direct() {
+            2
+        } else {
+            u16::midpoint(n, max_faults) + 1
+        });
+        let voters = electorate
+            .into_iter()
+            .map(|(owner, authority)| MigrationVoter { owner, authority })
+            .collect();
+        let policy = MigrationPolicy::new(
+            source.clone(),
+            threshold,
+            max_faults,
+            voters,
+            &self.registry,
+        )?;
+        self.require_available_migration_voters(&policy)?;
+        Ok(policy)
+    }
+
+    /// Proposes a successor of `source` at what this replica holds now, as
+    /// `me` reads it: the cut of [`Node::validate_migration_source`], and
+    /// the roster that seats each owner of a seat at the cut's ACL frontier
+    /// as the roster rules allow, with its active keys in the successor
+    /// suite. An owner whose keys are unavailable or in another suite, or a
+    /// legacy owner without a KEM key at the cut, is left out; a permanent
+    /// seat that cannot be filled stops the proposal. The source must have a
+    /// durably pinned policy, and the draft passes the checks a voter's
+    /// replica applies.
+    pub fn propose_migration(
+        &mut self,
+        me: &PublicKey,
+        source: &ChannelId,
+        draft: &SuccessorDraft,
+    ) -> crate::Result<MigrationDraft> {
+        self.require_migration_authority()?;
+        if !self.locals.contains_key(me) {
+            return Err(crate::Error::UnknownIdentity);
+        }
+        if self.cutovers.succession(source).is_some() {
+            return Err(self.closed_channel(source));
+        }
+        let policy = self.migrations.policy(source)?.id(&self.registry)?;
+        let replica = self
+            .channels
+            .get_mut(source)
+            .ok_or(crate::Error::UnknownChannel)?;
+        let (heads, acl) = replica.current_cut()?;
+        let history = MigrationHistory::new(source.clone(), heads, &self.registry)?;
+        let seats = replica.migration_seats(&acl);
+        let held = self.source_owners(seats)?;
+        let mut seats = Vec::new();
+        for (owner, seat) in held {
+            let permanent = seat.permanent.is_some();
+            let Some(standing) = seat.permanent.or(seat
+                .member
+                .map(|(role, history)| MigrationStanding::Member { role, history }))
+            else {
+                continue;
+            };
+            let keys = match &owner {
+                MigrationOwner::Enrolled(id) => match self.owner_contact(id) {
+                    OwnerResolution::Active(history) => Some((
+                        history.keys().signing.clone(),
+                        history.keys().encapsulation.clone(),
+                    )),
+                    _ => None,
+                },
+                MigrationOwner::Legacy(key) => seat.legacy_kem.map(|kem| (key.clone(), kem)),
+            }
+            .filter(|(identity, kem)| {
+                identity.suite == draft.suite
+                    && kem.suite == draft.suite
+                    && self.contacts.accepts_signing_key(identity)
+            });
+            match keys {
+                Some((identity, kem_key)) => seats.push(MigrationSeat {
+                    owner,
+                    identity,
+                    kem_key,
+                    standing,
+                }),
+                None if permanent => {
+                    return Err(ProtocolError::Invalid(
+                        "a permanent seat's owner has no active keys in the successor suite",
+                    )
+                    .into());
+                }
+                None => {}
+            }
+        }
+        let roster = if source.is_direct() {
+            MigrationRoster::direct(seats, &self.registry)?
+        } else {
+            let mut nonce = [0; 16];
+            self.entropy.fill(&mut nonce)?;
+            let terms = SuccessorTerms {
+                name: draft.name.clone(),
+                nonce,
+                max_hops: draft.terms.max_hops,
+                sub_lifetime_ms: draft.terms.sub_lifetime_ms,
+                max_subs: draft.terms.max_subs,
+            };
+            MigrationRoster::group(terms, seats, &self.registry)?
+        };
+        let previous = self
+            .cutovers
+            .predecessor(source)
+            .and_then(|predecessor| self.cutovers.succession(predecessor))
+            .map(|succession| succession.migration);
+        let proposal = MigrationProposal {
+            source: source.clone(),
+            policy,
+            previous,
+            acl,
+            history: history.commitment(&self.registry)?,
+            successor: roster.successor().clone(),
+            successor_version: airc_proto::PROTOCOL_VERSION,
+            roster: roster.commitment(&self.registry)?,
+        };
+        self.validate_migration_source(&proposal, &history)?;
+        self.validate_migration_roster(me, &proposal, &roster)?;
+        Ok(MigrationDraft {
+            proposal,
+            history,
+            roster,
+        })
     }
 
     /// Refuses migration pins, approvals, and votes on a mailbox, which

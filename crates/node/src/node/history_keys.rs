@@ -113,7 +113,9 @@ impl Node {
     }
 
     /// The `source` epochs local identity `me`, a seat of its successor, is
-    /// entitled to and does not hold in full.
+    /// entitled to and does not hold in full, among those with a held entry
+    /// that the missing key would open. An epoch with no such entry has
+    /// nothing to read here; it counts once one arrives.
     pub fn missing_history(
         &mut self,
         me: &PublicKey,
@@ -129,18 +131,19 @@ impl Node {
             .channels
             .get(source)
             .ok_or(crate::Error::UnknownChannel)?;
-        let held: std::collections::BTreeMap<MsgId, EpochKeys> =
-            replica.held_keys(me).into_iter().collect();
+        let held: BTreeMap<MsgId, EpochKeys> = replica.held_keys(me).into_iter().collect();
+        let sealed = replica.sealed_epochs();
+        let readable = |epoch: &MsgId, chain: Chain| sealed.contains(&(epoch.clone(), chain));
         Ok(replica
             .epoch_recipients()
             .keys()
             .filter(|epoch| {
+                let content =
+                    entitlement.content.contains(*epoch) && readable(epoch, Chain::Content);
                 entitlement.control
                     && match held.get(*epoch) {
-                        None => true,
-                        Some(keys) => {
-                            entitlement.content.contains(*epoch) && keys.content.is_none()
-                        }
+                        None => content || readable(epoch, Chain::Control),
+                        Some(keys) => content && keys.content.is_none(),
                     }
             })
             .cloned()
@@ -248,6 +251,41 @@ impl Node {
         }
     }
 
+    /// The source epochs whose content an endpoint bound to `identities`
+    /// is sent, when one of them holds a seat of the successor of an
+    /// undisputed cutover this node applied to `source` and the seat's
+    /// owner is entitled to the source's history at the cut. None when no
+    /// such seat is among them.
+    ///
+    /// Such an endpoint is served source ciphertext inside the boundary, so
+    /// that a device whose only identity is a new key can check delivered
+    /// history keys.
+    pub(super) fn seat_access(
+        &mut self,
+        source: &ChannelId,
+        identities: &BTreeSet<PublicKey>,
+    ) -> Option<BTreeSet<MsgId>> {
+        let (frontier, owners) = {
+            let parts = self.cutovers.undisputed(source)?;
+            let owners: BTreeSet<MigrationOwner> = identities
+                .iter()
+                .filter_map(|identity| parts.roster.seated(identity))
+                .map(|seat| seat.owner.clone())
+                .collect();
+            (parts.frontier.clone(), owners)
+        };
+        let mut access: Option<BTreeSet<MsgId>> = None;
+        for owner in owners {
+            let Ok(entitlement) = self.entitlement(source, &frontier, &owner) else {
+                continue;
+            };
+            if entitlement.control {
+                access.get_or_insert_default().extend(entitlement.content);
+            }
+        }
+        access
+    }
+
     /// The parts of `source`'s undisputed applied cutover, or the refusal
     /// of a write to it.
     fn cutover_parts(&self, source: &ChannelId) -> crate::Result<CutoverParts> {
@@ -324,7 +362,7 @@ impl Node {
 /// epoch with no control entry held keeps its control key unchecked unless
 /// the content key opens a held content entry: the sender then shows it
 /// held the epoch's keys, and both are installed.
-fn checked(
+pub(super) fn checked(
     replica: &crate::channel::Channel,
     epoch: &MsgId,
     keys: &EpochKeys,

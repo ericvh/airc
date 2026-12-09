@@ -949,3 +949,487 @@ fn a_peer_learns_an_applied_cutover_and_its_first_policy_while_syncing() {
             .any(|record| matches!(record, airc_node::Stored::MigrationCutover(_)))
     );
 }
+
+/// Certifies a cutover of `source` by the single legacy voter `voter` to a
+/// group successor seating `seats`, and applies it on `peer`.
+fn certify_group(
+    world: &World,
+    policy: &MigrationPolicy,
+    history: &MigrationHistory,
+    acl: Vec<MsgId>,
+    seats: Vec<MigrationSeat>,
+    voters: &[&str],
+) -> (MigrationCertificate, MigrationRoster) {
+    let roster = MigrationRoster::group(terms("Successor"), seats, &world.registry).unwrap();
+    let mut proposal = proposal(world, policy, history, acl);
+    proposal.successor = roster.successor().clone();
+    proposal.roster = roster.commitment(&world.registry).unwrap();
+    let votes = voters
+        .iter()
+        .map(|name| {
+            proposal
+                .endorse(&proposal.policy, policy, &key(name).0, &world.registry)
+                .unwrap()
+        })
+        .collect();
+    (MigrationCertificate::new(proposal, votes).unwrap(), roster)
+}
+
+fn apply(
+    world: &mut World,
+    peer: &PeerId,
+    certificate: &MigrationCertificate,
+    history: &MigrationHistory,
+    roster: &MigrationRoster,
+    bootstrap: Option<&airc_proto::migration::MigrationBootstrap>,
+) {
+    let records = world
+        .node(peer)
+        .apply_migration(certificate, history, roster, bootstrap)
+        .unwrap();
+    for record in records {
+        world.node(peer).restore(record).unwrap();
+    }
+}
+
+#[test]
+fn a_late_entry_inside_the_boundary_stays_valid_and_readable_and_none_outside_is_passed_on() {
+    let mut world = World::new(30);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let (d, dave) = world.add("dave");
+    let source = world
+        .node(&a)
+        .create_channel(&alice, "source", &[], idem(1), NOW)
+        .unwrap();
+    world.grant(&a, &alice, &source, &bob, Role::Writer, HistoryAccess::Full);
+    world.grant(
+        &a,
+        &alice,
+        &source,
+        &dave,
+        Role::Writer,
+        HistoryAccess::Full,
+    );
+    world.node(&b).join(&source);
+    world.node(&d).join(&source);
+    world.settle();
+    let early = world.say(&b, &bob, &source, "Early");
+    world.settle();
+    // A later epoch, so that retention can discard the first one's content.
+    let (_, carol) = world.add("carol");
+    world.grant(
+        &a,
+        &alice,
+        &source,
+        &carol,
+        Role::Writer,
+        HistoryAccess::Full,
+    );
+    let revoke = world
+        .node(&a)
+        .revoke(&alice, &source, &carol, idem(2), NOW + 10)
+        .unwrap();
+    world.settle();
+    world
+        .node(&a)
+        .set_retention(&source, Some(NOW + 10), idem(3))
+        .unwrap();
+    assert!(world.node(&a).export(&source, &early).is_none());
+
+    let history = MigrationHistory::new(
+        source.clone(),
+        vec![
+            held_head(&world, &a, &source, &revoke),
+            held_head(&world, &b, &source, &early),
+        ],
+        &world.registry,
+    )
+    .unwrap();
+    let policy = electorate(&world, &source, &[&alice]);
+    pin(&mut world, &a, &policy);
+    let writer = MigrationStanding::Member {
+        role: Role::Writer,
+        history: HistoryAccess::Full,
+    };
+    let (certificate, roster) = certify_group(
+        &world,
+        &policy,
+        &history,
+        vec![revoke],
+        vec![
+            legacy_seat(&world, &alice, MigrationStanding::Creator),
+            legacy_seat(&world, &bob, writer),
+        ],
+        &["alice"],
+    );
+    // Alice applies the cutover from the headers she kept.
+    apply(&mut world, &a, &certificate, &history, &roster, None);
+    assert!(world.node(&a).valid_ids(&source).unwrap().contains(&early));
+    assert!(
+        !world
+            .chats(&a, &alice, &source)
+            .contains(&"Early".to_owned())
+    );
+
+    // Bob has not learned the cutover and writes outside the boundary. Dave
+    // syncs only with alice, who holds that entry and does not pass it on.
+    pin(&mut world, &d, &policy);
+    world
+        .net
+        .partition(std::slice::from_ref(&d), std::slice::from_ref(&b));
+    let outside = world.say(&b, &bob, &source, "Outside");
+    world.settle();
+    assert!(world.node(&a).export(&source, &outside).is_some());
+    assert!(
+        !world
+            .node(&a)
+            .valid_ids(&source)
+            .unwrap()
+            .contains(&outside)
+    );
+    assert!(world.node(&d).succession(&source).is_some());
+    assert!(world.node(&d).export(&source, &outside).is_none());
+
+    // Retention lifted, the early entry arrives again after the cutover. It
+    // is inside the boundary: valid and readable.
+    world.net.heal();
+    world
+        .node(&a)
+        .set_retention(&source, None, idem(4))
+        .unwrap();
+    world.settle();
+    assert!(world.node(&a).export(&source, &early).is_some());
+    assert!(world.node(&a).valid_ids(&source).unwrap().contains(&early));
+    assert!(
+        world
+            .chats(&a, &alice, &source)
+            .contains(&"Early".to_owned())
+    );
+}
+
+#[test]
+fn a_legacy_group_bootstrap_by_creator_and_observer_reaches_an_applied_cutover() {
+    use airc_proto::migration::MigrationBootstrap;
+
+    let mut world = World::new(31);
+    let (a, alice) = world.add("alice");
+    let (o, supervisor) = world.add("supervisor");
+    let (b, bob) = world.add("bob");
+    let observer = Observer {
+        identity: supervisor.clone(),
+        kem_key: world.kems[&supervisor].clone(),
+    };
+    let source = world
+        .node(&a)
+        .create_channel(&alice, "source", &[observer], idem(1), NOW)
+        .unwrap();
+    let grant = world.grant(&a, &alice, &source, &bob, Role::Writer, HistoryAccess::Full);
+    world.node(&o).join(&source);
+    world.node(&b).join(&source);
+    world.settle();
+    let said = world.say(&b, &bob, &source, "Before the cutover");
+    world.settle();
+
+    // The creator and the observer anchor the source: both approve the
+    // first policy, and no replica has pinned one.
+    let policy = electorate(&world, &source, &[&alice, &supervisor]);
+    let approvals = [(&a, &alice, "alice"), (&o, &supervisor, "supervisor")]
+        .map(|(peer, anchor, name)| {
+            let secret = key(name).0;
+            let replica = world.node(peer);
+            let lock = replica
+                .prepare_migration_approval(&policy, anchor, &secret)
+                .unwrap()
+                .unwrap();
+            replica.restore(lock).unwrap();
+            replica
+                .endorse_migration_bootstrap(&policy, anchor, &secret)
+                .unwrap()
+        })
+        .to_vec();
+    let partial = MigrationBootstrap::new(policy.clone(), approvals[..1].to_vec()).unwrap();
+    let bootstrap = MigrationBootstrap::new(policy.clone(), approvals).unwrap();
+    let history = MigrationHistory::new(
+        source.clone(),
+        vec![
+            held_head(&world, &a, &source, &grant),
+            held_head(&world, &a, &source, &said),
+        ],
+        &world.registry,
+    )
+    .unwrap();
+    let writer = MigrationStanding::Member {
+        role: Role::Writer,
+        history: HistoryAccess::Full,
+    };
+    let (certificate, roster) = certify_group(
+        &world,
+        &policy,
+        &history,
+        vec![grant],
+        vec![
+            legacy_seat(&world, &alice, MigrationStanding::Creator),
+            legacy_seat(&world, &supervisor, MigrationStanding::Observer),
+            legacy_seat(&world, &bob, writer),
+        ],
+        &["alice", "supervisor"],
+    );
+
+    // Without a pin, a bootstrap that lacks an anchor proves nothing.
+    assert!(
+        world
+            .node(&b)
+            .apply_migration(&certificate, &history, &roster, None)
+            .is_err()
+    );
+    assert!(
+        world
+            .node(&b)
+            .apply_migration(&certificate, &history, &roster, Some(&partial))
+            .is_err()
+    );
+    // The full bootstrap pins the policy and applies the cutover in one
+    // journaled step on bob's replica, which held no pin.
+    let records = world
+        .node(&b)
+        .apply_migration(&certificate, &history, &roster, Some(&bootstrap))
+        .unwrap();
+    assert_eq!(records.len(), 2);
+    for record in records {
+        world.node(&b).restore(record).unwrap();
+    }
+    let succession = world.node(&b).succession(&source).unwrap();
+
+    // The others learn the cutover and its bootstrap from bob while syncing.
+    world.settle();
+    for peer in [&a, &o] {
+        assert_eq!(
+            world.node(peer).succession(&source),
+            Some(succession.clone())
+        );
+    }
+    let successor = world
+        .node(&a)
+        .activate_successor(&alice, &source, NOW)
+        .unwrap()
+        .unwrap();
+    assert_eq!(successor, succession.successor);
+    world.node(&o).join(&successor);
+    world.node(&b).join(&successor);
+    world.settle();
+    world.say(&b, &bob, &successor, "After the cutover");
+    world.settle();
+    for (peer, reader) in [(&a, &alice), (&o, &supervisor)] {
+        assert_eq!(world.chats(peer, reader, &successor), ["After the cutover"]);
+    }
+}
+
+#[test]
+fn a_replica_partitioned_from_the_cut_catches_up_certifies_and_applies() {
+    let mut world = World::new(32);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let (c, carol) = world.add("carol");
+    let source = world
+        .node(&a)
+        .create_channel(&alice, "source", &[], idem(1), NOW)
+        .unwrap();
+    let mut grants = Vec::new();
+    for subject in [&bob, &carol] {
+        grants.push(world.grant(
+            &a,
+            &alice,
+            &source,
+            subject,
+            Role::Writer,
+            HistoryAccess::Full,
+        ));
+    }
+    world.node(&b).join(&source);
+    world.node(&c).join(&source);
+    world.settle();
+
+    // Carol is away while bob writes the entries the cut includes.
+    world
+        .net
+        .partition(std::slice::from_ref(&c), &[a.clone(), b.clone()]);
+    world.say(&b, &bob, &source, "While carol is away");
+    let last = world.say(&b, &bob, &source, "The last before the cut");
+    world.settle();
+    let history = MigrationHistory::new(
+        source.clone(),
+        vec![
+            held_head(&world, &a, &source, &grants[1]),
+            held_head(&world, &a, &source, &last),
+        ],
+        &world.registry,
+    )
+    .unwrap();
+    let policy = electorate(&world, &source, &[&alice, &carol]);
+    let writer = MigrationStanding::Member {
+        role: Role::Writer,
+        history: HistoryAccess::Full,
+    };
+    let roster = MigrationRoster::group(
+        terms("Successor"),
+        vec![
+            legacy_seat(&world, &alice, MigrationStanding::Creator),
+            legacy_seat(&world, &bob, writer),
+            legacy_seat(&world, &carol, writer),
+        ],
+        &world.registry,
+    )
+    .unwrap();
+    let mut proposal = proposal(&world, &policy, &history, vec![grants[1].clone()]);
+    proposal.successor = roster.successor().clone();
+    proposal.roster = roster.commitment(&world.registry).unwrap();
+
+    let vote = |world: &mut World, peer: &PeerId, me: &PublicKey, name: &str| {
+        let secret = key(name).0;
+        let replica = world.node(peer);
+        replica.validate_migration_source(&proposal, &history)?;
+        replica.validate_migration_roster(me, &proposal, &roster)?;
+        if let Some(lock) = replica.prepare_migration_vote(&proposal, &secret)? {
+            replica.restore(lock)?;
+        }
+        replica.endorse_migration(&proposal, &secret)
+    };
+    for peer in [&a, &c] {
+        pin(&mut world, peer, &policy);
+    }
+    let alice_vote = vote(&mut world, &a, &alice, "alice").unwrap();
+    // Carol's replica lacks bob's entries and cannot certify the cut yet.
+    assert_eq!(
+        vote(&mut world, &c, &carol, "carol"),
+        Err(Error::Proto(airc_proto::Error::Invalid(
+            "migration history has a missing log prefix"
+        ))),
+    );
+    world.net.heal();
+    world.settle();
+    let carol_vote = vote(&mut world, &c, &carol, "carol").unwrap();
+
+    let certificate =
+        MigrationCertificate::new(proposal.clone(), vec![alice_vote, carol_vote]).unwrap();
+    apply(&mut world, &c, &certificate, &history, &roster, None);
+    let succession = world.node(&c).succession(&source).unwrap();
+    // Bob holds no pin; alice holds one. Both learn the cutover from carol
+    // only if they can verify it: alice can, and bob cannot.
+    world.settle();
+    assert_eq!(world.node(&a).succession(&source), Some(succession.clone()));
+    assert_eq!(world.node(&b).succession(&source), None);
+    pin(&mut world, &b, &policy);
+    world.settle();
+    assert_eq!(world.node(&b).succession(&source), Some(succession));
+}
+
+#[test]
+fn a_drafted_proposal_certifies_and_an_entry_outside_its_boundary_is_resent_once() {
+    use airc_node::{ChannelTerms, SuccessorDraft};
+
+    let mut world = World::new(33);
+    let (a, alice) = world.add("alice");
+    let (b, bob) = world.add("bob");
+    let source = world
+        .node(&a)
+        .create_channel(&alice, "source", &[], idem(1), NOW)
+        .unwrap();
+    world.grant(&a, &alice, &source, &bob, Role::Writer, HistoryAccess::Full);
+    world.node(&b).join(&source);
+    world.settle();
+    world.say(&b, &bob, &source, "Inside the boundary");
+    world.settle();
+
+    // The first policy names the creator, the one original anchor, with a
+    // threshold of one; a proposal needs it pinned.
+    let policy = world
+        .node(&a)
+        .draft_migration_policy(&source, &BTreeMap::new(), None, 0)
+        .unwrap();
+    assert_eq!(policy.threshold(), 1);
+    assert_eq!(policy.voters().len(), 1);
+    let draft = SuccessorDraft {
+        suite: source.suite(),
+        name: "successor".into(),
+        terms: ChannelTerms::default(),
+    };
+    assert!(
+        world
+            .node(&a)
+            .propose_migration(&alice, &source, &draft)
+            .is_err()
+    );
+    for peer in [&a, &b] {
+        pin(&mut world, peer, &policy);
+    }
+    let drafted = world
+        .node(&a)
+        .propose_migration(&alice, &source, &draft)
+        .unwrap();
+    assert_eq!(drafted.history.heads().len(), 2);
+    assert_eq!(drafted.roster.seats().len(), 2);
+    // Another replica checks the same draft before voting.
+    world
+        .node(&b)
+        .validate_migration_source(&drafted.proposal, &drafted.history)
+        .unwrap();
+    world
+        .node(&b)
+        .validate_migration_roster(&bob, &drafted.proposal, &drafted.roster)
+        .unwrap();
+
+    // Bob writes once more before the cutover is applied.
+    let late = world.say(&b, &bob, &source, "Outside the boundary");
+    let vote = drafted
+        .proposal
+        .endorse(
+            &drafted.proposal.policy,
+            &policy,
+            &key("alice").0,
+            &world.registry,
+        )
+        .unwrap();
+    let certificate = MigrationCertificate::new(drafted.proposal.clone(), vec![vote]).unwrap();
+    for peer in [a.clone(), b.clone()] {
+        apply(
+            &mut world,
+            &peer,
+            &certificate,
+            &drafted.history,
+            &drafted.roster,
+            None,
+        );
+    }
+    assert!(
+        world
+            .node(&a)
+            .pending_resends(&alice, &source)
+            .unwrap()
+            .is_empty()
+    );
+    let pending = world.node(&b).pending_resends(&bob, &source).unwrap();
+    assert_eq!(
+        pending.iter().map(|item| &item.id).collect::<Vec<_>>(),
+        [&late]
+    );
+    assert_eq!(world.chats(&b, &bob, &source), ["Inside the boundary"]);
+
+    let successor = world
+        .node(&a)
+        .activate_successor(&alice, &source, NOW)
+        .unwrap()
+        .unwrap();
+    world.node(&b).join(&successor);
+    world.settle();
+    let (to, first) = world.node(&b).resend(&bob, &source, &late, NOW).unwrap();
+    assert_eq!(to, successor);
+    let (_, again) = world.node(&b).resend(&bob, &source, &late, NOW).unwrap();
+    assert_eq!(first, again);
+    assert!(world.node(&b).resend(&bob, &source, &first, NOW).is_err());
+    world.settle();
+    assert_eq!(
+        world.chats(&a, &alice, &successor),
+        ["Outside the boundary"]
+    );
+}

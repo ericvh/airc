@@ -240,6 +240,7 @@ mod launchd {
                 "no_relay": true,
                 "relay_only": false,
                 "require_hybrid": false,
+                "require_peer_auth": false,
                 "share_known_peers": false,
                 "discover_lan": false,
                 "dns_discovery": null,
@@ -255,6 +256,7 @@ mod launchd {
                 "discover_lan": false,
                 "dns_discovery": null,
                 "require_hybrid": false,
+                "require_peer_auth": false,
                 "loopback": false,
             })
         );

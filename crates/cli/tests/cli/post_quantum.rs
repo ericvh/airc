@@ -1,13 +1,13 @@
-//! Daemon and local API behavior with post-quantum identities.
+//! Daemon and local API behavior with post-quantum and hybrid identities.
 
-use airc_crypto::suites::PostQuantum;
+use airc_crypto::SuiteId;
+use airc_crypto::suites::{Hybrid, PostQuantum};
 
 use crate::common::*;
 
-#[test]
-fn post_quantum_identities_exchange_group_and_direct_messages() {
-    let mut alice = Party::new_with_suite("pq-alice", PostQuantum::ID);
-    let mut bob = Party::new_with_suite("pq-bob", PostQuantum::ID);
+fn exchange_group_and_direct_messages(name: &str, suite: SuiteId) {
+    let mut alice = Party::new_with_suite(&format!("{name}-alice"), suite);
+    let mut bob = Party::new_with_suite(&format!("{name}-bob"), suite);
     alice.start();
     bob.start();
     let a = alice.json(&["daemon", "status"]);
@@ -27,4 +27,14 @@ fn post_quantum_identities_exchange_group_and_direct_messages() {
     bob.sees(&channel, &["group message"]);
     let dm = bob.json(&["message", "dm", &text(&a, "contact"), "direct message"]);
     alice.sees(&text(&dm, "channel"), &["direct message"]);
+}
+
+#[test]
+fn post_quantum_identities_exchange_group_and_direct_messages() {
+    exchange_group_and_direct_messages("pq", PostQuantum::ID);
+}
+
+#[test]
+fn hybrid_identities_exchange_group_and_direct_messages() {
+    exchange_group_and_direct_messages("hybrid", Hybrid::ID);
 }

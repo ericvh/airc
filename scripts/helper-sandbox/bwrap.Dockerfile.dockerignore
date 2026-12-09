@@ -1,0 +1,6 @@
+target
+.git
+.claude
+fuzz/target
+site
+docs/images

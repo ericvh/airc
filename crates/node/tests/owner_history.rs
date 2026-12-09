@@ -48,9 +48,15 @@ struct Enrollment {
 
 impl Enrollment {
     fn new() -> Self {
+        Self::with_seeds(1, [2, 3])
+    }
+
+    /// An enrollment whose owner and recovery keys derive from `owner` and
+    /// `offline`.
+    fn with_seeds(owner: u8, offline: [u8; 2]) -> Self {
         let registry = Registry::default();
-        let owner = Identity::from_seed(&registry, suites::Classic::ID, 1);
-        let offline = [2, 3].map(|seed| Identity::from_seed(&registry, suites::Classic::ID, seed));
+        let owner = Identity::from_seed(&registry, suites::Classic::ID, owner);
+        let offline = offline.map(|seed| Identity::from_seed(&registry, suites::Classic::ID, seed));
         let keys = owner.keys.clone();
         let recovery = RecoveryPolicy::new(
             2,
@@ -1823,4 +1829,657 @@ fn a_recovered_owner_receives_the_keys_of_its_source_history_in_the_successor() 
     };
     assert!(opened(&observer_key, &mut node));
     assert!(!opened(&creator_key, &mut node));
+}
+
+/// A replica at `endpoint` whose entropy also derives from it.
+fn device(endpoint: &[u8]) -> Node {
+    Node::new(
+        Registry::default(),
+        PeerId(endpoint.to_vec()),
+        TransportKind::InMemory,
+        Box::new(SeededEntropy::new(endpoint)),
+    )
+}
+
+/// Runs sync rounds between every pair of `nodes` until no datagram is left.
+fn settle(nodes: &mut [&mut Node], now_ms: u64) {
+    for _ in 0..6 {
+        for i in 0..nodes.len() {
+            for j in 0..nodes.len() {
+                if i != j {
+                    let to = nodes[j].peer_id().clone();
+                    nodes[i].sync(&to, now_ms).unwrap();
+                }
+            }
+        }
+        for _ in 0..200 {
+            let datagrams: Vec<Datagram> = nodes.iter_mut().flat_map(|n| n.take_outbox()).collect();
+            if datagrams.is_empty() {
+                break;
+            }
+            for datagram in datagrams {
+                if let Some(node) = nodes.iter_mut().find(|n| *n.peer_id() == datagram.to) {
+                    node.handle(&datagram, now_ms);
+                }
+            }
+        }
+    }
+}
+
+fn texts(
+    node: &mut Node,
+    reader: &airc_crypto::PublicKey,
+    channel: &airc_proto::ChannelId,
+) -> Vec<String> {
+    node.read(reader, channel, 0, usize::MAX).map_or_else(
+        |_| Vec::new(),
+        |items| {
+            items
+                .into_iter()
+                .filter_map(|item| item.body.content().map(|content| content.text.clone()))
+                .collect()
+        },
+    )
+}
+
+fn head_of(
+    node: &Node,
+    channel: &airc_proto::ChannelId,
+    id: &airc_proto::MsgId,
+    registry: &Registry,
+) -> airc_proto::migration::MigrationHead {
+    let envelope = airc_proto::Envelope::open(&node.export(channel, id).unwrap(), registry)
+        .unwrap()
+        .envelope;
+    airc_proto::migration::MigrationHead {
+        author: envelope.author,
+        seq: envelope.seq,
+        id: id.clone(),
+    }
+}
+
+#[test]
+fn a_direct_channel_migrates_to_the_direct_channel_of_a_recovered_party() {
+    use airc_proto::migration::{
+        MigrationApproval, MigrationBootstrap, MigrationCertificate, MigrationHistory,
+        MigrationOwner, MigrationPolicy, MigrationProposal, MigrationRoster, MigrationSeat,
+        MigrationStanding, MigrationVoter,
+    };
+
+    let a = Enrollment::new();
+    let b = Enrollment::with_seeds(11, [12, 13]);
+    let registry = a.registry.clone();
+    let next = a.classic(100);
+    let mut x = device(b"alice device");
+    let mut y = device(b"bob device");
+    let alice = x
+        .add_identity(a.owner.secret.clone(), a.owner.kem.clone(), &[], 1)
+        .unwrap();
+    let bob = y
+        .add_identity(b.owner.secret.clone(), b.owner.kem.clone(), &[], 1)
+        .unwrap();
+    for node in [&mut x, &mut y] {
+        node.pin_owner(a.pin.clone(), std::slice::from_ref(&a.root))
+            .unwrap();
+        node.pin_owner(b.pin.clone(), std::slice::from_ref(&b.root))
+            .unwrap();
+    }
+    let (source, alice_head) = x
+        .dm(
+            &alice,
+            &bob,
+            Some(&b.owner.keys.encapsulation),
+            Content::text("Before the recovery"),
+            IdemKey([1; 16]),
+            2,
+        )
+        .unwrap();
+    settle(&mut [&mut x, &mut y], 3);
+    let reply = y
+        .send(
+            &bob,
+            &source,
+            Content::text("Reply"),
+            None,
+            IdemKey([2; 16]),
+            3,
+        )
+        .unwrap();
+    settle(&mut [&mut x, &mut y], 3);
+    let history = MigrationHistory::new(
+        source.clone(),
+        vec![
+            head_of(&x, &source, &alice_head, &registry),
+            head_of(&x, &source, &reply, &registry),
+        ],
+        &registry,
+    )
+    .unwrap();
+
+    // Alice's owner recovers to `next`; both replicas learn it, and the
+    // device of alice holds the new key beside the retired one.
+    for node in [&mut x, &mut y] {
+        node.pin_owner(a.pin.clone(), &a.recovered(&next)).unwrap();
+    }
+    let next_key = x
+        .add_identity(next.secret.clone(), next.kem.clone(), &[], 4)
+        .unwrap();
+
+    // Both original anchors approve the first policy: the recovered owner
+    // with its new key, bob with his.
+    let policy = MigrationPolicy::new(
+        source.clone(),
+        2,
+        0,
+        vec![
+            MigrationVoter {
+                owner: MigrationOwner::Enrolled(a.pin.clone()),
+                authority: next_key.clone(),
+            },
+            MigrationVoter {
+                owner: MigrationOwner::Enrolled(b.pin.clone()),
+                authority: bob.clone(),
+            },
+        ],
+        &registry,
+    )
+    .unwrap();
+    let approve = |node: &mut Node, anchor: &airc_crypto::PublicKey, secret: &SecretKey| {
+        let lock = node
+            .prepare_migration_approval(&policy, anchor, secret)
+            .unwrap()
+            .unwrap();
+        node.restore(lock).unwrap();
+        node.endorse_migration_bootstrap(&policy, anchor, secret)
+            .unwrap()
+    };
+    let approvals: Vec<MigrationApproval> = vec![
+        approve(&mut x, &alice, &next.secret),
+        approve(&mut y, &bob, &b.owner.secret),
+    ];
+    let bootstrap = MigrationBootstrap::new(policy.clone(), approvals).unwrap();
+    let party = |owner: &OwnerId, keys: &OwnerKeys| MigrationSeat {
+        owner: MigrationOwner::Enrolled(owner.clone()),
+        identity: keys.signing.clone(),
+        kem_key: keys.encapsulation.clone(),
+        standing: MigrationStanding::Party,
+    };
+    let roster = MigrationRoster::direct(
+        vec![party(&a.pin, &next.keys), party(&b.pin, &b.owner.keys)],
+        &registry,
+    )
+    .unwrap();
+    // The successor is the ordinary direct channel of the two parties.
+    assert_eq!(
+        roster.successor(),
+        &airc_proto::ChannelId::direct(&next_key, &bob, &registry).unwrap()
+    );
+    let proposal = MigrationProposal {
+        source: source.clone(),
+        policy: policy.id(&registry).unwrap(),
+        previous: None,
+        acl: vec![],
+        history: history.commitment(&registry).unwrap(),
+        successor: roster.successor().clone(),
+        successor_version: airc_proto::PROTOCOL_VERSION,
+        roster: roster.commitment(&registry).unwrap(),
+    };
+    let votes = [&next.secret, &b.owner.secret]
+        .map(|secret| {
+            proposal
+                .endorse(&proposal.policy, &policy, secret, &registry)
+                .unwrap()
+        })
+        .to_vec();
+    let certificate = MigrationCertificate::new(proposal, votes).unwrap();
+    // Each replica pins the first policy from the bootstrap and applies the
+    // cutover in one journaled step; a direct successor needs no activation.
+    for node in [&mut x, &mut y] {
+        let records = node
+            .apply_migration(&certificate, &history, &roster, Some(&bootstrap))
+            .unwrap();
+        assert_eq!(records.len(), 2);
+        for record in records {
+            node.restore(record).unwrap();
+        }
+        assert_eq!(node.activate_successor(&bob, &source, 5).unwrap(), None);
+    }
+    let successor = roster.successor().clone();
+    assert_eq!(y.succession(&source).unwrap().successor, successor);
+
+    // The source refuses writes and names the successor.
+    let chat = Body::Chat {
+        content: Content::text("Too late"),
+        reply_to: None,
+    };
+    assert_eq!(
+        y.author(&bob, &source, chat, Some(IdemKey([3; 16])), 5),
+        Err(airc_node::Error::Succeeded(successor.clone()))
+    );
+
+    // Sends go to the successor, and both parties read it.
+    let (opened, _) = x
+        .dm(
+            &next_key,
+            &bob,
+            Some(&b.owner.keys.encapsulation),
+            Content::text("After the recovery"),
+            IdemKey([4; 16]),
+            6,
+        )
+        .unwrap();
+    assert_eq!(opened, successor);
+    settle(&mut [&mut x, &mut y], 6);
+    y.send(
+        &bob,
+        &successor,
+        Content::text("Welcome back"),
+        None,
+        IdemKey([5; 16]),
+        7,
+    )
+    .unwrap();
+    settle(&mut [&mut x, &mut y], 7);
+    let both = ["After the recovery", "Welcome back"];
+    assert_eq!(texts(&mut x, &next_key, &successor), both);
+    assert_eq!(texts(&mut y, &bob, &successor), both);
+    // The retired key opens nothing of the successor's first epoch.
+    assert!(texts(&mut x, &alice, &successor).is_empty());
+
+    // Bob holds every source key and delivers them to alice's new key,
+    // which then reads the source.
+    assert!(!x.missing_history(&next_key, &source).unwrap().is_empty());
+    assert!(
+        !y.deliver_history(&bob, &source, &next_key, 8)
+            .unwrap()
+            .is_empty()
+    );
+    settle(&mut [&mut x, &mut y], 8);
+    assert!(x.missing_history(&next_key, &source).unwrap().is_empty());
+    assert_eq!(
+        texts(&mut x, &next_key, &source),
+        ["Before the recovery", "Reply"]
+    );
+}
+
+/// What a group source, its applied cutover to a successor that seats a
+/// recovered owner's new key, and the holder's node consist of.
+struct ServedSource {
+    f: Enrollment,
+    next: Identity,
+    holder: Node,
+    creator_key: airc_crypto::PublicKey,
+    observer_key: airc_crypto::PublicKey,
+    source: airc_proto::ChannelId,
+    policy: airc_proto::migration::MigrationPolicy,
+}
+
+/// A source whose creator belongs to an owner that then recovers to a new
+/// key, with a first epoch whose content the holder later discards and a
+/// second epoch, cut over to a successor seating the owner's new key as
+/// creator beside the observer. The holder node holds the creator and the
+/// observer and applied the cutover.
+fn served_source() -> ServedSource {
+    use airc_proto::migration::{
+        MigrationCertificate, MigrationHistory, MigrationOwner, MigrationPolicy, MigrationProposal,
+        MigrationRoster, MigrationSeat, MigrationStanding, MigrationVoter, SuccessorTerms,
+    };
+    use airc_proto::{Observer, PROTOCOL_VERSION};
+
+    let f = Enrollment::new();
+    let registry = f.registry.clone();
+    let creator = f.classic(110);
+    let observer = f.classic(111);
+    let next = f.classic(112);
+    let member = f.classic(113);
+    let mut holder = device(b"holder");
+    let creator_key = holder
+        .add_identity(
+            creator.secret.clone(),
+            creator.kem.clone(),
+            &[f.delegated(&f.owner, &creator)],
+            1,
+        )
+        .unwrap();
+    let observer_key = holder
+        .add_identity(observer.secret.clone(), observer.kem.clone(), &[], 1)
+        .unwrap();
+    let source = holder
+        .create_channel(
+            &creator_key,
+            "source",
+            &[Observer {
+                identity: observer_key.clone(),
+                kem_key: observer.keys.encapsulation.clone(),
+            }],
+            IdemKey([110; 16]),
+            1,
+        )
+        .unwrap();
+    holder
+        .send(
+            &creator_key,
+            &source,
+            Content::text("Before the recovery"),
+            None,
+            IdemKey([111; 16]),
+            2,
+        )
+        .unwrap();
+    // A second epoch, so that retention can discard the first one's content.
+    holder
+        .grant(
+            &creator_key,
+            &source,
+            airc_node::MemberAdmission {
+                subject: &member.keys.signing,
+                kem_key: &member.keys.encapsulation,
+                chain: &[],
+                role: Role::Writer,
+                history: HistoryAccess::Full,
+            },
+            IdemKey([112; 16]),
+            3,
+        )
+        .unwrap();
+    let revoke = holder
+        .revoke(
+            &creator_key,
+            &source,
+            &member.keys.signing,
+            IdemKey([113; 16]),
+            10,
+        )
+        .unwrap();
+    holder
+        .pin_owner(f.pin.clone(), std::slice::from_ref(&f.root))
+        .unwrap();
+    holder
+        .pin_owner(f.pin.clone(), &f.recovered(&next))
+        .unwrap();
+
+    let history = MigrationHistory::new(
+        source.clone(),
+        vec![head_of(&holder, &source, &revoke, &registry)],
+        &registry,
+    )
+    .unwrap();
+    let policy = MigrationPolicy::new(
+        source.clone(),
+        2,
+        0,
+        vec![
+            MigrationVoter {
+                owner: MigrationOwner::Enrolled(f.pin.clone()),
+                authority: next.keys.signing.clone(),
+            },
+            MigrationVoter {
+                owner: MigrationOwner::Legacy(observer_key.clone()),
+                authority: observer_key.clone(),
+            },
+        ],
+        &registry,
+    )
+    .unwrap();
+    let pin = holder
+        .prepare_migration_policy(&policy.id(&registry).unwrap(), &policy)
+        .unwrap()
+        .unwrap();
+    holder.restore(pin).unwrap();
+    let roster = MigrationRoster::group(
+        SuccessorTerms {
+            name: "Successor".into(),
+            nonce: [6; 16],
+            max_hops: limits::DEFAULT_MAX_HOPS,
+            sub_lifetime_ms: limits::DEFAULT_SUB_LIFETIME_MS,
+            max_subs: 0,
+        },
+        vec![
+            MigrationSeat {
+                owner: MigrationOwner::Enrolled(f.pin.clone()),
+                identity: next.keys.signing.clone(),
+                kem_key: next.keys.encapsulation.clone(),
+                standing: MigrationStanding::Creator,
+            },
+            MigrationSeat {
+                owner: MigrationOwner::Legacy(observer_key.clone()),
+                identity: observer_key.clone(),
+                kem_key: observer.keys.encapsulation.clone(),
+                standing: MigrationStanding::Observer,
+            },
+        ],
+        &registry,
+    )
+    .unwrap();
+    let proposal = MigrationProposal {
+        source: source.clone(),
+        policy: policy.id(&registry).unwrap(),
+        previous: None,
+        acl: vec![revoke],
+        history: history.commitment(&registry).unwrap(),
+        successor: roster.successor().clone(),
+        successor_version: PROTOCOL_VERSION,
+        roster: roster.commitment(&registry).unwrap(),
+    };
+    let votes = [&next.secret, &observer.secret]
+        .map(|secret| {
+            proposal
+                .endorse(&proposal.policy, &policy, secret, &registry)
+                .unwrap()
+        })
+        .to_vec();
+    let certificate = MigrationCertificate::new(proposal, votes).unwrap();
+    for record in holder
+        .apply_migration(&certificate, &history, &roster, None)
+        .unwrap()
+    {
+        holder.restore(record).unwrap();
+    }
+    ServedSource {
+        f,
+        next,
+        holder,
+        creator_key,
+        observer_key,
+        source,
+        policy,
+    }
+}
+
+/// A device whose only identity is the recovered owner's new key, with the
+/// owner's history and the source's policy pinned.
+fn new_key_device(served: &ServedSource) -> (Node, airc_crypto::PublicKey) {
+    let f = &served.f;
+    let mut device = device(b"new key device");
+    let next_key = device
+        .add_identity(served.next.secret.clone(), served.next.kem.clone(), &[], 4)
+        .unwrap();
+    device
+        .pin_owner(f.pin.clone(), std::slice::from_ref(&f.root))
+        .unwrap();
+    device
+        .pin_owner(f.pin.clone(), &f.recovered(&served.next))
+        .unwrap();
+    let pin = device
+        .prepare_migration_policy(&served.policy.id(&f.registry).unwrap(), &served.policy)
+        .unwrap()
+        .unwrap();
+    device.restore(pin).unwrap();
+    (device, next_key)
+}
+
+#[test]
+fn a_device_holding_only_a_new_key_is_served_the_source_and_checks_delivered_keys() {
+    let mut served = served_source();
+    let source = served.source.clone();
+    let (mut device, next_key) = new_key_device(&served);
+    let mut stranger = device_with(b"stranger device", served.f.classic(120));
+
+    // The device joins the source. The holder serves it the source's
+    // ciphertext inside the boundary, then the cutover evidence.
+    device.join(&source);
+    stranger.0.join(&source);
+    settle(&mut [&mut served.holder, &mut device, &mut stranger.0], 5);
+    let succession = served.holder.succession(&source).unwrap();
+    assert_eq!(device.succession(&source), Some(succession.clone()));
+    assert_eq!(
+        device.valid_ids(&source).unwrap(),
+        served.holder.valid_ids(&source).unwrap()
+    );
+    // An identity without a seat is served nothing.
+    assert_eq!(stranger.0.held(&source), 0);
+    // The device holds ciphertext and no key.
+    assert!(texts(&mut device, &next_key, &source).is_empty());
+
+    // The holder discards the first epoch's content, and keeps its keys.
+    served
+        .holder
+        .set_retention(&source, Some(10), IdemKey([114; 16]))
+        .unwrap();
+    assert!(
+        !texts(&mut served.holder, &served.observer_key, &source)
+            .contains(&"Before the recovery".to_owned())
+    );
+
+    // The new key starts the successor; the observer's node delivers the
+    // source keys, which the device checks against its own copy.
+    let successor = device
+        .activate_successor(&next_key, &source, 6)
+        .unwrap()
+        .unwrap();
+    assert_eq!(successor, succession.successor);
+    served.holder.join(&successor);
+    settle(&mut [&mut served.holder, &mut device], 7);
+    let missing = device.missing_history(&next_key, &source).unwrap();
+    assert!(!missing.is_empty());
+    let observer_key = served.observer_key.clone();
+    assert!(
+        !served
+            .holder
+            .deliver_history(&observer_key, &source, &next_key, 8)
+            .unwrap()
+            .is_empty()
+    );
+    settle(&mut [&mut served.holder, &mut device], 8);
+    assert!(
+        device
+            .missing_history(&next_key, &source)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(texts(&mut device, &next_key, &source).contains(&"Before the recovery".to_owned()));
+    // The creator's retired delegation cannot read the successor.
+    let creator_key = served.creator_key.clone();
+    assert!(texts(&mut served.holder, &creator_key, &successor).is_empty());
+}
+
+/// A device holding one identity derived from `identity`.
+fn device_with(endpoint: &[u8], identity: Identity) -> (Node, airc_crypto::PublicKey) {
+    let mut node = device(endpoint);
+    let key = node
+        .add_identity(identity.secret, identity.kem, &[], 1)
+        .unwrap();
+    (node, key)
+}
+
+#[test]
+fn a_history_archive_gives_a_new_key_the_source_keys_it_can_check() {
+    use airc_proto::migration::HistoryArchive;
+
+    let mut served = served_source();
+    let source = served.source.clone();
+    let registry = served.f.registry.clone();
+    let observer_key = served.observer_key.clone();
+    let next_kem = served.next.keys.encapsulation.clone();
+    let export = served
+        .holder
+        .history_export(&observer_key, &source, &next_kem)
+        .unwrap();
+    assert!(export.epochs >= 2 && export.envelopes > export.epochs);
+    // Each export seals under a fresh encapsulation.
+    let resealed = served
+        .holder
+        .history_export(&observer_key, &source, &next_kem)
+        .unwrap();
+    assert_ne!(resealed.archive, export.archive);
+    let stranger = served.f.classic(121);
+    assert_eq!(
+        served
+            .holder
+            .history_export(&stranger.keys.signing, &source, &next_kem)
+            .map(|_| ()),
+        Err(airc_node::Error::UnknownIdentity)
+    );
+
+    // A device whose only identity is the new key imports the archive. It
+    // holds nothing of the source and does not need the cutover.
+    let (mut device, next_key) = device_with(b"new key device", served.f.classic(112));
+    let imported = device.history_import(&export.archive).unwrap();
+    assert_eq!(imported.source, source);
+    assert_eq!(imported.identity, next_key);
+    assert_eq!(imported.stored, export.envelopes);
+    assert!(imported.installed >= 1);
+    assert!(texts(&mut device, &next_key, &source).contains(&"Before the recovery".to_owned()));
+    // A repeat changes nothing.
+    let again = device.history_import(&export.archive).unwrap();
+    assert_eq!((again.stored, again.installed), (0, 0));
+
+    // An archive for another KEM key, and a damaged one, are refused.
+    let (mut other, _) = device_with(b"other device", stranger);
+    assert_eq!(
+        other.history_import(&export.archive).map(|_| ()),
+        Err(airc_node::Error::UnknownIdentity)
+    );
+    let mut damaged = export.archive.clone();
+    let last = damaged.len() - 1;
+    damaged[last] ^= 1;
+    assert!(device.history_import(&damaged).is_err());
+
+    // Keys that open no held envelope are not installed, and missing epochs
+    // stay reported once the device holds the cutover.
+    let archive = HistoryArchive::from_bytes(&export.archive, &registry).unwrap();
+    let keys = archive.open_keys(&served.next.kem, &registry).unwrap();
+    let wrong: Vec<_> = keys
+        .iter()
+        .map(|(epoch, held)| {
+            let mut keys = held.clone();
+            keys.control.iter_mut().for_each(|byte| *byte ^= 0xff);
+            if let Some(content) = &mut keys.content {
+                content.iter_mut().for_each(|byte| *byte ^= 0xff);
+            }
+            (epoch.clone(), keys)
+        })
+        .collect();
+    let mut entropy = SeededEntropy::new(b"wrong keys");
+    let forged = HistoryArchive::seal(
+        source.clone(),
+        &next_kem,
+        &wrong,
+        archive.envelopes().to_vec(),
+        &registry,
+        &mut entropy,
+    )
+    .unwrap()
+    .to_bytes()
+    .unwrap();
+    let (mut fresh, fresh_key) = new_key_device(&served);
+    let refused = fresh.history_import(&forged).unwrap();
+    assert_eq!(refused.installed, 0);
+    assert!(texts(&mut fresh, &fresh_key, &source).is_empty());
+    let partial = HistoryArchive::seal(
+        source.clone(),
+        &next_kem,
+        &keys[1..],
+        archive.envelopes().to_vec(),
+        &registry,
+        &mut entropy,
+    )
+    .unwrap()
+    .to_bytes()
+    .unwrap();
+    fresh.history_import(&partial).unwrap();
+    settle(&mut [&mut served.holder, &mut fresh], 5);
+    assert!(fresh.succession(&source).is_some());
+    let missing = fresh.missing_history(&fresh_key, &source).unwrap();
+    assert_eq!(missing, vec![keys[0].0.clone()]);
 }

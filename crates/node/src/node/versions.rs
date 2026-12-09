@@ -1,9 +1,12 @@
-//! Recent release advertisements and version mismatches from peer endpoints.
+//! Recent release advertisements and version mismatches from peer endpoints,
+//! and certified cutovers to a successor suite this build lacks.
 
 use std::collections::BTreeMap;
 
+use airc_crypto::SuiteId;
 use airc_net::{Datagram, PeerId};
-use airc_proto::{Envelope, PeerRelease, Signed, VersionNotice, WIRE_VERSION, Wire};
+use airc_proto::migration::MigrationId;
+use airc_proto::{ChannelId, Envelope, PeerRelease, Signed, VersionNotice, WIRE_VERSION, Wire};
 
 use super::Node;
 
@@ -30,6 +33,31 @@ pub struct VersionObservation {
     seen_ms: u64,
 }
 
+/// A certified cutover, offered by a peer, whose successor channel uses a
+/// suite this build cannot use. The certificate and the boundary verified
+/// against this replica; the cutover is not applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsupportedSuccessor {
+    /// The endpoint that offered the evidence most recently.
+    pub peer: PeerId,
+    /// The source channel the cutover closes.
+    pub source: ChannelId,
+    /// The certified migration.
+    pub migration: MigrationId,
+    /// The successor channel, whose ID carries its suite.
+    pub successor: ChannelId,
+    /// How often the cutover was offered while the observation stayed active.
+    pub count: u64,
+    seen_ms: u64,
+}
+
+impl UnsupportedSuccessor {
+    /// The successor's suite, which this build's registry lacks.
+    pub fn suite(&self) -> SuiteId {
+        self.successor.suite()
+    }
+}
+
 #[derive(Default)]
 struct PeerObservations {
     sync: Option<VersionObservation>,
@@ -42,6 +70,7 @@ pub(super) struct Observations {
     peers: BTreeMap<PeerId, PeerObservations>,
     releases: BTreeMap<PeerId, (PeerRelease, u64)>,
     current_sync: BTreeMap<PeerId, u64>,
+    successors: BTreeMap<MigrationId, UnsupportedSuccessor>,
     revision: u64,
 }
 
@@ -95,7 +124,56 @@ impl Observations {
         }
     }
 
+    /// Records an authenticated cutover whose successor suite is missing.
+    pub(super) fn note_successor(
+        &mut self,
+        peer: &PeerId,
+        source: &ChannelId,
+        migration: &MigrationId,
+        successor: &ChannelId,
+        now_ms: u64,
+    ) {
+        if self.refresh_successor(peer, migration, now_ms) || self.successors.len() == MAX_PEERS {
+            return;
+        }
+        self.successors.insert(
+            migration.clone(),
+            UnsupportedSuccessor {
+                peer: peer.clone(),
+                source: source.clone(),
+                migration: migration.clone(),
+                successor: successor.clone(),
+                count: 1,
+                seen_ms: now_ms,
+            },
+        );
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Counts a repeated offer of a cutover already found unsupported.
+    /// False when the cutover is not recorded.
+    pub(super) fn refresh_successor(
+        &mut self,
+        peer: &PeerId,
+        migration: &MigrationId,
+        now_ms: u64,
+    ) -> bool {
+        let Some(observed) = self.successors.get_mut(migration) else {
+            return false;
+        };
+        observed.peer = peer.clone();
+        observed.count = observed.count.saturating_add(1);
+        observed.seen_ms = now_ms;
+        true
+    }
+
     pub(super) fn expire(&mut self, now_ms: u64) {
+        let successors = self.successors.len();
+        self.successors
+            .retain(|_, observed| now_ms.saturating_sub(observed.seen_ms) < ACTIVE_MS);
+        if self.successors.len() != successors {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.releases
             .retain(|_, (_, seen)| now_ms.saturating_sub(*seen) < ACTIVE_MS);
         self.current_sync
@@ -142,7 +220,8 @@ impl Node {
             })
     }
 
-    /// Changes when a version warning appears, changes version, or clears.
+    /// Changes when a version warning or an unsupported successor appears,
+    /// changes version, or clears.
     pub fn version_revision(&self) -> u64 {
         self.versions.revision
     }
@@ -164,6 +243,12 @@ impl Node {
             .into_iter()
             .filter_map(move |(kind, observed)| Some((peer, kind, observed?)))
         })
+    }
+
+    /// Active cutovers whose successor suite this build lacks. Each stays
+    /// for 60 seconds after a peer last offered it.
+    pub fn unsupported_successors(&self) -> impl Iterator<Item = &UnsupportedSuccessor> {
+        self.versions.successors.values()
     }
 
     fn known_for_version(&mut self, peer: &PeerId, now_ms: u64, addressed: bool) -> bool {

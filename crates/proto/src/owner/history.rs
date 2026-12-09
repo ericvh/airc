@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use airc_crypto::{PublicKey, Registry};
 
 use super::{
-    DOMAIN, OwnerChange, OwnerId, OwnerKeys, OwnerLink, OwnerRecord, OwnerRecordId, RecoveryLink,
-    RecoveryPolicy, record_id,
+    DOMAIN, OwnerChange, OwnerId, OwnerKeys, OwnerLink, OwnerRecord, OwnerRecordId, OwnerSigners,
+    RecoveryLink, RecoveryPolicy, record_id,
 };
 use crate::{Error, Result, signing_input};
 
@@ -156,6 +156,69 @@ impl VerifiedOwnerHistory {
             ));
         }
         Ok(())
+    }
+
+    /// The endorsements `change` needs to extend this path: its operational
+    /// signers and the recovery policies whose thresholds must sign. Fails
+    /// when `change` does not extend the path's tip.
+    pub fn required(&self, change: &OwnerChange) -> Result<OwnerSigners> {
+        let (keys, policies) = match change {
+            OwnerChange::Enroll { .. } => {
+                return Err(Error::Invalid("repeated owner enrollment"));
+            }
+            OwnerChange::Rotate { link, replacement } => {
+                self.check_link(link)?;
+                (
+                    vec![self.keys.signing.clone(), replacement.signing.clone()],
+                    Vec::new(),
+                )
+            }
+            OwnerChange::Recover {
+                link,
+                authority,
+                replacement,
+            } => {
+                self.check_link(link)?;
+                self.check_authority(authority)?;
+                (
+                    vec![replacement.signing.clone()],
+                    vec![self.recovery.clone()],
+                )
+            }
+            OwnerChange::SetRecovery {
+                link,
+                authority,
+                replacement,
+                recovery,
+            } => {
+                self.check_link(link)?;
+                self.check_authority(authority)?;
+                (
+                    vec![self.keys.signing.clone(), replacement.signing.clone()],
+                    vec![self.recovery.clone(), recovery.clone()],
+                )
+            }
+        };
+        Ok(OwnerSigners { keys, policies })
+    }
+
+    /// The position a transition extending this path names.
+    pub(super) fn next_link(&self) -> OwnerLink {
+        OwnerLink {
+            owner: self.owner.clone(),
+            previous: self.records.last().expect("enrollment").clone(),
+            sequence: self.records.len() as u64,
+            current: self.keys.clone(),
+        }
+    }
+
+    /// The independent position a recovery or policy change extending this
+    /// path names.
+    pub(super) fn next_authority(&self) -> RecoveryLink {
+        RecoveryLink {
+            previous: self.authority.last().expect("enrollment").clone(),
+            sequence: self.authority.len() as u64,
+        }
     }
 
     /// Stable enrollment pin this path verifies.

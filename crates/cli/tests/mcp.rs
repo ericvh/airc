@@ -217,6 +217,10 @@ fn the_server_follows_the_protocol() {
             "save",
             "later",
             "send",
+            "pending",
+            "resend",
+            "owner_show",
+            "migration_status",
             "forward",
             "attach",
             "dm",
@@ -1105,5 +1109,24 @@ fn a_bound_mcp_server_requires_an_admitted_helper_before_starting() {
             b"airc: --helper cannot be combined with --as\n"
         );
     }
+    party.stop();
+}
+
+#[test]
+fn continuity_and_migration_state_are_readable_through_mcp() {
+    let mut party = Party::new("m-continuity");
+    party.start();
+    let channel = text(&party.json(&["channel", "create", "moving"]), "channel");
+    let mut mcp = Mcp::start(&party);
+    assert_eq!(mcp.call("owner_show", json!({})), json!({ "owners": [] }));
+    let status = mcp.call("migration_status", json!({ "channel": channel }));
+    assert_eq!(status, json!({ "channel": channel }));
+    assert_eq!(
+        mcp.call("pending", json!({ "channel": channel })),
+        json!({ "items": [] })
+    );
+    let refused = mcp.fails("resend", json!({ "channel": channel, "message": "msg:00" }));
+    assert_eq!(refused, "invalid_argument");
+    assert_eq!(mcp.close(), 0);
     party.stop();
 }

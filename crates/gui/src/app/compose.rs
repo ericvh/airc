@@ -18,6 +18,11 @@ impl Chat {
             return;
         }
         let people = self.app.people();
+        // A message written in a source channel goes to its successor.
+        let routed = self
+            .app
+            .send_channel(&destination.stream.channel)
+            .map(|channel| route(&destination, channel));
         let Some(draft) = self.app.drafts.get_mut(&destination) else {
             return;
         };
@@ -36,10 +41,21 @@ impl Chat {
             }
             composer::Action::Send => {
                 draft.error = None;
+                let target = match routed {
+                    Some(Ok(target)) => target,
+                    Some(Err(refusal)) => {
+                        draft.error = Some(refusal.to_owned());
+                        return;
+                    }
+                    None => {
+                        draft.error = Some("This channel takes no new messages.".to_owned());
+                        return;
+                    }
+                };
                 let query = if let Some(staged) = &mut draft.image {
                     staged.retry.key(draft.text.clone()).map(|idem| {
                         Query::Upload(attachment::Upload {
-                            destination: destination.clone(),
+                            destination: target.clone(),
                             image: staged.image.clone(),
                             text: draft.text.clone(),
                             idem,
@@ -49,11 +65,11 @@ impl Chat {
                     draft
                         .retry
                         .prepare(Request::MessageSend {
-                            channel: destination.stream.channel.clone(),
-                            sub: destination.stream.sub.clone(),
+                            channel: target.stream.channel.clone(),
+                            sub: target.stream.sub.clone(),
                             text: draft.text.clone(),
                             mentions: crate::mention::mentioned(&draft.text, &people),
-                            reply_to: destination.reply_to.clone(),
+                            reply_to: target.reply_to,
                             idem: None,
                         })
                         .map(Query::Write)
@@ -104,5 +120,71 @@ impl Chat {
             draft.error = (!queued).then(|| "Could not load the image.".to_owned());
             draft.focus = true;
         }
+    }
+}
+
+/// The destination a message written for `destination` is sent to when it
+/// goes to `channel`. Sub-channels and threads of a source channel do not
+/// continue in its successor, so a message for one of them is refused.
+fn route(destination: &Destination, channel: String) -> Result<Destination, &'static str> {
+    if channel == destination.stream.channel {
+        return Ok(destination.clone());
+    }
+    if destination.stream.sub.is_some() {
+        return Err("Sub-channels do not continue after the certified boundary.");
+    }
+    if destination.reply_to.is_some() {
+        return Err("Threads do not continue after the certified boundary.");
+    }
+    Ok(Destination {
+        stream: crate::daemon::Stream::main(channel),
+        reply_to: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::Stream;
+
+    fn destination(sub: Option<&str>, reply_to: Option<&str>) -> Destination {
+        Destination {
+            stream: Stream {
+                channel: "ch:source".to_owned(),
+                sub: sub.map(str::to_owned),
+            },
+            reply_to: reply_to.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_message_for_a_source_goes_to_the_main_stream_of_its_successor() {
+        let routed = route(&destination(None, None), "ch:successor".to_owned()).unwrap();
+        assert_eq!(routed.stream, Stream::main("ch:successor".to_owned()));
+        assert_eq!(routed.reply_to, None);
+    }
+
+    #[test]
+    fn a_message_for_the_same_channel_keeps_its_sub_channel_and_thread() {
+        let original = destination(Some("msg:sub"), Some("msg:root"));
+        assert_eq!(route(&original, "ch:source".to_owned()), Ok(original));
+    }
+
+    #[test]
+    fn sub_channels_and_threads_of_a_source_do_not_continue() {
+        assert!(
+            route(
+                &destination(Some("msg:sub"), None),
+                "ch:successor".to_owned()
+            )
+            .is_err()
+        );
+        assert!(
+            route(
+                &destination(None, Some("msg:root")),
+                "ch:successor".to_owned()
+            )
+            .is_err()
+        );
     }
 }

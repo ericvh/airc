@@ -43,10 +43,10 @@ The format follows [Michael Nygard's ADR template](https://github.com/architectu
 | [0025](0025-history-navigation-and-cursors.md) | Navigate history by date without acknowledging it | Accepted |
 | [0026](0026-local-message-actions-and-forwards.md) | Keep personal message actions local and forward by reference | Accepted |
 | [0027](0027-shared-channel-profiles.md) | Derive member profiles from shared channel data | Accepted |
-| [0028](0028-owner-key-recovery.md) | Recover owners independently and certify successor channels | Proposed |
-| [0029](0029-helper-process-isolation.md) | Bind a shell-enabled helper to a scoped daemon connection | Proposed |
+| [0028](0028-owner-key-recovery.md) | Recover owners independently and certify successor channels | Accepted |
+| [0029](0029-helper-process-isolation.md) | Bind a shell-enabled helper to a bound daemon connection | Accepted |
 | [0030](0030-in-place-role-demotion.md) | Demote channel members in place and preserve helper admissions | Accepted |
-| [0031](0031-hybrid-post-quantum-cryptography.md) | Adopt hybrid post-quantum cryptography | Proposed |
+| [0031](0031-hybrid-post-quantum-cryptography.md) | Adopt hybrid post-quantum cryptography | Accepted |
 | [0034](0034-desktop-notifications.md) | Raise desktop notifications from Activity and keep mutes in the client | Accepted |
 | [0032](0032-daemon-follows-installed-program.md) | Restart a service daemon when its program file is replaced | Proposed |
 | [0033](0033-update-check-and-package-managers.md) | Report new releases and leave installation to package managers | Proposed |

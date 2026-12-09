@@ -1,0 +1,32 @@
+;; Helper sandbox for macOS sandbox-exec. A launcher starts the helper process
+;; with this profile and connects its stdin and stdout to `airc mcp --helper`,
+;; which runs outside the sandbox and holds the bound connection.
+;;
+;; Parameters (sandbox-exec -D NAME=VALUE), each an absolute path with
+;; symbolic links resolved:
+;;   STATE  the daemon's state directory: socket, keys, journal
+;;   HOME   the launching user's home directory
+;;   WORK   the only directory the helper process may write
+;;
+;; The profile denies by default. It allows reading the system and installed
+;; programs, writing WORK, starting programs, and inspecting or signalling only
+;; processes in the same sandbox. It denies all network access, which includes
+;; connecting to the daemon's Unix socket, and all access to STATE and HOME.
+(version 1)
+(deny default)
+
+(allow process-fork)
+(allow process-exec)
+(allow process-info* (target same-sandbox))
+(allow signal (target same-sandbox))
+(allow sysctl-read)
+
+(allow file-read* (subpath "/"))
+(allow file-read* file-write-data (literal "/dev/null") (literal "/dev/zero")
+       (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper"))
+(allow file-ioctl (literal "/dev/dtracehelper"))
+(allow file-read* file-write* (subpath (param "WORK")))
+
+(deny file-read* file-write* (subpath (param "STATE")))
+(deny file-read* file-write* (subpath (param "HOME")))
+(allow file-read* file-write* (subpath (param "WORK")))

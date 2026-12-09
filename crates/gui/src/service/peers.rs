@@ -168,6 +168,8 @@ impl DaemonPane {
                     addr: None,
                     connected: false,
                     key_exchange: None,
+                    peer_auth: None,
+                    peer_auth_key: None,
                     release: None,
                     observed_sync: (notice.layer == api::VersionLayer::Sync)
                         .then_some(notice.version),
@@ -546,6 +548,8 @@ mod tests {
             addr: None,
             connected: state == api::PeerState::Connected,
             key_exchange: None,
+            peer_auth: None,
+            peer_auth_key: None,
             release: None,
             observed_sync: None,
             version_notices: Vec::new(),

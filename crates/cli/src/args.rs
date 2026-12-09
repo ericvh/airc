@@ -9,10 +9,11 @@ mod channels;
 mod conversation;
 mod coordination;
 mod identity;
+mod recovery;
 mod runtime;
 
 pub(crate) use activity::{ActivityArgs, ActivityCommand};
-pub(crate) use channels::{ChannelCommand, SubchannelCommand};
+pub(crate) use channels::{ChannelCommand, HistoryCommand, SubchannelCommand};
 use channels::{InviteRoleArg, RoleArg};
 pub(crate) use conversation::{
     AttachArgs, Batch, DownloadArgs, MessageCommand, TaskCommand, TaskStateArg,
@@ -25,8 +26,10 @@ pub(crate) use identity::{
     CardArgs, CardCommand, IdentityCommand, KindArg, ParticipantCommand, ProfileCommand,
     StatusArgs, StatusCommand, SubCommand, SuiteArg,
 };
+pub(crate) use recovery::{MigrationCommand, OwnerCommand};
 pub(crate) use runtime::{
-    DaemonCommand, DaemonRunArgs, MailboxCommand, PeerCommand, RunArgs, ServiceCommand,
+    DaemonCommand, DaemonRunArgs, MailboxCommand, PeerAuthCommand, PeerCommand, RunArgs,
+    ServiceCommand,
 };
 
 pub(crate) const AFTER_HELP: &str = "\
@@ -165,6 +168,12 @@ pub(crate) enum Command {
     /// Show, delegate, and protect this identity.
     #[command(subcommand)]
     Identity(IdentityCommand),
+    /// Enroll an owner, and rotate, recover, or show owner key histories.
+    #[command(subcommand)]
+    Owner(OwnerCommand),
+    /// Move a channel to a successor channel that its owners certify.
+    #[command(subcommand)]
+    Migration(MigrationCommand),
     /// Control the peers that the daemon syncs with.
     #[command(subcommand)]
     Peer(PeerCommand),

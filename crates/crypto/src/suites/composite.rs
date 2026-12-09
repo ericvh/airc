@@ -71,7 +71,9 @@ impl Secret {
             .p384
             .try_sign(&message)
             .map_err(|_| Error::InvalidSignature)?;
-        let p384 = p384.to_der();
+        // Low S gives each signature one encoding from this signer.
+        // Verification accepts either S, as RFC 10073 does.
+        let p384 = p384.normalize_s().to_der();
         let mut bytes = Vec::with_capacity(ML_DSA_SIGNATURE_BYTES + p384.as_bytes().len());
         bytes.extend_from_slice(mldsa.encode().as_slice());
         bytes.extend_from_slice(p384.as_bytes());

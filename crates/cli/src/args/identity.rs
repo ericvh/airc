@@ -15,6 +15,9 @@ pub(crate) enum SuiteArg {
     /// Suite 0x0002: ML-DSA-65 and ML-KEM-768.
     #[value(alias = "0x0002", alias = "0002")]
     PostQuantum,
+    /// Suite 0x0003: composite ML-DSA-65 and ECDSA P-384, and X-Wing.
+    #[value(alias = "0x0003", alias = "0003")]
+    Hybrid,
 }
 
 #[derive(Subcommand)]
