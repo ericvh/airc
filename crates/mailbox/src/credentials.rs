@@ -8,6 +8,7 @@ use std::path::Path;
 
 use airc_crypto::suites::Hybrid;
 use airc_crypto::{Entropy, OsEntropy, PublicKey, SecretKey, Suite};
+use zeroize::Zeroizing;
 
 use crate::Error;
 
@@ -22,8 +23,8 @@ pub(crate) const ENDPOINT_KEY: &str = "endpoint.key";
 pub(crate) const PEER_AUTH_KEY: &str = "peer-auth.key";
 
 /// The bytes of a key file: its version, then `key`.
-fn file(version: u8, key: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(key.len() + 1);
+fn file(version: u8, key: &[u8]) -> Zeroizing<Vec<u8>> {
+    let mut bytes = Zeroizing::new(Vec::with_capacity(key.len() + 1));
     bytes.push(version);
     bytes.extend_from_slice(key);
     bytes
@@ -31,10 +32,10 @@ fn file(version: u8, key: &[u8]) -> Vec<u8> {
 
 /// The key held in `path` after its version byte, or `None` if there is no
 /// file. A file of another version is refused with `invalid`.
-fn read(path: &Path, version: u8, invalid: Error) -> Result<Option<Vec<u8>>, Error> {
-    match fs::read(path) {
+fn read(path: &Path, version: u8, invalid: Error) -> Result<Option<Zeroizing<Vec<u8>>>, Error> {
+    match fs::read(path).map(Zeroizing::new) {
         Ok(bytes) => match bytes.split_first() {
-            Some((found, key)) if *found == version => Ok(Some(key.to_vec())),
+            Some((found, key)) if *found == version => Ok(Some(Zeroizing::new(key.to_vec()))),
             _ => Err(invalid),
         },
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -45,15 +46,17 @@ fn read(path: &Path, version: u8, invalid: Error) -> Result<Option<Vec<u8>>, Err
 /// Reads the endpoint key at `path`, or writes a fresh one if `create`.
 pub(crate) fn endpoint_key(path: &Path, create: bool) -> Result<Option<[u8; 32]>, Error> {
     if let Some(key) = read(path, ENDPOINT_KEY_VERSION, Error::EndpointKey)? {
-        return key.try_into().map(Some).map_err(|_| Error::EndpointKey);
+        return <[u8; 32]>::try_from(key.as_slice())
+            .map(Some)
+            .map_err(|_| Error::EndpointKey);
     }
     if !create {
         return Ok(None);
     }
-    let mut key = [0; 32];
-    OsEntropy.fill(&mut key)?;
-    airc_state::replace(path, &file(ENDPOINT_KEY_VERSION, &key))?;
-    Ok(Some(key))
+    let mut key = Zeroizing::new([0; 32]);
+    OsEntropy.fill(&mut *key)?;
+    airc_state::replace(path, &file(ENDPOINT_KEY_VERSION, &*key))?;
+    Ok(Some(*key))
 }
 
 /// Reads the peer authentication key at `path`, a signing key of suite
@@ -64,8 +67,9 @@ pub(crate) fn peer_auth_key(
     path: &Path,
     create: bool,
 ) -> Result<Option<(SecretKey, PublicKey)>, Error> {
-    if let Some(bytes) = read(path, PEER_AUTH_KEY_VERSION, Error::PeerAuthKey)? {
-        let secret = SecretKey::new(Hybrid::ID, bytes);
+    if let Some(mut bytes) = read(path, PEER_AUTH_KEY_VERSION, Error::PeerAuthKey)? {
+        // The key moves into the `SecretKey`, which clears it when dropped.
+        let secret = SecretKey::new(Hybrid::ID, std::mem::take(&mut *bytes));
         let public = Hybrid.sig_public(&secret).map_err(|_| Error::PeerAuthKey)?;
         return Ok(Some((secret, public)));
     }

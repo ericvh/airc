@@ -20,7 +20,8 @@ application identity or KEM key.
    directory. Keep using the configured peer addresses to find members. Restored channels absent from the run command are dormant.
    `airc --state-dir DIR mailbox status` shows the endpoint, the peer
    authentication key, whether the mailbox runs, and its storage, also
-   while it runs.
+   while it runs. Unless a mailbox runs there, it creates the state
+   directory and the keys it lacks.
 4. `airc mailbox remove CHANNEL MAILBOX_ADDR` ends authorization. A concurrent
    removal wins over an authorization that did not acknowledge it. A returning
    mailbox can receive ACL updates that it missed while offline.
@@ -35,9 +36,10 @@ A mailbox proves its peer authentication key in every connection, as a
 daemon does. Members that run with `--require-peer-auth` exchange entries
 with it once they pin that key:
 
-1. Run `airc --state-dir DIR mailbox status`. A directory without keys gets
-   them, as the first `mailbox run` would create them, so the key can be
-   pinned before the mailbox first runs. `mailbox run` also prints the
+1. Run `airc --state-dir DIR mailbox status`. It writes when the directory
+   lacks them: it creates the directory and the keys, as the first
+   `mailbox run` would, so the key can be pinned before the mailbox first
+   runs. `mailbox run` also prints the
    endpoint and the key when ready (`endpoint` and `peer_auth_key` with
    `--json`).
 2. Hand the endpoint and the key to each member through a route the member
@@ -58,8 +60,11 @@ refuse it. [ADR 0007](adr/0007-keyless-mailbox.md#amendments) ·
 A mailbox stops storing new entries when its journal, with the write-ahead
 log, holds `--max-storage BYTES`, 4 GiB by default. At the ceiling:
 
-- Datagrams of envelopes are refused for every group the mailbox serves.
-  Peers keep those entries and offer them again in later sync rounds.
+- Envelopes are refused for every group the mailbox serves, except ACL
+  operations and retractions, which the mailbox recognizes from fields it
+  sees without keys: an ACL operation can change what it serves, a
+  retraction can shrink the journal. Peers keep the refused entries and
+  offer them again in later sync rounds.
 - Entries already held are still served to members, through sync rounds
   and fetches, so members of every group still receive what the mailbox
   holds. Fork proofs are kept.
@@ -70,8 +75,10 @@ log, holds `--max-storage BYTES`, 4 GiB by default. At the ceiling:
 
 The mailbox stores again once the journal holds less than nine tenths of
 the ceiling, or after a restart with a higher `--max-storage`, and logs a
-second warning when it resumes. Retracted bodies leave the journal at the
-next checkpoint and compaction; nothing else shrinks it. One ceiling covers
+second warning when it resumes. Only retractions shrink the journal:
+their bodies leave it at the next checkpoint and compaction. Retractions
+seldom free a tenth of the ceiling, so in practice resuming is the
+operator's step: restart the mailbox with a higher `--max-storage`. One ceiling covers
 all groups of a mailbox: one group's writers can stall new entries of the
 others. Run one mailbox per group, each with its own state directory, to
 keep groups apart. The ceiling does not measure the volume's free space:
@@ -84,7 +91,7 @@ which stops the mailbox; start it again once space is freed.
 | File | Content |
 |---|---|
 | `endpoint.key` | Format version 1: one version byte and the 32-byte endpoint secret, in clear. Mode 0600 |
-| `peer-auth.key` | Format version 1: one version byte and the peer authentication secret key of suite `0x0003`, in clear. Created by the first start or `mailbox status` of this build; a directory of an earlier build keeps its endpoint key. Mode 0600 |
+| `peer-auth.key` | Format version 1: one version byte and the peer authentication secret key of suite `0x0003`, in clear. Created by the first start of this build, or by `mailbox status` while no mailbox runs; a directory of an earlier build keeps its endpoint key. Mode 0600 |
 | `mailbox-status.json` | Format version 1: the storage ceiling the mailbox runs with and since when it refuses new entries. Replaced atomically by the running mailbox at start and at each change. Mode 0600 |
 | `journal.db` | The journal, as the daemon's, with its write-ahead log |
 | `mailbox.lock` | Held while a mailbox runs, and briefly by `mailbox status` |

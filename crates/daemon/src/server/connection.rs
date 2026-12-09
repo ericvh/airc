@@ -25,6 +25,11 @@ pub(super) const RESERVED_CONNECTIONS: usize = 4;
 const RESERVED_REQUESTS: usize = 8;
 /// How long a reserved connection waits for each request line.
 const RESERVED_IDLE: Duration = Duration::from_secs(2);
+/// How long a connection of the budget waits for its first request line.
+/// A connection that sends none gives its place back.
+pub(super) const FIRST_REQUEST_WAIT: Duration = Duration::from_secs(5);
+/// Bound connections one helper holds at once, out of the budget.
+pub(super) const MAX_BOUND_PER_HELPER: usize = 4;
 
 /// Whether the daemon accepts local connections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +108,26 @@ struct Bound {
     actor: Arc<Shared>,
     expires: watch::Receiver<u64>,
     sub: Value,
+    _place: BoundPlace,
+}
+
+/// One of a helper's [`MAX_BOUND_PER_HELPER`] bound connections, held
+/// until dropped.
+struct BoundPlace {
+    inner: Arc<super::Inner>,
+    helper: airc_crypto::PublicKey,
+}
+
+impl Drop for BoundPlace {
+    fn drop(&mut self) {
+        let mut bound = self.inner.bound.lock().expect("bound connections");
+        if let Some(count) = bound.get_mut(&self.helper) {
+            *count -= 1;
+            if *count == 0 {
+                bound.remove(&self.helper);
+            }
+        }
+    }
 }
 
 impl Connection {
@@ -243,17 +268,41 @@ impl Shared {
         let expires = actor.active_helper(&mut core)?.admission.subscribe();
         let sub = result(actor.sub_out(&mut core, &actor.me).expect("active helper"))?;
         drop(core);
+        let mut bound = self.bound.lock().expect("bound connections");
+        let count = bound.entry(actor.me.clone()).or_default();
+        if *count >= MAX_BOUND_PER_HELPER {
+            return Err(api::Error {
+                code: "connection_limit".to_owned(),
+                message: format!(
+                    "the helper holds its limit of {MAX_BOUND_PER_HELPER} bound connections"
+                ),
+                retryable: true,
+            });
+        }
+        *count += 1;
+        drop(bound);
+        let place = BoundPlace {
+            inner: Arc::clone(&self.inner),
+            helper: actor.me.clone(),
+        };
         Ok(Bound {
             actor,
             expires,
             sub,
+            _place: place,
         })
     }
 
     async fn dispatch(self: &Arc<Self>, mut request: Request) -> Result<Answer, api::Error> {
         let local = super::requests::classify(&mut request).changes_local_state;
         let reminder_changed = matches!(request, Request::MessageSave { .. });
+        // Until it returns, a request that does not wait for an entry goes
+        // before the next datagram; writing its answer does not.
+        let waits =
+            request.waits() || matches!(request, Request::Changes { wait_ms, .. } if wait_ms > 0);
+        let dispatching = (!waits).then(|| self.precedence.dispatching());
         let outcome = self.handle(request).await;
+        drop(dispatching);
         if local && outcome.is_ok() {
             self.touch();
             if reminder_changed {
@@ -400,7 +449,20 @@ impl Shared {
 
     async fn serve(self: Arc<Self>, stream: local::Stream) {
         let mut connection = Connection::new(stream);
-        while let Some(call) = connection.read().await {
+        let mut first = true;
+        loop {
+            // A connection that sends no request gives its place back.
+            let call = if std::mem::take(&mut first) {
+                match tokio::time::timeout(FIRST_REQUEST_WAIT, connection.read()).await {
+                    Ok(call) => call,
+                    Err(_) => return,
+                }
+            } else {
+                connection.read().await
+            };
+            let Some(call) = call else {
+                return;
+            };
             // Read after a restart began: the connection ends unanswered.
             let Some(admitted) = self.admitted() else {
                 return;
@@ -423,6 +485,7 @@ impl Shared {
                         actor,
                         expires,
                         sub,
+                        _place,
                     }) => {
                         // A bound connection is not a request in progress.
                         drop(admitted);

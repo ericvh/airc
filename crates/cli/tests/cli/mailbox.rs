@@ -309,6 +309,21 @@ fn a_mailbox_at_its_storage_ceiling_serves_held_entries_and_resumes_with_a_highe
     let refused = text(&alice.json(&["message", "send", &first, "refused"]), "id");
     std::thread::sleep(std::time::Duration::from_secs(5));
     assert!(!mailbox.holds_now(&address, &first, &refused));
+    // Control entries are still stored: a retraction, which can shrink
+    // the journal, and an ACL operation, which can change the scope.
+    let retraction = text(
+        &alice.json(&["message", "retract", &first, &busy, "--reason", "spam"]),
+        "id",
+    );
+    mailbox.holds(&address, &first, &retraction);
+    let carol = Party::new("ceiling-carol");
+    let carol_contact = text(&carol.json(&["identity", "show"]), "contact");
+    let grant = text(
+        &alice.json(&["channel", "grant", &second, &carol_contact]),
+        "id",
+    );
+    mailbox.holds(&address, &second, &grant);
+    assert!(!mailbox.holds_now(&address, &first, &refused));
     alice.stop();
 
     // The other group's held entry still reaches a member who was never

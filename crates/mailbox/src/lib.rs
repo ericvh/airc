@@ -7,10 +7,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use airc_crypto::{OsEntropy, PublicKey, Registry};
+use airc_net::Datagram;
 use airc_net::iroh::Transport;
 use airc_net::{Config, PeerAddr, PeerId, Relays};
 use airc_node::Node;
-use airc_proto::{ChannelId, TransportKind, Wire};
+use airc_proto::{Body, ChannelId, Envelope, Signed, TransportKind, Wire};
 use airc_runtime::Journal;
 use airc_runtime::driver::{self, Outbox, now_ms as now};
 use airc_state::{self as state, Paths};
@@ -131,8 +132,9 @@ fn claim_directory(paths: &Paths) -> Result<File, Error> {
 
 /// Reports the mailbox of the state directory: its endpoint and peer
 /// authentication key, which members pin, whether it runs, and its
-/// storage. A directory without keys gets them, as the first `run` would
-/// create them, so the key can be pinned before the mailbox first runs.
+/// storage. Unless a mailbox runs there, it creates the state directory and
+/// the keys it lacks, as the first `run` would, so the key can be pinned
+/// before the mailbox first runs.
 pub fn status(paths: &Paths) -> Result<Status, Error> {
     let lock = try_claim(paths)?;
     let running = lock.is_none();
@@ -158,21 +160,48 @@ pub fn status(paths: &Paths) -> Result<Status, Error> {
     })
 }
 
-/// Whether `bytes` is a datagram of envelopes to store, which a mailbox
-/// at its storage ceiling refuses.
-fn offers_entries(bytes: &[u8]) -> bool {
-    matches!(Wire::from_bytes(bytes), Ok(Wire::Envelopes(_)))
+/// Whether a mailbox at its storage ceiling stores `signed`: an ACL
+/// operation, which can change what the mailbox serves, or a retraction,
+/// which can shrink the journal. Both are read from fields a keyless peer
+/// sees; the node still checks them as always.
+fn control_entry(signed: &Signed<Envelope>, registry: &Registry) -> bool {
+    signed.peek(registry).is_ok_and(|peeked| {
+        let body = &peeked.value().body;
+        matches!(body, Body::Acl(_)) || body.retracts().is_some()
+    })
+}
+
+/// What a mailbox at its storage ceiling hands to the node of `datagram`:
+/// all of it unless it carries envelopes, else only its control entries,
+/// or nothing.
+fn admitted_while_stalled(datagram: Datagram, registry: &Registry) -> Option<Datagram> {
+    let Ok(Wire::Envelopes(items)) = Wire::from_bytes(&datagram.bytes) else {
+        return Some(datagram);
+    };
+    let count = items.len();
+    let kept: Vec<_> = items
+        .into_iter()
+        .filter(|signed| control_entry(signed, registry))
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
+    if kept.len() == count {
+        return Some(datagram);
+    }
+    let bytes = Wire::Envelopes(kept).to_bytes_as(datagram.bytes[0]).ok()?;
+    Some(Datagram { bytes, ..datagram })
 }
 
 /// Runs until SIGINT or SIGTERM. Calls `ready` with the mailbox's address
 /// and peer authentication key after loading its journal and binding the
 /// endpoint.
 ///
-/// At the storage ceiling the mailbox refuses datagrams of new entries,
-/// keeps serving the entries it holds, and syncs less often; peers keep
-/// the refused entries and offer them again. It stores again once the
-/// journal holds less than nine tenths of the ceiling, or after a restart
-/// with a higher one.
+/// At the storage ceiling the mailbox stores only ACL operations and
+/// retractions, keeps serving the entries it holds, and syncs less often;
+/// peers keep the refused entries and offer them again. It stores again
+/// once the journal holds less than nine tenths of the ceiling, or after a
+/// restart with a higher one.
 pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Error> {
     if options.channels.is_empty() || options.channels.iter().any(ChannelId::is_direct) {
         return Err(Error::Options("mailbox needs at least one group channel"));
@@ -225,6 +254,7 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
         peer_auth_key,
     });
 
+    let registry = Registry::default();
     let dial: BTreeSet<_> = options.peers.into_iter().map(|addr| addr.peer).collect();
     let mut ticks = tokio::time::interval(Duration::from_secs(2));
     let mut tick = 0u32;
@@ -261,12 +291,18 @@ pub async fn run(options: Options, ready: impl FnOnce(Ready)) -> Result<(), Erro
             datagram = transport.recv() => {
                 let Some(datagram) = datagram else { break; };
                 let started = Instant::now();
-                if !(ceiling.stalled() && offers_entries(&datagram.bytes)) {
+                let from = datagram.from.clone();
+                let admitted = if ceiling.stalled() {
+                    admitted_while_stalled(datagram, &registry)
+                } else {
+                    Some(datagram)
+                };
+                if let Some(datagram) = admitted {
                     node.handle_with_address_check(&datagram, now(), || {
                         transport.has_address(&datagram.from)
                     });
                 }
-                transport.charge(&datagram.from, started.elapsed());
+                transport.charge(&from, started.elapsed());
             }
             () = outbox.finished(), if outbox.is_waiting() => {}
             _ = &mut shutdown => break,

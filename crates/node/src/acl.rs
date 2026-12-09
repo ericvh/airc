@@ -410,6 +410,13 @@ fn permanent(state: &Resolution, identity: &PublicKey) -> bool {
 /// resolves its membership again.
 const MEMO_CAPACITY: usize = 64;
 
+#[cfg(test)]
+thread_local! {
+    /// Resolutions [`AclGraph::extend_tail`] gave on this thread, so that a
+    /// test can tell that the extension was taken.
+    pub(crate) static EXTENSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The ACL operations of a channel and the memberships they resolve to.
 ///
 /// The ancestry is not saved. Since checkpoint version 9 its field encodes
@@ -624,6 +631,8 @@ impl AclGraph {
         }
         let mut pass = self.tail.take()?.pass;
         self.place_one(&mut pass, head, false).ok()?;
+        #[cfg(test)]
+        EXTENSIONS.with(|count| count.set(count.get() + 1));
         let resolution = Arc::new(pass.state.clone());
         self.tail = Some(Tail {
             heads: heads.to_vec(),

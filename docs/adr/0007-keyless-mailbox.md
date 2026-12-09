@@ -32,8 +32,9 @@ Decided on 2026-12-09, by the triage of the
    byte and the secret key, in clear, mode 0600, as `endpoint.key` holds
    the endpoint key. The first start of this build in a directory of an
    earlier one creates the file; the endpoint key and stored history stay.
-   `airc mailbox status` prints the endpoint and the key, and creates both
-   in a directory that has none, so members can pin the key with
+   `airc mailbox status` prints the endpoint and the key and, unless a
+   mailbox runs, creates the directory and both keys where they are
+   missing, so members can pin the key with
    `airc peer pin` before the mailbox first runs. `mailbox run` prints them
    when ready. Members in `--require-peer-auth` mode then exchange entries
    with the mailbox: as dialer the mailbox proves its key first, and as
@@ -46,17 +47,21 @@ Decided on 2026-12-09, by the triage of the
    while the mailbox is stopped; members then pin the new key.
 2. **Storage ceiling.** A mailbox stops storing new entries when its
    journal, with the write-ahead log, holds `--max-storage` bytes, 4 GiB by
-   default. At the ceiling it refuses datagrams of envelopes for every
-   group it serves, keeps answering sync rounds and fetches with the
-   entries it holds, keeps fork proofs, and starts its own sync rounds
-   every 30 s instead of every 2 s, since peers answer them with entries it
-   does not store. Peers keep the refused entries and offer them again.
+   default. At the ceiling it refuses envelopes for every group it serves
+   except ACL operations and retractions, which it recognizes from fields
+   a keyless peer sees: they can change its scope or shrink its journal.
+   It keeps answering sync rounds and fetches with the entries it holds,
+   keeps fork proofs, and starts its own sync rounds every 30 s instead of
+   every 2 s, since peers answer them with entries it does not store.
+   Peers keep the refused entries and offer them again.
    The mailbox logs a warning at `warn` level, and `mailbox-status.json`,
    format version 1, records the ceiling and since when new entries are
    refused; `airc mailbox status` reports both with the journal's current
    size. It stores again once the journal holds less than nine tenths of
-   the ceiling, after retractions are compacted away, or after a restart
-   with a higher ceiling. The ceiling is shared by the groups a mailbox
+   the ceiling, or after a restart with a higher ceiling. Retractions are
+   the only input that shrinks the journal and seldom free a tenth of it,
+   so resuming is in practice the operator's restart with a higher
+   ceiling (revised 2026-12-09 after review). The ceiling is shared by the groups a mailbox
    serves: one group's writers can stall new entries of the others, whose
    held entries are still delivered. An operator who needs groups isolated
    runs one mailbox per group, each with its own state directory. A disk
@@ -87,9 +92,10 @@ mailbox restart with the same key, and checks that both report the mailbox
 as `authenticated`.
 `a_mailbox_at_its_storage_ceiling_serves_held_entries_and_resumes_with_a_higher_one`
 restarts a mailbox of two groups with a ceiling of its journal's size:
-it reports the stall, refuses a new entry of each group, still delivers the
-second group's held entry to a member never online with the writer, logs
-the warning, and stores both refused entries after a restart with the
+it reports the stall, refuses a new entry of each group, stores a
+retraction and a grant written meanwhile, still delivers the second
+group's held entry to a member never online with the writer, logs the
+warning, and stores both refused entries after a restart with the
 default ceiling. Unit tests cover the key files, versions included, and the
 stall and resume thresholds. Filling a real volume is not tested.
 [Mailbox reference](../mailbox.md) · [Mailbox process tests](../../crates/cli/tests/cli/mailbox.rs)

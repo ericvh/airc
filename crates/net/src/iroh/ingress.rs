@@ -14,7 +14,7 @@
 //! is used up waits until it refills, and every datagram waits for the
 //! node-wide byte allowance.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -99,9 +99,11 @@ impl Allowance {
         Some(self.refilled.max(now) + duration(wait))
     }
 
+    /// Spends `units`. The debt goes no lower than one burst, so one costly
+    /// charge holds the allowance back for at most two bursts' time.
     fn take(&mut self, units: u128) {
         let units = i128::try_from(units).unwrap_or(i128::MAX);
-        self.units = self.units.saturating_sub(units);
+        self.units = self.units.saturating_sub(units).max(-self.burst);
     }
 }
 
@@ -109,11 +111,25 @@ fn duration(nanos: u128) -> Duration {
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
 }
 
+/// Endpoints without a connection whose unpaid work debt is kept, at most.
+/// A debt is paid within two work bursts, so a sweep frees places.
+const MAX_DEBTS: usize = 4096;
+
+/// Where a flow with datagrams waits.
+#[derive(Clone, Copy, Debug)]
+enum Place {
+    /// Among the flows its class may serve, by its start tag.
+    Eligible(usize, u128),
+    /// For its work allowance, until then.
+    Waiting(Instant),
+}
+
 struct Flow {
     queue: VecDeque<Datagram>,
     /// Connections with the endpoint whose reads feed this flow.
     connections: usize,
-    /// How many of them are with an endpoint the application named.
+    /// How many of them are with an endpoint the application named. A
+    /// connection's class is fixed when it opens.
     named: usize,
     /// Start tag: the cost served to the flow, as the virtual time of its
     /// class when it last began to wait.
@@ -122,6 +138,8 @@ struct Flow {
     work: Allowance,
     /// Woken when a datagram of the flow is taken.
     space: Arc<Notify>,
+    /// Where the flow waits while it has datagrams.
+    place: Option<Place>,
 }
 
 impl Flow {
@@ -132,7 +150,15 @@ impl Flow {
 
 struct State {
     limits: Limits,
+    /// Flows of endpoints with a connection or a waiting datagram.
     flows: HashMap<PeerId, Flow>,
+    /// Flows with datagrams and work allowance, by class and start tag.
+    eligible: [BTreeSet<(u128, PeerId)>; 2],
+    /// Flows with datagrams that wait for work allowance, by when.
+    waiting: BTreeSet<(Instant, PeerId)>,
+    /// Work debt of endpoints whose flow ended, until paid. A new
+    /// connection of the endpoint takes it back.
+    debts: HashMap<PeerId, Allowance>,
     /// Cost served to each class: endpoints not named, then named.
     served: [u128; 2],
     /// Virtual time of each class: the start tag of its flow served last.
@@ -159,69 +185,211 @@ impl State {
         (bytes as u128) * NANOS_PER_SECOND / rate
     }
 
+    fn work_allowance(&self, now: Instant) -> Allowance {
+        Allowance::new(
+            self.limits.work_per_second.as_nanos(),
+            self.limits.work_burst.as_nanos(),
+            now,
+        )
+    }
+
+    /// Takes `peer`'s flow out of the eligible and waiting sets.
+    fn unschedule(&mut self, peer: &PeerId) {
+        let Some(place) = self.flows.get_mut(peer).and_then(|flow| flow.place.take()) else {
+            return;
+        };
+        match place {
+            Place::Eligible(class, tag) => self.eligible[class].remove(&(tag, peer.clone())),
+            Place::Waiting(at) => self.waiting.remove(&(at, peer.clone())),
+        };
+    }
+
+    /// Puts `peer`'s flow where it waits now: eligible if it has datagrams
+    /// and work allowance, waiting if it has datagrams only.
+    fn schedule(&mut self, peer: &PeerId, now: Instant) {
+        self.unschedule(peer);
+        let Some(flow) = self.flows.get_mut(peer) else {
+            return;
+        };
+        if flow.queue.is_empty() {
+            return;
+        }
+        flow.work.refill(now);
+        match flow.work.above(0, now) {
+            None => {
+                let class = flow.class();
+                flow.place = Some(Place::Eligible(class, flow.tag));
+                self.eligible[class].insert((flow.tag, peer.clone()));
+            }
+            Some(at) => {
+                flow.place = Some(Place::Waiting(at));
+                self.waiting.insert((at, peer.clone()));
+            }
+        }
+    }
+
+    /// Forgets `peer`'s flow once it has no connection and no datagram,
+    /// keeping an unpaid work debt apart.
+    fn prune(&mut self, peer: &PeerId, now: Instant) {
+        if !self
+            .flows
+            .get(peer)
+            .is_some_and(|flow| flow.connections == 0 && flow.queue.is_empty())
+        {
+            return;
+        }
+        self.unschedule(peer);
+        let Some(mut flow) = self.flows.remove(peer) else {
+            return;
+        };
+        flow.work.refill(now);
+        if flow.work.units >= 0 {
+            return;
+        }
+        if self.debts.len() >= MAX_DEBTS {
+            self.debts.retain(|_, debt| {
+                debt.refill(now);
+                debt.units < 0
+            });
+        }
+        if self.debts.len() < MAX_DEBTS {
+            self.debts.insert(peer.clone(), flow.work);
+        }
+    }
+
+    /// Counts a connection with `peer`.
+    fn open(&mut self, peer: &PeerId, named: bool, now: Instant) {
+        if !self.flows.contains_key(peer) {
+            let work = self
+                .debts
+                .remove(peer)
+                .unwrap_or_else(|| self.work_allowance(now));
+            self.flows.insert(
+                peer.clone(),
+                Flow {
+                    queue: VecDeque::new(),
+                    connections: 0,
+                    named: 0,
+                    tag: 0,
+                    work,
+                    space: Arc::new(Notify::new()),
+                    place: None,
+                },
+            );
+        }
+        let flow = self.flows.get_mut(peer).expect("inserted");
+        flow.connections += 1;
+        flow.named += usize::from(named);
+        self.schedule(peer, now);
+    }
+
+    /// Uncounts a connection with `peer`.
+    fn close_connection(&mut self, peer: &PeerId, named: bool, now: Instant) {
+        if let Some(flow) = self.flows.get_mut(peer) {
+            flow.connections = flow.connections.saturating_sub(1);
+            if named {
+                flow.named = flow.named.saturating_sub(1);
+            }
+        }
+        // The flow's class may have changed.
+        self.schedule(peer, now);
+        self.prune(peer, now);
+    }
+
+    /// The notification to wait on if `peer`'s flow holds a datagram for
+    /// each of its connections.
+    fn full(&self, peer: &PeerId) -> Option<Arc<Notify>> {
+        let flow = self
+            .flows
+            .get(peer)
+            .expect("an open connection keeps its flow");
+        (flow.queue.len() >= flow.connections.max(1)).then(|| Arc::clone(&flow.space))
+    }
+
+    fn enqueue(&mut self, datagram: Datagram, now: Instant) {
+        let peer = datagram.from.clone();
+        let virtual_time = self.virtual_time;
+        let flow = self
+            .flows
+            .get_mut(&peer)
+            .expect("an open connection keeps its flow");
+        if flow.queue.is_empty() {
+            // A flow that begins to wait starts at its class's virtual
+            // time: idle time is not saved up.
+            flow.tag = flow.tag.max(virtual_time[flow.class()]);
+        }
+        flow.queue.push_back(datagram);
+        self.schedule(&peer, now);
+    }
+
     fn take(&mut self, now: Instant) -> Take {
         if self.closed {
             return Take::Closed;
         }
-        // The eligible flow with the lowest tag in each class, and the
-        // earliest time a waiting flow regains work allowance.
-        let mut best: [Option<(&PeerId, u128)>; 2] = [None, None];
-        let mut backlog = [false; 2];
-        let mut until: Option<Instant> = None;
-        for (peer, flow) in &mut self.flows {
-            if flow.queue.is_empty() {
-                continue;
+        while let Some((at, peer)) = self.waiting.first().cloned() {
+            if at > now {
+                break;
             }
-            let class = flow.class();
-            backlog[class] = true;
-            flow.work.refill(now);
-            if let Some(at) = flow.work.above(0, now) {
-                until = Some(until.map_or(at, |until| until.min(at)));
-                continue;
-            }
-            if best[class].is_none_or(|(_, tag)| flow.tag < tag) {
-                best[class] = Some((peer, flow.tag));
-            }
+            self.schedule(&peer, now);
         }
-        let class = match best {
-            [Some(_), Some(_)] => usize::from(self.served[1] < self.served[0]),
-            [Some(_), None] => 0,
-            [None, Some(_)] => 1,
-            [None, None] => return until.map_or(Take::Empty, Take::Until),
+        let first = |class: usize| self.eligible[class].first().is_some();
+        let class = match (first(0), first(1)) {
+            (true, true) => usize::from(self.served[1] < self.served[0]),
+            (true, false) => 0,
+            (false, true) => 1,
+            (false, false) => {
+                return self
+                    .waiting
+                    .first()
+                    .map_or(Take::Empty, |(at, _)| Take::Until(*at));
+            }
         };
         self.bytes.refill(now);
         if let Some(at) = self.bytes.above(-1, now) {
             return Take::Until(at);
         }
-        let peer = best[class].expect("chosen class has a flow").0.clone();
+        let peer = self.eligible[class].first().expect("chosen").1.clone();
         let size = self.flows[&peer].queue.front().map_or(0, |d| d.bytes.len());
         let cost = self.byte_cost(size);
-        let flow = self.flows.get_mut(&peer).expect("flow found");
-        let datagram = flow.queue.pop_front().expect("flow has a datagram");
+        let flow = self.flows.get_mut(&peer).expect("an eligible flow exists");
+        let datagram = flow
+            .queue
+            .pop_front()
+            .expect("an eligible flow has a datagram");
         self.virtual_time[class] = flow.tag;
         flow.tag = flow.tag.saturating_add(cost);
         flow.space.notify_one();
         self.bytes.take(size as u128);
         self.served[class] = self.served[class].saturating_add(cost);
-        // A class without datagrams banks no service for later.
+        // A class with nothing it may serve banks no service for later,
+        // also while its flows wait for work allowance.
         let other = 1 - class;
-        if !backlog[other] {
+        if self.eligible[other].is_empty() {
             self.served[other] = self.served[other].max(self.served[class]);
             self.virtual_time[other] = self.virtual_time[other].max(self.virtual_time[class]);
         }
+        self.schedule(&peer, now);
+        self.prune(&peer, now);
         Take::Datagram(datagram)
     }
 
-    /// Forgets a flow that has no connection, no datagram, and its whole
-    /// work allowance: it holds nothing a new flow would not.
-    fn prune(&mut self, peer: &PeerId, now: Instant) {
-        if let Some(flow) = self.flows.get_mut(peer) {
-            flow.work.refill(now);
-            if flow.connections == 0 && flow.queue.is_empty() && flow.work.units >= flow.work.burst
-            {
-                self.flows.remove(peer);
+    fn charge(&mut self, peer: &PeerId, work: Duration, now: Instant) {
+        let nanos = work.as_nanos();
+        let Some(flow) = self.flows.get_mut(peer) else {
+            // The flow ended: a kept debt grows.
+            if let Some(debt) = self.debts.get_mut(peer) {
+                debt.refill(now);
+                debt.take(nanos);
             }
-        }
+            return;
+        };
+        flow.work.refill(now);
+        flow.work.take(nanos);
+        flow.tag = flow.tag.saturating_add(nanos);
+        let class = flow.class();
+        self.served[class] = self.served[class].saturating_add(nanos);
+        self.schedule(peer, now);
+        self.prune(peer, now);
     }
 }
 
@@ -236,13 +404,7 @@ pub(super) struct Opened {
 impl Drop for Opened {
     fn drop(&mut self) {
         let mut state = self.ingress.state.lock().expect("lock");
-        if let Some(flow) = state.flows.get_mut(&self.peer) {
-            flow.connections = flow.connections.saturating_sub(1);
-            if self.named {
-                flow.named = flow.named.saturating_sub(1);
-            }
-        }
-        state.prune(&self.peer, Instant::now());
+        state.close_connection(&self.peer, self.named, Instant::now());
     }
 }
 
@@ -253,6 +415,9 @@ impl Ingress {
             state: Mutex::new(State {
                 limits,
                 flows: HashMap::new(),
+                eligible: [BTreeSet::new(), BTreeSet::new()],
+                waiting: BTreeSet::new(),
+                debts: HashMap::new(),
                 served: [0; 2],
                 virtual_time: [0; 2],
                 bytes: Allowance::new(
@@ -267,24 +432,12 @@ impl Ingress {
     }
 
     /// Counts a connection with `peer` in its flow; `named` when the
-    /// application named the endpoint.
+    /// application had named the endpoint when the connection opened.
     pub(super) fn open(self: &Arc<Self>, peer: &PeerId, named: bool) -> Opened {
-        let mut state = self.state.lock().expect("lock");
-        let limits = state.limits;
-        let flow = state.flows.entry(peer.clone()).or_insert_with(|| Flow {
-            queue: VecDeque::new(),
-            connections: 0,
-            named: 0,
-            tag: 0,
-            work: Allowance::new(
-                limits.work_per_second.as_nanos(),
-                limits.work_burst.as_nanos(),
-                Instant::now(),
-            ),
-            space: Arc::new(Notify::new()),
-        });
-        flow.connections += 1;
-        flow.named += usize::from(named);
+        self.state
+            .lock()
+            .expect("lock")
+            .open(peer, named, Instant::now());
         Opened {
             ingress: Arc::clone(self),
             peer: peer.clone(),
@@ -297,27 +450,19 @@ impl Ingress {
     pub(super) async fn push(&self, datagram: Datagram) -> Result<(), Closed> {
         loop {
             let space = {
-                let mut guard = self.state.lock().expect("lock");
-                let state = &mut *guard;
+                let mut state = self.state.lock().expect("lock");
                 if state.closed {
                     return Err(Closed);
                 }
-                let flow = state
-                    .flows
-                    .get_mut(&datagram.from)
-                    .expect("an open connection keeps its flow");
-                if flow.queue.len() < flow.connections.max(1) {
-                    if flow.queue.is_empty() {
-                        // A flow that begins to wait starts at its class's
-                        // virtual time: idle time is not saved up.
-                        flow.tag = flow.tag.max(state.virtual_time[flow.class()]);
+                match state.full(&datagram.from) {
+                    Some(space) => space,
+                    None => {
+                        state.enqueue(datagram, Instant::now());
+                        drop(state);
+                        self.queued.notify_one();
+                        return Ok(());
                     }
-                    flow.queue.push_back(datagram);
-                    drop(guard);
-                    self.queued.notify_one();
-                    return Ok(());
                 }
-                Arc::clone(&flow.space)
             };
             space.notified().await;
         }
@@ -346,16 +491,10 @@ impl Ingress {
     /// spends the endpoint's work allowance and moves its flow back in
     /// the fair order.
     pub(super) fn charge(&self, peer: &PeerId, work: Duration) {
-        let mut guard = self.state.lock().expect("lock");
-        let state = &mut *guard;
-        let nanos = work.as_nanos();
-        if let Some(flow) = state.flows.get_mut(peer) {
-            flow.work.refill(Instant::now());
-            flow.work.take(nanos);
-            flow.tag = flow.tag.saturating_add(nanos);
-            let class = flow.class();
-            state.served[class] = state.served[class].saturating_add(nanos);
-        }
+        self.state
+            .lock()
+            .expect("lock")
+            .charge(peer, work, Instant::now());
     }
 
     /// Stops taking and queueing datagrams; those waiting are dropped.
@@ -406,13 +545,11 @@ mod tests {
     }
 
     fn queue(ingress: &Ingress, datagram: Datagram) {
-        let mut state = ingress.state.lock().unwrap();
-        let virtual_time = state.virtual_time;
-        let flow = state.flows.get_mut(&datagram.from).unwrap();
-        if flow.queue.is_empty() {
-            flow.tag = flow.tag.max(virtual_time[flow.class()]);
-        }
-        flow.queue.push_back(datagram);
+        ingress
+            .state
+            .lock()
+            .unwrap()
+            .enqueue(datagram, Instant::now());
     }
 
     #[test]
@@ -472,14 +609,14 @@ mod tests {
     fn charged_work_holds_a_flow_back_until_its_allowance_refills() {
         let ingress = Ingress::new(Limits {
             work_per_second: Duration::from_millis(100),
-            work_burst: Duration::from_millis(100),
+            work_burst: Duration::from_millis(300),
             ..limits()
         });
         let _flow = ingress.open(&PeerId(vec![1]), false);
         let now = Instant::now();
         queue(&ingress, datagram(1, 10));
         assert!(ready(&ingress, now).is_some());
-        ingress.charge(&PeerId(vec![1]), Duration::from_millis(300));
+        ingress.charge(&PeerId(vec![1]), Duration::from_millis(500));
         queue(&ingress, datagram(1, 10));
         // 200 ms of debt and then some: refilled after just over two
         // seconds at 100 ms per second.
@@ -495,6 +632,138 @@ mod tests {
             }
             _ => panic!("the flow is held back"),
         }
+    }
+
+    /// When the flow of `peer` may be served again, if it waits.
+    fn held_until(ingress: &Ingress, peer: u8, now: Instant) -> Option<Duration> {
+        let state = &mut *ingress.state.lock().unwrap();
+        match state.take(now) {
+            Take::Until(at) => Some(at.duration_since(now)),
+            Take::Datagram(datagram) => {
+                assert_eq!(datagram.from, PeerId(vec![peer]));
+                None
+            }
+            _ => panic!("nothing waits"),
+        }
+    }
+
+    #[test]
+    fn a_costly_datagram_leaves_a_debt_of_at_most_one_burst() {
+        let ingress = Ingress::new(Limits {
+            work_per_second: Duration::from_millis(500),
+            work_burst: Duration::from_secs(4),
+            ..limits()
+        });
+        let _flow = ingress.open(&PeerId(vec![1]), false);
+        let now = Instant::now();
+        ingress.charge(&PeerId(vec![1]), Duration::from_secs(600));
+        queue(&ingress, datagram(1, 10));
+        // A debt of 4 s at 500 ms per second: 8 s, not 1,200 s.
+        let wait = held_until(&ingress, 1, now).unwrap();
+        assert!(
+            wait > Duration::from_secs(8) && wait < Duration::from_millis(8_100),
+            "{wait:?}"
+        );
+    }
+
+    #[test]
+    fn flows_stay_bounded_while_endpoint_keys_cycle() {
+        let ingress = Ingress::new(limits());
+        for key in 0..20_000u32 {
+            let peer = PeerId(key.to_be_bytes().to_vec());
+            let opened = ingress.open(&peer, false);
+            queue(
+                &ingress,
+                Datagram {
+                    from: peer.clone(),
+                    to: PeerId(vec![0]),
+                    bytes: vec![0; 10],
+                },
+            );
+            // Half close before their datagram is taken, half after.
+            if key % 2 == 0 {
+                drop(opened);
+                assert!(ready(&ingress, Instant::now()).is_some());
+            } else {
+                assert!(ready(&ingress, Instant::now()).is_some());
+                drop(opened);
+            }
+            // Every other one is charged after it closed, deep into debt.
+            ingress.charge(&peer, Duration::from_secs(60));
+            let state = ingress.state.lock().unwrap();
+            assert!(state.flows.is_empty(), "flow of {key} kept");
+            assert!(state.eligible.iter().all(BTreeSet::is_empty));
+            assert!(state.waiting.is_empty());
+            assert!(state.debts.len() <= MAX_DEBTS);
+        }
+    }
+
+    #[test]
+    fn a_debt_outlives_the_connection() {
+        let ingress = Ingress::new(Limits {
+            work_per_second: Duration::from_millis(100),
+            work_burst: Duration::from_millis(100),
+            ..limits()
+        });
+        let peer = PeerId(vec![1]);
+        let opened = ingress.open(&peer, false);
+        ingress.charge(&peer, Duration::from_millis(50));
+        drop(opened);
+        // An allowance not in debt is forgotten with the flow.
+        assert!(ingress.state.lock().unwrap().debts.is_empty());
+        let opened = ingress.open(&peer, false);
+        ingress.charge(&peer, Duration::from_millis(150));
+        drop(opened);
+        assert!(ingress.state.lock().unwrap().debts.contains_key(&peer));
+        // Reconnecting does not clear the debt.
+        let _opened = ingress.open(&peer, false);
+        queue(&ingress, datagram(1, 10));
+        assert!(held_until(&ingress, 1, Instant::now()).is_some());
+        assert!(ingress.state.lock().unwrap().debts.is_empty());
+    }
+
+    #[test]
+    fn a_class_waiting_for_allowance_banks_no_service() {
+        let ingress = Ingress::new(Limits {
+            work_per_second: Duration::from_millis(100),
+            work_burst: Duration::from_millis(100),
+            // 10,000 bytes cost 10 ms of service.
+            node_bytes_per_second: 1_000_000,
+            node_burst_bytes: 1 << 30,
+            ..Limits::default()
+        });
+        let named = PeerId(vec![1]);
+        let other = PeerId(vec![2]);
+        let _named = ingress.open(&named, true);
+        let _other = ingress.open(&other, false);
+        let start = Instant::now();
+        ingress.charge(&named, Duration::from_millis(200));
+        queue(&ingress, datagram(1, 10_000));
+        // The named flow waits a second for allowance while the other
+        // class is served for a second.
+        let mut now = start;
+        for _ in 0..100 {
+            queue(&ingress, datagram(2, 10_000));
+            assert_eq!(ready(&ingress, now).unwrap().from, other);
+            now += Duration::from_millis(1);
+        }
+        // Once the named flow may be served, the classes alternate: the
+        // service given meanwhile is not owed to the named class.
+        let now = start + Duration::from_secs(2);
+        let mut order = Vec::new();
+        for _ in 0..6 {
+            for (peer, byte) in [(&named, 1), (&other, 2)] {
+                let state = ingress.state.lock().unwrap();
+                let empty = state.flows[peer].queue.is_empty();
+                drop(state);
+                if empty {
+                    queue(&ingress, datagram(byte, 10_000));
+                }
+            }
+            order.push(ready(&ingress, now).unwrap().from.0[0]);
+        }
+        let named_served = order.iter().filter(|&&peer| peer == 1).count();
+        assert!((2..=4).contains(&named_served), "{order:?}");
     }
 
     #[test]

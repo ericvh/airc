@@ -31,7 +31,10 @@ Decided on 2026-12-09, by the triage of the
 
 1. **Connection budget.** The daemon serves at most 64 local connections
    at once, trusted and bound helper connections alike; each holds its
-   place until it ends. A connection accepted while the budget is used up
+   place until it ends. A connection that sends no request within 5 s of
+   being accepted is closed, and one helper holds at most 4 bound
+   connections; a further `sub_bind` fails with `connection_limit`
+   (revised 2026-12-09 after review). A connection accepted while the budget is used up
    takes one of 4 reserved places: it answers `status` and `stop`, refuses
    every other request with `connection_limit` (retryable), and closes
    after 8 requests or 2 s without one. Beyond the reserve a connection is
@@ -61,4 +64,7 @@ bound helper and idle connections, checks that `daemon status` answers and
 `channel list` fails with `connection_limit`, that removing the helper
 closes its connection within 3 s and frees its place, and that
 `daemon stop` stops a daemon whose places are all taken.
+`a_silent_connection_and_extra_bound_connections_take_no_place` checks that
+a connection without a request is closed after 5 s and that a fifth bound
+connection of one helper is refused.
 [Output contract](../daemon.md#output-contract) · [Schema snapshot](../api-schema.snap) · [CLI process tests](../../crates/cli/tests/cli.rs)

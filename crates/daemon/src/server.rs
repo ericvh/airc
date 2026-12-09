@@ -1,7 +1,6 @@
 //! The daemon process: one node, its endpoint, its files, and the socket.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -39,6 +38,7 @@ mod migration;
 mod names;
 mod owners;
 mod peers;
+mod precedence;
 mod presentation;
 mod profile;
 mod quorum;
@@ -60,8 +60,8 @@ const TICK: Duration = Duration::from_millis(500);
 const MAX_WAIT: Duration = Duration::from_millis(api::MAX_WAIT_MS);
 /// Entries returned by `message_read` when no limit is given.
 const DEFAULT_LIMIT: usize = 100;
-/// Longest time the daemon's loop lets local requests go first before it
-/// handles the next datagram.
+/// Longest time the daemon's loop lets local requests being dispatched go
+/// first before it handles the next datagram.
 const YIELD_TO_REQUESTS: Duration = Duration::from_millis(20);
 
 /// The number of items a page request asks for: [`DEFAULT_LIMIT`] when it
@@ -252,11 +252,10 @@ impl Core {
 /// What every request and the daemon's own loop share.
 struct Inner {
     core: Mutex<Core>,
-    /// Callers waiting to lock `core`. The daemon's loop lets them go
-    /// before it handles the next datagram.
-    contending: AtomicUsize,
-    /// Woken each time a waiting caller locked `core`.
-    acquired: Notify,
+    /// The requests the daemon's loop lets go before the next datagram.
+    precedence: precedence::Precedence,
+    /// Bound connections held by each helper.
+    bound: Mutex<BTreeMap<PublicKey, usize>>,
     /// The budget of ordinary local connections: one permit per connection
     /// served, out of [`connection::MAX_LOCAL_CONNECTIONS`].
     local_connections: Arc<Semaphore>,
@@ -485,37 +484,7 @@ impl Inner {
     /// Locks the core, counted among the callers the daemon's loop lets go
     /// first.
     fn core(&self) -> MutexGuard<'_, Core> {
-        self.contending.fetch_add(1, Ordering::AcqRel);
-        let core = self.core.lock().expect("lock");
-        self.contending.fetch_sub(1, Ordering::AcqRel);
-        self.acquired.notify_waiters();
-        core
-    }
-
-    /// Waits, for at most [`YIELD_TO_REQUESTS`], until no request is in
-    /// progress and every caller waiting to lock the core has locked it.
-    /// The daemon's loop calls this before each datagram, so that a local
-    /// request waits for at most one datagram in progress, whatever the
-    /// input queued behind it, and datagrams still progress while requests
-    /// keep arriving. Requests that wait for an entry do not count.
-    async fn yield_to_requests(&self) {
-        let deadline = tokio::time::Instant::now() + YIELD_TO_REQUESTS;
-        let mut requests = self.requests.subscribe();
-        loop {
-            let acquired = self.acquired.notified();
-            tokio::pin!(acquired);
-            acquired.as_mut().enable();
-            if requests.borrow_and_update().count == 0
-                && self.contending.load(Ordering::Acquire) == 0
-            {
-                return;
-            }
-            tokio::select! {
-                () = acquired => {}
-                _ = requests.changed() => {}
-                () = tokio::time::sleep_until(deadline) => return,
-            }
-        }
+        self.precedence.lock(&self.core)
     }
 }
 
@@ -757,8 +726,8 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
         me: me.clone(),
         inner: Arc::new(Inner {
             core: Mutex::new(core),
-            contending: AtomicUsize::new(0),
-            acquired: Notify::new(),
+            precedence: precedence::Precedence::default(),
+            bound: Mutex::default(),
             local_connections: Arc::new(Semaphore::new(connection::MAX_LOCAL_CONNECTIONS)),
             transport,
             paths,
@@ -812,7 +781,7 @@ pub async fn run(options: Options, ready: impl FnOnce()) -> Result<Ended, Error>
         tokio::select! {
             datagram = shared.transport.recv() => match datagram {
                 Some(datagram) => {
-                    shared.yield_to_requests().await;
+                    shared.precedence.yield_to_requests(YIELD_TO_REQUESTS).await;
                     shared.receive(&datagram);
                 }
                 None => break,

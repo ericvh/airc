@@ -1134,7 +1134,7 @@ printf '%s\n' '{"text":"one"}' '{"text":"two","idem":"000102030405060708090a0b0c
 | `service_loaded` | The service is loaded with another definition | No |
 | `service_failed` | `launchctl` refused, a definition could not be written, or the daemon did not start | No |
 | `mailbox_failed` | `mailbox run` could not start or stopped with an error, or `mailbox status` could not read the directory | No |
-| `connection_limit` | The daemon serves its limit of 64 local connections; this connection answers only `status` and `stop` | Yes |
+| `connection_limit` | The daemon serves its limit of 64 local connections, and this connection answers only `status` and `stop`; or `sub_bind` for a helper that holds 4 bound connections | Yes |
 | `update_check` | `update check` could not make the request, found no curl, or got an answer without a `Location` that names a release tag | No |
 | `invalid_settings` | A settings file is malformed, of another version, or does not combine with the options given | No |
 | `not_initialized`, `already_initialized`, `state_directory`, `daemon_failed`, `invalid_request`, `internal` | Setup and internal failures | No |
@@ -1169,15 +1169,17 @@ asynchronous functions for single requests.
 ```
 
 The daemon serves at most 64 local connections at once, trusted and bound
-helper connections alike. A connection accepted while all 64 are open takes
+helper connections alike. A connection that sends no request within 5 s
+is closed, and one helper holds at most 4 bound connections. A connection accepted while all 64 are open takes
 one of 4 reserved places: it answers `status` and `stop` and refuses other
 requests with `connection_limit`, then closes after 8 requests or 2 s
 without one. Beyond the reserve a connection is closed unanswered.
 `status` reports `local_connections`: `open` and `limit`. Removing or
 expiring a helper closes its bound connection and frees its place.
 Connections are accepted apart from the loop that handles datagrams, and
-that loop lets local requests go first before each datagram, so a request
-waits for at most the datagram in progress
+that loop lets requests being dispatched go first before each datagram, so
+a request waits for at most the datagram in progress; writing an answer
+does not count, so a client that reads no answer holds back no datagram
 ([ADR 0038](adr/0038-bound-node-wide-ingress-and-verification-work.md)).
 [Connection budget](adr/0003-cli-first-daemon-contract.md#amendments)
 

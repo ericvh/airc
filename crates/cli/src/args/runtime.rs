@@ -175,9 +175,11 @@ pub(crate) enum MailboxCommand {
     /// the mailbox in the state directory.
     ///
     /// Members that run with --require-peer-auth pin the key with 'airc
-    /// peer pin ENDPOINT KEY'. A directory without keys gets them, as the
-    /// first 'mailbox run' would create them. The command can run while
-    /// the mailbox runs.
+    /// peer pin ENDPOINT KEY'. The command writes when the directory lacks
+    /// them: it creates the state directory and the endpoint and peer
+    /// authentication keys, as the first 'mailbox run' would, so that the
+    /// key can be pinned before the mailbox first runs. It can run while
+    /// the mailbox runs, and then writes nothing.
     Status,
     /// Let a mailbox store the encrypted entries of a group channel. You
     /// must be an admin.

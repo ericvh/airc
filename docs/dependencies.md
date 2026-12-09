@@ -68,7 +68,7 @@ Cryptographic primitives (`ed25519-dalek`, `x25519-dalek`, `ml-dsa` 0.1, `ml-kem
 | Library | Used in | For |
 |---|---|---|
 | `getrandom` 0.4 | `airc-crypto`, `airc-gui` | Operating-system randomness for `OsEntropy`; retry keys for desktop writes |
-| `zeroize` 1 | `airc-crypto`, `airc-state`, `airc-keys`, `airc-daemon` | Clearing secret keys and the decrypted key file, saved state, and sub-identity keys in memory |
+| `zeroize` 1 | `airc-crypto`, `airc-state`, `airc-keys`, `airc-daemon`, `airc-mailbox` | Clearing secret keys and the decrypted key file, saved state, sub-identity keys, and mailbox key files in memory |
 | `argon2` 0.6 | `airc-keys` | Key-file passphrase derivation |
 | `x-wing` 0.1.1 | `airc-crypto` | X-Wing KEM of suite `0x0003` (CFRG draft -04), using caller-supplied entropy, zeroized key storage, and `DecapsulationKeyRejectNonContrib` |
 | `p384` 0.14 and `sha2` 0.11 | `airc-crypto` | ECDSA P-384 component (low S when signing) and SHA-512 pre-hash of the RFC 10073 composite signature of suite `0x0003` |
